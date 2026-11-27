@@ -630,7 +630,7 @@ dependencies = [
 [[package]]
 name = "aui"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "anyhow",
  "aui-icons",
@@ -645,7 +645,7 @@ dependencies = [
 [[package]]
 name = "aui-cef"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "aui",
  "aui-webview",
@@ -661,7 +661,7 @@ dependencies = [
 [[package]]
 name = "aui-icons"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "aui-motion"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "aui-tokens",
  "gpui-kit",
@@ -681,7 +681,7 @@ dependencies = [
 [[package]]
 name = "aui-protocol"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "anyhow",
  "serde",
@@ -690,7 +690,7 @@ dependencies = [
 [[package]]
 name = "aui-terminal"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "alacritty_terminal",
  "aui",
@@ -708,7 +708,7 @@ dependencies = [
 [[package]]
 name = "aui-tokens"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -721,7 +721,7 @@ dependencies = [
 [[package]]
 name = "aui-webview"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.12#5f466ed031cada952bc8dd6a35415425521d4a6e"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.13#497671d535dac5659135cc53a030751bac6cd6dc"
 dependencies = [
  "aui",
  "aui-icons",
