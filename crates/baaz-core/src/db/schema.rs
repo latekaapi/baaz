@@ -55,6 +55,9 @@
 //!   provider, model and project ([`super::usage_daily`]).
 //! * `branch` (version 9, docs/85 16.3): which session branched from which,
 //!   at which message ([`super::branches`]).
+//! * `opened` (version 10, owner 2026-11-28): which session an agent
+//!   opened with `session_new`, and the session that opened it
+//!   ([`super::opened`]).
 //!
 //! Not here: `projects.json` (projects are not keyed by session, and the
 //! plan row moves only the session stores), the regenerable caches and
@@ -64,7 +67,7 @@
 use rusqlite::{params, Connection, Transaction};
 
 /// The schema this build writes.
-pub const VERSION: i32 = 9;
+pub const VERSION: i32 = 10;
 
 /// Step 1: every table.
 const V1: &str = "
@@ -330,6 +333,12 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         let tx = conn.transaction()?;
         tx.execute_batch(super::branches::V9)?;
         tx.pragma_update(None, "user_version", 9)?;
+        tx.commit()?;
+    }
+    if version < 10 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(super::opened::V10)?;
+        tx.pragma_update(None, "user_version", 10)?;
         tx.commit()?;
     }
     Ok(())

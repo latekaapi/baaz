@@ -142,7 +142,8 @@ impl Harness {
         if !browser.tabs_loaded {
             return 0;
         }
-        browser.tabs.tabs_of(&Owner::Session(id)).len() as u32
+        // A blank tab is no page (see `session_page_counts`).
+        browser.tabs.tabs_of(&Owner::Session(id)).iter().filter(|tab| !crate::browser::tabs::is_blank_url(&tab.url)).count() as u32
     }
 
     #[cfg(feature = "probe")]

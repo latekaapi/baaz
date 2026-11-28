@@ -178,9 +178,16 @@ impl Harness {
         window.focus(&self.rename.focus_handle(cx), cx);
     }
 
-    /// Commit a name field. A blank folder name keeps "New folder"; a blank
-    /// new space is "Space N"; a blank rename keeps the old name.
+    /// Commit a name field (Enter), then hand the keyboard back. A blank
+    /// folder name keeps "New folder"; a blank new space is "Space N"; a
+    /// blank rename keeps the old name.
     pub(crate) fn commit_browse_name(&mut self, target: BrowseNaming, text: &str, cx: &mut Context<Self>) {
+        self.apply_browse_name(target, text, cx);
+        self.arm_composer_focus(cx);
+    }
+
+    /// Close a name field and apply `text` to its target, moving no focus.
+    fn apply_browse_name(&mut self, target: BrowseNaming, text: &str, cx: &mut Context<Self>) {
         self.browser.update(cx, |browser, cx| browser.set_naming(None, cx));
         let text = text.trim();
         let changed = match target {
@@ -194,7 +201,23 @@ impl Harness {
         if changed {
             self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         }
-        self.arm_composer_focus(cx);
+    }
+
+    /// A press outside a name field, or the page taking the keyboard
+    /// (owner 2026-11-28: a new space's field stayed up after a click
+    /// elsewhere): a typed name is kept, as Enter would; an empty one is
+    /// dropped, so a new space is not made and a folder keeps its name.
+    /// Nothing when that field is no longer up. No focus moves.
+    pub(crate) fn leave_browse_name(&mut self, target: BrowseNaming, text: &str, cx: &mut Context<Self>) {
+        if self.browser.read(cx).browse_naming.as_ref() != Some(&target) {
+            return;
+        }
+        // Whatever took the press keeps the keyboard: no focus moves.
+        if text.trim().is_empty() {
+            self.cancel_browse_name(cx);
+        } else {
+            self.apply_browse_name(target, text, cx);
+        }
     }
 
     /// Abandon a name field: the folder keeps whatever name it had.

@@ -13,8 +13,8 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     another agent do X\", \"run these in parallel\" — use delegate (agents_available says who can take a task); \
     give each task 2-5 acceptance criteria drawn from the person's words and show them in your message. You are \
     woken when your tasks settle; task_status shows them meanwhile. If you were given a task, finish by \
-    calling report, or escalate when blocked. To start a session the person will drive themselves (\"open a new \
-    session that…\"), use session_new: it waits for them, unsent.";
+    calling report, or escalate when blocked. To open a session that works on its own, nested under yours \
+    (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent).";
 
 /// The tools, in contract order.
 pub const ORCHESTRA_TOOL_NAMES: [&str; 12] = [
@@ -92,12 +92,13 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "session_new",
-            "Open a new session for the person with your prompt waiting in its composer, unsent: \"start a new session that…\", \"open a session to do X\", \"make a new session asking the agent to…\". It gets its own row in the sidebar, in this project; the person stays where they are, opens it, reviews the prompt and sends it. Not for work you need back (that is delegate). Answers the new session's id.",
+            "Open a new session that runs your prompt now, nested under this one in the sidebar: \"open a new session with Codex and have it…\", \"start a session that…\", \"spin up a session to do X\". The person watches it there; you stay here. Its result does not come back to you (for work you need back, checked, use delegate). Set draft only when the person wants to review the prompt first (\"draft\", \"let me check it\"): it then waits in its composer, unsent. Answers the new session's id.",
             json!({"type": "object", "required": ["prompt"], "properties": {
                 "prompt": {"type": "string", "description": "The prompt, complete enough for the new session to act on alone."},
                 "title": {"type": "string", "description": "A few words for the sidebar."},
                 "provider": {"type": "string", "description": "claude-code, codex, muse, … (agents_available); omit for your own."},
-                "model": {"type": "string", "description": "A model the provider knows; omit for its default."},
+                "model": {"type": "string", "description": "A model id from agents_available; omit for the provider's default."},
+                "draft": {"type": "boolean", "description": "Leave the prompt unsent for the person to review (default false: it runs now)."},
             }}),
         ),
         def(

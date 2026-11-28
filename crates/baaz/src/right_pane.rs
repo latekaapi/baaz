@@ -131,6 +131,9 @@ pub(crate) enum RightPaneEvent {
     /// Open `url` as the session's page (HTML, SVG and PDF rows; the
     /// no-page address field).
     OpenUrl(String),
+    /// The Recent pages menu's "Close page" (or the ✕ on the address on
+    /// screen): close the session's page (`Harness::close_session_page`).
+    ClosePage,
     /// Reveal an absolute file in Files through the link path (a Changes
     /// row's file button).
     Reveal { root: PathBuf, abs: PathBuf },
@@ -1076,6 +1079,7 @@ impl Harness {
             RightPaneEvent::Toggle => self.toggle_right(cx),
             RightPaneEvent::ToggleMaximise => self.toggle_right_maximised(window, cx),
             RightPaneEvent::OpenUrl(url) => self.open_url_in_browser(url.clone(), cx),
+            RightPaneEvent::ClosePage => self.close_session_page(window, cx),
             RightPaneEvent::Reveal { root, abs } => self.reveal_link_path(root, abs, Some(false), None, cx),
             RightPaneEvent::RevertFile { root, path, turn } => {
                 if let Err(why) = self.revert_file_from_changes(root, path, turn.clone(), cx) {

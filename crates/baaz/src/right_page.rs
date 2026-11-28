@@ -89,6 +89,31 @@ impl RightPane {
         }
     }
 
+    /// A Recent pages row's ✕ (owner 2026-11-28): the address leaves the
+    /// list and the menu stays open for the next; the address on screen
+    /// closes the page instead ([`Self::close_page`]).
+    pub(crate) fn remove_recent_page(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(state) = self.facts.page.clone() else { return };
+        let Some(url) = state.read(cx).recent_pages().get(index).map(|p| p.url.to_string()) else { return };
+        if url == state.read(cx).url().as_ref() {
+            self.close_page(cx);
+            return;
+        }
+        // The page's own notify redraws whatever draws the menu.
+        state.update(cx, |s, cx| {
+            if s.forget_recent(&url) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// The menu's "Close page": the menu closes and the window closes the
+    /// session's page (its tab), leaving "No page yet".
+    pub(crate) fn close_page(&mut self, cx: &mut Context<Self>) {
+        self.set_page_menu(false, cx);
+        cx.emit(crate::right_pane::RightPaneEvent::ClosePage);
+    }
+
 }
 
 impl Harness {
@@ -168,12 +193,20 @@ pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState
 }
 
 /// The menu itself, its rows wired to the session's page through the pane
-/// (in the main window or the Page float's own).
+/// (in the main window or the Page float's own): a row opens its address,
+/// its ✕ takes it off the list, "Close page" closes the page.
 pub(crate) fn recent_menu(rows: &[RecentRow], width: f32, pane: gpui::WeakEntity<RightPane>) -> AnyElement {
+    let (open, remove, close) = (pane.clone(), pane.clone(), pane);
     let pick = std::rc::Rc::new(move |index: usize, _: &mut Window, cx: &mut gpui::App| {
-        let _ = pane.update(cx, |this, cx| this.open_recent_page(index, cx));
+        let _ = open.update(cx, |this, cx| this.open_recent_page(index, cx));
     });
-    recent_pages_menu("right-page-recent", rows, width, pick).into_any_element()
+    let forget = std::rc::Rc::new(move |index: usize, _: &mut Window, cx: &mut gpui::App| {
+        let _ = remove.update(cx, |this, cx| this.remove_recent_page(index, cx));
+    });
+    let close_page = std::rc::Rc::new(move |_: &mut Window, cx: &mut gpui::App| {
+        let _ = close.update(cx, |this, cx| this.close_page(cx));
+    });
+    recent_pages_menu("right-page-recent", rows, width, pick, forget, close_page).into_any_element()
 }
 
 /// The Page screen's body.

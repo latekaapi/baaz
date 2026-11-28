@@ -43,6 +43,7 @@ pub mod integrity;
 pub mod journals;
 pub mod json_import;
 pub mod listing;
+pub mod opened;
 pub mod schema;
 pub mod sessions;
 pub mod tasks;
