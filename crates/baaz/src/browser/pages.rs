@@ -106,7 +106,6 @@ impl Harness {
         let space = self.browser.read(cx).owner_space(&owner);
         let Some(id) = self.browser.read(cx).tabs.active_of(&owner, space.as_deref()) else { return };
         self.close_tab(&key, id, window, cx);
-        cx.notify();
     }
 
     /// The live webview the pane shows, when one already exists — the

@@ -99,11 +99,12 @@ impl RightPane {
             self.close_page(cx);
             return;
         }
+        // The page's own notify redraws whatever draws the menu.
         state.update(cx, |s, cx| {
-            s.forget_recent(&url);
-            cx.notify();
+            if s.forget_recent(&url) {
+                cx.notify();
+            }
         });
-        cx.notify();
     }
 
     /// The menu's "Close page": the menu closes and the window closes the

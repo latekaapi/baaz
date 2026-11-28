@@ -228,7 +228,7 @@ impl Harness {
             .map(|(model, name, default)| json!({"id": model, "name": name, "default": default}))
             .collect();
         if rows.is_empty() && id == crate::providers::ProviderId::Codex {
-            rows = provider_codex::cached_model_ids().into_iter().map(|model| json!({"id": model})).collect();
+            rows = crate::providers::codex_cached_model_ids().into_iter().map(|model| json!({"id": model})).collect();
         }
         rows
     }
