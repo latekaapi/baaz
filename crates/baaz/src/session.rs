@@ -1756,6 +1756,19 @@ impl SessionRuntime {
         SharedString::from(label)
     }
 
+    /// The models this view's catalog lists, as `(id, label, default)`,
+    /// for an agent choosing one (`agents_available`). Codex's rows are
+    /// only the ids its `model/list` named: the session's own off-list
+    /// model, which the menu adds as a row, is left out.
+    pub(crate) fn listed_models(&self) -> Vec<(String, String, bool)> {
+        let codex = self.provider_kind() == crate::providers::ProviderId::Codex;
+        self.models
+            .iter()
+            .filter(|m| !codex || self.codex_efforts.contains_key(&m.model_id))
+            .map(|m| (m.model_id.clone(), m.display_label.clone(), m.is_default))
+            .collect()
+    }
+
     /// This view's cached muse `model/list` ids, for the muse start path:
     /// what [`crate::projects::muse_start_model`] checks a stored default
     /// against. A provider lane's catalog is another lane's list and reads

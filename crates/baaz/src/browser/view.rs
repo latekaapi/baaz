@@ -51,6 +51,10 @@ pub(crate) enum BrowserEvent {
     /// A click into the Split's other half (it just took the keyboard): the
     /// root makes it the shown tab.
     SplitFocus(TabId),
+    /// The centre page just took the keyboard (a click into it moves no
+    /// gpui focus): a sidebar name field still up ends, as a press outside
+    /// it would (owner 2026-11-28).
+    PageTookKeyboard,
     /// The centre page's rect, or the pane's shown page's, moved: the
     /// windows floating over the page (the corner, the driving bar, the
     /// notes panel) follow it.

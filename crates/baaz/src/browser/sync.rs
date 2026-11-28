@@ -163,6 +163,12 @@ impl Harness {
             BrowserEvent::CentreSwitched { left, shown } => self.apply_find_resync(*left, *shown, window, cx),
             BrowserEvent::SplitFocus(id) => self.select_browse_sidebar_tab(*id, window, cx),
             BrowserEvent::PageRectMoved => {}
+            BrowserEvent::PageTookKeyboard => {
+                if let Some(target) = self.browser.read(cx).browse_naming.clone() {
+                    let text = self.rename.read(cx).value().to_string();
+                    self.leave_browse_name(target, &text, cx);
+                }
+            }
         }
         // The pages, the find strip and the page's rect are what the floats
         // over the page show and anchor to.

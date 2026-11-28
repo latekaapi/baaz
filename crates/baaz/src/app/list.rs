@@ -34,14 +34,22 @@ impl Harness {
     }
 
     /// How many pages (tabs of its own) each session owns, in first-seen
-    /// order (docs/82 8.4): the rows' "N pages". Nothing until the tabs
-    /// are loaded.
+    /// order (docs/82 8.4): the rows' "N pages". A blank tab is no page
+    /// (owner 2026-11-28: after "Close page" the pane's fresh "No page yet"
+    /// tab kept "1 page" on the row); a session with only blank tabs is
+    /// left out. Nothing until the tabs are loaded.
     pub(crate) fn session_page_counts(&self, cx: &gpui::App) -> Vec<(String, u32)> {
         let browser = self.browser.read(cx);
         if !browser.tabs_loaded {
             return Vec::new();
         }
-        browser.tabs.session_tabs(None).into_iter().map(|(session, tabs)| (session, tabs.len() as u32)).collect()
+        browser
+            .tabs
+            .session_tabs(None)
+            .into_iter()
+            .map(|(session, tabs)| (session, tabs.iter().filter(|tab| !crate::browser::tabs::is_blank_url(&tab.url)).count() as u32))
+            .filter(|(_, pages)| *pages > 0)
+            .collect()
     }
 
     /// The rows the sidebar should draw ([`SessionList::visible`]) for this

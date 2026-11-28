@@ -1401,6 +1401,11 @@ ENTRIES.update({
     # The Page at the narrowest the pane goes (docs: under 300 px back / forward
     # leave the nav row): the address must still read the host.
     "right-page-narrow":       _populated("right-width:280;right:browser;browse:https://example.com", replay=True),
+    # Owner 2026-11-28: the Page's Recent pages menu over two addresses,
+    # each row with its ✕ (shown on the lit row) and "Close page" under a
+    # separator.
+    "right-page-recent":       _populated("right-width:440;right:browser;browse:https://example.com;wait:300;"
+                                          "browse:https://example.org/docs;wait:300;page-menu", replay=True),
     "terminal-dock":           _populated("terminal-dock:zsh", replay=True),
     # docs/82 8.1, the pane as the session's workspace. The same FakePty
     # tab as `terminal-dock`, moved into the pane through the header

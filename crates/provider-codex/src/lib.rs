@@ -47,6 +47,21 @@ pub use caps::{capabilities, codex_version_supported, CODEX_VERSION_FLOOR};
 type CatalogDefaults = HashMap<String, Option<String>>;
 static CATALOG_DEFAULTS: Mutex<Option<HashMap<std::path::PathBuf, CatalogDefaults>>> = Mutex::new(None);
 
+/// Every model id a `model/list` read in this process named, across Codex
+/// homes, sorted: what the host tells an agent Codex offers when no open
+/// session holds the catalog (owner 2026-11-28: an agent shelled out to
+/// `codex --help` to find a model id). Empty until a Codex session read one.
+pub fn cached_model_ids() -> Vec<String> {
+    let mut ids: Vec<String> = CATALOG_DEFAULTS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.as_ref().map(|homes| homes.values().flat_map(|models| models.keys().cloned()).collect()))
+        .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 use child::{
     initialize_request, initialized_notification, thread_ids, thread_start_request, turn_id_from,
     fork_thread_id, thread_compact_request, thread_fork_request, thread_goal_clear_request, thread_goal_set_request, turn_interrupt_request, turn_start_request, turn_steer_request, ApprovalAnswer, ApprovalKind,

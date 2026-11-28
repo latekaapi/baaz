@@ -433,12 +433,12 @@ fn three_sessions_then_land_and_push(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// Owner 2026-11-28: `session_new` opens an ordinary session the person
-/// drives — its own row, no task, no lead — in the background, with the
-/// agent's prompt waiting unsent; the person stays put, and the prompt is
-/// in the composer when they open it. Nothing is sent to any provider.
+/// Owner 2026-11-28 (twice): `session_new` opens a session that runs the
+/// agent's prompt at once, nested under the session that opened it — no
+/// task, nothing checks it — and the person stays put. With `draft` the
+/// prompt instead waits in the composer, unsent.
 #[gpui::test]
-fn session_new_opens_a_session_with_the_prompt_unsent_and_leaves_the_person_put(cx: &mut gpui::TestAppContext) {
+fn session_new_runs_the_prompt_nested_under_its_opener_or_drafts_it(cx: &mut gpui::TestAppContext) {
     let state = lane_state("session-new");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
@@ -448,36 +448,71 @@ fn session_new_opens_a_session_with_the_prompt_unsent_and_leaves_the_person_put(
     assert!(code(reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "  "})))).starts_with("[bad_argument]"));
     assert!(code(reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "x", "provider": "bogus"})))).starts_with("[bad_argument]"));
 
-    let prompt = "Open google.com in the browser and tell me the page title.";
-    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": prompt, "title": "Open Google"})));
+    let prompt = "Summarize this project in five bullets.";
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": prompt, "title": "Project summary"})));
     assert_eq!(out["ok"], true, "{out}");
     let new = out["result"]["session"].as_str().unwrap().to_owned();
     assert_ne!(new, lead, "a session of its own");
     vc.run_until_parked();
-    let (active, is_worker, name) = vc.update(|_, cx| {
+    let (active, is_worker, name, nested_under) = vc.update(|_, cx| {
         let h = baaz.read(cx);
         (
             h.active.clone().unwrap().read(cx).rt(cx).session_id.clone(),
             h.registry.orchestra.workers.contains_key(&new),
             h.session_list.read(cx).overrides.get(&new).and_then(|m| m.name.clone()),
+            h.session_list.read(cx).worker_leads.get(&new).cloned(),
         )
     });
     assert_eq!(active, lead, "the person stays where they are");
-    assert!(!is_worker, "no task and no lead: an ordinary session");
-    assert_eq!(name.as_deref(), Some("Open Google"), "the title names its row");
-    assert!(!sent.lock().unwrap().iter().any(|s| s.0.contains("google.com")), "nothing is sent: {:?}", sent.lock().unwrap());
+    assert!(!is_worker, "no task: nothing checks it");
+    assert_eq!(name.as_deref(), Some("Project summary"), "the title names its row");
+    assert_eq!(nested_under.as_deref(), Some(lead.as_str()), "it nests under the session that opened it");
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.contains("five bullets")), "the prompt was sent: {:?}", sent.lock().unwrap());
 
-    // Opening it lands the prompt in its composer, still unsent.
-    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume(new.clone(), window, cx)));
+    // A draft waits in the composer, unsent.
+    let drafted = "Open google.com in the browser and tell me the page title.";
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": drafted, "draft": true})));
+    assert_eq!(out["ok"], true, "{out}");
+    let draft_id = out["result"]["session"].as_str().unwrap().to_owned();
+    vc.run_until_parked();
+    assert!(!sent.lock().unwrap().iter().any(|s| s.0.contains("google.com")), "a draft is not sent: {:?}", sent.lock().unwrap());
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume(draft_id.clone(), window, cx)));
     vc.run_until_parked();
     let draft = vc.update(|_, cx| {
         let h = baaz.read(cx);
         let view = h.active.clone().unwrap();
-        assert_eq!(view.read(cx).rt(cx).session_id, new);
+        assert_eq!(view.read(cx).rt(cx).session_id, draft_id);
         view.read(cx).draft_text(cx)
     });
-    assert_eq!(draft.trim(), prompt, "the prompt waits in the composer");
+    assert_eq!(draft.trim(), drafted, "the prompt waits in the composer");
     assert!(!sent.lock().unwrap().iter().any(|s| s.0.contains("google.com")), "still unsent");
+    cleanup(&root, state);
+}
+
+/// Owner 2026-11-28: an agent shelled out to `codex --help` for a minute
+/// to find a model id. `agents_available` lists each provider's models
+/// from what Baaz already read: Claude Code's aliases, and an open
+/// session's catalog (here the lead's own Codex one, whose off-list
+/// session model is not offered).
+#[gpui::test]
+fn agents_available_lists_models_an_agent_can_name(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("agents-models");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let provider = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap().read(cx).rt(cx).provider_kind());
+    assert_eq!(provider, crate::providers::ProviderId::Codex, "the lead is a Codex session");
+    vc.update(|_, cx| {
+        let rt = baaz.read(cx).active.clone().unwrap().read(cx).runtime().clone();
+        rt.update(cx, |rt, cx| rt.step_fixture_models_unlisted(cx)).expect("fixture catalog");
+    });
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "agents_available", serde_json::json!({})));
+    let agents = out["result"]["agents"].as_array().unwrap().clone();
+    let claude = agents.iter().find(|a| a["provider"] == "claude-code").expect("claude-code listed");
+    assert!(claude["models"].as_array().is_some_and(|m| !m.is_empty()), "{claude}");
+    let own = agents.iter().find(|a| a["provider"] == provider.as_str()).expect("the lead's provider listed");
+    let ids: Vec<&str> = own["models"].as_array().map(|m| m.iter().filter_map(|r| r["id"].as_str()).collect()).unwrap_or_default();
+    assert_eq!(ids, ["gpt-6.1-sol", "gpt-6.1-astra"], "the open session's catalog, without its off-list model: {own}");
     cleanup(&root, state);
 }
 

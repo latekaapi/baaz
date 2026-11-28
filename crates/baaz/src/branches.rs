@@ -104,7 +104,9 @@ impl Harness {
     }
 
     /// At boot: every recorded branch nests under its source again, and
-    /// each source's counts are kept for its view.
+    /// each source's counts are kept for its view; every session an agent
+    /// opened with `session_new` nests under its opener again (the
+    /// `opened` table).
     pub(crate) fn load_branches(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let rows = cx
@@ -117,18 +119,19 @@ impl Harness {
                             sources.dedup();
                             sources.into_iter().map(|s| { let c = baaz_core::db::branches::counts(&opened.conn, &s).unwrap_or_default(); (s, c) }).collect()
                         };
-                        (all, counts)
+                        let opened_rows = baaz_core::db::opened::all(&opened.conn).unwrap_or_default();
+                        (all, counts, opened_rows)
                     })
                     .unwrap_or_default()
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (all, counts) = rows;
+                let (all, counts, opened_rows) = rows;
                 this.session_list.update(cx, |list, cx| {
                     for (source, per) in counts {
                         list.branch_counts.insert(source, per.into_iter().collect());
                     }
-                    for (branch, source) in all {
+                    for (branch, source) in all.into_iter().chain(opened_rows) {
                         list.set_worker_lead(&branch, &source, cx);
                     }
                 });

@@ -765,6 +765,7 @@ impl Harness {
             BrowseIntent::Space(id, action) => self.browse_space_action(&id, action, window, cx),
             BrowseIntent::Name(target, text) => self.commit_browse_name(target, &text, cx),
             BrowseIntent::NameCancel => self.cancel_browse_name(cx),
+            BrowseIntent::NameLeave(target, text) => self.leave_browse_name(target, &text, cx),
         }
     }
     pub(crate) fn render_row_detail(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {

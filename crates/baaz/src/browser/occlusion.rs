@@ -365,6 +365,9 @@ impl BrowserView {
             // refocus (the frame owns no `&mut Window` here, and handing
             // focus anywhere would steal it straight back from the page).
             self.drop_browse_address(cx);
+            if self.browse_naming.is_some() {
+                cx.emit(BrowserEvent::PageTookKeyboard);
+            }
         }
         self.browse_last_holds = centre_holds;
         self.apply_page_visibility(shown, frame_live, centre_shown, centre_live, cx);

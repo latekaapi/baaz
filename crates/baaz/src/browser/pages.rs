@@ -92,6 +92,23 @@ impl Harness {
         state
     }
 
+    /// Close the page the right pane shows (owner 2026-11-28, the Recent
+    /// pages menu's "Close page"): the shown owner's active tab closes
+    /// through [`Self::close_tab`], like a Browse ✕. A session with more
+    /// pages shows the next; with none left the pane opens a fresh blank
+    /// one ("No page yet"), which no page count counts.
+    pub(crate) fn close_session_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.browser.read(cx).tabs_loaded {
+            return;
+        }
+        let key = self.browser_key(cx);
+        let owner = self.shown_tab_owner(cx);
+        let space = self.browser.read(cx).owner_space(&owner);
+        let Some(id) = self.browser.read(cx).tabs.active_of(&owner, space.as_deref()) else { return };
+        self.close_tab(&key, id, window, cx);
+        cx.notify();
+    }
+
     /// The live webview the pane shows, when one already exists — the
     /// shown owner's active tab's page — never creating. The closing frame
     /// uses this: the page's last snapshot stays on screen while the column

@@ -6446,6 +6446,100 @@ mod tests {
         restore_state(state);
     }
 
+    /// Owner 2026-11-28: a new space's name field stayed up after a click
+    /// elsewhere. Leaving it keeps a typed name (a new space) and drops an
+    /// empty one (no space); a leave for a field no longer up does nothing.
+    #[gpui::test]
+    fn leaving_a_space_name_field_keeps_a_typed_name_and_drops_an_empty_one(cx: &mut gpui::TestAppContext) {
+        use aui::screens::sidebar::BrowseNaming;
+        let state = hermetic_state("browse-space-leave");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
+        vc.run_until_parked();
+        let spaces = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).tabs.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
+        let naming = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).browse_naming.clone());
+        let before = spaces(vc);
+        // An empty field left: no space, the field gone.
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.start_browse_naming(BrowseNaming::Space(None), "", window, cx)));
+        assert_eq!(naming(vc), Some(BrowseNaming::Space(None)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.leave_browse_name(BrowseNaming::Space(None), "  ", cx)));
+        assert_eq!(naming(vc), None, "the field went away");
+        assert_eq!(spaces(vc), before, "no space was made");
+        // A typed name left: the space is made.
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.start_browse_naming(BrowseNaming::Space(None), "", window, cx)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.leave_browse_name(BrowseNaming::Space(None), "Reading", cx)));
+        assert_eq!(naming(vc), None);
+        let after = spaces(vc);
+        assert_eq!(after.len(), before.len() + 1);
+        assert!(after.iter().any(|n| n == "Reading"), "{after:?}");
+        // A late leave for a field no longer up does nothing.
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.leave_browse_name(BrowseNaming::Space(None), "Again", cx)));
+        assert_eq!(spaces(vc), after);
+        restore_state(state);
+    }
+
+    /// Owner 2026-11-28: the Recent pages menu's ✕ takes an address off the
+    /// list and keeps the page; the ✕ on the address on screen closes the
+    /// page — the pane shows "No page yet" and the row's "1 page" goes.
+    #[gpui::test]
+    fn recent_pages_remove_and_close_page(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("right-page-close");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        vc.update(|window, cx| {
+            baaz.update(cx, |h, cx| {
+                h.args.login = crate::LoginSample::SignedIn;
+                h.apply_login_sample(window, cx);
+            })
+        });
+        open_test_session(&mut *vc, &baaz, &state.2);
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Browser, cx)));
+        draw_shell(&mut *vc, &baaz);
+        let page = vc.update(|_, cx| baaz.read(cx).browser.read(cx).session_page("s-1").expect("the pane made the page"));
+        assert_eq!(vc.update(|_, cx| baaz.read(cx).active_page_count(cx)), 0, "a blank page is no page");
+        for url in ["https://a.example/", "https://b.example/"] {
+            vc.update(|_, cx| page.update(cx, |p, _| p.navigate(url)));
+            vc.executor().advance_clock(std::time::Duration::from_millis(200));
+            vc.run_until_parked();
+        }
+        draw_shell(&mut *vc, &baaz);
+        let urls = |vc: &mut gpui::VisualTestContext| -> Vec<String> {
+            vc.update(|_, cx| page.read(cx).recent_pages().iter().map(|p| p.url.to_string()).collect())
+        };
+        // The scripted page's own first address sits after these two.
+        assert_eq!(urls(vc)[..2], ["https://b.example/".to_owned(), "https://a.example/".to_owned()]);
+        assert_eq!(vc.update(|_, cx| baaz.read(cx).active_page_count(cx)), 1);
+        let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());
+        // The ✕ on a page not on screen: off the list, the page stays.
+        vc.update(|_, cx| pane.update(cx, |p, cx| p.remove_recent_page(1, cx)));
+        vc.run_until_parked();
+        assert_eq!(urls(vc)[0], "https://b.example/");
+        assert!(!urls(vc).iter().any(|u| u == "https://a.example/"), "a.example left the list");
+        assert_eq!(vc.update(|_, cx| baaz.read(cx).active_page_count(cx)), 1, "the page is still open");
+        // The ✕ on the page on screen closes it.
+        vc.update(|_, cx| pane.update(cx, |p, cx| p.remove_recent_page(0, cx)));
+        vc.run_until_parked();
+        draw_shell(&mut *vc, &baaz);
+        vc.update(|_, cx| {
+            let h = baaz.read(cx);
+            let now = h.browser.read(cx).session_page("s-1").expect("the pane opens a fresh page");
+            assert_ne!(now.entity_id(), page.entity_id(), "the old page closed");
+            let owner = crate::browser::Owner::Session("s-1".into());
+            let tabs = h.browser.read(cx).tabs.tabs_of(&owner).iter().map(|t| t.url.clone()).collect::<Vec<_>>();
+            assert!(tabs.iter().all(|u| crate::browser::tabs::is_blank_url(u)), "only the fresh blank tab: {tabs:?}");
+            assert_eq!(h.active_page_count(cx), 0, "no page count for a blank page");
+            assert!(!h.session_page_counts(cx).iter().any(|(id, _)| id == "s-1"), "the row's N pages goes");
+        });
+        restore_state(state);
+    }
+
     /// B11b: opening the palette — and cancelling it — keeps the Settings
     /// page exactly where it was.
     #[gpui::test]

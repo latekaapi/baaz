@@ -134,14 +134,15 @@ impl Harness {
         }
     }
 
-    /// `session_new` (owner 2026-11-28): a new top-level session the person
-    /// drives, with the agent's prompt waiting in its composer, unsent. It
-    /// opens in the background like a worker ([`Self::open_worker`]) — its
-    /// own sidebar row, the person stays where they are — but carries no
-    /// task and no lead: nothing checks it or wakes the caller. It opens in
-    /// the caller's folder, on the caller's provider unless another is
-    /// named, in the caller's permission mode. The prompt lands when the
-    /// person opens it (a parcel keyed to its id), and a toast offers Open.
+    /// `session_new` (owner 2026-11-28, twice): a new session that runs the
+    /// agent's prompt at once, nested under the session that opened it in
+    /// the sidebar (the `opened` table keeps that across restarts). It
+    /// opens in the background like a worker ([`Self::open_worker`]) — the
+    /// person stays where they are — but carries no task: nothing checks it
+    /// or wakes the caller. It opens in the caller's folder, on the
+    /// caller's provider unless another is named, in the caller's
+    /// permission mode. With `draft` the prompt instead waits in its
+    /// composer, unsent (a parcel keyed to its id). A toast offers Open.
     fn session_new_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let Some(prompt) = text(&call.params, "prompt").filter(|p| !p.trim().is_empty()) else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "give the prompt the new session should start from"))));
@@ -164,21 +165,72 @@ impl Harness {
         let project = self.session_list.read(cx).projects.resolve(Some(&root), None).map(|p| p.id.clone());
         let title = text(&call.params, "title").filter(|t| !t.trim().is_empty());
         let model = text(&call.params, "model");
+        // Owner 2026-11-28: the new session runs the prompt at once, nested
+        // under the session that opened it; only a draft the person asked
+        // for waits unsent in its composer.
+        let draft = call.params.get("draft").and_then(Value::as_bool).unwrap_or(false);
+        let opener = call.session.clone();
         self.run_on_main(cx, move |this, window, cx| {
             this.open_worker(provider_id, model, mode, project, root, move |this, opened, cx| match opened {
                 Ok(id) => {
                     if let Some(title) = title.clone() {
                         this.set_override(&id, |meta| meta.name = Some(title), cx);
                     }
-                    this.browser.update(cx, |browser, _| browser.hold_parcel_for(&id, crate::browser::Parcel::Text(prompt.clone())));
+                    this.session_list.update(cx, |list, cx| list.set_worker_lead(&id, &opener, cx));
+                    let (row, by, at) = (id.clone(), opener.clone(), baaz_core::clock::now_ms() as i64);
+                    cx.background_spawn(async move {
+                        crate::db::call(crate::db::path(), move |opened| {
+                            if let Err(why) = baaz_core::db::opened::record(&opened.conn, &row, &by, at) {
+                                crate::baaz_log!("orchestra: session_new {row} not recorded ({why})");
+                            }
+                        });
+                    })
+                    .detach();
                     let headline = format!("New session: {}", title.clone().unwrap_or_else(|| prompt.chars().take(48).collect()));
-                    this.overlays.update(cx, |o, cx| o.toast_open(headline, "Your prompt waits in its composer, unsent.", &id, cx));
-                    crate::baaz_log!("orchestra: session_new {id} for {}", call.session);
-                    call.answer(Ok(json!({"session": id, "state": "opened; the prompt waits in its composer, unsent, for the person to review and send"})));
+                    let state = if draft {
+                        this.browser.update(cx, |browser, _| browser.hold_parcel_for(&id, crate::browser::Parcel::Text(prompt.clone())));
+                        this.overlays.update(cx, |o, cx| o.toast_open(headline, "Your prompt waits in its composer, unsent.", &id, cx));
+                        "opened under yours; the prompt waits in its composer, unsent, for the person to review and send"
+                    } else {
+                        if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &id, cx) {
+                            runtime.update(cx, |rt, cx| rt.send_or_queue(prompt.clone(), cx));
+                        }
+                        this.overlays.update(cx, |o, cx| o.toast_open(headline, "Working on your prompt.", &id, cx));
+                        "opened under yours and working on the prompt; the person sees it in the sidebar. Its result is not sent back to you (that is delegate)"
+                    };
+                    crate::baaz_log!("orchestra: session_new {id} for {opener} (draft {draft})");
+                    call.answer(Ok(json!({"session": id, "state": state})));
                 }
                 Err(why) => call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("the new session did not open: {why}"))))),
             }, window, cx);
         });
+    }
+
+    /// The models an agent may name for `id` (owner 2026-11-28: with
+    /// none listed, an agent shelled out to `codex --help` for a minute to
+    /// find one): Claude Code's known aliases; otherwise what an open
+    /// session of that provider's catalog lists, else (Codex) the ids an
+    /// earlier `model/list` read in this run named. Each `{id, name,
+    /// default}`; empty when nothing has been read yet.
+    fn models_for(&self, id: crate::providers::ProviderId, cx: &gpui::App) -> Vec<Value> {
+        if id.as_str() == "claude-code" {
+            return baaz_core::providers::claude_code_models().iter().map(|m| json!({"id": m.id})).collect();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut rows: Vec<Value> = self
+            .registry
+            .live(self.active.as_ref())
+            .iter()
+            .map(|view| view.read(cx).rt(cx))
+            .filter(|rt| rt.provider_kind() == id)
+            .flat_map(|rt| rt.listed_models())
+            .filter(|(model, _, _)| seen.insert(model.clone()))
+            .map(|(model, name, default)| json!({"id": model, "name": name, "default": default}))
+            .collect();
+        if rows.is_empty() && id == crate::providers::ProviderId::Codex {
+            rows = provider_codex::cached_model_ids().into_iter().map(|model| json!({"id": model})).collect();
+        }
+        rows
     }
 
     /// `agents_available`: per provider, whether it can take a task now.
@@ -193,14 +245,14 @@ impl Harness {
                 let signed_in = status.is_some_and(|s| matches!(s.auth, Auth::SignedIn { .. }));
                 let billing = status.map(|s| s.auth.billing_mode());
                 let enabled = baaz_core::provider_status::provider_enabled(id);
-                let models: Vec<&str> = if id.as_str() == "claude-code" { baaz_core::providers::claude_code_models().iter().map(|m| m.id).collect() } else { Vec::new() };
+                let models = self.models_for(id, cx);
                 json!({
                     "provider": id.as_str(),
                     "name": id.label(),
                     "ready": installed && signed_in && enabled,
                     "signed_in": signed_in,
                     "billing": billing.map(|b| format!("{b:?}").to_lowercase()),
-                    "models": if models.is_empty() { json!("the provider's own (pass a model id it knows, or omit for its default)") } else { json!(models) },
+                    "models": if models.is_empty() { json!("not read yet: omit model for the provider's default") } else { json!(models) },
                     "steers": baaz_core::providers::capability_state(id, provider::Capability::SteerTurn).allows_attempt(),
                 })
             })
