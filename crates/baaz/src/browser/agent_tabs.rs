@@ -14,6 +14,17 @@ impl Harness {
         let owner = Owner::Session(session.clone());
         let tab_id = call.params.get("tab").and_then(Value::as_u64).map(TabId);
         let mine = |this: &Self, id: TabId| this.browser.read(cx).tabs.get(id).is_some_and(|tab| tab.owner == owner);
+        // A refusal says what to do instead: the person's own tab is read
+        // and acted on through the other tools, never managed here (owner
+        // 2026-11-29: a chat refused `activate` on the tab it was shown
+        // gave up on the link it had just read there).
+        let refused = |this: &Self| match tab_id.filter(|id| this.browser.read(cx).tabs.get(*id).is_some()) {
+            Some(id) => format!(
+                "tab {} is the person's, not this session's: read it and act on it with tab={} in the other browser tools. To open one of its links in a tab of your own, browser_tabs op=open with the link's address from browser_snapshot",
+                id.0, id.0
+            ),
+            None => String::from("no such tab in this session: browser_tabs lists them"),
+        };
         let outcome: Result<Value, String> = match call.params.get("op").and_then(Value::as_str).unwrap_or("list") {
             "list" => {
                 let current = self.browser.read(cx).tabs.active_of(&owner, None);
@@ -70,7 +81,7 @@ impl Harness {
                     }
                     Ok(json!({"closed": id.0}))
                 }
-                None => Err(String::from("no such tab in this session: browser_tabs lists them")),
+                None => Err(refused(self)),
             },
             "activate" => match tab_id.filter(|id| mine(self, *id)) {
                 Some(id) => {
@@ -81,7 +92,7 @@ impl Harness {
                     self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
                     Ok(json!({"current": id.0}))
                 }
-                None => Err(String::from("no such tab in this session: browser_tabs lists them")),
+                None => Err(refused(self)),
             },
             "name" => match tab_id.filter(|id| mine(self, *id)) {
                 Some(id) => {
@@ -91,7 +102,7 @@ impl Harness {
                     self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
                     Ok(json!({"named": id.0}))
                 }
-                None => Err(String::from("no such tab in this session: browser_tabs lists them")),
+                None => Err(refused(self)),
             },
             other => Err(format!("unknown op {other}: list, open, close, activate or name")),
         };

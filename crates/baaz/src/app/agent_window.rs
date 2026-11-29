@@ -96,7 +96,10 @@ pub(crate) fn quick_actions() -> Vec<(gpui::SharedString, gpui::SharedString)> {
 pub(crate) fn page_prompt(ask: &str, page: Option<(u64, &str, &str)>) -> String {
     // Browse where the person can see it: Baaz's own tabs land in this
     // chat's task folder; WebFetch and WebSearch pages are never shown
-    // (seen live: Haiku reached for WebFetch on a research ask).
+    // (seen live: Haiku reached for WebFetch on a research ask, and again
+    // on 29 Nov). Words alone did not hold it, so a Claude Code browser
+    // chat also launches without those tools
+    // (the Claude Code adapter's `BROWSER_CHAT_DISALLOWED_TOOLS`).
     let how = "Browse with the Baaz browser tools (browser_tabs to open each site in its own tab, then browser_read) so I can see the pages; don't use WebFetch or WebSearch.";
     match page {
         Some((tab, title, url)) => format!(

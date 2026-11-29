@@ -120,7 +120,7 @@ pub fn is_side_workspace_root(root: &str) -> bool {
     let root = crate::projects::canonical_cached(root);
     // A browser chats' workspace from any state dir (a check run's own
     // included) reads as one too.
-    if std::path::Path::new(&root).file_name().is_some_and(|name| name == crate::browser_prefs::BROWSER_CHATS_DIR) {
+    if provider::child_env::is_browser_chat_dir(std::path::Path::new(&root)) {
         return true;
     }
     [crate::store::support_dir(), crate::store::default_support_dir()]

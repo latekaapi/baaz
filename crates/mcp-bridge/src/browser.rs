@@ -58,7 +58,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     vec![
         def(
             "browser_tabs",
-            "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. Tabs a session opens appear as its task folder in Browse. The person sees them.",
+            "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. Tabs a session opens appear as its task folder in Browse. The person sees them. A tab the person shared with you stays theirs: read and act on it with `tab` in the other tools; to open one of its links, open the link's address here.",
             json!({"type": "object", "required": ["op"], "properties": {
                 "op": {"type": "string", "enum": ["list", "open", "close", "activate", "name"]},
                 "tab": {"type": "integer"},
@@ -75,7 +75,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "browser_snapshot",
-            "Read the page as an accessibility tree, one element per line, with [ref=eN] handles for browser_act. Refs last until the page navigates. Read-only.",
+            "Read the page as an accessibility tree, one element per line, with [ref=eN] handles for browser_act. A link ends with `→ address` (a path on the page's own site). Refs last until the page navigates. Read-only.",
             with_tab(json!({"type": "object", "properties": {
                 "interactive": {"type": "boolean", "description": "Only elements that can be acted on."},
                 "scope": {"type": "string", "description": "Only this ref's subtree."},

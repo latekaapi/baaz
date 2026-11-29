@@ -80,6 +80,9 @@ struct Node<'a> {
     backend: Option<i64>,
     ignored: bool,
     states: Vec<String>,
+    /// A link's address, or the page's own on its root (Chromium gives both
+    /// as the `url` property, absolute).
+    url: Option<&'a str>,
 }
 
 fn field_str<'a>(node: &'a Value, key: &str) -> &'a str {
@@ -112,6 +115,43 @@ fn states_of(node: &Value) -> Vec<String> {
     out
 }
 
+/// The node's `url` property.
+fn url_of(node: &Value) -> Option<&str> {
+    node.get("properties")?
+        .as_array()?
+        .iter()
+        .find(|property| property.get("name").and_then(Value::as_str) == Some("url"))?
+        .pointer("/value/value")?
+        .as_str()
+}
+
+/// Where a link goes, as an agent needs it to open the link itself (owner
+/// 2026-11-29: with only `[ref=eN]`, a chat asked to open a link in a new
+/// tab guessed addresses and fetched 404s). A link on the page's own site
+/// shortens to its path; `javascript:` and a jump within the page say
+/// nothing.
+fn link_target(url: &str, page: Option<&str>) -> Option<String> {
+    let url = url.trim();
+    if url.is_empty() || url.starts_with("javascript:") {
+        return None;
+    }
+    let before_hash = |text: &str| text.split('#').next().unwrap_or("").to_owned();
+    if let Some(page) = page {
+        if url.contains('#') && before_hash(url) == before_hash(page) {
+            return None;
+        }
+        // The page's origin: `scheme://host[:port]`, up to the path.
+        if let Some(at) = page.find("://").map(|at| at + 3) {
+            let end = page[at..].find('/').map(|slash| at + slash).unwrap_or(page.len());
+            let origin = &page[..end];
+            if let Some(path) = url.strip_prefix(origin).filter(|rest| rest.is_empty() || rest.starts_with('/')) {
+                return Some(one_line(if path.is_empty() { "/" } else { path }, 300));
+            }
+        }
+    }
+    Some(one_line(url, 300))
+}
+
 fn parse(nodes: &[Value]) -> (HashMap<&str, Node<'_>>, Vec<&str>) {
     let mut map = HashMap::with_capacity(nodes.len());
     let mut roots = Vec::new();
@@ -139,6 +179,7 @@ fn parse(nodes: &[Value]) -> (HashMap<&str, Node<'_>>, Vec<&str>) {
                 backend: raw.get("backendDOMNodeId").and_then(Value::as_i64),
                 ignored: raw.get("ignored").and_then(Value::as_bool).unwrap_or(false),
                 states: states_of(raw),
+                url: url_of(raw),
             },
         );
     }
@@ -159,6 +200,8 @@ struct Walk<'a, 'r> {
     interactive: bool,
     frames: &'a HashMap<i64, Vec<&'a str>>,
     frame_maps: &'a [HashMap<&'a str, Node<'a>>],
+    /// The page's own address, which a same-site link is shortened against.
+    page: Option<&'a str>,
     seen: HashSet<&'a str>,
     out: Vec<String>,
 }
@@ -211,6 +254,9 @@ impl<'a> Walk<'a, '_> {
                 if let Some(backend) = node.backend.filter(|_| actionable) {
                     line.push_str(&format!(" [ref={}]", self.refs.ref_for(backend)));
                 }
+                if let Some(target) = self.target_of(node) {
+                    line.push_str(&format!(" \u{2192} {target}"));
+                }
                 self.out.push(line);
                 child_depth = depth + 1;
             }
@@ -236,6 +282,12 @@ impl<'a> Walk<'a, '_> {
 }
 
 impl<'a> Walk<'a, '_> {
+    /// A link's ` → address` (see [`link_target`]); nothing for any other role.
+    fn target_of(&self, node: &Node<'_>) -> Option<String> {
+        (node.role == "link").then_some(())?;
+        link_target(node.url?, self.page)
+    }
+
     /// One cell's content on a row's line: a control as `role "name"
     /// [ref=eN]`, text as its words, everything else by its children.
     fn inline(&mut self, id: &'a str, map: &'a HashMap<&'a str, Node<'a>>, words: &mut Vec<String>) {
@@ -250,6 +302,9 @@ impl<'a> Walk<'a, '_> {
             let mut word = format!("{} {}", node.role, serde_json::Value::String(one_line(node.name, 80)));
             if let Some(backend) = node.backend {
                 word.push_str(&format!(" [ref={}]", self.refs.ref_for(backend)));
+            }
+            if let Some(target) = self.target_of(node) {
+                word.push_str(&format!(" \u{2192} {target}"));
             }
             words.push(word);
             return;
@@ -299,11 +354,13 @@ pub fn render(frames: &[FrameTree<'_>], refs: &mut RefTable, options: &SnapshotO
     let maps: Vec<HashMap<&str, Node<'_>>> = parsed.iter().map(|(map, _)| clone_map(map)).collect();
     let mut lines = Vec::new();
     if let Some(main_index) = frames.iter().position(|frame| frame.owner.is_none()) {
+        let page = parsed[main_index].1.iter().find_map(|root| parsed[main_index].0.get(root).and_then(|node| node.url));
         let mut walk = Walk {
             refs,
             interactive: options.interactive,
             frames: &owners,
             frame_maps: &maps,
+            page,
             seen: HashSet::new(),
             out: Vec::new(),
         };
@@ -342,6 +399,7 @@ fn clone_map<'a>(map: &HashMap<&'a str, Node<'a>>) -> HashMap<&'a str, Node<'a>>
                     backend: node.backend,
                     ignored: node.ignored,
                     states: node.states.clone(),
+                    url: node.url,
                 },
             )
         })
@@ -547,6 +605,55 @@ mod tests {
                 "- link \"Back\" [ref=e3]",
             ]
         );
+    }
+
+    /// A link says where it goes, so an agent can open it in a tab of its
+    /// own (owner 2026-11-29: an HN title had only a ref, and the chat
+    /// guessed the article's address four times). Shaped as Chromium gives
+    /// it: `url` is a property, absolute, on the links and on the root.
+    #[test]
+    fn a_link_carries_its_address_and_a_same_site_one_its_path() {
+        let url = |href: &str| json!([{"name": "url", "value": {"type": "string", "value": href}}]);
+        let with = |mut value: Value, href: &str| {
+            value["properties"] = url(href);
+            value
+        };
+        let nodes = vec![
+            with(node("1", "RootWebArea", "Hacker News", 1, &["2", "8", "9"], None), "https://news.ycombinator.com/news"),
+            node("2", "row", "8. Does Task Framing Change How Claude Code Works?", 2, &["3", "4"], Some("1")),
+            node("3", "cell", "8.", 3, &["10"], Some("2")),
+            node("10", "StaticText", "8.", 10, &[], Some("3")),
+            node("4", "cell", "", 4, &["5", "6"], Some("2")),
+            with(node("5", "link", "Does Task Framing Change How Claude Code Works?", 5, &[], Some("4")), "https://xinyadu.github.io/papers/framing.html"),
+            with(node("6", "link", "366 comments", 6, &[], Some("4")), "https://news.ycombinator.com/item?id=46100000"),
+            with(node("8", "link", "More", 8, &[], Some("1")), "javascript:void(0)"),
+            with(node("9", "link", "Top", 9, &[], Some("1")), "https://news.ycombinator.com/news#top"),
+        ];
+        let mut refs = RefTable::default();
+        let shot = snap(&nodes, &mut refs, SnapshotOptions::default());
+        assert_eq!(
+            shot.lines,
+            vec![
+                "- row: 8. | link \"Does Task Framing Change How Claude Code Works?\" [ref=e1] \u{2192} https://xinyadu.github.io/papers/framing.html link \"366 comments\" [ref=e2] \u{2192} /item?id=46100000",
+                "- link \"More\" [ref=e3]",
+                "- link \"Top\" [ref=e4]",
+            ]
+        );
+        let interactive = snap(&nodes, &mut RefTable::default(), SnapshotOptions { interactive: true, ..SnapshotOptions::default() });
+        assert!(interactive.text.contains("[ref=e1] \u{2192} https://xinyadu.github.io/papers/framing.html"), "{}", interactive.text);
+    }
+
+    #[test]
+    fn link_targets_drop_scripts_and_jumps_and_shorten_the_same_site() {
+        let page = Some("https://example.com/a/b?x=1");
+        assert_eq!(link_target("https://example.com/c", page).as_deref(), Some("/c"));
+        assert_eq!(link_target("https://example.com", page).as_deref(), Some("/"));
+        assert_eq!(link_target("https://example.com.evil.test/c", page).as_deref(), Some("https://example.com.evil.test/c"));
+        assert_eq!(link_target("https://other.org/c#part", page).as_deref(), Some("https://other.org/c#part"));
+        assert_eq!(link_target("https://example.com/a/b?x=1#top", page), None);
+        assert_eq!(link_target("javascript:void(0)", page), None);
+        assert_eq!(link_target("", page), None);
+        assert_eq!(link_target("https://other.org/c", None).as_deref(), Some("https://other.org/c"));
     }
 
     #[test]

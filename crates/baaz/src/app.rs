@@ -6486,6 +6486,36 @@ mod tests {
     /// list and keeps the page; the ✕ on the address on screen closes the
     /// page — the pane shows "No page yet" and the row's "1 page" goes.
     #[gpui::test]
+    fn browser_tabs_on_the_persons_tab_says_what_to_do_instead(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("tabs-persons-tab");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        let theirs = vc.update(|_, cx| {
+            baaz.update(cx, |h, cx| {
+                h.ensure_tabs_loaded(cx);
+                h.browser.update(cx, |b, _| b.tabs.open(None, crate::browser::Owner::Person, "https://news.ycombinator.com/", None))
+            })
+        });
+        let call = |vc: &mut gpui::VisualTestContext, params: serde_json::Value| -> serde_json::Value {
+            let (reply, answers) = std::sync::mpsc::channel();
+            let call = crate::terminal::service::TabsCall { session: "chat-1".into(), params, id: serde_json::json!(1), reply };
+            vc.update(|_, cx| baaz.update(cx, |h, cx| h.agent_tabs_call(call, cx)));
+            serde_json::from_str(&answers.recv().expect("an answer")).expect("json")
+        };
+        // The person's tab: what to do instead, not "no such tab".
+        let answer = call(&mut *vc, serde_json::json!({"op": "activate", "tab": theirs.0}));
+        let text = answer.to_string();
+        assert!(text.contains(&format!("tab {} is the person's", theirs.0)), "{text}");
+        assert!(text.contains("op=open with the link's address"), "{text}");
+        // A tab that is nowhere stays the plain refusal.
+        let answer = call(&mut *vc, serde_json::json!({"op": "close", "tab": 99_999}));
+        assert!(answer.to_string().contains("no such tab in this session"), "{answer}");
+    }
+
+    #[gpui::test]
     fn recent_pages_remove_and_close_page(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("right-page-close");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));

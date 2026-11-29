@@ -159,6 +159,18 @@ pub fn state_dir() -> PathBuf {
     home.join("Library").join("Application Support").join("baaz")
 }
 
+/// The folder browser chats start in, under Baaz's state dir. Not
+/// `side-sessions`: a session there is taken for a throwaway side session.
+/// Here, not in the core, because an adapter launches a browser chat
+/// differently ([`is_browser_chat_dir`]).
+pub const BROWSER_CHATS_DIR: &str = "browser-chats";
+
+/// Whether `cwd` is a browser chat's folder. By its name, so a check run's
+/// own state dir counts too, as the core's `is_side_workspace_root` reads it.
+pub fn is_browser_chat_dir(cwd: &std::path::Path) -> bool {
+    cwd.file_name().is_some_and(|name| name == BROWSER_CHATS_DIR)
+}
+
 /// Create `dir` and symlink each `names` entry from `owner_root/name` to
 /// `dir/name` when the source exists and the target is absent. Idempotent:
 /// a second run changes nothing. Never overwrites (an existing file, dir

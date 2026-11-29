@@ -397,16 +397,30 @@ pub fn token_settings() -> serde_json::Map<String, serde_json::Value> {
 
 /// Built-in tools Baaz leaves out (docs/85 10.6): `NotebookEdit`, whose
 /// definition costs tokens every turn and which Baaz's sessions never need.
-/// WebFetch and WebSearch stay until the bench (17.2) decides.
+/// WebFetch and WebSearch stay until the bench (17.2) decides, except in a
+/// browser chat ([`BROWSER_CHAT_DISALLOWED_TOOLS`]).
 pub const DISALLOWED_TOOLS: &[&str] = &["NotebookEdit"];
 
-/// `--disallowedTools <tools>` on the launch, once.
+/// What a browser chat also goes without: fetching and searching out of the
+/// person's sight. Its pages are Baaz's tabs, which the person watches and
+/// which ask nothing to read. Asking in the prompt was not enough (owner
+/// 2026-11-29: a Haiku chat fetched five addresses, and each asked to be
+/// allowed).
+pub const BROWSER_CHAT_DISALLOWED_TOOLS: &[&str] = &["WebFetch", "WebSearch"];
+
+/// `--disallowedTools <tools>` on the launch, once: [`DISALLOWED_TOOLS`],
+/// and in a browser chat's folder [`BROWSER_CHAT_DISALLOWED_TOOLS`] too.
 pub fn with_token_flags(mut launch: SessionLaunch) -> SessionLaunch {
     if let Some(at) = launch.argv.iter().position(|arg| arg == "--disallowedTools") {
         launch.argv.drain(at..(at + 2).min(launch.argv.len()));
     }
+    let browser_chat = launch.cwd.as_deref().is_some_and(|cwd| provider::child_env::is_browser_chat_dir(std::path::Path::new(cwd)));
+    let mut tools = DISALLOWED_TOOLS.to_vec();
+    if browser_chat {
+        tools.extend_from_slice(BROWSER_CHAT_DISALLOWED_TOOLS);
+    }
     launch.argv.push("--disallowedTools".into());
-    launch.argv.push(DISALLOWED_TOOLS.join(","));
+    launch.argv.push(tools.join(","));
     launch
 }
 
@@ -1250,6 +1264,24 @@ mod tests {
         assert!(model_lacks_auto("sonnet", Some(&row(Some(false)))));
         assert!(!model_lacks_auto("haiku", Some(&row(Some(true)))));
         assert!(model_lacks_auto("haiku", Some(&row(None))), "an answer silent on auto falls back to the family");
+    }
+
+    /// A browser chat launches without WebFetch and WebSearch; any other
+    /// session keeps them (owner 2026-11-29).
+    #[test]
+    fn a_browser_chat_goes_without_fetch_and_search() {
+        let tools = |cwd: Option<&str>| {
+            let mut launch = argv_for_resume("sess-9", None, None, None);
+            launch.cwd = cwd.map(str::to_owned);
+            let launch = with_token_flags(with_token_flags(launch));
+            assert_eq!(launch.argv.iter().filter(|arg| *arg == "--disallowedTools").count(), 1);
+            let at = launch.argv.iter().position(|arg| arg == "--disallowedTools").expect("the flag");
+            launch.argv[at + 1].clone()
+        };
+        assert_eq!(tools(Some("/Users/me/Library/Application Support/baaz/browser-chats")), "NotebookEdit,WebFetch,WebSearch");
+        assert_eq!(tools(Some("/Users/me/Projects/app")), "NotebookEdit");
+        assert_eq!(tools(Some("/Users/me/Projects/browser-chats-old")), "NotebookEdit");
+        assert_eq!(tools(None), "NotebookEdit");
     }
 
     /// docs/85 16.2: one `--add-dir`, and a flag after it (it is variadic).
