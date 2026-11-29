@@ -208,6 +208,15 @@ impl SessionView {
         }
     }
 
+    /// An external drag ended anywhere but on this column — it left the
+    /// window, was cancelled, or dropped on the right pane or the sidebar
+    /// ([`crate::app::Harness::end_file_drag`]): take the overlay down
+    /// (F-028: nothing did, so it stood until the next drop here).
+    /// No notify: the root composes the overlay every frame.
+    pub(crate) fn end_drag_over(&mut self) {
+        self.dragging = false;
+    }
+
     /// An external drop landed: take the overlay down and attach the paths.
     pub(crate) fn drop_external(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         self.dragging = false;

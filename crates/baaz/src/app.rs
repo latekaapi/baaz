@@ -3972,8 +3972,10 @@ impl Harness {
                     .child(band)
                     .children(overlay)
                     // gpui reports an external drag only while it moves, so
-                    // that is what raises the overlay; the drop takes it
-                    // down again.
+                    // that is what raises the overlay; a drop here takes it
+                    // down again, and any other end of the drag (it left the
+                    // window, was cancelled, dropped elsewhere) through the
+                    // root's `end_file_drag` (F-028).
                     .on_drag_move(cx.listener(
                         |this: &mut Self, _: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
                             // Z7a: an external drag covers the browser pane —
@@ -4175,6 +4177,16 @@ impl Harness {
             && !self.settings_open(cx)
             && !self.skills_open(cx)
             && self.pending_switch_dest(cx).is_none()
+    }
+
+    /// An external file drag ended without landing on the session column:
+    /// the drop cover the drag raised comes off every pane page, and the
+    /// column's overlay comes down (F-028). Idempotent.
+    pub(crate) fn end_file_drag(&mut self, cx: &mut Context<Self>) {
+        // No notify: gpui redraws the window after the exit or the drop,
+        // and the root composes the overlay and the occlusion every frame.
+        self.browser.update(cx, |browser, _| browser.drop_cover = false);
+        self.with_session(cx, |view, _| view.end_drag_over());
     }
 
     pub(crate) fn with_session(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut SessionView, &mut Context<SessionView>)) {
@@ -4618,6 +4630,13 @@ impl Render for Harness {
         crate::sidebar_view::note_baaz_render();
         crate::log::note_root_render();
         self.trace_root_frame(cx);
+        // F-028: the drop cover lasts only while a drag does. However the
+        // drag ended — even where no element heard the exit — a cover with
+        // no drag behind it comes off before this frame composes the
+        // column's overlay and decides which pages show.
+        if self.browser.read(cx).drop_cover && !cx.has_active_drag() {
+            self.end_file_drag(cx);
+        }
         // The connect screen owns the whole window on a first run; the shell
         // is not built behind it. Any other launch renders the shell at once:
         // a slow or signed-out Muse never gates the window.
@@ -4935,6 +4954,13 @@ impl Render for Harness {
                         this.release_browser_keyboard_on_mouse_down(event, window, cx);
                     },
                 ))
+                // F-028: a file drag that leaves the window, or drops where
+                // the session column's own drop does not catch it (the right
+                // pane, the sidebar), ends the drop cover and the column's
+                // overlay. Only the column's drop used to, so a cancelled
+                // drag kept every session's Page hidden.
+                .on_file_drop_exit(cx.listener(|this, _: &gpui::FileDropEvent, _, cx| this.end_file_drag(cx)))
+                .on_drop(cx.listener(|this, _: &ExternalPaths, _, cx| this.end_file_drag(cx)))
                 .on_action(cx.listener(|this, _: &OpenModelMenu, _, cx| this.open_picker(MenuKind::Model, cx)))
                 .on_action(cx.listener(|this, _: &OpenEffortMenu, _, cx| this.open_picker(MenuKind::Effort, cx)))
                 .on_action(cx.listener(|this, _: &ToggleAgentLine, window, cx| this.toggle_agent_card(window, cx)))

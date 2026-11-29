@@ -3353,4 +3353,45 @@ mod tests {
         assert!(super::opens_in_page("report.pdf"));
         assert!(!super::opens_in_page("notes.md"));
     }
+
+    /// F-028: the file-drop cover lasts only while the drag does. A drag
+    /// that leaves the window, or drops where the session column does not
+    /// catch it, used to leave the cover up for good — every session's Page
+    /// hidden under its URL until the next drop on the column.
+    #[gpui::test]
+    fn a_file_drag_that_ends_elsewhere_uncovers_the_page(cx: &mut TestAppContext) {
+        use gpui::{ExternalPaths, FileDropEvent, PlatformInput};
+        let state = hermetic_harness_dir("drop-cover");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (baaz, vc) = cx.add_window_view(|window, cx| {
+            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+        });
+        vc.run_until_parked();
+        let at = gpui::point(gpui::px(700.0), gpui::px(400.0));
+        let paths = || ExternalPaths(vec![state.2.join("dragged.txt")].into());
+        let drop = |vc: &mut gpui::VisualTestContext, event: FileDropEvent| {
+            vc.update(|window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+            });
+            vc.run_until_parked();
+        };
+        // What the column's drag-move does while a drag is over it.
+        let raise = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |browser, _| browser.drop_cover = true)));
+        };
+        let covered = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).drop_cover);
+        for (name, end) in [("left the window", FileDropEvent::Exited), ("dropped elsewhere", FileDropEvent::Submit { position: at })] {
+            drop(vc, FileDropEvent::Entered { position: at, paths: paths() });
+            raise(vc);
+            drop(vc, FileDropEvent::Pending { position: at });
+            vc.update(|window, _| window.refresh());
+            vc.run_until_parked();
+            assert!(covered(vc), "{name}: the cover stands while the drag is over the window");
+            drop(vc, end);
+            vc.update(|window, _| window.refresh());
+            vc.run_until_parked();
+            assert!(!covered(vc), "{name}: the cover comes off when the drag ends");
+        }
+        restore_harness_dir(state);
+    }
 }

@@ -99,8 +99,9 @@ pub(crate) fn browser_visible(inputs: BrowserVisibility) -> bool {
 
 /// `base` as the Browse centre page reads it: its tab and liveness, its own
 /// chrome popovers, and not the file-drop overlay, which Browse never draws:
-/// the flag can stand stale from Sessions (a drag that left the window), and
-/// a stale cover would freeze the page under nothing. (The composer's `+`
+/// a drag over Sessions raises it, and it comes off only when the drag ends
+/// (`Harness::end_file_drag`, F-028), so a cover left from a drag still in
+/// flight would freeze the centre's page under nothing. (The composer's `+`
 /// menu cannot stand stale: a mode switch closes the menus on the overlay
 /// stack, `Harness::set_mode`.)
 pub(super) fn centre_visibility(base: BrowserVisibility, shown: bool, live: bool, chrome_popover_open: bool) -> BrowserVisibility {
