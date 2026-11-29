@@ -1806,18 +1806,13 @@ impl SettingsPage {
             });
         let tabs_index = match agents.your_tabs {
             YourTabs::Yes => 0,
-            YourTabs::AskFirst => 1,
-            YourTabs::ReadOnly => 2,
+            YourTabs::ReadOnly => 1,
         };
-        let tabs = segmented("settings-agents-tabs", vec!["Yes".into(), "Ask first".into(), "Read only".into()], tabs_index)
+        let tabs = segmented("settings-agents-tabs", vec!["Yes".into(), "Read only".into()], tabs_index)
             .accessibility_label("Your own tabs")
             .on_select({
                 let set = cx.listener(|_: &mut Self, index: &usize, _, cx| {
-                    let tabs = match *index {
-                        0 => YourTabs::Yes,
-                        1 => YourTabs::AskFirst,
-                        _ => YourTabs::ReadOnly,
-                    };
+                    let tabs = if *index == 0 { YourTabs::Yes } else { YourTabs::ReadOnly };
                     crate::layout::Layout::update(cx, |layout| layout.agents.your_tabs = tabs);
                 });
                 move |index, w, cx| set(&index, w, cx)
@@ -1832,7 +1827,7 @@ impl SettingsPage {
             row(
                 "settings-agents-tabs-row",
                 "Your own tabs",
-                "Whether a chat may use tabs you opened, not just its own. \u{201C}This page\u{201D} on the line lends the one you're on.",
+                "Yes: a chat works in the tab you're on and asks nothing for it. Read only: it reads your tabs and never acts on them.",
                 tabs.into_any_element(),
             ),
         ];

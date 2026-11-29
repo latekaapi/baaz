@@ -11,6 +11,7 @@
 //! sidebar; the line, the card and its task folder reach it.
 
 use gpui::{AppContext as _, Context, Window};
+use crate::layout::LayoutGlobal as _;
 
 use super::Harness;
 use crate::browser::assistant::{self, ModelChoice};
@@ -87,16 +88,16 @@ impl Harness {
         }
     }
 
-    /// Make `view` the chat on the line and subscribe it (docs/81 A F5).
-    /// One chat at a time on the line; the one it replaces keeps its record
-    /// and its task folder, and — while it has work in hand — its view, in
-    /// the parked MRU, so its child is not killed mid-turn (F7). An idle
-    /// replaced chat parks too and is capped like any idle view.
+    /// Make `view` the card's chat and subscribe it (docs/81 A F5). One
+    /// chat at a time in the card; the one it replaces parks in the MRU —
+    /// busy, so its child is not killed mid-turn (F7), or idle, since with
+    /// one chat per tab (owner 2026-11-29) the person comes back to its tab
+    /// and finds it there. Idle parked views are capped like any other.
     pub(crate) fn set_browser_chat(&mut self, view: gpui::Entity<SessionView>, cx: &mut Context<Self>) {
         // Shown again from its folder: it leaves the MRU for the line.
         self.registry.forget_view(&view);
         if let Some(old) = self.registry.replace_browser_chat(view.clone()).filter(|old| *old != view) {
-            if old.read(cx).rt(cx).must_stay_alive() && self.active.as_ref() != Some(&old) {
+            if self.active.as_ref() != Some(&old) {
                 let id = old.read(cx).rt(cx).session_id.clone();
                 self.registry.park(id, old, cx);
             }
@@ -109,5 +110,111 @@ impl Harness {
     /// Whether `session` is a browser chat (by its record).
     pub(crate) fn is_browser_chat(&self, session: &str, cx: &gpui::App) -> bool {
         self.session_list.read(cx).overrides.get(session).is_some_and(|meta| meta.browser_chat)
+    }
+}
+
+/// One chat per tab (owner 2026-11-29): which chat a tab has, the card
+/// following the tab in front, and a chat ending with its last tab.
+impl Harness {
+    /// The browser chat `tab` has, if any.
+    pub(crate) fn chat_of_tab(&self, tab: crate::browser::TabId, cx: &gpui::App) -> Option<String> {
+        self.browser.read(cx).agent_window.tab_chats.get(&tab).cloned()
+    }
+
+    /// The tabs `session`'s chat has, in tab order.
+    pub(crate) fn tabs_of_chat(&self, session: &str, cx: &gpui::App) -> Vec<crate::browser::TabId> {
+        let browser = self.browser.read(cx);
+        browser.tabs.tabs.iter().map(|tab| tab.id).filter(|id| browser.agent_window.tab_chats.get(id).is_some_and(|chat| chat == session)).collect()
+    }
+
+    /// Give `tab` (one of the person's tabs, its page built) to `session`'s
+    /// chat: the chat may read and act on it (read only under Settings ›
+    /// Browser › Agents › Your own tabs › Read only), and with `current` it
+    /// is the page the chat's tools use when they name no tab — the tab in
+    /// front, so the person watches the work.
+    pub(crate) fn bind_chat_tab(&mut self, session: &str, tab: crate::browser::TabId, current: bool, cx: &mut Context<Self>) {
+        self.browser.update(cx, |browser, _| browser.agent_window.tab_chats.insert(tab, session.to_owned()));
+        let Some(state) = self.browser.read(cx).states.get(&tab).cloned() else { return };
+        let read_only = crate::layout::Layout::get(cx).agents.your_tabs == crate::browser::agents::YourTabs::ReadOnly;
+        self.terminal_service.grant_tab(session, tab.0, state.clone(), read_only);
+        if current {
+            self.terminal_service.register_browser(session, state);
+            self.browser.update(cx, |browser, _| browser.agent_tabs.insert(session.to_owned(), tab));
+        }
+    }
+
+    /// The card shows the chat of the tab in front, and that tab is its
+    /// chat's page. Moving to a tab with no chat closes a card that showed
+    /// another tab's chat: the next ask there starts the tab's own chat. A
+    /// chat with no tab at all (an older chat opened from its task folder,
+    /// a probe fixture) stays where it is. Runs with every floats sync (each
+    /// tab switch, close and page change queues one), outside render.
+    pub(crate) fn follow_shown_tab_chat(&mut self, cx: &mut Context<Self>) {
+        if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse {
+            return;
+        }
+        let shown = self.browser.read(cx).browse_centre_shown(cx);
+        let wanted = shown.and_then(|tab| self.chat_of_tab(tab, cx));
+        if let (Some(tab), Some(chat)) = (shown, wanted.as_ref()) {
+            if self.browser.read(cx).agent_tabs.get(chat) != Some(&tab) {
+                self.bind_chat_tab(chat, tab, true, cx);
+            }
+        }
+        let have = self.browser_chat_id(cx);
+        if wanted == have || (wanted.is_none() && have.as_ref().is_some_and(|chat| self.tabs_of_chat(chat, cx).is_empty())) {
+            return;
+        }
+        match wanted.and_then(|chat| self.find_view(&chat, cx)) {
+            Some(view) => self.set_browser_chat(view, cx),
+            None => {
+                if let Some(old) = self.registry.take_browser_chat() {
+                    let id = old.read(cx).rt(cx).session_id.clone();
+                    self.registry.park(id, old, cx);
+                    self.watch_browser_chat(cx);
+                }
+                if self.browser.read(cx).agent_window.card_ui != crate::app::agent_window::CardUi::Closed {
+                    self.browser.update(cx, |browser, cx| browser.set_agent_card(crate::app::agent_window::CardUi::Closed, cx));
+                }
+            }
+        }
+    }
+
+    /// `tab` closed: it leaves its chat, and a chat with no tab left ends —
+    /// its turn stops and it can no longer reach any page.
+    pub(crate) fn release_tab_chat(&mut self, tab: crate::browser::TabId, cx: &mut Context<Self>) {
+        let Some(chat) = self.browser.update(cx, |browser, _| browser.agent_window.tab_chats.remove(&tab)) else { return };
+        if self.browser.read(cx).agent_window.tab_chats.values().any(|other| *other == chat) {
+            return;
+        }
+        self.terminal_service.revoke_grants(&chat);
+        self.browser.update(cx, |browser, _| browser.agent_tabs.remove(&chat));
+        if let Some(view) = self.find_view(&chat, cx) {
+            if view.read(cx).rt(cx).busy() {
+                view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
+            }
+        }
+        // The card closes with it (owner 2026-11-29: "Closing the tab still
+        // kept that chat open?").
+        if self.browser_chat_id(cx).as_deref() == Some(chat.as_str()) {
+            if let Some(old) = self.registry.take_browser_chat() {
+                self.registry.park(chat, old, cx);
+                self.watch_browser_chat(cx);
+            }
+            self.browser.update(cx, |browser, cx| browser.set_agent_card(crate::app::agent_window::CardUi::Closed, cx));
+        }
+    }
+
+    /// A chat's provisional id became the id its provider minted: its tabs,
+    /// their grants and its current page follow (rule 10).
+    pub(crate) fn rekey_browser_chat_tabs(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+        let tabs = self.tabs_of_chat(old, cx);
+        if tabs.is_empty() {
+            return;
+        }
+        let current = self.browser.update(cx, |browser, _| browser.agent_tabs.remove(old));
+        self.terminal_service.revoke_grants(old);
+        for tab in tabs {
+            self.bind_chat_tab(new, tab, current == Some(tab), cx);
+        }
     }
 }

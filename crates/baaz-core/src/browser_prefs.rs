@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod agents;
 
-/// The folder browser chats start in, under Baaz's state dir. Not
-/// `side-sessions`: a session there is taken for a throwaway side session.
-pub const BROWSER_CHATS_DIR: &str = "browser-chats";
+pub use provider::child_env::BROWSER_CHATS_DIR;
 
 /// Settings › Browser › Assistant: the provider and model a new browser
 /// chat starts with. `None` is "the default": the first connected

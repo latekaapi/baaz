@@ -406,3 +406,109 @@ fn a_parcel_waits_for_its_keyed_session(cx: &mut gpui::TestAppContext) {
     });
     lane_restore(state);
 }
+
+/// Owner 2026-11-29: one chat per tab, working where the person watches.
+/// The card shows the chat of the tab in front and closes on a tab with no
+/// chat; a tab the chat opens comes to the front among the person's tabs
+/// and joins it; `browser_tabs list` shows its tabs; closing its last tab
+/// ends it and closes the card.
+#[gpui::test]
+fn a_browser_chat_belongs_to_its_tabs_and_opens_new_ones_in_front(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("chat-per-tab");
+    let vc = cx.add_empty_window();
+    let baaz = browse_over_a_page(vc, &state.2);
+    let shown = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).browse_centre_shown(cx).expect("a tab in front"));
+    let card_chat = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser_chat_id(cx));
+    let tab_a = shown(vc);
+    // The chat of tab A, as an ask there leaves it.
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            // On the Assistant's provider, as a chat the ask started is.
+            let provider = h.assistant_choice(cx).map(|choice| choice.provider.as_str().to_owned()).unwrap_or_else(|| "echo".to_owned());
+            let host = crate::session::SessionHost {
+                provider_id: provider,
+                workspace: state.2.to_string_lossy().into_owned(),
+                overlays: h.overlays.clone(),
+                capture: crate::runtime::CaptureToken::default(),
+                terminal_host: None,
+            };
+            let view = cx.new(|cx| SessionView::new("chat-a".to_owned(), host, window, cx));
+            h.set_override("chat-a", |meta| { meta.hidden = true; meta.browser_chat = true; }, cx);
+            h.set_browser_chat(view, cx);
+            h.bind_chat_tab("chat-a", tab_a, true, cx);
+            h.browser.update(cx, |b, cx| b.set_agent_card(CardUi::Card, cx));
+        })
+    });
+    // A follow-up from the card names the page in front, as the first ask did.
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.card_intent(aui::browse::agent_window::CardIntent::Send("what does it say?".into()), window, cx)));
+    vc.run_until_parked();
+    // (The chat's pages it used record the page each message names.)
+    let pages = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_window.browser_chat_pages.get("chat-a").cloned().unwrap_or_default());
+    assert!(pages.iter().any(|(_, url)| url == "https://example.com/"), "the follow-up named the page to chat-a: {pages:?}");
+    // A new tab of the person's has no chat: the card closes.
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.new_browse_sidebar_tab(window, cx)));
+    let tab_b = shown(vc);
+    assert_ne!(tab_b, tab_a);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.follow_shown_tab_chat(cx)));
+    assert_eq!(card(&baaz, vc), CardUi::Closed, "a tab with no chat closes the card");
+    assert_eq!(card_chat(vc), None);
+    // Back on A: its chat is the card's again.
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.select_browse_sidebar_tab(tab_a, window, cx)));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.follow_shown_tab_chat(cx)));
+    assert_eq!(card_chat(vc).as_deref(), Some("chat-a"));
+    // Tab B gets its own (idle) chat; switching back and forth finds each
+    // tab's chat again (seen live: an idle chat the card let go was dropped,
+    // and its tab came back with no chat).
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            let provider = h.assistant_choice(cx).map(|choice| choice.provider.as_str().to_owned()).unwrap_or_else(|| "echo".to_owned());
+            let host = crate::session::SessionHost {
+                provider_id: provider,
+                workspace: state.2.to_string_lossy().into_owned(),
+                overlays: h.overlays.clone(),
+                capture: crate::runtime::CaptureToken::default(),
+                terminal_host: None,
+            };
+            let view = cx.new(|cx| SessionView::new("chat-b".to_owned(), host, window, cx));
+            h.set_override("chat-b", |meta| { meta.hidden = true; meta.browser_chat = true; }, cx);
+            h.registry.park("chat-b".to_owned(), view, cx);
+            h.bind_chat_tab("chat-b", tab_b, false, cx);
+        })
+    });
+    for (tab, chat) in [(tab_b, "chat-b"), (tab_a, "chat-a"), (tab_b, "chat-b"), (tab_a, "chat-a")] {
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.select_browse_sidebar_tab(tab, window, cx)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.follow_shown_tab_chat(cx)));
+        assert_eq!(card_chat(vc).as_deref(), Some(chat), "tab {tab:?} shows its own chat");
+    }
+    // The chat opens a tab: in front, the person's, the chat's.
+    let tabs = |vc: &mut gpui::VisualTestContext, params: serde_json::Value| -> serde_json::Value {
+        let (reply, answers) = std::sync::mpsc::channel();
+        let call = crate::terminal::service::TabsCall { session: "chat-a".into(), params, id: serde_json::json!(1), reply };
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.agent_tabs_call(call, cx)));
+        vc.run_until_parked();
+        serde_json::from_str(&answers.recv().expect("an answer")).expect("json")
+    };
+    let opened = tabs(vc, serde_json::json!({"op": "open", "url": "https://example.org/story"}));
+    let tab_c = crate::browser::TabId(opened["result"]["tab"].as_u64().expect("a tab id"));
+    assert_eq!(shown(vc), tab_c, "the chat's new tab is in front");
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert_eq!(h.browser.read(cx).tabs.get(tab_c).map(|t| t.owner.clone()), Some(crate::browser::Owner::Person), "among the person's tabs");
+        assert_eq!(h.chat_of_tab(tab_c, cx).as_deref(), Some("chat-a"), "it joins the chat");
+        assert_eq!(h.browser.read(cx).agent_tabs.get("chat-a"), Some(&tab_c), "and is its page");
+    });
+    let listed = tabs(vc, serde_json::json!({"op": "list"}));
+    let ids: Vec<u64> = listed["result"]["tabs"].as_array().expect("tabs").iter().map(|t| t["tab"].as_u64().unwrap()).collect();
+    assert_eq!(ids, vec![tab_a.0, tab_c.0], "{listed}");
+    // Closing one tab keeps the chat; closing its last ends it.
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.close_tab(crate::browser::HOME_KEY, tab_a, window, cx)));
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).chat_of_tab(tab_c, cx)).as_deref(), Some("chat-a"));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.set_agent_card(CardUi::Card, cx))));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.close_tab(crate::browser::HOME_KEY, tab_c, window, cx)));
+    vc.run_until_parked();
+    assert_eq!(card(&baaz, vc), CardUi::Closed, "closing the chat's last tab closes its card");
+    assert_eq!(card_chat(vc), None);
+    let left: Vec<String> = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_window.tab_chats.values().cloned().collect());
+    assert_eq!(left, vec!["chat-b".to_owned()], "chat A ended with its last tab; tab B keeps its own");
+}

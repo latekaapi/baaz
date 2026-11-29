@@ -48,12 +48,6 @@ pub struct TabAgent {
     pub shot_scale: Option<f64>,
     /// Which document [`Self::refs`] belongs to ([`PageLog::documents`]).
     pub refs_document: u64,
-    /// Whether this tab is one of the person's own, used by the agent
-    /// under a grant (set by the service before each job).
-    pub persons_tab: bool,
-    /// Hosts the person allowed the agent on in this tab (Your own tabs ›
-    /// Ask first, "Allow"): the next action there does not ask again.
-    pub allowed_hosts: std::collections::HashSet<String>,
     /// Where the last action landed, in the page's CSS pixels from its
     /// top-left (docs/82 8.6): what the agent cursor the window draws over
     /// the page points at. `None` until an action lands on a point.

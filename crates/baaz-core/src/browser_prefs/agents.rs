@@ -3,7 +3,9 @@
 //!
 //! - **Before acting on a page**: Ask (also before using your tabs) or Auto
 //!   (only the always-ask actions: Send, Pay, Delete, Upload, sign-in).
-//! - **Your own tabs**: Yes, Ask first, or Read only.
+//! - **Your own tabs**: Yes or Read only. (Ask first was dropped on
+//!   2026-11-29, owner: a browser chat works in the tab you are on and asks
+//!   nothing for it; a stored `askFirst` reads as Yes.)
 //! - **Sites**: per host, Always here (never asks) or Never here (refused).
 
 use serde::{Deserialize, Serialize};
@@ -23,11 +25,10 @@ pub enum ActMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum YourTabs {
-    /// Use them like its own.
-    Yes,
-    /// Ask once per tab before using it.
+    /// Use them like its own, asking nothing for it.
     #[default]
-    AskFirst,
+    #[serde(alias = "askFirst")]
+    Yes,
     /// Read them, never act on them.
     ReadOnly,
 }
@@ -121,10 +122,13 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_auto_and_ask_first() {
+    fn defaults_are_auto_and_yes() {
         let prefs = AgentsPrefs::default();
-        assert_eq!((prefs.act, prefs.your_tabs), (ActMode::Auto, YourTabs::AskFirst));
+        assert_eq!((prefs.act, prefs.your_tabs), (ActMode::Auto, YourTabs::Yes));
         let back: AgentsPrefs = serde_json::from_str("{}").unwrap();
         assert_eq!(back, prefs);
+        // A layout saved while Ask first existed reads as Yes.
+        let old: AgentsPrefs = serde_json::from_str(r#"{"yourTabs":"askFirst"}"#).unwrap();
+        assert_eq!(old.your_tabs, YourTabs::Yes);
     }
 }

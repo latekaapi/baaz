@@ -639,6 +639,17 @@ impl TerminalService {
         grants.retain(|_, list| !list.is_empty());
     }
 
+    /// Whether `session`'s current page (the one its tools use when they
+    /// name no tab) is a tab of the person's it may only read.
+    fn current_page_read_only(&self, session: &str) -> bool {
+        let key = self.resolve_session(session);
+        let Some(current) = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).map(|state| state.entity_id()) else {
+            return false;
+        };
+        let grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        grants.values().flatten().any(|(who, state, read_only)| *who == key && *read_only && state.entity_id() == current)
+    }
+
     /// The page and read-only flag of `session`'s grant on `tab`, if any.
     fn granted(&self, session_key: &str, tab: u64) -> Option<(Entity<WebviewState>, bool)> {
         let grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1938,7 +1949,6 @@ impl TerminalService {
                 return;
             }
         };
-        let mut persons_tab = false;
         if let Some(tab) = tab {
             let key = self.resolve_session(session);
             let owned = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&tab).is_some_and(|(owner, _)| *owner == key);
@@ -1947,14 +1957,12 @@ impl TerminalService {
                 send(&reply, job_id, false, json!({"error": format!("tab {tab} is the person's and read-only for you: read it, or open your own tab with browser_tabs")}));
                 return;
             }
-            persons_tab = grant.is_some();
+        } else if !read_only_tool(tool) && self.current_page_read_only(session) {
+            // A browser chat's default page is the person's tab in front
+            // (owner 2026-11-29); Read only holds there too.
+            send(&reply, job_id, false, json!({"error": "the page in front is the person's and read-only for you (Settings › Browser › Agents): read it, never act on it"}));
+            return;
         }
-        // The page tools' gate asks before a first use of the person's tab
-        // at each host (Your own tabs › Ask first, docs/82 0.12).
-        let start: JobStart = Box::new(move |handle: TabHandle| {
-            handle.borrow_mut().persons_tab = persons_tab;
-            start(handle)
-        });
         if tool != "browser_navigate" {
             match self.page_for(session, tab) {
                 Ok(Some(_)) => {}

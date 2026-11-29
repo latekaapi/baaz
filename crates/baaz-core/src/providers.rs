@@ -1233,6 +1233,13 @@ impl ExternalApprovalStore {
     }
 }
 
+/// The model ids a Codex `model/list` read in this run named
+/// ([`provider_codex::cached_model_ids`]): what `agents_available` offers an
+/// agent when no open Codex session holds the catalog.
+pub fn codex_cached_model_ids() -> Vec<String> {
+    provider_codex::cached_model_ids()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1785,11 +1792,4 @@ mod tests {
         }
         assert_eq!(store.pending().len(), 3);
     }
-}
-
-/// The model ids a Codex `model/list` read in this run named
-/// ([`provider_codex::cached_model_ids`]): what `agents_available` offers an
-/// agent when no open Codex session holds the catalog.
-pub fn codex_cached_model_ids() -> Vec<String> {
-    provider_codex::cached_model_ids()
 }

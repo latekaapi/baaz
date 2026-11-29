@@ -170,6 +170,11 @@ impl SessionRegistry {
         self.browser_chat.as_ref()
     }
 
+    /// Empty the agent card (its tab has no chat); returns the chat it held.
+    pub(crate) fn take_browser_chat(&mut self) -> Option<Entity<SessionView>> {
+        self.browser_chat.take()
+    }
+
     /// Put `view` in the agent card; returns the chat it replaced.
     pub(crate) fn replace_browser_chat(&mut self, view: Entity<SessionView>) -> Option<Entity<SessionView>> {
         self.browser_chat.replace(view)

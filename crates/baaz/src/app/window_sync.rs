@@ -316,6 +316,8 @@ impl Harness {
     /// when what it shows moved; window changes are deferred past this
     /// update.
     pub(crate) fn sync_floats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The card shows the chat of the tab in front (one chat per tab).
+        self.follow_shown_tab_chat(cx);
         self.sync_overlay(window, cx);
         self.sync_corner(window, cx);
         self.sync_page_float(window, cx);

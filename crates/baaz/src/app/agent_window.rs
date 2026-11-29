@@ -58,6 +58,12 @@ pub(crate) struct AgentWindowState {
     /// Provider prompts a browser chat already accepted for its own
     /// browser tools (each once).
     pub(crate) auto_accepted: std::collections::HashSet<String>,
+    /// Which browser chat each tab has (owner 2026-11-29: one chat per
+    /// tab). A tab the chat opened joins it; the card shows the chat of
+    /// the tab in front; closing a chat's last tab ends the chat. Keyed by
+    /// chat id ([`Harness::bind_chat_tab`], [`Harness::release_tab_chat`],
+    /// re-keyed in `rekey_browser_chat_tabs`).
+    pub(crate) tab_chats: std::collections::HashMap<crate::browser::TabId, String>,
     /// The driving bar's input: the library's line takes one even though
     /// the bar only reports.
     pub(crate) agent_line_input: Option<gpui::Entity<gpui_kit::base::input::TextareaState>>,
@@ -74,6 +80,7 @@ impl Default for AgentWindowState {
             browser_handoffs: std::collections::HashMap::new(),
             browser_chat_pages: std::collections::HashMap::new(),
             auto_accepted: std::collections::HashSet::new(),
+            tab_chats: std::collections::HashMap::new(),
             agent_line_input: None,
         }
     }
@@ -91,17 +98,20 @@ pub(crate) fn quick_actions() -> Vec<(gpui::SharedString, gpui::SharedString)> {
     QUICK_ACTIONS.iter().map(|(id, label)| ((*id).into(), (*label).into())).collect()
 }
 
-/// The prompt that tells a browser chat which page the person means, ahead
-/// of their words. The tab is theirs: the grant lets the chat use it.
+/// The words a browser chat gets ahead of every message: how to work, and
+/// — while "This page" stands — the page in front, so a follow-up after the
+/// person navigated still knows where they are.
 pub(crate) fn page_prompt(ask: &str, page: Option<(u64, &str, &str)>) -> String {
-    // Browse where the person can see it: Baaz's own tabs land in this
-    // chat's task folder; WebFetch and WebSearch pages are never shown
-    // (seen live: Haiku reached for WebFetch on a research ask).
-    let how = "Browse with the Baaz browser tools (browser_tabs to open each site in its own tab, then browser_read) so I can see the pages; don't use WebFetch or WebSearch.";
+    // Work where the person watches (owner 2026-11-29): the chat's tools act
+    // on the tab in front when they name none, links are followed by
+    // clicking, and a tab it opens comes to the front. WebFetch and
+    // WebSearch pages are never shown (seen live: Haiku reached for
+    // WebFetch on a research ask, and again on 29 Nov); words alone did not
+    // hold it, so a Claude Code browser chat also launches without those
+    // tools (the Claude Code adapter's `BROWSER_CHAT_DISALLOWED_TOOLS`).
+    let how = "Browse with the Baaz browser tools, in front of me: they act on the page I'm looking at when you leave out `tab`. Follow a link or fill a field there with browser_act so I see it happen; when I ask for a new tab, browser_tabs op=open opens it in front. Don't use WebFetch or WebSearch.";
     match page {
-        Some((tab, title, url)) => format!(
-            "I'm looking at tab {tab} in my browser: \u{201C}{title}\u{201D} ({url}). Use the browser tools with tab={tab} to read it. {how}\n\n{ask}"
-        ),
+        Some((tab, title, url)) => format!("I'm looking at tab {tab} in my browser: \u{201C}{title}\u{201D} ({url}). {how}\n\n{ask}"),
         None => format!("{how}\n\n{ask}"),
     }
 }
@@ -374,30 +384,41 @@ impl Harness {
         Some((id.0, page.title().to_string(), page.url().to_string()))
     }
 
-    /// Send `ask` as a new ask in the browser chat: to the open chat when
-    /// it is idle, else to a new one. The person's tab on screen is granted
-    /// to the chat while the "This page" chip stands.
+    /// Send `ask` as a new ask in the chat of the tab in front, queued
+    /// behind a running turn ([`Self::send_tab_chat`]).
     pub(crate) fn ask_browser_chat(&mut self, ask: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_tab_chat(ask, false, window, cx);
+    }
+
+    /// One message to the chat of the tab in front (owner 2026-11-29: one
+    /// chat per tab), its first or a follow-up: `steer` steers a running
+    /// turn, else it queues behind it. Every message names the page while
+    /// "This page" stands, so a follow-up after the person navigated still
+    /// knows the page (it used to say the first page only). With no chat
+    /// on the tab, or one on another provider than the Assistant's (seen
+    /// live: a Muse chat kept taking asks after Claude Haiku was picked),
+    /// the tab's chat starts here. The tab is the chat's page.
+    pub(crate) fn send_tab_chat(&mut self, ask: &str, steer: bool, window: &mut Window, cx: &mut Context<Self>) {
         let ask = ask.trim();
         if ask.is_empty() {
             return;
         }
+        let shown = self.browser.read(cx).browse_centre_shown(cx);
         let page = if self.browser.read(cx).agent_window.page_chip { self.page_on_screen(cx) } else { None };
         let prompt = page_prompt(ask, page.as_ref().map(|(tab, title, url)| (*tab, title.as_str(), url.as_str())));
-        // The open chat continues while it is idle and still on the
-        // Assistant's provider; after a change in Settings the next ask
-        // starts a fresh chat there (seen live: a Muse chat kept taking
-        // asks after Claude Haiku was picked).
         let provider = self.assistant_choice(cx).map(|choice| choice.provider);
-        let reuse = self
-            .registry
-            .browser_chat()
-            .cloned()
-            .filter(|view| !view.read(cx).rt(cx).busy() && !view.read(cx).rt(cx).is_starting())
-            .filter(|view| Some(view.read(cx).rt(cx).provider_kind()) == provider);
-        let session = match reuse {
+        let existing = shown
+            .and_then(|tab| self.chat_of_tab(tab, cx))
+            .and_then(|chat| self.find_view(&chat, cx))
+            .filter(|view| provider.is_none_or(|provider| view.read(cx).rt(cx).provider_kind() == provider));
+        let session = match existing {
             Some(view) => {
-                view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_or_queue(prompt, cx)));
+                view.update(cx, |view, cx| {
+                    view.runtime().clone().update(cx, |rt, cx| if steer { rt.steer_or_send(prompt, cx) } else { rt.send_or_queue(prompt, cx) })
+                });
+                if self.browser_chat_id(cx).as_deref() != Some(view.read(cx).rt(cx).session_id.as_str()) {
+                    self.set_browser_chat(view.clone(), cx);
+                }
                 Some(view.read(cx).rt(cx).session_id.clone())
             }
             None => self.start_browser_chat(prompt, window, cx),
@@ -414,9 +435,8 @@ impl Harness {
                 }
             });
         }
-        if let (Some((tab, _, _)), Some(state)) = (page.as_ref(), self.browse_centre_state(cx)) {
-            let read_only = crate::layout::Layout::get(cx).agents.your_tabs == crate::browser::agents::YourTabs::ReadOnly;
-            self.terminal_service.grant_tab(&session, *tab, state, read_only);
+        if let Some(tab) = shown {
+            self.bind_chat_tab(&session, tab, true, cx);
         }
         self.browser.update(cx, |browser, cx| browser.set_agent_notice(None, cx));
     }
@@ -429,17 +449,26 @@ impl Harness {
     /// still asks in the card. Runs on the browser chat's own changes and
     /// every settle, before the floats follow (`Harness::watch_browser_chat`).
     pub(crate) fn auto_accept_browser_tools(&mut self, cx: &mut Context<Self>) {
-        let Some(view) = self.registry.browser_chat().cloned() else { return };
-        let due: Vec<String> = view
-            .read(cx)
-            .rt(cx).pending_external_approvals()
-            .into_iter()
-            .filter(|(id, headline)| headline.contains("mcp__baaz__browser_") && !self.browser.read(cx).agent_window.auto_accepted.contains(id))
-            .map(|(id, _)| id)
-            .collect();
-        for id in due {
-            self.browser.update(cx, |browser, _| browser.agent_window.auto_accepted.insert(id.clone()));
-            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.answer_external(&id, true, cx)));
+        // Every tab's chat, not only the card's: a chat keeps working in
+        // its tab while the person looks at another.
+        let mut chats: Vec<String> = self.browser.read(cx).agent_window.tab_chats.values().cloned().collect();
+        chats.extend(self.browser_chat_id(cx));
+        chats.sort();
+        chats.dedup();
+        for chat in chats {
+            let Some(view) = self.find_view(&chat, cx) else { continue };
+            let due: Vec<String> = view
+                .read(cx)
+                .rt(cx)
+                .pending_external_approvals()
+                .into_iter()
+                .filter(|(id, headline)| headline.contains("mcp__baaz__browser_") && !self.browser.read(cx).agent_window.auto_accepted.contains(id))
+                .map(|(id, _)| id)
+                .collect();
+            for id in due {
+                self.browser.update(cx, |browser, _| browser.agent_window.auto_accepted.insert(id.clone()));
+                view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.answer_external(&id, true, cx)));
+            }
         }
     }
 }
@@ -450,21 +479,12 @@ impl Harness {
         use aui::browse::agent_window::CardIntent;
         let queue = matches!(intent, CardIntent::Queue(_));
         match intent {
-            // The card talks to its own chat: ↩ steers the running turn (or
-            // sends the next), ⌘↩ queues behind it. Only with no chat yet does
-            // it start one (seen live: a steer through the ask's reuse rule
-            // started a second chat).
+            // The card talks to the chat of the tab in front: ↩ steers the
+            // running turn (or sends the next), ⌘↩ queues behind it; a busy
+            // chat is never replaced by a second one. Each message carries
+            // the page.
             CardIntent::Send(text) | CardIntent::Queue(text) => {
-                match self.registry.browser_chat().cloned() {
-                    Some(view) => view.update(cx, |view, cx| {
-                        if queue {
-                            view.runtime().clone().update(cx, |rt, cx| rt.send_or_queue(text, cx));
-                        } else {
-                            view.runtime().clone().update(cx, |rt, cx| rt.steer_or_send(text, cx));
-                        }
-                    }),
-                    None => self.ask_browser_chat(&text, window, cx),
-                }
+                self.send_tab_chat(&text, !queue, window, cx);
                 if let Some(input) = self.browser.read(cx).agent_window.agent_card_input.clone() {
                     input.update(cx, |input, cx| input.set_value("", window, cx));
                 }
@@ -698,23 +718,24 @@ impl Harness {
 }
 
 impl Harness {
-    /// A browser chat's first page of its own: a tab in its task folder with
-    /// a live page the tools can drive (R3). Its later tabs come through
-    /// `browser_tabs`. Nothing when it already has one.
+    /// A browser chat navigating with no page yet (`browser_navigate` with
+    /// no tab): the tab in front when it is the chat's (a new tab it was
+    /// asked in), else a new tab of the person's in front, joining the chat
+    /// (owner 2026-11-29: the chat works where the person watches).
     pub(crate) fn open_browser_chat_tab(&mut self, session: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_tabs_loaded(cx);
-        let owner = crate::browser::Owner::Session(session.to_owned());
-        let tab = match self.browser.read(cx).tabs.tabs_of(&owner).first().map(|tab| tab.id) {
+        let shown = self.browser.read(cx).browse_centre_shown(cx).filter(|tab| self.chat_of_tab(*tab, cx).as_deref() == Some(session));
+        let tab = match shown {
             Some(tab) => tab,
             None => {
                 let space = self.browser.read(cx).browse_space();
-                let tab = self.browser.update(cx, |bv, _| bv.tabs.open(space, owner, crate::browser::tabs::BLANK, None));
+                let after = self.browser.read(cx).tabs.active_of(&crate::browser::Owner::Person, space.as_deref());
+                let tab = self.browser.update(cx, |bv, _| bv.tabs.open(space, crate::browser::Owner::Person, crate::browser::tabs::BLANK, after));
                 self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
                 tab
             }
         };
-        self.ensure_tab_page(session, tab, window, cx);
-        cx.notify();
+        self.show_chat_tab(session, tab, window, cx);
     }
 }
 
@@ -739,7 +760,8 @@ mod tests {
     #[test]
     fn the_page_preamble_names_the_tab_and_strips_back_off() {
         let prompt = page_prompt("what's the refund window?", Some((7, "Returns", "https://shop.example/returns")));
-        assert!(prompt.contains("tab=7"));
+        assert!(prompt.contains("I'm looking at tab 7"), "{prompt}");
+        assert!(prompt.contains("act on the page I'm looking at when you leave out `tab`"), "{prompt}");
         assert_eq!(strip_page_prompt(&prompt), "what's the refund window?");
         assert_eq!(strip_page_prompt(&page_prompt("hi", None)), "hi");
         assert_eq!(strip_page_prompt("plain ask"), "plain ask");
