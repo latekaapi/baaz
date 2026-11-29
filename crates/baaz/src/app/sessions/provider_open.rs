@@ -968,7 +968,7 @@ impl Harness {
     /// view's slot, the drafts and unsent names, the selection and reveal,
     /// the parcels waiting on it, a per-session override (the pane state a
     /// toggle wrote meanwhile), any session browser tabs, and a browser
-    /// chat's used pages and reveal (docs/81 A F4). The view
+    /// chat's used pages, reveal, tabs and their grants (docs/81 A F4). The view
     /// renames itself in `attach_provider`. The draft has no row, no
     /// record and no turn until it lands.
     pub(super) fn rekey_session(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
@@ -990,6 +990,7 @@ impl Harness {
         if let Some(pages) = self.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.remove(old)) {
             self.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.insert(new.to_owned(), pages));
         }
+        self.rekey_browser_chat_tabs(old, new, cx);
         let owner = crate::browser::Owner::Session(old.to_owned());
         let tabs: Vec<_> = self.browser.read(cx).tabs.tabs_of(&owner).iter().map(|tab| tab.id).collect();
         for tab in tabs {

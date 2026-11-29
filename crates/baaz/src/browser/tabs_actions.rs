@@ -454,6 +454,8 @@ impl Harness {
         // dropped, so the closed page stayed on screen over the next tab and
         // read as a frozen window (owner, 9 Nov). Whoever closes, it goes.
         self.terminal_service.unregister_tab_page(id.0);
+        // Its browser chat ends with its last tab (owner 2026-11-29).
+        self.release_tab_chat(id, cx);
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         // B2a-H2b: closing the current project's last person tab while
         // in Browse opens a fresh blank one — entering Browse and this

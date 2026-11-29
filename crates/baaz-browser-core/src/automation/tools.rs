@@ -267,9 +267,9 @@ async fn inspect(ctx: &Ctx, node: Option<i64>, snapshot_name: &str) -> Target {
 /// Stops for the person when [`policy::decide`] says so. `None` means go on.
 ///
 /// Settings › Browser › Agents (R3) shapes it: a site's Never refuses
-/// outright and its Always never asks; a person's tab under Ask first asks
-/// at each new host; under Ask every action asks, under Auto only the
-/// always-ask kinds (docs/27 §6.2, docs/82 0.12).
+/// outright and its Always never asks; under Ask every action asks, under
+/// Auto only the always-ask kinds (docs/27 §6.2, docs/82 0.12). The
+/// person's own tabs ask nothing for being used (owner 2026-11-29).
 async fn gate(ctx: &Ctx, target: &Target) -> Option<Value> {
     let url = page_url(ctx).await.unwrap_or_default();
     let action = policy::Action::Page(policy::classify(target));
@@ -288,34 +288,14 @@ async fn gate_open(ctx: &Ctx, url: &str) -> Option<Value> {
 }
 
 /// The shared half: `None` goes on; `Some(None)` is a site refusal;
-/// `Some(Some(reason))` is the person declining. An allowed ask remembers
-/// the host for this tab, so a person's tab asks once per host.
+/// `Some(Some(reason))` is the person declining. One question at most.
 async fn gate_on(ctx: &Ctx, url: &str, action: policy::Action, detail: &str) -> Option<Option<Reason>> {
     let prefs = baaz_core::browser_prefs::agents::current();
     let host = policy::host_of(url);
-    let (persons_tab, allowed_in_tab) = {
-        let tab = ctx.tab.borrow();
-        (tab.persons_tab, tab.allowed_hosts.contains(&host))
-    };
-    match policy::decide(&prefs, &host, policy::is_local(url), persons_tab, allowed_in_tab, action) {
+    match policy::decide(&prefs, &host, policy::is_local(url), action) {
         policy::Decision::Go => None,
         policy::Decision::Refuse => Some(None),
-        policy::Decision::Ask(reason) => {
-            if !ask(ctx, reason, detail).await {
-                return Some(Some(reason));
-            }
-            ctx.tab.borrow_mut().allowed_hosts.insert(host);
-            // An allowed first use still owes the always-ask kinds their own
-            // question (a Pay in the person's tab asks twice, never zero).
-            if reason == Reason::YourTab {
-                if let policy::Action::Page(Some(kind)) = action {
-                    if !ask(ctx, kind, detail).await {
-                        return Some(Some(kind));
-                    }
-                }
-            }
-            None
-        }
+        policy::Decision::Ask(reason) => (!ask(ctx, reason, detail).await).then_some(Some(reason)),
     }
 }
 
@@ -903,40 +883,20 @@ mod tests {
         assert!(outcome.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"));
     }
 
-    /// docs/82 0.12, Your own tabs › Ask first (the default): in one of the
-    /// person's tabs, the agent's first action at a host asks; a "Don't
-    /// allow" does nothing; an "Allow" goes on and the next action at the
-    /// same host does not ask again.
+    /// Owner 2026-11-29: acting in, or navigating, a tab of the person's
+    /// asks nothing; a Pay there asks once, not twice.
     #[test]
-    fn a_persons_tab_asks_once_per_host_before_the_first_action() {
+    fn the_persons_tab_asks_nothing_and_a_pay_there_asks_once() {
         let agent = tab();
-        agent.borrow_mut().persons_tab = true;
         let _ = run_job(Job::new(agent.clone(), |ctx| snapshot(ctx, json!({}))), page);
-        let denied = run_deciding(Job::new(agent.clone(), |ctx| act(ctx, json!({"action":"click","ref":"e2"}))), page, |_| false);
-        assert_eq!(denied.asks.len(), 1);
-        assert_eq!(denied.asks[0].kind, "Use your tab");
-        assert_eq!(denied.result.unwrap()["stopped"], "needs_approval");
-        assert!(!denied.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"), "nothing clicked");
-        let allowed = run_deciding(Job::new(agent.clone(), |ctx| act(ctx, json!({"action":"click","ref":"e2"}))), page, |_| true);
-        assert_eq!(allowed.asks.len(), 1);
-        assert!(allowed.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"));
-        let again = run_deciding(Job::new(agent, |ctx| act(ctx, json!({"action":"click","ref":"e2"}))), page, |_| false);
-        assert!(again.asks.is_empty(), "allowed once on this host in this tab");
-    }
-
-    /// Opening a page in the person's tab at a new host asks too.
-    #[test]
-    fn navigating_a_persons_tab_to_a_new_host_asks() {
-        let agent = tab();
-        agent.borrow_mut().persons_tab = true;
-        let outcome = run_deciding(
-            Job::new(agent, |ctx| navigate(ctx, "https://elsewhere.example/".into())),
-            page,
-            |_| false,
-        );
-        assert_eq!(outcome.asks.len(), 1);
-        assert_eq!(outcome.asks[0].kind, "Use your tab");
-        assert!(!outcome.calls.iter().any(|(method, _)| method == "Page.navigate"), "not navigated");
+        let click = run_deciding(Job::new(agent.clone(), |ctx| act(ctx, json!({"action":"click","ref":"e2"}))), page, |_| false);
+        assert!(click.asks.is_empty(), "{:?}", click.asks.iter().map(|a| &a.kind).collect::<Vec<_>>());
+        assert!(click.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"));
+        let away = run_deciding(Job::new(agent.clone(), |ctx| navigate(ctx, "https://elsewhere.example/".into())), page, |_| false);
+        assert!(away.asks.is_empty());
+        let pay = run_deciding(Job::new(agent, |ctx| act(ctx, json!({"action":"click","ref":"e1"}))), page, |_| true);
+        assert_eq!(pay.asks.len(), 1, "one question");
+        assert_eq!(pay.asks[0].kind, "Pay");
     }
 
     #[test]

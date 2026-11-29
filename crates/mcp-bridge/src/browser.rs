@@ -48,7 +48,7 @@ pub const BROWSER_TOOL_NAMES: [&str; 15] = [
 
 /// A tool's schema with the common `tab` argument added.
 fn with_tab(mut schema: Value) -> Value {
-    schema["properties"]["tab"] = json!({"type": "integer", "description": "Tab id from browser_tabs. Defaults to this session's current tab."});
+    schema["properties"]["tab"] = json!({"type": "integer", "description": "Tab id from browser_tabs. Defaults to this session's current tab: in a browser chat, the person's tab in front."});
     schema
 }
 
@@ -58,7 +58,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     vec![
         def(
             "browser_tabs",
-            "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. Tabs a session opens appear as its task folder in Browse. The person sees them. A tab the person shared with you stays theirs: read and act on it with `tab` in the other tools; to open one of its links, open the link's address here.",
+            "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. In a browser chat they are the person's tabs you were given: the one you were asked in, and the ones you open here, which open in front of the person and become your current tab. A coding session's tabs are its own task folder in Browse. To follow a link on the page, click it with browser_act; to open it in a new tab, open its address (from browser_snapshot) here.",
             json!({"type": "object", "required": ["op"], "properties": {
                 "op": {"type": "string", "enum": ["list", "open", "close", "activate", "name"]},
                 "tab": {"type": "integer"},
