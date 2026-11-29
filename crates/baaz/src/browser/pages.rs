@@ -92,6 +92,18 @@ impl Harness {
         state
     }
 
+    /// The page an agent's `browser_navigate` acts on, built (or reused) and
+    /// registered under `session` whether or not the pane shows it (F-028):
+    /// the pane builds a page only for the session on screen, standing open
+    /// on the Page in Sessions, so an agent in a background session — or one
+    /// working while the window is in Browse or the pane shows another
+    /// view — had no page, and its tool waited out the job and said "the
+    /// page did not answer". Never focused, never shown by this: the
+    /// occlusion shows it only where its session's Page is on screen.
+    pub(crate) fn ensure_agent_page(&mut self, session: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.browser_for(session, false, window, cx);
+    }
+
     /// Close the page the right pane shows (owner 2026-11-28, the Recent
     /// pages menu's "Close page"): the shown owner's active tab closes
     /// through [`Self::close_tab`], like a Browse ✕. A session with more

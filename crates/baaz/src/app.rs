@@ -963,15 +963,7 @@ impl Harness {
         this.terminal_service.set_browser_open_hook(move |cx: &mut App, session: String| {
             let harness = browser_harness.clone();
             cx.defer(move |cx| {
-                harness.update(cx, |harness, cx| {
-                    // A browser chat browses in tabs of its own, in Browse
-                    // (its task folder), never in a Sessions pane (R3).
-                    if harness.is_browser_chat(&session, cx) {
-                        harness.run_on_main(cx, move |harness, window, cx| harness.open_browser_chat_tab(&session, window, cx));
-                    } else {
-                        harness.show_browser_for_agent(&session, cx);
-                    }
-                });
+                harness.update(cx, |harness, cx| harness.open_browser_for_agent(&session, cx));
             });
         });
         // docs/85 13.1–13.4: the pane tools, answered on the UI thread

@@ -1027,6 +1027,24 @@ impl Harness {
         }
     }
 
+    /// What an agent's `browser_navigate` (or a page tool's ask) opens: a
+    /// browser chat's tab in Browse (R3), else the session's Page — and, for
+    /// every coding session, foreground or not, the page its tools act on,
+    /// built and registered with the main window in hand (F-028: only the
+    /// session on screen got one, so a background agent's navigate timed
+    /// out with "the page did not answer").
+    pub(crate) fn open_browser_for_agent(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        let session = session_id.to_owned();
+        // A browser chat browses in tabs of its own, in Browse (its task
+        // folder), never in a Sessions pane (R3).
+        if self.is_browser_chat(&session, cx) {
+            self.run_on_main(cx, move |harness, window, cx| harness.open_browser_chat_tab(&session, window, cx));
+            return;
+        }
+        self.show_browser_for_agent(&session, cx);
+        self.run_on_main(cx, move |harness, window, cx| harness.ensure_agent_page(&session, window, cx));
+    }
+
     /// Open the right pane on the Browser kind because the agent navigated
     /// `session_id` there (Z7b): like a person's click would — the pane
     /// stands open on Browser and the session's saved state says so — but
@@ -1034,7 +1052,7 @@ impl Harness {
     /// would close a pane already showing Browser) and without arming URL
     /// focus (the person's keyboard stays where it was). Works for a
     /// session that is not active: the saved state is written onto
-    /// `session_id` directly.
+    /// `session_id` directly (its page is [`Self::open_browser_for_agent`]'s).
     pub(crate) fn show_browser_for_agent(&mut self, session_id: &str, cx: &mut Context<Self>) {
         // Only the session on screen changes what is on screen (review): an
         // agent in a background session must not flip the person's visible
@@ -3392,6 +3410,31 @@ mod tests {
             vc.run_until_parked();
             assert!(!covered(vc), "{name}: the cover comes off when the drag ends");
         }
+        restore_harness_dir(state);
+    }
+
+    /// F-028: an agent's `browser_navigate` in a session that is not on
+    /// screen gets a page registered for its tools. Only the session on
+    /// screen, with the pane open on the Page, used to get one, so the tool
+    /// waited out the job and answered "the page did not answer".
+    #[gpui::test]
+    fn an_agent_in_a_background_session_gets_its_page(cx: &mut TestAppContext) {
+        let state = hermetic_harness_dir("agent-page");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (baaz, vc) = cx.add_window_view(|window, cx| {
+            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+        });
+        vc.run_until_parked();
+        let page = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).terminal_service.test_browser_state("bg-agent"));
+        assert!(page(vc).is_none(), "no page before the agent asks for one");
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_browser_for_agent("bg-agent", cx)));
+        vc.run_until_parked();
+        assert!(page(vc).is_some(), "the background session's tools have a page to act on");
+        assert_ne!(
+            vc.update(|_, cx| baaz.read(cx).browser_key(cx)),
+            "bg-agent",
+            "the session is not the one on screen"
+        );
         restore_harness_dir(state);
     }
 }

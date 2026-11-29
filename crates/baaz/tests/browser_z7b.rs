@@ -89,7 +89,11 @@ fn agent_open_updates_the_saved_pane_state() {
         app.contains("set_browser_open_hook"),
         "the harness wires the service to the browser registry"
     );
-    assert!(app.contains("show_browser_for_agent"), "the hook opens the pane deferred");
+    assert!(app.contains("open_browser_for_agent"), "the hook opens the pane deferred");
+    // F-028: the hook's path builds the session's page for its tools
+    // whether or not the session is on screen.
+    let open = right.split("fn open_browser_for_agent").nth(1).expect("the agent open path").split("\n    }\n").next().unwrap_or_default();
+    assert!(open.contains("show_browser_for_agent") && open.contains("ensure_agent_page"), "the open path shows the pane and builds the page");
 }
 
 /// The bridge lists its tools next to the seven terminal ones, and
