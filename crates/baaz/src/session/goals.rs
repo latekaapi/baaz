@@ -103,13 +103,21 @@ impl SessionRuntime {
     /// or, when the goal was typed, the words that start the work.
     pub(crate) fn start_goal(&mut self, condition: String, first: Option<String>, cx: &mut Context<Self>) {
         let provider = self.provider_kind();
-        let check = match baaz_core::checks::detect(std::path::Path::new(&self.workspace)) {
-            baaz_core::checks::Check::Command(command) => Some(command),
-            baaz_core::checks::Check::Parse => None,
+        // docs/90 3.4: a check only when the condition names one — never
+        // the folder's test command for any goal (F-063, F-066).
+        let named = baaz_core::goals::named_check(&condition);
+        let check = match &named {
+            baaz_core::goals::NamedCheck::Command(command) => Some(command.clone()),
+            baaz_core::goals::NamedCheck::ProjectTests => match baaz_core::checks::detect(std::path::Path::new(&self.workspace)) {
+                baaz_core::checks::Check::Command(command) => Some(command),
+                baaz_core::checks::Check::Parse => None,
+            },
+            baaz_core::goals::NamedCheck::None => None,
         };
         let native = provider.has(provider::ProviderTrait::GoalCommand) || provider.has(provider::ProviderTrait::GoalSlashCommand);
         let limits = baaz_core::goals::limits_for(baaz_core::billing::mode(provider));
-        let goal = Goal::new(&self.session_id, provider.as_str(), &condition, check, native, limits, now());
+        let mut goal = Goal::new(&self.session_id, provider.as_str(), &condition, check, native, limits, now());
+        goal.project_check = named == baaz_core::goals::NamedCheck::ProjectTests;
         let native_text = goal.native_text();
         self.goal = Some(goal);
         self.goal_offer = None;
@@ -432,7 +440,9 @@ pub(crate) fn pill_model(goal: &Goal, now: i64) -> Option<aui::transcript::GoalP
         GoalState::WaitingForYou => P::Paused,
         GoalState::Stopped => return None,
     };
-    let check = goal.reason.clone().or_else(|| goal.last_check.clone());
+    // Why it waits, else the last check's line, else how it is judged
+    // (docs/90 3.4: "Check: npm test", never a check added unasked).
+    let check = goal.reason.clone().or_else(|| goal.last_check.clone()).or_else(|| Some(goal.judged_by()));
     Some(aui::transcript::GoalPillModel {
         condition: goal.condition.clone().into(),
         state,

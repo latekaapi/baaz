@@ -62,7 +62,7 @@ fn a_goal_from_the_message_runs_the_check_and_ends_met(cx: &mut gpui::TestAppCon
     vc.run_until_parked();
     finish_turn(&rt, vc, 2, "Fixed the last case.");
     let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
-    assert!(seen.iter().any(|s| s.starts_with("goal:the tests pass (verified by `test -f done.txt")), "the native goal names its check: {seen:#?}");
+    assert!(seen.iter().any(|s| s == "goal:the tests pass"), "the native goal is the condition as typed: {seen:#?}");
     assert!(seen.iter().any(|s| s == "Fix the date parser and keep going until the tests pass."), "{seen:#?}");
     let continued: Vec<&String> = seen.iter().filter(|s| s.starts_with("Baaz ran `test -f done.txt")).collect();
     assert_eq!(continued.len(), 1, "one message with the failing tail: {seen:#?}");
@@ -365,7 +365,7 @@ fn a_claude_goal_stop_drops_the_held_goal_or_clears_it_after_the_turn(cx: &mut g
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, ProviderId::ClaudeCode);
     let rt = runtime_of(&baaz, vc);
-    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the notes and keep going until all 12 terms are in".into(), cx)));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the notes and keep going until the tests pass".into(), cx)));
     vc.run_until_parked();
     start_turn(&rt, vc, 1);
     assert!(!sent_texts(&sent).iter().any(|s| s.starts_with("/goal")), "held until the message finishes");
@@ -374,10 +374,10 @@ fn a_claude_goal_stop_drops_the_held_goal_or_clears_it_after_the_turn(cx: &mut g
     let seen = sent_texts(&sent);
     assert!(!seen.iter().any(|s| s.starts_with("/goal") || s.starts_with("interrupt:")), "the held /goal is dropped, the turn untouched: {seen:#?}");
     // Again, past the person's turn: the `/goal` goes, its loop runs.
-    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the notes and keep going until all 12 terms are in".into(), cx)));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the notes and keep going until the tests pass".into(), cx)));
     vc.run_until_parked();
     finish_turn(&rt, vc, 2, "Wrote three.");
-    assert!(sent_texts(&sent).iter().any(|s| s.starts_with("/goal all 12 terms are in")), "sent once the message finished");
+    assert!(sent_texts(&sent).iter().any(|s| s.starts_with("/goal the tests pass")), "sent once the message finished");
     start_turn(&rt, vc, 3);
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal clear".into(), cx)));
     vc.run_until_parked();
@@ -447,5 +447,49 @@ fn the_goal_loop_waits_for_the_person_and_never_answers_for_them(cx: &mut gpui::
     finish_turn(&rt, vc, 3, "Three more added.");
     assert_eq!(goal_of(&rt, vc).state, GoalState::WaitingForYou);
     assert_eq!(continues(&sent), 1, "still nothing sent for the person");
+    cleanup(&root, state);
+}
+
+/// docs/90 3.4 (F-063, F-066): a goal gets a check only when its condition
+/// names one, and the words sent as the goal are the condition as typed —
+/// on Codex (`SetGoal`) and on Claude Code (`/goal`). The folder's own test
+/// command is not attached to a goal that does not name it.
+#[gpui::test]
+fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-named-check");
+    let root = folder(&state.2, true);
+    with_check(&root, "npm run unit");
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, _) = session_with(cx, &root, factory);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Tune the pages and keep going until lighthouse scores 100".into(), cx)));
+    vc.run_until_parked();
+    let goal = goal_of(&rt, vc);
+    assert_eq!(goal.check, None, "a Lighthouse goal is not judged by the unit tests");
+    assert!(sent_texts(&sent).iter().any(|s| s == "goal:lighthouse scores 100"), "{:#?}", sent_texts(&sent));
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    assert_eq!(pill.check.as_deref(), Some("Judged by the agent's goal status"));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal `npm test` passes with at least 30 tests".into(), cx)));
+    vc.run_until_parked();
+    let goal = goal_of(&rt, vc);
+    assert_eq!(goal.check.as_deref(), Some("npm test"), "the command the condition names, not the folder's");
+    assert!(sent_texts(&sent).iter().any(|s| s == "goal:`npm test` passes with at least 30 tests"), "{:#?}", sent_texts(&sent));
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    assert_eq!(pill.check.as_deref(), Some("Check: npm test"));
+    cleanup(&root, state);
+    // Claude Code: the `/goal` line is the condition as typed (H2).
+    let state = lane_state("goal-named-check-claude");
+    let root = folder(&state.2, true);
+    with_check(&root, "npm test");
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, ProviderId::ClaudeCode);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal make the lighthouse score 100 on all pages".into(), cx)));
+    vc.run_until_parked();
+    let seen = sent_texts(&sent);
+    assert!(seen.iter().any(|s| s == "/goal make the lighthouse score 100 on all pages"), "{seen:#?}");
+    assert!(!seen.iter().any(|s| s.contains("verified by")), "{seen:#?}");
+    assert_eq!(goal_of(&rt, vc).check, None);
     cleanup(&root, state);
 }

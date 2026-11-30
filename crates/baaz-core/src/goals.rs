@@ -9,11 +9,14 @@
 //!   on the person ("until I say", "until you understand", "ask me", "grill
 //!   me", "wait"). A weaker end ("make … pass", "get … working") only offers
 //!   a chip and sets nothing by itself; the bare forms offer nothing.
-//! * **The goal names its check** ([`Goal::native_text`]): "<condition>
-//!   (verified by `<command>` exiting 0)" — the command found by 14.5b, which
-//!   Baaz runs itself when the provider says the goal is met (Codex), or
-//!   after each goal turn (Claude: nothing reaches stream-json; Muse and ACP:
-//!   Baaz's own evaluator, then the check).
+//! * **A goal gets a check only when its condition names one**
+//!   ([`named_check`], docs/90 3.4): a backticked command ("until `npm test`
+//!   passes"), or the project's tests or build ("until the tests pass"), whose
+//!   command 14.5b finds in the folder. Anything else ("until lighthouse
+//!   scores 100") has none and is judged by the provider's own goal status
+//!   or Baaz's evaluator. The check is never added to the words sent as the
+//!   goal ([`Goal::native_text`] is the condition as typed); the pill shows
+//!   it ([`Goal::judged_by`]).
 //! * **Limits scale to the plan** ([`limits_for`]): 3 hours or 5M tokens on a
 //!   subscription, 30 minutes or 500k on per-token billing; reaching one
 //!   pauses and asks in one line. A usage-limit wait resumes by itself at the
@@ -25,6 +28,54 @@
 //! Keyed by session id: `Goal::session`.
 
 use serde::{Deserialize, Serialize};
+
+/// The check a goal's condition names (docs/90 3.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NamedCheck {
+    /// A command, in backticks: "until `npm test` passes".
+    Command(String),
+    /// The project's own tests or build ("until the tests pass", "the build
+    /// passes"): the folder's check command (14.5b), found when judging.
+    ProjectTests,
+    None,
+}
+
+/// Words after a backticked span that make it the check: "`cargo test`
+/// passes".
+const CHECK_VERBS: [&str; 14] = [
+    "pass", "passes", "passing", "succeed", "succeeds", "exits 0", "exit 0", "exits with 0", "returns 0", "is green", "goes green", "runs green", "runs clean", "runs without error",
+];
+/// A backticked span starting with one of these is a command by itself.
+const RUNNERS: [&str; 30] = [
+    "npm", "pnpm", "yarn", "bun", "npx", "node", "deno", "cargo", "pytest", "python", "python3", "go", "make", "just", "mvn", "gradle", "./gradlew", "swift", "xcodebuild", "dotnet",
+    "rspec", "bundle", "rake", "tox", "uv", "poetry", "tsc", "jest", "vitest", "sh",
+];
+/// Words that name the project's tests or build as the end.
+const PROJECT_CHECKS: [&str; 11] = [
+    "tests pass", "test pass", "test passes", "tests are passing", "tests are green", "tests go green", "test suite passes", "build passes", "build is green", "build succeeds", "builds cleanly",
+];
+
+/// The check `condition` names, if any (see [`NamedCheck`]).
+pub fn named_check(condition: &str) -> NamedCheck {
+    let mut rest = condition;
+    while let Some(open) = rest.find('`') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('`') else { break };
+        let span = after_open[..close].trim();
+        let after = after_open[close + 1..].trim_start().to_lowercase();
+        let first = span.split_whitespace().next().unwrap_or_default();
+        let verb = CHECK_VERBS.iter().any(|verb| after.starts_with(verb) && after[verb.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric()));
+        if !span.is_empty() && (verb || RUNNERS.contains(&first)) {
+            return NamedCheck::Command(span.to_owned());
+        }
+        rest = &after_open[close + 1..];
+    }
+    let lower = condition.to_lowercase();
+    if PROJECT_CHECKS.iter().any(|words| find_word(&lower, words).is_some()) {
+        return NamedCheck::ProjectTests;
+    }
+    NamedCheck::None
+}
 
 /// What a message asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,6 +269,11 @@ pub struct Goal {
     pub last_failure: Option<String>,
     #[serde(default)]
     pub same_failures: u32,
+    /// The check is the project's own (the condition names its tests or
+    /// build, [`NamedCheck::ProjectTests`]): found again when judging, so
+    /// a test script the agent adds is used (docs/90 3.5).
+    #[serde(default)]
+    pub project_check: bool,
     /// The last turn counted, so a finish heard twice counts once.
     #[serde(default)]
     pub last_turn: Option<String>,
@@ -260,6 +316,7 @@ impl Goal {
             stall: None,
             last_failure: None,
             same_failures: 0,
+            project_check: false,
             last_turn: None,
             resent: false,
             updated_at: now,
@@ -268,12 +325,19 @@ impl Goal {
         }
     }
 
-    /// What the provider's native goal is set to: the condition and how
-    /// Baaz will verify it.
+    /// What the provider's native goal is set to: the condition as the
+    /// person typed it, nothing added (docs/90 3.4, F-063).
     pub fn native_text(&self) -> String {
+        self.condition.clone()
+    }
+
+    /// How the goal is judged, as the pill says it when no check has run
+    /// yet (docs/90 3.4).
+    pub fn judged_by(&self) -> String {
         match &self.check {
-            Some(command) => format!("{} (verified by `{command}` exiting 0)", self.condition),
-            None => self.condition.clone(),
+            Some(command) => format!("Check: {command}"),
+            None if self.native => "Judged by the agent's goal status".to_owned(),
+            None => "Judged by a check of each reply".to_owned(),
         }
     }
 
@@ -360,7 +424,7 @@ pub fn progress_title(condition: &str) -> String {
 
 /// The progress note's body: done, left, how to check.
 pub fn progress_body(goal: &Goal, done: &str, left: &str) -> String {
-    let check = goal.check.as_deref().map(|c| format!("`{c}` exits 0")).unwrap_or_else(|| "the changed files parse".into());
+    let check = goal.check.as_deref().map(|c| format!("`{c}` exits 0")).unwrap_or_else(|| goal.judged_by());
     format!(
         "Goal: {}\nDone so far: {done}\nLeft: {left}\nHow to check: {check}\nTurns: {} · tokens: {} · last check: {}",
         goal.condition,
@@ -464,6 +528,28 @@ mod tests {
         assert_eq!(detect("Grill me first, then make the login test pass"), Detected::None, "no chip when it asks the person");
     }
 
+    /// docs/90 3.4 (F-063, F-066): a check only when the condition names
+    /// one.
+    #[test]
+    fn a_goal_has_a_check_only_when_its_condition_names_one() {
+        assert_eq!(named_check("lighthouse scores 100"), NamedCheck::None);
+        assert_eq!(named_check("make the lighthouse score 100 on all pages"), NamedCheck::None, "H2");
+        assert_eq!(named_check("docs/glossary.md has 12 terms, 3 per turn"), NamedCheck::None, "H3");
+        assert_eq!(named_check("`npm test` passes"), NamedCheck::Command("npm test".into()));
+        assert_eq!(
+            named_check("every page has unit tests and `npm test` passes with at least 30 tests"),
+            NamedCheck::Command("npm test".into()),
+            "H1"
+        );
+        assert_eq!(named_check("`cargo test -p baaz` is green"), NamedCheck::Command("cargo test -p baaz".into()));
+        assert_eq!(named_check("the output of `pytest -q` shows no failures"), NamedCheck::Command("pytest -q".into()), "a runner in backticks");
+        assert_eq!(named_check("`src/main.rs` has no TODO left"), NamedCheck::None, "a file name is not a check");
+        assert_eq!(named_check("the tests pass"), NamedCheck::ProjectTests);
+        assert_eq!(named_check("the login test passes"), NamedCheck::ProjectTests);
+        assert_eq!(named_check("the build passes on CI"), NamedCheck::ProjectTests);
+        assert_eq!(named_check("the latest tests passed review"), NamedCheck::None);
+    }
+
     #[test]
     fn limits_scale_to_the_plan_and_pause_at_the_ceiling() {
         assert_eq!(limits_for(provider::BillingMode::Subscription), Limits { minutes: 180, tokens: 5_000_000 });
@@ -473,7 +559,8 @@ mod tests {
         assert!(g.over_limit(30 * 60_000).unwrap().contains("30 minutes"));
         g.count_turn(500_000);
         assert!(g.over_limit(0).unwrap().contains("tokens"));
-        assert_eq!(g.native_text(), "tests pass (verified by `cargo test` exiting 0)");
+        assert_eq!(g.native_text(), "tests pass", "nothing added to the condition");
+        assert_eq!(g.judged_by(), "Check: cargo test");
         assert_eq!(g.elapsed(65 * 60_000), "1h 5m");
         g.state = GoalState::Met;
         g.updated_at = 5 * 60_000;
@@ -510,7 +597,7 @@ mod tests {
         g.state = GoalState::Paused;
         assert!(g.note_due());
         assert_eq!(progress_title(&g.condition), "Goal progress · all 15 imported");
-        assert!(progress_body(&g, "12 imported", "3 left", ).contains("How to check: the changed files parse"));
+        assert!(progress_body(&g, "12 imported", "3 left", ).contains("How to check: Judged by a check of each reply"));
     }
 
     #[test]
