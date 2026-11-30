@@ -56,7 +56,7 @@ fn refuse(refusal: Refusal) -> String {
     format!("[{code}] {}", refusal.message)
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     baaz_core::clock::now_ms() as i64
 }
 
@@ -333,6 +333,7 @@ impl Harness {
             base: None,
             fixups: 0,
             stall: None,
+            prodded: None,
             created_at: now(),
             updated_at: now(),
             started_at: None,
@@ -652,6 +653,7 @@ impl Harness {
                 base: None,
                 fixups: 0,
                 stall: None,
+                prodded: None,
                 created_at: now(),
                 updated_at: now(),
                 started_at: Some(now()),
@@ -837,6 +839,7 @@ impl Harness {
                     with_db(move |conn| {
                         let mut task = crate::db::tasks::load(conn, &id).ok().flatten()?;
                         task.move_to(Status::Running, now()).ok()?;
+                        task.prodded = None;
                         crate::db::tasks::save(conn, &task).ok()?;
                         Some(task)
                     })
@@ -900,7 +903,7 @@ impl Harness {
     /// failed.
     pub(crate) fn task_settled(&mut self, task: Task, cx: &mut Context<Self>) {
         let lead = task.lead_session.clone();
-        let urgent = matches!(task.status, Status::NeedsYou | Status::Failed);
+        let urgent = matches!(task.status, Status::NeedsYou | Status::Failed) || stopped_without_reporting(&task);
         cx.spawn(async move |this, cx| {
             let (released, wake) = cx
                 .background_spawn(async move {
@@ -1009,11 +1012,9 @@ pub(crate) fn judge(mut task: Task) -> (Task, Option<String>) {
     }
     let folder = task.worktree.clone().unwrap_or_default();
     let dir = std::path::Path::new(&folder);
-    let git = |args: &[&str]| {
-        std::process::Command::new("git").current_dir(dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-    };
+    let git = |args: &[&str]| task_git(&task, args);
     let base = task.base.clone().unwrap_or_else(|| "HEAD~1".into());
-    let commits = git(&["rev-list", "--count", &format!("{base}..HEAD")]).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+    let commits = commits_of(&task);
     let dirty = git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     let changed: Vec<String> = git(&["diff", "--name-only", &format!("{base}..HEAD")]).map(|s| s.lines().map(str::to_owned).collect()).unwrap_or_default();
     let check = match task.check.clone() {
@@ -1066,6 +1067,7 @@ pub(crate) fn judge(mut task: Task) -> (Task, Option<String>) {
     }
     if task.fixups == 0 {
         task.fixups = 1;
+        task.prodded = None;
         let _ = task.move_to(Status::Running, at);
         let tail_block = if short_tail.is_empty() { String::new() } else { format!("\nThe end of the check's output:\n```\n{short_tail}\n```") };
         let message = format!("Baaz checked your work and it is not done yet:\n- {}{tail_block}\nFix it, commit, and call report again.", failures.join("\n- "));
@@ -1073,6 +1075,43 @@ pub(crate) fn judge(mut task: Task) -> (Task, Option<String>) {
     }
     let _ = task.move_to(Status::NeedsYou, at);
     (task, None)
+}
+
+/// `git <args>` in `task`'s worktree: its trimmed output, `None` on a
+/// failure. Blocking.
+fn task_git(task: &Task, args: &[&str]) -> Option<String> {
+    let folder = task.worktree.clone().unwrap_or_default();
+    std::process::Command::new("git")
+        .current_dir(std::path::Path::new(&folder))
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
+/// The commits a writer made since its worktree was cut. Blocking.
+fn commits_of(task: &Task) -> u32 {
+    let base = task.base.clone().unwrap_or_else(|| "HEAD~1".into());
+    task_git(task, &["rev-list", "--count", &format!("{base}..HEAD")]).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0)
+}
+
+/// docs/90 2.7 (D6): a worker that ended a turn without `report` after
+/// Baaz's prod. Its last reply (`reply`) is its report and goes through the
+/// same check ([`judge`]); a writer with no commit stops instead, "Stopped
+/// without reporting" — never read as Reported. `Some(task)` with the check
+/// still to run (status Reported), or the settled task (Stopped). Blocking.
+pub(crate) fn settle_unreported(mut task: Task, reply: Option<String>, at: i64) -> Task {
+    task.prodded = None;
+    if task.role.writes() && commits_of(&task) == 0 {
+        let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None, None)).collect();
+        task.verdict = Some(json!({"passed": false, "stopped_without_reporting": true, "failures": ["it stopped without calling report, and made no commit"], "criteria": lines}));
+        let _ = task.move_to(Status::Stopped, at);
+        return task;
+    }
+    task.report = Some(json!({"result": reply.unwrap_or_default(), "criteria": [], "taken_from_reply": true}));
+    let _ = task.move_to(Status::Reported, at);
+    task
 }
 
 /// Whether a changed file is one the check itself runs from (flagged in
@@ -1100,6 +1139,9 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             if let Some(failures) = verdict.get("failures").and_then(Value::as_array).filter(|f| !f.is_empty()) {
                 out.push_str(&format!("\n    failed: {}", failures.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")));
             }
+        }
+        if task.report.as_ref().is_some_and(|report| report["taken_from_reply"] == true) {
+            out.push_str("\n    it did not call report: its last reply was taken as its report");
         }
     }
     out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it.");
@@ -1246,6 +1288,12 @@ impl Harness {
     }
 }
 
+/// docs/90 2.7: a task Baaz stopped because its worker stopped without
+/// reporting (and, a writer, made no commit).
+pub(crate) fn stopped_without_reporting(task: &Task) -> bool {
+    task.status == Status::Stopped && task.verdict.as_ref().is_some_and(|verdict| verdict["stopped_without_reporting"] == true)
+}
+
 /// The nudge a quiet worker gets (docs/85 14.7).
 pub(crate) const NUDGE_TEXT: &str = "From Baaz (not the user): you have been quiet for a while. If your task is done, commit and call report; if you are blocked, call escalate; otherwise carry on.";
 
@@ -1253,39 +1301,65 @@ impl Harness {
     /// docs/85 14.7: the stall rules over every running task's worker at
     /// `now` (ms): nudge after 10 quiet minutes, interrupt and resend the
     /// nudge after 5 more, then the task needs the person and its lead is
-    /// woken. Run once a minute while the window lives.
+    /// woken. docs/90 2.7: a worker with no turn in flight has ended its
+    /// turn without `report` — it is prodded at once, and after it answers
+    /// and stops again its last reply is its report ([`core::idle_step`],
+    /// [`settle_unreported`]). Run once a minute while the window lives.
     pub(crate) fn stall_tick(&mut self, now: i64, cx: &mut Context<Self>) {
         let workers: Vec<(String, String)> = self.registry.orchestra.workers.iter().map(|(w, t)| (w.clone(), t.clone())).collect();
         if workers.is_empty() {
             return;
         }
-        let heard: Vec<(String, i64)> = workers
+        let heard: Vec<(String, i64, Option<Option<String>>)> = workers
             .iter()
-            .filter_map(|(w, _)| self.registry.find_runtime(self.active.as_ref(), w, cx).map(|rt| (w.clone(), rt.read(cx).last_event_ms)))
+            .filter_map(|(w, _)| {
+                let rt = self.registry.find_runtime(self.active.as_ref(), w, cx)?;
+                let rt = rt.read(cx);
+                // `Some(reply)` when no turn is in flight: the turn ended.
+                let idle = (!rt.is_sending()).then(|| rt.last_assistant_text());
+                Some((w.clone(), rt.last_event_ms, idle))
+            })
             .collect();
         cx.spawn(async move |this, cx| {
             let steps = cx
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut out = Vec::new();
-                        for (worker, last) in heard {
+                        for (worker, last, idle) in heard {
                             let Some(mut task) = crate::db::tasks::for_worker(conn, &worker).ok().flatten() else { continue };
-                            if task.status != Status::Running {
+                            if task.status != Status::Running || task.watched {
                                 continue;
                             }
-                            let step = core::stall_step(now, last, task.stall);
-                            match step {
-                                core::StallStep::Wait => continue,
-                                core::StallStep::Reset => task.stall = None,
-                                core::StallStep::Nudge => task.stall = Some((1, now)),
-                                core::StallStep::Interrupt => task.stall = Some((2, now)),
-                                core::StallStep::NeedsYou => {
-                                    task.stall = None;
-                                    let _ = task.move_to(Status::NeedsYou, now);
-                                    task.verdict = Some(json!({"needs_you": "the worker went quiet: nudged, then interrupted, and still nothing"}));
+                            let step = match idle {
+                                Some(reply) => match core::idle_step(task.prodded, last) {
+                                    core::IdleStep::Wait => continue,
+                                    core::IdleStep::Prod => {
+                                        task.prodded = Some(now);
+                                        Tick::Prod
+                                    }
+                                    core::IdleStep::Settle => {
+                                        task = settle_unreported(task, reply, now);
+                                        Tick::Settle
+                                    }
+                                },
+                                None => {
+                                    let step = core::stall_step(now, last, task.stall);
+                                    match step {
+                                        core::StallStep::Wait => continue,
+                                        core::StallStep::Reset => task.stall = None,
+                                        core::StallStep::Nudge => task.stall = Some((1, now)),
+                                        core::StallStep::Interrupt => task.stall = Some((2, now)),
+                                        core::StallStep::NeedsYou => {
+                                            task.stall = None;
+                                            let _ = task.move_to(Status::NeedsYou, now);
+                                            task.verdict = Some(json!({"needs_you": "the worker went quiet: nudged, then interrupted, and still nothing"}));
+                                        }
+                                    }
+                                    Tick::Stall(step)
                                 }
-                            }
-                            let _ = crate::db::tasks::save(conn, &task);
+                            };
+                            let effect = (task.status == Status::Reported).then_some(Effect::Check);
+                            let _ = crate::db::tasks::save_with(conn, &task, effect.as_ref());
                             out.push((worker, step, task));
                         }
                         out
@@ -1301,12 +1375,21 @@ impl Harness {
                 for (worker, step, task) in steps {
                     let runtime = this.registry.find_runtime(this.active.as_ref(), &worker, cx);
                     match (step, runtime) {
-                        (core::StallStep::Nudge, Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(NUDGE_TEXT.to_owned(), cx)),
-                        (core::StallStep::Interrupt, Some(rt)) => rt.update(cx, |rt, cx| {
+                        (Tick::Prod, Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(core::UNREPORTED_TEXT.to_owned(), cx)),
+                        (Tick::Settle, _) if task.status == Status::Reported => {
+                            crate::baaz_log!("orchestra: {} stopped without report twice; its last reply is its report", task.id);
+                            this.check_task(task, cx);
+                        }
+                        (Tick::Settle, _) => {
+                            crate::baaz_log!("orchestra: {} stopped without reporting (no commit)", task.id);
+                            this.task_settled(task, cx);
+                        }
+                        (Tick::Stall(core::StallStep::Nudge), Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(NUDGE_TEXT.to_owned(), cx)),
+                        (Tick::Stall(core::StallStep::Interrupt), Some(rt)) => rt.update(cx, |rt, cx| {
                             rt.interrupt(cx);
                             rt.send_or_queue(NUDGE_TEXT.to_owned(), cx);
                         }),
-                        (core::StallStep::NeedsYou, _) => this.task_settled(task, cx),
+                        (Tick::Stall(core::StallStep::NeedsYou), _) => this.task_settled(task, cx),
                         _ => {}
                     }
                 }
@@ -1314,6 +1397,17 @@ impl Harness {
         })
         .detach();
     }
+}
+
+/// What one [`Harness::stall_tick`] did for one worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tick {
+    /// Its turn ended with no report: prodded (docs/90 2.7).
+    Prod,
+    /// It ended again after the prod: its reply is its report, or it stopped.
+    Settle,
+    /// The quiet rules (docs/85 14.7) for a turn still in flight.
+    Stall(core::StallStep),
 }
 
 impl Harness {
@@ -1489,6 +1583,8 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             let asked = t.worker_session.as_ref().and_then(|worker| waiting.get(worker)).filter(|_| t.status == Status::Running);
             let (state, elapsed) = match asked {
                 Some(what) => (WorkerState::NeedsYou, if elapsed.is_empty() { what.clone() } else { format!("{what} · {elapsed}") }),
+                // docs/90 2.7: never read as a report it did not make.
+                None if stopped_without_reporting(t) => (state, "without reporting".to_owned()),
                 None => (state, elapsed),
             };
             WorkerRow { id: t.worker_session.clone().unwrap_or_default().into(), title: t.title.clone().into(), provider: label(&t.provider).into(), state, elapsed: elapsed.into() }
@@ -1536,6 +1632,7 @@ impl Harness {
                         task.fixups = 0;
                         task.verdict = None;
                         task.report = None;
+                        task.prodded = None;
                         crate::db::tasks::save(conn, &task).ok()?;
                         Some(task)
                     })
@@ -1611,6 +1708,7 @@ impl Harness {
                 base: None,
                 fixups: 0,
                 stall: None,
+                prodded: None,
                 created_at: at,
                 updated_at: at,
                 started_at: (status != Status::Waiting).then_some(at - minutes * 60_000),
@@ -1746,6 +1844,7 @@ mod needs_you_tests {
             base: None,
             fixups: 0,
             stall: None,
+            prodded: None,
             created_at: 0,
             updated_at: 0,
             started_at: Some(0),

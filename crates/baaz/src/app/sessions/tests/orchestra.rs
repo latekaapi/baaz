@@ -305,20 +305,24 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/85 14.7 through the window on a frozen clock: a quiet worker is
-/// nudged at 10 minutes, interrupted and nudged again 5 later, and needs
-/// the person 5 after that, waking its lead.
+/// docs/85 14.7 through the window on a frozen clock: a quiet worker
+/// mid-turn is nudged at 10 minutes and interrupted and nudged again 5
+/// later; once its turn has ended with no report, docs/90 2.7 prods it
+/// instead of waiting for "needs you".
 #[gpui::test]
 fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppContext) {
     let state = lane_state("orchestra-stall");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
-    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "slow job", "provider": "codex"})));
+    // Mid-turn and quiet: the scripted turn holds (docs/90 2.7 prods a
+    // worker whose turn ended instead).
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "[hold 1200000] slow job", "provider": "codex"})));
     let task = out["result"]["task"].as_str().unwrap().to_owned();
     vc.run_until_parked();
     let worker = worker_of(&baaz, vc, &task);
     let last = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap().read(cx).last_event_ms);
+    assert!(vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap().read(cx).is_sending()), "its turn runs");
     let nudges = |sent: &super::undo::Sent| sent.lock().unwrap().iter().filter(|s| s.0 == crate::orchestra::NUDGE_TEXT).count();
     let m = 60_000;
     let tick = |vc: &mut gpui::VisualTestContext, at: i64| {
@@ -332,9 +336,104 @@ fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppCon
     assert_eq!(status_of(&task).stall.map(|s| s.0), Some(1));
     tick(vc, last + 15 * m);
     assert_eq!(nudges(&sent), 2, "interrupted and nudged again 5 later");
+    // The interrupt ended the held turn and the resent nudge's turn ended
+    // too: from here the worker is idle with no report, so docs/90 2.7's
+    // rule takes over (one prod, then its reply is its report) instead of
+    // the quiet rules' Needs you, which is for a turn still in flight
+    // (`core::stall_step`'s own test covers that rung).
     tick(vc, last + 20 * m);
-    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::NeedsYou);
-    assert!(sent.lock().unwrap().iter().any(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")), "its lead is woken");
+    assert_eq!(nudges(&sent), 2, "no third nudge");
+    assert_eq!(sent.lock().unwrap().iter().filter(|s| s.0 == baaz_core::tasks::UNREPORTED_TEXT).count(), 1, "prodded for stopping without a report");
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Running);
+    cleanup(&root, state);
+}
+
+/// docs/90 2.7 (F-079, D6) through the window: a worker whose turn ended
+/// with no `report` is prodded at the next tick (not after ten quiet
+/// minutes); when it answers and stops again, a reviewer's last reply is
+/// its report and passes the same check, and a writer with no commit
+/// stops "without reporting" — never Reported — a writer with a commit
+/// has its check run; the lead is woken either way, and nobody is prodded
+/// twice.
+#[gpui::test]
+fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-unreported");
+    let root = folder(&state.2, true);
+    std::fs::create_dir_all(root.join(".baaz")).unwrap();
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    super::checkpoints::git(&root, &["add", "-A"]);
+    super::checkpoints::git(&root, &["commit", "-qm", "check"]);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let prods = |sent: &super::undo::Sent| sent.lock().unwrap().iter().filter(|s| s.0 == baaz_core::tasks::UNREPORTED_TEXT).count();
+    let wakes = |sent: &super::undo::Sent| sent.lock().unwrap().iter().filter(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).cloned().collect::<Vec<_>>();
+    // Each tick first folds what every worker's scripted provider said
+    // (its reply ends its turn), as the lane task would.
+    let tick = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            let harness = baaz.read(cx);
+            let workers: Vec<String> = harness.registry.orchestra.workers.keys().cloned().collect();
+            let runtimes: Vec<_> = workers.iter().filter_map(|w| harness.registry.find_runtime(harness.active.as_ref(), w, cx)).collect();
+            for rt in runtimes {
+                rt.update(cx, |rt, cx| rt.test_drain_provider(cx));
+            }
+        });
+        settle(vc);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let at = crate::orchestra::now();
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(at, cx)));
+        settle(vc);
+    };
+    let delegate = |vc: &mut gpui::VisualTestContext, body: serde_json::Value| -> String {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", body));
+        assert_eq!(out["ok"], true, "{out}");
+        out["result"]["task"].as_str().unwrap().to_owned()
+    };
+
+    // A reviewer answers in prose and never calls report.
+    let review = delegate(vc, serde_json::json!({"task": "Review the plan", "provider": "codex", "role": "reviewer", "criteria": ["the plan is sound"]}));
+    settle(vc);
+    assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Running);
+    tick(vc);
+    assert_eq!(prods(&sent), 1, "prodded at the first tick after its turn ended");
+    assert!(status_of(&review).prodded.is_some());
+    assert!(wakes(&sent).is_empty());
+    tick(vc);
+    let r = status_of(&review);
+    assert_eq!(r.status, baaz_core::tasks::Status::Passed, "its reply went through the check: {:?}", r.verdict);
+    let report = r.report.expect("its reply is its report");
+    assert_eq!(report["taken_from_reply"], true);
+    assert!(report["result"].as_str().unwrap().starts_with("echo: From Baaz (not the user): your turn ended without calling report"), "{report}");
+    let woken = wakes(&sent);
+    assert_eq!(woken.len(), 1, "the lead is woken");
+    assert!(woken[0].0.contains("its last reply was taken as its report"), "{}", woken[0].0);
+    tick(vc);
+    assert_eq!(prods(&sent), 1, "never prodded again");
+
+    // A writer that made no commit: stopped without reporting, at once to the lead.
+    let write = delegate(vc, serde_json::json!({"task": "Write the notes", "provider": "codex", "criteria": ["notes written"]}));
+    settle(vc);
+    tick(vc);
+    assert_eq!(prods(&sent), 2);
+    tick(vc);
+    let w = status_of(&write);
+    assert_eq!(w.status, baaz_core::tasks::Status::Stopped, "{:?}", w.verdict);
+    assert!(w.report.is_none(), "never read as Reported");
+    assert!(crate::orchestra::stopped_without_reporting(&w));
+    assert_eq!(wakes(&sent).len(), 2, "the lead is woken for it");
+    let (rows, _) = crate::orchestra::workers_view(&[w], 0, &std::collections::HashMap::new());
+    assert_eq!((rows[0].state, rows[0].elapsed.as_ref()), (aui::transcript::WorkerState::Stopped, "without reporting"));
+
+    // A writer that committed: its reply is its report and its check runs.
+    let build = delegate(vc, serde_json::json!({"task": "Build the page", "provider": "codex", "criteria": ["the tests pass"]}));
+    settle(vc);
+    commit_in(status_of(&build).worktree.as_deref().expect("a worktree"), "page.html", "<p>hi</p>\n");
+    tick(vc);
+    tick(vc);
+    let b = status_of(&build);
+    assert_eq!(b.status, baaz_core::tasks::Status::Passed, "{:?}", b.verdict);
+    assert_eq!(b.verdict.as_ref().unwrap()["check"], "`true` exits 0", "the check ran: {:?}", b.verdict);
+    assert_eq!(prods(&sent), 3);
     cleanup(&root, state);
 }
 

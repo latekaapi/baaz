@@ -233,6 +233,11 @@ pub struct Task {
     /// resent; and when that step was taken (ms).
     #[serde(default)]
     pub stall: Option<(u8, i64)>,
+    /// docs/90 2.7: when Baaz last prodded the worker because its turn
+    /// ended with no `report` (ms). A second idle turn after it settles the
+    /// task ([`idle_step`]); a fix-up, an answer or a retry clears it.
+    #[serde(default)]
+    pub prodded: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
     pub started_at: Option<i64>,
@@ -263,6 +268,7 @@ impl Task {
             self.past_workers.push(old);
         }
         self.started_at = None;
+        self.prodded = None;
         Ok(())
     }
 
@@ -497,6 +503,35 @@ pub fn stall_step(now: i64, last_event: i64, stall: Option<(u8, i64)>) -> StallS
     }
 }
 
+/// The prod a running worker with no turn in flight gets for ending its
+/// turn without `report` (docs/90 2.7, D6).
+pub const UNREPORTED_TEXT: &str = "From Baaz (not the user): your turn ended without calling report. If your task is done, call report now with your result and, for each criterion, how you met it; if you are blocked, call escalate. If your next turn ends without report too, Baaz takes your last reply as your report.";
+
+/// What Baaz does about a running worker whose turn has ended with no
+/// `report` (docs/90 2.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleStep {
+    /// Prod it once, at once ([`UNREPORTED_TEXT`]).
+    Prod,
+    /// The prod is not answered yet.
+    Wait,
+    /// It answered the prod and stopped again without reporting: its last
+    /// reply is its report (a writer with no commit stops instead).
+    Settle,
+}
+
+/// [`IdleStep`] for a worker last heard from at `last_event` (ms), last
+/// prodded at `prodded`: the first idle tick prods; an idle tick after the
+/// worker was heard from again settles. One prod, never a loop (the stall
+/// rules' reset re-prompted such workers every ten minutes for ever).
+pub fn idle_step(prodded: Option<i64>, last_event: i64) -> IdleStep {
+    match prodded {
+        None => IdleStep::Prod,
+        Some(at) if last_event > at => IdleStep::Settle,
+        Some(_) => IdleStep::Wait,
+    }
+}
+
 /// A side effect a status change needs, carried out by the app.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -620,6 +655,7 @@ pub(crate) fn sample(id: &str, status: Status) -> Task {
         base: None,
         fixups: 0,
         stall: None,
+        prodded: None,
         created_at: 1,
         updated_at: 1,
         started_at: None,
@@ -769,6 +805,20 @@ mod tests {
         assert_eq!(stall_step(19 * m, 0, Some((2, 15 * m))), StallStep::Wait);
         assert_eq!(stall_step(20 * m, 0, Some((2, 15 * m))), StallStep::NeedsYou);
         assert_eq!(stall_step(12 * m, 11 * m, Some((1, 10 * m))), StallStep::Reset, "the worker answered the nudge");
+    }
+
+    /// docs/90 2.7: a worker whose turn ended with no report is prodded
+    /// once; it is waited on until it is heard from again; then it settles.
+    /// A retry starts the count over.
+    #[test]
+    fn an_idle_worker_is_prodded_once_then_settled() {
+        assert_eq!(idle_step(None, 5), IdleStep::Prod, "at once, not after ten quiet minutes");
+        assert_eq!(idle_step(Some(10), 5), IdleStep::Wait);
+        assert_eq!(idle_step(Some(10), 10), IdleStep::Wait, "nothing heard since the prod");
+        assert_eq!(idle_step(Some(10), 11), IdleStep::Settle, "it answered the prod and stopped again");
+        let mut task = Task { prodded: Some(10), ..sample("t-1", Status::Failed) };
+        task.retry(20).unwrap();
+        assert_eq!(task.prodded, None);
     }
 
     #[test]
