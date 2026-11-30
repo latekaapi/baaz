@@ -44,7 +44,26 @@ impl Harness {
                     .filter(|tab| mine(self, tab.id))
                     .map(|tab| json!({"tab": tab.id.0, "url": tab.url, "title": tab.title, "current": Some(tab.id) == current}))
                     .collect();
-                Ok(json!({ "tabs": tabs }))
+                // docs/90 2.8: a worker with no tab of its own sees its
+                // lead's, to read (the other tools refuse acting on them).
+                let lead = tabs.is_empty().then(|| self.terminal_service.worker_lead(&session)).flatten();
+                match lead {
+                    Some(lead) => {
+                        let lead_owner = Owner::Session(lead.clone());
+                        let current = self.browser.read(cx).agent_tabs.get(&lead).copied().or_else(|| self.browser.read(cx).tabs.active_of(&lead_owner, None));
+                        let tabs: Vec<Value> = self
+                            .browser
+                            .read(cx)
+                            .tabs
+                            .tabs
+                            .iter()
+                            .filter(|tab| tab.owner == lead_owner)
+                            .map(|tab| json!({"tab": tab.id.0, "url": tab.url, "title": tab.title, "current": Some(tab.id) == current, "lead": true}))
+                            .collect();
+                        Ok(json!({"tabs": tabs, "note": "you have no tab of your own: these are your lead's, to read and never act on; browser_navigate opens your own"}))
+                    }
+                    None => Ok(json!({ "tabs": tabs })),
+                }
             }
             "open" => {
                 let url = call.params.get("url").and_then(Value::as_str).unwrap_or(BLANK).to_owned();

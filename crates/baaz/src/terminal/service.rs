@@ -291,6 +291,10 @@ struct Shared {
     /// docs/90 2.4: the turns of a session's live runtime, for
     /// `session_read`.
     live_turns: Mutex<Option<LiveTurnsHook>>,
+    /// docs/90 2.8: each live worker's lead (worker session → lead
+    /// session), set by the harness as it starts a worker and cleared as it
+    /// lets one go: a worker with no page of its own reads its lead's.
+    worker_leads: Mutex<HashMap<String, String>>,
     /// One live webview per session id, registered by the harness when the
     /// pane creates it. A `browser_*` tool acts only on its calling
     /// session's entry here — never another session's — which is what
@@ -505,6 +509,7 @@ impl TerminalService {
             browser_tabs: Mutex::new(None),
             pane: Mutex::new(None),
             live_turns: Mutex::new(None),
+            worker_leads: Mutex::new(HashMap::new()),
             session_aliases: Mutex::new(HashMap::new()),
         });
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -684,6 +689,45 @@ impl TerminalService {
     /// [`Self::set_activity_hook`]: it runs inside `drain`.
     pub fn set_pane_hook(&self, hook: impl Fn(&mut App, PaneCall) + Send + Sync + 'static) {
         *self.shared.pane.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    /// docs/90 2.8: `worker` works for `lead` (`None`: no longer). A
+    /// worker with no page of its own reads its lead's page and tabs, and
+    /// never acts on them.
+    pub fn set_worker_lead(&self, worker: &str, lead: Option<&str>) {
+        let mut leads = self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match lead {
+            Some(lead) => leads.insert(worker.to_owned(), lead.to_owned()),
+            None => leads.remove(worker),
+        };
+    }
+
+    /// The lead `worker` works for, as [`Self::set_worker_lead`] last said.
+    pub fn worker_lead(&self, worker: &str) -> Option<String> {
+        let key = self.resolve_session(worker);
+        let lead = self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned()?;
+        Some(self.resolve_session(&lead))
+    }
+
+    /// docs/90 2.8: the lead's page `session` borrows for a call naming
+    /// `tab` (its lead's tab) or no tab (the lead's current page) — only
+    /// when `session` is a worker with no page of its own there.
+    fn borrowed_page(&self, session: &str, tab: Option<u64>) -> Option<Entity<WebviewState>> {
+        let key = self.resolve_session(session);
+        let lead = self.worker_lead(&key)?;
+        match tab {
+            Some(tab) => {
+                let pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                pages.get(&tab).filter(|(owner, _)| *owner == lead).map(|(_, state)| state.clone())
+            }
+            None => {
+                let browsers = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if browsers.contains_key(&key) {
+                    return None;
+                }
+                browsers.get(&lead).cloned()
+            }
+        }
     }
 
     /// Forget `session`'s webview for `browser_*` tools. Called on the UI
@@ -1743,9 +1787,13 @@ impl TerminalService {
             if let Some((state, _)) = self.granted(&key, tab) {
                 return Ok(Some(state));
             }
+            if let Some(state) = self.borrowed_page(&key, Some(tab)) {
+                return Ok(Some(state));
+            }
             return Err(format!("no tab {tab} in this session: browser_tabs lists them"));
         }
-        Ok(self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned())
+        let own = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned();
+        Ok(own.or_else(|| self.borrowed_page(&key, None)))
     }
 
     fn tab_handle(&self, view: &Entity<WebviewState>) -> TabHandle {
@@ -1982,6 +2030,16 @@ impl TerminalService {
                 return;
             }
         };
+        // docs/90 2.8: a worker reads its lead's page; acting there is the
+        // lead's (and the person's) — refused before anything runs.
+        if tool != "browser_navigate" && !read_only_tool(tool) && self.borrowed_page(session, tab).is_some() {
+            let whose = match tab {
+                Some(tab) => format!("tab {tab} is your lead's"),
+                None => "the page you see is your lead's (you have none of your own)".to_owned(),
+            };
+            send(&reply, job_id, false, json!({"error": format!("{whose}: read it with browser_snapshot, browser_read or browser_screenshot, but do not act on it. To act, open your own page with browser_navigate.")}));
+            return;
+        }
         if let Some(tab) = tab {
             let key = self.resolve_session(session);
             let owned = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&tab).is_some_and(|(owner, _)| *owner == key);
@@ -3520,6 +3578,36 @@ mod tests {
         fx.service.revoke_grants("chat");
         let gone = err_text(&bcall(cx, &fx, "chat", "browser_read", json!({"tab": 7})));
         assert!(gone.contains("no tab 7"), "{gone}");
+    }
+
+    /// docs/90 2.8 (F-054): a worker with no page of its own reads its
+    /// lead's current page and tabs; acting there is refused; once it has
+    /// its own page it reads that; another session's page stays out of
+    /// reach, and a worker let go reads nothing.
+    #[gpui::test]
+    fn a_worker_reads_its_leads_page_and_never_acts_on_it(cx: &mut gpui::TestAppContext) {
+        let (fx, lead_page) = scripted_fixture(cx, "lead", "http://localhost:5173/");
+        fx.service.register_tab_page("lead", 4, lead_page);
+        fx.service.register_session("worker", fx.root.clone());
+        fx.service.register_session("stranger", fx.root.clone());
+        let before = err_text(&bcall(cx, &fx, "worker", "browser_read", json!({})));
+        assert!(before.contains("no browser for this session yet"), "not a worker yet: {before}");
+        fx.service.set_worker_lead("worker", Some("lead"));
+        assert_eq!(result(&bcall(cx, &fx, "worker", "browser_read", json!({})))["url"], "http://localhost:5173/");
+        assert_eq!(result(&bcall(cx, &fx, "worker", "browser_read", json!({"tab": 4})))["url"], "http://localhost:5173/");
+        for (tool, params) in [("browser_act", json!({"action": "click", "ref": "e1"})), ("browser_act", json!({"tab": 4, "action": "click", "ref": "e1"})), ("browser_run", json!({"script": "1"}))] {
+            let refused = err_text(&bcall(cx, &fx, "worker", tool, params.clone()));
+            assert!(refused.contains("your lead's") && refused.contains("do not act"), "{tool} {params}: {refused}");
+        }
+        let stranger = err_text(&bcall(cx, &fx, "stranger", "browser_read", json!({})));
+        assert!(stranger.contains("no browser for this session yet"), "only its own lead's: {stranger}");
+        let own = cx.new(|cx| WebviewState::new(Box::new(scripted_page("https://own.example/")), cx));
+        fx.service.register_browser("worker", own);
+        assert_eq!(result(&bcall(cx, &fx, "worker", "browser_read", json!({})))["url"], "https://own.example/", "its own page wins");
+        fx.service.unregister_browser("worker");
+        fx.service.set_worker_lead("worker", None);
+        let gone = err_text(&bcall(cx, &fx, "worker", "browser_read", json!({})));
+        assert!(gone.contains("no browser for this session yet"), "{gone}");
     }
 
     /// The alias a Codex lane keeps calling with reaches the lane's page.
