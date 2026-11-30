@@ -3897,6 +3897,37 @@ mod tests {
         adapter
     }
 
+    /// docs/90 2.10 (F-094): two `can_use_tool` requests parked at once are
+    /// both answerable, in either order: the later one first, then the
+    /// earlier, each its own `control_response` naming its own id, and
+    /// nothing is left waiting. Pure decode-and-fold, no CLI.
+    #[test]
+    fn two_parked_requests_are_answered_in_either_order() {
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
+        for (request, tool) in [("req-a", "toolu_a"), ("req-b", "toolu_b")] {
+            let line = serde_json::json!({
+                "type": "control_request", "request_id": request,
+                "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": tool, "input": {"command": tool}},
+            })
+            .to_string();
+            adapter.fold.lock().expect("fold mutex").apply(&frame::decode_line(&line).expect("decodes"));
+        }
+        let waiting: Vec<String> =
+            adapter.fold.lock().expect("fold mutex").pending_approvals().iter().map(|r| r.request_id.clone()).collect();
+        assert_eq!(waiting, ["req-a", "req-b"], "both wait, in arrival order");
+        let answer = |id: &str, choice: &str| -> serde_json::Value {
+            let claimed = adapter.claim_approval(id, choice, None).expect("answerable");
+            serde_json::from_str(claimed.line()).expect("encodes JSON")
+        };
+        let second = answer("req-b", "deny");
+        assert_eq!(second["response"]["request_id"], "req-b");
+        assert_eq!(second["response"]["response"]["behavior"], "deny");
+        let first = answer("req-a", "allow");
+        assert_eq!(first["response"]["request_id"], "req-a");
+        assert_eq!(first["response"]["response"]["behavior"], "allow");
+        assert!(adapter.fold.lock().expect("fold mutex").pending_approvals().is_empty(), "nothing left waiting");
+    }
+
     /// THE SINGLE-DECISION TEST. Eight threads decide one id: the claim is
     /// the removal, so exactly one mints the answer line and the rest get
     /// a clean rejection — never a second `control_response` with the

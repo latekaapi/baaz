@@ -52,7 +52,10 @@
 //!   [`ProviderEvent::ApprovalRequested`] (see [`step_line`]). Nothing here
 //!   answers it — answering is an explicit `DecideApproval`, because the
 //!   child waits silently (no timeout was observed) and an auto-answer
-//!   would bypass the person.
+//!   would bypass the person. Every request parked at once gets its own
+//!   card, in arrival order; every other call still drawn running waits
+//!   (Pending) behind the parked ask until a result comes back with
+//!   nothing left waiting (docs/90 2.10, F-094).
 //! * unknown control subtypes: queued as answerable pending requests and
 //!   rendered as generic cards — surfaced, never dropped, never
 //!   auto-answered, and never left hanging: `DecideApproval` answers one
@@ -599,6 +602,15 @@ pub struct ClaudeFold {
     /// the card's open approval in the builder: deciding never moves the
     /// card, only resolving does.
     tool_approvals: HashMap<String, String>,
+    /// docs/90 2.10 (F-094): `tool_use` ids drawn waiting (Pending) behind
+    /// a parked `can_use_tool` request, in arrival order. The CLI asks for
+    /// a call that is not safe to run beside another only once the one
+    /// before it is answered, so such a call has no request and no card of
+    /// its own yet — it is queued behind the person, not running. Released
+    /// (back to Running) when the parked call's result comes back and
+    /// nothing else waits; a held call that asks for itself, or answers,
+    /// leaves the list.
+    held: Vec<String>,
     /// B12: the open thinking block waiting on its duration: the turn and
     /// when it started — the line's `timestamp` on replay, the arrival
     /// clock live. The next frame resolves it.
@@ -1470,6 +1482,10 @@ impl ClaudeFold {
             started: Instant::now(),
         });
         self.builder.add(turn_id, Some(&tool_key(id)), card.block);
+        // A call arriving while an ask is parked queues behind it (F-094).
+        if !self.pending.is_empty() && self.reads_running(id) {
+            self.hold(id);
+        }
     }
 
     /// The session's model from stored history: the last stored
@@ -1527,6 +1543,7 @@ impl ClaudeFold {
         self.pending.retain(|request| request.request_id != request_id);
         self.pending_unknown.retain(|request| request.request_id != request_id);
         self.resolve_approval_card(request_id, ApprovalState::Cancelled { reason: Some("withdrawn".to_owned()) });
+        self.release_held();
     }
 
     /// Settle every carded approval nobody can answer any more: denied
@@ -1770,6 +1787,8 @@ impl ClaudeFold {
                 self.resolve_approval_card(&request_id, state);
             }
         }
+        self.held.retain(|held| held != &result.tool_use_id);
+        self.release_held();
     }
 
     /// Refine the turn's todo card from one TaskCreate/TaskUpdate/TodoWrite
@@ -1958,6 +1977,57 @@ impl ClaudeFold {
             self.tools.get(&request.tool_use_id).and_then(|site| gated_tool_block(&request.tool_use_id, site, ToolStatus::Pending))
         {
             self.builder.update(&tool_key(&request.tool_use_id), block);
+        }
+        self.held.retain(|held| held != &request.tool_use_id);
+        // Every other call still drawn running waits behind this ask (F-094).
+        let mut open: Vec<String> = self
+            .tools
+            .keys()
+            .filter(|id| **id != request.tool_use_id && self.reads_running(id))
+            .cloned()
+            .collect();
+        open.sort();
+        for id in open {
+            self.hold(&id);
+        }
+    }
+
+    /// Whether the call's card is on the transcript and still reads Running.
+    fn reads_running(&self, tool_use_id: &str) -> bool {
+        matches!(self.builder.block(&tool_key(tool_use_id)), Some(Block::ToolCall { status: ToolStatus::Running, .. }))
+    }
+
+    /// Draw a call that has not asked for itself as waiting behind a parked
+    /// ask (see `held`). Kinds with no gated face (a sub-agent, a web
+    /// call) keep their own card as is.
+    fn hold(&mut self, tool_use_id: &str) {
+        if self.tool_approvals.contains_key(tool_use_id) || self.held.iter().any(|held| held == tool_use_id) {
+            return;
+        }
+        let Some(block) = self.tools.get(tool_use_id).and_then(|site| gated_tool_block(tool_use_id, site, ToolStatus::Pending))
+        else {
+            return;
+        };
+        self.builder.update(&tool_key(tool_use_id), block);
+        self.held.push(tool_use_id.to_owned());
+    }
+
+    /// Nothing waits on the person any more: every held call that has not
+    /// answered or asked for itself is on its way again (it runs, or its
+    /// own ask comes next and draws it waiting once more).
+    fn release_held(&mut self) {
+        if !self.pending.is_empty() {
+            return;
+        }
+        for id in std::mem::take(&mut self.held) {
+            let still_waiting =
+                matches!(self.builder.block(&tool_key(&id)), Some(Block::ToolCall { status: ToolStatus::Pending, .. }));
+            if !still_waiting || self.tool_approvals.contains_key(&id) {
+                continue;
+            }
+            if let Some(block) = self.tools.get(&id).and_then(|site| gated_tool_block(&id, site, ToolStatus::Running)) {
+                self.builder.update(&tool_key(&id), block);
+            }
         }
     }
 
@@ -4296,6 +4366,141 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(stamped, [None], "replay keeps None: {stamped:?}");
+    }
+
+    /// docs/90 2.10 (F-094): Claude asks for two Bash calls at once. Each
+    /// `can_use_tool` request gets its own pending card, in arrival order,
+    /// and neither gated row reads Running while it waits.
+    #[test]
+    fn two_parked_permission_requests_each_get_a_card() {
+        let tool_use = |id: &str, command: &str| {
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"id": "msg-two", "content": [{
+                    "type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": command, "description": command},
+                }]},
+                "session_id": "s", "uuid": format!("u-{id}"), "parent_tool_use_id": null,
+            })
+            .to_string()
+        };
+        let ask = |request: &str, id: &str, command: &str| {
+            serde_json::json!({
+                "type": "control_request",
+                "request_id": request,
+                "request": {
+                    "subtype": "can_use_tool", "tool_name": "Bash",
+                    "input": {"command": command, "description": command},
+                    "permission_suggestions": [], "tool_use_id": id,
+                },
+            })
+            .to_string()
+        };
+        let lines = vec![
+            tool_use("toolu_a", "cat plugins.json"),
+            tool_use("toolu_b", "git fetch"),
+            ask("req_a", "toolu_a", "cat plugins.json"),
+            ask("req_b", "toolu_b", "git fetch"),
+        ];
+        let (fold, deltas) = live_fold_lines(&lines);
+        let pending: Vec<&str> = fold.pending_approvals().iter().map(|r| r.request_id.as_str()).collect();
+        assert_eq!(pending, ["req_a", "req_b"], "both wait, in arrival order");
+        let cards: Vec<&str> = deltas
+            .iter()
+            .filter_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::Approval { id, state: ApprovalState::Pending, .. }, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards, ["req_a", "req_b"], "one card each, in arrival order: {deltas:?}");
+        for id in ["toolu_a", "toolu_b"] {
+            let last = deltas.iter().rev().find_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::ToolCall { id: tool, status, .. }, .. }
+                | Delta::BlockUpdated { block: Block::ToolCall { id: tool, status, .. }, .. }
+                    if tool == id =>
+                {
+                    Some(*status)
+                }
+                _ => None,
+            });
+            assert_eq!(last, Some(ToolStatus::Pending), "{id} waits, never Running");
+        }
+    }
+
+    /// docs/90 2.10 (F-094 as recorded): Claude asked for two Bash calls at
+    /// once and parked only the first — the CLI asks for a call that is not
+    /// safe to run alongside another only after the one before it is
+    /// answered. The second call waits behind the person's answer, so its
+    /// row reads waiting (Pending), never Running; when the first call's
+    /// result comes back it runs, or asks for itself with its own card.
+    #[test]
+    fn a_call_queued_behind_a_parked_ask_reads_waiting() {
+        let tool_use = |id: &str, command: &str| {
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"id": "msg-two", "content": [{
+                    "type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": command, "description": command},
+                }]},
+                "session_id": "s", "uuid": format!("u-{id}"), "parent_tool_use_id": null,
+            })
+            .to_string()
+        };
+        let ask = |request: &str, id: &str, command: &str| {
+            serde_json::json!({
+                "type": "control_request",
+                "request_id": request,
+                "request": {
+                    "subtype": "can_use_tool", "tool_name": "Bash",
+                    "input": {"command": command, "description": command},
+                    "permission_suggestions": [], "tool_use_id": id,
+                },
+            })
+            .to_string()
+        };
+        let result = |id: &str| {
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]},
+                "session_id": "s", "uuid": format!("r-{id}"), "parent_tool_use_id": null,
+            })
+            .to_string()
+        };
+        let status_of = |deltas: &[Delta], id: &str| {
+            deltas.iter().rev().find_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::ToolCall { id: tool, status, .. }, .. }
+                | Delta::BlockUpdated { block: Block::ToolCall { id: tool, status, .. }, .. }
+                    if tool == id =>
+                {
+                    Some(*status)
+                }
+                _ => None,
+            })
+        };
+        let lines = vec![
+            tool_use("toolu_a", "cat plugins.json"),
+            tool_use("toolu_b", "git fetch"),
+            ask("req_a", "toolu_a", "cat plugins.json"),
+        ];
+        let (mut fold, mut deltas) = live_fold_lines(&lines);
+        assert_eq!(status_of(&deltas, "toolu_a"), Some(ToolStatus::Pending), "the asked call waits on its card");
+        assert_eq!(status_of(&deltas, "toolu_b"), Some(ToolStatus::Pending), "the queued call waits too, never Running");
+        // A call that arrives while the ask is parked waits as well.
+        deltas.extend(fold.apply(&decode_line(&tool_use("toolu_c", "ls")).expect("decodes")));
+        assert_eq!(status_of(&deltas, "toolu_c"), Some(ToolStatus::Pending), "a later call waits behind the ask");
+        // Answered: the first call's result comes back; the queued ones
+        // are on their way again (they run, or ask for themselves).
+        fold.take_approval("req_a").expect("the ask is answerable");
+        let mut after = fold.apply(&decode_line(&result("toolu_a")).expect("decodes"));
+        assert_eq!(status_of(&after, "toolu_b"), Some(ToolStatus::Running), "released once nothing waits on the person");
+        assert_eq!(status_of(&after, "toolu_c"), Some(ToolStatus::Running));
+        // The second asks for itself: its own card, its row waits again.
+        after.extend(fold.apply(&decode_line(&ask("req_b", "toolu_b", "git fetch")).expect("decodes")));
+        assert_eq!(status_of(&after, "toolu_b"), Some(ToolStatus::Pending));
+        assert!(
+            after.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::Approval { id, .. }, .. } if id == "req_b")),
+            "its own card"
+        );
     }
 
     /// The `terminal_run` approval asks "Run in terminal · `<command>`" —

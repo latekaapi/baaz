@@ -1115,7 +1115,21 @@ pub struct LiveRun {
 /// flight. A finished call reads in its settled tense — the card's own
 /// verb, which every fold writes past-tense on completion ("Ran",
 /// "Searched", "Read") — so a finished shell never reads "Running".
+///
+/// docs/90 2.10 (F-094): a call waiting on the person (Pending: its own
+/// card, or queued behind another call's card) reads "Waiting to …",
+/// never "Running" and never its past tense.
 pub fn run_verb_target(call: &ToolCall) -> (String, String) {
+    if call.status == ToolStatus::Pending {
+        let verb = match &call.kind {
+            ToolKind::Shell => "Waiting to run",
+            ToolKind::Read => "Waiting to read",
+            ToolKind::Edit => "Waiting to edit",
+            ToolKind::Write => "Waiting to write",
+            _ => "Waiting",
+        };
+        return (verb.to_owned(), call.target.clone());
+    }
     if call.status != ToolStatus::Running {
         return (call.verb.clone(), call.target.clone());
     }
@@ -3959,6 +3973,72 @@ mod tests {
         };
         assert!(live_runs(&turn, 8_000, &HashMap::new()).is_empty(), "the terminal card is the row");
         assert_eq!(turn_mapped_rows(&turn, false, &empty_toggled(), true), 1);
+    }
+
+    /// docs/90 2.10 (F-094), from Claude's own control frames through the
+    /// Claude fold: two Bash calls at once. Both parked → a card each, in
+    /// arrival order, and no row besides (each card is its call's row).
+    /// Only the first parked (the second queued behind the person's
+    /// answer) → the first's card, and the second's row reads "Waiting to
+    /// run", not spinning — never "Running … 19 s".
+    #[test]
+    fn every_call_waiting_on_the_person_reads_waiting_beside_its_card() {
+        use provider_claude_code::{fold::ClaudeFold, frame::decode_line};
+        let tool_use = |id: &str, command: &str| {
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"id": "msg-two", "content": [{
+                    "type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": command, "description": command},
+                }]},
+                "session_id": "s", "uuid": format!("u-{id}"), "parent_tool_use_id": null,
+            })
+            .to_string()
+        };
+        let ask = |request: &str, id: &str, command: &str| {
+            serde_json::json!({
+                "type": "control_request", "request_id": request,
+                "request": {"subtype": "can_use_tool", "tool_name": "Bash",
+                            "input": {"command": command, "description": command},
+                            "permission_suggestions": [], "tool_use_id": id},
+            })
+            .to_string()
+        };
+        let turn_of = |lines: &[String]| {
+            let mut fold = ClaudeFold::new();
+            fold.set_live(true);
+            let mut session = aui_protocol::Session::new("s", aui_protocol::Provider::Claude, "m", "/tmp");
+            for line in lines {
+                for delta in fold.apply(&decode_line(line).expect("decodes")) {
+                    session.apply(delta);
+                }
+            }
+            session.turns.last().cloned().expect("a turn")
+        };
+        let cards = |turn: &Turn| -> Vec<String> {
+            turn.blocks()
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Approval { id, state: ApprovalState::Pending, .. } => Some(id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let calls = [("toolu_a", "cat plugins.json"), ("toolu_b", "git fetch")];
+        let mut lines: Vec<String> = calls.iter().map(|(id, command)| tool_use(id, command)).collect();
+        lines.push(ask("req_a", "toolu_a", "cat plugins.json"));
+        // Only the first parked.
+        let turn = turn_of(&lines);
+        assert_eq!(cards(&turn), ["req_a"]);
+        let runs = live_runs(&turn, 20_000, &HashMap::new());
+        assert_eq!(runs.len(), 1, "the queued call's own row: {:?}", runs.iter().map(|r| &r.verb).collect::<Vec<_>>());
+        assert_eq!((runs[0].verb.as_str(), runs[0].target.as_str()), ("Waiting to run", "git fetch"));
+        assert!(!runs[0].running, "a waiting row does not spin or tick");
+        // Both parked: a card each, in arrival order, and no other row.
+        lines.push(ask("req_b", "toolu_b", "git fetch"));
+        let turn = turn_of(&lines);
+        assert_eq!(cards(&turn), ["req_a", "req_b"]);
+        assert!(live_runs(&turn, 20_000, &HashMap::new()).is_empty(), "each card is its call's row");
     }
 
     /// Q1b: approval coverage is 1:1 — one approval hides one call. A
