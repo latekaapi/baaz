@@ -1082,6 +1082,19 @@ pub fn claude_code_report_matches_session(report: &str, known: &str) -> bool {
     !claude_code_is_subcall_report(report, if known.is_empty() { None } else { Some(known) })
 }
 
+// ------------------------------------------------- fork
+
+/// docs/90 1.10 (F-061, rule 13): whether Fork and "Branch from here" are
+/// offered on `provider`. A fork from an earlier turn makes a session with
+/// none of its history on every provider today (Claude: "No message found
+/// with message.uuid"; Codex: "already has an active writer"; Muse:
+/// "-32030 session MCP configuration conflicts"), so both stay hidden until
+/// docs/90 10.5 turns each provider back on as its fork passes its probe.
+pub fn fork_works(provider: ProviderId) -> bool {
+    let _ = provider;
+    false
+}
+
 // ------------------------------------------------- the last-chosen provider
 
 /// What the store remembers: the backend new sessions start on.
@@ -1208,6 +1221,13 @@ impl ExternalApprovalStore {
     /// anything was waiting under that id.
     pub fn resolve(&mut self, id: &str) -> bool {
         self.approvals.remove(id).is_some()
+    }
+
+    /// Every id parked here, pressed or not, oldest first by id.
+    pub fn ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.approvals.keys().cloned().collect();
+        ids.sort();
+        ids
     }
 
     /// Forget every card: the child that asked is gone, so nothing can

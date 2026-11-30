@@ -1144,6 +1144,8 @@ impl SessionRuntime {
                     // in the subscriptions, not here.)
                     let live = self.running.as_ref().is_some_and(|r| r.turn_id == *turn_id);
                     if live {
+                        // docs/90 1.5: what the turn parked dies with it.
+                        self.withdraw_turn_taps(cx);
                         self.checkpoint_running_ended(cx);
                         self.clear_running();
                         // A live turn finished: the lane is healthy, and a
@@ -1189,6 +1191,12 @@ impl SessionRuntime {
                     }
                 }
                 Delta::TurnRemoved { turn_id } => {
+                    let restarted = landed.iter().any(|later| matches!(later, Delta::TurnStarted { turn } if turn.id() == turn_id));
+                    if self.running.as_ref().is_some_and(|r| r.turn_id == *turn_id) && !restarted {
+                        // docs/90 1.5: a running turn removed for good (not
+                        // the X1b shift, which re-starts it below).
+                        self.withdraw_turn_taps(cx);
+                    }
                     if self.running.as_ref().is_some_and(|r| r.turn_id == *turn_id) {
                         self.clear_running();
                     }
@@ -5751,6 +5759,65 @@ mod tests {
         vc.update(|_, cx| {
             let order: Vec<String> = view.read(cx).rt(cx).session().expect("session").turns.iter().map(|t| t.id().to_owned()).collect();
             assert_eq!(order, vec!["h-1", "hu-1", "a-1", "u-2", "a-3", "u-3"], "no parts but none needed: {order:?}");
+        });
+    }
+
+    /// docs/90 1.5 (F-073b): a tap parked during a turn that then finishes
+    /// without its card settling — a gate Codex dropped, an interrupt —
+    /// leaves with the turn: the session no longer waits on the person, the
+    /// next plain wait reads Working, and a card still pending says it was
+    /// withdrawn.
+    #[gpui::test]
+    fn a_finished_turn_takes_its_unanswered_taps_with_it(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Delta, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let deltas = |deltas: Vec<Delta>| provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas };
+        tx.unbounded_send(deltas(vec![Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }])).expect("open");
+        vc.run_until_parked();
+        for id in ["tap-carded", "tap-bare"] {
+            tx.unbounded_send(provider::ProviderEvent::ApprovalRequested {
+                session_id: "s-1".to_owned(),
+                approval_id: id.to_owned(),
+                headline: "Use baaz/session_search?".to_owned(),
+                options: provider::ApprovalOption::of_choices(&provider_codex::fold::codex_choices(true)),
+            })
+            .expect("open");
+        }
+        tx.unbounded_send(deltas(vec![Delta::BlockAdded {
+            turn_id: "t-1".into(),
+            block: aui_protocol::Block::Approval {
+                id: "tap-carded".to_owned(),
+                tool: "baaz/session_search".to_owned(),
+                command: "session_search".to_owned(),
+                reason: String::new(),
+                cwd: String::new(),
+                capabilities: Vec::new(),
+                scope: aui_protocol::ApprovalScope::ThisCommand,
+                body_kind: aui_protocol::ApprovalBodyKind::Command,
+                state: aui_protocol::ApprovalState::Pending,
+                rule: None,
+                choices: Vec::new(),
+                stages: Vec::new(),
+                current_stage: None,
+                badges: aui_protocol::ApprovalBadges::default(),
+                feedback: None,
+                resolved_by: None,
+            },
+        }]))
+        .expect("open");
+        vc.run_until_parked();
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).waiting_on_you(), Some((2, 0)), "both wait while the turn runs"));
+        tx.unbounded_send(deltas(vec![Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() }])).expect("open");
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert_eq!(rt.waiting_on_you(), None, "nothing waits on the person once the turn ended");
+            assert!(rt.external_approvals.ids().is_empty(), "every tap left");
+            let card = rt.session().expect("session").turns[0].blocks()[0].clone();
+            assert!(matches!(card, aui_protocol::Block::Approval { state: aui_protocol::ApprovalState::Cancelled { .. }, .. }), "the pending card says withdrawn: {card:?}");
         });
     }
 

@@ -462,8 +462,26 @@ impl SessionRuntime {
     /// which would tell the person they refused it — so it can never hold
     /// a key again.
     pub(super) fn drop_gone_approval(&mut self, approval_id: &str, cx: &mut Context<Self>) {
-        use aui_protocol::{ApprovalState, Block, Delta};
         crate::baaz_log!("provider approval {approval_id}: the provider holds nothing under that id; dropping the card");
+        self.withdraw_approval(approval_id, cx);
+    }
+
+    /// docs/90 1.5 (F-073b): the running turn ended — finished, stopped or
+    /// removed — so nothing it parked can still be answered: every tap
+    /// leaves, and a card still pending says the provider withdrew it. A
+    /// later plain wait then reads Working, not "Waiting for approval…", and
+    /// no longer counts as Needs you.
+    pub(super) fn withdraw_turn_taps(&mut self, cx: &mut Context<Self>) {
+        for id in self.external_approvals.ids() {
+            crate::baaz_log!("provider approval {id}: its turn ended unanswered; withdrawing it");
+            self.withdraw_approval(&id, cx);
+        }
+    }
+
+    /// Take `approval_id` off the surface: the tap goes, and its card, if
+    /// still pending, settles as withdrawn — `Cancelled`, never `Denied`.
+    fn withdraw_approval(&mut self, approval_id: &str, cx: &mut Context<Self>) {
+        use aui_protocol::{ApprovalState, Block, Delta};
         self.external_approvals.resolve(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
         let pending = self.store.session().and_then(|session| {
