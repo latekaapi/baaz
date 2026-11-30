@@ -199,8 +199,77 @@ pub fn stored_transcripts(config_dir: &Path) -> std::collections::HashMap<String
     out.into_iter().map(|(id, (_, path))| (id, path)).collect()
 }
 
+/// Where a native `/goal` stands, from the CLI's own session file (docs/90
+/// 3.5, probed in `docs/90-evidence/3.5`): the CLI writes every goal check
+/// as an `attachment` of type `goal_status`, and nothing about it reaches
+/// stream-json.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GoalVerdict {
+    /// Set, or checked and not met yet (`met: false`).
+    Open,
+    /// `met: true`, with the check's reason.
+    Met(String),
+    /// `failed: true`: the check found it cannot be met, with its reason.
+    Failed(String),
+}
+
+/// The newest `goal_status` record for `condition` in a session file's
+/// text (the whole file or its tail), if there is one.
+pub fn goal_verdict(text: &str, condition: &str) -> Option<GoalVerdict> {
+    let condition = condition.trim();
+    text.lines().rev().filter(|line| line.contains("\"goal_status\"")).find_map(|line| {
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        let status = value.get("attachment").filter(|a| a.get("type").and_then(serde_json::Value::as_str) == Some("goal_status"))?;
+        if status.get("condition").and_then(serde_json::Value::as_str).map(str::trim) != Some(condition) {
+            return None;
+        }
+        let reason = status.get("reason").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        let flag = |key: &str| status.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+        Some(if flag("met") {
+            GoalVerdict::Met(reason)
+        } else if flag("failed") {
+            GoalVerdict::Failed(reason)
+        } else {
+            GoalVerdict::Open
+        })
+    })
+}
+
+/// [`goal_verdict`] over the last 512 KiB of the session file at `path`
+/// (goal records sit at its end). Blocking.
+pub fn goal_verdict_in_file(path: &Path, condition: &str) -> Option<GoalVerdict> {
+    use std::io::{Read as _, Seek as _};
+    const TAIL: u64 = 512 * 1024;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(std::io::SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    goal_verdict(&String::from_utf8_lossy(&bytes), condition)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    /// docs/90 3.5: the goal records as the probe captured them
+    /// (`docs/90-evidence/3.5/session-goal-records.ndjson`, trimmed).
+    #[test]
+    fn a_native_goal_is_read_from_its_goal_status_records() {
+        let file = [
+            r#"{"type":"attachment","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"the file done.txt exists here and contains the word ok"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<command-name>/goal</command-name>"}}"#,
+            r#"{"type":"attachment","attachment":{"type":"goal_status","met":true,"condition":"the file done.txt exists here and contains the word ok","reason":"The file was created.","iterations":1}}"#,
+            r#"{"type":"attachment","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"the integer 7 is an even number"}}"#,
+            r#"{"type":"attachment","attachment":{"type":"goal_status","met":false,"failed":true,"condition":"the integer 7 is an even number","reason":"7 is odd."}}"#,
+            r#"{"type":"attachment","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"six lines"}}"#,
+            r#"{"type":"attachment","attachment":{"type":"goal_status","met":false,"condition":"six lines","reason":"Two so far."}}"#,
+        ]
+        .join("\n");
+        assert_eq!(goal_verdict(&file, "the file done.txt exists here and contains the word ok"), Some(GoalVerdict::Met("The file was created.".into())));
+        assert_eq!(goal_verdict(&file, "the integer 7 is an even number"), Some(GoalVerdict::Failed("7 is odd.".into())));
+        assert_eq!(goal_verdict(&file, "six lines"), Some(GoalVerdict::Open), "checked, not met yet");
+        assert_eq!(goal_verdict(&file, "another goal"), None, "an earlier goal's verdict is not this one's");
+    }
+
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {

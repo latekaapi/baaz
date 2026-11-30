@@ -1,7 +1,9 @@
 //! Goals, the app's half (docs/85 Stage 15): Baaz judges every goal turn
-//! itself, on every provider — the check found for the project (14.5b)
-//! when there is one, else the provider's own judgement (a native goal) or
-//! Baaz's evaluator on the cheapest model (Muse, ACP). It also keeps the
+//! itself, on every provider — the check the condition names (docs/90 3.4;
+//! the project's own found again each time, 3.5) when there is one, else
+//! the provider's own goal status (Codex `complete`, Claude Code's
+//! `goal_status` record) or Baaz's evaluator on the cheapest model (Muse,
+//! ACP); with none of them, the person. It also keeps the
 //! limits (15.4), the usage-limit wait, the stall rules, the Mac awake
 //! (15.5), the relaunch's one resend (15.6) and the progress note (15.7).
 //!
@@ -97,12 +99,62 @@ impl Harness {
             return;
         }
         self.note_goal_progress(&runtime, &reply, &workspace, cx);
-        match goal.check.clone() {
+        // docs/90 3.5 (F-062): the project's check is found again now, so a
+        // test script the agent added during the goal is the one run.
+        let check = if goal.project_check { baaz_core::goals::project_check_command(std::path::Path::new(&workspace)) } else { goal.check.clone() };
+        if check != goal.check {
+            runtime.update(cx, |rt, cx| {
+                if let Some(g) = rt.goal.as_mut() {
+                    g.check = check.clone();
+                }
+                rt.save_goal(cx);
+            });
+        }
+        let goal = Goal { check: check.clone(), ..goal };
+        let provider = runtime.read(cx).provider_kind();
+        match check {
             Some(command) => self.run_goal_check(runtime, goal, command, workspace, cx),
-            // A native goal ends its turn when the provider judges it met.
-            None if goal.native => runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Met, Some("met, by the agent's own judgement".into()), None, None, cx)),
+            // With no check a native goal is met only on the provider's own
+            // word, never on a turn's end (F-062): Codex says `complete`
+            // (`SessionRuntime::provider_goal_status`) and works on by itself
+            // until then.
+            None if provider.has(provider::ProviderTrait::GoalCommand) => {}
+            // Claude Code's word is in its own session file.
+            None if provider.has(provider::ProviderTrait::GoalSlashCommand) => self.read_native_goal_verdict(runtime, goal, cx),
             None => self.run_goal_evaluator(runtime, goal, reply, cx),
         }
+    }
+
+    /// Claude Code's own verdict on its `/goal` (docs/90 3.5, probed): the
+    /// newest `goal_status` record for this condition in the CLI's session
+    /// file. Met settles Met; failed blocks with the CLI's reason; checked
+    /// and not met leaves it working (the CLI paused its own loop, the
+    /// stall rules nudge it); no record at all means this CLI gives no
+    /// signal, so the person judges it.
+    fn read_native_goal_verdict(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, cx: &mut Context<Self>) {
+        use provider_claude_code::history::GoalVerdict;
+        let (session, condition) = (goal.session.clone(), goal.condition.clone());
+        let work = move || {
+            baaz_core::transcripts::files::stored_file(baaz_core::import::CLAUDE, &session)
+                .and_then(|path| provider_claude_code::history::goal_verdict_in_file(&path, &condition))
+        };
+        self.wire_call(cx, work, move |_, verdict, cx| {
+            if runtime.read(cx).goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
+                return;
+            }
+            match verdict {
+                Some(GoalVerdict::Met(_)) => {
+                    runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Met, Some("met, by the agent's goal status".into()), None, None, cx));
+                }
+                Some(GoalVerdict::Failed(why)) => {
+                    // Plain words: the pill's caption draws no Markdown.
+                    let reason = format!("The agent's goal check says it cannot be met: {}", why.trim());
+                    runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Blocked, None, Some(reason), None, cx));
+                }
+                Some(GoalVerdict::Open) => {}
+                None => runtime.update(cx, |rt, cx| rt.judge_by_person(cx)),
+            }
+        });
     }
 
     fn run_goal_check(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, command: String, workspace: String, cx: &mut Context<Self>) {
@@ -152,12 +204,20 @@ impl Harness {
 
     /// Muse and ACP with no check command: the cheapest model reads the
     /// turn's last words and says MET or CONTINUE. With no utility model to
-    /// ask, the goal keeps going (the ceilings bound it).
+    /// ask, or not on a subscription (rule 27), the goal keeps going until
+    /// the person stops it (the ceilings bound it).
     fn run_goal_evaluator(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, reply: String, cx: &mut Context<Self>) {
         let session_id = goal.session.clone();
-        let Some(provider) = self.session_lane_provider(&session_id, cx).filter(|p| self.utility_available(*p)) else {
+        // Rule 27: a background model call only on a subscription.
+        let subscription = |p: crate::providers::ProviderId| baaz_core::billing::mode(p) == baaz_core::billing::BillingMode::Subscription;
+        let Some(provider) = self.session_lane_provider(&session_id, cx).filter(|p| self.utility_available(*p) && subscription(*p)) else {
+            // docs/90 3.5: nothing judges it, so the person does; it works
+            // on inside its limits (15.4).
             let next = goal.continue_text(None);
-            runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Running, None, None, Some(next), cx));
+            runtime.update(cx, |rt, cx| {
+                rt.judge_by_person(cx);
+                rt.settle_goal(GoalState::Running, None, None, Some(next), cx)
+            });
             return;
         };
         let prompt = baaz_core::goals::evaluator_prompt(&goal.condition, &reply);

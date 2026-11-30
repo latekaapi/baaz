@@ -108,10 +108,7 @@ impl SessionRuntime {
         let named = baaz_core::goals::named_check(&condition);
         let check = match &named {
             baaz_core::goals::NamedCheck::Command(command) => Some(command.clone()),
-            baaz_core::goals::NamedCheck::ProjectTests => match baaz_core::checks::detect(std::path::Path::new(&self.workspace)) {
-                baaz_core::checks::Check::Command(command) => Some(command),
-                baaz_core::checks::Check::Parse => None,
-            },
+            baaz_core::goals::NamedCheck::ProjectTests => baaz_core::goals::project_check_command(std::path::Path::new(&self.workspace)),
             baaz_core::goals::NamedCheck::None => None,
         };
         let native = provider.has(provider::ProviderTrait::GoalCommand) || provider.has(provider::ProviderTrait::GoalSlashCommand);
@@ -332,13 +329,35 @@ impl SessionRuntime {
         }) == Some(true)
     }
 
+    /// Nothing can judge the goal (docs/90 3.5): the pill says the person
+    /// does ("Stop it when you are satisfied").
+    pub(crate) fn judge_by_person(&mut self, cx: &mut Context<Self>) {
+        let Some(goal) = self.goal.as_mut().filter(|g| !g.judged_by_person) else { return };
+        goal.judged_by_person = true;
+        self.save_goal(cx);
+        cx.emit(RuntimeEvent::BannerChanged);
+    }
+
     /// docs/87 18.10: the backend's own word on the goal
     /// ([`provider::ProviderEvent::GoalStatus`]). A running goal the agent
     /// calls `blocked` waits for the person now, rather than after three
-    /// identical failing checks; `complete` changes nothing, because Baaz's
-    /// own check decides met.
+    /// identical failing checks. `complete` meets a goal that names no
+    /// check (docs/90 3.5: the provider's own completion is its only
+    /// judge); with a check, Baaz's check decides at the turn's end.
     pub(super) fn provider_goal_status(&mut self, status: &str, cx: &mut Context<Self>) {
-        if status != "blocked" || !self.goal.as_ref().is_some_and(|goal| goal.state == GoalState::Running) {
+        if !self.goal.as_ref().is_some_and(|goal| goal.state == GoalState::Running) {
+            return;
+        }
+        if status == "complete" {
+            let unchecked = self.goal.as_ref().is_some_and(|goal| {
+                goal.check.is_none() && !(goal.project_check && baaz_core::goals::project_check_command(std::path::Path::new(&self.workspace)).is_some())
+            });
+            if unchecked {
+                self.settle_goal(GoalState::Met, Some("met, by the agent's goal status".into()), None, None, cx);
+            }
+            return;
+        }
+        if status != "blocked" {
             return;
         }
         // Plain words: the pill's caption draws no Markdown; no provider

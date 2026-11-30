@@ -77,6 +77,15 @@ pub fn named_check(condition: &str) -> NamedCheck {
     NamedCheck::None
 }
 
+/// The folder's own check command (14.5b), for a goal whose condition
+/// names the project's tests or build: found again at each judgement.
+pub fn project_check_command(folder: &std::path::Path) -> Option<String> {
+    match crate::checks::detect(folder) {
+        crate::checks::Check::Command(command) => Some(command),
+        crate::checks::Check::Parse => None,
+    }
+}
+
 /// What a message asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Detected {
@@ -274,6 +283,10 @@ pub struct Goal {
     /// a test script the agent adds is used (docs/90 3.5).
     #[serde(default)]
     pub project_check: bool,
+    /// Nothing can judge it (no check, no provider signal, no evaluator,
+    /// docs/90 3.5): it works until the person stops it, inside its limits.
+    #[serde(default)]
+    pub judged_by_person: bool,
     /// The last turn counted, so a finish heard twice counts once.
     #[serde(default)]
     pub last_turn: Option<String>,
@@ -317,6 +330,7 @@ impl Goal {
             last_failure: None,
             same_failures: 0,
             project_check: false,
+            judged_by_person: false,
             last_turn: None,
             resent: false,
             updated_at: now,
@@ -336,6 +350,7 @@ impl Goal {
     pub fn judged_by(&self) -> String {
         match &self.check {
             Some(command) => format!("Check: {command}"),
+            None if self.judged_by_person => "Stop it when you are satisfied".to_owned(),
             None if self.native => "Judged by the agent's goal status".to_owned(),
             None => "Judged by a check of each reply".to_owned(),
         }

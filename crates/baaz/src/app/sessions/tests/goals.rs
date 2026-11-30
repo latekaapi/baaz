@@ -493,3 +493,128 @@ fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppCont
     assert_eq!(goal_of(&rt, vc).check, None);
     cleanup(&root, state);
 }
+
+/// docs/90 3.5 (F-062): a goal whose condition names the project's tests
+/// is judged by the test command found when judging, so a script the
+/// agent adds mid-goal is used; with none yet, a native (Codex) goal is
+/// not met by a turn's end, only by its own `complete`.
+#[gpui::test]
+fn a_goal_is_judged_by_the_check_found_when_judging_or_the_providers_word(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-judge-codex");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, _) = session_with(cx, &root, factory);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write tests and keep going until the tests pass".into(), cx)));
+    vc.run_until_parked();
+    assert_eq!(goal_of(&rt, vc).check, None, "no test command in the folder yet");
+    finish_turn(&rt, vc, 1, "Wrote the first tests.");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Running, "a turn's end is not the goal met");
+    // The agent added the test script during the goal.
+    with_check(&root, "true");
+    finish_turn(&rt, vc, 2, "Added the test script.");
+    let goal = goal_of(&rt, vc);
+    assert_eq!((goal.state, goal.check.as_deref(), goal.last_check.as_deref()), (GoalState::Met, Some("true"), Some("true: passed")), "{goal:?}");
+    cleanup(&root, state);
+    // No check named: Codex's own `complete` is the only judge.
+    let state = lane_state("goal-judge-codex-native");
+    let root = folder(&state.2, true);
+    with_check(&root, "true");
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = session_with(cx, &root, factory);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Tune the pages and keep going until lighthouse scores 100".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 1, "All pages tuned.");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Running, "no turn end meets it, and the folder's check is not its judge");
+    let event = provider::ProviderEvent::GoalStatus { session_id: session.clone(), status: "complete".into() };
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
+    vc.run_until_parked();
+    let goal = goal_of(&rt, vc);
+    assert_eq!((goal.state, goal.last_check.as_deref()), (GoalState::Met, Some("met, by the agent's goal status")));
+    cleanup(&root, state);
+}
+
+/// docs/90 3.5 on Claude Code: with no check, its own `goal_status`
+/// record in the CLI's session file judges the goal (probed); no record at
+/// all means no signal, so the person does.
+#[gpui::test]
+fn a_claude_goal_is_judged_by_its_own_goal_status(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-judge-claude");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::ClaudeCode);
+    let rt = runtime_of(&baaz, vc);
+    let file = provider::child_env::state_dir().join("claude-home/projects/-goal-judge").join(format!("{session}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let record = |condition: &str, verdict: &str| format!(r#"{{"type":"attachment","attachment":{{"type":"goal_status",{verdict},"condition":"{condition}","reason":"checked"}}}}"#);
+    // No record yet: no signal, the person judges it.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal the glossary has 12 terms".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 1, "Six terms in.");
+    let goal = goal_of(&rt, vc);
+    assert_eq!(goal.state, GoalState::Running);
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    assert_eq!(pill.check.as_deref(), Some("Stop it when you are satisfied"));
+    // Checked, not met: still working.
+    std::fs::write(&file, [record("the glossary has 12 terms", r#""met":false,"sentinel":true"#), record("the glossary has 12 terms", r#""met":false"#)].join("\n")).unwrap();
+    finish_turn(&rt, vc, 2, "Nine terms in.");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Running);
+    // Met.
+    std::fs::write(&file, [record("the glossary has 12 terms", r#""met":false"#), record("the glossary has 12 terms", r#""met":true"#)].join("\n")).unwrap();
+    finish_turn(&rt, vc, 3, "Twelve terms in.");
+    let goal = goal_of(&rt, vc);
+    assert_eq!((goal.state, goal.last_check.as_deref()), (GoalState::Met, Some("met, by the agent's goal status")), "{goal:?}");
+    // A goal the CLI's check calls impossible is blocked with its reason.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal 7 is even".into(), cx)));
+    vc.run_until_parked();
+    std::fs::write(&file, record("7 is even", r#""met":false,"failed":true"#)).unwrap();
+    finish_turn(&rt, vc, 4, "7 is odd.");
+    let goal = goal_of(&rt, vc);
+    assert_eq!(goal.state, GoalState::Blocked, "{goal:?}");
+    assert!(goal.reason.as_deref().unwrap().contains("cannot be met: checked"));
+    cleanup(&root, state);
+}
+
+/// docs/90 3.5: Muse with no check is judged by Baaz's evaluator on a
+/// subscription; with no evaluator (rule 27, or none to ask) the goal
+/// works on until the person stops it, and its ceiling still stops it.
+#[gpui::test]
+fn a_muse_goal_is_judged_by_the_evaluator_or_else_by_the_person(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-judge-muse");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the glossary and keep going until it has 12 terms".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 1, "Three terms in.");
+    let goal = goal_of(&rt, vc);
+    assert_eq!(goal.state, GoalState::Running, "no evaluator: it works on");
+    assert!(goal.judged_by_person);
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    assert_eq!(pill.check.as_deref(), Some("Stop it when you are satisfied"));
+    assert_eq!(sent_texts(&sent).iter().filter(|s| s.starts_with("Keep going until the goal is met")).count(), 1);
+    // Its ceiling still stops it.
+    vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal.as_mut().unwrap().limits = baaz_core::goals::Limits { minutes: 600, tokens: 1 }));
+    finish_turn(&rt, vc, 2, "Six terms in.");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::BudgetReached);
+    // On a subscription with an evaluator to ask, its MET settles it.
+    baaz_core::utility::set_test_completer(|_, prompt| {
+        assert!(prompt.contains("<goal>it has 12 terms</goal>"), "{prompt}");
+        Ok("MET".into())
+    });
+    baaz_core::billing::report(ProviderId::Muse, Some(baaz_core::billing::BillingMode::Subscription));
+    let evaluator = vc.update(|_, cx| baaz.read(cx).utility_available(ProviderId::Muse));
+    vc.update(|_, cx| rt.update(cx, |rt, _| {
+        rt.goal = Some(baaz_core::goals::Goal::new(&session, "muse", "it has 12 terms", None, false, baaz_core::goals::limits_for(provider::BillingMode::Subscription), baaz_core::clock::now_ms() as i64));
+    }));
+    finish_turn(&rt, vc, 3, "Twelve terms in.");
+    assert!(evaluator, "the scripted Muse has a side session to ask");
+    let goal = goal_of(&rt, vc);
+    assert_eq!((goal.state, goal.last_check.as_deref()), (GoalState::Met, Some("met, by Baaz's check of the reply")), "{goal:?}");
+    // Both are process-wide: put them back for the next test.
+    baaz_core::billing::report(ProviderId::Muse, None);
+    baaz_core::utility::set_test_completer(|_, _| Err("no completions in tests".into()));
+    cleanup(&root, state);
+}
