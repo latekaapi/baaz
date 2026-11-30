@@ -381,8 +381,9 @@ impl SessionRuntime {
 
     /// Decide the inline approval card on a provider lane: the card's own
     /// choice id travels as `DecideApproval`, with the parked tap's stage
-    /// token when one is parked. The card stays pending — only the
-    /// server's resolution moves it, never this send; a refused send
+    /// token when one is parked. The card stays pending here — only the
+    /// provider's deltas move it (Codex and ACP restate it as soon as the
+    /// answer is written, docs/90 2.11), never this send; a refused send
     /// banners and leaves the press retryable.
     pub fn decide_provider_approval(
         &mut self,

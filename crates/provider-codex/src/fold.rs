@@ -506,6 +506,35 @@ pub fn codex_choices(for_session: bool) -> Vec<aui_protocol::ApprovalChoice> {
     choices
 }
 
+/// The id of an approval card (empty for any other block).
+fn approval_id_of(card: &Block) -> &str {
+    match card {
+        Block::Approval { id, .. } => id,
+        _ => "",
+    }
+}
+
+/// Whether a command ask takes "This session" (`acceptForSession`), so its
+/// card may offer it (rule 13, docs/90 2.11 F-110). When its
+/// `availableDecisions` lists it, yes. A plain command ask (`kind`
+/// `command`, or none from an older server) takes it although the list
+/// never names it: probed twice on codex-cli 0.172.0 (docs/90-evidence 2.6
+/// control run, 2.11 G0) — under `untrusted` the list is accept, the prefix
+/// amendment and cancel, and an `acceptForSession` answer runs the command
+/// and stops the thread asking again (`decline`, also unlisted, is
+/// honoured too: the list is what a client "may present", not what the
+/// server takes). Any other kind — `writeStdin`, `humanCommand` (the schema:
+/// "only accept, decline and cancel are valid"), one not known yet — offers
+/// it only when listed.
+fn takes_accept_for_session(params: &Value) -> bool {
+    let listed = params
+        .get("availableDecisions")
+        .and_then(Value::as_array)
+        .is_some_and(|decisions| decisions.iter().any(|decision| decision.as_str() == Some("acceptForSession")));
+    let plain_command = matches!(params.get("kind").and_then(Value::as_str), None | Some("command"));
+    listed || plain_command
+}
+
 /// The two grants an `item/permissions/requestApproval` can be answered
 /// with: what was requested, for this turn (Once) or this session. The
 /// choice id IS the answer shape (`{permissions, scope}`).
@@ -644,6 +673,16 @@ pub struct CodexFold {
     /// never `Denied`. Kept apart from `decisions` so it can never crowd
     /// out an elicitation; consumed when the card settles, bounded.
     pressed: HashMap<String, PersonDecision>,
+    /// Asks carded and not yet answered, oldest first. Codex takes the
+    /// answers to one turn's asks in the order it raised them: an answer to
+    /// a later ask does nothing while an earlier one waits (probed,
+    /// `docs/90-evidence/2.11/probe.md`, F-110 — two code-mode commands, the
+    /// later one answered first, ran only once the earlier was answered). So
+    /// one ask is up at a time, and the rest wait in `held`.
+    awaiting: Vec<String>,
+    /// Asks raised behind an unanswered one, with their turns, oldest
+    /// first: carded when everything before them is answered.
+    held: Vec<(String, Block)>,
     /// The session workspace (`thread/start` cwd): what an MCP
     /// elicitation approval names as its cwd, since the gated tool runs
     /// there and the request itself names none.
@@ -697,6 +736,7 @@ impl CodexFold {
         if let Some(turn_id) = &turn_id {
             self.builder.open_turn(turn_id, None);
         }
+        self.flush_held();
         let settled = self.builder.open_approvals().to_vec();
         let pressed = &self.pressed;
         self.builder.abandon(turn_id.as_deref(), CHILD_EXITED_CARD, reason, |id| {
@@ -735,8 +775,8 @@ impl CodexFold {
 
     /// Remember the person's pressed choice for one approval id: called
     /// when the adapter answers (`DecideApproval`), so the completing
-    /// item settles the card from the press. Only the completing item
-    /// moves the card — never the press itself.
+    /// item settles the card from the press. The press itself only moves
+    /// the card once the answer is written ([`Self::decided`]).
     pub fn record_decision(&mut self, approval_id: &str, choice: &str) {
         // Only elicitation gates settle from the recorded press; every
         // other approval settles through its own completion, and keeping
@@ -755,6 +795,28 @@ impl CodexFold {
             return;
         }
         self.decisions.insert(approval_id.to_owned(), PersonDecision::from_choice(choice));
+    }
+
+    /// The person's press reached Codex (the adapter wrote the answer): the
+    /// card's buttons go now, not when the item ends (docs/90 2.11, F-110 —
+    /// in code mode a pressed command's completion can wait on a sibling's
+    /// ask, and a second press on the still-live card read "Codex withdrew
+    /// it"). An allow reads Approving until the run settles it; a deny or
+    /// deny-and-stop is Denied at once, and the declined completion then
+    /// moves nothing. A permissions grant (its choice is the JSON answer)
+    /// settles as before. The deltas to emit.
+    pub fn decided(&mut self, approval_id: &str, choice: &str) -> Vec<Delta> {
+        match PersonDecision::from_choice(choice) {
+            PersonDecision::Accept | PersonDecision::AcceptForSession => {
+                self.builder.approval_restated(approval_id, ApprovalState::Approving);
+            }
+            PersonDecision::Decline | PersonDecision::Cancel => {
+                self.builder.approval_resolved(approval_id, ApprovalState::Denied);
+            }
+            PersonDecision::Unknown => {}
+        }
+        self.ask_answered(approval_id);
+        self.builder.take()
     }
 
     /// Take back a press recorded by [`Self::record_decision`] whose answer
@@ -887,21 +949,63 @@ impl CodexFold {
         }
     }
 
-    /// Card one approval request on its turn. A repeat request for an
-    /// already-carded item cards nothing twice — the card moves only on
-    /// the item's completion, never on a re-request.
+    /// Card one approval request on its turn — or, while an earlier ask is
+    /// still unanswered, hold it until that one is (see `awaiting`): a card
+    /// is up only when pressing it takes effect (rule 13). A repeat request
+    /// for an already-carded or held item cards nothing twice — a
+    /// re-request never moves the card.
     fn card_approval(&mut self, turn_id: &str, card: Block) {
         let Block::Approval { id, .. } = &card else { return };
-        if id.is_empty() || self.builder.approval_open(id) {
+        if id.is_empty() || self.builder.approval_open(id) || self.held.iter().any(|(_, held)| approval_id_of(held) == id) {
             return;
         }
+        if !self.awaiting.is_empty() {
+            self.held.push((turn_id.to_owned(), card));
+            return;
+        }
+        self.raise_approval(turn_id, card);
+    }
+
+    fn raise_approval(&mut self, turn_id: &str, card: Block) {
+        let Block::Approval { id, .. } = &card else { return };
+        self.awaiting.push(id.clone());
         self.builder.open_turn(turn_id, None);
         self.builder.approval_raised(turn_id, card);
     }
 
-    /// Settle one carded approval to its decided state: the only thing that
-    /// ever moves the card after the press. A repeat resolution for an
-    /// already-settled item is a no-op.
+    /// `id` is answered, settled or gone: it waits no more, and the oldest
+    /// held ask comes up once nothing is waiting.
+    fn ask_answered(&mut self, id: &str) {
+        self.awaiting.retain(|waiting| waiting != id);
+        if self.awaiting.is_empty() && !self.held.is_empty() {
+            let (turn_id, card) = self.held.remove(0);
+            self.raise_approval(&turn_id, card);
+        }
+    }
+
+    /// A held ask that settles before its turn came (its item ended, the
+    /// turn stopped) is carded first, so the transcript still shows it.
+    fn unhold(&mut self, id: &str) {
+        if let Some(at) = self.held.iter().position(|(_, held)| approval_id_of(held) == id) {
+            let (turn_id, card) = self.held.remove(at);
+            self.builder.open_turn(&turn_id, None);
+            self.builder.approval_raised(&turn_id, card);
+        }
+    }
+
+    /// Every held ask, carded as it stands: the turn is over (or the child
+    /// gone), so nothing is answered in order any more.
+    fn flush_held(&mut self) {
+        for (turn_id, card) in std::mem::take(&mut self.held) {
+            self.builder.open_turn(&turn_id, None);
+            self.builder.approval_raised(&turn_id, card);
+        }
+        self.awaiting.clear();
+    }
+
+    /// Settle one carded approval to its decided state, from the item's
+    /// end (the press only took its buttons, [`Self::decided`]). A repeat
+    /// resolution for an already-settled item is a no-op.
     /// Settle a command or file-change card. An allow the person gave with
     /// "This session" (`acceptForSession`) settles as
     /// [`ApprovalState::AllowedForSession`] — "Allowed for this session",
@@ -915,7 +1019,9 @@ impl CodexFold {
             }
             other => other,
         };
+        self.unhold(item_id);
         self.builder.approval_resolved(item_id, state);
+        self.ask_answered(item_id);
     }
 
     /// The owning turn of an approval request: the request's own turn, else
@@ -945,7 +1051,7 @@ impl CodexFold {
             reason,
             field("cwd"),
             ApprovalBodyKind::Command,
-            codex_choices(true),
+            codex_choices(takes_accept_for_session(params)),
         );
         self.card_approval(&turn_id, card);
     }
@@ -1080,8 +1186,7 @@ impl CodexFold {
         self.card_approval(&turn_id, card);
         // The join its item settles through: first pending elicitation
         // for the triple wins, and a repeat request for an already-carded
-        // id keeps the first — the card moves only on the item's
-        // completion, never on a re-request.
+        // id keeps the first — a re-request never moves the card.
         self.elicitation_sites.entry((turn_id, gated_server, gated_tool)).or_insert(approval_id);
     }
 
@@ -1503,15 +1608,6 @@ impl CodexFold {
             ToolStatus::Error
         };
         for item_id in self.builder.running_tools(turn_id) {
-            self.builder.modify(&tool_key(&item_id), |card| {
-                if let Block::ToolCall { status, verb, body, kind, .. } = card {
-                    *status = end;
-                    *verb = Verbs::retense(kind, verb, end);
-                    if let ToolBody::Shell { live, .. } = body {
-                        *live = false;
-                    }
-                }
-            });
             // The gate settles with the run: a stopped turn leaves an
             // approved run stopped (failed-marked), a declined one denied and
             // an unanswered one cancelled ("Not run — turn stopped");
@@ -1520,6 +1616,19 @@ impl CodexFold {
                 self.pressed.get(&item_id),
                 Some(PersonDecision::Accept | PersonDecision::AcceptForSession)
             );
+            // A run the person allowed never reads "Denied" (docs/90 2.11:
+            // two commands pressed Once read Denied after Stop): stopped
+            // under it, it is failed-marked like its approval.
+            let card_end = if end == ToolStatus::Cancelled && approved { ToolStatus::Error } else { end };
+            self.builder.modify(&tool_key(&item_id), |card| {
+                if let Block::ToolCall { status, verb, body, kind, .. } = card {
+                    *status = card_end;
+                    *verb = Verbs::retense(kind, verb, card_end);
+                    if let ToolBody::Shell { live, .. } = body {
+                        *live = false;
+                    }
+                }
+            });
             let state = if end == ToolStatus::Cancelled && !approved {
                 abandoned_state(&self.pressed, &item_id, TURN_STOPPED)
             } else {
@@ -1534,9 +1643,30 @@ impl CodexFold {
         if self.live_turn.as_deref() == Some(turn_id) {
             self.live_turn = None;
         }
+        // Asks held behind an unanswered one come up as they stand: the
+        // turn's end settles them below like any open card.
+        self.flush_held();
         // Close the turn's still-open executions first: their cards must
         // stop spinning even on a turn that carried no other content.
         self.settle_running_commands(turn_id, notification.completed_status().unwrap_or("completed"));
+        // An allowed card whose item never started or ended reads Approving
+        // (docs/90 2.11); the turn's end is the last word it will get, so it
+        // settles like an approved run the turn stopped under: failed-marked,
+        // never a clean zero it never saw.
+        let allowed: Vec<String> = self
+            .builder
+            .open_approvals()
+            .iter()
+            .filter(|id| {
+                let press = self.pressed.get(*id).or_else(|| self.decisions.get(*id));
+                matches!(press, Some(PersonDecision::Accept | PersonDecision::AcceptForSession))
+            })
+            .cloned()
+            .collect();
+        for id in allowed {
+            self.decisions.remove(&id);
+            self.resolve_approval(&id, ApprovalState::AllowedOnce { exit_code: 1, duration_ms: 0 });
+        }
         // The interrupted path never sends `item/completed` for the streamed
         // message, so flush whatever the delta lane still holds: without this
         // the whole turn folds to zero deltas — not even a `TurnFinished`.
@@ -2830,8 +2960,9 @@ mod tests {
     /// `approval-default.jsonl`: the command approval cards as pending with
     /// the four decision tokens — command + cwd + the model's reason, never
     /// raw JSON, never an item id — and the accept settles it to allowed as
-    /// the write runs. Deciding settles nothing: only the completing item
-    /// moves the card.
+    /// the write runs. The ask itself moves no card; a press that reached
+    /// Codex takes the buttons (`a_pressed_choice_settles_the_card_at_once`)
+    /// and the completing item settles the verdict.
     #[test]
     fn command_approval_cards_pending_face_then_settles_on_completion() {
         let lines = fixture_lines("approval-default.jsonl");
@@ -3305,6 +3436,180 @@ mod tests {
             "a stopped run pressed This session keeps its face: {:?}",
             settled(&deltas)
         );
+        // docs/90 2.11: and its command card never reads "Denied".
+        let last_tool = deltas.iter().rev().find_map(|delta| match delta {
+            Delta::BlockUpdated { block: Block::ToolCall { status, verb, .. }, .. } => Some((*status, verb.clone())),
+            _ => None,
+        });
+        assert!(
+            matches!(&last_tool, Some((ToolStatus::Error, verb)) if verb != "Denied"),
+            "an allowed run the turn stopped is failed-marked, not denied: {last_tool:?}"
+        );
+    }
+
+    /// A synthetic Codex frame for the docs/90 2.11 tests.
+    fn frame_of(value: serde_json::Value) -> Frame {
+        crate::frame::decode_line(&value.to_string()).expect("synthetic frame decodes")
+    }
+
+    /// The choice ids on the one approval card `deltas` added.
+    fn card_choice_ids(deltas: &[Delta]) -> Vec<String> {
+        match added_approval(deltas) {
+            Block::Approval { choices, .. } => choices.into_iter().map(|choice| choice.id).collect(),
+            other => panic!("an approval card, got {other:?}"),
+        }
+    }
+
+    /// docs/90 2.11 (F-110, rule 13): "This session" is offered where Codex
+    /// takes it. A plain command ask takes `acceptForSession` although its
+    /// `availableDecisions` never lists it (probed twice: 2.6's control run
+    /// and 2.11's G0 — the list omits `decline` too, and both are honoured),
+    /// so its card keeps Once · This session · Deny. Any other kind of ask
+    /// (`writeStdin`, `humanCommand`, which the schema says takes only
+    /// accept, decline and cancel, or a kind not known yet) offers it only
+    /// when the request lists it.
+    #[test]
+    fn a_codex_card_offers_only_what_the_request_accepts() {
+        let ask = |kind: Option<&str>, available: serde_json::Value| {
+            let mut params = serde_json::json!({
+                "threadId": "th", "turnId": "t-1", "itemId": "exec-1",
+                "command": "npm --version", "cwd": "/tmp/work", "availableDecisions": available,
+            });
+            if let Some(kind) = kind {
+                params["kind"] = kind.into();
+            }
+            CodexFold::new().apply(&frame_of(serde_json::json!({
+                "id": 7, "method": "item/commandExecution/requestApproval", "params": params,
+            })))
+        };
+        let untrusted = serde_json::json!(["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["npm", "--version"]}}, "cancel"]);
+        let with_session = ["accept", "accept-for-session", "decline"];
+        let without = ["accept", "decline"];
+        assert_eq!(card_choice_ids(&ask(None, untrusted.clone())), with_session, "a plain command takes This session off the list");
+        assert_eq!(card_choice_ids(&ask(Some("command"), untrusted.clone())), with_session);
+        assert_eq!(card_choice_ids(&ask(None, serde_json::Value::Null)), with_session, "an older server lists nothing");
+        assert_eq!(card_choice_ids(&ask(Some("writeStdin"), untrusted.clone())), without, "not listed, not offered");
+        assert_eq!(card_choice_ids(&ask(Some("humanCommand"), serde_json::json!(["accept", "decline", "cancel"]))), without);
+        assert_eq!(card_choice_ids(&ask(Some("somethingNew"), serde_json::Value::Null)), without);
+        assert_eq!(
+            card_choice_ids(&ask(Some("writeStdin"), serde_json::json!(["accept", "acceptForSession", "cancel"]))),
+            with_session,
+            "listed, offered"
+        );
+    }
+
+    /// docs/90 2.11 (F-110): a press that reached Codex settles the card at
+    /// once — its buttons go — rather than when the item ends, which in
+    /// code mode can be long after (the H1 rollout: a pressed command's
+    /// completion came 44 s later, when its sibling's ask was answered, and
+    /// a second press on the still-live card read "Codex withdrew it"). An
+    /// allow reads Approving until the run ends; a deny is Denied at once;
+    /// an allowed ask whose item never completes settles with its turn.
+    #[test]
+    fn a_pressed_choice_settles_the_card_at_once() {
+        let ask = |item: &str| {
+            frame_of(serde_json::json!({
+                "id": 7, "method": "item/commandExecution/requestApproval",
+                "params": {"threadId": "th", "turnId": "t-1", "itemId": item, "command": "cat notes.md", "cwd": "/tmp/work"},
+            }))
+        };
+        let completed = |item: &str, status: &str| {
+            frame_of(serde_json::json!({
+                "method": "item/completed",
+                "params": {"threadId": "th", "turnId": "t-1", "item": {
+                    "type": "commandExecution", "id": item, "command": "cat notes.md",
+                    "status": status, "exitCode": 0, "durationMs": 12}},
+            }))
+        };
+        let states = |deltas: &[Delta]| -> Vec<ApprovalState> {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    Delta::BlockUpdated { block: Block::Approval { state, .. }, .. } => Some(state.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut fold = CodexFold::new();
+        fold.apply(&frame_of(serde_json::json!({
+            "method": "turn/started",
+            "params": {"threadId": "th", "turn": {"id": "t-1", "status": "inProgress", "items": []}},
+        })));
+        // This session: Approving now, "Allowed for this session" at the end.
+        fold.apply(&ask("exec-1"));
+        fold.record_decision("exec-1", "accept-for-session");
+        let pressed = fold.decided("exec-1", "accept-for-session");
+        assert_eq!(states(&pressed), [ApprovalState::Approving], "the press settles the card's buttons at once");
+        let done = fold.apply(&completed("exec-1", "completed"));
+        assert_eq!(states(&done), [ApprovalState::AllowedForSession { exit_code: 0, duration_ms: 12 }]);
+        // Deny: Denied at once; the declined completion moves nothing.
+        fold.apply(&ask("exec-2"));
+        fold.record_decision("exec-2", "decline");
+        assert_eq!(states(&fold.decided("exec-2", "decline")), [ApprovalState::Denied]);
+        assert_eq!(states(&fold.apply(&completed("exec-2", "declined"))), Vec::<ApprovalState>::new());
+        // Once, and the item never completes: the turn's end settles it,
+        // never a spinner left behind.
+        fold.apply(&ask("exec-3"));
+        fold.record_decision("exec-3", "accept");
+        assert_eq!(states(&fold.decided("exec-3", "accept")), [ApprovalState::Approving]);
+        let end = fold.apply(&frame_of(serde_json::json!({
+            "method": "turn/completed",
+            "params": {"threadId": "th", "turn": {"id": "t-1", "status": "completed", "items": []}},
+        })));
+        let ended = states(&end);
+        assert!(
+            ended.iter().any(|state| matches!(state, ApprovalState::AllowedOnce { .. })),
+            "the turn's end settles an allowed card whose item never ended: {ended:?}"
+        );
+        assert!(!fold.builder.approval_open("exec-3"), "nothing left open");
+    }
+
+    /// docs/90 2.11 (F-110, S0): Codex takes one turn's answers in the
+    /// order it asked (probed: a later code-mode command answered first ran
+    /// only when the earlier one was answered; live, two cards pressed Once
+    /// behind an unseen first ask never ran). So one ask is up at a time: the
+    /// next is carded once the one before is answered, and a turn's end
+    /// cards whatever is still held.
+    #[test]
+    fn codex_asks_come_up_one_at_a_time_in_the_order_codex_takes_them() {
+        let ask = |rid: u64, item: &str| {
+            frame_of(serde_json::json!({
+                "id": rid, "method": "item/commandExecution/requestApproval",
+                "params": {"threadId": "th", "turnId": "t-1", "itemId": item, "command": format!("run {item}"), "cwd": "/w"},
+            }))
+        };
+        let carded = |deltas: &[Delta]| -> Vec<String> {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    Delta::BlockAdded { block: Block::Approval { id, .. }, .. } => Some(id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut fold = CodexFold::new();
+        fold.apply(&frame_of(serde_json::json!({
+            "method": "turn/started",
+            "params": {"threadId": "th", "turn": {"id": "t-1", "status": "inProgress", "items": []}},
+        })));
+        let mut up = carded(&fold.apply(&ask(0, "exec-a")));
+        up.extend(carded(&fold.apply(&ask(1, "exec-b"))));
+        up.extend(carded(&fold.apply(&ask(2, "exec-c"))));
+        assert_eq!(up, ["exec-a"], "only the ask Codex takes first is up");
+        fold.record_decision("exec-a", "accept");
+        assert_eq!(carded(&fold.decided("exec-a", "accept")), ["exec-b"], "answering it brings the next");
+        fold.record_decision("exec-b", "decline");
+        assert_eq!(carded(&fold.decided("exec-b", "decline")), ["exec-c"]);
+        // A turn that ends with asks still held cards them, so the stop
+        // settles them like any open card.
+        let mut fold = CodexFold::new();
+        fold.apply(&ask(0, "exec-a"));
+        fold.apply(&ask(1, "exec-b"));
+        let end = fold.apply(&frame_of(serde_json::json!({
+            "method": "turn/completed",
+            "params": {"threadId": "th", "turn": {"id": "t-1", "status": "interrupted", "items": []}},
+        })));
+        assert_eq!(carded(&end), ["exec-b"], "the held ask is carded at the turn's end");
     }
 
     /// B5: a `commandExecution` `item/started` opens the command's

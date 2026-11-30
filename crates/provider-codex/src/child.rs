@@ -165,9 +165,9 @@ fn gated_baaz_tool(params: &Value) -> Option<String> {
 }
 
 /// The approval mode the thread's turns run under, as the wire set it:
-/// the mode the last `thread/start`, `thread/resume` or `turn/start`
-/// carried (a `turn/start` override sticks for later turns), and the one
-/// the server confirmed.
+/// the mode the last `thread/start`, `thread/resume`, `turn/start` or
+/// `thread/settings/update` carried (a `turn/start` override sticks for
+/// later turns), and the one the server confirmed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WireModes {
     /// The mode the last mode-carrying request asked for, answered or not.
@@ -178,10 +178,12 @@ pub struct WireModes {
 }
 
 /// The mode a client→server frame sets for the thread's turns, when it is
-/// a `thread/start`, `thread/resume` or `turn/start` carrying one.
+/// a `thread/start`, `thread/resume`, `turn/start` or
+/// `thread/settings/update` carrying one. The last is sent only while no
+/// turn runs (docs/90 2.11), so the mode it sets is the next turn's.
 pub fn frame_mode(wire: &Value) -> Option<PermissionMode> {
     let method = wire.get("method").and_then(Value::as_str)?;
-    if !matches!(method, "thread/start" | "thread/resume" | "turn/start") {
+    if !matches!(method, "thread/start" | "thread/resume" | "turn/start" | "thread/settings/update") {
         return None;
     }
     let params = wire.get("params")?;
@@ -505,6 +507,25 @@ pub fn turn_start_request(
         params.insert("sandboxPolicy".to_owned(), codex_turn_sandbox_policy(mode));
     }
     json!({"id": id, "method": "turn/start", "params": Value::Object(params)})
+}
+
+/// `thread/settings/update` (codex-cli 0.172.0, experimental API, probed
+/// live in `docs/90-evidence/2.11/`): the thread's approval policy and
+/// sandbox for its next turns, set now rather than on the next
+/// `turn/start`. Sent before `thread/goal/set`, because an active goal
+/// makes Codex start a turn by itself under the thread's held settings,
+/// with no `turn/start` to carry a pending pick (F-109).
+pub fn thread_settings_update_request(id: u64, thread_id: &str, mode: PermissionMode) -> Value {
+    let (approval, _) = codex_thread_mode(mode);
+    json!({
+        "id": id,
+        "method": "thread/settings/update",
+        "params": {
+            "threadId": thread_id,
+            "approvalPolicy": approval,
+            "sandboxPolicy": codex_turn_sandbox_policy(mode),
+        }
+    })
 }
 
 /// The `effort` a `turn/start` carries, given the session's pick, the
@@ -2373,6 +2394,11 @@ mod tests {
         assert!(!declines(ask, WireModes { attempted: ask, in_force: ask }));
         assert!(!declines(None, WireModes::default()));
         assert_eq!(frame_mode(&turn_start_request(3, "t", "m", "hi", None, None)), None, "no override, no change");
+        // docs/90 2.11: a re-mode before a goal's own turn is what that turn
+        // runs under, so the gate follows it like a `turn/start` override.
+        let remode = thread_settings_update_request(4, "t", PermissionMode::OnRequest);
+        assert_eq!(frame_mode(&remode), Some(PermissionMode::OnRequest));
+        assert_eq!(remode["params"]["sandboxPolicy"], json!({"type": "workspaceWrite"}));
     }
 
     /// Feed one server question request through `serve_server_request` with a

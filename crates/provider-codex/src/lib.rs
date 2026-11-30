@@ -870,6 +870,20 @@ impl CodexAdapter {
         }
     }
 
+    /// Put the pending mode pick on the thread now
+    /// (`thread/settings/update`), for a turn Codex starts by itself. The
+    /// pick stays pending, so the next `turn/start` still carries it;
+    /// nothing pending sends nothing.
+    fn remode_thread(&self, thread_id: &str) -> Result<(), ProviderError> {
+        let Some(mode) = *self.pending_turn_mode.lock().expect("mode mutex") else { return Ok(()) };
+        self.with_child(|running| {
+            running.send_frame(child::thread_settings_update_request(running.next_request_id(), thread_id, mode))
+        })?
+        .map_err(Self::unavailable)?;
+        *self.thread_mode.lock().expect("mode mutex") = Some(mode);
+        Ok(())
+    }
+
     fn thread_and_model(&self) -> Result<(String, String), ProviderError> {
         let thread = self.thread_id.lock().expect("thread mutex").clone();
         let model = self.model.lock().expect("model mutex").clone();
@@ -1301,6 +1315,17 @@ impl ProviderAdapter for CodexAdapter {
             Command::SetGoal { session_id, objective, paused, .. } => {
                 self.check_session(&session_id)?;
                 let (thread_id, _) = self.thread_and_model()?;
+                // An active goal makes Codex start a turn by itself, under
+                // the thread's held settings — no `turn/start` carries the
+                // pick still waiting (docs/90 2.11, F-109: a lane opened
+                // under the draft's Ask ran its first turn in Ask with the
+                // chip on Auto). So a pending pick is put on the thread
+                // first, and stays pending for the `turn/start` that
+                // follows. A refused update refuses the goal: its turn
+                // would run in a mode the chip does not show.
+                if objective.is_some() && !paused && !self.fold.lock().expect("fold mutex").turn_running() {
+                    self.remode_thread(&thread_id)?;
+                }
                 self.with_child(|running| {
                     let id = running.next_request_id();
                     running.send_frame(match &objective {
@@ -1465,6 +1490,12 @@ impl ProviderAdapter for CodexAdapter {
                 }
                 if !answered? {
                     return Err(ProviderError::unknown_approval(&approval, "it may have resolved"));
+                }
+                // The answer is written: the card leaves its buttons now
+                // (docs/90 2.11, F-110), not when the item ends.
+                let deltas = self.fold.lock().expect("fold mutex").decided(&approval, &choice);
+                if !deltas.is_empty() {
+                    let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id), deltas });
                 }
                 Ok(Ack::Accepted)
             }
@@ -1772,6 +1803,10 @@ def result_for(method):
                 "reasoningEffort": os.environ["FAKE_CODEX_RESUME_EFFORT"]}
     if method == "turn/start":
         return {"turn": {"id": "turn-%d" % frame["id"]}}
+    if method == "thread/start":
+        params = frame.get("params") or {}
+        return {"thread": {"id": "thread-1", "sessionId": "sess-1"},
+                "approvalPolicy": params.get("approvalPolicy"), "sandbox": params.get("sandbox")}
     return {}
 for line in sys.stdin:
     line = line.strip()
@@ -1798,6 +1833,16 @@ for line in sys.stdin:
             timer.start()
         else:
             write(answer)
+        # FAKE_CODEX_ASK_ON_TURN: the turn asks to run a command and never
+        # ends it (a code-mode run waiting on a sibling), docs/90 2.11.
+        if method == "turn/start" and os.environ.get("FAKE_CODEX_ASK_ON_TURN"):
+            turn = answer["result"]["turn"]["id"]
+            write({"method": "turn/started", "params": {"threadId": "thread-1",
+                   "turn": {"id": turn, "status": "inProgress", "items": []}}})
+            write({"id": 900, "method": "item/commandExecution/requestApproval",
+                   "params": {"threadId": "thread-1", "turnId": turn, "itemId": "exec-1",
+                              "command": "cat notes.md", "cwd": "/w",
+                              "availableDecisions": ["accept", "cancel"]}})
 "#;
         let script = seed_executable_in(&dir, "fake-codex", body);
         (script, log)
@@ -1843,6 +1888,147 @@ for line in sys.stdin:
         std::env::remove_var("FAKE_CODEX_RESUME_ERROR");
         assert_eq!(error.hint(), provider::RefusalHint::HistoryMissing, "typed: {error:?}");
         adapter.shutdown();
+    }
+
+    /// docs/90 2.11 (F-109): a Codex lane opened under the draft's Ask, then
+    /// Auto picked, then a message that sets a goal. `thread/goal/set` makes
+    /// Codex start a turn by itself under the thread's held settings (probed,
+    /// `docs/90-evidence/2.11/`), so the pick must reach the thread before
+    /// the goal — and the `turn/start` still carries it.
+    #[test]
+    fn a_goal_set_after_a_mode_pick_starts_its_turn_in_the_picked_mode() {
+        let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::remove_var("FAKE_CODEX_MODELS_DELAY");
+        let (script, log) = scripted_effort_server();
+        std::env::set_var("FAKE_CODEX_LOG", &log);
+        let scratch = script.parent().expect("temp dir").join("homes");
+        let owner_home = scratch.join("owner-home");
+        std::fs::create_dir_all(owner_home.join(".codex")).expect("temp owner home");
+        let mut adapter = CodexAdapter::new(&script.to_string_lossy()).with_home(owner_home);
+        adapter.set_state_dir(scratch.join("state"));
+        adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
+        adapter
+            .dispatch(Command::OpenSession {
+                request_id: "r-open".into(),
+                workspace: Some(scratch.to_string_lossy().into_owned()),
+                model: Some("gpt-test".into()),
+                model_provider: None,
+                mode: Some(PermissionMode::PromptUnmatched),
+                env: Vec::new(),
+            })
+            .expect("opens under Ask");
+        adapter
+            .dispatch(Command::SelectApprovalMode {
+                request_id: "r-mode".into(),
+                session_id: "sess-1".into(),
+                mode: PermissionMode::OnRequest,
+            })
+            .expect("Auto picked");
+        adapter
+            .dispatch(Command::SetGoal {
+                request_id: "r-goal".into(),
+                session_id: "sess-1".into(),
+                objective: Some("every page has tests".into()),
+                paused: false,
+            })
+            .expect("the goal is set");
+        adapter
+            .dispatch(Command::SubmitInput {
+                request_id: "r-turn".into(),
+                session_id: "sess-1".into(),
+                parts: vec![SubmissionPart::Text("keep going until every page has tests".into())],
+                display_text: None,
+                effort: None,
+            })
+            .expect("the turn starts");
+        drop(adapter);
+        let frames: Vec<serde_json::Value> = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let method = |frame: &serde_json::Value| frame["method"].as_str().unwrap_or_default().to_owned();
+        let goal_at = frames.iter().position(|frame| method(frame) == "thread/goal/set").expect("a goal was sent");
+        let policy_before_goal = frames[..goal_at]
+            .iter()
+            .rev()
+            .find_map(|frame| frame["params"]["approvalPolicy"].as_str().map(|policy| (method(frame), policy.to_owned())));
+        assert_eq!(
+            policy_before_goal.as_ref().map(|(_, policy)| policy.as_str()),
+            Some("on-request"),
+            "the goal's own turn starts under Auto, not the Ask the lane opened with: {policy_before_goal:?}"
+        );
+        let turn = frames.iter().find(|frame| method(frame) == "turn/start").expect("a turn/start");
+        assert_eq!(turn["params"]["approvalPolicy"], "on-request", "the first turn/start carries the chip's mode");
+    }
+
+    /// docs/90 2.11 (F-110): a pressed "This session" that reached Codex
+    /// takes the card's buttons at once — the adapter emits the Approving
+    /// face as it answers — though the command's item has not ended.
+    #[test]
+    fn a_press_that_reaches_codex_settles_the_card_before_the_item_ends() {
+        let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::remove_var("FAKE_CODEX_MODELS_DELAY");
+        let (script, log) = scripted_effort_server();
+        std::env::set_var("FAKE_CODEX_LOG", &log);
+        std::env::set_var("FAKE_CODEX_ASK_ON_TURN", "1");
+        let scratch = script.parent().expect("temp dir").join("homes");
+        let owner_home = scratch.join("owner-home");
+        std::fs::create_dir_all(owner_home.join(".codex")).expect("temp owner home");
+        let mut adapter = CodexAdapter::new(&script.to_string_lossy()).with_home(owner_home);
+        adapter.set_state_dir(scratch.join("state"));
+        adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
+        let opened = adapter.dispatch(Command::OpenSession {
+            request_id: "r-open".into(),
+            workspace: Some(scratch.to_string_lossy().into_owned()),
+            model: Some("gpt-test".into()),
+            model_provider: None,
+            mode: Some(PermissionMode::PromptUnmatched),
+            env: Vec::new(),
+        });
+        let submitted = adapter.dispatch(Command::SubmitInput {
+            request_id: "r-turn".into(),
+            session_id: "sess-1".into(),
+            parts: vec![SubmissionPart::Text("look around".into())],
+            display_text: None,
+            effort: None,
+        });
+        std::env::remove_var("FAKE_CODEX_ASK_ON_TURN");
+        opened.expect("opens");
+        submitted.expect("the turn starts");
+        let events = adapter.events();
+        let state_of = |event: &ProviderEvent| match event {
+            ProviderEvent::Deltas { deltas, .. } => deltas.iter().find_map(|delta| match delta {
+                aui_protocol::Delta::BlockAdded { block: aui_protocol::Block::Approval { state, .. }, .. }
+                | aui_protocol::Delta::BlockUpdated { block: aui_protocol::Block::Approval { state, .. }, .. } => Some(state.clone()),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        // The card goes up first, then the ask is parked answerable (and
+        // tapped): wait for both, as a person's press does.
+        let (mut carded, mut parked) = (false, false);
+        while !(carded && parked) && std::time::Instant::now() < deadline {
+            if let Ok(event) = events.recv_timeout(Duration::from_millis(100)) {
+                carded |= state_of(&event) == Some(aui_protocol::ApprovalState::Pending);
+                parked |= matches!(event, ProviderEvent::ApprovalRequested { .. });
+            }
+        }
+        assert!(carded && parked, "the ask was carded and parked");
+        adapter
+            .dispatch(Command::DecideApproval {
+                request_id: "r-decide".into(),
+                session_id: "sess-1".into(),
+                approval: "exec-1".into(),
+                choice: "accept-for-session".into(),
+                stage_token: None,
+                feedback: None,
+            })
+            .expect("the press reaches Codex");
+        let after: Vec<_> = events.try_iter().filter_map(|event| state_of(&event)).collect();
+        assert_eq!(after, [aui_protocol::ApprovalState::Approving], "the press took the buttons at once");
+        drop(adapter);
     }
 
     /// [`resume_then_default_turns`] plus how long the resume's ack took.
