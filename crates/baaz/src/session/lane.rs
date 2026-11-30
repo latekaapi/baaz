@@ -1332,6 +1332,16 @@ impl SessionRuntime {
             }
             counts.insert(id.clone(), held);
         }
+        // Assistant turns this batch (re)starts: an empty turn the batch
+        // already moves below its echo (`reconcile_optimistic`'s shift) is
+        // not moved a second time here.
+        let restarts: HashSet<String> = deltas
+            .iter()
+            .filter_map(|delta| match delta {
+                Delta::TurnStarted { turn: Turn::Assistant { id, .. } } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
         let mut out = Vec::with_capacity(deltas.len() + 2);
         for delta in deltas {
             match delta {
@@ -1342,10 +1352,31 @@ impl SessionRuntime {
                     out.push(delta);
                 }
                 Delta::TurnStarted { turn: Turn::User { .. } } => {
-                    let split = open.clone().filter(|id| {
+                    let live_open = open.clone().filter(|id| {
                         let live = running.as_deref() == Some(id.as_str()) || (!replaying && started_here.contains(id));
-                        live && !finished.contains(id) && !self.completed_turns.contains(id) && counts.get(id).copied().unwrap_or(0) > 0
+                        live && !finished.contains(id) && !self.completed_turns.contains(id)
                     });
+                    // Still empty (Codex draws nothing until an item
+                    // completes): the turn itself moves below the echo — the
+                    // same move `reconcile_optimistic` makes when it is the
+                    // last turn, here when a sent bubble already sits below
+                    // it (F-019's "steer drawn after the answer").
+                    let empty = live_open.clone().filter(|id| counts.get(id).copied().unwrap_or(0) == 0 && !restarts.contains(id));
+                    if let Some(id) = &empty {
+                        let held = self.store.session().and_then(|session| session.turns.iter().rev().find(|turn| turn.id() == id).cloned());
+                        out.push(Delta::TurnRemoved { turn_id: id.clone() });
+                        out.push(delta);
+                        out.push(Delta::TurnStarted {
+                            turn: held.unwrap_or_else(|| Turn::Assistant {
+                                id: id.clone(),
+                                blocks: Vec::new(),
+                                meta: aui_protocol::TurnMeta::default(),
+                                timestamp: None,
+                            }),
+                        });
+                        continue;
+                    }
+                    let split = live_open.filter(|id| counts.get(id).copied().unwrap_or(0) > 0);
                     out.push(delta);
                     if let Some(id) = split {
                         let parts = self.steer_splits.entry(id.clone()).or_default();
@@ -5725,6 +5756,44 @@ mod tests {
             let rt = view.read(cx).rt(cx);
             assert!(rt.running.is_none(), "the provider's finish stands the turn down");
             assert_eq!(rt.session().expect("session").turns.len(), 3, "the part with work stays");
+        });
+    }
+
+    /// docs/90 1.4, F-019 (live, Gate 1): Codex draws nothing of a turn
+    /// until an item completes, so when the person steers, the running turn
+    /// is still empty and their sent bubble already sits below it. The
+    /// steer's echo moves the empty turn below the steer, and the answer
+    /// Codex then finishes lands after the steer — not above it.
+    #[gpui::test]
+    fn an_empty_running_turn_moves_below_a_steer_sent_into_it(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let send = |deltas: Vec<Delta>| {
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+        };
+        let user = |id: &str, text: &str| Delta::TurnStarted { turn: Turn::User { id: id.into(), text: text.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } };
+        send(vec![Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }]);
+        vc.run_until_parked();
+        send(vec![user("u-0", "write an essay")]);
+        vc.run_until_parked();
+        // The person steers: Baaz draws the sent bubble at once, below the
+        // still-empty running turn.
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("make it bullet points only".to_owned(), cx))));
+        vc.run_until_parked();
+        send(vec![user("u-1", "make it bullet points only")]);
+        vc.run_until_parked();
+        send(vec![
+            Delta::BlockAdded { turn_id: "t-1".into(), block: Block::Text { text: "- bullets".into(), streaming: false } },
+            Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() },
+        ]);
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let order: Vec<String> = view.read(cx).rt(cx).session().expect("session").turns.iter().map(|t| t.id().to_owned()).collect();
+            assert_eq!(order, vec!["u-0", "u-1", "t-1"], "the answer follows the steer");
+            assert!(view.read(cx).rt(cx).running.is_none());
         });
     }
 

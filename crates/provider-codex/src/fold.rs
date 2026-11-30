@@ -601,6 +601,11 @@ pub struct CodexFold {
     /// creates. Recorded when `turn/start` answers, read when the turn's
     /// `userMessage` item completes (live and `thread/resume` alike).
     display_by_turn: HashMap<String, String>,
+    /// Turns that already closed an `agentMessage` through `item/completed`
+    /// (docs/90 F-096): their still-open delta buffers at a normal
+    /// `turn/completed` are text Codex abandoned (a steer restarted the
+    /// answer under the same item id), never text to flush.
+    answered_turns: std::collections::HashSet<String>,
     /// Per `(thread, turn)`: the thread's total before the turn's first
     /// usage update, and its total at the latest one. The turn's figure is
     /// the difference ([`Self::usage_for`]).
@@ -1279,6 +1284,10 @@ impl CodexFold {
                 if item.text().is_empty() {
                     return;
                 }
+                if self.answered_turns.len() >= 256 {
+                    self.answered_turns.clear();
+                }
+                self.answered_turns.insert(turn_id.to_owned());
                 self.builder.open_turn(turn_id, None);
                 self.builder.add(turn_id, None, Block::Text { text: item.text().to_owned(), streaming: false });
             }
@@ -1290,9 +1299,12 @@ impl CodexFold {
                     return;
                 }
                 let full = item.text();
-                let text = self
-                    .display_by_turn
-                    .get(turn_id)
+                // docs/90 F-095: the submit's bubble text names the turn's
+                // first echo only — a steer echoed later in the same turn
+                // shows its own words (or its own recorded display text).
+                let by_turn = self.display_by_turn.remove(turn_id);
+                let text = by_turn
+                    .as_ref()
                     .or_else(|| self.display_by_text.get(full))
                     .map_or(full, String::as_str)
                     .to_owned();
@@ -1519,7 +1531,14 @@ impl CodexFold {
         // the whole turn folds to zero deltas — not even a `TurnFinished`.
         // Items a completed frame already closed were dropped from the
         // buffer, so this cannot double-render the normal path.
-        for text in self.take_pending_delta_text(turn_id) {
+        let pending = self.take_pending_delta_text(turn_id);
+        // docs/90 F-096: a turn that completed normally and already closed
+        // its answer flushes nothing — what is left is the stream a steer
+        // made Codex abandon (recorded: `steer.jsonl`), which Codex itself
+        // never kept. The interrupted path (no completed answer) flushes.
+        let answered = self.answered_turns.remove(turn_id);
+        let abandoned = answered && notification.completed_status() == Some("completed");
+        for text in pending.into_iter().filter(|_| !abandoned) {
             self.builder.open_turn(turn_id, None);
             self.builder.add(turn_id, None, Block::Text { text, streaming: false });
         }
@@ -1905,6 +1924,37 @@ mod tests {
         let (_, deltas) = replay("basic.jsonl");
         let readies = texts(&deltas).iter().filter(|text| **text == "READY").count();
         assert_eq!(readies, 1, "READY renders exactly once");
+    }
+
+    /// docs/90 1.4, F-095, F-096 (recorded live 30 Nov 2026, codex-cli
+    /// 0.172.0, `steer.jsonl`): a turn steered twice mid-answer. Codex echoes
+    /// each steer as a `userMessage` of the same turn, and the stream it
+    /// abandoned and the answer it finished share one `agentMessage` item
+    /// id; only the finished answer completes. The fold shows each steer in
+    /// its own words — even when the turn's first submit recorded a bubble
+    /// text — and the finished answer once, never the abandoned stream.
+    #[test]
+    fn a_steered_turn_folds_its_steers_and_only_its_final_answer() {
+        let mut fold = CodexFold::new();
+        let turn = "01a22c83-987d-79f2-9975-f67e0ca5032c";
+        fold.record_display_text(Some(turn), "write a 600 word essay with Baaz's notice", "write a 600 word essay");
+        let mut deltas = Vec::new();
+        for line in fixture_lines("steer.jsonl") {
+            let (_, frame) = decode_envelope(&line).expect("fixture decodes");
+            deltas.extend(fold.apply(&frame));
+        }
+        let users: Vec<&str> = deltas
+            .iter()
+            .filter_map(|d| match d {
+                Delta::TurnStarted { turn: Turn::User { text, .. } } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, ["write a 600 word essay", "actually, make it bullet points only", "and give it a short title"]);
+        let answers = texts(&deltas);
+        assert_eq!(answers.len(), 1, "one answer, not the abandoned stream too: {answers:?}");
+        assert!(answers[0].starts_with("# More Trees, Better Streets"), "the finished bullet answer");
+        assert_eq!(deltas.iter().filter(|d| matches!(d, Delta::TurnFinished { .. })).count(), 1);
     }
 
     /// THE INTERRUPTION TEST. `interrupt.jsonl` streams 374 delta chunks of
