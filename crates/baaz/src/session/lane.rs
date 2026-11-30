@@ -1361,7 +1361,13 @@ impl SessionRuntime {
                     // same move `reconcile_optimistic` makes when it is the
                     // last turn, here when a sent bubble already sits below
                     // it (F-019's "steer drawn after the answer").
-                    let empty = live_open.clone().filter(|id| counts.get(id).copied().unwrap_or(0) == 0 && !restarts.contains(id));
+                    let lifecycle = self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents);
+                    let below_it = |id: &String| {
+                        self.store.session().and_then(|session| session.turns.last().map(|turn| turn.id() != id.as_str())).unwrap_or(false)
+                    };
+                    let empty = live_open
+                        .clone()
+                        .filter(|id| !lifecycle && counts.get(id).copied().unwrap_or(0) == 0 && !restarts.contains(id) && below_it(id));
                     if let Some(id) = &empty {
                         let held = self.store.session().and_then(|session| session.turns.iter().rev().find(|turn| turn.id() == id).cloned());
                         out.push(Delta::TurnRemoved { turn_id: id.clone() });
