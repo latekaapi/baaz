@@ -663,6 +663,7 @@ impl Harness {
                 true
             }
             Command::Model
+            | Command::Goal
             | Command::Effort
             | Command::Mode
             | Command::Plan
@@ -1501,9 +1502,9 @@ mod tests {
 
     /// The two dispatch paths are exhaustive and disjoint: every variant of
     /// [`Command::ALL`] is either a window command (`run_window_command`
-    /// returns `true`) or a session command (`false`), the six window ones
-    /// are in the window set, and the other eighteen are not. A 25th variant
-    /// that lands in neither path fails here.
+    /// returns `true`) or a session command (`false`), the seven window
+    /// ones are in the window set, and the other nineteen are not. A 27th
+    /// variant that lands in neither path fails here.
     #[gpui::test]
     fn every_command_is_on_exactly_one_dispatch_side(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("sides");
@@ -2169,8 +2170,8 @@ mod tests {
         assert_eq!(filter_commands("/PAG", None), vec![Command::RightBrowser]);
         assert_eq!(filter_commands("reasoning", None), vec![Command::Effort]);
         assert!(filter_commands("zzz-no-such-command", None).is_empty());
-        assert_eq!(filter_commands("", None).len(), 25, "an empty query lists every command");
-        assert_eq!(filter_commands("   ", None).len(), 25, "whitespace is an empty query");
+        assert_eq!(filter_commands("", None).len(), 26, "an empty query lists every command");
+        assert_eq!(filter_commands("   ", None).len(), 26, "whitespace is an empty query");
     }
 
     /// `Commands` owns a query editor, and the drawn rows follow it: the
@@ -2192,7 +2193,7 @@ mod tests {
             let app: &gpui::App = cx;
             baaz.read(app).palette_rows(PaletteKind::Commands, app).len()
         });
-        assert_eq!(empty, 24, "an empty query lists every command but Skills, which nothing here sets up");
+        assert_eq!(empty, 25, "an empty query lists every command but Skills, which nothing here sets up");
         vc.update(|window, cx| {
             baaz.update(cx, |harness, cx| {
                 harness.palette_query(cx).expect("the palette's field").update(cx, |field, cx| field.set_value("/pag", window, cx));

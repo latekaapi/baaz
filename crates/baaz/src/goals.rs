@@ -411,10 +411,13 @@ impl Harness {
 
 #[cfg(feature = "probe")]
 impl Harness {
-    /// `goal-fixture:<running|met|paused|offer>` (docs/85 15.2 captures, the
-    /// 15.5 live check): the open session's goal pill in that state, or the
-    /// offer chip, with no turn sent and no row written; keep-awake follows
-    /// as it would.
+    /// `goal-fixture:<running|met|paused|offer|relaunch>` (docs/85 15.2
+    /// captures, the 15.5 live check): the open session's goal pill in that
+    /// state, or the offer chip, with no turn sent and no row written;
+    /// keep-awake follows as it would. `relaunch` (docs/90 3.7) writes a
+    /// paused row for the session and puts on the runtime what its open
+    /// loads ([`crate::session::runtime::restored_goal`]): an error when
+    /// nothing came back.
     #[cfg(feature = "probe")]
     pub(crate) fn step_goal_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let view = self.active.clone().ok_or("no open session")?;
@@ -436,7 +439,16 @@ impl Harness {
             "met" => (Some(fixture(GoalState::Met, "cargo test: passed", None)), None),
             "paused" => (Some(fixture(GoalState::Paused, "cargo test: failed (exit 101)", Some("Paused by you."))), None),
             "offer" => (None, Some("the login test passes".to_owned())),
-            other => return Err(format!("goal-fixture: `{other}` is not running, met, paused or offer")),
+            "relaunch" => {
+                let row = fixture(GoalState::Paused, "cargo test: failed (exit 101)", Some("Paused by you."));
+                let session = row.session.clone();
+                crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &row))
+                    .ok_or("goal-fixture: baaz.db did not open")?
+                    .map_err(|error| format!("goal-fixture: the paused goal was not saved ({error})"))?;
+                let loaded = crate::session::runtime::restored_goal(&session).ok_or("goal-fixture: the stored goal did not come back")?;
+                (Some(loaded), None)
+            }
+            other => return Err(format!("goal-fixture: `{other}` is not running, met, paused, offer or relaunch")),
         };
         runtime.update(cx, |rt, cx| {
             rt.goal = goal;

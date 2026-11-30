@@ -929,8 +929,23 @@ impl SessionView {
 
     /// [`SessionView::run_command`] with whatever followed the command.
     pub(crate) fn run_command_with(&mut self, command: Command, argument: String, window: &mut Window, cx: &mut Context<Self>) {
+        // docs/90 3.7: `/goal` with nothing after it (a menu row, or typed
+        // alone) waits in the composer for its condition or verb.
+        if command == Command::Goal && argument.trim().is_empty() {
+            if self.overlays.read(cx).menu().is_some() {
+                self.replace_token("/goal ", window, cx);
+            } else {
+                self.composer.update(cx, |state, cx| state.set_value("/goal ", window, cx));
+            }
+            return;
+        }
         self.replace_token("", window, cx);
         match command {
+            // `/goal <condition>` sets one; `/goal pause|resume|clear` are verbs.
+            Command::Goal => {
+                let line = format!("/goal {}", argument.trim());
+                self.runtime.update(cx, |rt, cx| rt.send_with_goal(line, cx));
+            }
             Command::Model => self.toggle_picker(MenuKind::Model, cx),
             Command::Effort => self.toggle_picker(MenuKind::Effort, cx),
             Command::Mode => self.toggle_picker(MenuKind::Mode, cx),

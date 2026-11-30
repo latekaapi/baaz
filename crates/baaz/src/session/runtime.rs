@@ -449,6 +449,15 @@ impl Drop for SessionRuntime {
 
 /// Whether `workspace` sits in a git repository: a `.git` (a folder, or a
 /// worktree's file) in it or a folder above it. Filesystem only, no git.
+/// The session's stored goal, when it should come back ([`baaz_core::db::goals::restorable`]).
+/// A fresh session id reads no row.
+pub(crate) fn restored_goal(session_id: &str) -> Option<baaz_core::goals::Goal> {
+    let session_id = session_id.to_owned();
+    baaz_core::db::read(baaz_core::db::path(), move |db| baaz_core::db::goals::restorable(&db.conn, &session_id))
+        .and_then(|loaded| loaded.map_err(|error| crate::baaz_log!("db: the session's goal does not read ({error})")).ok())
+        .flatten()
+}
+
 fn in_git_folder(workspace: &str) -> bool {
     !workspace.is_empty() && std::path::Path::new(workspace).ancestors().any(|dir| dir.join(".git").exists())
 }
@@ -461,6 +470,7 @@ impl SessionRuntime {
         let branches_share_folder = !crate::runtime::captures() && !in_git_folder(&workspace);
         let checkpoints = crate::checkpoints::Recorder::new(super::checkpoints::checkpoint_folder(&workspace));
         let sent_items = crate::sent::load(&provider_id, &session_id);
+        let goal = restored_goal(&session_id);
         Self {
             store: session_store::SessionStore::new(&session_id, aui_protocol::Provider::Muse, workspace_key.clone()),
             read_only: false,
@@ -508,7 +518,9 @@ impl SessionRuntime {
             workers: Vec::new(),
             delegated: Vec::new(),
             workers_open: None,
-            goal: None,
+            // docs/90 3.7 (F-065): the session's goal comes back with it
+            // (open, reopen, a cached view landing), unless stopped or met.
+            goal,
             goal_offer: None,
             branch_counts: HashMap::new(),
             branches_share_folder,

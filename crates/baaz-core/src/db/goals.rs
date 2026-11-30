@@ -34,6 +34,13 @@ pub fn load(conn: &Connection, session: &str) -> rusqlite::Result<Option<Goal>> 
     Ok(record.and_then(|r| serde_json::from_str(&r).ok()))
 }
 
+/// The session's goal as its runtime opens (docs/90 3.7, F-065): any
+/// state but Stopped or Met, so a paused, blocked or waiting goal comes
+/// back with its pill after a relaunch.
+pub fn restorable(conn: &Connection, session: &str) -> rusqlite::Result<Option<Goal>> {
+    Ok(load(conn, session)?.filter(|goal| !matches!(goal.state, crate::goals::GoalState::Stopped | crate::goals::GoalState::Met)))
+}
+
 /// Every goal still being pursued (running or waiting for a usage limit):
 /// what a relaunch looks at (15.6).
 pub fn active(conn: &Connection) -> rusqlite::Result<Vec<Goal>> {
@@ -60,5 +67,12 @@ mod tests {
         assert_eq!(load(&conn, "s1").unwrap().unwrap().state, GoalState::Met);
         assert!(active(&conn).unwrap().is_empty());
         assert_eq!(load(&conn, "nope").unwrap(), None);
+        assert_eq!(restorable(&conn, "s1").unwrap(), None, "a met goal does not come back");
+        g.state = GoalState::Paused;
+        save(&conn, &g).unwrap();
+        assert_eq!(restorable(&conn, "s1").unwrap().map(|g| g.state), Some(GoalState::Paused));
+        g.state = GoalState::Stopped;
+        save(&conn, &g).unwrap();
+        assert_eq!(restorable(&conn, "s1").unwrap(), None);
     }
 }

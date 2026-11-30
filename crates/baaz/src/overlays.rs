@@ -661,6 +661,9 @@ pub enum Command {
     NewTerminalCmd,
     /// Open the next session that needs the person (task 3.4, ⌘⇧J).
     NextWaiting,
+    /// Set a goal (`/goal <condition>`), or `/goal pause`, `/goal resume`,
+    /// `/goal clear` (docs/90 3.7).
+    Goal,
 }
 
 impl Command {
@@ -688,11 +691,12 @@ impl Command {
     /// as another, with `Help` still closing the list. Older spellings
     /// (`/diff`, `/handoff`) list no row: [`Command::parse`] maps them onto
     /// the command that replaced them ([`Command::ALIASES`]).
-    pub const ALL: [Command; 25] = [
+    pub const ALL: [Command; 26] = [
         Command::Model,
         Command::Effort,
         Command::Mode,
         Command::Plan,
+        Command::Goal,
         Command::Compact,
         Command::Status,
         Command::Usage,
@@ -778,6 +782,7 @@ impl Command {
             Command::NewTerminalCmd => "/new-terminal",
             Command::Skills => "/skills",
             Command::NextWaiting => "/next-waiting",
+            Command::Goal => "/goal",
         }
     }
 
@@ -809,6 +814,7 @@ impl Command {
             Command::NewTerminalCmd => "Open a new terminal tab",
             Command::Skills => "Open the Skills page",
             Command::NextWaiting => "Jump to the next session that needs you",
+            Command::Goal => "Keep working until a condition is met (pause, resume, clear)",
         }
     }
 
@@ -995,7 +1001,7 @@ mod tests {
 
     #[test]
     fn every_command_parses_back_from_its_slash() {
-        assert_eq!(Command::ALL.len(), 25, "the palette lists every command");
+        assert_eq!(Command::ALL.len(), 26, "the palette lists every command");
         for command in Command::ALL {
             assert_eq!(Command::parse(command.slash()), Some(command));
             assert_eq!(Command::parse_line(command.slash()), Some((command, "")));

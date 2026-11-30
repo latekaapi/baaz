@@ -1320,6 +1320,9 @@ ENTRIES.update({
     "goal-met":                _populated("goal-fixture:met", replay=True, sidebar=False),
     "goal-paused":             _populated("goal-fixture:paused", replay=True, sidebar=False),
     "goal-offer":              _populated("goal-fixture:offer", replay=True, sidebar=False),
+    # docs/90 3.7: a paused goal stored for the session comes back through
+    # the load a runtime does when it opens; its pill offers Resume, Stop.
+    "goal-paused-relaunch":    _populated("goal-fixture:relaunch", replay=True, sidebar=False),
     "workers-block":           _populated("workers-fixture:running", replay=True, sidebar=False),
     # docs/90 1.6: a worker waiting on an approval reads Needs you on its
     # lead's Workers row.

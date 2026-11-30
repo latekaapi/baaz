@@ -221,7 +221,7 @@ pub(crate) mod goals;
 pub(crate) mod find;
 mod handoff;
 mod lane;
-mod runtime;
+pub(crate) mod runtime;
 pub(crate) mod pickers;
 mod questions;
 pub(crate) mod render;

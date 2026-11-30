@@ -208,6 +208,12 @@ impl GoalState {
         }
     }
 
+    /// Whether Resume applies: a goal paused, blocked, over its budget or
+    /// waiting for the person.
+    pub fn resumable(goal: &Goal) -> bool {
+        matches!(goal.state, Self::Paused | Self::Blocked | Self::BudgetReached | Self::WaitingForYou)
+    }
+
     /// Whether the goal is still being pursued (keep-awake holds).
     pub fn active(self) -> bool {
         matches!(self, Self::Running | Self::UsageWait)

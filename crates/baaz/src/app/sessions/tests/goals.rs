@@ -676,3 +676,54 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
     assert_eq!(shown(vc), 12_000, "the running turn's tokens so far");
     cleanup(&root, state);
 }
+
+/// docs/90 3.7 (F-065): a paused goal comes back with its session — the
+/// runtime that opens over it (open, reopen, a cached view landing) loads
+/// the row — and `/goal resume` resumes it, never a new goal called
+/// "resume". `/goal` is in the `/` menu on every provider.
+#[gpui::test]
+fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-relaunch");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = session_with(cx, &root, factory);
+    let workspace = vc.update(|_, cx| baaz.read(cx).session_workspace(&session, cx));
+    let mut paused = baaz_core::goals::Goal::new(&session, "codex", "the glossary has 12 terms", None, true, baaz_core::goals::limits_for(provider::BillingMode::Subscription), 1);
+    paused.state = GoalState::Paused;
+    paused.reason = Some("Paused by you.".into());
+    let row = paused.clone();
+    crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &row).unwrap());
+    // A runtime opening over the session (what a relaunch builds).
+    let reopened = vc.update(|_, cx| cx.new(|_| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone())));
+    let goal = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal came back");
+    assert_eq!(goal.state, GoalState::Paused);
+    let pill = crate::session::goals::pill_model(&goal, 2, 0).expect("its pill");
+    assert_eq!(pill.state, aui::transcript::GoalPillState::Paused, "the pill offers Resume and Stop");
+    // A stopped (or met) goal stays gone.
+    let mut stopped = paused.clone();
+    stopped.state = GoalState::Stopped;
+    crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &stopped).unwrap());
+    let again = vc.update(|_, cx| cx.new(|_| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone())));
+    assert!(vc.update(|_, cx| again.read(cx).goal.is_none()));
+    // The open session's runtime, with the paused goal: `/goal resume`.
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal = Some(paused.clone())));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal resume".into(), cx)));
+    vc.run_until_parked();
+    let goal = goal_of(&rt, vc);
+    assert_eq!((goal.state, goal.condition.as_str()), (GoalState::Running, "the glossary has 12 terms"), "resumed, not a goal called resume");
+    let seen = sent_texts(&sent);
+    assert!(!seen.iter().any(|s| s.ends_with(": resume") || s == "goal:resume"), "{seen:#?}");
+    assert!(seen.iter().any(|s| s == "Keep going until the goal is met: the glossary has 12 terms"), "{seen:#?}");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal pause".into(), cx)));
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Paused);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal clear".into(), cx)));
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
+    // `/goal` in the `/` menu, on every provider, and typed with its verb.
+    for id in [ProviderId::Codex, ProviderId::ClaudeCode, ProviderId::Muse] {
+        let rows = crate::palette::filter_commands("", Some(id));
+        assert!(rows.contains(&crate::overlays::Command::Goal), "{id:?}: {rows:?}");
+    }
+    assert_eq!(crate::overlays::Command::parse_line("/goal pause"), Some((crate::overlays::Command::Goal, "pause")));
+    cleanup(&root, state);
+}

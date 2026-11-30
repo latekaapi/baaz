@@ -39,23 +39,29 @@ pub(crate) fn work_toward_text(condition: &str) -> String {
     format!("Work toward this goal until it is met: {condition}")
 }
 
-/// What a typed `/goal` asks for: set one, or clear it.
+/// What a typed `/goal` asks for: set one, or one of its verbs (docs/90
+/// 3.7: `/goal resume` once made a goal called "resume", F-065).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Typed {
     Set(String),
+    Pause,
+    Resume,
     Clear,
 }
 
-/// `/goal <condition>` or `/goal clear`; anything else is not a goal line.
+/// `/goal <condition>`, `/goal pause`, `/goal resume` or `/goal clear`;
+/// anything else is not a goal line.
 pub(crate) fn typed(text: &str) -> Option<Typed> {
     let rest = text.trim().strip_prefix("/goal")?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;
     }
-    match rest.trim() {
+    match rest.trim().to_lowercase().as_str() {
         "" => None,
         "clear" | "stop" => Some(Typed::Clear),
-        condition => Some(Typed::Set(condition.to_owned())),
+        "pause" => Some(Typed::Pause),
+        "resume" | "continue" => Some(Typed::Resume),
+        _ => Some(Typed::Set(rest.trim().to_owned())),
     }
 }
 
@@ -76,6 +82,14 @@ impl SessionRuntime {
                     self.submit(text, cx)
                 }
                 Typed::Clear => self.stop_goal(cx),
+                Typed::Pause if self.goal.as_ref().is_some_and(|g| g.state.active() || g.state == GoalState::WaitingForYou) => {
+                    self.pause_goal(Some("Paused by you.".into()), cx)
+                }
+                Typed::Resume if self.goal.as_ref().is_some_and(GoalState::resumable) => self.resume_goal(cx),
+                Typed::Pause | Typed::Resume => self.plain_banner(
+                    if matches!(typed, Typed::Pause) { "No running goal to pause." } else { "No paused goal to resume." }.to_owned(),
+                    cx,
+                ),
             }
             return;
         }
@@ -206,7 +220,7 @@ impl SessionRuntime {
     /// Resume a paused (or budget-reached, or blocked) goal: the ceiling
     /// starts over from now, and the next turn goes.
     pub(crate) fn resume_goal(&mut self, cx: &mut Context<Self>) {
-        let Some(goal) = self.goal.as_mut().filter(|g| !g.state.active() && g.state != GoalState::Met && g.state != GoalState::Stopped) else { return };
+        let Some(goal) = self.goal.as_mut().filter(|g| GoalState::resumable(g)) else { return };
         goal.state = GoalState::Running;
         goal.reason = None;
         goal.resume_at = None;
