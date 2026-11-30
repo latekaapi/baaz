@@ -774,7 +774,7 @@ pub struct FoldPlan {
 /// granted approval folds away. Pending, approving (stuck), denied and
 /// refused approvals shaped the answer, so they stay out.
 fn approval_folds(state: &ApprovalState) -> bool {
-    matches!(state, ApprovalState::AllowedOnce { .. } | ApprovalState::AutoAllowed { .. })
+    matches!(state, ApprovalState::AllowedOnce { .. } | ApprovalState::AllowedForSession { .. } | ApprovalState::AutoAllowed { .. })
 }
 
 /// B12: count one tool call's family for the fold summary — only work

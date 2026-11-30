@@ -902,8 +902,19 @@ impl CodexFold {
     /// Settle one carded approval to its decided state: the only thing that
     /// ever moves the card after the press. A repeat resolution for an
     /// already-settled item is a no-op.
+    /// Settle a command or file-change card. An allow the person gave with
+    /// "This session" (`acceptForSession`) settles as
+    /// [`ApprovalState::AllowedForSession`] — "Allowed for this session",
+    /// never "Allowed once" (docs/90 2.6, F-062): the face says the like of
+    /// it will not ask again in this session.
     fn resolve_approval(&mut self, item_id: &str, state: ApprovalState) {
-        self.pressed.remove(item_id);
+        let for_session = matches!(self.pressed.remove(item_id), Some(PersonDecision::AcceptForSession));
+        let state = match state {
+            ApprovalState::AllowedOnce { exit_code, duration_ms } if for_session => {
+                ApprovalState::AllowedForSession { exit_code, duration_ms }
+            }
+            other => other,
+        };
         self.builder.approval_resolved(item_id, state);
     }
 
@@ -3189,6 +3200,110 @@ mod tests {
                     if reason == CODEX_WITHDREW
             )),
             "an unanswered decline settles not-run: {deltas:?}"
+        );
+    }
+
+    /// docs/90 2.6 (F-062): a This session press (`acceptForSession`)
+    /// settles the card as "Allowed for this session", never "Allowed
+    /// once"; an Allow (`accept`) still settles allowed once. Commands and
+    /// file changes alike, and a stopped turn keeps the press's face.
+    #[test]
+    fn accept_for_session_settles_allowed_for_this_session() {
+        fn request(method: &str, item: &str) -> Frame {
+            let line = serde_json::json!({
+                "id": 9,
+                "method": method,
+                "params": {
+                    "threadId": "th", "turnId": "t-1", "itemId": item,
+                    "reason": "Run it?", "command": "npm --version", "cwd": "/tmp/work",
+                },
+            })
+            .to_string();
+            crate::frame::decode_line(&line).expect("ask decodes")
+        }
+        fn completed(item: serde_json::Value) -> Frame {
+            let line = serde_json::json!({
+                "method": "item/completed",
+                "params": {"threadId": "th", "turnId": "t-1", "item": item},
+            })
+            .to_string();
+            crate::frame::decode_line(&line).expect("synthetic completion decodes")
+        }
+        fn settled(deltas: &[Delta]) -> Vec<ApprovalState> {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    Delta::BlockUpdated { block: Block::Approval { state, .. }, .. } if *state != ApprovalState::Pending => {
+                        Some(state.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+        let command = |item: &str| {
+            serde_json::json!({"type": "commandExecution", "id": item, "command": "npm --version",
+                               "status": "completed", "exitCode": 0, "durationMs": 40})
+        };
+        for (choice, for_session) in [("accept-for-session", true), ("accept", false)] {
+            let mut fold = CodexFold::new();
+            let mut deltas = fold.apply(&request("item/commandExecution/requestApproval", "exec-1"));
+            fold.record_decision("exec-1", choice);
+            deltas.extend(fold.apply(&completed(command("exec-1"))));
+            let states = settled(&deltas);
+            let want = if for_session {
+                ApprovalState::AllowedForSession { exit_code: 0, duration_ms: 40 }
+            } else {
+                ApprovalState::AllowedOnce { exit_code: 0, duration_ms: 40 }
+            };
+            assert_eq!(states, [want], "{choice}: {states:?}");
+        }
+        // A file change pressed This session.
+        let mut fold = CodexFold::new();
+        let mut deltas = fold.apply(&request("item/fileChange/requestApproval", "edit-1"));
+        fold.record_decision("edit-1", "accept-for-session");
+        deltas.extend(fold.apply(&completed(serde_json::json!({
+            "type": "fileChange", "id": "edit-1", "status": "completed",
+            "changes": [{"path": "/tmp/work/a.txt", "kind": "add", "diff": "hi"}],
+        }))));
+        assert!(
+            settled(&deltas).iter().any(|state| matches!(state, ApprovalState::AllowedForSession { .. })),
+            "a file change pressed This session reads so: {deltas:?}"
+        );
+        // Pressed This session, then the turn stopped under the run: still
+        // the press's face (failed-marked, as every stopped approved run).
+        let mut fold = CodexFold::new();
+        let started = crate::frame::decode_line(
+            &serde_json::json!({
+                "method": "turn/started",
+                "params": {"threadId": "th", "turn": {"id": "t-1", "status": "inProgress", "items": []}},
+            })
+            .to_string(),
+        )
+        .expect("turn start decodes");
+        let mut deltas = fold.apply(&started);
+        deltas.extend(fold.apply(&request("item/commandExecution/requestApproval", "exec-2")));
+        fold.record_decision("exec-2", "accept-for-session");
+        let mut running = command("exec-2");
+        running["status"] = "inProgress".into();
+        let start_item = crate::frame::decode_line(
+            &serde_json::json!({"method": "item/started", "params": {"threadId": "th", "turnId": "t-1", "item": running}})
+                .to_string(),
+        )
+        .expect("item start decodes");
+        deltas.extend(fold.apply(&start_item));
+        let interrupted = crate::frame::decode_line(
+            &serde_json::json!({
+                "method": "turn/completed",
+                "params": {"threadId": "th", "turn": {"id": "t-1", "status": "interrupted", "items": []}},
+            })
+            .to_string(),
+        )
+        .expect("turn end decodes");
+        deltas.extend(fold.apply(&interrupted));
+        assert!(
+            settled(&deltas).iter().any(|state| matches!(state, ApprovalState::AllowedForSession { exit_code: 1, .. })),
+            "a stopped run pressed This session keeps its face: {:?}",
+            settled(&deltas)
         );
     }
 
