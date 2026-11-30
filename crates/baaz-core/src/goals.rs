@@ -127,6 +127,11 @@ pub enum GoalState {
     /// A time or token ceiling was reached.
     BudgetReached,
     Stopped,
+    /// The last goal turn asked the person something (a question card, a
+    /// prompt the provider holds open): nothing is sent for them; their
+    /// next message, or the next turn after the card is answered, carries
+    /// the goal on (docs/90 3.3).
+    WaitingForYou,
 }
 
 impl GoalState {
@@ -139,6 +144,7 @@ impl GoalState {
             Self::UsageWait => "Waiting for the usage limit",
             Self::BudgetReached => "Budget reached",
             Self::Stopped => "Stopped",
+            Self::WaitingForYou => "Waiting for you",
         }
     }
 
@@ -157,6 +163,7 @@ impl GoalState {
             Self::UsageWait => "usage_wait",
             Self::BudgetReached => "budget_reached",
             Self::Stopped => "stopped",
+            Self::WaitingForYou => "waiting_for_you",
         }
     }
 }

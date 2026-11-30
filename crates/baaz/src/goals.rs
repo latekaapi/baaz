@@ -72,11 +72,24 @@ impl Harness {
     /// pauses and asks; else the check (or the evaluator) decides between
     /// met and one more turn.
     pub(crate) fn goal_turn_ended(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
-        let (goal, reply, workspace) = {
+        let (goal, reply, workspace, asks) = {
             let rt = runtime.read(cx);
-            let Some(goal) = rt.goal.clone().filter(|g| g.state == GoalState::Running) else { return };
-            (goal, rt.last_assistant_text().unwrap_or_default(), self.session_workspace(&rt.session_id, cx))
+            let Some(goal) = rt.goal.clone().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
+            (goal, rt.last_assistant_text().unwrap_or_default(), self.session_workspace(&rt.session_id, cx), rt.asks_the_person())
         };
+        // docs/90 3.3 (F-035): a turn that asked the person something is
+        // never answered for them: the goal waits, nothing is sent.
+        if asks {
+            let reason = "Waiting for you: answer the agent, and the goal carries on.".to_owned();
+            runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::WaitingForYou, None, Some(reason), None, cx));
+            return;
+        }
+        // Answered (a card, inside the turn that just ended): judged as a
+        // running goal again.
+        let goal = Goal { state: GoalState::Running, ..goal };
+        if runtime.read(cx).goal.as_ref().is_some_and(|g| g.state == GoalState::WaitingForYou) {
+            runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Running, None, None, None, cx));
+        }
         if let Some(over) = goal.over_limit(now()) {
             let reason = format!("Reached {over}. Resume to keep going.");
             runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::BudgetReached, None, Some(reason), None, cx));

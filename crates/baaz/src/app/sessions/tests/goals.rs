@@ -388,3 +388,64 @@ fn a_claude_goal_stop_drops_the_held_goal_or_clears_it_after_the_turn(cx: &mut g
     assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
     cleanup(&root, state);
 }
+
+/// A turn of the session finishes with `blocks`.
+fn finish_turn_with(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext, n: u32, blocks: Vec<aui_protocol::Block>) {
+    use aui_protocol::{Turn, TurnMeta};
+    let session = vc.update(|_, cx| rt.read(cx).session_id.clone());
+    let id = format!("goal-turn-{n}");
+    let mut deltas = vec![provider::Delta::TurnStarted { turn: Turn::Assistant { id: id.clone(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }];
+    deltas.extend(blocks.into_iter().map(|block| provider::Delta::BlockAdded { turn_id: id.clone(), block }));
+    deltas.push(provider::Delta::TurnFinished { turn_id: id, meta: TurnMeta { tokens_in: 100, tokens_out: 20, ..TurnMeta::default() } });
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(session), deltas }], cx)));
+    vc.run_until_parked();
+}
+
+/// docs/90 3.3 (F-035 part 2): on a provider whose goal Baaz carries
+/// (Muse), a turn that asks the person — a question card left open, or a
+/// prompt the provider holds — is never answered for them: the goal waits,
+/// nothing is sent. Their next message carries it on. A reply that merely
+/// ends in "?" is not an ask: the goal's next message goes.
+#[gpui::test]
+fn the_goal_loop_waits_for_the_person_and_never_answers_for_them(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-waits");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+    let rt = runtime_of(&baaz, vc);
+    let continues = |sent: &super::undo::Sent| sent_texts(sent).iter().filter(|s| s.starts_with("Keep going until the goal is met")).count();
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the glossary and keep going until all 12 terms are in".into(), cx)));
+    vc.run_until_parked();
+    // 1. A question card left open.
+    let card = aui_protocol::Block::Question {
+        id: "q-1".into(),
+        header: String::new(),
+        prompt: "Which spelling should I use?".into(),
+        subtitle: String::new(),
+        options: Vec::new(),
+        multi: false,
+        allow_other: true,
+        answer: None,
+        timeout_ms: None,
+    };
+    finish_turn_with(&rt, vc, 1, vec![aui_protocol::Block::text("Before I go on:"), card]);
+    let goal = goal_of(&rt, vc);
+    assert_eq!(goal.state, GoalState::WaitingForYou, "{goal:?}");
+    assert_eq!(continues(&sent), 0, "nothing is sent for the person");
+    // Their answer carries it on.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("British spelling".into(), cx)));
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Running);
+    // 2. A reply that merely ends in "?": the goal goes on.
+    finish_turn(&rt, vc, 2, "Added three terms. Shall I carry on with the next three?");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Running);
+    assert_eq!(continues(&sent), 1, "a question mark is not an ask: {:#?}", sent_texts(&sent));
+    // 3. A prompt the provider holds open (its needs-input status).
+    let session = vc.update(|_, cx| rt.read(cx).session_id.clone());
+    let mut side = provider::facts::SessionSide::default();
+    side.pending_prompts.insert("p-1".into(), provider::facts::PendingPrompt { questions: Vec::new(), auto_resolve_ms: None });
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::SessionFacts { session_id: session, side }], cx)));
+    finish_turn(&rt, vc, 3, "Three more added.");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::WaitingForYou);
+    assert_eq!(continues(&sent), 1, "still nothing sent for the person");
+    cleanup(&root, state);
+}

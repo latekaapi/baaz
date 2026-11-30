@@ -79,6 +79,14 @@ impl SessionRuntime {
             }
             return;
         }
+        // The person answered what the goal's last turn asked: the goal
+        // carries on, judged again when this turn ends (docs/90 3.3).
+        if let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::WaitingForYou) {
+            goal.state = GoalState::Running;
+            goal.reason = None;
+            self.save_goal(cx);
+            cx.emit(RuntimeEvent::BannerChanged);
+        }
         let running_goal = self.goal.as_ref().is_some_and(|g| g.state.active());
         match baaz_core::goals::detect(&text) {
             Detected::Set(condition) if !running_goal => self.start_goal(condition, Some(text), cx),
@@ -150,7 +158,9 @@ impl SessionRuntime {
     /// A live turn of the session finished: a running goal counts it and
     /// the app judges it (`crate::goals`).
     pub(super) fn goal_turn_ended(&mut self, turn_id: &str, meta: &aui_protocol::TurnMeta, cx: &mut Context<Self>) {
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
+        // A goal waiting for the person is judged again by the turn that
+        // follows their answer to a card (docs/90 3.3).
+        let Some(goal) = self.goal.as_mut().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
         if goal.last_turn.as_deref() == Some(turn_id) {
             return;
         }
@@ -170,7 +180,7 @@ impl SessionRuntime {
 
     /// Pause: the turn stops and nothing more is sent until Resume.
     pub(crate) fn pause_goal(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state.active()) else { return };
+        let Some(goal) = self.goal.as_mut().filter(|g| g.state.active() || g.state == GoalState::WaitingForYou) else { return };
         goal.state = GoalState::Paused;
         goal.reason = reason;
         let native = goal.native_text();
@@ -300,6 +310,20 @@ impl SessionRuntime {
         Some(notice)
     }
 
+    /// Whether the session waits on the person now (docs/90 3.3): a
+    /// question card the last turn left unanswered, or a prompt or approval
+    /// the provider holds open. A reply that merely ends in "?" is not one.
+    pub(crate) fn asks_the_person(&self) -> bool {
+        if self.waiting_on_you().is_some() {
+            return true;
+        }
+        let Some(session) = self.session() else { return false };
+        session.turns.iter().rev().find_map(|turn| match turn {
+            aui_protocol::Turn::Assistant { blocks, .. } => Some(blocks.iter().any(|block| matches!(block, aui_protocol::Block::Question { answer: None, .. }))),
+            _ => None,
+        }) == Some(true)
+    }
+
     /// docs/87 18.10: the backend's own word on the goal
     /// ([`provider::ProviderEvent::GoalStatus`]). A running goal the agent
     /// calls `blocked` waits for the person now, rather than after three
@@ -403,6 +427,9 @@ pub(crate) fn pill_model(goal: &Goal, now: i64) -> Option<aui::transcript::GoalP
         GoalState::Blocked => P::Blocked,
         GoalState::UsageWait => P::UsageWait,
         GoalState::BudgetReached => P::BudgetReached,
+        // The pill's own words have no "waiting" state: Paused, with the
+        // reason saying whose turn it is.
+        GoalState::WaitingForYou => P::Paused,
         GoalState::Stopped => return None,
     };
     let check = goal.reason.clone().or_else(|| goal.last_check.clone());
