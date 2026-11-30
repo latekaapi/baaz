@@ -594,6 +594,14 @@ impl Core {
     /// it folded, hand over what waited for it, then its facts whole.
     fn bind(&self, session_id: &str, tx: &Sender<ProviderEvent>) {
         let mut routed = self.routed.lock().expect("routed mutex");
+        // docs/90 1.3 (F-023, F-046): a lane that takes a session no lane
+        // follows starts from an empty fold, so the history page it asks
+        // for next folds whole — the fold replaces an item only for a
+        // higher revision, and a copy left from an earlier lane made the
+        // page yield nothing (an empty transcript, the default model).
+        if !routed.routes.contains_key(session_id) {
+            routed.fold.close_session(session_id);
+        }
         routed.fold.pin(session_id);
         routed.routes.insert(session_id.to_owned(), tx.clone());
         let waiting: Vec<(String, ProviderEvent)> = std::mem::take(&mut routed.orphans).into_iter().collect();
@@ -612,11 +620,15 @@ impl Core {
     }
 
     /// Stop routing `session_id` to `tx` (another lane may have taken it).
+    /// When `tx` was its lane, its fold copy goes too (docs/90 1.3).
     fn unbind(&self, session_id: &str, tx: &Sender<ProviderEvent>) {
         let mut routed = self.routed.lock().expect("routed mutex");
         if routed.routes.get(session_id).is_some_and(|bound| bound.same_channel(tx)) {
             routed.routes.remove(session_id);
             routed.fold.unpin(session_id);
+            // docs/90 1.3: the last lane went; the next one pages afresh.
+            routed.fold.close_session(session_id);
+            routed.tracker.forget(session_id);
         }
     }
 
@@ -1179,6 +1191,52 @@ pub fn side_of(hub: &MuseHub, session_id: &str) -> Option<SessionSide> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 1.3 (F-023, F-046): a Muse session whose lane went — a
+    /// switch away, an archive — and comes back on a new lane folds its
+    /// history again in full: the same history items yield the same deltas
+    /// the second time, and the session's model is drawn again, where the
+    /// old fold copy deduped them to nothing.
+    #[test]
+    fn a_rebound_session_folds_its_history_again() {
+        let puppet = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/model_list_puppet.py");
+        let client = MuseClient::spawn(&crate::client::MuseConfig { program: puppet, trust_workspace: false, no_session_log: false, extra_args: Vec::new() })
+            .expect("the puppet spawns — is python3 on PATH?");
+        let hub = MuseHub::from_client(client);
+        let history = |core: &Core| -> Vec<provider::Delta> {
+            let mut routed = core.routed.lock().expect("routed mutex");
+            let mut deltas = routed.fold.apply(MuseEvent::Notification {
+                method: "session/started".into(),
+                params: serde_json::json!({"session": {"sessionId": "s-m", "title": "Ferry", "status": "idle", "turnCount": 1, "model": "muse-pro-2", "createdAt": "2026-11-30T00:00:00Z", "updatedAt": "2026-11-30T00:00:00Z", "path": ""}}),
+                cursor: None,
+                session_id: Some("s-m".into()),
+            });
+            deltas.extend(routed.fold.apply(MuseEvent::Notification {
+                method: "item/completed".into(),
+                params: serde_json::json!({"item": {"itemId": "i-1", "turnId": "t-1", "kind": "toolCall", "status": "completed", "revision": 1, "tool": "shell", "commandText": "ls"}}),
+                cursor: None,
+                session_id: Some("s-m".into()),
+            }));
+            deltas
+        };
+        let first = hub.lane();
+        first.bind("s-m");
+        let drawn = history(&hub.core);
+        assert!(!drawn.is_empty(), "the first lane draws the history");
+        drop(first);
+        assert!(hub.core.routed.lock().expect("routed").fold.session("s-m").is_none(), "the last lane's going drops the fold copy");
+        let second = hub.lane();
+        second.bind("s-m");
+        let again = history(&hub.core);
+        assert_eq!(again.len(), drawn.len(), "the second lane draws the same history: {again:?}");
+        // A lane taking over a session another lane still follows keeps the
+        // live copy (nothing is refolded under a running view).
+        let third = hub.lane();
+        third.bind("s-m");
+        assert!(hub.core.routed.lock().expect("routed").fold.session("s-m").is_some(), "a takeover keeps the fold");
+        drop((second, third));
+        hub.shutdown();
+    }
 
     /// THE QUIT KILL (docs/81 B PM-12). A command still holds the client
     /// (a clone of the link's `Arc`) when the hub hangs up: the child is
