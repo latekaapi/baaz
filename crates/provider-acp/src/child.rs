@@ -9,7 +9,9 @@
 //!   `session/prompt`'s, which ends a turn: the fold settles it there and
 //!   then, so nothing ever blocks on a turn;
 //! * a `session/update` folds into the transcript;
-//! * a `session/request_permission` raises its card and its tap and is
+//! * a `session/request_permission` for one of Baaz's own tools is
+//!   answered from the tool table ([`baaz_tool_answer`], docs/90 2.4) when
+//!   its class settles it; any other raises its card and its tap and is
 //!   parked until the person decides; any other request (the file-system
 //!   and terminal methods this client never offered) is refused with
 //!   "method not found", never left hanging.
@@ -143,6 +145,31 @@ pub fn emit_deltas(shared: &mut Shared, events: &Sender<ProviderEvent>) {
     if !deltas.is_empty() {
         let _ = events.send(ProviderEvent::Deltas { session_id: Some(shared.fold.session_id().to_owned()), deltas });
     }
+}
+
+/// docs/90 2.4: an ACP agent has no Baaz approval mode (its modes are its
+/// own, `caps`), and every request it sends waits on the person: Baaz's own
+/// tools are answered as Ask answers them.
+const BAAZ_TOOL_MODE: aui_protocol::PermissionMode = aui_protocol::PermissionMode::PromptUnmatched;
+
+/// The option to select for a permission request that names one of Baaz's
+/// own tools (its title, as the agent spells an MCP tool: `mcp__baaz__x`,
+/// `baaz/x`, `x (baaz MCP Server)` …) when the tool table settles it in
+/// [`BAAZ_TOOL_MODE`]: allow once for a read or a consent tool (Baaz's own
+/// card asks for that one), reject once for a refusal. `None` leaves it to
+/// the person's card: an act, a network read, another tool, or no such
+/// option offered.
+pub fn baaz_tool_answer(params: &Value) -> Option<String> {
+    use mcp_bridge::classes::{answer_call, baaz_tool_named, ToolAnswer};
+    let call = params.get("toolCall")?;
+    let tool = ["title", "name", "toolName"].iter().find_map(|key| call.get(*key).and_then(Value::as_str).and_then(baaz_tool_named))?;
+    let args = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    let wanted = match answer_call(tool, &args, BAAZ_TOOL_MODE)? {
+        ToolAnswer::Ask => return None,
+        ToolAnswer::Allow => wire::OptionKind::AllowOnce,
+        ToolAnswer::Refuse => wire::OptionKind::RejectOnce,
+    };
+    wire::permission_options(params).into_iter().find(|option| option.kind == Some(wanted)).map(|option| option.id)
 }
 
 /// The live turn ended (`ending`): every permission request still parked
@@ -357,6 +384,11 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
                 write(wire::method_not_found(&id, &method));
                 return;
             }
+            // docs/90 2.4: Baaz's own tools are answered from the table.
+            if let Some(option) = baaz_tool_answer(&params) {
+                write(wire::permission_selected(&id, &option));
+                return;
+            }
             let approval = params
                 .get("toolCall")
                 .and_then(|call| call.get("toolCallId"))
@@ -390,5 +422,32 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
                 let _ = events.send(event);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn request(title: &str, raw_input: Value) -> Value {
+        json!({"sessionId": "s", "toolCall": {"toolCallId": "t-1", "title": title, "kind": "other", "rawInput": raw_input},
+               "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                           {"optionId": "always", "name": "Always", "kind": "allow_always"},
+                           {"optionId": "no", "name": "Reject", "kind": "reject_once"}]})
+    }
+
+    /// docs/90 2.4 (a): an ACP agent's request for a Baaz tool is answered
+    /// as Ask answers it — a read or a consent tool runs with no card, an
+    /// act and a network read ask, another tool is the person's.
+    #[test]
+    fn baaz_tools_are_answered_as_ask_answers_them() {
+        assert_eq!(baaz_tool_answer(&request("mcp__baaz__report", json!({"result": "x"}))).as_deref(), Some("yes"));
+        assert_eq!(baaz_tool_answer(&request("session_read (baaz MCP Server)", json!({}))).as_deref(), Some("yes"));
+        assert_eq!(baaz_tool_answer(&request("mcp__baaz__changes_revert", json!({}))).as_deref(), Some("yes"), "Baaz's own card asks");
+        assert_eq!(baaz_tool_answer(&request("mcp__baaz__terminal_run", json!({"command": "ls"}))), None, "an act asks the person");
+        assert_eq!(baaz_tool_answer(&request("mcp__baaz__browser_navigate", json!({"url": "https://example.com"}))), None, "D36");
+        assert_eq!(baaz_tool_answer(&request("report", json!({}))), None, "not Baaz's by name alone");
+        assert_eq!(baaz_tool_answer(&request("Run ls", json!({}))), None);
     }
 }

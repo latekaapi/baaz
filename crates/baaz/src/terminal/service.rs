@@ -288,6 +288,9 @@ struct Shared {
     browser_tabs: Mutex<Option<BrowserTabsHook>>,
     /// What the harness does for the pane tools (docs/85 13.1–13.4).
     pane: Mutex<Option<PaneHook>>,
+    /// docs/90 2.4: the turns of a session's live runtime, for
+    /// `session_read`.
+    live_turns: Mutex<Option<LiveTurnsHook>>,
     /// One live webview per session id, registered by the harness when the
     /// pane creates it. A `browser_*` tool acts only on its calling
     /// session's entry here — never another session's — which is what
@@ -438,6 +441,13 @@ impl PaneCall {
 /// What the harness runs for a pane tool (deferred, like [`BrowserOpenHook`]).
 type PaneHook = Box<dyn Fn(&mut App, PaneCall) + Send + Sync>;
 
+/// Where a live session's turns go: `None` when no runtime holds it.
+pub type LiveTurnsReply = Box<dyn FnOnce(Option<Vec<aui_protocol::Turn>>) + Send>;
+
+/// docs/90 2.4: the harness's answer to "what does `session`'s live
+/// runtime hold" — it replies once, through the [`LiveTurnsReply`].
+type LiveTurnsHook = Box<dyn Fn(&mut App, String, LiveTurnsReply) + Send + Sync>;
+
 /// A run the service already answered (`wait: none`, or a `wait: exit` that
 /// timed out) whose blocks still want the agent mark: `before` counts the
 /// blocks that predate the run, and each drain stamps what has appeared
@@ -494,6 +504,7 @@ impl TerminalService {
             tab_grants: Mutex::new(HashMap::new()),
             browser_tabs: Mutex::new(None),
             pane: Mutex::new(None),
+            live_turns: Mutex::new(None),
             session_aliases: Mutex::new(HashMap::new()),
         });
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -662,6 +673,13 @@ impl TerminalService {
         *self.shared.browser_tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
+    /// docs/90 2.4: how `session_read` reaches a session's live turns.
+    /// Same re-entrancy rule as [`Self::set_activity_hook`]: it runs inside
+    /// `drain`. Without one, a read is the store's alone.
+    pub fn set_live_turns_hook(&self, hook: impl Fn(&mut App, String, LiveTurnsReply) + Send + Sync + 'static) {
+        *self.shared.live_turns.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
     /// What the harness does for a pane tool. Same re-entrancy rule as
     /// [`Self::set_activity_hook`]: it runs inside `drain`.
     pub fn set_pane_hook(&self, hook: impl Fn(&mut App, PaneCall) + Send + Sync + 'static) {
@@ -802,15 +820,25 @@ impl TerminalService {
         // thread (baaz.db and the transcript store stay off this one).
         if super::memory_tools::MEMORY_TOOL_NAMES.contains(&job.tool.as_str()) {
             let Job { id, tool, params, reply, .. } = job;
-            std::thread::spawn(move || {
-                let root = root.to_string_lossy();
-                // docs/90 2.1: a Read-only worker reads only its lead's project.
-                let limit = matches!(tool.as_str(), "session_search" | "session_read").then(|| super::memory_tools::read_limit(&session, &root)).flatten();
-                match super::memory_tools::handle(&tool, &params, &root, &session, limit.as_deref()) {
-                    Ok(result) => send(&reply, &id, true, result),
-                    Err(error) => send(&reply, &id, false, json!({"error": error})),
-                }
+            let reading = tool == "session_read";
+            let target = self.resolve_session(&super::memory_tools::read_target(&params, &session));
+            let answer: LiveTurnsReply = Box::new(move |live| {
+                std::thread::spawn(move || {
+                    let root = root.to_string_lossy();
+                    // docs/90 2.1: a Read-only worker reads only its lead's project.
+                    let limit = matches!(tool.as_str(), "session_search" | "session_read").then(|| super::memory_tools::read_limit(&session, &root)).flatten();
+                    match super::memory_tools::handle(&tool, &params, &root, &session, limit.as_deref(), live) {
+                        Ok(result) => send(&reply, &id, true, result),
+                        Err(error) => send(&reply, &id, false, json!({"error": error})),
+                    }
+                });
             });
+            // docs/90 2.4: a session_read first asks the harness for the
+            // read session's live turns (a Muse worker's unsettled answer).
+            match self.shared.live_turns.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+                Some(hook) if reading => hook(cx, target, answer),
+                _ => answer(None),
+            }
             return;
         }
         // docs/85 13.1–13.4: the pane tools, answered by the harness.

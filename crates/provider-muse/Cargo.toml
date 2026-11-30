@@ -11,6 +11,8 @@ description = "The muse implementation of the provider seam: neutral commands in
 [dependencies]
 base64 = { workspace = true }
 provider = { workspace = true }
+# docs/90 2.4: the one table Baaz's own tools are answered from.
+mcp-bridge = { workspace = true }
 # The process layer the client's `muse serve` child runs on.
 provider-runtime = { workspace = true }
 aui-protocol = { workspace = true }

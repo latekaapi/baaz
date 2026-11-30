@@ -15,11 +15,13 @@ pub const MEMORY_TOOL_NAMES: [&str; 5] = ["session_search", "session_read", "mem
 
 /// Answer one call. `root` is the calling session's project root and
 /// `session` its id; `limit`, when set, the one project its past-session
-/// reads may reach ([`read_limit`]).
-pub fn handle(tool: &str, params: &Value, root: &str, session: &str, limit: Option<&Path>) -> Result<Value, String> {
+/// reads may reach ([`read_limit`]); `live`, for a `session_read`, the
+/// turns of the read session's live runtime when one is open
+/// ([`read_target`] names it).
+pub fn handle(tool: &str, params: &Value, root: &str, session: &str, limit: Option<&Path>, live: Option<Vec<aui_protocol::Turn>>) -> Result<Value, String> {
     match tool {
         "session_search" => search(params, root, limit),
-        "session_read" => read(params, session, limit),
+        "session_read" => read(params, session, limit, live),
         "memory_save" => save(params, root),
         "memory_edit" => edit(params, root),
         "code_find" => code_find(params, root),
@@ -116,40 +118,61 @@ fn write_preview(state: &Path, found: &baaz_core::session_tools::Found) -> Optio
     Some(path)
 }
 
-fn read(params: &Value, current: &str, limit: Option<&Path>) -> Result<Value, String> {
+/// The session a `session_read` names: its `session` argument, as agents
+/// spell the key (seen live: `sessionId`), else the caller's own.
+pub fn read_target(params: &Value, current: &str) -> String {
+    ["session", "sessionId", "session_id", "id"]
+        .iter()
+        .find_map(|key| params.get(*key).and_then(Value::as_str).filter(|s| !s.is_empty()))
+        .unwrap_or(current)
+        .to_owned()
+}
+
+fn read(params: &Value, current: &str, limit: Option<&Path>, live: Option<Vec<aui_protocol::Turn>>) -> Result<Value, String> {
     let facts = |id: &str| {
         let lookup = id.to_owned();
         baaz_core::db::read(baaz_core::db::path(), move |opened| baaz_core::session_tools::facts_from_db(&opened.conn, &lookup)).flatten()
     };
-    read_with(params, current, limit, &facts)
+    // A session Baaz never opened (or one the provider has moved past) is
+    // read from the provider's own file (docs/87 18.7), text only.
+    let stored = |provider: &str, session: &str| {
+        let file = baaz_core::transcripts::stored_file(provider, session);
+        baaz_core::transcripts::with_store(&crate::store::support_dir(), |conn| baaz_core::transcripts::read_or_fold(conn, provider, session, file.as_deref()))
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())
+    };
+    read_with(params, current, limit, &facts, live, &stored)
 }
 
-/// `session_read` with its session lookup passed in (`facts`).
+/// What [`read_with`] reads a session's kept turns with: `(provider,
+/// session)` to the store's turns, `None` when it keeps none.
+type StoredTurns<'a> = &'a dyn Fn(&str, &str) -> Result<Option<Vec<aui_protocol::Turn>>, String>;
+
+/// `session_read` with its session lookup (`facts`) and store read
+/// (`stored`) passed in. `live` is the read session's open runtime's turns:
+/// they win when they hold more than the store (docs/90 2.4, F-079) — a
+/// Muse worker's store row is written only at a settled turn Baaz saw, so a
+/// lead reading a reviewer that has not settled (or whose earlier turns
+/// were never recorded) read nothing while its view showed the answer.
 fn read_with(
     params: &Value,
     current: &str,
     limit: Option<&Path>,
     facts: &dyn Fn(&str) -> Option<baaz_core::session_tools::Facts>,
+    live: Option<Vec<aui_protocol::Turn>>,
+    stored: StoredTurns<'_>,
 ) -> Result<Value, String> {
-    // Agents spell the id's key their own way (seen live: `sessionId`).
-    let session = ["session", "sessionId", "session_id", "id"]
-        .iter()
-        .find_map(|key| params.get(*key).and_then(Value::as_str).filter(|s| !s.is_empty()))
-        .unwrap_or(current)
-        .to_owned();
+    let session = read_target(params, current);
     let query = params.get("query").and_then(Value::as_str).map(str::to_owned);
     let facts = facts(&session).ok_or_else(|| format!("no session {session} in Baaz"))?;
     if facts.excluded {
         return Err("that is a side session; it has nothing to read".into());
     }
     within_limit(limit, &session, current, facts.workspace.as_deref())?;
-    let state = crate::store::support_dir();
-    // A session Baaz never opened (or one the provider has moved past) is
-    // read from the provider's own file (docs/87 18.7), text only.
-    let file = baaz_core::transcripts::stored_file(&facts.provider, &session);
-    let turns = baaz_core::transcripts::with_store(&state, |conn| baaz_core::transcripts::read_or_fold(conn, &facts.provider, &session, file.as_deref()))
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?
+    let kept = stored(&facts.provider, &session)?;
+    let live = live.filter(|turns| turns.len() > kept.as_ref().map_or(0, Vec::len));
+    let turns = live
+        .or(kept)
         .ok_or_else(|| "Baaz cannot read that session's turns (it keeps none, and the provider left no file Baaz can read)".to_owned())?;
     Ok(json!({"session": session, "title": facts.title, "provider": facts.provider, "turns": baaz_core::session_tools::read(&turns, query.as_deref())}))
 }
@@ -229,27 +252,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         let root = repo.to_string_lossy().into_owned();
-        let saved = handle("memory_save", &json!({"title": "Release day", "description": "When releases go out", "type": "project", "body": "Releases go out on Thursdays."}), &root, "s", None).unwrap();
+        let saved = handle("memory_save", &json!({"title": "Release day", "description": "When releases go out", "type": "project", "body": "Releases go out on Thursdays."}), &root, "s", None, None).unwrap();
         assert_eq!(saved["saved"], "Release day");
         assert_eq!(saved["scope"], "project memory");
         let path = std::path::PathBuf::from(saved["path"].as_str().unwrap());
         assert!(path.is_file());
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         assert!(!path.starts_with(home.join(".claude")), "a test never writes the owner's memory: {}", path.display());
-        handle("memory_edit", &json!({"title": "Release day", "body": "Releases go out on Fridays."}), &root, "s", None).unwrap();
+        handle("memory_edit", &json!({"title": "Release day", "body": "Releases go out on Fridays."}), &root, "s", None, None).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("Fridays"));
-        let removed = handle("memory_edit", &json!({"title": "Release day", "delete": true}), &root, "s", None).unwrap();
+        let removed = handle("memory_edit", &json!({"title": "Release day", "delete": true}), &root, "s", None, None).unwrap();
         assert_eq!(removed["removed"], "Release day");
         assert!(!path.exists());
-        assert!(handle("memory_save", &json!({"title": "x", "type": "gossip", "body": "y"}), &root, "s", None).is_err());
-        assert!(handle("session_search", &json!({"queries": []}), &root, "s", None).is_err(), "phrasings are required");
+        assert!(handle("memory_save", &json!({"title": "x", "type": "gossip", "body": "y"}), &root, "s", None, None).is_err());
+        assert!(handle("session_search", &json!({"queries": []}), &root, "s", None, None).is_err(), "phrasings are required");
         // code_find over the same throwaway repo (12.6).
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::write(repo.join("src/lib.rs"), "pub fn release_day() -> u8 { 4 }\n").unwrap();
-        let found = handle("code_find", &json!({"query": "release_day", "kind": "symbol"}), &root, "s", None).unwrap();
+        let found = handle("code_find", &json!({"query": "release_day", "kind": "symbol"}), &root, "s", None, None).unwrap();
         assert_eq!(found["results"][0]["path"], "src/lib.rs");
         assert!(found["results"][0]["kind"].as_str().unwrap().starts_with("definition"), "{found}");
-        assert!(handle("code_find", &json!({"query": "x", "kind": "regex"}), &root, "s", None).is_err());
+        assert!(handle("code_find", &json!({"query": "x", "kind": "regex"}), &root, "s", None, None).is_err());
         let _ = std::fs::remove_dir_all(&repo);
     }
 
@@ -281,12 +304,48 @@ mod tests {
                 excluded: false,
             })
         };
-        let refused = read_with(&json!({"session": "theirs"}), "me", Some(&limit), &facts).unwrap_err();
+        let nothing = |_: &str, _: &str| Ok(None);
+        let refused = read_with(&json!({"session": "theirs"}), "me", Some(&limit), &facts, None, &nothing).unwrap_err();
         assert!(refused.contains("lead's project"), "{refused}");
         assert_eq!(within_limit(None, "theirs", "lead", Some(&other)), Ok(()), "a lead is not limited");
         assert_eq!(within_limit(Some(&limit), "ours", "me", Some(&lead)), Ok(()));
         assert_eq!(within_limit(Some(&limit), "me", "me", Some(&other)), Ok(()), "its own session");
         assert!(within_limit(Some(&limit), "theirs", "me", None).is_err(), "an unknown folder is not the lead's");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// docs/90 2.4 (F-079): a lead's `session_read` of a Muse worker whose
+    /// store holds only the settled turn (or nothing yet) reads the worker's
+    /// live runtime, which also holds the turn still running; the store wins
+    /// when the live view holds no more.
+    #[test]
+    fn session_read_of_a_live_worker_reads_its_unsettled_turn_too() {
+        use aui_protocol::{Block, Turn};
+        let user = |id: &str, text: &str| Turn::User { id: id.into(), text: text.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+        let reply = |id: &str, text: &str| Turn::Assistant { id: id.into(), blocks: vec![Block::text(text)], meta: Default::default(), timestamp: None };
+        let settled = vec![user("u-1", "Review the plan"), reply("a-1", "First pass: the plan is sound.")];
+        let mut live = settled.clone();
+        live.extend([user("u-2", "Now the tests"), reply("a-2", "Still reading: the tests cover the happy path only.")]);
+        let facts = |id: &str| {
+            Some(baaz_core::session_tools::Facts {
+                provider: "muse".into(),
+                title: id.into(),
+                workspace: None,
+                updated_ms: None,
+                digest: String::new(),
+                excluded: false,
+            })
+        };
+        let kept = settled.clone();
+        let stored = move |_: &str, _: &str| Ok(Some(kept.clone()));
+        let read = read_with(&json!({"session": "worker"}), "lead", None, &facts, Some(live.clone()), &stored).expect("read");
+        let text = read["turns"].as_str().unwrap();
+        assert!(text.contains("the plan is sound") && text.contains("happy path only"), "both turns: {text}");
+        let none = |_: &str, _: &str| Ok(None);
+        let read = read_with(&json!({"session": "worker"}), "lead", None, &facts, Some(live), &none).expect("the store keeps none yet");
+        assert!(read["turns"].as_str().unwrap().contains("happy path only"));
+        assert!(read_with(&json!({"session": "worker"}), "lead", None, &facts, None, &none).is_err(), "nothing anywhere");
+        let read = read_with(&json!({"session": "worker"}), "lead", None, &facts, Some(Vec::new()), &stored).expect("the store wins");
+        assert!(read["turns"].as_str().unwrap().contains("the plan is sound"));
     }
 }

@@ -157,9 +157,16 @@ pub struct ToolRegistry {
     always_on: Option<Vec<String>>,
 }
 
-/// docs/85 13.7 (T3's pattern): the one tool that finds and runs the rest
-/// when a provider loads every tool up front and the list costs too much.
+/// docs/85 13.7 (T3's pattern): the one tool that finds the rest when a
+/// provider loads every tool up front and the list costs too much. It runs
+/// a read by name; anything else goes through [`TOOL_RUN`] (docs/90 2.4).
 pub const TOOL_SEARCH: &str = "tool_search";
+
+/// docs/90 2.4: runs any tool by name in tool-search mode. Kept apart from
+/// [`TOOL_SEARCH`] so each carries its own class
+/// ([`classes::META_TABLE`]): a Read-only session can search and read, and
+/// the host asks or refuses a run by the class of the tool it names.
+pub const TOOL_RUN: &str = "tool_run";
 
 /// The tools a tool-search bridge always lists: what a person asks for most.
 pub const ALWAYS_ON_TOOL_NAMES: [&str; 5] = ["pane_show", "terminal_run", "session_search", "memory_save", "browser_navigate"];
@@ -244,8 +251,9 @@ impl ToolRegistry {
         self.instructions = Some(instructions.into());
     }
 
-    /// docs/85 13.7: list only `always_on` (those registered) and
-    /// [`TOOL_SEARCH`], which finds the rest by words and runs any by name.
+    /// docs/85 13.7: list only `always_on` (those registered),
+    /// [`TOOL_SEARCH`], which finds the rest by words and runs a read by
+    /// name, and [`TOOL_RUN`], which runs any by name.
     pub fn set_tool_search(&mut self, always_on: &[&str]) {
         self.always_on = Some(always_on.iter().map(|name| (*name).to_owned()).collect());
     }
@@ -289,22 +297,39 @@ pub fn bare_tool_name(name: &str) -> &str {
     name
 }
 
-/// `tool_search`'s own advertisement.
+/// `tool_search`'s own advertisement, with its class's annotations.
 fn tool_search_def() -> Value {
     json!({
         "name": TOOL_SEARCH,
-        "description": "Find and run Baaz's other tools. Showing things in the right pane (the terminal, a file at a \
-            line, a diff, what changed, the browser, the pull request) is pane_show, listed on its own: call it directly. \
-            This finds the rest: reading or acting on changes (what changed, revert, comment, commit, the pull request's \
-            checks), the terminal (open a tab, read the screen, send keys, list or close tabs), the browser (read, click, \
-            type, screenshot), past sessions (read one), memory notes (edit), code search (where something is defined or \
-            used), and other agents (delegate a task, open a new session with a prompt). Pass query to list matching tools \
-            with their arguments; pass call (a tool's name) and arguments to run it.",
+        "description": "Find Baaz's other tools, and run the ones that only read. Showing things in the right pane (the \
+            terminal, a file at a line, a diff, what changed, the browser, the pull request) is pane_show, listed on its \
+            own: call it directly. This finds the rest: reading or acting on changes (what changed, revert, comment, \
+            commit, the pull request's checks), the terminal (open a tab, read the screen, send keys, list or close tabs), \
+            the browser (read, click, type, screenshot), past sessions (read one), memory notes (edit), code search (where \
+            something is defined or used), other agents (delegate a task, open a new session with a prompt), and a \
+            worker's report. Pass query to list matching tools with their arguments and which tool runs each; pass call \
+            (a tool's name) and arguments to run a tool that only reads. Run any other tool with tool_run.",
         "inputSchema": {"type": "object", "properties": {
             "query": {"type": "string", "description": "What you want to do, in a few words."},
-            "call": {"type": "string", "description": "A tool's name to run."},
+            "call": {"type": "string", "description": "The name of a tool that only reads, to run it."},
             "arguments": {"type": "object", "description": "That tool's arguments."},
         }},
+        "annotations": classes::META_TABLE[0].annotations(),
+    })
+}
+
+/// `tool_run`'s own advertisement (docs/90 2.4), with its class's
+/// annotations.
+fn tool_run_def() -> Value {
+    json!({
+        "name": TOOL_RUN,
+        "description": "Run one of Baaz's tools that tool_search found, by name: one that changes something (sends keys, \
+            clicks, commits, delegates). Tools that only read run through tool_search.",
+        "inputSchema": {"type": "object", "properties": {
+            "call": {"type": "string", "description": "The tool's name."},
+            "arguments": {"type": "object", "description": "That tool's arguments."},
+        }, "required": ["call"]},
+        "annotations": classes::META_TABLE[1].annotations(),
     })
 }
 
@@ -462,6 +487,7 @@ fn tools_list_result(registry: &ToolRegistry) -> Value {
         .collect();
     if registry.always_on.is_some() {
         tools.push(tool_search_def());
+        tools.push(tool_run_def());
     }
     json!({"tools": tools})
 }
@@ -476,26 +502,37 @@ fn call_tool(id: &Value, params: &Value, registry: &ToolRegistry) -> String {
         .cloned()
         .unwrap_or_else(|| json!({}));
     let mut name = bare_tool_name(name).to_owned();
-    if registry.always_on.is_some() && name == TOOL_SEARCH {
+    if registry.always_on.is_some() && (name == TOOL_SEARCH || name == TOOL_RUN) {
+        let searching = name == TOOL_SEARCH;
         match arguments.get("call").and_then(Value::as_str).map(str::to_owned) {
             Some(target) => {
+                let target = bare_tool_name(&target).to_owned();
+                // docs/90 2.4: tool_search carries readOnlyHint, so it may
+                // run only a read; the host judges a tool_run by its target.
+                if searching && classes::entry(&target).is_some_and(|row| row.class != classes::ToolClass::Read) {
+                    return error_reply(id, -32602, &format!("{target} changes something: run it with {TOOL_RUN} {{call: \"{target}\", arguments: {{...}}}}"));
+                }
                 arguments = arguments.get("arguments").cloned().unwrap_or_else(|| json!({}));
-                name = bare_tool_name(&target).to_owned();
+                name = target;
             }
-            None => {
+            None if searching => {
                 let query = arguments.get("query").and_then(Value::as_str).unwrap_or("");
                 let found: Vec<Value> = registry
                     .search(query)
                     .into_iter()
-                    .map(|t| json!({"name": t.name, "description": t.description, "arguments": t.input_schema}))
+                    .map(|t| {
+                        let reads = classes::entry(&t.name).is_some_and(|row| row.class == classes::ToolClass::Read);
+                        json!({"name": t.name, "description": t.description, "arguments": t.input_schema, "run_with": if reads { TOOL_SEARCH } else { TOOL_RUN }})
+                    })
                     .collect();
                 let text = if found.is_empty() {
                     "No tool matches; try other words.".to_owned()
                 } else {
-                    format!("Run one with tool_search {{call: <name>, arguments: {{...}}}}.\n{}", serde_json::to_string(&found).unwrap_or_default())
+                    format!("Run one with its run_with tool: {{call: <name>, arguments: {{...}}}}.\n{}", serde_json::to_string(&found).unwrap_or_default())
                 };
                 return success_reply(id, &serde_json::to_value(ToolOutcome::text(text)).unwrap_or_else(|_| json!({"content": []})));
             }
+            None => return error_reply(id, -32602, "invalid params: name the tool to run in call"),
         }
     }
     let name = name.as_str();
@@ -665,15 +702,23 @@ mod tool_search_tests {
         registry.set_tool_search(&ALWAYS_ON_TOOL_NAMES);
         let listed = call(&registry, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
         let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["pane_show", "session_search", "memory_save", "terminal_run", "browser_navigate", "tool_search"]);
+        assert_eq!(names, ["pane_show", "session_search", "memory_save", "terminal_run", "browser_navigate", "tool_search", "tool_run"]);
+        let annotations = |name: &str| listed["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["annotations"].clone();
+        assert_eq!(annotations("tool_search"), json!({"readOnlyHint": true}), "a Read-only session can search and read");
+        assert_eq!(annotations("tool_run"), json!({"destructiveHint": true}));
         let found = call(&registry, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "tool_search", "arguments": {"query": "commit and push"}}}));
         let text = found["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("\"changes_commit\""), "{text}");
         assert!(!text.contains("\"pane_show\""), "always-on tools are not search results");
         let ran = call(&registry, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "tool_search", "arguments": {"call": "pr_status", "arguments": {}}}}));
         assert_eq!(ran["result"]["content"][0]["text"], "pr_status");
-        let checked = call(&registry, json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "tool_search", "arguments": {"call": "changes_comment", "arguments": {"path": "a"}}}}));
+        assert!(text.contains("\"run_with\":\"tool_run\""), "an act names tool_run: {text}");
+        let refused = call(&registry, json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "tool_search", "arguments": {"call": "changes_comment", "arguments": {"path": "a", "line": 1, "body": "b"}}}}));
+        assert!(refused["error"]["message"].as_str().unwrap().contains("run it with tool_run"), "an act never runs through tool_search: {refused}");
+        let checked = call(&registry, json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "tool_run", "arguments": {"call": "changes_comment", "arguments": {"path": "a"}}}}));
         assert!(checked["error"]["message"].as_str().unwrap().contains("invalid params"), "the hidden tool's own schema holds: {checked}");
+        let commented = call(&registry, json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "tool_run", "arguments": {"call": "changes_read", "arguments": {}}}}));
+        assert_eq!(commented["result"]["content"][0]["text"], "changes_read", "tool_run runs any tool");
         let direct = call(&registry, json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "changes_read", "arguments": {}}}));
         assert_eq!(direct["result"]["content"][0]["text"], "changes_read", "a name the agent already knows still runs");
         let none = call(&registry, json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "tool_search", "arguments": {"query": "zzz qqq"}}}));
@@ -694,6 +739,8 @@ mod tool_search_tests {
         assert_eq!(direct["result"]["content"][0]["text"], "terminal_read", "{direct}");
         let searched = call(&registry, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "tool_search", "arguments": {"call": "mcp__baaz__pr_status", "arguments": {}}}}));
         assert_eq!(searched["result"]["content"][0]["text"], "pr_status", "{searched}");
+        let run = call(&registry, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "mcp__baaz__tool_run", "arguments": {"call": "mcp__baaz__terminal_run", "arguments": {}}}}));
+        assert_eq!(run["result"]["content"][0]["text"], "terminal_run", "{run}");
         let unknown = call(&registry, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "mcp__baaz.terminal_teleport", "arguments": {}}}));
         assert!(unknown["error"]["message"].as_str().unwrap().contains("unknown tool: terminal_teleport"), "{unknown}");
     }

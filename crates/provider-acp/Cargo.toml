@@ -10,6 +10,8 @@ description = "Any Agent Client Protocol agent behind the provider seam: ACP JSO
 
 [dependencies]
 provider = { workspace = true }
+# docs/90 2.4: the one table Baaz's own tools are answered from.
+mcp-bridge = { workspace = true }
 aui-protocol = { workspace = true }
 crossbeam-channel = { workspace = true }
 serde_json = { workspace = true }

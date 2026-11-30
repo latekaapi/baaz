@@ -6658,6 +6658,7 @@ version = "0.1.0"
 dependencies = [
  "aui-protocol",
  "crossbeam-channel",
+ "mcp-bridge",
  "provider",
  "serde_json",
  "transcript-core",
@@ -6701,6 +6702,7 @@ dependencies = [
  "criterion 0.5.1",
  "crossbeam-channel",
  "libc",
+ "mcp-bridge",
  "provider",
  "provider-runtime",
  "serde",

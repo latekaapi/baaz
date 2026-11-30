@@ -42,7 +42,7 @@ impl TerminalRelay {
     /// <sock> --session <id> --tool-search`, exactly what `mcp-bridge
     /// --terminal` parses. Muse loads every MCP tool up front, and the
     /// whole list cost 4,887 tokens at session start (docs/85 13.7), so
-    /// its bridge lists five tools plus `tool_search`.
+    /// its bridge lists five tools plus `tool_search` and `tool_run`.
     pub fn bridge_args(&self, session_id: &str) -> Vec<String> {
         vec![
             "--terminal".to_owned(),

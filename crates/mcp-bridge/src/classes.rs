@@ -145,6 +145,63 @@ pub fn entry(name: &str) -> Option<&'static ToolEntry> {
     TOOL_TABLE.iter().find(|entry| entry.name == bare)
 }
 
+/// The two tools a tool-search bridge lists beside the always-on ones
+/// (docs/85 13.7), classed like the rest (docs/90 2.4): `tool_search` is a
+/// read — it finds tools and runs a read by name, so a Read-only session
+/// (Muse's `denyUnmatched` refuses every tool without `readOnlyHint`) can
+/// still reach `report`, `session_read` and the other reads — and
+/// `tool_run` runs any tool, so it is an act that may destroy.
+pub const META_TABLE: [ToolEntry; 2] = [read(crate::TOOL_SEARCH), destructive_act(crate::TOOL_RUN)];
+
+/// The row a host judges a call by: for `tool_search` / `tool_run` with a
+/// `call`, the row of the tool it runs (`tool_search` runs reads only, so
+/// a call of anything else through it is refused); otherwise the tool's own
+/// row ([`entry`], or [`META_TABLE`]'s for a bare search). `args` is the
+/// call's arguments object.
+pub fn entry_for_call(name: &str, args: &serde_json::Value) -> Option<&'static ToolEntry> {
+    let bare = crate::bare_tool_name(name);
+    let meta = META_TABLE.iter().find(|entry| entry.name == bare);
+    match (meta, args.get("call").and_then(serde_json::Value::as_str)) {
+        (Some(_), Some(target)) => entry(target),
+        (Some(meta), None) => Some(meta),
+        (None, _) => entry(bare),
+    }
+}
+
+/// How `mode` answers one call as a host sees it ([`entry_for_call`]):
+/// `None` for a tool Baaz does not serve, or a run of an unknown tool.
+/// A `tool_search` call of a tool that is not a read is refused (the bridge
+/// refuses it too: it goes through `tool_run`).
+pub fn answer_call(name: &str, args: &serde_json::Value, mode: PermissionMode) -> Option<ToolAnswer> {
+    let target = entry_for_call(name, args)?;
+    let through_search = crate::bare_tool_name(name) == crate::TOOL_SEARCH && args.get("call").is_some();
+    if through_search && target.class != ToolClass::Read {
+        return Some(ToolAnswer::Refuse);
+    }
+    Some(target.answer(mode))
+}
+
+/// The Baaz tool a host's tool name or title names, bare — only when it
+/// carries Baaz's server name (`mcp__baaz__x`, `mcp__baaz.x`, `baaz__x`,
+/// `baaz.x`, `baaz/x`, or Gemini's `x (baaz MCP Server)`) and the table (or
+/// [`META_TABLE`]) has the tool. A bare `report` could be any agent's own
+/// tool, so it is never taken for Baaz's.
+pub fn baaz_tool_named(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    let bare = if let Some(rest) = text.strip_prefix("baaz/") {
+        rest
+    } else if let Some(rest) = text.strip_suffix(" (baaz MCP Server)") {
+        rest.trim()
+    } else {
+        let bare = crate::bare_tool_name(text);
+        if bare == text {
+            return None;
+        }
+        bare
+    };
+    TOOL_TABLE.iter().chain(META_TABLE.iter()).find(|entry| entry.name == bare).map(|entry| entry.name)
+}
+
 /// How `mode` answers a call of `name`; `None` for a tool Baaz does not
 /// serve (the caller keeps its own rule for those).
 pub fn answer(name: &str, mode: PermissionMode) -> Option<ToolAnswer> {
@@ -212,6 +269,42 @@ mod tests {
         assert_eq!(row("changes_revert"), [A, A, A, R]);
         assert_eq!(answer("mcp__baaz__browser_navigate", PromptUnmatched), Some(Q), "a prefixed name is the same tool");
         assert_eq!(answer("some_owner_tool", OnRequest), None, "not Baaz's");
+    }
+
+    /// docs/90 2.4: a host judges a tool-search call by the tool it runs —
+    /// a search or a read through `tool_search` is a read in every mode
+    /// (Read-only included), an act through `tool_run` follows the mode,
+    /// and an act through `tool_search` is refused.
+    #[test]
+    fn a_tool_search_call_is_judged_by_the_tool_it_runs() {
+        use serde_json::json;
+        use PermissionMode::*;
+        use ToolAnswer::{Allow as A, Ask as Q, Refuse as R};
+        let row = |name: &str, args: serde_json::Value| [AllowAll, OnRequest, PromptUnmatched, DenyUnmatched].map(|mode| answer_call(name, &args, mode));
+        assert_eq!(row("mcp__baaz__tool_search", json!({"query": "report"})), [Some(A); 4]);
+        assert_eq!(row("mcp__baaz__tool_search", json!({"call": "report", "arguments": {}})), [Some(A); 4], "a Read-only worker can report");
+        assert_eq!(row("tool_search", json!({"call": "terminal_send"})), [Some(R); 4], "an act never runs through tool_search");
+        assert_eq!(row("mcp__baaz__tool_run", json!({"call": "terminal_send"})), [Some(A), Some(A), Some(Q), Some(R)]);
+        assert_eq!(row("mcp__baaz__tool_run", json!({"call": "changes_revert"})), [Some(A), Some(A), Some(A), Some(R)], "consent: Baaz's own card asks");
+        assert_eq!(row("mcp__baaz__tool_run", json!({})), [Some(A), Some(A), Some(Q), Some(R)], "no target: judged as tool_run");
+        assert_eq!(row("mcp__baaz__tool_run", json!({"call": "teleport"})), [None; 4]);
+        assert_eq!(row("mcp__baaz__session_read", json!({})), [Some(A); 4]);
+        assert_eq!(row("Bash", json!({})), [None; 4]);
+    }
+
+    #[test]
+    fn only_a_name_that_carries_baaz_is_baazs() {
+        for (text, named) in [
+            ("mcp__baaz__report", Some("report")),
+            ("baaz/session_read", Some("session_read")),
+            ("report (baaz MCP Server)", Some("report")),
+            ("mcp__baaz__tool_run", Some("tool_run")),
+            ("report", None),
+            ("mcp__other__report", None),
+            ("mcp__baaz__teleport", None),
+        ] {
+            assert_eq!(baaz_tool_named(text), named, "{text}");
+        }
     }
 
     #[test]

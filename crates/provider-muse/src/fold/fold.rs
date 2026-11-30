@@ -266,6 +266,14 @@ impl MuseFold {
         self.sessions.get(session_id).map(|s| &s.side)
     }
 
+    /// The approval mode `session_id` runs under, once the session has said
+    /// (`session/started`, `session/approvalModeChanged`); `None` before —
+    /// the side state's default is a placeholder, not a fact.
+    pub fn known_mode(&self, session_id: &str) -> Option<PermissionMode> {
+        let folded = self.sessions.get(session_id)?;
+        folded.mode_seen.then(|| permission_mode(&folded.side.approval_mode))
+    }
+
     /// The stored-output reference of a truncated tool or user-shell item, by
     /// Muse session id and item id — the handle a "Show full output" action
     /// fetches with `item/readOutput`. `None` when the item never truncated,

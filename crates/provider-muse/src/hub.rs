@@ -76,6 +76,11 @@ struct Routed {
     /// whole-connection adapter).
     watchers: Vec<Sender<ProviderEvent>>,
     orphans: VecDeque<(String, ProviderEvent)>,
+    /// docs/90 2.4: approvals the host answered from the tool table
+    /// ([`crate::baaz_tools`]), by id: neither twin (`approval/request`,
+    /// `approval/requested`) draws a card or taps the person. Left at the
+    /// approval's `approval/resolved`.
+    answered: std::collections::HashSet<String>,
 }
 
 /// What a model pick needs from the last catalog row: profile, provider,
@@ -141,6 +146,7 @@ impl MuseHub {
                     routes: HashMap::new(),
                     watchers: Vec::new(),
                     orphans: VecDeque::new(),
+                    answered: std::collections::HashSet::new(),
                 }),
                 connection: unbounded(),
                 terminal: Mutex::new(None),
@@ -500,7 +506,17 @@ impl Core {
                 true
             }
             MuseEvent::Notification { session_id, method, params, cursor } => {
+                let client = (method == "approval/requested").then(|| self.client_now()).flatten();
                 let mut routed = self.routed.lock().expect("routed mutex");
+                match method.as_str() {
+                    "approval/requested" if self.host_answers(&mut routed, &params, client) => return true,
+                    "approval/resolved" => {
+                        if let Some(id) = params.get("approvalId").and_then(serde_json::Value::as_str) {
+                            routed.answered.remove(id);
+                        }
+                    }
+                    _ => {}
+                }
                 // A wire fault belongs to the connection, not to a session:
                 // every followed session shows it.
                 let targets: Vec<Option<String>> = match &session_id {
@@ -531,6 +547,13 @@ impl Core {
                 true
             }
             MuseEvent::ServerRequest { method, params, id } => {
+                if method == "approval/request" {
+                    let client = self.client_now();
+                    let mut routed = self.routed.lock().expect("routed mutex");
+                    if self.host_answers(&mut routed, &params, client) {
+                        return true;
+                    }
+                }
                 let tap = match crate::tap_for(&method, &params) {
                     Ok(tap) => tap,
                     Err(error) => Some(ProviderEvent::ConnectionLost { reason: error.to_string() }),
@@ -550,6 +573,34 @@ impl Core {
                 true
             }
         }
+    }
+
+    /// The current child, shared, taken before the routed lock.
+    fn client_now(&self) -> Option<Arc<MuseClient>> {
+        self.link.lock().expect("link mutex").as_ref().map(|link| Arc::clone(&link.client))
+    }
+
+    /// docs/90 2.4: answer an approval for one of Baaz's own tools from the
+    /// tool table when its class settles it in the session's mode
+    /// ([`crate::baaz_tools::host_decision`]); `true` when the host has it
+    /// (now or at its twin), so nothing is folded or tapped. The decision
+    /// goes out on its own thread: this one reads the answer.
+    fn host_answers(&self, routed: &mut Routed, params: &serde_json::Value, client: Option<Arc<MuseClient>>) -> bool {
+        use serde::Deserialize as _;
+        let Ok(request) = crate::client::schema::ApprovalRequestParams::deserialize(params) else { return false };
+        if routed.answered.contains(&request.approval_id) {
+            return true;
+        }
+        let Some(client) = client else { return false };
+        let Some(mode) = routed.fold.known_mode(&request.session_id) else { return false };
+        let Some(decision) = crate::baaz_tools::host_decision(&request, mode) else { return false };
+        routed.answered.insert(request.approval_id);
+        let _ = std::thread::Builder::new().name("muse-host-answer".into()).spawn(move || {
+            // A decision that loses a race (the turn ended, Muse resolved it
+            // first) settles through `approval/resolved` like any other.
+            let _ = client.approval_decide(&decision);
+        });
+        true
     }
 
     /// The child is gone (docs/71 §2, the `ConnectionLost` contract): every
@@ -1191,6 +1242,72 @@ pub fn side_of(hub: &MuseHub, session_id: &str) -> Option<SessionSide> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 2.4 (a): an approval for a Baaz tool the session's mode
+    /// allows is decided by the host — `allow_once` goes out, and neither
+    /// twin draws a card or taps the lane — while an act in Ask still
+    /// reaches the person as a card and a tap.
+    #[test]
+    fn a_baaz_tool_the_mode_allows_is_answered_without_a_card() {
+        let records = std::env::temp_dir().join(format!("provider-muse-host-answer-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&records);
+        let puppet = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/model_list_puppet.py");
+        let client = MuseClient::spawn(&crate::client::MuseConfig {
+            program: puppet,
+            trust_workspace: false,
+            no_session_log: false,
+            extra_args: vec!["--record".into(), records.to_string_lossy().into_owned()],
+        })
+        .expect("the puppet spawns — is python3 on PATH?");
+        let hub = MuseHub::from_client(client);
+        let mut lane = hub.lane();
+        lane.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("handshake");
+        lane.bind("s-h");
+        let notify = |method: &str, params: serde_json::Value| {
+            hub.core.forward(MuseEvent::Notification { method: method.into(), params, cursor: None, session_id: Some("s-h".into()) });
+        };
+        let request = |id: &str, tool: &str, args: serde_json::Value| {
+            serde_json::json!({
+                "approvalId": id, "sessionId": "s-h", "itemId": id, "taskId": "t", "turnId": "u-1", "toolCallId": format!("c_{id}"),
+                "toolName": tool, "rawArgs": args.to_string(), "judgeEscalated": false, "protectedWrite": false, "viewCursor": "v",
+                "subject": {"kind": "toolAction"},
+                "sourceRange": {"stream": {"kind": "session", "id": "s-h"}, "first": {"id": "r", "sequence": 1}, "last": {"id": "r", "sequence": 1}},
+                "currentRequirementId": {"approvalId": id, "sourceIndex": 0},
+                "availableChoices": [
+                    {"choiceId": "allow_once", "label": "Allow once", "decision": "approved", "scope": "once"},
+                    {"choiceId": "abort", "label": "Reject", "decision": "abort", "scope": "once", "acceptsFeedback": true}
+                ]
+            })
+        };
+        notify("session/approvalModeChanged", serde_json::json!({"mode": "promptUnmatched"}));
+        while lane.rx.try_recv().is_ok() {}
+        // A report through tool_search: the host's.
+        let report = request("a-report", "mcp__baaz__tool_search", serde_json::json!({"call": "report", "arguments": {"result": "done"}}));
+        hub.core.forward(MuseEvent::ServerRequest { id: serde_json::json!(90), method: "approval/request".into(), params: report.clone() });
+        notify("approval/requested", report);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let decided = loop {
+            let text = std::fs::read_to_string(&records).unwrap_or_default();
+            if let Some(decide) = text.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()).find(|r| r["method"] == "approval/decide") {
+                break decide;
+            }
+            assert!(std::time::Instant::now() < deadline, "the host decided: {text}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!((decided["params"]["approvalId"].as_str(), decided["params"]["choiceId"].as_str()), (Some("a-report"), Some("allow_once")));
+        let heard: Vec<ProviderEvent> = lane.rx.try_iter().collect();
+        assert!(heard.is_empty(), "no card and no tap for the host's answer: {heard:?}");
+        // An act in Ask: the person's card and tap.
+        let act = request("a-act", "mcp__baaz__tool_run", serde_json::json!({"call": "terminal_send"}));
+        hub.core.forward(MuseEvent::ServerRequest { id: serde_json::json!(91), method: "approval/request".into(), params: act });
+        let heard: Vec<ProviderEvent> = lane.rx.try_iter().collect();
+        assert!(heard.iter().any(|event| matches!(event, ProviderEvent::ApprovalRequested { approval_id, .. } if approval_id == "a-act")), "{heard:?}");
+        assert!(heard.iter().any(|event| matches!(event, ProviderEvent::Deltas { .. })), "the card is drawn: {heard:?}");
+        notify("approval/resolved", serde_json::json!({"approvalId": "a-report"}));
+        assert!(!hub.core.routed.lock().expect("routed").answered.contains("a-report"), "a resolved answer is let go");
+        hub.shutdown();
+        let _ = std::fs::remove_file(&records);
+    }
 
     /// docs/90 1.3 (F-023, F-046): a Muse session whose lane went — a
     /// switch away, an archive — and comes back on a new lane folds its

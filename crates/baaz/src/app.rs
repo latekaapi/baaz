@@ -975,6 +975,18 @@ impl Harness {
                 harness.update(cx, |harness, cx| harness.pane_tool_call(call, cx));
             });
         });
+        // docs/90 2.4: session_read reads a session's live runtime too.
+        let turns_harness = cx.entity();
+        this.terminal_service.set_live_turns_hook(move |cx: &mut App, session: String, reply| {
+            let harness = turns_harness.clone();
+            cx.defer(move |cx| {
+                let live = harness.update(cx, |harness, cx| {
+                    let runtime = harness.registry.find_runtime(harness.active.as_ref(), &session, cx)?;
+                    runtime.read(cx).session().map(|session| session.turns.clone())
+                });
+                reply(live);
+            });
+        });
         let tabs_harness = cx.entity();
         this.terminal_service.set_browser_tabs_hook(move |cx: &mut App, call| {
             let harness = tabs_harness.clone();
