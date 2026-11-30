@@ -1310,23 +1310,27 @@ impl SessionRuntime {
         if !has_work {
             return deltas;
         }
-        // Blocks each open assistant turn holds, whole-turn, as this batch
-        // goes: the store's parts plus what the batch added before.
+        // Blocks the turns that may split hold, whole-turn, as this batch
+        // goes: only the running turn (read from the transcript's end, where
+        // it and its parts sit) and turns this batch opens. Never a walk of
+        // the whole transcript: this runs on every echo (perf budget
+        // `turn.render_turn_at_3000_us`).
         let mut counts: HashMap<String, usize> = HashMap::new();
         let mut finished: HashSet<String> = HashSet::new();
         let mut started_here: HashSet<String> = HashSet::new();
         let running = self.running.as_ref().map(|running| running.turn_id.clone());
-        let mut open: Option<String> = None;
-        if let Some(session) = self.store.session() {
-            for turn in &session.turns {
-                if let Turn::Assistant { id, blocks, .. } = turn {
-                    let base = id.split(STEER_PART_MARK).next().unwrap_or(id).to_owned();
-                    *counts.entry(base.clone()).or_default() += blocks.len();
-                    if !id.contains(STEER_PART_MARK) {
-                        open = Some(base);
-                    }
+        let mut open: Option<String> = running.clone();
+        if let (Some(id), Some(session)) = (&running, self.store.session()) {
+            let mut held = 0;
+            for turn in session.turns.iter().rev() {
+                if turn.id() == id || turn.id().strip_prefix(id.as_str()).is_some_and(|rest| rest.starts_with(STEER_PART_MARK)) {
+                    held += turn.blocks().len();
+                }
+                if turn.id() == id {
+                    break;
                 }
             }
+            counts.insert(id.clone(), held);
         }
         let mut out = Vec::with_capacity(deltas.len() + 2);
         for delta in deltas {
@@ -1354,7 +1358,9 @@ impl SessionRuntime {
                 }
                 Delta::BlockAdded { turn_id, block } => {
                     let at = counts.get(&turn_id).copied().unwrap_or(0);
-                    *counts.entry(turn_id.clone()).or_default() += 1;
+                    if let Some(count) = counts.get_mut(&turn_id) {
+                        *count += 1;
+                    }
                     let (turn_id, _) = self.steer_part_for(&turn_id, at);
                     out.push(Delta::BlockAdded { turn_id, block });
                 }
@@ -2172,7 +2178,9 @@ mod tests {
         tx.unbounded_send(provider::ProviderEvent::ConnectionLost { reason: "child exited again".into() })
             .expect("the lane channel is open");
         vc.run_until_parked();
-        assert_eq!(*seen.borrow(), ["rows", "rows", "failed", "closed"], "the second loss hands over");
+        // The middle "rows" is the revived child's tap (docs/90 1.6: a tap
+        // re-reads the row and its lead, card or not).
+        assert_eq!(*seen.borrow(), ["rows", "rows", "rows", "failed", "closed"], "the second loss hands over");
     }
 
     /// A finished turn between two losses means the lane was healthy: the

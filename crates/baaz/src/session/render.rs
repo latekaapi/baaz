@@ -1915,8 +1915,8 @@ impl SessionView {
                 return "Waiting for your answer…".to_owned();
             }
         }
-        if let Some(running) = self.runtime.read(cx).running.as_ref() {
-            let blocks = self.cached_turns.iter().find(|turn| turn.id() == running.turn_id).and_then(
+        if self.runtime.read(cx).running.is_some() {
+            let blocks = self.live_cached_turn(cx).and_then(
                 |turn| match turn.as_ref() {
                     Turn::Assistant { blocks, .. } => Some(blocks.as_slice()),
                     Turn::User { .. } => None,
@@ -1993,11 +1993,17 @@ impl SessionView {
         }
     }
 
+    /// The turn drawing the running work (docs/90 1.4: a steer's live part,
+    /// else the running turn), from the transcript's end.
+    fn live_cached_turn(&self, cx: &gpui::App) -> Option<&Rc<Turn>> {
+        let live = self.runtime.read(cx).live_turn_id()?;
+        self.cached_turns.iter().rev().find(|turn| turn.id() == live)
+    }
+
     /// Whether the running turn's newest block is text still arriving: the
     /// caret is then the progress, and the inline row stands down.
     fn running_text_streams(&self, cx: &gpui::App) -> bool {
-        let Some(running) = self.runtime.read(cx).running.as_ref() else { return false };
-        self.cached_turns.iter().find(|turn| turn.id() == running.turn_id).is_some_and(|turn| match turn.as_ref() {
+        self.live_cached_turn(cx).is_some_and(|turn| match turn.as_ref() {
             Turn::Assistant { blocks, .. } => matches!(blocks.last(), Some(Block::Text { streaming: true, .. })),
             Turn::User { .. } => false,
         })
