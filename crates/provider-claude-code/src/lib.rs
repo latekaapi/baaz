@@ -3598,6 +3598,7 @@ mod tests {
             r#"{"tool_input":{"command":"claude plugin install example-skills@m"}}"#,
             r#"{"tool_input":{"command":"cd /tmp && /Users/me/.local/bin/claude plugin marketplace add x/y"}}"#,
             r#"{"tool_input":{"command":"codex mcp add docs -- npx docs-mcp"}}"#,
+            r#"{"tool_input":{"command":"git pull && claude plugins update"}}"#,
         ] {
             let answer: serde_json::Value = serde_json::from_str(&run(refused)).expect("the hook prints JSON");
             assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
@@ -3607,6 +3608,7 @@ mod tests {
             r#"{"tool_input":{"command":"cd /Users/me/Library/Application\\ Support/baaz/session-previews/ && cat a.md"}}"#,
             r#"{"tool_input":{"command":"ls ~/.claude/plugins"}}"#,
             r#"{"tool_input":{"command":"git log --oneline -3"}}"#,
+            r#"{"tool_input":{"command":"cat > notes.md <<'EOF'\nAgents should not use claude plugin install or codex mcp add here.\nEOF"}}"#,
         ] {
             assert_eq!(run(allowed), "", "nothing said for {allowed}");
         }

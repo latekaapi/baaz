@@ -411,9 +411,12 @@ pub const OWNER_CONFIG_COMMANDS: &[&str] = &[
 pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI plugins or add MCP servers: it would change the person's own Claude Code or Codex setup outside this app. A skill for every agent belongs in ~/.agents/skills, which Baaz's Skills page shows; an MCP server is added by the person. Say what you wanted to install and why, and let the person add it.";
 
 /// What the guard hook looks for in the call it is handed (its stdin, the
-/// CLI's JSON): one of [`OWNER_CONFIG_COMMANDS`]' words, bare or by path.
-/// POSIX ERE, no single quote (it rides a single-quoted shell word).
-pub const OWNER_CONFIG_PATTERN: &str = "(^|[^[:alnum:]_.-])(claude|codex)[[:space:]]+(plugins?|mcp[[:space:]]+add)";
+/// CLI's JSON): one of [`OWNER_CONFIG_COMMANDS`]' words where a command
+/// starts — the start of the command string (`"`), a path (`/`), or after
+/// `;`, `&`, `|` or `(` — never in prose a command carries (a heredoc's
+/// "use claude plugin install …"). POSIX ERE, no single quote (it rides a
+/// single-quoted shell word).
+pub const OWNER_CONFIG_PATTERN: &str = "(^|[\"/;&|(])[[:space:]]*(claude|codex)[[:space:]]+(plugins?|mcp[[:space:]]+add)";
 
 /// The settings layer that refuses [`OWNER_CONFIG_COMMANDS`] (docs/90 1.0,
 /// rule 32), probed on claude 2.1.276 (`docs/90-evidence/1.0/`) under
