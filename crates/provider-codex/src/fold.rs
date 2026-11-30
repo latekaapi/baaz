@@ -186,7 +186,7 @@ fn terminal_mcp_card(item: &Item) -> (ToolStatus, Block) {
 /// tool "<tool>"?`. Strict — anything else is not a gate this fold
 /// names a tool for — and the server must equal the request's
 /// `serverName`, so a mismatched message never mislabels the call.
-fn parse_tool_gate(server_name: &str, message: &str) -> Option<(String, String)> {
+pub(crate) fn parse_tool_gate(server_name: &str, message: &str) -> Option<(String, String)> {
     let rest = message.strip_prefix("Allow the ")?;
     let (server, rest) = rest.split_once(" MCP server to run tool \"")?;
     let tool = rest.strip_suffix('?').filter(|rest| rest.ends_with('"'))?;

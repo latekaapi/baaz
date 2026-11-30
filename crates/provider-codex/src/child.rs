@@ -106,33 +106,62 @@ pub fn elicitation_is_tool_approval(params: &Value) -> bool {
         == Some("mcp_tool_call")
 }
 
-/// The answer Read-only gives an MCP tool-call elicitation by itself:
-/// a decline, written by the pump before anything is carded.
+/// The answer the pump gives an MCP tool-call elicitation by itself,
+/// before anything is carded (docs/90 2.2, D4); `None` cards it for the
+/// person.
 ///
-/// Read-only (`approvalPolicy: never` + the read-only sandbox) does not
-/// stop MCP tools on its own — MCP servers run outside the sandbox, and
-/// codex-cli 0.144.6 (`core/src/mcp_tool_call.rs`) still routes every tool
-/// not annotated `readOnlyHint: true` through this elicitation under
-/// `never`: `mcp_permission_prompt_is_auto_approved` only waives the prompt
-/// with full disk write, and `request_mcp_server_elicitation` never
-/// consults the policy. So the owner's own acting MCP tools (and Baaz's
-/// unannotated ones) would reach an Allow button in Read-only. Declining
-/// here refuses them outright, like every other unmatched action, while a
-/// read-only-annotated tool never asks and still runs. `None` for any
-/// other request or mode.
+/// Baaz's own tools (server [`crate::terminal::SERVER_NAME`]) are answered
+/// by their class in the one table ([`mcp_bridge::classes`]) × `mode`:
+/// accepted in Auto and Full access, carded in Ask, declined in Read-only;
+/// a consent tool is accepted outside Read-only, because Baaz's own card
+/// asks the person. Read tools never reach here: they carry `readOnlyHint`,
+/// and codex-cli 0.172.0 runs an annotated tool with no elicitation in
+/// every mode (probed, `docs/90-evidence/2.2/probe.md`). Under `never`
+/// (Full access, Read-only) it sends none for any tool — Read-only refuses
+/// an unannotated one itself ("requires approval, but approval policy is
+/// never") — so the decline below is for a turn still running in another
+/// mode while `mode` is Read-only ([`mcp_gate_mode`]). Any other server's
+/// tool is declined in Read-only and carded otherwise.
 ///
-/// `mode` is the one the running turn is under ([`mcp_gate_mode`]), not
-/// the chip's: a pick the turn has not taken yet must not open it.
-pub fn read_only_mcp_answer(
+/// No approval mode is set on argv, on `thread/start` or in `config.toml`:
+/// those are fixed for the thread while the mode changes per turn.
+pub fn mcp_tool_answer(
     id: &Value,
     method: &str,
     params: &Value,
     mode: Option<PermissionMode>,
 ) -> Option<Value> {
-    (mode == Some(PermissionMode::DenyUnmatched)
-        && method == "mcpServer/elicitation/request"
-        && elicitation_is_tool_approval(params))
-    .then(|| json!({"id": id, "result": elicitation_action_result(McpElicitationAction::Decline)}))
+    if method != "mcpServer/elicitation/request" || !elicitation_is_tool_approval(params) {
+        return None;
+    }
+    let mode = mode?;
+    let answer = match gated_baaz_tool(params).and_then(|tool| mcp_bridge::classes::answer(&tool, mode)) {
+        Some(answer) => answer,
+        None if mode == PermissionMode::DenyUnmatched => mcp_bridge::classes::ToolAnswer::Refuse,
+        None => mcp_bridge::classes::ToolAnswer::Ask,
+    };
+    let action = match answer {
+        mcp_bridge::classes::ToolAnswer::Allow => McpElicitationAction::Accept,
+        mcp_bridge::classes::ToolAnswer::Refuse => McpElicitationAction::Decline,
+        mcp_bridge::classes::ToolAnswer::Ask => return None,
+    };
+    Some(json!({"id": id, "result": elicitation_action_result(action)}))
+}
+
+/// The Baaz tool an MCP tool-call elicitation gates: `_meta.tool_name`
+/// (codex-cli 0.172.0 sends it), else the tool named in Codex's own gate
+/// message (`Allow the <server> MCP server to run tool "<tool>"?`), and
+/// only when the request's `serverName` is Baaz's bridge.
+fn gated_baaz_tool(params: &Value) -> Option<String> {
+    let server = params.get("serverName").and_then(Value::as_str)?;
+    if server != crate::terminal::SERVER_NAME {
+        return None;
+    }
+    let named = params.pointer("/_meta/tool_name").and_then(Value::as_str).filter(|tool| !tool.is_empty());
+    match named {
+        Some(tool) => Some(tool.to_owned()),
+        None => crate::fold::parse_tool_gate(server, params.get("message").and_then(Value::as_str)?).map(|(_, tool)| tool),
+    }
 }
 
 /// The approval mode the thread's turns run under, as the wire set it:
@@ -162,17 +191,25 @@ pub fn frame_mode(wire: &Value) -> Option<PermissionMode> {
     )
 }
 
-/// The mode an MCP tool-call elicitation is judged under: Read-only when
-/// the running turn is under it — the mode the wire put in force, or one
-/// asked for and not yet answered — or when the chip shows it. Failing
-/// closed both ways: a turn started Read-only stays refused after a pick
-/// away it has not taken, and a pick into Read-only refuses at once.
+/// The mode an MCP tool-call elicitation is judged under: the least
+/// permitted of the mode the running turn is under — the one the wire put
+/// in force, or one asked for and not yet answered — and the chip's.
+/// Failing closed both ways (docs/90 2.2): a turn started Read-only stays
+/// refused after a pick away it has not taken, a pick into Read-only
+/// refuses at once, and a pick from Auto into Ask cards the running turn's
+/// next act tool rather than accepting it. `None` only when nothing is
+/// known.
 pub fn mcp_gate_mode(chip: Option<PermissionMode>, wire: WireModes) -> Option<PermissionMode> {
-    let read_only = Some(PermissionMode::DenyUnmatched);
-    if wire.in_force == read_only || wire.attempted == read_only || chip == read_only {
-        read_only
-    } else {
-        wire.in_force.or(chip)
+    [wire.in_force, wire.attempted, chip].into_iter().flatten().min_by_key(|mode| permission_rank(*mode))
+}
+
+/// How permitted a mode is: Full access above Auto above Ask above Read-only.
+fn permission_rank(mode: PermissionMode) -> u8 {
+    match mode {
+        PermissionMode::AllowAll => 3,
+        PermissionMode::OnRequest => 2,
+        PermissionMode::PromptUnmatched => 1,
+        PermissionMode::DenyUnmatched => 0,
     }
 }
 
@@ -1270,13 +1307,14 @@ impl RunningChild {
                     pump_requests.complete(&id.to_string(), Err(message));
                 }
                 Frame::Request { id, method, params } => {
-                    // Read-only refuses an MCP tool call outright:
-                    // declined here, never carded as askable. Judged by the
-                    // mode the running turn is under, not only the chip's.
+                    // An MCP tool call the mode answers by itself (Baaz's
+                    // own tools by class, any tool refused in Read-only) is
+                    // answered here, never carded. Judged by the least
+                    // permitted of the running turn's mode and the chip's.
                     let chip = pump_fold.lock().ok().and_then(|fold| fold.permission_mode());
                     let wire = pump_shared.lock().map(|shared| shared.modes).unwrap_or_default();
                     let mode = mcp_gate_mode(chip, wire);
-                    if let Some(answer) = read_only_mcp_answer(&id, &method, &params, mode) {
+                    if let Some(answer) = mcp_tool_answer(&id, &method, &params, mode) {
                         let _ = write_value(&pump_stdin, &answer, None);
                         return Flow::Continue;
                     }
@@ -2324,7 +2362,7 @@ mod tests {
         let method = "mcpServer/elicitation/request";
         let ro = Some(PermissionMode::DenyUnmatched);
         let ask = Some(PermissionMode::PromptUnmatched);
-        let declines = |chip, wire| read_only_mcp_answer(&json!(1), method, &gate, mcp_gate_mode(chip, wire)).is_some();
+        let declines = |chip, wire| mcp_tool_answer(&json!(1), method, &gate, mcp_gate_mode(chip, wire)).is_some();
         let turn = turn_start_request(3, "t", "m", "hi", None, ro);
         assert_eq!(frame_mode(&turn), ro);
         assert!(declines(ask, WireModes { attempted: ro, in_force: ro }), "turn started Read-only, chip moved");
@@ -2499,22 +2537,160 @@ mod tests {
         assert!(shared.questions.is_empty(), "no dead question row beside it");
     }
 
+    /// A Baaz tool-call elicitation as codex-cli 0.172.0 sends it (probed,
+    /// `docs/90-evidence/2.2/`): `serverName`, `_meta.tool_name`, the gate
+    /// message.
+    fn baaz_gate(tool: &str) -> Value {
+        json!({
+            "threadId": "t",
+            "turnId": "u",
+            "serverName": "baaz",
+            "mode": "form",
+            "_meta": {"codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"], "tool_name": tool, "tool_params": {}},
+            "message": format!("Allow the baaz MCP server to run tool \"{tool}\"?"),
+            "requestedSchema": {"type": "object", "properties": {}},
+        })
+    }
+
+    /// docs/90 2.2: the pump answers Baaz's own tools by class × mode — a
+    /// read and a consent tool never card (a consent tool's own card is
+    /// Baaz's), an act is accepted in Auto and Full access, carded in Ask
+    /// and declined in Read-only; a network read cards in Ask. Another
+    /// server's tool keeps the old rule, and with no mode known nothing is
+    /// answered.
+    #[test]
+    fn baaz_tools_are_answered_by_class_and_mode() {
+        use PermissionMode::*;
+        let method = "mcpServer/elicitation/request";
+        let accept = Some(json!({"id": 7, "result": {"action": "accept", "content": {}}}));
+        let decline = Some(json!({"id": 7, "result": {"action": "decline"}}));
+        let answers = |tool: &str| [AllowAll, OnRequest, PromptUnmatched, DenyUnmatched].map(|mode| mcp_tool_answer(&json!(7), method, &baaz_gate(tool), Some(mode)));
+        assert_eq!(answers("session_read"), [accept.clone(), accept.clone(), accept.clone(), accept.clone()], "a read");
+        assert_eq!(answers("terminal_run"), [accept.clone(), accept.clone(), None, decline.clone()], "an act");
+        assert_eq!(answers("changes_revert"), [accept.clone(), accept.clone(), accept.clone(), decline.clone()], "a consent");
+        assert_eq!(answers("browser_navigate"), [accept.clone(), accept.clone(), None, accept.clone()], "a network read");
+        // The gate message names the tool when `_meta.tool_name` is absent.
+        let mut bare = baaz_gate("memory_save");
+        bare["_meta"].as_object_mut().unwrap().remove("tool_name");
+        assert_eq!(mcp_tool_answer(&json!(7), method, &bare, Some(OnRequest)), accept);
+        // The owner's own server: declined in Read-only, carded otherwise.
+        let mut owner = baaz_gate("terminal_run");
+        owner["serverName"] = json!("theirs");
+        assert_eq!(mcp_tool_answer(&json!(7), method, &owner, Some(OnRequest)), None);
+        assert_eq!(mcp_tool_answer(&json!(7), method, &owner, Some(DenyUnmatched)), decline);
+        // A Baaz tool the table does not class asks, or is refused.
+        assert_eq!(mcp_tool_answer(&json!(7), method, &baaz_gate("terminal_teleport"), Some(OnRequest)), None);
+        assert_eq!(mcp_tool_answer(&json!(7), method, &baaz_gate("terminal_teleport"), Some(DenyUnmatched)), decline);
+        assert_eq!(mcp_tool_answer(&json!(7), method, &baaz_gate("terminal_run"), None), None, "no mode, no answer");
+    }
+
+    /// docs/90 2.2: the mode moves under a running turn. Started in Auto,
+    /// an act tool is accepted; the chip moved to Read-only refuses it at
+    /// once; moved to Ask instead, it cards (the least permitted of the
+    /// turn's mode and the chip's), and once the Ask turn is in force a
+    /// pick back to Auto still cards until a turn takes it.
+    #[test]
+    fn a_mode_change_under_a_running_turn_answers_by_the_stricter_mode() {
+        use PermissionMode::*;
+        let method = "mcpServer/elicitation/request";
+        let gate = baaz_gate("terminal_run");
+        let answer = |chip, wire| mcp_tool_answer(&json!(1), method, &gate, mcp_gate_mode(chip, wire)).map(|value| value["result"]["action"].clone());
+        let auto = WireModes { attempted: Some(OnRequest), in_force: Some(OnRequest) };
+        assert_eq!(answer(Some(OnRequest), auto), Some(json!("accept")));
+        assert_eq!(answer(Some(DenyUnmatched), auto), Some(json!("decline")), "switched to Read-only: refused");
+        assert_eq!(answer(Some(PromptUnmatched), auto), None, "switched to Ask: one card");
+        let ask = WireModes { attempted: Some(PromptUnmatched), in_force: Some(PromptUnmatched) };
+        assert_eq!(answer(Some(OnRequest), ask), None, "an Ask turn still running cards");
+        assert_eq!(answer(Some(OnRequest), WireModes { attempted: Some(OnRequest), in_force: Some(PromptUnmatched) }), None, "asked for, not yet answered");
+        assert_eq!(mcp_gate_mode(None, WireModes::default()), None);
+        assert_eq!(mcp_gate_mode(Some(AllowAll), auto), Some(OnRequest), "a pick up waits for its turn");
+    }
+
+    /// docs/90 2.2 through the real pump: a stand-in `codex` (never the
+    /// real one) raises one Baaz tool elicitation and records what comes
+    /// back on its stdin. Per chip mode: a read, an act and a consent tool
+    /// are each accepted, declined, or carded (an `ApprovalRequested` and
+    /// nothing written), exactly as the table says.
+    #[test]
+    fn the_pump_answers_baaz_tools_by_class_per_mode() {
+        use PermissionMode::*;
+        let cases = [
+            (OnRequest, "session_search", Some("accept")),
+            (OnRequest, "terminal_run", Some("accept")),
+            (OnRequest, "browser_upload", Some("accept")),
+            (AllowAll, "terminal_run", Some("accept")),
+            (PromptUnmatched, "code_find", Some("accept")),
+            (PromptUnmatched, "terminal_run", None),
+            (PromptUnmatched, "changes_revert", Some("accept")),
+            (DenyUnmatched, "report", Some("accept")),
+            (DenyUnmatched, "terminal_run", Some("decline")),
+            (DenyUnmatched, "browser_upload", Some("decline")),
+        ];
+        let dir = std::env::temp_dir().join(format!("baaz-codex-pump-answers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let program = dir.join("codex-stand-in");
+        std::fs::write(&program, "#!/bin/sh\nprintf '%s\\n' \"$BAAZ_ELICIT\"\nexec cat > \"$BAAZ_ANSWERS\"\n").expect("script");
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        for (n, (mode, tool, want)) in cases.into_iter().enumerate() {
+            let answers = dir.join(format!("answers-{n}"));
+            let request = json!({"id": 40 + n, "method": "mcpServer/elicitation/request", "params": baaz_gate(tool)}).to_string();
+            let fold = Arc::new(Mutex::new(CodexFold::new()));
+            fold.lock().expect("fold").note_permission_mode(mode);
+            let (events, events_rx) = unbounded();
+            let mut child = RunningChild::spawn_with_env(
+                program.to_str().expect("utf-8 path"),
+                &[],
+                &[("BAAZ_ELICIT".into(), request), ("BAAZ_ANSWERS".into(), answers.to_string_lossy().into_owned())],
+                fold,
+                events,
+            )
+            .expect("the stand-in spawns");
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let written = loop {
+                let text = std::fs::read_to_string(&answers).unwrap_or_default();
+                if !text.trim().is_empty() || std::time::Instant::now() > deadline {
+                    break text;
+                }
+                if want.is_none() && !child.pending_approvals().is_empty() {
+                    break text;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            match want {
+                Some(action) => {
+                    let line: Value = serde_json::from_str(written.lines().next().unwrap_or("null")).expect("one answer line");
+                    assert_eq!((line["id"].clone(), line["result"]["action"].clone()), (json!(40 + n), json!(action)), "{mode:?} {tool}: {written}");
+                    assert!(child.pending_approvals().is_empty(), "{mode:?} {tool}: answered, never parked");
+                }
+                None => {
+                    assert!(written.trim().is_empty(), "{mode:?} {tool}: the person answers, not the pump: {written}");
+                    assert_eq!(child.pending_approvals().len(), 1, "{mode:?} {tool}: parked for the card");
+                    let carded = events_rx.try_iter().any(|event| matches!(event, ProviderEvent::ApprovalRequested { .. }));
+                    assert!(carded, "{mode:?} {tool}: a card");
+                }
+            }
+            child.shutdown();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn read_only_declines_an_mcp_tool_call_and_nothing_else() {
         let gate = json!({"_meta": {"codex_approval_kind": "mcp_tool_call"}, "message": "Allow?"});
         let method = "mcpServer/elicitation/request";
         assert_eq!(
-            read_only_mcp_answer(&json!(7), method, &gate, Some(PermissionMode::DenyUnmatched)),
+            mcp_tool_answer(&json!(7), method, &gate, Some(PermissionMode::DenyUnmatched)),
             Some(json!({"id": 7, "result": {"action": "decline"}})),
         );
         for mode in [None, Some(PermissionMode::PromptUnmatched), Some(PermissionMode::OnRequest), Some(PermissionMode::AllowAll)] {
-            assert_eq!(read_only_mcp_answer(&json!(7), method, &gate, mode), None, "{mode:?} still asks");
+            assert_eq!(mcp_tool_answer(&json!(7), method, &gate, mode), None, "{mode:?} still asks");
         }
         // A genuine question, or any other request, is not ours to refuse here.
         let form = json!({"message": "Fill the form"});
-        assert_eq!(read_only_mcp_answer(&json!(7), method, &form, Some(PermissionMode::DenyUnmatched)), None);
+        assert_eq!(mcp_tool_answer(&json!(7), method, &form, Some(PermissionMode::DenyUnmatched)), None);
         assert_eq!(
-            read_only_mcp_answer(
+            mcp_tool_answer(
                 &json!(7),
                 "item/commandExecution/requestApproval",
                 &gate,

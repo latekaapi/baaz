@@ -65,6 +65,8 @@ transcript-core = { path = "crates/transcript-core" }
 session-store = { path = "crates/session-store" }
 provider-muse = { path = "crates/provider-muse" }
 provider-acp = { path = "crates/provider-acp" }
+# The bridge's library: the one classification of Baaz's tools (docs/90 2.1).
+mcp-bridge = { path = "crates/mcp-bridge" }
 # No default features: `baaz` forwards its own `probe` (docs/82 4.10, 4.11).
 baaz-core = { path = "crates/baaz-core", default-features = false }
 baaz-browser-core = { path = "crates/baaz-browser-core" }
