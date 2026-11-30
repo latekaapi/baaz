@@ -100,9 +100,14 @@ fn agent_open_updates_the_saved_pane_state() {
 /// the docs name the steering text.
 #[test]
 fn bridge_lists_the_tools_and_docs_steer() {
+    // docs/90 2.1: the bridge binary registers every Baaz tool through
+    // `register_baaz_tools`, which serves the browser and terminal tools.
     let main = workspace_source("crates/mcp-bridge/src/main.rs");
-    assert!(main.contains("register_browser_tools"), "the bridge serves the browser tools");
-    assert!(main.contains("register_terminal_tools"), "the terminal tools stay");
+    assert!(main.contains("register_baaz_tools"), "the bridge serves Baaz's tools");
+    let lib = workspace_source("crates/mcp-bridge/src/lib.rs");
+    let all = lib.split("fn register_baaz_tools").nth(1).expect("register_baaz_tools").split("\n}\n").next().unwrap_or_default();
+    assert!(all.contains("register_browser_tools"), "the bridge serves the browser tools");
+    assert!(all.contains("register_terminal_tools"), "the terminal tools stay");
     let docs = workspace_source("docs/15-browser-tools.md");
     for tool in [
         "browser_tabs",

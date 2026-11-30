@@ -86,6 +86,9 @@ pub enum Sent {
     /// A compact-now (docs/85 10.4): acked `Accepted`, its turn the
     /// provider's own — no submission admits it.
     Compact,
+    /// Input into the running turn (docs/90 1.4): acked `Accepted`,
+    /// no new turn.
+    Steer,
 }
 
 /// One thing that happened, in the order the driver saw it. Events drained

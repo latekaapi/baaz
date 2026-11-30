@@ -989,8 +989,16 @@ mod tests {
         }
         let slow = spawn("sleep", &dir, &["30"], None, false).expect("sleep starts");
         drop(slow);
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert_eq!(zombies(), before, "no <defunct> child left behind");
+        // Other tests in this binary spawn children too, and each is
+        // `<defunct>` for a moment before its own wait reaps it. A leak
+        // stays; a passing child does not — so allow 2 s to settle.
+        let settle = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut left = zombies();
+        while left > before && std::time::Instant::now() < settle {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            left = zombies();
+        }
+        assert!(left <= before, "no <defunct> child left behind: {left} now, {before} before");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

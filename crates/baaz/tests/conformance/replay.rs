@@ -74,6 +74,9 @@ pub enum Step {
     /// Compact now (docs/85 10.4): the recorded `/compact` or
     /// `thread/compact/start`.
     Compact,
+    /// Steer the turn the previous submit started, once it runs (the
+    /// recorded `turn/steer`, docs/90 1.4).
+    Steer,
 }
 
 /// One fixture, as one adapter plays it.
@@ -245,6 +248,7 @@ pub fn codex_cases_in(path: &Path) -> Vec<Case> {
                     }
                     Some("turn/start") => steps.push(Step::Submit),
                     Some("turn/interrupt") => steps.push(Step::Interrupt),
+                    Some("turn/steer") => steps.push(Step::Steer),
                     Some("thread/compact/start") => steps.push(Step::Compact),
                     None => {
                         if let Some(decision) = body["result"]["decision"].as_str() {
@@ -593,13 +597,30 @@ impl Driver {
     }
 
     /// Run `turn` to its end (or until the stream goes quiet), answering
-    /// what it asks; interrupt it once it runs when `interrupt` says so.
-    fn follow(&mut self, turn: &str, interrupt: bool) {
+    /// what it asks; once it runs, steer it `steers` times, then
+    /// interrupt it when `interrupt` says so.
+    fn follow(&mut self, turn: &str, interrupt: bool, steers: usize) {
         let deadline = Instant::now() + TURN_WAIT;
         let mut interrupted = !interrupt;
+        let mut steered = steers == 0;
         let mut quiet_since = Instant::now();
         while Instant::now() < deadline {
             self.react();
+            if !steered && self.running(turn) {
+                steered = true;
+                // The stand-in answers each recorded `turn/steer` in turn,
+                // so all of them can go now; each plays on to the next.
+                for _ in 0..steers {
+                    let command = Command::SteerInput {
+                        request_id: provider::new_request_id(),
+                        session_id: self.session.clone(),
+                        expected_turn: turn.to_owned(),
+                        parts: vec![SubmissionPart::Text("replay the next recorded steer".into())],
+                        effort: None,
+                    };
+                    let _ = self.send(Sent::Steer, command);
+                }
+            }
             if !interrupted && self.running(turn) {
                 interrupted = true;
                 let command = Command::InterruptTurn {
@@ -621,7 +642,7 @@ impl Driver {
         }
     }
 
-    fn submit(&mut self, interrupt: bool) {
+    fn submit(&mut self, interrupt: bool, steers: usize) {
         let command = Command::SubmitInput {
             request_id: provider::new_request_id(),
             session_id: self.session.clone(),
@@ -630,7 +651,7 @@ impl Driver {
             effort: None,
         };
         match self.send(Sent::Submit, command) {
-            Ok(Ack::TurnAccepted { turn_id, .. }) => self.follow(&turn_id, interrupt),
+            Ok(Ack::TurnAccepted { turn_id, .. }) => self.follow(&turn_id, interrupt, steers),
             other => panic!("{:?}: the submit was refused: {other:?}", self.agent),
         }
     }
@@ -738,11 +759,16 @@ pub fn run(agent: Agent, case: &Case) -> (Trace, Vec<Violation>) {
     while let Some(step) = steps.next() {
         match step {
             Step::Submit => {
+                let mut steers = 0;
+                while steps.peek() == Some(&&Step::Steer) {
+                    steps.next();
+                    steers += 1;
+                }
                 let interrupt = steps.peek() == Some(&&Step::Interrupt);
-                driver.submit(interrupt);
+                driver.submit(interrupt, steers);
             }
             Step::Compact => driver.compact(),
-            Step::Interrupt => {}
+            Step::Interrupt | Step::Steer => {}
         }
     }
     driver.settle();
@@ -885,7 +911,7 @@ fn a_display_text_rides_an_echo_that_beats_the_ack() {
             effort: None,
         };
         let Ok(Ack::TurnAccepted { turn_id, .. }) = driver.send(Sent::Submit, submit) else { panic!("the turn starts") };
-        driver.follow(&turn_id, false);
+        driver.follow(&turn_id, false, 0);
         let shown: Vec<String> = driver
             .trace
             .events()
