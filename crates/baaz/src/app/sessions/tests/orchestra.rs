@@ -251,6 +251,16 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     assert_eq!(wakes(&sent), 1, "the lead wakes once, when every task has settled");
     let wake = sent.lock().unwrap().iter().find(|s| s.0.starts_with("From Baaz")).unwrap().0.clone();
     assert!(wake.contains("Write 15 questions") && wake.contains("15 questions written — not proven") && wake.contains("the tests pass — met"), "{wake}");
+    // docs/90 1.8 (F-092): the wake carried every result, so the ended
+    // workers let go of their CLIs — none is live in the window any more.
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        for worker in [&writer, &reviewer, &importer] {
+            assert!(harness.registry.find_runtime(harness.active.as_ref(), worker, cx).is_none(), "{worker} was released");
+            assert!(!harness.registry.orchestra.workers.contains_key(worker.as_str()), "{worker} is no longer a live worker");
+        }
+        assert!(harness.registry.find_runtime(harness.active.as_ref(), &lead, cx).is_some(), "the lead stays");
+    });
     // A stale worker of a retried task is refused by generation.
     let id = write.clone();
     crate::db::call(crate::db::path(), move |db| {

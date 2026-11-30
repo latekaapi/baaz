@@ -500,6 +500,8 @@ impl Harness {
                 })
                 .unwrap_or_default();
             call.answer(Ok(json!({"tasks": rows})));
+            // docs/90 1.8: the lead has read what ended; those workers let go.
+            let _ = this.update(cx, |this, cx| this.release_ended_workers(&tasks, cx));
         })
         .detach();
     }
@@ -703,23 +705,33 @@ impl Harness {
         };
         let seconds = call.params.get("seconds").and_then(Value::as_u64).unwrap_or(30).clamp(1, 60);
         let lead = call.session.clone();
-        cx.background_spawn(async move {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
-            loop {
-                let (id2, lead2) = (id.clone(), lead.clone());
-                let found = with_db(move |conn| crate::db::tasks::load(conn, &id2).ok().flatten()).flatten();
-                match found {
-                    None => break call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("no task {id}"))))),
-                    Some(task) if task.lead_session != lead2 => break call.answer(Err(refuse(Refusal::new(Code::NotYours, format!("task {id} is another session's"))))),
-                    Some(task) if task.status.settled() || std::time::Instant::now() >= deadline => {
-                        let mut v = task_summary(&task, None);
-                        if !task.status.settled() {
-                            v["note"] = json!("not settled yet; end your turn and you will be woken when it is");
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_spawn(async move {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+                    loop {
+                        let (id2, lead2) = (id.clone(), lead.clone());
+                        let found = with_db(move |conn| crate::db::tasks::load(conn, &id2).ok().flatten()).flatten();
+                        match found {
+                            None => break (call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("no task {id}"))))), None),
+                            Some(task) if task.lead_session != lead2 => {
+                                break (call.answer(Err(refuse(Refusal::new(Code::NotYours, format!("task {id} is another session's"))))), None)
+                            }
+                            Some(task) if task.status.settled() || std::time::Instant::now() >= deadline => {
+                                let mut v = task_summary(&task, None);
+                                if !task.status.settled() {
+                                    v["note"] = json!("not settled yet; end your turn and you will be woken when it is");
+                                }
+                                break (call.answer(Ok(v)), Some(task));
+                            }
+                            Some(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
                         }
-                        break call.answer(Ok(v));
                     }
-                    Some(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
-                }
+                })
+                .await;
+            // docs/90 1.8: the lead has read the ended task; its worker lets go.
+            if let (_, Some(task)) = read {
+                let _ = this.update(cx, |this, cx| this.release_ended_workers(std::slice::from_ref(&task), cx));
             }
         })
         .detach();
@@ -951,6 +963,35 @@ impl Harness {
     fn wake_lead(&mut self, lead: &str, tasks: &[Task], cx: &mut Context<Self>) {
         let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), lead, cx) else { return };
         runtime.update(cx, |rt, cx| rt.send_or_queue(wake_text(tasks), cx));
+        // docs/90 1.8: the wake carries every ended task's result.
+        self.release_ended_workers(tasks, cx);
+    }
+
+    /// docs/90 1.8 (F-092): a worker whose task ended — passed, failed,
+    /// stopped or landed — lets go of its CLI once its lead has the result:
+    /// its runtime leaves the registry and its lane hangs up. A worker on
+    /// screen (in the centre, or open beside its lead) stays until it is
+    /// left; one that needs the person stays. Reopening the worker later
+    /// resumes it like any stored session; a fix asked for in it reopens its
+    /// task as before.
+    pub(crate) fn release_ended_workers(&mut self, tasks: &[Task], cx: &mut Context<Self>) {
+        for task in tasks {
+            if !matches!(task.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed) {
+                continue;
+            }
+            let Some(worker) = task.worker_session.as_deref() else { continue };
+            let on_screen = self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == worker)
+                || self.right_pane.read(cx).worker.as_ref().is_some_and(|(view, _)| view.read(cx).rt(cx).session_id == worker);
+            if on_screen {
+                continue;
+            }
+            if let Some((runtime, _view)) = self.registry.take(worker) {
+                crate::baaz_log!("orchestra: {} ended ({}); releasing worker {worker}", task.id, task.status.as_str());
+                runtime.update(cx, |rt, _| rt.shutdown_lane());
+                self.registry.orchestra.workers.remove(worker);
+                self.registry.resubscribe(self.active.as_ref(), cx);
+            }
+        }
     }
 }
 
