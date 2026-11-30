@@ -6670,6 +6670,7 @@ dependencies = [
  "aui-protocol",
  "crossbeam-channel",
  "libc",
+ "mcp-bridge",
  "provider",
  "serde",
  "serde_json",

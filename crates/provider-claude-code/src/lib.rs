@@ -285,13 +285,15 @@ pub fn set_permission_mode_control_request(request_id: &str, mode: PermissionMod
     .to_string()
 }
 
-/// `apply_flag_settings` carrying the Read-only deny layer onto the live
-/// child (`on`), or nulling it back off (probed 2026-10-16: the rules show
-/// in `list_permission_rules` from the answer on, and are gone after the
-/// clear, while the owner's own rules stand throughout). `mcp_denies`
-/// ride the layer going on ([`argv::read_only_settings_with`]).
-pub fn apply_read_only_control_request(request_id: &str, on: bool, mcp_denies: &[String]) -> String {
-    let settings = if on { argv::read_only_settings_with(mcp_denies) } else { argv::read_only_settings_cleared() };
+/// `apply_flag_settings` carrying `wanted`'s live layer onto the child
+/// ([`argv::mode_settings`], docs/90 2.3): Read-only's deny layer with its
+/// allows, or another mode's Baaz-tool allows, replacing what the last
+/// apply set (probed 2026-10-16: the rules show in `list_permission_rules`
+/// from the answer on, and are gone after the next apply, while the
+/// owner's own rules stand throughout). `mcp_denies` ride a Read-only
+/// layer ([`argv::read_only_settings_with`]).
+pub fn apply_mode_control_request(request_id: &str, wanted: PermissionMode, mcp_denies: &[String]) -> String {
+    let settings = argv::mode_settings(wanted, mcp_denies);
     serde_json::json!({
         "type": "control_request",
         "request_id": request_id,
@@ -300,15 +302,29 @@ pub fn apply_read_only_control_request(request_id: &str, on: bool, mcp_denies: &
     .to_string()
 }
 
-/// Where the running child's Read-only deny layer came from.
+/// The running child's mode layer: where its Read-only deny layer came
+/// from, and which mode's Baaz-tool allows were applied live (docs/90 2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadOnlyLayer {
-    /// None in force.
+    /// Nothing applied live (Ask's layer: the `--settings` allows alone).
     Off,
-    /// Rode `--settings` at launch: only a relaunch sheds it.
+    /// Read-only rode `--settings` at launch: only a relaunch sheds it.
     Launched,
-    /// Applied live with `apply_flag_settings`: a live clear sheds it.
-    Live,
+    /// That mode's layer applied live with `apply_flag_settings`
+    /// ([`argv::mode_settings`]): the next apply replaces it.
+    Live(PermissionMode),
+}
+
+impl ReadOnlyLayer {
+    /// The live layer this state holds, as `apply_flag_settings` sent it
+    /// (MCP denies aside); Off holds Ask's.
+    fn applied(self) -> Option<serde_json::Value> {
+        match self {
+            ReadOnlyLayer::Off => Some(argv::mode_settings(PermissionMode::PromptUnmatched, &[])),
+            ReadOnlyLayer::Launched => None,
+            ReadOnlyLayer::Live(mode) => Some(argv::mode_settings(mode, &[])),
+        }
+    }
 }
 
 /// Where the terminal relay lives: the bridge to spawn and the socket to
@@ -894,10 +910,11 @@ impl ClaudeCodeAdapter {
         self.send_control(&set_plan_mode_control_request(&request_id, on, back), pending)
     }
 
-    /// The `apply_flag_settings` line putting the Read-only deny layer on
-    /// the live child (`wanted` is Read-only) or taking it off (`wanted` is
-    /// the mode being left for). A refusal banners and records a resume
-    /// relaunch, which carries the layer exactly when the mode does.
+    /// The `apply_flag_settings` line putting `wanted`'s layer on the live
+    /// child ([`argv::mode_settings`]): Read-only's deny layer, or another
+    /// mode's Baaz-tool allows, which also takes a Read-only layer back
+    /// off. A refusal banners and records a resume relaunch, which carries
+    /// the layer exactly when the mode does.
     ///
     /// The layer state and the line move as one step in the hub
     /// ([`ControlHub::send_read_only_layer`]), so the pump's MCP refresh
@@ -905,7 +922,7 @@ impl ClaudeCodeAdapter {
     /// MCP tools ride as last known — or every MCP tool
     /// ([`MCP_WILDCARD_DENY`]) before any answer — and a fresh
     /// `mcp_status` then refines them from the pump.
-    fn send_apply_read_only(&self, wanted: PermissionMode) -> Result<(), ProviderError> {
+    fn send_mode_layer(&self, wanted: PermissionMode) -> Result<(), ProviderError> {
         let request_id = self.next_control_id();
         let on = wanted == PermissionMode::DenyUnmatched;
         let (line, reply) = self.hub.send_read_only_layer(request_id.clone(), wanted);
@@ -944,7 +961,7 @@ impl ClaudeCodeAdapter {
             if launched { ReadOnlyLayer::Launched } else { ReadOnlyLayer::Off };
         // The `--settings` layer carries no MCP denies: a child that may
         // serve the owner's own servers gets them live at once (see
-        // `cover_launched_mcp`), refined by the `mcp_status` answer.
+        // `cover_launched_layer`), refined by the `mcp_status` answer.
         let owner_mcp = !launch.argv.iter().any(|arg| arg == "--strict-mcp-config");
         self.hub.note_launched_layer(launched, owner_mcp);
         // A child launched in Full access already owes no relaunch into it.
@@ -972,13 +989,23 @@ impl ClaudeCodeAdapter {
     /// effort — a refusal banners and owes a relaunch, and a Read-only
     /// turn is held until some MCP layer is confirmed
     /// ([`ControlHub::await_mcp_layer`]).
-    fn cover_launched_mcp(&self) {
+    ///
+    /// A child launched in Auto (or Full access) gets its mode's
+    /// Baaz-tool allows live at once (docs/90 2.3): they cannot ride
+    /// `--settings`, which no live apply can take back when the mode later
+    /// moves to Ask.
+    fn cover_launched_layer(&self, launch: &SessionLaunch) {
         let (layer_on, owner_mcp) = {
             let mcp = self.hub.mcp.lock().expect("mcp mutex");
             (mcp.layer_on, mcp.owner_mcp)
         };
         if layer_on && owner_mcp {
-            let _ = self.send_apply_read_only(PermissionMode::DenyUnmatched);
+            let _ = self.send_mode_layer(PermissionMode::DenyUnmatched);
+        }
+        let Some(mode) = launch.permission_mode.filter(|mode| *mode != PermissionMode::DenyUnmatched) else { return };
+        let held = *self.read_only_layer.lock().expect("read-only mutex");
+        if held.applied() != ReadOnlyLayer::Live(mode).applied() && self.send_mode_layer(mode).is_ok() {
+            *self.read_only_layer.lock().expect("read-only mutex") = ReadOnlyLayer::Live(mode);
         }
     }
 
@@ -1146,6 +1173,10 @@ impl ClaudeCodeAdapter {
         // docs/90 1.0: no agent here installs a CLI plugin or MCP server
         // into the person's own Claude Code or Codex config.
         argv::merge_settings(&mut extra, argv::owner_config_guard_settings());
+        // docs/90 2.3: Baaz's reads and consent tools run with no card in
+        // every mode (Read-only's deny still wins for the consent ones);
+        // the mode-bound allows ride the live layer instead.
+        argv::merge_settings(&mut extra, argv::bridge_allow_settings());
         extra.extend(argv::token_settings());
         // docs/85 16.2: the skills the person switched off on the Skills
         // page, as Claude's own `skillOverrides` on the settings layer
@@ -1326,7 +1357,7 @@ impl ClaudeCodeAdapter {
         // Before `initialize` goes out: its answer reports the mode the
         // child really took, and must land after the launched one.
         self.note_launch_mode(launch);
-        self.cover_launched_mcp();
+        self.cover_launched_layer(launch);
         // The catalog arrives on the child's answer to this: without it
         // `ListModels` has nothing to serve but the offline fallback.
         self.send_initialize();
@@ -1635,17 +1666,18 @@ impl ClaudeCodeAdapter {
             return;
         }
         let mut layer = self.read_only_layer.lock().expect("read-only mutex");
-        if *layer != ReadOnlyLayer::Off {
+        let held = *layer;
+        if matches!(held, ReadOnlyLayer::Launched | ReadOnlyLayer::Live(PermissionMode::DenyUnmatched)) {
             drop(layer);
             // The owner's MCP servers may have connected (or changed) since
             // the last answer: ask again before the turn goes out.
             self.hub.query_mcp_status();
             return;
         }
-        *layer = ReadOnlyLayer::Live;
+        *layer = ReadOnlyLayer::Live(PermissionMode::DenyUnmatched);
         drop(layer);
-        if self.send_apply_read_only(PermissionMode::DenyUnmatched).is_err() {
-            *self.read_only_layer.lock().expect("read-only mutex") = ReadOnlyLayer::Off;
+        if self.send_mode_layer(PermissionMode::DenyUnmatched).is_err() {
+            *self.read_only_layer.lock().expect("read-only mutex") = held;
         }
     }
 
@@ -1704,7 +1736,7 @@ impl ClaudeCodeAdapter {
         // A relaunched child restates the whole session, catalog included
         // — and its mode, which must land after the launched one.
         self.note_launch_mode(&launch);
-        self.cover_launched_mcp();
+        self.cover_launched_layer(&launch);
         self.send_initialize();
         *self.session_id.lock().expect("session mutex") = Some(launch.session_id.clone());
         // Said once the session is named, so the notice reaches its view.
@@ -2270,28 +2302,29 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     }
                     return Ok(Ack::Accepted);
                 }
-                // Read-only is `dontAsk` plus its deny layer (see
-                // `argv::read_only_settings`): the layer goes on live with
-                // the switch in, and comes off live only when it went on
-                // live — a layer that rode `--settings` sheds by relaunch,
-                // admitted and shown now like Full access above.
+                // Every mode has its live layer (`argv::mode_settings`):
+                // Read-only's deny layer, Auto's and Full access's
+                // Baaz-tool allows (docs/90 2.3). It is re-sent, allow and
+                // deny together, on every live pick that changes it, before
+                // the switch — so Auto → Ask takes the act tools' allows
+                // back off. A Read-only layer that rode `--settings` sheds
+                // only by relaunch, admitted and shown now like Full access
+                // above.
                 let into_read_only = mode == PermissionMode::DenyUnmatched;
                 let layer = *self.read_only_layer.lock().expect("read-only mutex");
-                match (into_read_only, layer) {
-                    (true, ReadOnlyLayer::Off) => {
-                        self.send_apply_read_only(mode)?;
-                        *self.read_only_layer.lock().expect("read-only mutex") = ReadOnlyLayer::Live;
-                    }
-                    (false, ReadOnlyLayer::Launched) => {
+                match layer {
+                    ReadOnlyLayer::Launched if !into_read_only => {
                         *self.mode_relaunch_due.lock().expect("mode relaunch mutex") = Some(mode);
                         if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
                             let _ = self.tx.send(ProviderEvent::ApprovalModeChanged { session_id, mode });
                         }
                         return Ok(Ack::Accepted);
                     }
-                    (false, ReadOnlyLayer::Live) => {
-                        self.send_apply_read_only(mode)?;
-                        *self.read_only_layer.lock().expect("read-only mutex") = ReadOnlyLayer::Off;
+                    ReadOnlyLayer::Launched => {}
+                    held if held.applied() != ReadOnlyLayer::Live(mode).applied() => {
+                        self.send_mode_layer(mode)?;
+                        *self.read_only_layer.lock().expect("read-only mutex") =
+                            if mode == PermissionMode::PromptUnmatched { ReadOnlyLayer::Off } else { ReadOnlyLayer::Live(mode) };
                     }
                     _ => {}
                 }
@@ -3565,6 +3598,13 @@ mod tests {
                 assert_eq!(deny.iter().filter(|held| **held == rule).count(), 1, "{rule} once in {deny:?}");
             }
             assert!(deny.contains(&"Bash"), "the Read-only denies still stand: {deny:?}");
+            // docs/90 2.3: the standing Baaz-tool allows ride beside them,
+            // once each; an act tool's allow never rides here.
+            let allow: Vec<&str> = settings["permissions"]["allow"].as_array().expect("allow").iter().filter_map(|rule| rule.as_str()).collect();
+            for rule in argv::standing_bridge_allows() {
+                assert_eq!(allow.iter().filter(|held| **held == rule).count(), 1, "{rule} once in {allow:?}");
+            }
+            assert!(!allow.contains(&"mcp__baaz__terminal_run"), "{allow:?}");
             let pre = settings["hooks"]["PreToolUse"][0]["hooks"].as_array().expect("pre hooks");
             assert_eq!(pre.len(), argv::OWNER_CONFIG_COMMANDS.len(), "one hook per command, not doubled");
             for hook in pre {
@@ -4778,7 +4818,9 @@ mod tests {
             })
             .expect("a pick lands");
         assert!(adapter.take_mode_relaunch("sess-1").is_none(), "a live pick cancels it");
-        assert_eq!(adapter.sent_control_lines().len(), 1, "the live pick went out");
+        let lines = adapter.sent_control_lines();
+        assert_eq!(lines.len(), 2, "Auto's layer, then the live pick: {lines:?}");
+        assert_eq!(applied_settings(&lines[0]), Some(argv::mode_settings(PermissionMode::OnRequest, &[])));
     }
 
     /// A child launched in Full access may switch live in and out of it:
@@ -4809,7 +4851,9 @@ mod tests {
                 mode: PermissionMode::AllowAll,
             })
             .expect("a pick lands");
-        assert_eq!(adapter.sent_control_lines().len(), 1, "a bypass child takes it live");
+        let lines = adapter.sent_control_lines();
+        assert_eq!(lines.len(), 2, "a bypass child takes it live, after Full access's layer: {lines:?}");
+        assert_eq!(applied_settings(&lines[0]), Some(argv::mode_settings(PermissionMode::AllowAll, &[])));
         assert!(adapter.take_mode_relaunch("sess-1").is_none());
     }
 
@@ -4882,11 +4926,57 @@ mod tests {
         assert_eq!(applied_settings(&lines[3]), Some(argv::read_only_settings_cleared()));
         assert!(lines[4].contains("\"mode\":\"manual\""), "{}", lines[4]);
         assert!(adapter.take_mode_relaunch("sess-1").is_none(), "a live layer leaves live");
-        // Off now: another non-Read-only pick sends no clear.
+        // Off now (Ask's layer): Auto's allows go on before the switch,
+        // and a second Auto pick sends no second layer.
         pick(&adapter, PermissionMode::OnRequest);
         let lines = adapter.sent_control_lines();
-        assert_eq!(lines.len(), 6, "{lines:?}");
-        assert!(applied_settings(&lines[5]).is_none());
+        assert_eq!(lines.len(), 7, "{lines:?}");
+        assert_eq!(applied_settings(&lines[5]), Some(argv::mode_settings(PermissionMode::OnRequest, &[])));
+        pick(&adapter, PermissionMode::OnRequest);
+        assert_eq!(adapter.sent_control_lines().len(), 8, "the switch alone");
+    }
+
+    /// docs/90 2.3: a live move from Auto to Ask goes through
+    /// `apply_flag_settings` and takes the act tools' allows back off; a
+    /// move into Read-only sends allow and deny together in the one
+    /// `permissions` key (an apply replaces the layer's whole key), with
+    /// `report` allowed and `terminal_run` denied; back to Auto, the deny
+    /// goes and the act allows return. An Auto launch gets Auto's allows
+    /// live at once — never on `--settings`, where Ask could not shed them.
+    #[test]
+    fn a_live_mode_change_resends_allow_and_deny_together() {
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
+        adapter.attach_session_for_tests("sess-1");
+        let launch = argv::with_permission_mode(argv::argv_for_resume("sess-1", None, None, None), Some(PermissionMode::OnRequest));
+        assert!(!launch.argv.iter().any(|arg| arg.contains("mcp__baaz__terminal_run")), "{:?}", launch.argv);
+        adapter.note_launch_mode(&launch);
+        adapter.cover_launched_layer(&launch);
+        let rules = |line: &str, key: &str| -> Vec<String> {
+            applied_settings(line).expect("an apply")["permissions"][key]
+                .as_array()
+                .map(|rules| rules.iter().filter_map(|rule| rule.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default()
+        };
+        let lines = adapter.sent_control_lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(rules(&lines[0], "allow").contains(&"mcp__baaz__terminal_run".to_owned()), "Auto allows an act tool");
+        pick(&adapter, PermissionMode::PromptUnmatched);
+        let lines = adapter.sent_control_lines();
+        let ask = rules(&lines[1], "allow");
+        assert!(!ask.contains(&"mcp__baaz__terminal_run".to_owned()), "Ask takes the act allow off: {ask:?}");
+        assert!(!ask.contains(&"mcp__baaz__browser_navigate".to_owned()), "and the network read's");
+        assert!(ask.contains(&"mcp__baaz__session_read".to_owned()), "reads stay");
+        assert!(lines[2].contains("\"mode\":\"manual\""), "{}", lines[2]);
+        pick(&adapter, PermissionMode::DenyUnmatched);
+        let lines = adapter.sent_control_lines();
+        let (allow, deny) = (rules(&lines[3], "allow"), rules(&lines[3], "deny"));
+        assert!(allow.contains(&"mcp__baaz__report".to_owned()) && deny.contains(&"mcp__baaz__terminal_run".to_owned()), "{allow:?} / {deny:?}");
+        assert!(deny.contains(&"Bash".to_owned()), "the base denies ride along");
+        pick(&adapter, PermissionMode::OnRequest);
+        let lines = adapter.sent_control_lines();
+        assert!(rules(&lines[5], "deny").is_empty(), "the deny goes");
+        assert!(rules(&lines[5], "allow").contains(&"mcp__baaz__terminal_run".to_owned()), "the act allows return");
+        assert!(lines[6].contains("\"mode\":\"auto\""), "{}", lines[6]);
     }
 
     /// The hub's `mcp_status` queries and MCP refreshes, as sent.
@@ -5176,7 +5266,7 @@ mod tests {
             Some(PermissionMode::DenyUnmatched),
         );
         adapter.note_launch_mode(&launch);
-        adapter.cover_launched_mcp();
+        adapter.cover_launched_layer(&launch);
         let first = applied_settings(&adapter.sent_control_lines()[0]).expect("the live layer");
         assert!(deny_rules(&first).contains(&MCP_WILDCARD_DENY.to_owned()), "{first}");
 

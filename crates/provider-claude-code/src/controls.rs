@@ -416,9 +416,10 @@ impl ControlHub {
         self.mcp_settled.notify_all();
     }
 
-    /// Put the Read-only layer on live (`wanted` is Read-only, carrying
-    /// [`McpLayer::target`]) or take it off (`wanted` is the mode being
-    /// left for) as ONE step against the pump: the layer state moves and
+    /// Put `wanted`'s live layer on ([`crate::argv::mode_settings`]): the
+    /// Read-only layer (carrying [`McpLayer::target`]), or another mode's
+    /// Baaz-tool allows, which takes a Read-only layer off, as ONE step
+    /// against the pump: the layer state moves and
     /// the line is queued under the [`McpLayer`] lock, so an `mcp_status`
     /// answer folding meanwhile either lands before (and is carried) or
     /// after (and sees the new state) — never between the write and the
@@ -433,7 +434,7 @@ impl ControlHub {
         let on = wanted == PermissionMode::DenyUnmatched;
         let mut mcp = self.mcp.lock().expect("mcp mutex");
         let denies = if on { mcp.target() } else { Vec::new() };
-        let line = crate::apply_read_only_control_request(&request_id, on, &denies);
+        let line = crate::apply_mode_control_request(&request_id, wanted, &denies);
         let mut pending = PendingControl::bare(PendingControlKind::ApplyReadOnly(wanted), request_id.clone());
         pending.wanted_mcp = on.then(|| denies.clone());
         self.track(pending);
@@ -870,7 +871,7 @@ impl ControlHub {
                     }
                 }
                 let session_id = self.session_id.lock().expect("session mutex").clone();
-                let what = if wanted == PermissionMode::DenyUnmatched { "add" } else { "remove" };
+                let what = if wanted == PermissionMode::DenyUnmatched { "add the Read-only rules" } else { "change the rules for Baaz's tools" };
                 match session_id {
                     Some(session_id) => {
                         let model = self.model.lock().expect("model mutex").clone();
@@ -883,14 +884,14 @@ impl ControlHub {
                         self.emit_card(
                             CONTROL_MODE_REJECTED_CARD,
                             format!(
-                                "Claude Code refused to {what} the Read-only rules ({reason}); falling back to a resume relaunch."
+                                "Claude Code refused to {what} ({reason}); falling back to a resume relaunch."
                             ),
                         );
                     }
                     None => {
                         self.emit_card(
                             CONTROL_MODE_REJECTED_CARD,
-                            format!("Claude Code refused to {what} the Read-only rules ({reason})."),
+                            format!("Claude Code refused to {what} ({reason})."),
                         );
                     }
                 }

@@ -10,6 +10,8 @@ description = "The Claude Code CLI implementation of the provider seam: NDJSON f
 
 [dependencies]
 provider = { workspace = true }
+# docs/90 2.3: Baaz's own tools are allowed by the bridge's one table.
+mcp-bridge = { workspace = true }
 aui-protocol = { workspace = true }
 crossbeam-channel = { workspace = true }
 serde = { workspace = true }

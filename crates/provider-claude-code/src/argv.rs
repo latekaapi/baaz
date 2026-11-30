@@ -145,34 +145,80 @@ pub const READ_ONLY_DENIED_TOOLS: [&str; 25] = [
 ];
 
 /// The Baaz bridge tools Read-only denies (served as
-/// `mcp__baaz__<tool>`): those that type, run, open or close.
-pub const READ_ONLY_DENIED_BRIDGE_TOOLS: [&str; 18] = [
-    "terminal_open",
-    "terminal_run",
-    "terminal_send",
-    "terminal_close",
-    "browser_act",
-    "browser_run",
-    "browser_emulate",
-    "browser_upload",
-    "browser_ask",
-    // docs/85 13.3–13.4: the pane tools that change the repository.
-    "changes_revert",
-    "changes_comment",
-    "changes_commit",
-    // docs/85 14.2: the lead tools that start, steer, stop or merge work.
-    "delegate",
-    "task_send",
-    "task_stop",
-    "task_land",
-    "session_send",
-    "session_watch",
-];
+/// `mcp__baaz__<tool>`): every act and consent tool in the one table
+/// ([`mcp_bridge::classes`], docs/90 2.1) — those that type, run, open,
+/// close, save, change the repository or start, steer, stop or merge work.
+pub fn read_only_denied_bridge_tools() -> Vec<&'static str> {
+    mcp_bridge::classes::names_answering(PermissionMode::DenyUnmatched, mcp_bridge::classes::ToolAnswer::Refuse).collect()
+}
+
+/// A Baaz bridge tool as a permission rule: `mcp__baaz__<tool>`.
+pub fn bridge_rule(tool: &str) -> String {
+    format!("mcp__{}__{tool}", crate::terminal::SERVER_NAME)
+}
+
+/// The bridge tools `mode` lets run with no card (docs/90 2.3, D3, D5), as
+/// allow rules: every read in every mode but the network reads in Ask; act
+/// tools in Auto and Full access; consent tools outside Read-only (Baaz's
+/// own card asks). Claude Code does not skip a prompt for `readOnlyHint`,
+/// and `dontAsk` refuses what no rule allows, so these rules are what lets
+/// a Read-only worker call `report`. A deny is checked before any allow,
+/// so Read-only's denies still win over these.
+pub fn bridge_allows(mode: PermissionMode) -> Vec<String> {
+    mcp_bridge::classes::names_answering(mode, mcp_bridge::classes::ToolAnswer::Allow).map(bridge_rule).collect()
+}
+
+/// The allow rules right in every mode a child can reach live — allowed
+/// everywhere, or allowed everywhere but Read-only, whose deny wins: every
+/// plain read and every consent tool. Only these may ride `--settings` on
+/// every launch ([`bridge_allow_settings`]): a rule there cannot be taken
+/// back live (see [`read_only_settings`]), so an act tool's allow, which
+/// Ask must not hold, rides the live layer ([`mode_settings`]).
+pub fn standing_bridge_allows() -> Vec<String> {
+    use PermissionMode::*;
+    mcp_bridge::classes::TOOL_TABLE
+        .iter()
+        .filter(|entry| {
+            [AllowAll, OnRequest, PromptUnmatched, DenyUnmatched].iter().all(|mode| match entry.answer(*mode) {
+                mcp_bridge::classes::ToolAnswer::Allow => true,
+                mcp_bridge::classes::ToolAnswer::Refuse => *mode == DenyUnmatched,
+                mcp_bridge::classes::ToolAnswer::Ask => false,
+            })
+        })
+        .map(|entry| bridge_rule(entry.name))
+        .collect()
+}
+
+/// [`standing_bridge_allows`] as the `--settings` keys every Baaz-homed
+/// child carries.
+pub fn bridge_allow_settings() -> serde_json::Map<String, serde_json::Value> {
+    let mut settings = serde_json::Map::new();
+    settings.insert("permissions".into(), serde_json::json!({"allow": standing_bridge_allows()}));
+    settings
+}
+
+/// The live (`apply_flag_settings`) layer for `mode` (docs/90 2.3): its
+/// Baaz-tool allow rules ([`bridge_allows`]) and, in Read-only, the deny
+/// layer with `mcp_denies` ([`read_only_settings_with`]). Allow and deny
+/// ride together in the one `permissions` key, because an apply replaces
+/// the layer's whole key; it is re-sent on every live mode change, so a
+/// move from Auto to Ask takes the act tools' allows back off.
+pub fn mode_settings(mode: PermissionMode, mcp_denies: &[String]) -> serde_json::Value {
+    if mode == PermissionMode::DenyUnmatched {
+        return read_only_settings_with(mcp_denies);
+    }
+    serde_json::json!({
+        "permissions": {"allow": bridge_allows(mode)},
+        "disableSkillShellExecution": null,
+    })
+}
 
 /// The settings layer that makes Read-only read-only: `permissions.deny`
-/// for [`READ_ONLY_DENIED_TOOLS`] and [`READ_ONLY_DENIED_BRIDGE_TOOLS`],
+/// for [`READ_ONLY_DENIED_TOOLS`] and [`read_only_denied_bridge_tools`],
 /// plus `disableSkillShellExecution` so a skill's inline shell cannot run
-/// around the Bash deny. It rides `--settings` on every Read-only launch
+/// around the Bash deny, and `permissions.allow` for the Baaz tools
+/// Read-only still runs ([`bridge_allows`]: the reads, the network reads,
+/// and a worker's `report` / `escalate`; docs/90 2.3, D5). It rides `--settings` on every Read-only launch
 /// (see [`with_permission_mode`]) and `apply_flag_settings` on a live
 /// switch into Read-only.
 ///
@@ -182,7 +228,7 @@ pub const READ_ONLY_DENIED_BRIDGE_TOOLS: [&str; 18] = [
 /// rules it set, and an `effortLevel` apply leaves them standing — but it
 /// cannot remove rules that rode `--settings`. So a child launched
 /// Read-only leaves it by relaunching, and one switched in live leaves it
-/// live with [`read_only_settings_cleared`].
+/// live with the layer of the mode it moves to ([`mode_settings`]).
 pub fn read_only_settings() -> serde_json::Value {
     read_only_settings_with(&[])
 }
@@ -194,14 +240,10 @@ pub fn read_only_settings() -> serde_json::Value {
 /// ride along with every refresh of the MCP ones.
 pub fn read_only_settings_with(mcp_denies: &[String]) -> serde_json::Value {
     let mut deny: Vec<String> = READ_ONLY_DENIED_TOOLS.iter().map(|tool| (*tool).to_owned()).collect();
-    deny.extend(
-        READ_ONLY_DENIED_BRIDGE_TOOLS
-            .iter()
-            .map(|tool| format!("mcp__{}__{tool}", crate::terminal::SERVER_NAME)),
-    );
+    deny.extend(read_only_denied_bridge_tools().into_iter().map(bridge_rule));
     deny.extend(mcp_denies.iter().cloned());
     serde_json::json!({
-        "permissions": {"deny": deny},
+        "permissions": {"allow": bridge_allows(PermissionMode::DenyUnmatched), "deny": deny},
         "disableSkillShellExecution": true,
     })
 }
@@ -257,7 +299,7 @@ pub fn mcp_rule_segment(name: &str) -> String {
 /// (`mcp__<server>__<tool>`), and every server whose tools are not known
 /// yet — pending, failed, needing auth — whole (`mcp__<server>`, which the
 /// CLI matches against every tool of that server). Baaz's own bridge is
-/// left to [`READ_ONLY_DENIED_BRIDGE_TOOLS`]. A deny is checked before any
+/// left to [`read_only_denied_bridge_tools`]. A deny is checked before any
 /// allow rule, whatever its source (see [`READ_ONLY_DENIED_TOOLS`]), so an
 /// owner allow rule on one of these no longer runs it in Read-only.
 ///
@@ -289,13 +331,12 @@ pub fn read_only_mcp_denies(servers: &[McpServerStatus]) -> Vec<String> {
 }
 
 /// The `apply_flag_settings` payload that takes [`read_only_settings`]
-/// back off a child it was applied to live: `null` removes each key from
-/// the applied layer (the owner's own settings underneath stand).
+/// back off a child it was applied to live, for Ask: Ask's own layer
+/// ([`mode_settings`]) — it replaces the applied layer's `permissions`
+/// (deny gone, Ask's allows only), and `null` removes
+/// `disableSkillShellExecution` (the owner's own settings underneath stand).
 pub fn read_only_settings_cleared() -> serde_json::Value {
-    serde_json::json!({
-        "permissions": null,
-        "disableSkillShellExecution": null,
-    })
+    mode_settings(PermissionMode::PromptUnmatched, &[])
 }
 
 /// Add `--permission-mode <mode>` to a built launch, replacing any the
@@ -1238,8 +1279,15 @@ mod tests {
                 assert!(!deny.contains(&format!("mcp__baaz__{tool}").as_str()), "{tool} stays allowed");
             }
             assert_eq!(settings["disableSkillShellExecution"], true);
-            // No allow list rides along: the layer only ever narrows.
-            assert!(settings["permissions"].get("allow").is_none());
+            // docs/90 2.3: the allow list names only Baaz's reads (network
+            // reads included) and a worker's finish tools: report is
+            // allowed, terminal_run is denied, and no acting tool is both.
+            let allow: Vec<&str> = settings["permissions"]["allow"].as_array().expect("allow list").iter().filter_map(serde_json::Value::as_str).collect();
+            for tool in ["report", "escalate", "task_status", "task_wait", "agents_available", "session_search", "session_read", "code_find", "terminal_read", "browser_snapshot", "browser_navigate"] {
+                assert!(allow.contains(&format!("mcp__baaz__{tool}").as_str()), "{tool} allowed: {allow:?}");
+            }
+            assert!(deny.contains(&"mcp__baaz__terminal_run") && !allow.contains(&"mcp__baaz__terminal_run"));
+            assert!(allow.iter().all(|rule| rule.starts_with("mcp__baaz__") && !deny.contains(rule)), "{allow:?}");
             assert!(carries_read_only_settings(&read_only));
             // Still `dontAsk`, so whatever no rule names is refused unasked.
             let at = read_only.argv.iter().position(|arg| arg == "--permission-mode").expect("flag");
@@ -1265,6 +1313,9 @@ mod tests {
         assert_eq!(back.argv.iter().filter(|arg| *arg == "--settings").count(), 1, "{:?}", back.argv);
     }
 
+    /// The live clear sets exactly the keys the layer sets: Ask's
+    /// `permissions` (its allows, no deny) replaces Read-only's, and
+    /// `disableSkillShellExecution` is nulled.
     #[test]
     fn the_live_clear_nulls_exactly_the_keys_the_layer_sets() {
         let layer = read_only_settings();
@@ -1275,7 +1326,47 @@ mod tests {
             keys
         };
         assert_eq!(keys(&layer), keys(&cleared));
-        assert!(cleared.as_object().expect("object").values().all(serde_json::Value::is_null));
+        assert!(cleared["disableSkillShellExecution"].is_null());
+        assert!(cleared["permissions"].get("deny").is_none(), "{cleared}");
+        assert_eq!(cleared["permissions"]["allow"], serde_json::json!(bridge_allows(PermissionMode::PromptUnmatched)));
+    }
+
+    /// docs/90 2.3, per mode: what Claude may run of Baaz's tools with no
+    /// card. Reads in every mode, network reads everywhere but Ask, acts in
+    /// Auto and Full access, consent tools outside Read-only (where the
+    /// deny wins). Only the mode-free allows ride `--settings`: an allow
+    /// there cannot be taken back live.
+    #[test]
+    fn baaz_tools_are_allowed_by_class_per_mode() {
+        use PermissionMode::*;
+        let allows = |mode| bridge_allows(mode);
+        let rule = |tool: &str| bridge_rule(tool);
+        for mode in [AllowAll, OnRequest, PromptUnmatched, DenyUnmatched] {
+            assert!(allows(mode).contains(&rule("session_search")), "{mode:?}: a read");
+            assert!(allows(mode).contains(&rule("report")), "{mode:?}: a finish tool");
+        }
+        for (mode, act, network, consent) in [
+            (AllowAll, true, true, true),
+            (OnRequest, true, true, true),
+            (PromptUnmatched, false, false, true),
+            (DenyUnmatched, false, true, false),
+        ] {
+            assert_eq!(allows(mode).contains(&rule("terminal_run")), act, "{mode:?}: act");
+            assert_eq!(allows(mode).contains(&rule("browser_navigate")), network, "{mode:?}: network read");
+            assert_eq!(allows(mode).contains(&rule("changes_revert")), consent, "{mode:?}: consent");
+        }
+        let standing = standing_bridge_allows();
+        assert!(standing.contains(&rule("report")) && standing.contains(&rule("changes_revert")));
+        assert!(!standing.contains(&rule("terminal_run")) && !standing.contains(&rule("browser_navigate")), "mode-bound allows never ride --settings");
+        assert!(read_only_denied_bridge_tools().contains(&"changes_revert"), "the consent allow loses to Read-only's deny");
+        assert_eq!(mode_settings(OnRequest, &[])["permissions"]["allow"], serde_json::json!(allows(OnRequest)));
+        assert!(mode_settings(OnRequest, &[])["permissions"].get("deny").is_none());
+        assert_eq!(mode_settings(DenyUnmatched, &[]), read_only_settings());
+        // Every launch's argv per mode: only Read-only carries a layer of
+        // its own here; the standing allows join at spawn (with_session_settings).
+        for mode in [AllowAll, OnRequest, PromptUnmatched] {
+            assert_eq!(settings_of(&with_permission_mode(argv_for_resume("s", None, None, None), Some(mode))), None, "{mode:?}");
+        }
     }
 
     #[test]
