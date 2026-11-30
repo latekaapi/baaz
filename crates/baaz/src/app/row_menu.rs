@@ -62,7 +62,7 @@ impl Harness {
         let archived = entry.archived;
         let live_turns = self.find_view(session_id, cx).is_some_and(|view| view.read(cx).rt(cx).has_turns());
         let started = entry.turns > 0 || entry.turns_unknown || live_turns;
-        let fork = !archived && started && crate::providers::offers(entry.provider, provider::Capability::ForkSession);
+        let fork = !archived && started && crate::providers::offers(entry.provider, provider::Capability::ForkSession) && crate::providers::fork_works(entry.provider);
         let continue_in = !archived
             && started
             && crate::settings_providers::live_visible_provider_ids().iter().any(|id| *id != entry.provider);

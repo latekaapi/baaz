@@ -432,7 +432,9 @@ impl SessionView {
             now_ms: transcript::transcript_now_ms(&self.cached_turns),
             copied: Rc::new(self.copied_turn.iter().cloned().collect()),
             // Rule 13: only where the fork cuts at the turn (Claude Code, Codex, Muse).
-            branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession) && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn),
+            branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession)
+                && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn)
+                && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
             branches: Rc::new(self.runtime.read(cx).branch_counts.clone()),
             branches_share_folder: self.runtime.read(cx).branches_share_folder(),
             full_output: Rc::clone(&self.cached_full_output),

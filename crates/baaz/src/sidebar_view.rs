@@ -3536,8 +3536,8 @@ mod tests {
                 context_sessions(h, cx);
                 let (alpha, beta) = menu_projects(h, &dir, cx);
                 let offers = h.row_menu_offers("s1", cx);
-                let fork = crate::providers::offers(ProviderId::Muse, provider::Capability::ForkSession);
-                assert_eq!(offers.fork, fork, "Fork follows the provider's capability");
+                // docs/90 1.10: Fork is hidden on every provider until 10.5.
+                assert!(!offers.fork, "Fork waits until a fork keeps its history");
                 assert!(offers.reveal, "its folder exists");
                 assert!(!offers.delete, "Baaz keeps no record of a session its provider lists");
                 assert!(!offers.archived);

@@ -744,6 +744,10 @@ impl Command {
         if *self == Command::Logout && !id.has(provider::ProviderTrait::AccountOnConnection) {
             return false;
         }
+        // docs/90 1.10: `/fork` waits with the row's Fork and Branch from here.
+        if *self == Command::Fork && !crate::providers::fork_works(id) {
+            return false;
+        }
         self.needs().is_none_or(|capability| crate::providers::offers(id, capability))
     }
 
