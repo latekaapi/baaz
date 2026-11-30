@@ -101,10 +101,11 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "browser_read",
-            "Read the page's content as text, markdown or links. Read-only.",
+            "Read the page. By default a short summary: its title, headings, first links and the start of its text, with how much more there is. Pass detail: true (or a format) for the full text as text, markdown or links. Read-only.",
             with_tab(json!({"type": "object", "properties": {
-                "format": {"type": "string", "enum": ["text", "markdown", "links"]},
-                "max_chars": {"type": "integer", "description": "Default 8000."},
+                "detail": {"type": "boolean", "description": "The full text, not the summary."},
+                "format": {"type": "string", "enum": ["text", "markdown", "links"], "description": "With detail: how to read it. Default text."},
+                "max_chars": {"type": "integer", "description": "With detail: at most this many characters. Default 8000."},
             }})),
         ),
         def(

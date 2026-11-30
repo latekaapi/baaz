@@ -437,6 +437,13 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
 
 /// `browser_read`.
 pub async fn read(ctx: Ctx, params: Value) -> Result<Value, String> {
+    // docs/90 2.9 (F-089): by default a summary, capped; the whole text
+    // only when asked for (`detail`, or a format or length named).
+    let detailed = params.get("detail").and_then(Value::as_bool).unwrap_or(false) || params.get("format").is_some() || params.get("max_chars").is_some();
+    if !detailed {
+        let raw = evaluate(&ctx, READ_SUMMARY).await?;
+        return Ok(read_summary(&raw));
+    }
     let format = params.get("format").and_then(Value::as_str).unwrap_or("text");
     let max = params.get("max_chars").and_then(Value::as_u64).unwrap_or(8000);
     let body = match format {
@@ -451,6 +458,60 @@ pub async fn read(ctx: Ctx, params: Value) -> Result<Value, String> {
     }
     let text: String = answer.as_str().unwrap_or("").chars().take(max as usize).collect();
     Ok(json!({"url": info["url"], "title": info["title"], "text": snapshot::fence(&text)}))
+}
+
+/// How much of the page's text a default `browser_read` carries.
+pub const READ_SUMMARY_TEXT: usize = 1500;
+/// How many headings it names.
+pub const READ_SUMMARY_HEADINGS: usize = 12;
+/// How many links it names.
+pub const READ_SUMMARY_LINKS: usize = 10;
+/// The ceiling on a default `browser_read`'s whole answer, in characters of
+/// its JSON: what every everyday read costs at most (docs/90 2.9).
+pub const READ_SUMMARY_CAP: usize = 6000;
+
+/// The page's outline for a default `browser_read`: title, headings, links
+/// and the start of the text, with the counts that say how much more there
+/// is. The page answers it; [`read_summary`] caps it whatever the page says.
+const READ_SUMMARY: &str = r#"const clip = (s, n) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const body = (document.body && document.body.innerText) || '';
+const heads = Array.from(document.querySelectorAll('h1,h2,h3')).slice(0, 12).map((h) => h.tagName.toLowerCase() + ': ' + clip(h.innerText, 96));
+const links = Array.from(document.links).slice(0, 10).map((a) => ({text: clip(a.innerText, 60), href: (a.href || '').slice(0, 120)}));
+return {url: location.href, title: clip(document.title, 200), headings: heads, links: links, link_count: document.links.length, text: body.slice(0, 1500), text_chars: body.length};"#;
+
+fn clipped(text: &str, n: usize) -> String {
+    text.chars().take(n).collect()
+}
+
+/// [`READ_SUMMARY`]'s answer, capped here too (a page's script is the
+/// page's): at most [`READ_SUMMARY_HEADINGS`] headings and
+/// [`READ_SUMMARY_LINKS`] links, each short,
+/// and [`READ_SUMMARY_TEXT`] characters of text, with how to get the rest.
+fn read_summary(raw: &Value) -> Value {
+    let text = raw["text"].as_str().unwrap_or("");
+    let total = raw["text_chars"].as_u64().unwrap_or(text.chars().count() as u64);
+    let shown = clipped(text, READ_SUMMARY_TEXT);
+    let headings: Vec<Value> = raw["headings"].as_array().into_iter().flatten().take(READ_SUMMARY_HEADINGS).filter_map(Value::as_str).map(|h| json!(clipped(h, 100))).collect();
+    let links: Vec<Value> = raw["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(READ_SUMMARY_LINKS)
+        .map(|link| json!({"text": clipped(link["text"].as_str().unwrap_or(""), 60), "href": clipped(link["href"].as_str().unwrap_or(""), 120)}))
+        .collect();
+    let mut answer = json!({
+        "url": clipped(raw["url"].as_str().unwrap_or(""), 300),
+        "title": clipped(raw["title"].as_str().unwrap_or(""), 200),
+        "headings": headings,
+        "links": links,
+        "text": snapshot::fence(&shown),
+    });
+    let more_text = total > shown.chars().count() as u64;
+    let more_links = raw["link_count"].as_u64().unwrap_or(0) > READ_SUMMARY_LINKS as u64;
+    if more_text || more_links {
+        answer["more"] = json!(format!("A summary: {total} characters of text and {} links on the page. browser_read with detail: true gives the text (format: markdown or links for those).", raw["link_count"].as_u64().unwrap_or(0)));
+    }
+    answer
 }
 
 const READ_MARKDOWN: &str = r#"(function walk(n) {
@@ -990,6 +1051,45 @@ mod tests {
         let outcome = run_deciding(Job::new(agent, |ctx| act(ctx, json!({"action":"press","key":"Enter"}))), form, |_| false);
         assert_eq!(outcome.asks[0].kind, "Pay");
         assert!(!outcome.calls.iter().any(|(method, _)| method == "Input.dispatchKeyEvent"));
+    }
+
+    /// docs/90 2.9 (F-089): a default `browser_read` of a long page is a
+    /// capped outline — title, headings, links, the start of the text and
+    /// how much more there is — whatever the page answers; `detail: true`
+    /// gives the text, up to `max_chars`.
+    #[test]
+    fn a_default_read_is_a_capped_summary_and_detail_reads_the_text() {
+        let long = "lorem ipsum dolor sit amet ".repeat(4000);
+        let page = move |method: &str, params: &Value| -> Result<Value, String> {
+            if method != "Runtime.evaluate" {
+                return page(method, params);
+            }
+            let expression = params["expression"].as_str().unwrap_or("");
+            let value = if expression.contains("querySelectorAll('h1,h2,h3')") {
+                // A page that ignores the script's own limits.
+                let headings: Vec<Value> = (0..500).map(|n| json!(format!("h2: Section {n} {}", "x".repeat(300)))).collect();
+                let links: Vec<Value> = (0..500).map(|n| json!({"text": format!("link {n} {}", "y".repeat(300)), "href": format!("https://example.com/{n}/{}", "z".repeat(400))})).collect();
+                json!({"url": "https://example.com/long", "title": "A long page", "headings": headings, "links": links, "link_count": 500, "text": long.clone(), "text_chars": long.len()})
+            } else if expression.contains("innerText") {
+                json!(long.clone())
+            } else {
+                json!({"url": "https://example.com/long", "title": "A long page"})
+            };
+            Ok(json!({"result": {"value": value}}))
+        };
+        let (_, summary) = run_job(Job::new(tab(), |ctx| read(ctx, json!({}))), page.clone());
+        let summary = summary.unwrap();
+        let size = summary.to_string().chars().count();
+        assert!(size <= READ_SUMMARY_CAP, "{size} characters");
+        assert_eq!(summary["title"], "A long page");
+        assert_eq!(summary["headings"].as_array().unwrap().len(), READ_SUMMARY_HEADINGS);
+        assert_eq!(summary["links"].as_array().unwrap().len(), READ_SUMMARY_LINKS);
+        assert!(summary["text"].as_str().unwrap().contains("lorem ipsum"));
+        assert!(summary["more"].as_str().unwrap().contains("detail: true"), "{summary}");
+        let (_, full) = run_job(Job::new(tab(), |ctx| read(ctx, json!({"detail": true}))), page);
+        let full = full.unwrap();
+        assert!(full["text"].as_str().unwrap().chars().count() > 8000 - 1, "the text, up to the default 8000");
+        assert!(full.get("headings").is_none());
     }
 
     #[test]

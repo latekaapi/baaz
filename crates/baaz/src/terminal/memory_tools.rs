@@ -20,7 +20,7 @@ pub const MEMORY_TOOL_NAMES: [&str; 5] = ["session_search", "session_read", "mem
 /// ([`read_target`] names it).
 pub fn handle(tool: &str, params: &Value, root: &str, session: &str, limit: Option<&Path>, live: Option<Vec<aui_protocol::Turn>>) -> Result<Value, String> {
     match tool {
-        "session_search" => search(params, root, limit),
+        "session_search" => search(params, root, session, limit),
         "session_read" => read(params, session, limit, live),
         "memory_save" => save(params, root),
         "memory_edit" => edit(params, root),
@@ -50,7 +50,7 @@ fn limit_for(role: baaz_core::tasks::Role, lead_workspace: Option<&str>, root: &
     (!role.writes()).then(|| baaz_core::providers::main_repo_root(Path::new(lead_workspace.unwrap_or(root))))
 }
 
-fn search(params: &Value, root: &str, limit: Option<&Path>) -> Result<Value, String> {
+fn search(params: &Value, root: &str, caller: &str, limit: Option<&Path>) -> Result<Value, String> {
     let queries: Vec<String> = params
         .get("queries")
         .and_then(Value::as_array)
@@ -88,7 +88,7 @@ fn search(params: &Value, root: &str, limit: Option<&Path>) -> Result<Value, Str
         }
         Some(facts)
     };
-    let found = baaz_core::session_tools::search(&queries, (!all).then_some(&in_project as &dyn Fn(&str) -> bool), &run, &facts)?;
+    let found = baaz_core::session_tools::search(&queries, caller, (!all).then_some(&in_project as &dyn Fn(&str) -> bool), &run, &facts)?;
     // Each result carries a read-only preview the transcript row opens in
     // the right pane, written here, off the UI thread.
     let results: Vec<Value> = found

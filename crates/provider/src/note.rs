@@ -48,7 +48,9 @@ pub fn compose(tools: NoteTools) -> String {
         // tools and the Page stayed empty; asked to look at a site, the
         // agent uses the pane so the person sees it.
         lines.push("browser_* drives their browser pane: when they say search, open, browse or show a site, use it, not web tools. pane_show shows a file, diff, terminal or PR.");
-        lines.push("Check session_search before redoing work; memory_save what later sessions need.");
+        // docs/90 2.9 (F-030, F-089): a standing search-first line sent every
+        // new task looking for itself; search only when asked about the past.
+        lines.push("session_search only when asked about past work; memory_save what later ones need.");
     }
     lines.push("Ask choices with your question tool.");
     lines.join("\n")
@@ -124,6 +126,8 @@ mod tests {
         }
         assert!(note.contains("terminal_"));
         assert!(note.contains("session_search") && note.contains("memory_save"), "12.3's tools are named");
+        assert!(note.contains("session_search only when asked about past work"), "docs/90 2.9: no search-first");
+        assert!(!note.contains("before redoing work"), "{note}");
         assert!(note.contains("pane_show"), "13.1's line (W4)");
         assert!(!compose(NoteTools { bridge: false }).contains("terminal_"), "no tools named that do not exist");
     }

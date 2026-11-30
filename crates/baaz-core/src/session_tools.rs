@@ -89,9 +89,13 @@ pub fn merge(lists: &[Vec<SessionHit>]) -> Vec<(SessionHit, f64)> {
 
 /// The search: phrasings run with `run`, merged, kept when `in_scope`
 /// takes the session's folder (`None`: every project), each result filled
-/// from `facts`.
+/// from `facts`. The calling session (`caller`) is never a result (docs/90
+/// 2.9, F-030: every new task found itself and read its own prompt as
+/// "earlier work"); its own earlier turns are `session_read` with no
+/// session.
 pub fn search(
     phrasings: &[String],
+    caller: &str,
     in_scope: Option<&dyn Fn(&str) -> bool>,
     run: &dyn Fn(&str) -> Vec<SessionHit>,
     facts: &dyn Fn(&str) -> Option<Facts>,
@@ -103,6 +107,9 @@ pub fn search(
     let lists: Vec<Vec<SessionHit>> = phrasings.iter().map(|q| run(q)).collect();
     let mut found = Vec::new();
     for (hit, _) in merge(&lists) {
+        if hit.session_id == caller {
+            continue;
+        }
         let Some(facts) = facts(&hit.session_id) else { continue };
         if facts.excluded {
             continue;
@@ -296,18 +303,22 @@ mod tests {
         let facts = |id: &str| sessions.get(id).map(|(facts, _, _)| facts.clone());
         let phrasings = ["how we validate UK postcodes", "postcode regex decision", "GB post code spaces"].map(String::from);
         let in_repo = |w: &str| w == "/repo" || w.starts_with("/repo/");
-        let found = search(&phrasings, Some(&in_repo), &run, &facts).unwrap();
+        let found = search(&phrasings, "me", Some(&in_repo), &run, &facts).unwrap();
         assert_eq!(found.len(), 1, "this project only, never a side session: {found:?}");
         assert_eq!(found[0].session, "old");
         assert_eq!(found[0].provider, "claude-code");
         assert_eq!(found[0].project, "web");
         assert_eq!(found[0].date, "2026-10-26");
-        let all = search(&phrasings, None, &run, &facts).unwrap();
+        let all = search(&phrasings, "me", None, &run, &facts).unwrap();
         assert!(all.iter().any(|f| f.session == "other"), "scope all widens");
+        // docs/90 2.9: the calling session never finds itself.
+        let mine = search(&phrasings, "old", Some(&in_repo), &run, &facts).unwrap();
+        assert!(mine.is_empty(), "the caller is not a result: {mine:?}");
+        assert!(!search(&phrasings, "old", None, &run, &facts).unwrap().iter().any(|f| f.session == "old"));
         let text = read(&sessions["old"].1, Some("regex"));
         assert!(text.contains("We decided: GB postcodes use the official regex"), "{text}");
         assert!(text.contains("[turn 1] User: How should GB postcodes be checked?"), "the question around it");
-        assert!(search(&[String::new()], None, &run, &facts).is_err(), "phrasings are required");
+        assert!(search(&[String::new()], "me", None, &run, &facts).is_err(), "phrasings are required");
     }
 
     #[test]

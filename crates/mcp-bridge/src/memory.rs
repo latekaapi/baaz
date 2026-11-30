@@ -8,9 +8,9 @@ use crate::terminal::TerminalTarget;
 use crate::ToolRegistry;
 
 /// Steering for the model.
-pub const INSTRUCTIONS: &str = "Baaz keeps every past session and a shared memory. Before redoing \
-    work or asking the person something they may have settled before, look: session_search with 3-5 \
-    different phrasings, then session_read on a hit. Save what you learn that a later session in this \
+pub const INSTRUCTIONS: &str = "Baaz keeps every past session and a shared memory. When the person \
+    refers to earlier work (last time, the earlier plan, what we decided), look: session_search with 3-5 \
+    different phrasings, then session_read on a hit; do not search for a new task. Save what you learn that a later session in this \
     project would need (a decision, a convention, a fact about the person) with memory_save, one note \
     at a time; if the person says to forget something, remove it with memory_edit delete. To find where something \
     is defined or used in this project, use code_find before reading files one by one.";
@@ -24,7 +24,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     vec![
         def(
             "session_search",
-            "Find past sessions: each result names its title, date, provider, project, digest and the text around the match. Pass 3-5 different phrasings of what you are looking for. Searches this project unless scope is all. Read-only.",
+            "Find other past sessions (never this one): each result names its title, date, provider, project, digest and the text around the match. Pass 3-5 different phrasings of what you are looking for. Searches this project unless scope is all. Read-only.",
             json!({"type": "object", "required": ["queries"], "properties": {
                 "queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "3-5 phrasings: different words for the same thing."},
                 "scope": {"type": "string", "enum": ["project", "all"], "description": "Default project."},
