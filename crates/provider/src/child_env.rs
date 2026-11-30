@@ -200,6 +200,62 @@ pub fn ensure_linked_dir(dir: &PathBuf, owner_root: &std::path::Path, names: &[&
     Ok(())
 }
 
+/// A provider home's `skills/` (docs/85 16.2, docs/90 4.2): a real folder
+/// of one link per skill found in `sources` (a folder holding `SKILL.md`),
+/// first source wins on a name both hold, so a skill install by the CLI
+/// lands in Baaz's folder and never in a source. A whole-folder link Baaz
+/// made before is replaced (the link only — never what it points at); a
+/// link whose skill went away is removed; a real file or folder someone put
+/// there (Codex's own `.system`, an install) is left.
+pub fn ensure_skill_links(dir: &std::path::Path, sources: &[PathBuf]) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        std::fs::remove_file(dir)?;
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut wanted: Vec<(String, PathBuf)> = Vec::new();
+    for source in sources {
+        let Ok(entries) = std::fs::read_dir(source) else { continue };
+        let mut names: Vec<(String, PathBuf)> = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().join("SKILL.md").is_file())
+            .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path()))
+            .collect();
+        names.sort();
+        for (name, path) in names {
+            if !wanted.iter().any(|(held, _)| *held == name) {
+                wanted.push((name, path));
+            }
+        }
+    }
+    sync_skill_links(dir, &wanted)
+}
+
+/// Make `dir` hold exactly one link per `wanted` skill: stale links go,
+/// missing ones are made, a real file or folder someone put there stays.
+pub fn sync_skill_links(dir: &std::path::Path, wanted: &[(String, PathBuf)]) -> std::io::Result<()> {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            let target = std::fs::read_link(entry.path()).ok();
+            let keep = wanted.iter().any(|(held, path)| *held == name && target.as_deref() == Some(path.as_path()));
+            if is_link && !keep {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+    }
+    for (name, path) in wanted {
+        let link = dir.join(name);
+        if std::fs::symlink_metadata(&link).is_err() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(path, &link)?;
+            #[cfg(not(unix))]
+            return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "provider homes need symlinks"));
+        }
+    }
+    Ok(())
+}
+
 /// Make `dir/name` Baaz's own copy of the owner's `owner_root/name` (docs/90
 /// 1.0, rule 32): the text `merge(owner_text, previous_copy)` returns,
 /// written atomically, owner-only (0600: a settings file may name an

@@ -5,15 +5,22 @@
 //! now run with `CODEX_HOME=<state dir>/codex-home`, so sessions, the state
 //! db and logs all live under Baaz's own state dir.
 //!
-//! The home holds a copy of the owner's `config.toml` and symlinks to
-//! their `auth.json`, `skills/` and `plugins/`: config and login keep
-//! working, while the session stores stay private. `config.toml` is a copy,
+//! The home holds a copy of the owner's `config.toml`, symlinks to their
+//! `auth.json` and `AGENTS.md`, a `skills/` folder of one link per skill
+//! (the owner's `~/.codex/skills` and the shared `~/.agents/skills`), and
+//! its own `plugins/`: config, login and skills keep working, while the
+//! session stores stay private. Nothing linked here is a file Codex writes
+//! (docs/90 4.2, rule 32): a skill or plugin install in a Baaz session lands
+//! in Baaz's folders. `plugins/` starts empty and Codex fills it itself —
+//! probed on 0.172.0 (docs/90-evidence/4.2), an empty folder lists the same
+//! installed plugins as one linked to the owner's: local marketplaces are
+//! installed into it from their source, remote ones come with the account. `config.toml` is a copy,
 //! not a link (docs/90 1.0, rule 32), re-made from the owner's file at every
 //! spawn: Codex writes its config itself (a project's `trust_level`, a
 //! plugin marketplace), and through a link that write landed in the owner's
 //! `~/.codex`. The project-trust tables Codex wrote into the copy are kept
 //! across re-copies ([`merge_config`]); Baaz's own settings ride `-c`.
-//! (`plugins/` is still a link until docs/90 4.2.) `auth.json` holds a rotating refresh
+//! `auth.json` holds a rotating refresh
 //! token, so a copy would fork the rotation and log the owner out — it is
 //! a symlink, re-checked before each spawn (codex may rewrite it in place
 //! by temp-file-plus-rename, quietly replacing the link with a private
@@ -31,7 +38,22 @@ pub const HOME_DIR_NAME: &str = "codex-home";
 /// `AGENTS.md` is the owner's global instructions file (docs/85 10.2): linked
 /// when they have one, so a Baaz session reads what the terminal's `codex`
 /// reads.
-pub const LINKED_ENTRIES: &[&str] = &["auth.json", "skills", "plugins", "AGENTS.md"];
+/// Not `skills` (one link per skill, [`skill_sources`]) and not `plugins`
+/// (Baaz's own folder): Codex writes both (docs/90 4.2).
+pub const LINKED_ENTRIES: &[&str] = &["auth.json", "AGENTS.md"];
+
+/// The home's own plugin folder (docs/90 4.2): a real folder, never a link.
+pub const PLUGINS_DIR: &str = "plugins";
+
+/// The skill folders whose skills the home's `skills/` links one by one,
+/// first wins on a name both hold: the owner's own Codex skills, then the
+/// shared `~/.agents/skills` (which Codex also reads itself; it lists a
+/// skill reached both ways once, by its real path — probed 1 Dec 2026).
+/// Codex's own `.system` skills hold no top-level `SKILL.md` and are never
+/// linked: Codex writes them into the home's folder itself.
+pub fn skill_sources(owner_home: &Path) -> Vec<PathBuf> {
+    vec![owner_home_dir(owner_home).join("skills"), owner_home.join(".agents").join("skills")]
+}
 
 /// Owner files the Baaz home holds as its own copy (docs/90 1.0).
 pub const COPIED_ENTRIES: &[&str] = &["config.toml"];
@@ -98,8 +120,11 @@ pub fn owner_home_dir(owner_home: &Path) -> PathBuf {
 
 /// Ensure the Baaz home exists with its owner entries: creates
 /// `<state_dir>/codex-home`, links every [`LINKED_ENTRIES`] entry whose
-/// source exists in the owner's `~/.codex` and whose target is absent, and
-/// re-makes the [`COPIED_ENTRIES`] copies ([`merge_config`]). Never
+/// source exists in the owner's `~/.codex` and whose target is absent,
+/// re-makes the [`COPIED_ENTRIES`] copies ([`merge_config`]), keeps
+/// `skills/` a folder of per-skill links ([`skill_sources`]) and `plugins/`
+/// Baaz's own folder (an old whole-folder link to the owner's is removed —
+/// the link only, never what it points at). Never
 /// overwrites a real file of a linked entry, never writes inside the
 /// owner's home. Returns the home path.
 ///
@@ -113,6 +138,12 @@ pub fn ensure_home(owner_home: &Path, state_dir: &Path) -> std::io::Result<PathB
     for name in COPIED_ENTRIES {
         provider::child_env::ensure_copied_file(&home, &owner_root, name, &merge_config)?;
     }
+    provider::child_env::ensure_skill_links(&home.join("skills"), &skill_sources(owner_home))?;
+    let plugins = home.join(PLUGINS_DIR);
+    if std::fs::symlink_metadata(&plugins).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        std::fs::remove_file(&plugins)?;
+    }
+    std::fs::create_dir_all(&plugins)?;
     Ok(home)
 }
 
@@ -466,6 +497,81 @@ mod tests {
             std::fs::symlink_metadata(owner.join(".codex").join("sessions")).is_err(),
             "nothing is written inside the owner's home"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Rule 32's link test for this home: every link (not following one)
+    /// that resolves to something Codex writes in the owner's `~/.codex` —
+    /// `config.toml`, or the `plugins` or `skills` folder itself.
+    fn writable_owner_links(home: &Path, owner_codex: &Path) -> Vec<PathBuf> {
+        let writable: Vec<PathBuf> =
+            ["config.toml", "plugins", "skills"].iter().filter_map(|rel| std::fs::canonicalize(owner_codex.join(rel)).ok()).collect();
+        let mut found = Vec::new();
+        let mut stack = vec![home.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok) {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
+                    if std::fs::canonicalize(entry.path()).is_ok_and(|target| writable.contains(&target)) {
+                        found.push(entry.path());
+                    }
+                } else if kind.is_dir() {
+                    stack.push(entry.path());
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// docs/90 4.2 (rule 32): with a fixture `~/.codex`, the home links
+    /// nothing Codex writes — no `config.toml` or `plugins` link (an old one
+    /// is replaced, its target untouched); `skills/` is Baaz's folder with
+    /// one resolving link per skill of `~/.codex/skills` and
+    /// `~/.agents/skills` (Codex's `.system` left to Codex); a skill
+    /// installed in the home stays out of the owner's; the copy keeps every
+    /// key of the owner's config.
+    #[test]
+    fn the_home_links_nothing_codex_writes_and_every_skill_resolves() {
+        let root = temp_root("no-writable-links");
+        let owner = root.join("owner-home");
+        let state = root.join("state");
+        let codex = owner.join(".codex");
+        seed_owner(&owner);
+        let config = "model = \"gpt-x\"\n\n[features]\nmemories = true\n\n[mcp_servers.node]\ncommand = \"node\"\n\n[marketplaces.m]\nsource = \"a/b\"\n\n[plugins.\"p@m\"]\nenabled = true\n";
+        std::fs::write(codex.join("config.toml"), config).expect("owner config");
+        for (folder, name) in [(codex.join("skills"), "own"), (owner.join(".agents/skills"), "shared"), (owner.join(".agents/skills"), "own")] {
+            std::fs::create_dir_all(folder.join(name)).expect("skill dir");
+            std::fs::write(folder.join(name).join("SKILL.md"), format!("---\nname: {name}\n---\n")).expect("skill");
+        }
+        std::fs::create_dir_all(codex.join("skills/.system/imagegen")).expect("system skills");
+        std::fs::create_dir_all(codex.join("plugins/cache/m/p/1.0")).expect("owner plugin");
+        // The shape a home had before 4.2: whole-folder links.
+        let home = state.join("codex-home");
+        std::fs::create_dir_all(&home).expect("home");
+        std::os::unix::fs::symlink(codex.join("skills"), home.join("skills")).expect("old skills link");
+        std::os::unix::fs::symlink(codex.join("plugins"), home.join("plugins")).expect("old plugins link");
+        assert_eq!(writable_owner_links(&home, &codex), vec![home.join("plugins"), home.join("skills")], "the test sees the old links");
+
+        ensure_home(&owner, &state).expect("ensure");
+        assert_eq!(writable_owner_links(&home, &codex), Vec::<PathBuf>::new());
+        for name in ["skills", "plugins"] {
+            assert!(std::fs::symlink_metadata(home.join(name)).expect(name).file_type().is_dir(), "{name} is a real folder");
+        }
+        assert!(codex.join("plugins/cache/m/p/1.0").is_dir() && codex.join("skills/own/SKILL.md").is_file(), "targets untouched");
+        assert_eq!(std::fs::read_link(home.join("skills/own")).expect("own"), codex.join("skills/own"), "~/.codex/skills wins a shared name");
+        assert_eq!(std::fs::read_link(home.join("skills/shared")).expect("shared"), owner.join(".agents/skills/shared"));
+        for name in ["own", "shared"] {
+            assert!(home.join("skills").join(name).join("SKILL.md").is_file(), "{name} resolves");
+        }
+        assert!(std::fs::symlink_metadata(home.join("skills/.system")).is_err(), "Codex writes its own .system");
+        // A skill Codex installs lands in Baaz's folder and survives the next spawn.
+        std::fs::create_dir_all(home.join("skills/installed")).expect("an install");
+        ensure_home(&owner, &state).expect("next spawn");
+        assert!(home.join("skills/installed").is_dir());
+        assert!(std::fs::symlink_metadata(codex.join("skills/installed")).is_err(), "not in the owner's skills");
+        assert_eq!(std::fs::read_to_string(home.join("config.toml")).expect("copy"), config, "every key of the owner's file");
+        assert!(!std::fs::symlink_metadata(home.join("config.toml")).expect("copy").file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&root);
     }
 

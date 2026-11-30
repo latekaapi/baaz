@@ -182,55 +182,9 @@ pub fn skill_sources(owner_home: &Path) -> Vec<PathBuf> {
 
 /// The home's `skills/`: a real folder of one link per skill (docs/85
 /// 16.2), so `~/.agents/skills` joins the owner's own without anything
-/// being written into either. A whole-folder link Baaz made before is
-/// replaced (the link only — never what it points at); a link whose skill
-/// went away is removed; a real file or folder someone put there is left.
+/// being written into either ([`provider::child_env::ensure_skill_links`]).
 pub fn ensure_skills_dir(home: &Path, sources: &[PathBuf]) -> std::io::Result<()> {
-    let dir = home.join("skills");
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
-        std::fs::remove_file(&dir)?;
-    }
-    std::fs::create_dir_all(&dir)?;
-    let mut wanted: Vec<(String, PathBuf)> = Vec::new();
-    for source in sources {
-        let Ok(entries) = std::fs::read_dir(source) else { continue };
-        let mut names: Vec<(String, PathBuf)> = entries
-            .filter_map(Result::ok)
-            .filter(|e| e.path().join("SKILL.md").is_file())
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-            .collect();
-        names.sort();
-        for (name, path) in names {
-            if !wanted.iter().any(|(n, _)| *n == name) {
-                wanted.push((name, path));
-            }
-        }
-    }
-    sync_skill_links(&dir, &wanted)
-}
-
-/// Make `dir` hold exactly one link per `wanted` skill: stale links go,
-/// missing ones are made, a real file or folder someone put there stays.
-fn sync_skill_links(dir: &Path, wanted: &[(String, PathBuf)]) -> std::io::Result<()> {
-    // Stale links go; real entries stay.
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.filter_map(Result::ok) {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_link = entry.file_type().is_ok_and(|t| t.is_symlink());
-            let target = std::fs::read_link(entry.path()).ok();
-            let keep = wanted.iter().any(|(n, p)| *n == name && target.as_deref() == Some(p.as_path()));
-            if is_link && !keep {
-                std::fs::remove_file(entry.path())?;
-            }
-        }
-    }
-    for (name, path) in wanted {
-        let link = dir.join(name);
-        if std::fs::symlink_metadata(&link).is_err() {
-            std::os::unix::fs::symlink(path, &link)?;
-        }
-    }
-    Ok(())
+    provider::child_env::ensure_skill_links(&home.join("skills"), sources)
 }
 
 /// The folder Baaz hands Claude Code as `--add-dir` so it sees a repo's
@@ -262,7 +216,7 @@ pub fn repo_skills_dir(state_dir: &Path, cwd: &Path, taken: &[PathBuf]) -> std::
     let folder = state_dir.join("claude-repo-skills").join(project_slug(root));
     let dir = folder.join(".claude").join("skills");
     std::fs::create_dir_all(&dir)?;
-    sync_skill_links(&dir, &wanted)?;
+    provider::child_env::sync_skill_links(&dir, &wanted)?;
     Ok(Some(folder))
 }
 
