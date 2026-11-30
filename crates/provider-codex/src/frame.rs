@@ -1159,6 +1159,25 @@ impl Notification {
         }
     }
 
+    /// The same notification filed under `turn` instead of its own turn
+    /// (docs/90 2.11b: a native subagent's frames fold into the session
+    /// turn it runs under). One that names no turn is returned as it is.
+    pub fn with_turn_id(&self, turn: &str) -> Notification {
+        let mut moved = self.clone();
+        match &mut moved {
+            Notification::TurnStarted { turn_id, .. }
+            | Notification::TurnCompleted { turn_id, .. }
+            | Notification::ItemStarted { turn_id, .. }
+            | Notification::ItemCompleted { turn_id, .. }
+            | Notification::AgentMessageDelta { turn_id, .. }
+            | Notification::TurnDiff { turn_id, .. }
+            | Notification::PlanUpdated { turn_id, .. }
+            | Notification::TokenUsage { turn_id, .. } => *turn_id = turn.to_owned(),
+            _ => {}
+        }
+        moved
+    }
+
     /// The owning turn, when the notification names one.
     pub fn turn_id(&self) -> Option<&str> {
         match self {

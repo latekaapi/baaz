@@ -679,10 +679,26 @@ pub struct CodexFold {
     /// `docs/90-evidence/2.11/probe.md`, F-110 — two code-mode commands, the
     /// later one answered first, ran only once the earlier was answered). So
     /// one ask is up at a time, and the rest wait in `held`.
-    awaiting: Vec<String>,
-    /// Asks raised behind an unanswered one, with their turns, oldest
-    /// first: carded when everything before them is answered.
-    held: Vec<(String, Block)>,
+    ///
+    /// Per thread (docs/90 2.11b): a native subagent is a thread of its own,
+    /// and its asks never wait behind the lead's, nor the lead's behind its.
+    /// Entries are `(thread, approval id)`.
+    awaiting: Vec<(String, String)>,
+    /// Asks raised behind an unanswered one of their thread, oldest first:
+    /// `(thread, turn, card)`, carded when everything before them is
+    /// answered.
+    held: Vec<(String, String, Block)>,
+    /// The server request id each carded or held ask arrived under → its
+    /// approval id: what `serverRequest/resolved` names when Codex settles
+    /// an ask itself (2.11b).
+    asked: HashMap<String, String>,
+    /// The session's own thread (set by the adapter; else the first
+    /// `thread/started`): a native subagent's thread is any other.
+    root_thread: Option<String>,
+    /// A subagent turn → the session turn it runs under (2.11b): its frames
+    /// fold into that turn, so the lead's turn is not taken over — the app
+    /// read the lead idle when the subagent's turn ended.
+    turn_alias: HashMap<String, String>,
     /// The session workspace (`thread/start` cwd): what an MCP
     /// elicitation approval names as its cwd, since the gated tool runs
     /// there and the request itself names none.
@@ -911,7 +927,9 @@ impl CodexFold {
     /// answerable record and the tap — through [`crate::child`]).
     /// Anything else contributes nothing here.
     pub fn apply(&mut self, frame: &Frame) -> Vec<Delta> {
-        match frame {
+        let Some(frame) = self.alias_subagent(frame) else { return self.builder.take() };
+        match &frame {
+            Frame::Notification(Notification::ServerRequestResolved { request_id, .. }) => self.request_resolved(request_id),
             Frame::Notification(notification) => self.apply_notification(notification),
             Frame::Request { id, method, params } => self.request(method, params, id),
             Frame::Response { .. } | Frame::ResponseError { .. } => {}
@@ -939,9 +957,9 @@ impl CodexFold {
             return;
         }
         match ApprovalKind::from_method(method) {
-            Some(ApprovalKind::Command) => self.apply_command_approval(params),
-            Some(ApprovalKind::FileChange) => self.apply_file_change_approval(params),
-            Some(ApprovalKind::Permissions) => self.apply_permissions_approval(params),
+            Some(ApprovalKind::Command) => self.apply_command_approval(params, id),
+            Some(ApprovalKind::FileChange) => self.apply_file_change_approval(params, id),
+            Some(ApprovalKind::Permissions) => self.apply_permissions_approval(params, id),
             Some(ApprovalKind::McpElicitation) | Some(ApprovalKind::Unknown) => {
                 self.apply_unknown_approval(method, params)
             }
@@ -954,40 +972,46 @@ impl CodexFold {
     /// is up only when pressing it takes effect (rule 13). A repeat request
     /// for an already-carded or held item cards nothing twice — a
     /// re-request never moves the card.
-    fn card_approval(&mut self, turn_id: &str, card: Block) {
+    fn card_approval(&mut self, params: &Value, request_id: &Value, turn_id: &str, card: Block) {
         let Block::Approval { id, .. } = &card else { return };
-        if id.is_empty() || self.builder.approval_open(id) || self.held.iter().any(|(_, held)| approval_id_of(held) == id) {
+        if id.is_empty() || self.builder.approval_open(id) || self.held.iter().any(|(_, _, held)| approval_id_of(held) == id) {
             return;
         }
-        if !self.awaiting.is_empty() {
-            self.held.push((turn_id.to_owned(), card));
+        if !request_id.is_null() && self.asked.len() < 256 {
+            self.asked.insert(request_id.to_string(), id.clone());
+        }
+        let thread = params.get("threadId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if self.awaiting.iter().any(|(waiting, _)| *waiting == thread) {
+            self.held.push((thread, turn_id.to_owned(), card));
             return;
         }
-        self.raise_approval(turn_id, card);
+        self.raise_approval(&thread, turn_id, card);
     }
 
-    fn raise_approval(&mut self, turn_id: &str, card: Block) {
+    fn raise_approval(&mut self, thread: &str, turn_id: &str, card: Block) {
         let Block::Approval { id, .. } = &card else { return };
-        self.awaiting.push(id.clone());
+        self.awaiting.push((thread.to_owned(), id.clone()));
         self.builder.open_turn(turn_id, None);
         self.builder.approval_raised(turn_id, card);
     }
 
     /// `id` is answered, settled or gone: it waits no more, and the oldest
-    /// held ask comes up once nothing is waiting.
+    /// ask held behind it on its thread comes up.
     fn ask_answered(&mut self, id: &str) {
-        self.awaiting.retain(|waiting| waiting != id);
-        if self.awaiting.is_empty() && !self.held.is_empty() {
-            let (turn_id, card) = self.held.remove(0);
-            self.raise_approval(&turn_id, card);
+        let Some(at) = self.awaiting.iter().position(|(_, waiting)| waiting == id) else { return };
+        let (thread, _) = self.awaiting.remove(at);
+        if let Some(next) = self.held.iter().position(|(held_thread, _, _)| *held_thread == thread) {
+            let (thread, turn_id, card) = self.held.remove(next);
+            self.raise_approval(&thread, &turn_id, card);
         }
     }
 
     /// A held ask that settles before its turn came (its item ended, the
-    /// turn stopped) is carded first, so the transcript still shows it.
+    /// turn stopped, Codex withdrew it) is carded first, so the transcript
+    /// still shows it.
     fn unhold(&mut self, id: &str) {
-        if let Some(at) = self.held.iter().position(|(_, held)| approval_id_of(held) == id) {
-            let (turn_id, card) = self.held.remove(at);
+        if let Some(at) = self.held.iter().position(|(_, _, held)| approval_id_of(held) == id) {
+            let (_, turn_id, card) = self.held.remove(at);
             self.builder.open_turn(&turn_id, None);
             self.builder.approval_raised(&turn_id, card);
         }
@@ -996,11 +1020,89 @@ impl CodexFold {
     /// Every held ask, carded as it stands: the turn is over (or the child
     /// gone), so nothing is answered in order any more.
     fn flush_held(&mut self) {
-        for (turn_id, card) in std::mem::take(&mut self.held) {
+        for (_, turn_id, card) in std::mem::take(&mut self.held) {
             self.builder.open_turn(&turn_id, None);
             self.builder.approval_raised(&turn_id, card);
         }
         self.awaiting.clear();
+    }
+
+    /// `serverRequest/resolved` (2.11b): Codex settled request `request_id`.
+    /// After the person's answer that is the answer landing — the card
+    /// already moved. With no press, Codex withdrew it (a stopped
+    /// subagent's ask, an interrupted turn's): the card reads "Not run —
+    /// Codex withdrew it" and stops holding the asks behind it.
+    fn request_resolved(&mut self, request_id: &Value) {
+        let Some(id) = self.asked.remove(&request_id.to_string()) else { return };
+        let pressed = self.pressed.contains_key(&id) || self.decisions.contains_key(&id);
+        let waiting = self.awaiting.iter().any(|(_, waiting)| *waiting == id) || self.held.iter().any(|(_, _, held)| approval_id_of(held) == id);
+        if pressed || !waiting {
+            return;
+        }
+        // Restated, not settled: a recorded session (or an answer from
+        // outside this fold) can still end the item, and its completion
+        // then gives the verdict.
+        self.unhold(&id);
+        self.builder.approval_restated(&id, ApprovalState::Cancelled { reason: Some(CODEX_WITHDREW.to_owned()) });
+        self.ask_answered(&id);
+    }
+
+    /// Tell the fold the session's own thread (the adapter's, at open or
+    /// resume): turns of any other thread are a native subagent's.
+    pub fn set_root_thread(&mut self, thread_id: &str) {
+        if !thread_id.is_empty() {
+            self.root_thread = Some(thread_id.to_owned());
+        }
+    }
+
+    /// A subagent's frame, folded into the session turn it runs under
+    /// (2.11b): its `turn/started` and `turn/completed` are not the
+    /// session's lifecycle (the app took the subagent's start as the
+    /// running turn and its end as the lead going idle, while the lead's
+    /// turn ran on); its items and asks land in the lead's running turn.
+    /// Returns the frame to fold — rewritten when a turn id moved — or
+    /// `None` to drop it. Anything not a known subagent's passes as it is.
+    fn alias_subagent(&mut self, frame: &Frame) -> Option<Frame> {
+        let (Some(root), Some(live)) = (self.root_thread.clone(), self.live_turn.clone()) else { return Some(frame.clone()) };
+        match frame {
+            Frame::Notification(Notification::TurnStarted { thread_id, turn_id, .. }) if *thread_id != root && *turn_id != live => {
+                if self.turn_alias.len() < 64 {
+                    self.turn_alias.insert(turn_id.clone(), live);
+                }
+                None
+            }
+            Frame::Notification(Notification::TurnCompleted { turn_id, .. }) if self.turn_alias.contains_key(turn_id) => {
+                self.turn_alias.remove(turn_id);
+                None
+            }
+            // The task the lead handed its subagent echoes as the subagent's
+            // user message: not the person's words, and a user turn there
+            // would push the lead's later blocks out of sight above it.
+            Frame::Notification(Notification::ItemStarted { turn_id, item, .. } | Notification::ItemCompleted { turn_id, item, .. })
+                if item.kind() == "userMessage" && self.turn_alias.contains_key(turn_id) =>
+            {
+                None
+            }
+            Frame::Notification(notification) => {
+                let alias = notification.turn_id().and_then(|turn| self.turn_alias.get(turn)).cloned();
+                match alias {
+                    Some(alias) => Some(Frame::Notification(notification.with_turn_id(&alias))),
+                    None => Some(frame.clone()),
+                }
+            }
+            Frame::Request { id, method, params } => {
+                let alias = params.get("turnId").and_then(Value::as_str).and_then(|turn| self.turn_alias.get(turn)).cloned();
+                match alias {
+                    Some(alias) => {
+                        let mut params = params.clone();
+                        params["turnId"] = Value::String(alias);
+                        Some(Frame::Request { id: id.clone(), method: method.clone(), params })
+                    }
+                    None => Some(frame.clone()),
+                }
+            }
+            _ => Some(frame.clone()),
+        }
     }
 
     /// Settle one carded approval to its decided state, from the item's
@@ -1037,7 +1139,7 @@ impl CodexFold {
 
     /// `item/commandExecution/requestApproval`: the command with its cwd
     /// and the model's reason — the command card's face, never raw JSON.
-    fn apply_command_approval(&mut self, params: &Value) {
+    fn apply_command_approval(&mut self, params: &Value, request_id: &Value) {
         let field = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
         let Some(turn_id) = self.approval_turn(params) else { return };
         let command = field("command");
@@ -1053,7 +1155,7 @@ impl CodexFold {
             ApprovalBodyKind::Command,
             codex_choices(takes_accept_for_session(params)),
         );
-        self.card_approval(&turn_id, card);
+        self.card_approval(params, request_id, &turn_id, card);
     }
 
     /// `item/fileChange/requestApproval`: the request itself names no path
@@ -1063,7 +1165,7 @@ impl CodexFold {
     /// reason when it gave one, then the per-file stat and a bounded
     /// diff preview. An ask for an item never seen keeps the honest
     /// text: the reason, or that the model said nothing.
-    fn apply_file_change_approval(&mut self, params: &Value) {
+    fn apply_file_change_approval(&mut self, params: &Value, request_id: &Value) {
         let decoded = FileChangeApprovalParams::decode(params);
         let Some(turn_id) = self.approval_turn(params) else { return };
         let field = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -1099,7 +1201,7 @@ impl CodexFold {
         };
         let card =
             approval::card(&item_id, "Edit", command, reason, "", ApprovalBodyKind::FileWrite, codex_choices(true));
-        self.card_approval(&turn_id, card);
+        self.card_approval(params, request_id, &turn_id, card);
     }
 
     /// `item/permissions/requestApproval`: the lane takes no `decision`
@@ -1107,7 +1209,7 @@ impl CodexFold {
     /// grants the adapter can answer: what was requested, scoped to this
     /// turn or this session. The choice id IS the answer shape, riding
     /// `DecideApproval` verbatim.
-    fn apply_permissions_approval(&mut self, params: &Value) {
+    fn apply_permissions_approval(&mut self, params: &Value, request_id: &Value) {
         let Some(decoded) = PermissionsApprovalParams::decode(params) else { return };
         let Some(turn_id) = self.approval_turn(params) else { return };
         let mut lines = Vec::new();
@@ -1134,7 +1236,7 @@ impl CodexFold {
             ApprovalBodyKind::Other,
             choices,
         );
-        self.card_approval(&turn_id, card);
+        self.card_approval(params, request_id, &turn_id, card);
     }
 
     /// An `mcp_tool_call` elicitation: the gate Codex puts in front of the
@@ -1183,7 +1285,7 @@ impl CodexFold {
         let cwd = self.workspace.clone().unwrap_or_default();
         let card =
             approval::card(&approval_id, &tool, command, reason, cwd, ApprovalBodyKind::Other, codex_choices(false));
-        self.card_approval(&turn_id, card);
+        self.card_approval(params, id, &turn_id, card);
         // The join its item settles through: first pending elicitation
         // for the triple wins, and a repeat request for an already-carded
         // id keeps the first — a re-request never moves the card.
@@ -1240,7 +1342,14 @@ impl CodexFold {
     fn apply_notification(&mut self, notification: &Notification) {
         match notification {
             Notification::ThreadStarted { .. } => {
-                self.thread_id = notification.thread_id().map(str::to_owned);
+                // A native subagent's thread starts on the same connection:
+                // it never becomes the session's thread (2.11b).
+                let thread = notification.thread_id().map(str::to_owned);
+                if self.root_thread.is_some() && self.root_thread != thread {
+                    return;
+                }
+                self.root_thread = thread.clone();
+                self.thread_id = thread;
                 self.session_id = notification.session_id().map(str::to_owned);
             }
             Notification::TurnStarted { .. } => {
@@ -3610,6 +3719,105 @@ mod tests {
             "params": {"threadId": "th", "turn": {"id": "t-1", "status": "interrupted", "items": []}},
         })));
         assert_eq!(carded(&end), ["exec-b"], "the held ask is carded at the turn's end");
+    }
+
+    /// docs/90 2.11b: the frames of session `01a22dd6…` (live, bundle
+    /// 5626bdc5), in order. A Codex lead in Ask spawns a native subagent
+    /// (thread `S`); the subagent's file change asks; the lead interrupts
+    /// the subagent, Codex settles that ask itself
+    /// (`serverRequest/resolved`, no answer); the lead's own asks follow.
+    /// Then: the subagent's turn never stands in for the lead's (no start
+    /// or finish of its own — the app read the lead idle while its turn ran
+    /// and the person's next message became a new turn, the later card
+    /// landing out of sight above it); the withdrawn ask reads "Not run —
+    /// Codex withdrew it" and holds nothing; each lead ask comes up.
+    #[test]
+    fn a_subagents_turn_and_withdrawn_ask_never_hide_the_leads_asks() {
+        let f = |v: serde_json::Value| frame_of(v);
+        let started = |thread: &str, turn: &str| f(serde_json::json!({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}}));
+        let completed = |thread: &str, turn: &str| f(serde_json::json!({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": turn, "status": "interrupted", "items": []}}}));
+        let cmd = |rid: u64, thread: &str, turn: &str, item: &str| f(serde_json::json!({"id": rid, "method": "item/commandExecution/requestApproval", "params": {"threadId": thread, "turnId": turn, "itemId": item, "command": "x", "cwd": "/w"}}));
+        let patch = |rid: u64, thread: &str, turn: &str, item: &str| f(serde_json::json!({"id": rid, "method": "item/fileChange/requestApproval", "params": {"threadId": thread, "turnId": turn, "itemId": item}}));
+        let tool = |rid: u64, thread: &str, turn: &str| f(serde_json::json!({"id": rid, "method": "mcpServer/elicitation/request", "params": {"threadId": thread, "turnId": turn, "serverName": "baaz", "mode": "form", "message": "Allow the baaz MCP server to run tool \"task_stop\"?", "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": "task_stop"}, "requestedSchema": {"type": "object", "properties": {}}}}));
+        let resolved = |thread: &str, rid: u64| f(serde_json::json!({"method": "serverRequest/resolved", "params": {"threadId": thread, "requestId": rid}}));
+        let carded = |deltas: &[Delta]| -> Vec<(String, String)> {
+            deltas.iter().filter_map(|delta| match delta {
+                Delta::BlockAdded { turn_id, block: Block::Approval { id, .. }, .. } => Some((turn_id.clone(), id.clone())),
+                _ => None,
+            }).collect()
+        };
+        let lifecycle = |deltas: &[Delta]| -> Vec<String> {
+            deltas.iter().filter_map(|delta| match delta {
+                Delta::TurnStarted { turn: Turn::Assistant { id, .. } } => Some(format!("start {id}")),
+                Delta::TurnFinished { turn_id, .. } => Some(format!("finish {turn_id}")),
+                _ => None,
+            }).collect()
+        };
+        let card_state = |deltas: &[Delta], want: &str| -> Option<ApprovalState> {
+            deltas.iter().rev().find_map(|delta| match delta {
+                Delta::BlockUpdated { block: Block::Approval { id, state, .. }, .. } if id == want => Some(state.clone()),
+                _ => None,
+            })
+        };
+        let mut fold = CodexFold::new();
+        fold.set_root_thread("L");
+        let mut all = fold.apply(&started("L", "T"));
+        all.extend(fold.apply(&cmd(0, "L", "T", "e0")));
+        fold.record_decision("e0", "accept");
+        all.extend(fold.decided("e0", "accept"));
+        // The subagent: its own thread and turn.
+        let sub_start = fold.apply(&started("S", "ST"));
+        assert_eq!(lifecycle(&sub_start), Vec::<String>::new(), "a subagent's turn is not a turn of the session");
+        // A lead ask and a subagent ask at once: neither waits on the other.
+        let mut both = fold.apply(&cmd(2, "L", "T", "e2"));
+        both.extend(fold.apply(&patch(3, "S", "ST", "e3")));
+        assert_eq!(carded(&both), [("T".to_owned(), "e2".to_owned()), ("T".to_owned(), "e3".to_owned())], "one thread never holds another's ask; the subagent's lands in the lead's turn");
+        fold.record_decision("e2", "accept");
+        all.extend(fold.decided("e2", "accept"));
+        // The lead stops the subagent: Codex settles its ask unanswered.
+        let mut stop = fold.apply(&completed("S", "ST"));
+        stop.extend(fold.apply(&resolved("S", 3)));
+        assert_eq!(lifecycle(&stop), Vec::<String>::new(), "the subagent's end does not end the lead's turn");
+        assert_eq!(card_state(&stop, "e3"), Some(ApprovalState::Cancelled { reason: Some("Codex withdrew it".to_owned()) }));
+        // The lead's later asks come up, in its turn.
+        assert_eq!(carded(&fold.apply(&tool(4, "L", "T"))), [("T".to_owned(), "mcp-elicitation-4".to_owned())]);
+        fold.record_decision("mcp-elicitation-4", "accept");
+        fold.decided("mcp-elicitation-4", "accept");
+        assert_eq!(carded(&fold.apply(&cmd(5, "L", "T", "e5"))), [("T".to_owned(), "e5".to_owned())]);
+        fold.record_decision("e5", "decline");
+        fold.decided("e5", "decline");
+        assert_eq!(carded(&fold.apply(&tool(6, "L", "T"))), [("T".to_owned(), "mcp-elicitation-6".to_owned())]);
+        // An answered ask holds nothing: resolving it after the press moves no card.
+        assert_eq!(card_state(&fold.apply(&resolved("L", 5)), "e5"), None);
+    }
+
+    /// docs/90 2.11b: a held ask Codex withdraws before its turn comes is
+    /// carded settled ("Not run — Codex withdrew it"), and the ask behind
+    /// it comes up; one Codex withdraws while it is up stops holding the
+    /// next.
+    #[test]
+    fn an_ask_codex_withdraws_stops_holding_the_next() {
+        let ask = |rid: u64, item: &str| {
+            frame_of(serde_json::json!({"id": rid, "method": "item/commandExecution/requestApproval",
+                "params": {"threadId": "L", "turnId": "T", "itemId": item, "command": "x", "cwd": "/w"}}))
+        };
+        let resolved = |rid: u64| frame_of(serde_json::json!({"method": "serverRequest/resolved", "params": {"threadId": "L", "requestId": rid}}));
+        let added = |deltas: &[Delta]| -> Vec<String> {
+            deltas.iter().filter_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::Approval { id, .. }, .. } => Some(id.clone()),
+                _ => None,
+            }).collect()
+        };
+        let mut fold = CodexFold::new();
+        fold.apply(&ask(0, "a"));
+        fold.apply(&ask(1, "b"));
+        fold.apply(&ask(2, "c"));
+        assert_eq!(added(&fold.apply(&resolved(0))), ["b"], "the withdrawn first ask lets the next come up");
+        // "c" is held; Codex withdraws it: it is carded as settled.
+        let gone = fold.apply(&resolved(2));
+        assert_eq!(added(&gone), ["c"]);
+        assert!(gone.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::Approval { id, state: ApprovalState::Cancelled { .. }, .. }, .. } if id == "c")));
+        assert!(fold.awaiting.iter().any(|(_, id)| id == "b") && !fold.awaiting.iter().any(|(_, id)| id == "c"));
     }
 
     /// B5: a `commandExecution` `item/started` opens the command's

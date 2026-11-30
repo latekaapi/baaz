@@ -36,7 +36,7 @@ use provider::ProviderEvent;
 use serde_json::{json, Value};
 
 use crate::fold::{step_line, CodexFold};
-use crate::frame::{decode_line, Frame};
+use crate::frame::{decode_line, Frame, Notification};
 
 /// How long [`RunningChild::send_request`] waits for the server's answer
 /// before giving up. The wire is local stdio, so two minutes is generous, not
@@ -1362,7 +1362,17 @@ impl RunningChild {
                     };
                     Self::serve_server_request(&write, &pump_shared, &pump_events, &id, &method, &params);
                 }
-                Frame::Notification(_) => {
+                Frame::Notification(notification) => {
+                    // Codex settled a request itself (a stopped subagent's
+                    // ask, an interrupted turn's): nothing can answer it any
+                    // more, so a late press is told so rather than written
+                    // to a request Codex no longer holds (docs/90 2.11b; live:
+                    // "could not find callback for Integer(3)").
+                    if let Notification::ServerRequestResolved { request_id, .. } = &notification {
+                        if let Ok(mut shared) = pump_shared.lock() {
+                            shared.approvals.retain(|_, pending| pending.request_id != *request_id);
+                        }
+                    }
                     let Ok(mut fold) = pump_fold.lock() else { return Flow::Stop };
                     step_line(&mut fold, &line, &mut |event| {
                         let _ = pump_events.send(event);

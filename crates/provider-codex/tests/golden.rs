@@ -43,7 +43,14 @@ fn record(path: &Path) -> Recorder {
                 (Some(id), None) => {
                     if let (Some((method, params)), Some(decision)) = (
                         server_requests.get(&id),
-                        frame.pointer("/result/decision").and_then(Value::as_str),
+                        // An elicitation is answered with `action`, the
+                        // other asks with `decision` (docs/90 2.11b: an
+                        // unrecorded answer now reads as Codex's own
+                        // withdrawal when `serverRequest/resolved` lands).
+                        frame
+                            .pointer("/result/decision")
+                            .or_else(|| frame.pointer("/result/action"))
+                            .and_then(Value::as_str),
                     ) {
                         let approval = if method == "mcpServer/elicitation/request" {
                             format!("{}{id}", provider_codex::child::MCP_ELICITATION_ID_PREFIX)

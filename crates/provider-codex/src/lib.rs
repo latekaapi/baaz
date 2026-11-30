@@ -480,6 +480,8 @@ impl CodexAdapter {
         *self.pending_turn_mode.lock().expect("mode mutex") = None;
         self.announce_mode(&session_id, held);
         *self.session_id.lock().expect("session mutex") = Some(session_id.clone());
+        // The session's own thread: a native subagent's is any other (2.11b).
+        self.fold.lock().expect("fold mutex").set_root_thread(&thread_id);
         *self.thread_id.lock().expect("thread mutex") = Some(thread_id);
         *self.sent_effort.lock().expect("effort mutex") = None;
         *self.model.lock().expect("model mutex") = Some(resolved.clone());
@@ -736,6 +738,8 @@ impl CodexAdapter {
         *self.thread_mode.lock().expect("mode mutex") = held;
         *self.pending_turn_mode.lock().expect("mode mutex") = None;
         self.announce_mode(&resumed_session, held);
+        // The session's own thread: a native subagent's is any other (2.11b).
+        self.fold.lock().expect("fold mutex").set_root_thread(&thread_id);
         *self.thread_id.lock().expect("thread mutex") = Some(thread_id);
         *self.sent_effort.lock().expect("effort mutex") = None;
         *self.model.lock().expect("model mutex") = Some(model.clone());
@@ -847,6 +851,8 @@ impl CodexAdapter {
         let (thread_id, _, _) = child::resume_ids(&answer).ok_or_else(|| ProviderError::Unavailable {
             reason: "thread/resume answered without thread ids".into(),
         })?;
+        // The session's own thread: a native subagent's is any other (2.11b).
+        self.fold.lock().expect("fold mutex").set_root_thread(&thread_id);
         *self.thread_id.lock().expect("thread mutex") = Some(thread_id);
         // A new child knows no catalog yet: a Default reset reads it again.
         *self.model_defaults.lock().expect("defaults mutex") = None;
@@ -1843,6 +1849,8 @@ for line in sys.stdin:
                    "params": {"threadId": "thread-1", "turnId": turn, "itemId": "exec-1",
                               "command": "cat notes.md", "cwd": "/w",
                               "availableDecisions": ["accept", "cancel"]}})
+            if os.environ.get("FAKE_CODEX_ASK_ON_TURN") == "withdraw":
+                write({"method": "serverRequest/resolved", "params": {"threadId": "thread-1", "requestId": 900}})
 "#;
         let script = seed_executable_in(&dir, "fake-codex", body);
         (script, log)
@@ -2028,6 +2036,63 @@ for line in sys.stdin:
             .expect("the press reaches Codex");
         let after: Vec<_> = events.try_iter().filter_map(|event| state_of(&event)).collect();
         assert_eq!(after, [aui_protocol::ApprovalState::Approving], "the press took the buttons at once");
+        drop(adapter);
+    }
+
+    /// docs/90 2.11b: an ask Codex settled itself (live: a stopped
+    /// subagent's) is not answerable any more — a late press is told so,
+    /// never written to a request Codex no longer holds ("could not find
+    /// callback for Integer(3)"), and its card already reads withdrawn.
+    #[test]
+    fn a_press_on_an_ask_codex_withdrew_is_refused_not_lost() {
+        let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::remove_var("FAKE_CODEX_MODELS_DELAY");
+        let (script, log) = scripted_effort_server();
+        std::env::set_var("FAKE_CODEX_LOG", &log);
+        std::env::set_var("FAKE_CODEX_ASK_ON_TURN", "withdraw");
+        let scratch = script.parent().expect("temp dir").join("homes");
+        let owner_home = scratch.join("owner-home");
+        std::fs::create_dir_all(owner_home.join(".codex")).expect("temp owner home");
+        let mut adapter = CodexAdapter::new(&script.to_string_lossy()).with_home(owner_home);
+        adapter.set_state_dir(scratch.join("state"));
+        adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
+        let opened = adapter.dispatch(Command::OpenSession {
+            request_id: "r-open".into(),
+            workspace: Some(scratch.to_string_lossy().into_owned()),
+            model: Some("gpt-test".into()),
+            model_provider: None,
+            mode: Some(PermissionMode::PromptUnmatched),
+            env: Vec::new(),
+        });
+        let submitted = adapter.dispatch(Command::SubmitInput {
+            request_id: "r-turn".into(),
+            session_id: "sess-1".into(),
+            parts: vec![SubmissionPart::Text("look around".into())],
+            display_text: None,
+            effort: None,
+        });
+        std::env::remove_var("FAKE_CODEX_ASK_ON_TURN");
+        opened.expect("opens");
+        submitted.expect("the turn starts");
+        let events = adapter.events();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut withdrawn = false;
+        while !withdrawn && std::time::Instant::now() < deadline {
+            if let Ok(ProviderEvent::Deltas { deltas, .. }) = events.recv_timeout(Duration::from_millis(100)) {
+                withdrawn |= deltas.iter().any(|delta| matches!(delta,
+                    aui_protocol::Delta::BlockUpdated { block: aui_protocol::Block::Approval { state: aui_protocol::ApprovalState::Cancelled { .. }, .. }, .. }));
+            }
+        }
+        assert!(withdrawn, "the card reads withdrawn");
+        let press = adapter.dispatch(Command::DecideApproval {
+            request_id: "r-decide".into(),
+            session_id: "sess-1".into(),
+            approval: "exec-1".into(),
+            choice: "accept".into(),
+            stage_token: None,
+            feedback: None,
+        });
+        assert!(press.as_ref().is_err_and(|error| error.is_unknown_approval()), "a late press is refused as gone: {press:?}");
         drop(adapter);
     }
 
