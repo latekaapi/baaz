@@ -12,9 +12,16 @@
 //! `/bin/zsh`) runs as a login interactive shell printing `$PATH` between
 //! unique markers (rc files may print noise around it), with stdin null and
 //! a hard timeout. On failure or timeout it falls back to
-//! `/usr/libexec/path_helper -s`, then the current `PATH`. The known
-//! fallback install dirs are always appended, de-duplicated, order
+//! `/usr/libexec/path_helper -s`, then the current `PATH`, with the
+//! version-manager dirs (nvm) put first so a slow rc never flips the
+//! person's terminal order to Homebrew's `node` (docs/90 4.9, F-064). The
+//! known fallback install dirs are always appended, de-duplicated, order
 //! preserved.
+//!
+//! Every provider child gets the same order (docs/90 4.9): the login dirs
+//! first, the program's own directory only after them, so a provider whose
+//! CLI lives in an nvm or Homebrew folder does not put that folder's tools
+//! ahead of the person's order in its agent's shell.
 //!
 //! Tests bypass the shell with `BAAZ_LOGIN_PATH`: when set, its value is
 //! used verbatim as the shell-derived portion instead of running a shell.
@@ -58,9 +65,12 @@ pub fn login_path_uncached() -> OsString {
     compute_login_path_with(&shell, SHELL_TIMEOUT, Path::new("/usr/libexec/path_helper"))
 }
 
-/// The `PATH` value for a provider child spawning `program`: the program's
-/// own directory first (so a node script finds the `node` next to it),
-/// then [`login_path`], de-duplicated, order preserved.
+/// The `PATH` value for a provider child spawning `program`: [`login_path`],
+/// then the program's own directory when the login path lacks it (so a
+/// node script still finds a `node` when the login path has none),
+/// de-duplicated, order preserved. The same order for every provider
+/// (docs/90 4.9): Codex's CLI in an nvm folder and Muse's in `~/.local/bin`
+/// no longer put their own folder ahead of the person's order.
 ///
 /// Nothing else about the child's environment is changed.
 pub fn child_path_for(program: &Path) -> OsString {
@@ -76,11 +86,11 @@ fn child_path_for_with(program: &Path, login_dirs: &[PathBuf]) -> OsString {
             dirs.push(dir);
         }
     };
-    if let Some(parent) = program.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        push(parent.to_path_buf());
-    }
     for dir in login_dirs {
         push(dir.clone());
+    }
+    if let Some(parent) = program.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        push(parent.to_path_buf());
     }
     join_dirs(&dirs)
 }
@@ -109,13 +119,19 @@ fn find_program_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 /// The merge behind [`login_path_uncached`], with the shell, timeout and
 /// `path_helper` injected so tests can drive the timeout path fast.
 fn compute_login_path_with(shell: &Path, timeout: Duration, path_helper: &Path) -> OsString {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    // docs/90 4.9: without the shell's own order, version managers come
+    // before whatever the fallback lists first (Homebrew, usually).
     let base = match std::env::var_os(LOGIN_PATH_ENV) {
         Some(overridden) => split_os_paths(&overridden),
-        None => shell_path_dirs(shell, timeout)
-            .or_else(|| path_helper_dirs(path_helper))
-            .unwrap_or_else(current_path_dirs),
+        None => match shell_path_dirs(shell, timeout) {
+            Some(dirs) => dirs,
+            None => {
+                let rest = path_helper_dirs(path_helper).unwrap_or_else(current_path_dirs);
+                nvm_bin_dirs(&home).into_iter().chain(rest).collect()
+            }
+        },
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let mut merged: Vec<PathBuf> = Vec::new();
     for dir in base.iter().chain(fallback_dirs(&home).iter()) {
         if !merged.contains(dir) {
@@ -125,17 +141,18 @@ fn compute_login_path_with(shell: &Path, timeout: Duration, path_helper: &Path) 
     join_dirs(&merged)
 }
 
-/// The fixed fallback install dirs plus every `~/.nvm/versions/node/*/bin`,
-/// newest version first. Never empty-filtered: a dir that does not exist on
-/// this machine simply never matches a lookup.
+/// Every `~/.nvm/versions/node/*/bin`, newest version first, then the fixed
+/// fallback install dirs: version managers before Homebrew (docs/90 4.9).
+/// Never empty-filtered: a dir that does not exist on this machine simply
+/// never matches a lookup.
 fn fallback_dirs(home: &Path) -> Vec<PathBuf> {
-    let mut dirs = vec![
+    let mut dirs = nvm_bin_dirs(home);
+    dirs.extend([
         home.join(".local/bin"),
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
         home.join(".claude/local"),
-    ];
-    dirs.extend(nvm_bin_dirs(home));
+    ]);
     dirs
 }
 
@@ -570,13 +587,61 @@ mod tests {
         assert!(homebrew.is_some_and(|index| index > first_a), "fallbacks appended: {merged:?}");
     }
 
+    /// docs/90 4.9: Claude Code, Codex and Muse children get one PATH for
+    /// one login order — each CLI's own folder (here `~/.local/bin`, an
+    /// nvm folder, Homebrew) never jumps ahead of it — and a CLI folder the
+    /// login path lacks still comes last.
     #[test]
-    fn child_path_puts_the_programs_dir_first() {
+    fn every_provider_child_gets_the_same_path() {
+        let login = vec![PathBuf::from("/home/.local/bin"), PathBuf::from("/nvm/versions/node/v22.22.2/bin"), PathBuf::from("/opt/homebrew/bin")];
+        let programs = ["/home/.local/bin/claude", "/nvm/versions/node/v22.22.2/bin/codex", "/home/.local/bin/muse", "/opt/homebrew/bin/codex"];
+        let paths: Vec<OsString> = programs.iter().map(|program| child_path_for_with(Path::new(program), &login)).collect();
+        for (program, path) in programs.iter().zip(&paths) {
+            assert_eq!(path, &join_dirs(&login), "{program}");
+        }
+        let value = child_path_for_with(Path::new("/opt/muse/bin/muse"), &login);
+        let dirs: Vec<PathBuf> = std::env::split_paths(&value).collect();
+        assert_eq!(dirs.last(), Some(&PathBuf::from("/opt/muse/bin")), "after the login order: {dirs:?}");
+        assert_eq!(dirs[..login.len()], login[..]);
+    }
+
+    /// docs/90 4.9 (F-064's second route): when the login shell does not
+    /// answer, nvm's node comes before Homebrew's.
+    #[test]
+    fn a_failed_shell_keeps_nvm_before_homebrew() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let home = temp_root("fallback-order");
+        std::fs::create_dir_all(home.join(".nvm/versions/node/v22.22.2/bin")).expect("nvm dir");
+        let helper = home.join("path_helper");
+        std::fs::write(&helper, "#!/bin/sh\necho 'PATH=\"/usr/local/bin:/opt/homebrew/bin:/usr/bin\"; export PATH;'\n").expect("helper");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("executable");
+        }
+        let saved_home = std::env::var_os("HOME");
+        std::env::set_var("HOME", &home);
+        std::env::remove_var(LOGIN_PATH_ENV);
+        let value = compute_login_path_with(Path::new("/no/such/shell"), Duration::from_millis(200), &helper);
+        match saved_home {
+            Some(saved) => std::env::set_var("HOME", saved),
+            None => std::env::remove_var("HOME"),
+        }
+        let dirs: Vec<PathBuf> = std::env::split_paths(&value).collect();
+        let nvm = dirs.iter().position(|dir| dir == &home.join(".nvm/versions/node/v22.22.2/bin")).expect("nvm listed");
+        let brew = dirs.iter().position(|dir| dir == &PathBuf::from("/opt/homebrew/bin")).expect("homebrew listed");
+        assert!(nvm < brew, "nvm first: {dirs:?}");
+        assert!(dirs.contains(&PathBuf::from("/usr/bin")), "the helper's dirs still come: {dirs:?}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn child_path_keeps_the_programs_dir_once() {
         let login = vec![PathBuf::from("/a/bin"), PathBuf::from("/b/bin")];
         let program = PathBuf::from("/nvm/versions/node/v22.22.2/bin/codex");
         let value = child_path_for_with(&program, &login);
         let dirs: Vec<PathBuf> = std::env::split_paths(&value).collect();
-        assert_eq!(dirs.first(), Some(&PathBuf::from("/nvm/versions/node/v22.22.2/bin")));
+        assert_eq!(dirs.last(), Some(&PathBuf::from("/nvm/versions/node/v22.22.2/bin")));
         assert!(dirs.contains(&PathBuf::from("/a/bin")));
         // The program dir appears exactly once even when the login path
         // already contains it.

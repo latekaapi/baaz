@@ -432,11 +432,33 @@ pub fn merge_settings(layer: &mut serde_json::Map<String, serde_json::Value>, ex
     }
 }
 
+/// The `SessionStart` hook that puts Baaz's PATH order back after the
+/// owner's own hooks (docs/90 4.9, F-064): it appends
+/// `export PATH='<path>':"$PATH"` to `$CLAUDE_ENV_FILE`, so the Bash tool
+/// sees `path` (the same login order every provider child gets) first and
+/// keeps whatever a hook added after it. Probed on claude 2.1.276
+/// (docs/90-evidence/4.9): each `SessionStart` hook gets its own env file,
+/// numbered user settings first and the `--settings` layer after, and they
+/// are sourced in that order — so this one is the last writer, and the
+/// user's hook that put Homebrew before nvm still runs.
+pub fn path_order_settings(path: &std::ffi::OsStr) -> serde_json::Map<String, serde_json::Value> {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let line = format!("export PATH={}:\"$PATH\"", quote(&path.to_string_lossy()));
+    let command = format!("if [ -n \"$CLAUDE_ENV_FILE\" ]; then printf '%s\\n' {} >> \"$CLAUDE_ENV_FILE\"; fi", quote(&line));
+    let mut settings = serde_json::Map::new();
+    settings.insert(
+        "hooks".into(),
+        serde_json::json!({"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}),
+    );
+    settings
+}
+
 /// The CLI commands that install a plugin or add an MCP server into a
 /// CLI's own config (docs/90 1.0, F-052, F-088): Claude Code's and
-/// Codex's, bare or by path. A Baaz session never runs them: a Claude
-/// plugin lands in the shared `plugins/` folder, and a Codex install in the
-/// owner's `~/.codex`.
+/// Codex's, bare or by path. A Baaz session never runs them: since docs/90
+/// 4.1–4.3 an install would land in Baaz's own homes rather than the
+/// owner's, but it would still change what every Baaz session loads, and a
+/// plugin or server is the person's to add.
 pub const OWNER_CONFIG_COMMANDS: &[&str] = &[
     "claude plugin*",
     "*/claude plugin*",

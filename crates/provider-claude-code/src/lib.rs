@@ -1143,7 +1143,9 @@ impl ClaudeCodeAdapter {
     /// `idleCompaction` on a claude that has it (docs/85 12.1); the
     /// output-trimming `PostToolUse` hook, Baaz's own binary (12.2,
     /// [`hook`]); the refusal of CLI plugin and MCP installs (docs/90 1.0,
-    /// [`argv::owner_config_guard_settings`]); the owner's plugin folder
+    /// [`argv::owner_config_guard_settings`]); a `SessionStart` hook that
+    /// puts the login PATH order back after the user's hooks (docs/90 4.9,
+    /// [`argv::path_order_settings`]); the owner's plugin folder
     /// as the CLI's read-only plugin seed (docs/90 4.1,
     /// [`crate::home::plugin_seed_env`]); and
     /// `--append-system-prompt` with the session's stored note (docs/85
@@ -1175,6 +1177,10 @@ impl ClaudeCodeAdapter {
         // docs/90 1.0: no agent here installs a CLI plugin or MCP server
         // into the person's own Claude Code or Codex config.
         argv::merge_settings(&mut extra, argv::owner_config_guard_settings());
+        // docs/90 4.9: the owner's SessionStart hooks run, then Baaz's puts
+        // the login PATH order (every provider's) back in front.
+        let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
+        argv::merge_settings(&mut extra, argv::path_order_settings(&path));
         // docs/90 2.3: Baaz's reads and consent tools run with no card in
         // every mode (Read-only's deny still wins for the consent ones);
         // the mode-bound allows ride the live layer instead.
@@ -3588,6 +3594,39 @@ mod tests {
             spawned.env
         );
         assert_eq!(spawned.argv.iter().filter(|arg| *arg == "--disallowedTools").count(), 1, "once, however often built");
+    }
+
+    /// docs/90 4.9: every spawn's settings layer carries the SessionStart
+    /// hook that writes this child's PATH (the order every provider gets)
+    /// in front of `$PATH`, once however often built, beside the owner-config
+    /// guard's hooks; the hook's shell line writes exactly that export.
+    #[test]
+    fn every_spawn_puts_the_login_path_order_back_after_the_owners_hooks() {
+        let root = scratch_dir("path-order");
+        let adapter = ClaudeCodeAdapter::new("/opt/claude/bin/claude").with_config_dir(root.join("home"));
+        let launch = || argv::argv_for_resume("sess-path", None, None, None);
+        let spawned = adapter.with_session_settings(adapter.with_session_settings(launch()));
+        let settings = argv::settings_on(&spawned).expect("a settings layer");
+        let starts = settings["hooks"]["SessionStart"].as_array().expect("SessionStart hooks");
+        assert_eq!(starts.len(), 1, "{settings}");
+        assert!(settings["hooks"]["PreToolUse"].is_array(), "the guard's hooks stay: {settings}");
+        let command = starts[0]["hooks"][0]["command"].as_str().expect("command").to_owned();
+        let path = provider::env_path::child_path_for(std::path::Path::new("/opt/claude/bin/claude"));
+        let env_file = root.join("env.sh");
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", &command])
+            .env("CLAUDE_ENV_FILE", &env_file)
+            .status()
+            .expect("sh");
+        assert!(status.success());
+        let written = std::fs::read_to_string(&env_file).expect("env file");
+        let sourced = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!(". '{}'; printf '%s' \"$PATH\"", env_file.display())])
+            .env("PATH", "/owner/hook/bin:/usr/bin:/bin")
+            .output()
+            .expect("sh");
+        let after = String::from_utf8_lossy(&sourced.stdout).into_owned();
+        assert_eq!(after, format!("{}:/owner/hook/bin:/usr/bin:/bin", path.to_string_lossy()), "{written}");
     }
 
     /// docs/90 4.1: every Baaz-homed spawn names the owner's plugin folder
