@@ -45,6 +45,67 @@ pub const LINKED_ENTRIES: &[&str] = &["auth.json", "AGENTS.md"];
 /// The home's own plugin folder (docs/90 4.2): a real folder, never a link.
 pub const PLUGINS_DIR: &str = "plugins";
 
+/// Baaz's own execpolicy file in the home (docs/90 4.3): `rules/baaz.rules`,
+/// beside the `default.rules` Codex writes an accepted amendment to.
+pub const GUARD_RULES: &str = "rules/baaz.rules";
+
+/// The command prefixes Baaz refuses a Codex agent (docs/90 4.3): the Codex
+/// half of Claude Code's deny (docs/90 1.0), as execpolicy token prefixes.
+/// Each is one `prefix_rule`; an inner list is a set of alternatives for
+/// that token (`claude mcp add-json` is an add too).
+pub const GUARD_PREFIXES: &[&[&[&str]]] = &[
+    &[&["codex"], &["plugin", "plugins"]],
+    &[&["codex"], &["mcp"], &["add"]],
+    &[&["claude"], &["plugin", "plugins"]],
+    &[&["claude"], &["mcp"], &["add", "add-json", "add-from-claude-desktop"]],
+];
+
+/// The text of [`GUARD_RULES`]: one `forbidden` `prefix_rule` per
+/// [`GUARD_PREFIXES`] entry, justified with the refusal every provider
+/// gives ([`provider::child_env::OWNER_CONFIG_REFUSAL`]). Probed on codex-cli
+/// 0.172.0 (docs/90-evidence/4.3): a `forbidden` rule in the home's
+/// `rules/` refuses the command with no approval asked in Full access
+/// (`never` + `danger-full-access`) and in Ask, inside a `cd … &&` chain
+/// and by absolute path too, and the agent is handed the justification.
+pub fn guard_rules() -> String {
+    let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut text = String::from("# Written by Baaz at every Codex spawn (docs/90 4.3); edits here are replaced.\n");
+    for prefix in GUARD_PREFIXES {
+        let tokens: Vec<String> = prefix
+            .iter()
+            .map(|choices| match choices {
+                [one] => quote(one),
+                many => format!("[{}]", many.iter().map(|choice| quote(choice)).collect::<Vec<_>>().join(", ")),
+            })
+            .collect();
+        text.push_str(&format!(
+            "prefix_rule(pattern=[{}], decision=\"forbidden\", justification={})\n",
+            tokens.join(", "),
+            quote(provider::child_env::OWNER_CONFIG_REFUSAL)
+        ));
+    }
+    text
+}
+
+/// Keep [`GUARD_RULES`] as [`guard_rules`] says: written when absent or
+/// different (a link there is replaced, never its target), left alone
+/// when equal.
+fn ensure_guard_rules(home: &Path) -> std::io::Result<()> {
+    let path = home.join(GUARD_RULES);
+    let want = guard_rules();
+    let is_link = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !is_link && std::fs::read_to_string(&path).is_ok_and(|text| text == want) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if is_link {
+        std::fs::remove_file(&path)?;
+    }
+    provider::child_env::write_private_atomic(&path, want.as_bytes())
+}
+
 /// The skill folders whose skills the home's `skills/` links one by one,
 /// first wins on a name both hold: the owner's own Codex skills, then the
 /// shared `~/.agents/skills` (which Codex also reads itself; it lists a
@@ -124,7 +185,8 @@ pub fn owner_home_dir(owner_home: &Path) -> PathBuf {
 /// re-makes the [`COPIED_ENTRIES`] copies ([`merge_config`]), keeps
 /// `skills/` a folder of per-skill links ([`skill_sources`]) and `plugins/`
 /// Baaz's own folder (an old whole-folder link to the owner's is removed —
-/// the link only, never what it points at). Never
+/// the link only, never what it points at), and writes Baaz's install
+/// refusal ([`GUARD_RULES`]). Never
 /// overwrites a real file of a linked entry, never writes inside the
 /// owner's home. Returns the home path.
 ///
@@ -144,6 +206,7 @@ pub fn ensure_home(owner_home: &Path, state_dir: &Path) -> std::io::Result<PathB
         std::fs::remove_file(&plugins)?;
     }
     std::fs::create_dir_all(&plugins)?;
+    ensure_guard_rules(&home)?;
     Ok(home)
 }
 
@@ -572,6 +635,48 @@ mod tests {
         assert!(std::fs::symlink_metadata(codex.join("skills/installed")).is_err(), "not in the owner's skills");
         assert_eq!(std::fs::read_to_string(home.join("config.toml")).expect("copy"), config, "every key of the owner's file");
         assert!(!std::fs::symlink_metadata(home.join("config.toml")).expect("copy").file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Whether `command` (split on spaces) starts with one of
+    /// [`GUARD_PREFIXES`], the way execpolicy matches a prefix rule.
+    fn guarded(command: &str) -> bool {
+        let tokens: Vec<&str> = command.split_whitespace().collect();
+        GUARD_PREFIXES.iter().any(|prefix| {
+            prefix.len() <= tokens.len() && prefix.iter().zip(&tokens).all(|(choices, token)| choices.contains(token))
+        })
+    }
+
+    /// docs/90 4.3: every Codex spawn's home holds Baaz's refusal of CLI
+    /// plugin and MCP installs as `forbidden` execpolicy rules — the
+    /// commands the probe saw refused are covered, reads like `codex mcp
+    /// list` are not — with the one refusal wording; an edit or a link
+    /// there is replaced at the next spawn.
+    #[test]
+    fn the_home_refuses_cli_plugin_and_mcp_installs() {
+        for command in ["codex plugin marketplace add a/b", "codex plugin add x@y", "codex plugins list", "codex mcp add probe -- echo",
+            "claude plugin install x", "claude plugins list", "claude mcp add s node", "claude mcp add-json s {}"] {
+            assert!(guarded(command), "refused: {command}");
+        }
+        for command in ["codex mcp list", "claude mcp list", "echo claude plugin", "codex exec hi", "npm --version"] {
+            assert!(!guarded(command), "allowed: {command}");
+        }
+        let root = temp_root("guard-rules");
+        let owner = root.join("owner-home");
+        let state = root.join("state");
+        seed_owner(&owner);
+        let home = ensure_home(&owner, &state).expect("ensure");
+        let path = home.join(GUARD_RULES);
+        let text = std::fs::read_to_string(&path).expect("rules written");
+        assert_eq!(text, guard_rules());
+        assert_eq!(text.matches("decision=\"forbidden\"").count(), GUARD_PREFIXES.len(), "{text}");
+        assert!(text.contains("prefix_rule(pattern=[\"codex\", [\"plugin\", \"plugins\"]]"), "{text}");
+        assert!(text.contains("prefix_rule(pattern=[\"codex\", \"mcp\", \"add\"]"), "{text}");
+        assert!(text.contains(provider::child_env::OWNER_CONFIG_REFUSAL), "one wording on every provider");
+        std::fs::write(&path, "prefix_rule(pattern=[\"x\"], decision=\"allow\")\n").expect("an edit");
+        ensure_home(&owner, &state).expect("next spawn");
+        assert_eq!(std::fs::read_to_string(&path).expect("rules"), guard_rules(), "restored");
+        assert!(std::fs::symlink_metadata(owner.join(".codex/rules")).is_err(), "nothing written in the owner's home");
         let _ = std::fs::remove_dir_all(&root);
     }
 

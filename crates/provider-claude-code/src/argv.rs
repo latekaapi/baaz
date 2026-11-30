@@ -449,7 +449,7 @@ pub const OWNER_CONFIG_COMMANDS: &[&str] = &[
 ];
 
 /// What the agent is told when one of [`OWNER_CONFIG_COMMANDS`] is refused.
-pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI plugins or add MCP servers: it would change the person's own Claude Code or Codex setup outside this app. A skill for every agent belongs in ~/.agents/skills, which Baaz's Skills page shows; an MCP server is added by the person. Say what you wanted to install and why, and let the person add it.";
+pub const OWNER_CONFIG_REFUSAL: &str = provider::child_env::OWNER_CONFIG_REFUSAL;
 
 /// What the guard hook looks for in the call it is handed (its stdin, the
 /// CLI's JSON): one of [`OWNER_CONFIG_COMMANDS`]' words where a command
