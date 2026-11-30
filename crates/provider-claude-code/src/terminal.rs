@@ -88,31 +88,10 @@ pub fn write_own_mcp_config(dir: &Path, session_id: &str, servers: &serde_json::
     std::fs::create_dir_all(dir)?;
     let path = own_mcp_config_path(dir, session_id);
     let text = serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": servers })).map_err(io::Error::other)?;
-    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
     // Owner-only, like the `~/.claude.json` it copies: a server's `env` and
-    // `headers` often hold tokens.
-    let written = {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temporary)
-            .and_then(|mut file| file.write_all(text.as_bytes()))
-    };
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error);
-    }
-    match std::fs::rename(&temporary, &path) {
-        Ok(()) => Ok(path),
-        Err(error) => {
-            let _ = std::fs::remove_file(&temporary);
-            Err(error)
-        }
-    }
+    // `headers` often hold tokens. Unique temporary per write (docs/90 1.2).
+    provider::child_env::write_private_atomic(&path, text.as_bytes())?;
+    Ok(path)
 }
 
 /// Where [`write_own_mcp_config`] puts `session_id`'s file in `dir`.
@@ -201,20 +180,42 @@ pub fn write_mcp_config(
     let path = dir.join(format!("{session_id}.json"));
     let text = serde_json::to_string_pretty(&mcp_config_value(bridge, socket, session_id))
         .map_err(io::Error::other)?;
-    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&temporary, text.as_bytes())?;
-    match std::fs::rename(&temporary, &path) {
-        Ok(()) => Ok(path),
-        Err(error) => {
-            let _ = std::fs::remove_file(&temporary);
-            Err(error)
-        }
-    }
+    // docs/90 1.2 (F-020): the temporary is unique per write (pid and a
+    // counter), so two writes of one session's config — two opens racing —
+    // never rename each other's file away.
+    provider::child_env::write_private_atomic(&path, text.as_bytes())?;
+    Ok(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 1.2 (F-020): two threads writing one session's config at
+    /// once, 100 times each, both always succeed and the file parses.
+    #[test]
+    fn concurrent_writes_of_one_config_never_collide() {
+        let dir = std::env::temp_dir().join(format!("cc-mcp-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let writers: Vec<_> = (0..2)
+            .map(|n| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..100 {
+                        write_mcp_config(&dir, "sess-race", Path::new("/bin/bridge"), Path::new(&format!("/tmp/s{n}.sock"))).expect("every write succeeds");
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().expect("writer");
+        }
+        let text = std::fs::read_to_string(dir.join("sess-race.json")).expect("written");
+        let _: serde_json::Value = serde_json::from_str(&text).expect("parses");
+        let left: Vec<_> = std::fs::read_dir(&dir).expect("dir").filter_map(Result::ok).filter(|e| e.file_name() != "sess-race.json").collect();
+        assert!(left.is_empty(), "no temporaries left: {left:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Settings › MCP's Claude Code list: the recorded home's two
     /// user-scope servers (Baaz's own and a project's left out), then the
