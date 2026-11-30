@@ -283,6 +283,16 @@ pub struct Goal {
     /// a test script the agent adds is used (docs/90 3.5).
     #[serde(default)]
     pub project_check: bool,
+    /// The provider's own count of the goal's tokens, from its live ticks
+    /// (Codex `thread/goal/updated` `tokensUsed`, docs/90 3.6): what the
+    /// pill shows when the provider gives one.
+    #[serde(default)]
+    pub provider_tokens: Option<u64>,
+    /// The session's running token total when the goal last counted a turn
+    /// (or started): the running turn's tokens are the total's move since
+    /// (Muse's cumulative usage, docs/90 3.6). Never stored.
+    #[serde(skip)]
+    pub totals_mark: Option<u64>,
     /// Nothing can judge it (no check, no provider signal, no evaluator,
     /// docs/90 3.5): it works until the person stops it, inside its limits.
     #[serde(default)]
@@ -331,6 +341,8 @@ impl Goal {
             same_failures: 0,
             project_check: false,
             judged_by_person: false,
+            provider_tokens: None,
+            totals_mark: None,
             last_turn: None,
             resent: false,
             updated_at: now,
@@ -385,6 +397,18 @@ impl Goal {
         self.turns += 1;
         self.turns_since_note += 1;
         self.tokens += tokens;
+    }
+
+    /// The tokens the pill shows (rule 36: from live ticks, never only the
+    /// last settle): the provider's own count when it gives one, else the
+    /// counted turns plus the running turn's so far — the session's running
+    /// total (`session_total`) past [`Goal::totals_mark`].
+    pub fn shown_tokens(&self, session_total: u64) -> u64 {
+        if let Some(tokens) = self.provider_tokens {
+            return tokens;
+        }
+        let live = if self.state == GoalState::Running { self.totals_mark.map_or(0, |mark| session_total.saturating_sub(mark)) } else { 0 };
+        self.tokens + live
     }
 
     /// The ceiling reached at `now`, if any, in one line.

@@ -154,6 +154,7 @@ impl Lane<'_> {
             // The effort chip's word; the mode matrix reads none of it.
             ProviderEvent::EffortInForce { .. }
             | ProviderEvent::GoalStatus { .. }
+            | ProviderEvent::GoalProgress { .. }
             | ProviderEvent::ModelCatalogChanged { .. }
             | ProviderEvent::PlanModeChanged { .. }
             | ProviderEvent::SkillsListed { .. } => {}

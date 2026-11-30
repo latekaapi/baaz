@@ -123,6 +123,16 @@ pub enum ProviderEvent {
         /// The status, as the backend spells it.
         status: String,
     },
+    /// The tokens the backend counts against the session's goal so far
+    /// (docs/90 3.6): Codex's `thread/goal/updated` `tokensUsed`, which
+    /// arrives with every token-count tick while the goal works. What the
+    /// goal pill shows while a long turn runs.
+    GoalProgress {
+        /// The owning session.
+        session_id: String,
+        /// Tokens used on the goal, as the backend counts them.
+        tokens_used: u64,
+    },
     /// The session's model catalog changed after the open answered: ask
     /// again with [`crate::Command::ListModels`]. Claude Code acks the
     /// open before the child's `initialize` answer (which carries the

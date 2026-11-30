@@ -530,6 +530,13 @@ impl SessionRuntime {
                 }
                 self.provider_goal_status(&status, cx);
             }
+            // docs/90 3.6: the goal's tokens, live.
+            provider::ProviderEvent::GoalProgress { session_id, tokens_used } => {
+                if session_id != self.session_id {
+                    return;
+                }
+                self.provider_goal_progress(tokens_used, cx);
+            }
             provider::ProviderEvent::EffortInForce { session_id, effort } => {
                 if session_id != self.session_id {
                     return;
@@ -607,10 +614,16 @@ impl SessionRuntime {
                 // A token reading that moved is a model call that ended:
                 // over a whole reply, the reply was the call's last word.
                 let usage_landed = self.store.side().totals != side.totals;
+                // docs/90 3.6: a running goal's pill counts the running
+                // turn's tokens from this total.
+                let goal_moved = usage_landed && self.goal.as_ref().is_some_and(|g| g.state == baaz_core::goals::GoalState::Running);
                 // A tail send's queue row is drawn as its bubble; once the
                 // row leaves the queue the strip has nothing to hide.
                 self.tail_queued.retain(|turn_id, _| side.queued.iter().any(|q| &q.turn_id == turn_id));
                 self.store.set_side(side);
+                if goal_moved {
+                    cx.emit(RuntimeEvent::BannerChanged);
+                }
                 self.note_reply_progress(usage_landed, cx);
                 cx.emit(RuntimeEvent::MenusStale);
                 self.observe_clocks(cx);

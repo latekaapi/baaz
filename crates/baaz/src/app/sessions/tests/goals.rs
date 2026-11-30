@@ -467,7 +467,7 @@ fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppCont
     let goal = goal_of(&rt, vc);
     assert_eq!(goal.check, None, "a Lighthouse goal is not judged by the unit tests");
     assert!(sent_texts(&sent).iter().any(|s| s == "goal:lighthouse scores 100"), "{:#?}", sent_texts(&sent));
-    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at, 0).expect("a pill");
     assert_eq!(pill.check.as_deref(), Some("Judged by the agent's goal status"));
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal `npm test` passes with at least 30 tests".into(), cx)));
@@ -475,7 +475,7 @@ fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppCont
     let goal = goal_of(&rt, vc);
     assert_eq!(goal.check.as_deref(), Some("npm test"), "the command the condition names, not the folder's");
     assert!(sent_texts(&sent).iter().any(|s| s == "goal:`npm test` passes with at least 30 tests"), "{:#?}", sent_texts(&sent));
-    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at, 0).expect("a pill");
     assert_eq!(pill.check.as_deref(), Some("Check: npm test"));
     cleanup(&root, state);
     // Claude Code: the `/goal` line is the condition as typed (H2).
@@ -554,7 +554,7 @@ fn a_claude_goal_is_judged_by_its_own_goal_status(cx: &mut gpui::TestAppContext)
     finish_turn(&rt, vc, 1, "Six terms in.");
     let goal = goal_of(&rt, vc);
     assert_eq!(goal.state, GoalState::Running);
-    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at, 0).expect("a pill");
     assert_eq!(pill.check.as_deref(), Some("Stop it when you are satisfied"));
     // Checked, not met: still working.
     std::fs::write(&file, [record("the glossary has 12 terms", r#""met":false,"sentinel":true"#), record("the glossary has 12 terms", r#""met":false"#)].join("\n")).unwrap();
@@ -592,7 +592,7 @@ fn a_muse_goal_is_judged_by_the_evaluator_or_else_by_the_person(cx: &mut gpui::T
     let goal = goal_of(&rt, vc);
     assert_eq!(goal.state, GoalState::Running, "no evaluator: it works on");
     assert!(goal.judged_by_person);
-    let pill = crate::session::goals::pill_model(&goal, goal.started_at).expect("a pill");
+    let pill = crate::session::goals::pill_model(&goal, goal.started_at, 0).expect("a pill");
     assert_eq!(pill.check.as_deref(), Some("Stop it when you are satisfied"));
     assert_eq!(sent_texts(&sent).iter().filter(|s| s.starts_with("Keep going until the goal is met")).count(), 1);
     // Its ceiling still stops it.
@@ -616,5 +616,63 @@ fn a_muse_goal_is_judged_by_the_evaluator_or_else_by_the_person(cx: &mut gpui::T
     // Both are process-wide: put them back for the next test.
     baaz_core::billing::report(ProviderId::Muse, None);
     baaz_core::utility::set_test_completer(|_, _| Err("no completions in tests".into()));
+    cleanup(&root, state);
+}
+
+/// docs/90 3.6 (F-062, rule 36): the pill's numbers move while one long
+/// goal turn works — Codex's own token ticks, Muse's running total — and
+/// its time is counted from the start, at a frozen `now`.
+#[gpui::test]
+fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-live-codex");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = session_with(cx, &root, factory);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Tune it and keep going until lighthouse scores 100".into(), cx)));
+    vc.run_until_parked();
+    start_turn(&rt, vc, 1);
+    let pill = |vc: &mut gpui::VisualTestContext, minutes: i64| {
+        vc.update(|_, cx| {
+            let rt = rt.read(cx);
+            let goal = rt.goal.clone().expect("a goal");
+            let model = crate::session::goals::pill_model(&goal, goal.started_at + minutes * 60_000, rt.store_totals()).expect("a pill");
+            (model.elapsed.to_string(), model.tokens.to_string())
+        })
+    };
+    assert_eq!(pill(vc, 0), ("0m".to_owned(), "0".to_owned()));
+    for (tokens, minutes, words) in [(4_247u64, 3i64, "4k"), (212_400, 14, "212k"), (1_400_000, 75, "1.4M")] {
+        let event = provider::ProviderEvent::GoalProgress { session_id: session.clone(), tokens_used: tokens };
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
+        let (elapsed, shown) = pill(vc, minutes);
+        assert_eq!(shown, words, "the tick shows at once, before the turn ends");
+        assert_eq!(elapsed, if minutes < 60 { format!("{minutes}m") } else { "1h 15m".to_owned() });
+    }
+    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "all inside one turn");
+    cleanup(&root, state);
+    // Muse: the running turn's share of its session total.
+    let state = lane_state("goal-live-muse");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+    let rt = runtime_of(&baaz, vc);
+    let totals = |vc: &mut gpui::VisualTestContext, total: u64| {
+        let mut side = provider::facts::SessionSide::default();
+        side.totals.total_tokens = total;
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::SessionFacts { session_id: session.clone(), side }], cx)));
+    };
+    totals(vc, 50_000);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write it and keep going until it has 12 terms".into(), cx)));
+    vc.run_until_parked();
+    let shown = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            let rt = rt.read(cx);
+            let goal = rt.goal.clone().expect("a goal");
+            goal.shown_tokens(rt.store_totals())
+        })
+    };
+    assert_eq!(shown(vc), 0, "the session's earlier tokens are not the goal's");
+    totals(vc, 62_000);
+    assert_eq!(shown(vc), 12_000, "the running turn's tokens so far");
     cleanup(&root, state);
 }

@@ -1878,6 +1878,18 @@ pub fn step_line(fold: &mut CodexFold, line: &str, emit: &mut impl FnMut(Provide
     if let Some((status, Some(session_id))) = goal_status.map(|(status, thread)| (status, session_id.clone().or(thread))) {
         emit(ProviderEvent::GoalStatus { session_id, status });
     }
+    // docs/90 3.6: every tick's `tokensUsed`, so the goal pill moves while
+    // one long turn works (F-062: "0 tokens" for 19 minutes).
+    let goal_tokens = match &frame {
+        Frame::Notification(Notification::Unknown { method, params }) if method == "thread/goal/updated" => params
+            .pointer("/goal/tokensUsed")
+            .and_then(Value::as_u64)
+            .map(|tokens| (tokens, params.get("threadId").and_then(Value::as_str).map(str::to_owned))),
+        _ => None,
+    };
+    if let Some((tokens_used, Some(session_id))) = goal_tokens.map(|(tokens, thread)| (tokens, session_id.clone().or(thread))) {
+        emit(ProviderEvent::GoalProgress { session_id, tokens_used });
+    }
     let deltas = fold.apply(&frame);
     if !deltas.is_empty() {
         emit(ProviderEvent::Deltas { session_id: session_id.clone(), deltas });
@@ -4722,6 +4734,26 @@ mod tests {
             })
             .collect();
         assert_eq!(modes, vec![PermissionMode::OnRequest], "on-request, announced once");
+    }
+
+    /// docs/90 3.6: every `thread/goal/updated` carries the goal's
+    /// `tokensUsed`, active ticks included, so the pill moves mid-turn.
+    #[test]
+    fn goal_updates_report_their_tokens_on_every_tick() {
+        let mut fold = CodexFold::new();
+        let mut events = Vec::new();
+        for line in fixture_lines("goal-updated.ndjson") {
+            let envelope: Value = serde_json::from_str(&line).expect("json");
+            step_line(&mut fold, &envelope["frame"].to_string(), &mut |event| events.push(event));
+        }
+        let ticks: Vec<u64> = events
+            .into_iter()
+            .filter_map(|event| match event {
+                ProviderEvent::GoalProgress { tokens_used, .. } => Some(tokens_used),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ticks, vec![3721, 3721, 4252]);
     }
 
     /// docs/87 18.10: Codex's own goal state reaches the app, except the

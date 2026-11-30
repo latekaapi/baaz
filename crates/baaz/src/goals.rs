@@ -297,6 +297,8 @@ impl Harness {
             match state {
                 GoalState::UsageWait if resume_at.is_some_and(|at| now >= at) => runtime.update(cx, |rt, cx| rt.end_usage_wait(cx)),
                 GoalState::Running => {
+                    // Rule 36: the pill's elapsed minutes move each tick.
+                    runtime.update(cx, |_, cx| cx.emit(crate::session::RuntimeEvent::BannerChanged));
                     let step = baaz_core::tasks::stall_step(now, last, stall);
                     runtime.update(cx, |rt, cx| match step {
                         baaz_core::tasks::StallStep::Wait => {}

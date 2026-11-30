@@ -115,6 +115,7 @@ impl SessionRuntime {
         let limits = baaz_core::goals::limits_for(baaz_core::billing::mode(provider));
         let mut goal = Goal::new(&self.session_id, provider.as_str(), &condition, check, native, limits, now());
         goal.project_check = named == baaz_core::goals::NamedCheck::ProjectTests;
+        goal.totals_mark = Some(self.store.side().totals.total_tokens);
         let native_text = goal.native_text();
         self.goal = Some(goal);
         self.goal_offer = None;
@@ -174,9 +175,11 @@ impl SessionRuntime {
         if let Some(slash) = goal.native_pending.take() {
             self.send_or_queue(slash, cx);
         }
+        let session_total = self.store.side().totals.total_tokens;
         let Some(goal) = self.goal.as_mut() else { return };
         goal.last_turn = Some(turn_id.to_owned());
         goal.count_turn(meta.tokens_in + meta.tokens_out);
+        goal.totals_mark = Some(session_total);
         goal.stall = None;
         self.save_goal(cx);
         cx.emit(RuntimeEvent::BannerChanged);
@@ -209,7 +212,9 @@ impl SessionRuntime {
         goal.resume_at = None;
         goal.started_at = now();
         goal.tokens = 0;
+        goal.provider_tokens = None;
         goal.same_failures = 0;
+        goal.totals_mark = Some(self.store.side().totals.total_tokens);
         let (native, text) = (goal.native_text(), goal.continue_text(None));
         // Paused before the message that set it finished: the provider's
         // own goal was never sent, so it goes now, as the next turn.
@@ -329,6 +334,22 @@ impl SessionRuntime {
         }) == Some(true)
     }
 
+    /// docs/90 3.6: the provider's own count of the goal's tokens moved
+    /// (a live tick): the pill shows it now. Stored with the next save.
+    pub(super) fn provider_goal_progress(&mut self, tokens_used: u64, cx: &mut Context<Self>) {
+        let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
+        if goal.provider_tokens != Some(tokens_used) {
+            goal.provider_tokens = Some(tokens_used);
+            cx.emit(RuntimeEvent::BannerChanged);
+        }
+    }
+
+    /// The session's running token total (the provider's own count, when
+    /// it reports one): what the goal pill counts a running turn from.
+    pub(crate) fn store_totals(&self) -> u64 {
+        self.store.side().totals.total_tokens
+    }
+
     /// Nothing can judge the goal (docs/90 3.5): the pill says the person
     /// does ("Stop it when you are satisfied").
     pub(crate) fn judge_by_person(&mut self, cx: &mut Context<Self>) {
@@ -444,8 +465,10 @@ pub(crate) fn token_words(tokens: u64) -> String {
     }
 }
 
-/// The pill's model for `goal` at `now`; `None` once it was stopped.
-pub(crate) fn pill_model(goal: &Goal, now: i64) -> Option<aui::transcript::GoalPillModel> {
+/// The pill's model for `goal` at `now`, with the session's running token
+/// total (`session_total`, for the running turn's share; rule 36);
+/// `None` once it was stopped.
+pub(crate) fn pill_model(goal: &Goal, now: i64, session_total: u64) -> Option<aui::transcript::GoalPillModel> {
     use aui::transcript::GoalPillState as P;
     let state = match goal.state {
         GoalState::Running => P::Running,
@@ -467,7 +490,7 @@ pub(crate) fn pill_model(goal: &Goal, now: i64) -> Option<aui::transcript::GoalP
         state,
         elapsed: goal.elapsed(now).into(),
         turns: goal.turns,
-        tokens: token_words(goal.tokens).into(),
+        tokens: token_words(goal.shown_tokens(session_total)).into(),
         check: check.map(Into::into),
         criteria: Vec::new(),
     })
@@ -481,7 +504,8 @@ impl super::SessionView {
         use gpui::{prelude::*, px};
         let rt = self.runtime.read(cx);
         let runtime = self.runtime.clone();
-        let element = if let Some(model) = rt.goal.as_ref().and_then(|g| pill_model(g, now())) {
+        let session_total = rt.store_totals();
+        let element = if let Some(model) = rt.goal.as_ref().and_then(|g| pill_model(g, now(), session_total)) {
             aui::transcript::goal_pill("goal-pill", model)
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {
@@ -525,10 +549,10 @@ mod tests {
         assert_eq!(token_words(1_400_000), "1.4M");
         let mut g = Goal::new("s", "codex", "tests pass", None, true, baaz_core::goals::limits_for(provider::BillingMode::Subscription), 0);
         g.last_check = Some("cargo test: failed (exit 101)".into());
-        let m = pill_model(&g, 14 * 60_000).unwrap();
+        let m = pill_model(&g, 14 * 60_000, 0).unwrap();
         assert_eq!((m.elapsed.as_ref(), m.check.as_deref()), ("14m", Some("cargo test: failed (exit 101)")));
         g.state = GoalState::Stopped;
-        assert!(pill_model(&g, 0).is_none());
+        assert!(pill_model(&g, 0, 0).is_none());
     }
 
     #[test]
