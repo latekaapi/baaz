@@ -559,6 +559,15 @@ impl Harness {
         {
             return;
         }
+        // docs/90 1.1 (F-020, F-023): the session already in the centre —
+        // a second click, a double-click, a reveal, a palette or Search
+        // pick — is only re-selected: highlighted and focused again, never
+        // reopened. Reopening it built a second lane for a live id (Codex:
+        // "already has an active writer"; Muse: an emptied transcript).
+        if self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id) {
+            self.reselect_active(&session_id, quiet, cx);
+            return;
+        }
         // The click's target first: the row highlights on the click's own
         // frame, even when there is no client to open with (a `--replay`
         // capture, the `open:` step's screenshots). `activate` below sets
@@ -1014,6 +1023,20 @@ impl Harness {
     /// the Settings page exits for navigation (B11b): the destination owns
     /// the next route, and nothing is restored; the composer's focus is
     /// armed by this same swap below.
+    /// docs/90 1.1: the session in the centre picked again. Nothing about
+    /// its lane, view or turn changes: settings and the Skills page step
+    /// aside as on any pick, the row is highlighted (and revealed unless
+    /// `quiet`), and the composer takes focus again.
+    pub(crate) fn reselect_active(&mut self, session_id: &str, quiet: bool, cx: &mut Context<Self>) {
+        self.exit_settings_for_navigation(cx);
+        self.leave_skills(cx);
+        self.open_state.pending_id = Some(session_id.to_owned());
+        let reveal = (!quiet).then(|| session_id.to_owned());
+        self.sidebar_pane.update(cx, |pane, cx| pane.set_reveal(reveal, !quiet, cx));
+        self.arm_composer_focus(cx);
+        cx.notify();
+    }
+
     pub(crate) fn activate(
         &mut self,
         view: Entity<SessionView>,

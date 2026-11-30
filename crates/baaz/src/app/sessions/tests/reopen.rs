@@ -1036,3 +1036,85 @@ fn a_records_provider_parses_strictly() {
     assert_eq!(ProviderId::resolve("acp").map(ProviderId::as_str), Ok("acp"), "a registered key, offered or not (docs/82 5.7)");
     assert!(ProviderId::resolve("").is_err());
 }
+
+/// docs/90 1.1 (F-020, F-023, F-061, F-092): the session in the centre,
+/// clicked again, double-clicked, or reopened straight through
+/// `reopen_provider` (the inline failure's Retry, any caller with a live
+/// id) never sends a provider command and never replaces its view; a
+/// parked live session reopened the same way activates its own lane.
+#[gpui::test]
+fn reselecting_a_live_session_never_builds_a_second_lane(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("reselect");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let (factory, commands) = recording_resumable_factory();
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, _| {
+            harness.providers = harness.providers.with_opens_of(&factory);
+            mark_muse_up(harness);
+        });
+    });
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            let workspace = harness.workspace(cx);
+            harness.open_on_provider(ProviderId::Codex, None, workspace, window, cx);
+        });
+    });
+    vc.run_until_parked();
+    let (open_id, view) = vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("the lane opened");
+        (view.read(cx).rt(cx).session_id.clone(), view)
+    });
+    let record = vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| {
+                crate::provider_sessions::note_settled_turn_counted(&mut list.provider_sessions, &open_id, 1, true);
+            });
+            harness.session_list.read(cx).provider_sessions.get(&open_id).cloned().expect("the open wrote a record")
+        })
+    });
+    let sent_before = commands.lock().expect("commands").len();
+    // A click, a second click, a double-click (an outside activation), and
+    // a straight reopen of the live id.
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.resume_quiet(open_id.clone(), window, cx);
+            harness.resume_quiet(open_id.clone(), window, cx);
+            harness.resume(open_id.clone(), window, cx);
+            harness.resume(open_id.clone(), window, cx);
+            harness.reopen_provider(record.clone(), window, cx);
+        });
+    });
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        assert_eq!(harness.active.as_ref(), Some(&view), "the same view stays in the centre");
+        assert!(harness.open_state.provider_open_error.is_none(), "no inline failure");
+        assert_eq!(harness.open_state.pending_id.as_deref(), Some(open_id.as_str()), "its row stays selected");
+    });
+    let after: Vec<provider::Command> = commands.lock().expect("commands")[sent_before..].to_vec();
+    assert!(
+        !after.iter().any(|command| matches!(command, provider::Command::ResumeSession { .. } | provider::Command::OpenSession { .. })),
+        "re-selecting sends no open or resume, sent {after:?}"
+    );
+    // Parked: the view leaves the centre with its lane alive; reopening
+    // the id brings that lane back instead of resuming a second one.
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.park_active(cx);
+            harness.active = None;
+        });
+    });
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.reopen_provider(record.clone(), window, cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        assert_eq!(baaz.read(cx).active.as_ref(), Some(&view), "the parked lane is the one shown");
+    });
+    let after: Vec<provider::Command> = commands.lock().expect("commands")[sent_before..].to_vec();
+    assert!(
+        !after.iter().any(|command| matches!(command, provider::Command::ResumeSession { .. })),
+        "a parked live session is never resumed again, sent {after:?}"
+    );
+    lane_restore(state);
+}

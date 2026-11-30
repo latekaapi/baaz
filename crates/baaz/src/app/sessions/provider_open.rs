@@ -1090,6 +1090,24 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // docs/90 1.1 (F-020, F-061, F-092): one lane per session id, in
+        // every build. A session already live in this window — in the
+        // centre, parked, or a worker — is shown, never resumed a second
+        // time. That covers every caller: a click, the inline failure's
+        // Retry (which failed identically against the live writer), and
+        // anything else that reaches here with a live id.
+        if self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == record.session_id) {
+            crate::baaz_log!("reopen of the live session {} re-selects it", record.session_id);
+            self.open_state.provider_open_error = None;
+            self.reselect_active(&record.session_id, true, cx);
+            return;
+        }
+        if let Some(view) = self.cache_take(&record.session_id, window, cx) {
+            crate::baaz_log!("reopen of the parked session {} activates its lane", record.session_id);
+            self.open_state.provider_open_error = None;
+            self.activate(view, true, window, cx);
+            return;
+        }
         // A reopen is an ask like any other: it joins the last-wins epoch
         // so a newer open is never stolen by its late finish.
         let epoch = self.open_state.begin_open();
@@ -1446,6 +1464,16 @@ impl Harness {
         // A fork while a provider switch is pending cancels it; the fork
         // then opens normally instead of landing into the switch's marker.
         self.cancel_pending_switch(cx);
+        // docs/90 1.1: one lane per id here too — a fork id already live in
+        // this window is shown, never resumed into a second lane.
+        if self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id) {
+            self.reselect_active(&session_id, true, cx);
+            return;
+        }
+        if let Some(view) = self.cache_take(&session_id, window, cx) {
+            self.activate(view, true, window, cx);
+            return;
+        }
         self.load_menu_sources(std::path::PathBuf::from(workspace.clone()), cx);
         // A fork is an ask like any other: it joins the last-wins epoch.
         let epoch = self.open_state.begin_open();
