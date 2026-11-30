@@ -933,6 +933,48 @@ mod tests {
         assert!(!stopped.calls.iter().any(|(method, _)| method == "Input.insertText"));
     }
 
+    /// docs/90 2.5 (F-068, AT I3): filling a five-field form and pressing
+    /// Submit asks the person once — the Submit, as Send — and typing into
+    /// the ordinary fields asks nothing.
+    #[test]
+    fn a_form_with_five_fields_asks_once_for_its_submit() {
+        const FIELDS: [&str; 5] = ["Name", "Email", "Phone", "Company", "Message"];
+        let form = |method: &str, params: &Value| -> Result<Value, String> {
+            Ok(match method {
+                "Accessibility.getFullAXTree" => {
+                    let mut nodes = vec![json!({"nodeId":"1","role":{"value":"RootWebArea"},"name":{"value":""},"childIds":["2","3","4","5","6","7"],"backendDOMNodeId":1})];
+                    for (n, name) in FIELDS.iter().enumerate() {
+                        let id = n + 2;
+                        nodes.push(json!({"nodeId": id.to_string(),"parentId":"1","role":{"value":"textbox"},"name":{"value":name},"childIds":[],"backendDOMNodeId":id}));
+                    }
+                    nodes.push(json!({"nodeId":"7","parentId":"1","role":{"value":"button"},"name":{"value":"Submit"},"childIds":[],"backendDOMNodeId":7}));
+                    json!({"nodes": nodes})
+                }
+                "Runtime.callFunctionOn" => {
+                    let node: usize = params["objectId"].as_str().and_then(|id| id.strip_prefix("node-")).and_then(|n| n.parse().ok()).unwrap_or(0);
+                    match FIELDS.get(node.wrapping_sub(2)) {
+                        Some(name) => json!({"result": {"value": {"name": name, "input_type": "text", "in_form": true}}}),
+                        None => json!({"result": {"value": {"name": "Submit", "input_type": "submit", "in_form": true}}}),
+                    }
+                }
+                _ => return page(method, params),
+            })
+        };
+        let agent = tab();
+        let _ = run_job(Job::new(agent.clone(), |ctx| snapshot(ctx, json!({}))), form);
+        let mut asks = Vec::new();
+        for (n, text) in ["Ada", "ada@example.com", "555 0100", "Acme", "Hello"].into_iter().enumerate() {
+            let reference = format!("e{}", n + 1);
+            let fill = run_deciding(Job::new(agent.clone(), move |ctx| act(ctx, json!({"action":"fill","ref":reference,"text":text}))), form, |_| true);
+            assert!(fill.calls.iter().any(|(method, params)| method == "Input.insertText" && params["text"] == text), "field {n} typed");
+            asks.extend(fill.asks);
+        }
+        let submit = run_deciding(Job::new(agent, |ctx| act(ctx, json!({"action":"click","ref":"e6"}))), form, |_| true);
+        assert!(submit.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"), "the Submit is pressed once allowed");
+        asks.extend(submit.asks);
+        assert_eq!(asks.iter().map(|ask| ask.kind.as_str()).collect::<Vec<_>>(), ["Send"], "one card, for the Submit");
+    }
+
     #[test]
     fn enter_in_a_payment_form_asks_because_it_submits() {
         let agent = tab();

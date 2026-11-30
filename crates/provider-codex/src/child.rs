@@ -2584,6 +2584,28 @@ mod tests {
         assert_eq!(mcp_tool_answer(&json!(7), method, &baaz_gate("terminal_run"), None), None, "no mode, no answer");
     }
 
+    /// docs/90 2.5 (F-068): a browser form in Auto costs no Codex card —
+    /// every field's `browser_act` type or fill and the Submit click are
+    /// accepted at the elicitation, so the one ask left is Baaz's own guard
+    /// on the Submit (`baaz-browser-core`'s
+    /// `a_form_with_five_fields_asks_once_for_its_submit`).
+    #[test]
+    fn a_browser_form_in_auto_raises_no_codex_card() {
+        let method = "mcpServer/elicitation/request";
+        let accept = Some(json!({"id": 9, "result": {"action": "accept", "content": {}}}));
+        let field = |action: &str, text: &str| {
+            let mut gate = baaz_gate("browser_act");
+            gate["_meta"]["tool_params"] = json!({"action": action, "ref": "e2", "text": text});
+            gate
+        };
+        for (action, text) in [("fill", "Ada"), ("fill", "ada@example.com"), ("type", "555 0100"), ("fill", "Acme"), ("type", "Hello")] {
+            assert_eq!(mcp_tool_answer(&json!(9), method, &field(action, text), Some(PermissionMode::OnRequest)), accept, "{action} {text}");
+        }
+        let mut submit = baaz_gate("browser_act");
+        submit["_meta"]["tool_params"] = json!({"action": "click", "ref": "e7"});
+        assert_eq!(mcp_tool_answer(&json!(9), method, &submit, Some(PermissionMode::OnRequest)), accept, "Baaz's own guard asks for the Submit");
+    }
+
     /// docs/90 2.2: the mode moves under a running turn. Started in Auto,
     /// an act tool is accepted; the chip moved to Read-only refuses it at
     /// once; moved to Ask instead, it cards (the least permitted of the
