@@ -1321,6 +1321,9 @@ ENTRIES.update({
     "goal-paused":             _populated("goal-fixture:paused", replay=True, sidebar=False),
     "goal-offer":              _populated("goal-fixture:offer", replay=True, sidebar=False),
     "workers-block":           _populated("workers-fixture:running", replay=True, sidebar=False),
+    # docs/90 1.6: a worker waiting on an approval reads Needs you on its
+    # lead's Workers row.
+    "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),
     "workers-summary":         _populated("workers-fixture:settled", replay=True, sidebar=False),
     "workers-pane":            _populated("right-width:440;workers-fixture:running;workers-pane", replay=True),
     # Task 6.4's confirms, from fixture data: a capture takes no

@@ -313,6 +313,9 @@ impl SessionRuntime {
     pub fn inject_external_approval(&mut self, approval: ExternalApproval, cx: &mut Context<Self>) {
         self.external_approvals.inject(approval);
         cx.emit(RuntimeEvent::ApprovalRequested);
+        // docs/90 1.6: a tap with no card yet still moves the row and, for a
+        // worker, its lead's Workers row.
+        cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
     }
 
     /// Decide an external approval: `decline` ("no, do something else",

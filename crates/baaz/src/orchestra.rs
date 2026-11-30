@@ -1373,7 +1373,8 @@ impl Harness {
             let tasks = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::for_lead(conn, &key).unwrap_or_default()).unwrap_or_default() }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) else { return };
-                let (rows, summary) = workers_view(&tasks, now());
+                let waiting = this.workers_waiting(&tasks, cx);
+                let (rows, summary) = workers_view(&tasks, now(), &waiting);
                 runtime.update(cx, |rt, cx| rt.set_workers(rows, summary, cx));
             });
         })
@@ -1381,8 +1382,47 @@ impl Harness {
     }
 }
 
+impl Harness {
+    /// docs/90 1.6 (F-073, F-086): what each running task's worker is
+    /// waiting on the person for, read from the worker's own runtime (its
+    /// pending card or tap, [`crate::session::SessionRuntime::row_pending`]):
+    /// worker session id → the approval's headline. No state of its own.
+    pub(crate) fn workers_waiting(&self, tasks: &[Task], cx: &gpui::App) -> HashMap<String, String> {
+        tasks
+            .iter()
+            .filter(|task| task.status == Status::Running)
+            .filter_map(|task| {
+                let worker = task.worker_session.as_ref()?;
+                let runtime = self.registry.find_runtime(self.active.as_ref(), worker, cx)?;
+                let (approval, question) = runtime.read(cx).row_pending();
+                Some((worker.clone(), approval.or(question)?))
+            })
+            .collect()
+    }
+
+    /// docs/90 1.6: a worker's approvals moved — its lead's Workers row
+    /// re-reads them. The lead is the one whose block lists the worker.
+    pub(crate) fn worker_attention_changed(&mut self, worker: &str, cx: &mut Context<Self>) {
+        if !self.registry.orchestra.workers.contains_key(worker) {
+            return;
+        }
+        let lead = self
+            .registry
+            .runtimes(self.active.as_ref(), cx)
+            .into_iter()
+            .find(|rt| rt.read(cx).workers.iter().any(|row| row.id.as_ref() == worker))
+            .map(|rt| rt.read(cx).session_id.clone());
+        if let Some(lead) = lead {
+            self.refresh_workers(&lead, cx);
+        }
+    }
+}
+
 /// A lead's tasks as the Workers block and the summary card show them.
-pub(crate) fn workers_view(tasks: &[Task], now: i64) -> (Vec<aui::transcript::WorkerRow>, Vec<aui::transcript::CriteriaTask>) {
+/// `waiting`: a running worker waiting on the person, by worker session id,
+/// with what it waits for ([`Harness::workers_waiting`]) — its row reads
+/// Needs you with the tool in place of the clock (docs/90 1.6).
+pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, String>) -> (Vec<aui::transcript::WorkerRow>, Vec<aui::transcript::CriteriaTask>) {
     use aui::transcript::{CriteriaTask, CriterionLine, CriterionState, WorkerRow, WorkerState};
     let label = |provider: &str| crate::providers::ProviderId::parse_known(provider).map(|p| p.label().to_owned()).unwrap_or_else(|| provider.to_owned());
     let rows = tasks
@@ -1404,6 +1444,11 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64) -> (Vec<aui::transcript::Wo
                 None => String::new(),
                 Some(m) if m < 60 => format!("{m}m"),
                 Some(m) => format!("{}h {}m", m / 60, m % 60),
+            };
+            let asked = t.worker_session.as_ref().and_then(|worker| waiting.get(worker)).filter(|_| t.status == Status::Running);
+            let (state, elapsed) = match asked {
+                Some(what) => (WorkerState::NeedsYou, if elapsed.is_empty() { what.clone() } else { format!("{what} · {elapsed}") }),
+                None => (state, elapsed),
             };
             WorkerRow { id: t.worker_session.clone().unwrap_or_default().into(), title: t.title.clone().into(), provider: label(&t.provider).into(), state, elapsed: elapsed.into() }
         })
@@ -1472,10 +1517,13 @@ impl Harness {
     /// (settled) the per-criterion summary. No task row is written.
     #[cfg(feature = "probe")]
     pub(crate) fn step_workers_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let settled = match rest.trim() {
-            "" | "running" => false,
-            "settled" => true,
-            other => return Err(format!("workers-fixture: `{other}` is not running or settled")),
+        // `needs-you` (docs/90 1.6): the running fixture with the reviewer
+        // waiting on an approval, as its runtime would report it.
+        let (settled, asking) = match rest.trim() {
+            "" | "running" => (false, false),
+            "settled" => (true, false),
+            "needs-you" => (false, true),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled or needs-you")),
         };
         let lead_view = self.active.clone().ok_or("no open session to lead")?;
         let lead = lead_view.read(cx).rt(cx).session_id.clone();
@@ -1537,13 +1585,16 @@ impl Harness {
                 task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Passed, 1, Some(json!({"criteria": [line("14 rows in the questions table", "met", "the check"), line("The wording suits sample1", "for you to judge", "you")]}))),
             ]
         } else {
+            let review = if asking { Status::Running } else { Status::NeedsYou };
             vec![
                 task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, None),
-                task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::NeedsYou, 3, None),
+                task("fixture-worker-review", "Review them", "codex", Role::Reviewer, review, 3, None),
                 task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Waiting, 0, None),
             ]
         };
-        let (rows, summary) = workers_view(&tasks, at);
+        let waiting: HashMap<String, String> =
+            if asking { HashMap::from([("fixture-worker-review".to_owned(), "Use baaz/session_search?".to_owned())]) } else { HashMap::new() };
+        let (rows, summary) = workers_view(&tasks, at, &waiting);
         let runtime = lead_view.read(cx).runtime().clone();
         runtime.update(cx, |rt, cx| {
             rt.set_workers(rows, summary, cx);
@@ -1617,5 +1668,64 @@ impl Harness {
         }
         self.open_worker_beside(&id, cx);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod needs_you_tests {
+    use super::*;
+
+    fn running(worker: &str) -> Task {
+        Task {
+            id: format!("task-{worker}"),
+            lead_session: "lead".into(),
+            lead_provider: "claude-code".into(),
+            worker_session: Some(worker.to_owned()),
+            provider: "codex".into(),
+            model: None,
+            parent: None,
+            depth: 1,
+            role: Role::Writer,
+            worktree: None,
+            status: Status::Running,
+            title: "Build packs".into(),
+            prompt: String::new(),
+            inputs: Vec::new(),
+            criteria: Vec::new(),
+            check: None,
+            scope: Vec::new(),
+            verdict: None,
+            report: None,
+            budget: Budget::default(),
+            used_tokens: 0,
+            generation: 0,
+            after: Vec::new(),
+            watched: false,
+            past_workers: Vec::new(),
+            base: None,
+            fixups: 0,
+            stall: None,
+            created_at: 0,
+            updated_at: 0,
+            started_at: Some(0),
+        }
+    }
+
+    /// docs/90 1.6 (F-073, F-086): a running worker waiting on an approval
+    /// reads Needs you on its lead's row, with what it waits for; one not
+    /// waiting reads Running; a settled task never reads Needs you from a
+    /// leftover wait.
+    #[test]
+    fn a_worker_waiting_on_an_approval_reads_needs_you_on_its_lead() {
+        let tasks = vec![running("w-1"), running("w-2")];
+        let waiting = HashMap::from([("w-1".to_owned(), "Use baaz/session_search?".to_owned())]);
+        let (rows, _) = workers_view(&tasks, 5 * 60_000, &waiting);
+        assert_eq!(rows[0].state, aui::transcript::WorkerState::NeedsYou);
+        assert_eq!(rows[0].elapsed.as_ref(), "Use baaz/session_search? · 5m");
+        assert_eq!(rows[1].state, aui::transcript::WorkerState::Running);
+        let mut passed = running("w-1");
+        passed.status = Status::Passed;
+        let (rows, _) = workers_view(&[passed], 0, &waiting);
+        assert_eq!(rows[0].state, aui::transcript::WorkerState::Passed, "only a running task asks");
     }
 }

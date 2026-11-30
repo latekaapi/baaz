@@ -139,7 +139,11 @@ impl Harness {
             // The row's change notifies the list (`invalidate_row`); the
             // view redraws on the runtime's own event for the same change.
             SessionEvent::ReplyComplete { session_id } => self.sync_row_live(session_id, false, cx),
-            SessionEvent::ProviderApprovalsChanged { session_id } => self.sync_row_live(session_id, false, cx),
+            SessionEvent::ProviderApprovalsChanged { session_id } => {
+                self.sync_row_live(session_id, false, cx);
+                // docs/90 1.6: a worker's card or tap reaches its lead's row.
+                self.worker_attention_changed(session_id, cx);
+            }
             // A provider lane settled a turn: the free byline lands, the
             // ledger gains its tagged row, and the record counts the turn —
             // the lane's `turn/completed`.
