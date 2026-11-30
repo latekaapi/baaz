@@ -132,12 +132,9 @@ impl Harness {
     /// stall rules nudge it); no record at all means this CLI gives no
     /// signal, so the person judges it.
     fn read_native_goal_verdict(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, cx: &mut Context<Self>) {
-        use provider_claude_code::history::GoalVerdict;
+        use baaz_core::transcripts::files::GoalVerdict;
         let (session, condition) = (goal.session.clone(), goal.condition.clone());
-        let work = move || {
-            baaz_core::transcripts::files::stored_file(baaz_core::import::CLAUDE, &session)
-                .and_then(|path| provider_claude_code::history::goal_verdict_in_file(&path, &condition))
-        };
+        let work = move || baaz_core::transcripts::files::claude_goal_verdict(&session, &condition);
         self.wire_call(cx, work, move |_, verdict, cx| {
             if runtime.read(cx).goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
                 return;

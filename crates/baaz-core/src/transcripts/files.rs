@@ -40,6 +40,16 @@ impl Homes {
     }
 }
 
+/// Where a Claude Code `/goal` stands, from its session file (docs/90 3.5).
+pub use provider_claude_code::history::GoalVerdict;
+
+/// Claude Code's own verdict on its `/goal` for `condition` (docs/90 3.5,
+/// probed: nothing reaches stream-json): the newest `goal_status` record
+/// in the CLI's stored session file for `session_id`. Blocking.
+pub fn claude_goal_verdict(session_id: &str, condition: &str) -> Option<GoalVerdict> {
+    stored_file(providers_ids::CLAUDE, session_id).and_then(|path| provider_claude_code::history::goal_verdict_in_file(&path, condition))
+}
+
 /// A provider's walk of its transcript folders: session id → file.
 type StoreWalk = fn(&Path) -> HashMap<String, PathBuf>;
 
