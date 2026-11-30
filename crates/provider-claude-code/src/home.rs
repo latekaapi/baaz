@@ -9,16 +9,19 @@
 //! keeps the shared `Claude Code-credentials` Keychain item instead of a
 //! suffixed one that does not exist).
 //!
-//! The home holds a copy of the owner's `settings.json` and symlinks to
-//! their `plugins/` (plus `CLAUDE.md`, `agents/` and `commands/` when they
-//! exist), and `skills/` is one link per skill: hooks, permissions, skills
-//! and plugins keep applying, while `projects/` and `sessions/` stay
+//! The home holds a copy of the owner's `settings.json`, symlinks to their
+//! `CLAUDE.md`, `agents/` and `commands/` when they exist, `skills/` as one
+//! link per skill, and its own `plugins/` folder: hooks, permissions,
+//! skills and plugins keep applying, while `projects/` and `sessions/` stay
 //! private to Baaz. Links are created only when absent, never overwritten.
 //! `settings.json` is a copy, not a link (docs/90 1.0, rule 32): re-made
 //! from the owner's file at every spawn, so a CLI's own write in a Baaz
 //! session (a plugin's `enabledPlugins`, a `/model` pick) lands in Baaz's
 //! copy and never in the owner's `~/.claude`. Baaz's own keys ride
-//! `--settings`, on top of it. (`plugins/` is still a link until docs/90 4.1.)
+//! `--settings`, on top of it. `plugins/` is Baaz's own folder (docs/90
+//! 4.1, [`ensure_plugins_dir`]): the owner's plugins reach a Baaz session
+//! as the CLI's read-only plugin seed ([`plugin_seed_env`]), so an install
+//! or a marketplace refresh in a Baaz session writes Baaz's folder only.
 //!
 //! One folder is shared on purpose (docs/85 10.1): Claude's per-project
 //! auto memory. Every Baaz-homed child carries `--settings
@@ -36,8 +39,19 @@ use std::path::{Path, PathBuf};
 /// The Baaz-owned Claude home's name under the state dir.
 pub const HOME_DIR_NAME: &str = "claude-home";
 
-/// Owner entries symlinked into the Baaz home when they exist.
-pub const LINKED_ENTRIES: &[&str] = &["plugins", "CLAUDE.md", "agents", "commands"];
+/// Owner entries symlinked into the Baaz home when they exist. Not
+/// `plugins`: that is Baaz's own folder (docs/90 4.1, [`ensure_plugins_dir`]).
+pub const LINKED_ENTRIES: &[&str] = &["CLAUDE.md", "agents", "commands"];
+
+/// The home's own plugin folder (docs/90 4.1): a real folder, never a link.
+pub const PLUGINS_DIR: &str = "plugins";
+
+/// The variable claude 2.1.276 reads a read-only plugin seed from: a folder
+/// shaped like `~/.claude/plugins` whose marketplaces and cached plugins it
+/// registers and loads in place, never writing there, with the seed's
+/// marketplaces set to `autoUpdate: false` in the home's own
+/// `known_marketplaces.json` (probed 1 Dec 2026, docs/90-evidence/4.1).
+pub const PLUGIN_SEED_ENV: &str = "CLAUDE_CODE_PLUGIN_SEED_DIR";
 
 /// Owner files the Baaz home holds as its own copy (docs/90 1.0): a CLI
 /// writes them, so a link would carry its write into the owner's file.
@@ -52,7 +66,111 @@ pub fn ensure_entries(home: &Path, owner_config: &Path) -> std::io::Result<()> {
     for name in COPIED_ENTRIES {
         provider::child_env::ensure_copied_file(home, owner_config, name, &|owner, _| owner.to_owned())?;
     }
+    ensure_plugins_dir(home, owner_config)
+}
+
+/// The home's `plugins/` (docs/90 4.1, rule 32): Baaz's own folder, so a
+/// `claude plugin install`, a marketplace refresh or a plugin's data write
+/// in a Baaz session lands here and never in the owner's
+/// `~/.claude/plugins`. A whole-folder link Baaz made before is removed
+/// (the link only, never what it points at). The owner's plugins still
+/// load: the CLI reads their folder as a read-only seed
+/// ([`plugin_seed_env`]).
+///
+/// One kind of link stays, for the owner's own terminal: a plugin or
+/// marketplace installed while Baaz's home was the config dir is recorded
+/// in the owner's `installed_plugins.json` / `known_marketplaces.json` at a
+/// path inside this folder, and its files went through the old link into
+/// the owner's folder. Each such path is linked to the same entry of the
+/// owner's folder, so their `claude` keeps finding what it recorded. Every
+/// other link under `cache/` and `marketplaces/` is removed; Baaz's own
+/// installs (real folders) stay.
+pub fn ensure_plugins_dir(home: &Path, owner_config: &Path) -> std::io::Result<()> {
+    let dir = home.join(PLUGINS_DIR);
+    if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        std::fs::remove_file(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    let owner_plugins = owner_config.join(PLUGINS_DIR);
+    let wanted: Vec<PathBuf> = owner_recorded_paths(&owner_plugins, &dir)
+        .into_iter()
+        .filter(|rel| std::fs::symlink_metadata(owner_plugins.join(rel)).is_ok())
+        .collect();
+    for top in ["cache", "marketplaces"] {
+        remove_unwanted_links(&dir, &dir.join(top), &owner_plugins, &wanted, 4)?;
+    }
+    for rel in &wanted {
+        let link = dir.join(rel);
+        if std::fs::symlink_metadata(&link).is_ok() {
+            continue;
+        }
+        if let Some(parent) = link.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(owner_plugins.join(rel), &link)?;
+    }
     Ok(())
+}
+
+/// The paths inside `dir` (relative to it) that the owner's plugin records
+/// name: each `installPath` of `installed_plugins.json` and each
+/// `installLocation` of `known_marketplaces.json` that lies under `dir`,
+/// with only plain path parts (no `..`).
+fn owner_recorded_paths(owner_plugins: &Path, dir: &Path) -> Vec<PathBuf> {
+    let read = |name: &str| -> serde_json::Value {
+        std::fs::read_to_string(owner_plugins.join(name)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    };
+    let mut recorded: Vec<String> = Vec::new();
+    if let Some(plugins) = read("installed_plugins.json").get("plugins").and_then(serde_json::Value::as_object) {
+        for entries in plugins.values().filter_map(serde_json::Value::as_array) {
+            recorded.extend(entries.iter().filter_map(|entry| entry.get("installPath")?.as_str().map(str::to_owned)));
+        }
+    }
+    if let Some(marketplaces) = read("known_marketplaces.json").as_object() {
+        recorded.extend(marketplaces.values().filter_map(|entry| entry.get("installLocation")?.as_str().map(str::to_owned)));
+    }
+    let mut rels: Vec<PathBuf> = recorded
+        .iter()
+        .filter_map(|path| Path::new(path).strip_prefix(dir).ok().map(Path::to_path_buf))
+        .filter(|rel| {
+            rel.components().next().is_some() && rel.components().all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+        .collect();
+    rels.sort();
+    rels.dedup();
+    rels
+}
+
+/// Remove every link under `at` (to `depth` levels, never following one)
+/// that is not a `wanted` path of `dir` pointing at its owner entry.
+fn remove_unwanted_links(dir: &Path, at: &Path, owner_plugins: &Path, wanted: &[PathBuf], depth: usize) -> std::io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(at) else { return Ok(()) };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_symlink() {
+            let rel = path.strip_prefix(dir).unwrap_or(&path).to_path_buf();
+            let keep = wanted.contains(&rel) && std::fs::read_link(&path).ok() == Some(owner_plugins.join(&rel));
+            if !keep {
+                std::fs::remove_file(&path)?;
+            }
+        } else if kind.is_dir() && depth > 1 {
+            remove_unwanted_links(dir, &path, owner_plugins, wanted, depth - 1)?;
+        }
+    }
+    Ok(())
+}
+
+/// The seed pair a Baaz-homed claude child carries (docs/90 4.1): the
+/// owner's `~/.claude/plugins` as [`PLUGIN_SEED_ENV`], so their plugins
+/// load read-only in a Baaz session. `None` when the owner has no plugin
+/// folder, or when `home` is the owner's own config dir.
+pub fn plugin_seed_env(home: &Path, owner_config: &Path) -> Option<(String, String)> {
+    let seed = owner_config.join(PLUGINS_DIR);
+    if !seed.is_dir() || home == owner_config {
+        return None;
+    }
+    Some((PLUGIN_SEED_ENV.to_owned(), seed.to_string_lossy().into_owned()))
 }
 
 /// The skill folders whose skills the home's `skills/` links one by one
@@ -168,7 +286,8 @@ pub fn owner_config_dir(owner_home: &Path) -> PathBuf {
 /// Ensure the Baaz home exists with its owner entries ([`ensure_entries`]):
 /// creates `<state_dir>/claude-home`, links every [`LINKED_ENTRIES`] entry
 /// whose source exists in the owner's `~/.claude` and whose target is
-/// absent, and re-makes the [`COPIED_ENTRIES`] copies. Never writes inside
+/// absent, re-makes the [`COPIED_ENTRIES`] copies and keeps its own
+/// `plugins/` ([`ensure_plugins_dir`]). Never writes inside
 /// the owner's home. Returns the home path.
 pub fn ensure_home(owner_home: &Path, state_dir: &Path) -> std::io::Result<PathBuf> {
     let home = home_dir(state_dir);
@@ -552,9 +671,10 @@ mod tests {
 
         let home = ensure_home(&owner, &state).expect("ensure");
         assert_eq!(home, state.join("claude-home"));
+        // docs/90 4.1: plugins/ is Baaz's own folder, not a link.
         assert!(
-            std::fs::symlink_metadata(home.join("plugins")).expect("linked").file_type().is_symlink(),
-            "plugins is a link, not a copy"
+            std::fs::symlink_metadata(home.join("plugins")).expect("made").file_type().is_dir(),
+            "plugins is a real folder"
         );
         // docs/90 1.0: settings.json is Baaz's own copy, not a link.
         assert!(std::fs::symlink_metadata(home.join("settings.json")).expect("copied").file_type().is_file());
@@ -637,6 +757,109 @@ mod tests {
             let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
             assert!(!(is_link && COPIED_ENTRIES.contains(&name.as_str())), "{name} must not be a link");
         }
+        assert_eq!(writable_owner_links(&home, &owner.join(".claude")), Vec::<PathBuf>::new());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Rule 32's link test: every link in `home` (not following one) that
+    /// resolves to a file or folder a CLI writes in the owner's `~/.claude`
+    /// — `settings.json`, the `plugins` folder itself or its two records.
+    fn writable_owner_links(home: &Path, owner_config: &Path) -> Vec<PathBuf> {
+        let writable: Vec<PathBuf> = ["settings.json", "plugins", "plugins/installed_plugins.json", "plugins/known_marketplaces.json"]
+            .iter()
+            .filter_map(|rel| std::fs::canonicalize(owner_config.join(rel)).ok())
+            .collect();
+        let mut found = Vec::new();
+        let mut stack = vec![home.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok) {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
+                    if std::fs::canonicalize(entry.path()).is_ok_and(|target| writable.contains(&target)) {
+                        found.push(entry.path());
+                    }
+                } else if kind.is_dir() {
+                    stack.push(entry.path());
+                }
+            }
+        }
+        found
+    }
+
+    /// A fixture owner `~/.claude/plugins` holding one plugin from one
+    /// marketplace, recorded at the owner's own path, plus one recorded at
+    /// a path inside `baaz_plugins` (installed while Baaz's home was the
+    /// config dir, through the old link).
+    fn seed_owner_plugins(owner_plugins: &Path, baaz_plugins: &Path) {
+        for rel in ["cache/mkt/tiny/1.0.0/skills/tiny", "marketplaces/mkt/.claude-plugin", "cache/old/thing/2.0.0", "marketplaces/old"] {
+            std::fs::create_dir_all(owner_plugins.join(rel)).expect("owner plugin dirs");
+        }
+        std::fs::write(owner_plugins.join("cache/mkt/tiny/1.0.0/skills/tiny/SKILL.md"), "---\nname: tiny\n---\n").expect("skill");
+        let installed = serde_json::json!({"version": 2, "plugins": {
+            "tiny@mkt": [{"scope": "user", "installPath": owner_plugins.join("cache/mkt/tiny/1.0.0"), "version": "1.0.0"}],
+            "thing@old": [{"scope": "user", "installPath": baaz_plugins.join("cache/old/thing/2.0.0"), "version": "2.0.0"}],
+            "escape@old": [{"scope": "user", "installPath": baaz_plugins.join("cache/../../escape"), "version": "1"}],
+        }});
+        let known = serde_json::json!({
+            "mkt": {"source": {"source": "github", "repo": "a/mkt"}, "installLocation": owner_plugins.join("marketplaces/mkt")},
+            "old": {"source": {"source": "github", "repo": "a/old"}, "installLocation": baaz_plugins.join("marketplaces/old")},
+        });
+        std::fs::write(owner_plugins.join("installed_plugins.json"), installed.to_string()).expect("installed");
+        std::fs::write(owner_plugins.join("known_marketplaces.json"), known.to_string()).expect("known");
+    }
+
+    /// docs/90 4.1 (rule 32): the home's `plugins/` is Baaz's own folder.
+    /// The old whole-folder link is replaced without touching the owner's
+    /// folder; the owner's plugin reaches a Baaz session as the CLI's
+    /// read-only seed; a CLI's write to Baaz's `installed_plugins.json`
+    /// leaves the owner's unchanged; the owner's own records that point
+    /// inside Baaz's folder keep resolving; any other link there goes; and
+    /// the link test fails on a `plugins` link.
+    #[test]
+    fn plugins_is_baazs_own_folder_and_the_owners_plugins_still_load() {
+        let root = temp_root("plugins-folder");
+        let owner = root.join("owner-home");
+        let state = root.join("state");
+        let owner_config = owner.join(".claude");
+        let owner_plugins = owner_config.join("plugins");
+        let home = state.join("claude-home");
+        let baaz_plugins = home.join("plugins");
+        seed_owner_plugins(&owner_plugins, &baaz_plugins);
+        let owner_installed = std::fs::read_to_string(owner_plugins.join("installed_plugins.json")).expect("owner record");
+        // The shape a home had before 4.1: one link to the owner's folder.
+        std::fs::create_dir_all(&home).expect("home");
+        std::os::unix::fs::symlink(&owner_plugins, &baaz_plugins).expect("old link");
+        // The link test catches exactly that link.
+        assert_eq!(writable_owner_links(&home, &owner_config), vec![baaz_plugins.clone()]);
+
+        ensure_home(&owner, &state).expect("ensure");
+        assert!(std::fs::symlink_metadata(&baaz_plugins).expect("meta").file_type().is_dir(), "a real folder now");
+        assert!(owner_plugins.join("cache/mkt/tiny/1.0.0/skills/tiny/SKILL.md").is_file(), "the owner's folder is untouched");
+        assert_eq!(writable_owner_links(&home, &owner_config), Vec::<PathBuf>::new());
+
+        // The owner's plugin is reached: the seed names their folder, which holds it.
+        let (key, seed) = plugin_seed_env(&home, &owner_config).expect("a seed");
+        assert_eq!(key, PLUGIN_SEED_ENV);
+        assert!(Path::new(&seed).join("cache/mkt/tiny/1.0.0/skills/tiny/SKILL.md").is_file(), "{seed}");
+        assert_eq!(plugin_seed_env(&owner_config, &owner_config), None, "never the owner's own dir as its own seed");
+        assert_eq!(plugin_seed_env(&home, &root.join("no-owner")), None, "no owner folder, no seed");
+
+        // The owner's records inside Baaz's folder resolve to their files; nothing else is linked.
+        for rel in ["cache/old/thing/2.0.0", "marketplaces/old"] {
+            assert_eq!(std::fs::read_link(baaz_plugins.join(rel)).expect(rel), owner_plugins.join(rel));
+        }
+        assert!(std::fs::symlink_metadata(baaz_plugins.join("cache/mkt")).is_err(), "the owner's own install is reached by the seed, not linked");
+        assert!(std::fs::symlink_metadata(root.join("escape")).is_err(), "a `..` record links nothing");
+
+        // An install in a Baaz session writes Baaz's folder, never the owner's.
+        std::fs::write(baaz_plugins.join("installed_plugins.json"), r#"{"version":2,"plugins":{"marketing@m":[]}}"#).expect("CLI write");
+        std::fs::create_dir_all(baaz_plugins.join("cache/m/marketing/1.0")).expect("Baaz's own install");
+        std::os::unix::fs::symlink(owner_plugins.join("cache/mkt"), baaz_plugins.join("cache/stray")).expect("a stray link");
+        ensure_home(&owner, &state).expect("next spawn");
+        assert_eq!(std::fs::read_to_string(owner_plugins.join("installed_plugins.json")).expect("owner"), owner_installed);
+        assert!(baaz_plugins.join("cache/m/marketing/1.0").is_dir(), "Baaz's own install stays");
+        assert!(std::fs::symlink_metadata(baaz_plugins.join("cache/stray")).is_err(), "a link nobody recorded goes");
+        assert!(owner_plugins.join("cache/mkt/tiny/1.0.0").is_dir(), "removing it left its target alone");
         let _ = std::fs::remove_dir_all(&root);
     }
 

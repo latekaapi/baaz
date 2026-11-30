@@ -636,9 +636,9 @@ impl ClaudeCodeAdapter {
     /// Best-effort home upkeep before a spawn: re-run the absent-only
     /// owner links over the resolved Baaz home, so entries the owner
     /// created after adapter setup (`skills/`, `agents/`, …) are linked
-    /// on the next spawn instead of waiting for a restart, and re-make the
-    /// copied `settings.json` from the owner's current file
-    /// ([`crate::home::ensure_entries`]); errors are ignored — the spawn
+    /// on the next spawn instead of waiting for a restart, re-make the
+    /// copied `settings.json` from the owner's current file and keep the
+    /// home's own `plugins/` ([`crate::home::ensure_entries`]); errors are ignored — the spawn
     /// below reports an unusable home honestly.
     /// Skipped for a legacy resume: that child reads the owner's home
     /// itself, and linking the owner onto itself would plant Baaz-home
@@ -1143,7 +1143,9 @@ impl ClaudeCodeAdapter {
     /// `idleCompaction` on a claude that has it (docs/85 12.1); the
     /// output-trimming `PostToolUse` hook, Baaz's own binary (12.2,
     /// [`hook`]); the refusal of CLI plugin and MCP installs (docs/90 1.0,
-    /// [`argv::owner_config_guard_settings`]); and
+    /// [`argv::owner_config_guard_settings`]); the owner's plugin folder
+    /// as the CLI's read-only plugin seed (docs/90 4.1,
+    /// [`crate::home::plugin_seed_env`]); and
     /// `--append-system-prompt` with the session's stored note (docs/85
     /// 10.5, [`Self::note_for`]).
     fn with_session_settings(&self, launch: SessionLaunch) -> SessionLaunch {
@@ -1198,6 +1200,12 @@ impl ClaudeCodeAdapter {
             }
         }
         let mut launch = argv::with_token_flags(launch);
+        // docs/90 4.1: the owner's plugins load read-only from their own
+        // folder (the CLI's plugin seed); the home's `plugins/` is Baaz's.
+        if let Some((key, value)) = crate::home::plugin_seed_env(&self.resolved_config_dir(), &self.owner_config_dir()) {
+            launch.env.retain(|(name, _)| *name != key);
+            launch.env.push((key, value));
+        }
         if *self.bills_by_key.lock().expect("bills mutex") {
             launch.env.retain(|(key, _)| key != argv::PROMPT_CACHE_TTL_ENV);
             launch.env.push((argv::PROMPT_CACHE_TTL_ENV.to_owned(), "1h".to_owned()));
@@ -3580,6 +3588,24 @@ mod tests {
             spawned.env
         );
         assert_eq!(spawned.argv.iter().filter(|arg| *arg == "--disallowedTools").count(), 1, "once, however often built");
+    }
+
+    /// docs/90 4.1: every Baaz-homed spawn names the owner's plugin folder
+    /// as the CLI's read-only plugin seed, once however often built; none
+    /// without an owner plugin folder.
+    #[test]
+    fn every_spawn_seeds_the_owners_plugins_read_only() {
+        let root = scratch_dir("plugin-seed");
+        let owner = root.join("owner");
+        std::fs::create_dir_all(owner.join(".claude").join("plugins")).expect("owner plugins");
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_home(owner.clone()).with_config_dir(root.join("home"));
+        let launch = || argv::argv_for_resume("sess-seed", None, None, None);
+        let spawned = adapter.with_session_settings(adapter.with_session_settings(launch()));
+        let seeds: Vec<&(String, String)> = spawned.env.iter().filter(|(key, _)| key == crate::home::PLUGIN_SEED_ENV).collect();
+        assert_eq!(seeds.len(), 1, "{:?}", spawned.env);
+        assert_eq!(seeds[0].1, owner.join(".claude").join("plugins").to_string_lossy());
+        let bare = ClaudeCodeAdapter::new("claude-must-never-spawn").with_home(root.join("no-owner")).with_config_dir(root.join("home"));
+        assert!(!bare.with_session_settings(launch()).env.iter().any(|(key, _)| key == crate::home::PLUGIN_SEED_ENV));
     }
 
     /// docs/90 1.0: every spawn refuses CLI plugin and MCP installs — a deny
