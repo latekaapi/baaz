@@ -410,13 +410,22 @@ pub const OWNER_CONFIG_COMMANDS: &[&str] = &[
 /// What the agent is told when one of [`OWNER_CONFIG_COMMANDS`] is refused.
 pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI plugins or add MCP servers: it would change the person's own Claude Code or Codex setup outside this app. A skill for every agent belongs in ~/.agents/skills, which Baaz's Skills page shows; an MCP server is added by the person. Say what you wanted to install and why, and let the person add it.";
 
+/// What the guard hook looks for in the call it is handed (its stdin, the
+/// CLI's JSON): one of [`OWNER_CONFIG_COMMANDS`]' words, bare or by path.
+/// POSIX ERE, no single quote (it rides a single-quoted shell word).
+pub const OWNER_CONFIG_PATTERN: &str = "(^|[^[:alnum:]_.-])(claude|codex)[[:space:]]+(plugins?|mcp[[:space:]]+add)";
+
 /// The settings layer that refuses [`OWNER_CONFIG_COMMANDS`] (docs/90 1.0,
 /// rule 32), probed on claude 2.1.276 (`docs/90-evidence/1.0/`) under
 /// `--dangerously-skip-permissions` too: a `permissions.deny` rule per
 /// command, which refuses it inside a `&&` chain and by absolute path as
 /// well, and a `PreToolUse` hook per command (filtered with the hook's
 /// `if`, so it runs only for those calls) that answers `deny` with
-/// [`OWNER_CONFIG_REFUSAL`], so the agent learns why.
+/// [`OWNER_CONFIG_REFUSAL`], so the agent learns why. The hook checks the
+/// call itself before it answers ([`OWNER_CONFIG_PATTERN`]): the CLI runs
+/// an `if`-filtered hook for a command it cannot parse — Gate 1 live, a
+/// `cd …/Application\ Support/… && cat …` was refused — and the deny
+/// rules alone decide those.
 pub fn owner_config_guard_settings() -> serde_json::Map<String, serde_json::Value> {
     let deny: Vec<String> = OWNER_CONFIG_COMMANDS.iter().map(|command| format!("Bash({command})")).collect();
     let answer = serde_json::json!({"hookSpecificOutput": {
@@ -425,7 +434,10 @@ pub fn owner_config_guard_settings() -> serde_json::Map<String, serde_json::Valu
         "permissionDecisionReason": OWNER_CONFIG_REFUSAL,
     }})
     .to_string();
-    let command = format!("printf '%s' '{}'", answer.replace('\'', r"'\''"));
+    let command = format!(
+        "grep -Eq '{OWNER_CONFIG_PATTERN}' && printf '%s' '{}'; exit 0",
+        answer.replace('\'', r"'\''")
+    );
     let hooks: Vec<serde_json::Value> = deny
         .iter()
         .map(|rule| serde_json::json!({"type": "command", "if": rule, "command": command}))

@@ -3574,13 +3574,42 @@ mod tests {
             }
             assert!(settings["hooks"]["PostToolUse"].is_array(), "Baaz's output hook still rides");
         }
-        // The hook's shell line prints the JSON the CLI reads, apostrophes and all.
+        // The hook's shell line reads the call on stdin: a real install
+        // gets the JSON the CLI reads, apostrophes and all; anything else —
+        // the call the CLI could not parse and ran the hook for anyway
+        // (Gate 1 live) — gets nothing, and exit 0.
         let settings = argv::owner_config_guard_settings();
         let command = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().expect("command").to_owned();
-        let out = std::process::Command::new("/bin/sh").arg("-c").arg(&command).output().expect("sh");
-        let answer: serde_json::Value = serde_json::from_slice(&out.stdout).expect("the hook prints JSON");
-        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
-        assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], argv::OWNER_CONFIG_REFUSAL);
+        let run = |call: &str| {
+            use std::io::Write as _;
+            let mut child = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&command)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("sh");
+            child.stdin.take().expect("stdin").write_all(call.as_bytes()).expect("write");
+            let out = child.wait_with_output().expect("sh");
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).expect("utf8")
+        };
+        for refused in [
+            r#"{"tool_input":{"command":"claude plugin install example-skills@m"}}"#,
+            r#"{"tool_input":{"command":"cd /tmp && /Users/me/.local/bin/claude plugin marketplace add x/y"}}"#,
+            r#"{"tool_input":{"command":"codex mcp add docs -- npx docs-mcp"}}"#,
+        ] {
+            let answer: serde_json::Value = serde_json::from_str(&run(refused)).expect("the hook prints JSON");
+            assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+            assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], argv::OWNER_CONFIG_REFUSAL);
+        }
+        for allowed in [
+            r#"{"tool_input":{"command":"cd /Users/me/Library/Application\\ Support/baaz/session-previews/ && cat a.md"}}"#,
+            r#"{"tool_input":{"command":"ls ~/.claude/plugins"}}"#,
+            r#"{"tool_input":{"command":"git log --oneline -3"}}"#,
+        ] {
+            assert_eq!(run(allowed), "", "nothing said for {allowed}");
+        }
     }
 
     /// docs/82 6.2: `ResumeSession.env` reaches the resumed child too — a
