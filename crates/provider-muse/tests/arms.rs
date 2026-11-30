@@ -14,7 +14,7 @@
 //! miss an arm that builds the right object and calls the wrong client
 //! method; asserting the method alone would miss the reviewer's mutation
 //! (emptying `SubmitInput`'s `input`). Where the result maps back into an
-//! [`Ack`], the ack is asserted too. All 29 variants are covered; none is
+//! [`Ack`], the ack is asserted too. All 29 rows plus `SetGoal`'s three verbs are covered; none is
 //! skipped.
 //!
 //! These tests prove the adapter sends the method and params it intends to.
@@ -344,6 +344,43 @@ fn every_command_arm_sends_its_method_params_and_ack() {
                 mode: ApprovalMode::DenyUnmatched,
                 session_id: "s-1".into(),
             }),
+            check_ack: Box::new(accepted),
+        },
+        // docs/90 3.8: Baaz drives Muse's own goal.
+        Case {
+            name: "set-goal",
+            method: "goal/set",
+            command: Prepared::Ready(Command::SetGoal {
+                request_id: "cmd-goal".into(),
+                session_id: "s-1".into(),
+                objective: Some("all 12 terms are in".into()),
+                paused: false,
+            }),
+            expected_params: serde_json::json!({"commandId": "cmd-goal", "objective": "all 12 terms are in", "sessionId": "s-1"}),
+            check_ack: Box::new(accepted),
+        },
+        Case {
+            name: "pause-goal",
+            method: "goal/pause",
+            command: Prepared::Ready(Command::SetGoal {
+                request_id: "cmd-goal-pause".into(),
+                session_id: "s-1".into(),
+                objective: Some("all 12 terms are in".into()),
+                paused: true,
+            }),
+            expected_params: serde_json::json!({"commandId": "cmd-goal-pause", "sessionId": "s-1"}),
+            check_ack: Box::new(accepted),
+        },
+        Case {
+            name: "clear-goal",
+            method: "goal/clear",
+            command: Prepared::Ready(Command::SetGoal {
+                request_id: "cmd-goal-clear".into(),
+                session_id: "s-1".into(),
+                objective: None,
+                paused: false,
+            }),
+            expected_params: serde_json::json!({"commandId": "cmd-goal-clear", "sessionId": "s-1"}),
             check_ack: Box::new(accepted),
         },
         Case {
@@ -735,7 +772,7 @@ fn every_command_arm_sends_its_method_params_and_ack() {
         },
     ];
 
-    assert_eq!(cases.len(), 29, "one row per Command variant");
+    assert_eq!(cases.len(), 32, "one row per Command variant, and SetGoal one per goal verb (docs/90 3.8)");
 
     for Case { name, method, command, expected_params, check_ack } in cases {
         let command = match command {

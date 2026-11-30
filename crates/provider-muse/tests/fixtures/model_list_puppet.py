@@ -138,7 +138,7 @@ def canned(method, params, granted=()):
         }
     if method == "session/list":
         return {"nextCursor": None, "sessions": [session]}
-    if method in ("session/compact", "session/setModel", "session/userShell"):
+    if method in ("session/compact", "session/setModel", "session/userShell", "goal/set", "goal/pause", "goal/resume", "goal/clear"):
         return {"commandId": command_id, "status": "accepted"}
     if method == "session/setApprovalMode":
         return {

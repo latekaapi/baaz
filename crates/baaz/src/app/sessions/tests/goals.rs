@@ -189,13 +189,17 @@ fn the_ceiling_pauses_the_goal_and_the_progress_note_is_replaced(cx: &mut gpui::
     let body = std::fs::read_dir(&notes).unwrap().filter_map(Result::ok).find(|e| e.file_name().to_string_lossy().starts_with("goal-progress")).map(|e| std::fs::read_to_string(e.path()).unwrap()).unwrap();
     assert!(body.contains("Goal: all 15 imported") && body.contains("How to check: `true` exits 0"), "{body}");
     assert!(!sent.lock().unwrap().iter().any(|s| s.0.starts_with("Keep going")), "a paused goal sends nothing");
-    // Resume starts the ceiling over and sends the next turn.
+    // Resume starts the ceiling over; the provider's own goal, active
+    // again, starts its next turn.
     vc.update(|_, cx| rt.update(cx, |rt, cx| {
         if let Some(g) = rt.goal.as_mut() {
             g.limits = baaz_core::goals::Limits { minutes: 60, tokens: 1_000_000 };
         }
         rt.resume_goal(cx)
     }));
+    vc.run_until_parked();
+    // (This scripted lane opens on its first send.)
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Carry on with the import".into(), cx)));
     vc.run_until_parked();
     finish_turn(&rt, vc, 9, "Carried on.");
     assert_eq!(goal_of(&rt, vc).state, GoalState::Met, "resumed, its check passed");
@@ -233,7 +237,9 @@ fn a_possible_goal_offers_a_chip_and_a_typed_goal_clears(cx: &mut gpui::TestAppC
     vc.run_until_parked();
     assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
     let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
-    assert!(seen.iter().any(|s| s == "Work toward this goal until it is met: the login test passes"), "{seen:#?}");
+    // Codex wakes its own goal turn (docs/90 2.11): no first words of Baaz's.
+    assert!(seen.iter().any(|s| s == "goal:the login test passes"), "{seen:#?}");
+    assert!(!seen.iter().any(|s| s.starts_with("Work toward this goal")), "{seen:#?}");
     assert!(seen.iter().any(|s| s == "goal:clear"), "{seen:#?}");
     cleanup(&root, state);
 }
@@ -297,6 +303,11 @@ fn start_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContex
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(session), deltas }], cx)));
     vc.run_until_parked();
     assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "the turn runs");
+}
+
+/// The ACP provider: a goal of its own it has not, nor a side model.
+fn acp() -> ProviderId {
+    ProviderId::parse_known("acp").expect("registered")
 }
 
 fn sent_texts(sent: &super::undo::Sent) -> Vec<String> {
@@ -402,7 +413,7 @@ fn finish_turn_with(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTest
 }
 
 /// docs/90 3.3 (F-035 part 2): on a provider whose goal Baaz carries
-/// (Muse), a turn that asks the person — a question card left open, or a
+/// (an ACP agent; Muse until 3.8), a turn that asks the person — a question card left open, or a
 /// prompt the provider holds — is never answered for them: the goal waits,
 /// nothing is sent. Their next message carries it on. A reply that merely
 /// ends in "?" is not an ask: the goal's next message goes.
@@ -411,7 +422,7 @@ fn the_goal_loop_waits_for_the_person_and_never_answers_for_them(cx: &mut gpui::
     let state = lane_state("goal-waits");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
-    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, acp());
     let rt = runtime_of(&baaz, vc);
     let continues = |sent: &super::undo::Sent| sent_texts(sent).iter().filter(|s| s.starts_with("Keep going until the goal is met")).count();
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the glossary and keep going until all 12 terms are in".into(), cx)));
@@ -576,15 +587,17 @@ fn a_claude_goal_is_judged_by_its_own_goal_status(cx: &mut gpui::TestAppContext)
     cleanup(&root, state);
 }
 
-/// docs/90 3.5: Muse with no check is judged by Baaz's evaluator on a
-/// subscription; with no evaluator (rule 27, or none to ask) the goal
-/// works on until the person stops it, and its ceiling still stops it.
+/// docs/90 3.5: a provider with no goal of its own and no evaluator to ask
+/// (an ACP agent: no side completions; rule 27 off a subscription) is
+/// judged by the person: it works on, the pill says so, and its ceiling
+/// still stops it. (Muse holds its own goal since 3.8, so no registered
+/// provider reaches the evaluator today.)
 #[gpui::test]
-fn a_muse_goal_is_judged_by_the_evaluator_or_else_by_the_person(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-judge-muse");
+fn a_goal_nothing_can_judge_works_on_until_the_person_stops_it(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-judge-person");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
-    let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, acp());
     let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the glossary and keep going until it has 12 terms".into(), cx)));
     vc.run_until_parked();
@@ -599,23 +612,35 @@ fn a_muse_goal_is_judged_by_the_evaluator_or_else_by_the_person(cx: &mut gpui::T
     vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal.as_mut().unwrap().limits = baaz_core::goals::Limits { minutes: 600, tokens: 1 }));
     finish_turn(&rt, vc, 2, "Six terms in.");
     assert_eq!(goal_of(&rt, vc).state, GoalState::BudgetReached);
-    // On a subscription with an evaluator to ask, its MET settles it.
-    baaz_core::utility::set_test_completer(|_, prompt| {
-        assert!(prompt.contains("<goal>it has 12 terms</goal>"), "{prompt}");
-        Ok("MET".into())
-    });
-    baaz_core::billing::report(ProviderId::Muse, Some(baaz_core::billing::BillingMode::Subscription));
-    let evaluator = vc.update(|_, cx| baaz.read(cx).utility_available(ProviderId::Muse));
-    vc.update(|_, cx| rt.update(cx, |rt, _| {
-        rt.goal = Some(baaz_core::goals::Goal::new(&session, "muse", "it has 12 terms", None, false, baaz_core::goals::limits_for(provider::BillingMode::Subscription), baaz_core::clock::now_ms() as i64));
-    }));
-    finish_turn(&rt, vc, 3, "Twelve terms in.");
-    assert!(evaluator, "the scripted Muse has a side session to ask");
+    cleanup(&root, state);
+}
+
+/// docs/90 3.8 (F-065, "two goals"): Baaz drives Muse's own goal — set,
+/// paused, resumed, cleared through its goal verbs — and sends no words of
+/// its own toward it; Muse's own `complete` meets a goal with no check.
+#[gpui::test]
+fn a_muse_goal_is_muses_own(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-muse-native");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal the glossary has 12 terms".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 1, "Three terms in.");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.pause_goal(Some("Paused by you.".into()), cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.resume_goal(cx)));
+    vc.run_until_parked();
+    let seen = sent_texts(&sent);
+    let goal_lines: Vec<&String> = seen.iter().filter(|s| s.starts_with("goal")).collect();
+    assert_eq!(goal_lines, vec!["goal:the glossary has 12 terms", "goal-paused:the glossary has 12 terms", "goal:the glossary has 12 terms"], "{seen:#?}");
+    assert!(!seen.iter().any(|s| s.starts_with("Work toward this goal") || s.starts_with("Keep going until the goal is met")), "Muse wakes its own turns: {seen:#?}");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Running, "a turn's end is not Muse's verdict");
+    let event = provider::ProviderEvent::GoalStatus { session_id: session.clone(), status: "complete".into() };
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
     let goal = goal_of(&rt, vc);
-    assert_eq!((goal.state, goal.last_check.as_deref()), (GoalState::Met, Some("met, by Baaz's check of the reply")), "{goal:?}");
-    // Both are process-wide: put them back for the next test.
-    baaz_core::billing::report(ProviderId::Muse, None);
-    baaz_core::utility::set_test_completer(|_, _| Err("no completions in tests".into()));
+    assert_eq!((goal.state, goal.last_check.as_deref()), (GoalState::Met, Some("met, by the agent's goal status")));
     cleanup(&root, state);
 }
 
@@ -714,7 +739,7 @@ fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut g
     assert_eq!((goal.state, goal.condition.as_str()), (GoalState::Running, "the glossary has 12 terms"), "resumed, not a goal called resume");
     let seen = sent_texts(&sent);
     assert!(!seen.iter().any(|s| s.ends_with(": resume") || s == "goal:resume"), "{seen:#?}");
-    assert!(seen.iter().any(|s| s == "Keep going until the goal is met: the glossary has 12 terms"), "{seen:#?}");
+    assert!(seen.iter().any(|s| s == "goal:the glossary has 12 terms"), "its own goal again, which wakes its turn: {seen:#?}");
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal pause".into(), cx)));
     assert_eq!(goal_of(&rt, vc).state, GoalState::Paused);
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal clear".into(), cx)));

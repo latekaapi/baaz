@@ -73,6 +73,13 @@ impl FactTracker {
                 let text = fold.take_restored_prompt(session_id).unwrap_or_default();
                 out.push(ProviderEvent::PromptRestored { session_id: session_id.to_owned(), turn_id: turn_id(), text });
             }
+            // docs/90 3.8: Muse's own word on its goal, other than "working
+            // on it": what settles Baaz's goal (complete, blocked …).
+            "session/goalChanged" => {
+                if let Some(status) = params.pointer("/goal/status").and_then(Value::as_str).filter(|status| *status != "active") {
+                    out.push(ProviderEvent::GoalStatus { session_id: session_id.to_owned(), status: status.to_owned() });
+                }
+            }
             "session/statusChanged" => {
                 let running = params.get("status").and_then(Value::as_str) == Some("running");
                 let attention = params
@@ -174,6 +181,33 @@ mod tests {
         let events = tracker.after(&mut fold, "s1", &m, &p);
         assert!(events.iter().any(|event| matches!(event,
             ProviderEvent::TurnSettled { outcome: TurnOutcome::Failed { signed_out: true, .. }, .. })));
+    }
+
+    /// docs/90 3.8: Muse's goal as the probe captured it
+    /// (docs/90-evidence/3.8): after Baaz's pause Muse's goal reads paused
+    /// (its card and the side), and its own `complete` reaches the app;
+    /// "active" says nothing new.
+    #[test]
+    fn muses_goal_status_reaches_the_app_and_a_pause_shows_on_its_goal() {
+        let mut fold = MuseFold::new();
+        let mut tracker = FactTracker::new();
+        let goal = |status: &str| serde_json::json!({"sessionId": "s1", "goal": {"objective": "log.txt has five lines", "status": status,
+            "percentComplete": 0, "createdAtMs": 1, "updatedAtMs": 2}});
+        let statuses = |events: Vec<ProviderEvent>| -> Vec<String> {
+            events.into_iter().filter_map(|event| match event {
+                ProviderEvent::GoalStatus { status, .. } => Some(status),
+                _ => None,
+            }).collect()
+        };
+        let (m, p) = notify(&mut fold, "session/goalChanged", goal("active"));
+        assert!(statuses(tracker.after(&mut fold, "s1", &m, &p)).is_empty());
+        let (m, p) = notify(&mut fold, "session/goalChanged", goal("paused"));
+        assert_eq!(statuses(tracker.after(&mut fold, "s1", &m, &p)), vec!["paused".to_owned()]);
+        assert_eq!(fold.side("s1").and_then(|side| side.goal.as_ref()).map(|goal| goal.status.as_str()), Some("paused"), "Muse's card reads paused");
+        let (m, p) = notify(&mut fold, "session/goalChanged", goal("complete"));
+        assert_eq!(statuses(tracker.after(&mut fold, "s1", &m, &p)), vec!["complete".to_owned()]);
+        let (m, p) = notify(&mut fold, "session/goalChanged", serde_json::json!({"sessionId": "s1", "goal": null}));
+        assert!(statuses(tracker.after(&mut fold, "s1", &m, &p)).is_empty());
     }
 
     #[test]

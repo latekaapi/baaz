@@ -717,6 +717,27 @@ impl MuseClient {
         self.call("session/setModel", params)
     }
 
+    /// `goal/set` (tdd SS3.18): the session's goal. On an idle session Muse
+    /// wakes a goal turn by itself (probed, docs/90-evidence/3.8).
+    pub fn goal_set(&self, params: &crate::client::schema::GoalSetParams) -> Result<crate::client::schema::GoalCommandResult> {
+        self.call("goal/set", params)
+    }
+
+    /// `goal/pause`: the goal stays, its turns stop.
+    pub fn goal_pause(&self, params: &crate::client::schema::GoalPauseParams) -> Result<crate::client::schema::GoalCommandResult> {
+        self.call("goal/pause", params)
+    }
+
+    /// `goal/resume`: a paused goal works again (an idle session wakes).
+    pub fn goal_resume(&self, params: &crate::client::schema::GoalResumeParams) -> Result<crate::client::schema::GoalCommandResult> {
+        self.call("goal/resume", params)
+    }
+
+    /// `goal/clear`: no goal; `session/goalChanged` carries `null`.
+    pub fn goal_clear(&self, params: &crate::client::schema::GoalClearParams) -> Result<crate::client::schema::GoalCommandResult> {
+        self.call("goal/clear", params)
+    }
+
     /// `session/setApprovalMode`. Applies next-action; an in-flight approval is
     /// not decided retroactively.
     pub fn session_set_approval_mode(

@@ -15,7 +15,7 @@ use crate::client::schema::{
     TurnSteerParams, TurnUnqueueParams, TurnCancelParams, UserInputAnswer, UserInputAnswerParams,
     UserInputCancelParams, UserInputClarification, UserInputClarifyParams, UserInputRequestParams,
     ApprovalRequestParams, ViewPageDirection, ViewPageParams, ViewSubscribeParams,
-    ViewUnsubscribeParams,
+    ViewUnsubscribeParams, GoalClearParams, GoalPauseParams, GoalResumeParams, GoalSetParams,
 };
 use crate::client::{MuseClient, MuseError};
 use provider::{Ack, Command, ModelSummary, PendingApproval, PendingQuestion, ProviderError,
@@ -33,6 +33,27 @@ fn headline(mut text: String) -> String {
         format!("{cut}…")
     } else {
         text
+    }
+}
+
+/// Which of Muse's `goal/*` verbs a neutral `SetGoal` is (docs/90 3.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GoalVerb {
+    Set,
+    Pause,
+    Resume,
+    Clear,
+}
+
+/// The verb for `objective` / `paused`, given the goal Muse holds now
+/// (`(objective, status)` from its last `session/goalChanged`): the paused
+/// goal's own objective resumes it rather than setting it again.
+fn goal_verb(held: Option<(&str, &str)>, objective: Option<&str>, paused: bool) -> GoalVerb {
+    match (objective, paused) {
+        (None, _) => GoalVerb::Clear,
+        (Some(_), true) => GoalVerb::Pause,
+        (Some(objective), false) if held.is_some_and(|(held, status)| held.trim() == objective.trim() && status == "paused") => GoalVerb::Resume,
+        (Some(_), false) => GoalVerb::Set,
     }
 }
 
@@ -343,8 +364,25 @@ pub fn dispatch(
         }
         // Muse's plan mode is a skill the prompt reaches (`PlanMode::Skill`):
         // there is no mode to switch, so the command is never offered.
-        // No native goal on Muse: the app judges its goals itself.
-        Command::SetGoal { .. } => Err(ProviderError::unsupported("set-goal", "Muse holds no native goal; the app judges it after each turn")),
+        // Muse's own goal (docs/90 3.8, probed in docs/90-evidence/3.8):
+        // Baaz drives it, so Baaz's pill and Muse's goal card are one state.
+        // An objective that is the paused goal's own resumes it; any other
+        // sets it; `paused` pauses; no objective clears.
+        Command::SetGoal { request_id, session_id, objective, paused } => {
+            let mut held: Option<(String, String)> = None;
+            fold.with_fold(&mut |fold| {
+                held = fold.side(&session_id).and_then(|side| side.goal.as_ref()).map(|goal| (goal.objective.clone(), goal.status.clone()));
+            });
+            let held = held.as_ref().map(|(objective, status)| (objective.as_str(), status.as_str()));
+            let result = match goal_verb(held, objective.as_deref(), paused) {
+                GoalVerb::Clear => client.goal_clear(&GoalClearParams { command_id: request_id, session_id }),
+                GoalVerb::Pause => client.goal_pause(&GoalPauseParams { command_id: request_id, session_id }),
+                GoalVerb::Resume => client.goal_resume(&GoalResumeParams { command_id: request_id, session_id }),
+                GoalVerb::Set => client.goal_set(&GoalSetParams { command_id: request_id, objective: objective.unwrap_or_default(), session_id }),
+            };
+            result.map_err(transport_error)?;
+            Ok(Ack::Accepted)
+        }
         Command::SetPlanMode { .. } => Err(ProviderError::unsupported(
             "set-plan-mode",
             "Muse plans through its `plan` skill, reached by the prompt, not a mode",
@@ -699,6 +737,18 @@ pub fn page_direction(backward: bool) -> Option<ViewPageDirection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 3.8: Baaz's set, pause, resume and stop reach Muse's own
+    /// goal as its verbs.
+    #[test]
+    fn a_neutral_goal_command_is_one_of_muses_goal_verbs() {
+        assert_eq!(goal_verb(None, Some("x"), false), GoalVerb::Set);
+        assert_eq!(goal_verb(Some(("x", "active")), Some("x"), true), GoalVerb::Pause);
+        assert_eq!(goal_verb(Some(("x", "paused")), Some("x"), false), GoalVerb::Resume, "Resume on the pill");
+        assert_eq!(goal_verb(Some(("x", "paused")), Some("y"), false), GoalVerb::Set, "another goal");
+        assert_eq!(goal_verb(Some(("x", "complete")), Some("x"), false), GoalVerb::Set);
+        assert_eq!(goal_verb(Some(("x", "active")), None, false), GoalVerb::Clear);
+    }
 
     #[test]
     fn a_listed_row_and_a_read_map_onto_the_seam() {

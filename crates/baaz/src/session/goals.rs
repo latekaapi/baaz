@@ -4,14 +4,15 @@
 //! (`crate::goals`), so this half only starts, counts, pauses and stops.
 //!
 //! How a goal reaches the provider:
-//! * [`provider::ProviderTrait::GoalCommand`] (Codex): `SetGoal` with the
-//!   goal's words and its check; the provider keeps working toward it.
+//! * [`provider::ProviderTrait::GoalCommand`] (Codex, Muse since docs/90
+//!   3.8): `SetGoal` with the goal's words; the provider keeps working
+//!   toward it and wakes its own turns.
 //! * [`provider::ProviderTrait::GoalSlashCommand`] (Claude Code): its own
 //!   `/goal <words>` message, sent once the person's message that set it
 //!   has finished (held here until then, so a Stop can still drop it: the
 //!   CLI cannot take back a line it was given).
-//! * Anything else: the message alone; Baaz's own evaluator judges each
-//!   turn and sends the next.
+//! * Anything else (an ACP agent): the message alone; Baaz's own evaluator
+//!   (or, with none, the person) judges each turn and sends the next.
 //!
 //! Keyed by session id: the `goal` table (`baaz_core::db::goals`).
 
@@ -137,9 +138,11 @@ impl SessionRuntime {
         if provider.has(provider::ProviderTrait::GoalCommand) {
             self.send_goal_command(Some(native_text.clone()), false, cx);
         }
-        let opening = first.unwrap_or_else(|| {
-            if provider.has(provider::ProviderTrait::GoalSlashCommand) { String::new() } else { work_toward_text(&condition) }
-        });
+        // A provider whose own goal wakes its turn (Codex, Muse: probed in
+        // docs/90 2.11 and 3.8) needs no first words of Baaz's; a typed
+        // Claude goal's first message is its `/goal`.
+        let wakes_itself = provider.has(provider::ProviderTrait::GoalCommand) || provider.has(provider::ProviderTrait::GoalSlashCommand);
+        let opening = first.unwrap_or_else(|| if wakes_itself { String::new() } else { work_toward_text(&condition) });
         let slash = provider.has(provider::ProviderTrait::GoalSlashCommand).then(|| format!("/goal {native_text}"));
         if opening.is_empty() {
             // Typed: the provider's own goal is the first message, and it
@@ -235,9 +238,12 @@ impl SessionRuntime {
         let pending = goal.native_pending.take();
         self.save_goal(cx);
         if self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
+            // The provider's own goal, active again, wakes its turn (Codex,
+            // Muse: probed in docs/90 2.11 and 3.8): no words of Baaz's.
             self.send_goal_command(Some(native), false, cx);
+        } else {
+            self.send_or_queue(pending.unwrap_or(text), cx);
         }
-        self.send_or_queue(pending.unwrap_or(text), cx);
         cx.emit(RuntimeEvent::BannerChanged);
         cx.emit(SessionEvent::GoalChanged);
     }
