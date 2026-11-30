@@ -726,12 +726,10 @@ fn q4c_retry_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         baaz.update(cx, z4_seed_stored_codex);
     });
-    vc.update(|window, cx| {
-        baaz.update(cx, |harness, cx| harness.resume_quiet("s-codex-old".into(), window, cx));
-    });
-    vc.run_until_parked();
     // The reopen fails for real: the window sits on the inline
-    // failure with the first lane parked.
+    // failure with the first lane parked. (docs/90 1.1: the failing click
+    // is the first on the stored session — re-clicking an open session no
+    // longer reopens it at all.)
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&failing_factory("reopen down"));
@@ -788,8 +786,8 @@ fn q4c_retry_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
                 harness.registry.parked_ids();
             assert_eq!(
                 cached,
-                vec!["s-codex-old".to_owned()],
-                "only the failure-parked view remains: the discarded retry parks nothing new"
+                Vec::<String>::new(),
+                "the stored session never opened, and the discarded retry parks nothing new"
             );
         });
     });
