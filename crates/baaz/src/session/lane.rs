@@ -12,7 +12,7 @@
 //! The runtime owns the `Provider` handle and the drain task; dropping the
 //! runtime (never a view) hangs the child up.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
@@ -224,6 +224,11 @@ impl SessionRuntime {
         }
     }
 }
+
+/// What joins a provider turn's id to the number of a later part a
+/// mid-turn steer split off it (docs/90 1.4). Not a character any
+/// provider's turn ids carry.
+pub(crate) const STEER_PART_MARK: &str = "~steer-";
 
 impl SessionRuntime {
     /// A runtime over a provider session: the caller hands over an
@@ -451,6 +456,7 @@ impl SessionRuntime {
                 // once, together (docs/81 A F14).
                 let replaying = self.running.is_none() && !self.submitting && self.pending_optimistic.is_empty();
                 let deltas = self.reconcile_optimistic(deltas);
+                let deltas = self.split_steers(deltas, replaying);
                 let landed = self.store.apply_deltas(deltas);
                 if !landed.is_empty() {
                     self.announce_landed(&landed, cx);
@@ -1080,7 +1086,10 @@ impl SessionRuntime {
                         // the stop button up on a settled turn (W8c).
                         // Genuinely new work always carries a new turn id,
                         // exactly as on the muse lane.
-                        if !self.completed_turns.contains(id) && !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
+                        // A steer's later part (docs/90 1.4) continues the
+                        // running turn; the provider still finishes the turn
+                        // itself, so the part never takes `running`.
+                        if !self.completed_turns.contains(id) && !id.contains(STEER_PART_MARK) && !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
                             self.checkpoint_turn_started(id, cx);
                             self.running = Some(super::Running {
                                 turn_id: id.clone(),
@@ -1247,6 +1256,168 @@ impl SessionRuntime {
             vec![Delta::TurnRemoved { turn_id: turn_id.to_owned() }],
         );
         self.announce_landed(&removed, cx);
+    }
+
+    /// The id a mid-turn steer's later part of `turn_id` draws under.
+    pub(crate) fn steer_part_id(turn_id: &str, n: usize) -> String {
+        format!("{turn_id}{STEER_PART_MARK}{n}")
+    }
+
+    /// The turn drawing the running turn's newest work: its last steer part,
+    /// or the turn itself. `None` while no turn runs.
+    pub(crate) fn live_turn_id(&self) -> Option<String> {
+        let running = self.running.as_ref()?;
+        Some(
+            self.steer_splits
+                .get(&running.turn_id)
+                .and_then(|parts| parts.last())
+                .map_or_else(|| running.turn_id.clone(), |(_, id)| id.clone()),
+        )
+    }
+
+    /// docs/90 1.4 (F-073, F-019): a user turn the provider echoes while
+    /// one of its assistant turns is still open and already holds work (a
+    /// Codex steer echoed as a `userMessage` of the same turn; any provider
+    /// that echoes a steer mid-turn) splits that turn where the steer came:
+    /// the bubble lands after what the turn had drawn, and everything the
+    /// turn does from then on — the answer to the steer, approval cards —
+    /// lands in a new part after the bubble (`<turn><STEER_PART_MARK><n>`).
+    /// Before, the later work joined the turn above the bubble, the turn
+    /// no longer last read as settled and folded, and an approval card
+    /// inside it was drawn where nobody looked.
+    ///
+    /// The provider keeps addressing its own turn with whole-turn block
+    /// indexes: each indexed delta goes to the part holding that index,
+    /// shifted to the part's own count. The turn's finish stays on the turn
+    /// itself (its ledger row, byline and goal count are one per provider
+    /// turn); a part still empty at the finish leaves. An empty open turn is
+    /// `reconcile_optimistic`'s case and is left to it.
+    ///
+    /// Only the running turn splits (or one this live batch opened): a
+    /// replayed history, and a provider whose finished turns carry no
+    /// finish delta (Muse settles by lifecycle event), never do.
+    fn split_steers(&mut self, deltas: Vec<Delta>, replaying: bool) -> Vec<Delta> {
+        let has_work = deltas.iter().any(|delta| matches!(delta, Delta::TurnStarted { turn: Turn::User { .. } }))
+            || !self.steer_splits.is_empty();
+        if !has_work {
+            return deltas;
+        }
+        // Blocks each open assistant turn holds, whole-turn, as this batch
+        // goes: the store's parts plus what the batch added before.
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut finished: HashSet<String> = HashSet::new();
+        let mut started_here: HashSet<String> = HashSet::new();
+        let running = self.running.as_ref().map(|running| running.turn_id.clone());
+        let mut open: Option<String> = None;
+        if let Some(session) = self.store.session() {
+            for turn in &session.turns {
+                if let Turn::Assistant { id, blocks, .. } = turn {
+                    let base = id.split(STEER_PART_MARK).next().unwrap_or(id).to_owned();
+                    *counts.entry(base.clone()).or_default() += blocks.len();
+                    if !id.contains(STEER_PART_MARK) {
+                        open = Some(base);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(deltas.len() + 2);
+        for delta in deltas {
+            match delta {
+                Delta::TurnStarted { turn: Turn::Assistant { ref id, .. } } => {
+                    counts.entry(id.clone()).or_default();
+                    started_here.insert(id.clone());
+                    open = Some(id.clone());
+                    out.push(delta);
+                }
+                Delta::TurnStarted { turn: Turn::User { .. } } => {
+                    let split = open.clone().filter(|id| {
+                        let live = running.as_deref() == Some(id.as_str()) || (!replaying && started_here.contains(id));
+                        live && !finished.contains(id) && !self.completed_turns.contains(id) && counts.get(id).copied().unwrap_or(0) > 0
+                    });
+                    out.push(delta);
+                    if let Some(id) = split {
+                        let parts = self.steer_splits.entry(id.clone()).or_default();
+                        let part = Self::steer_part_id(&id, parts.len() + 1);
+                        parts.push((counts.get(&id).copied().unwrap_or(0), part.clone()));
+                        out.push(Delta::TurnStarted {
+                            turn: Turn::Assistant { id: part, blocks: Vec::new(), meta: aui_protocol::TurnMeta::default(), timestamp: None },
+                        });
+                    }
+                }
+                Delta::BlockAdded { turn_id, block } => {
+                    let at = counts.get(&turn_id).copied().unwrap_or(0);
+                    *counts.entry(turn_id.clone()).or_default() += 1;
+                    let (turn_id, _) = self.steer_part_for(&turn_id, at);
+                    out.push(Delta::BlockAdded { turn_id, block });
+                }
+                Delta::TextDelta { turn_id, block_index, text } => {
+                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    out.push(Delta::TextDelta { turn_id, block_index, text });
+                }
+                Delta::ThinkingDelta { turn_id, block_index, text } => {
+                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    out.push(Delta::ThinkingDelta { turn_id, block_index, text });
+                }
+                Delta::ToolOutputDelta { turn_id, block_index, text } => {
+                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    out.push(Delta::ToolOutputDelta { turn_id, block_index, text });
+                }
+                Delta::BlockUpdated { turn_id, block_index, block } => {
+                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    out.push(Delta::BlockUpdated { turn_id, block_index, block });
+                }
+                Delta::BlockRemoved { turn_id, block_index } => {
+                    if let Some(count) = counts.get_mut(&turn_id) {
+                        *count = count.saturating_sub(1);
+                    }
+                    let (part, index) = self.steer_part_for(&turn_id, block_index);
+                    // Later parts start one block earlier in the turn now.
+                    if let Some(parts) = self.steer_splits.get_mut(&turn_id) {
+                        for (offset, _) in parts.iter_mut().filter(|(offset, _)| *offset > block_index) {
+                            *offset -= 1;
+                        }
+                    }
+                    out.push(Delta::BlockRemoved { turn_id: part, block_index: index });
+                }
+                Delta::TurnFinished { turn_id, meta } => {
+                    finished.insert(turn_id.clone());
+                    if let Some(parts) = self.steer_splits.remove(&turn_id) {
+                        for (_, part) in parts {
+                            let empty = self
+                                .store
+                                .session()
+                                .and_then(|session| session.turns.iter().find(|turn| turn.id() == part).map(|turn| turn.blocks().is_empty()))
+                                .unwrap_or(true)
+                                && !out.iter().any(|delta| matches!(delta, Delta::BlockAdded { turn_id, .. } if *turn_id == part));
+                            if empty {
+                                out.push(Delta::TurnRemoved { turn_id: part });
+                            }
+                        }
+                    }
+                    out.push(Delta::TurnFinished { turn_id, meta });
+                }
+                Delta::TurnRemoved { turn_id } => {
+                    // The turn's parts leave with it.
+                    if let Some(parts) = self.steer_splits.remove(&turn_id) {
+                        for (_, part) in parts {
+                            out.push(Delta::TurnRemoved { turn_id: part });
+                        }
+                    }
+                    out.push(Delta::TurnRemoved { turn_id });
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    /// Where whole-turn block `index` of `turn_id` lives: the steer part
+    /// holding it and its index there, or the turn itself.
+    fn steer_part_for(&self, turn_id: &str, index: usize) -> (String, usize) {
+        self.steer_splits
+            .get(turn_id)
+            .and_then(|parts| parts.iter().rev().find(|(offset, _)| *offset <= index))
+            .map_or_else(|| (turn_id.to_owned(), index), |(offset, part)| (part.clone(), index - offset))
     }
 
     /// Reconcile the provider's own user turns with the optimistic bubbles
@@ -5451,6 +5622,136 @@ mod tests {
             None => std::env::remove_var("BAAZ_STATE_DIR"),
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 1.4 (F-073, F-019): the recorded failing worker
+    /// (`rollout-2026-11-30T11-00-51-01a22aef…`, J4): Codex turn
+    /// `01a22aef-3f1d-…` ran tools, the lead's `task_send` was echoed as a
+    /// `userMessage` of the same turn at 05:44:36, the turn went on (an
+    /// answer, a command) and at 05:44:51 called `session_search`, whose
+    /// approval card was never seen. The card must land after the steer
+    /// bubble, in the live part of the turn, and the part before the steer
+    /// keeps its own blocks (a late update to one of them stays there).
+    #[gpui::test]
+    fn a_steer_mid_turn_draws_the_rest_of_the_turn_below_it(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let send = |deltas: Vec<Delta>| {
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+        };
+        let turn = "01a22aef-3f1d-72f0-abfa-1f7f951114d8";
+        let text = |words: &str| Block::Text { text: words.to_owned(), streaming: false };
+        send(vec![Delta::TurnStarted { turn: Turn::Assistant { id: turn.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }]);
+        vc.run_until_parked();
+        send(vec![
+            Delta::BlockAdded { turn_id: turn.into(), block: text("I'll read the approved plan in full, then run the existing tests.") },
+            Delta::BlockAdded { turn_id: turn.into(), block: text("All 37 existing tests pass after the normaliser extraction.") },
+            Delta::BlockAdded { turn_id: turn.into(), block: text("The pack validator now uses the shared normaliser.") },
+        ]);
+        vc.run_until_parked();
+        send(vec![Delta::TurnStarted {
+            turn: Turn::User {
+                id: "01a22afb-d324-7900-969c-0da94d0c8b20".into(),
+                text: "From session \"Designing Shareable Habit Packs\" (an agent, not the user): Scope addition".into(),
+                attachments: Vec::new(),
+                mentions: Vec::new(),
+                timestamp: None,
+            },
+        }]);
+        vc.run_until_parked();
+        send(vec![
+            Delta::BlockAdded { turn_id: turn.into(), block: text("I'll read the revised plan in full and check the link requirements.") },
+            // A late rewrite of a block from before the steer (whole-turn index 1).
+            Delta::BlockUpdated { turn_id: turn.into(), block_index: 1, block: text("All 37 existing tests pass (rechecked).") },
+            Delta::BlockAdded {
+                turn_id: turn.into(),
+                block: Block::Approval {
+                    id: "elicit-session-search".to_owned(),
+                    tool: "baaz/session_search".to_owned(),
+                    command: "session_search".to_owned(),
+                    reason: String::new(),
+                    cwd: String::new(),
+                    capabilities: Vec::new(),
+                    scope: aui_protocol::ApprovalScope::ThisCommand,
+                    body_kind: aui_protocol::ApprovalBodyKind::Command,
+                    state: aui_protocol::ApprovalState::Pending,
+                    rule: None,
+                    choices: Vec::new(),
+                    stages: Vec::new(),
+                    current_stage: None,
+                    badges: aui_protocol::ApprovalBadges::default(),
+                    feedback: None,
+                    resolved_by: None,
+                },
+            },
+        ]);
+        vc.run_until_parked();
+        let part = SessionRuntime::steer_part_id(turn, 1);
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            let session = rt.session().expect("a session");
+            let order: Vec<&str> = session.turns.iter().map(|t| t.id()).collect();
+            assert_eq!(order, vec![turn, "01a22afb-d324-7900-969c-0da94d0c8b20", part.as_str()], "steer, then the rest of the turn");
+            let blocks = |id: &str| session.turns.iter().find(|t| t.id() == id).expect("turn").blocks().to_vec();
+            assert_eq!(blocks(turn).len(), 3, "what came before the steer stays above it");
+            assert!(matches!(&blocks(turn)[1], Block::Text { text, .. } if text.contains("rechecked")), "a late update lands on its own block");
+            let after = blocks(&part);
+            assert_eq!(after.len(), 2);
+            assert!(matches!(after[1], Block::Approval { state: aui_protocol::ApprovalState::Pending, .. }), "the card is below the steer: {after:?}");
+            assert_eq!(rt.live_turn_id().as_deref(), Some(part.as_str()), "the live part is the one drawn unsettled");
+        });
+        send(vec![Delta::TurnFinished { turn_id: turn.into(), meta: TurnMeta::default() }]);
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert!(rt.running.is_none(), "the provider's finish stands the turn down");
+            assert_eq!(rt.session().expect("session").turns.len(), 3, "the part with work stays");
+        });
+    }
+
+    /// docs/90 1.4: no split where nothing is running — a new message after
+    /// a finished turn, a replayed history, a Muse turn settled with no
+    /// finish delta — and an empty part leaves at the turn's finish.
+    #[gpui::test]
+    fn only_the_running_turn_splits_on_an_echo(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let send = |deltas: Vec<Delta>| {
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+        };
+        let assistant = |id: &str| Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } };
+        let user = |id: &str| Delta::TurnStarted { turn: Turn::User { id: id.into(), text: "next".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } };
+        let text = |turn: &str| Delta::BlockAdded { turn_id: turn.into(), block: Block::Text { text: "done".into(), streaming: false } };
+        // A replayed history in one batch: a steer inside it splits nothing.
+        send(vec![assistant("h-1"), text("h-1"), user("hu-1"), text("h-1"), Delta::TurnFinished { turn_id: "h-1".into(), meta: TurnMeta::default() }]);
+        vc.run_until_parked();
+        // A finished live turn, then the next message: no split either.
+        send(vec![assistant("a-1")]);
+        vc.run_until_parked();
+        send(vec![text("a-1"), Delta::TurnFinished { turn_id: "a-1".into(), meta: TurnMeta::default() }]);
+        vc.run_until_parked();
+        send(vec![user("u-2")]);
+        vc.run_until_parked();
+        // A running turn whose echo is followed by a new turn of its own
+        // (no work after the steer in this turn): the empty part leaves.
+        send(vec![assistant("a-3")]);
+        vc.run_until_parked();
+        send(vec![text("a-3")]);
+        vc.run_until_parked();
+        send(vec![user("u-3")]);
+        vc.run_until_parked();
+        send(vec![Delta::TurnFinished { turn_id: "a-3".into(), meta: TurnMeta::default() }]);
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let order: Vec<String> = view.read(cx).rt(cx).session().expect("session").turns.iter().map(|t| t.id().to_owned()).collect();
+            assert_eq!(order, vec!["h-1", "hu-1", "a-1", "u-2", "a-3", "u-3"], "no parts but none needed: {order:?}");
+        });
     }
 
     #[gpui::test]

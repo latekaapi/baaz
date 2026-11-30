@@ -76,6 +76,10 @@ pub struct SessionRuntime {
     /// Turn ids this view already saw complete. A `turn/started` for one of
     /// them is the re-attach replay, not new work, and never marks running.
     pub(super) completed_turns: HashSet<String>,
+    /// docs/90 1.4 (F-073, F-019): a provider turn a mid-turn steer split,
+    /// by the provider's turn id: each later part's block offset in that
+    /// turn and the id it draws under. See `lane::split_steers`.
+    pub(super) steer_splits: HashMap<String, Vec<(usize, String)>>,
     /// Provider lane: submit-ack turn id → the id that turn streams under,
     /// from the adapter's `TurnIdentified` (Claude Code acks before the
     /// CLI names the turn). Everything keyed by an ack's id resolves
@@ -475,6 +479,7 @@ impl SessionRuntime {
             last_tick_secs: None,
             running: None,
             completed_turns: HashSet::new(),
+            steer_splits: HashMap::new(),
             turn_aliases: HashMap::new(),
             submitting: false,
             pending_optimistic: Vec::new(),

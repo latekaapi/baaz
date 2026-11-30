@@ -907,6 +907,9 @@ impl SessionView {
         // Read before the `'static` row closure below: replayed history
         // draws settled while nothing is live (see the `settled` flag).
         let idle = !self.runtime.read(cx).working();
+        // docs/90 1.4: the turn drawing the running work, by id — a running
+        // turn that a steer bubble follows is still live, never folded.
+        let live_turn = self.runtime.read(cx).live_turn_id();
         let folds = Rc::new(folds);
         let width_report = cx.entity().downgrade();
         // The wrapper is a flex column so the virtual list's own
@@ -1062,8 +1065,11 @@ impl SessionView {
                             // still arriving — leaving the last turn on its
                             // entrance animation dimmed the reply, its
                             // actions and its meta row forever.
-                            let settled =
-                                turn_ix != last_turn || crate::runtime::captures() || idle;
+                            let is_live = match &live_turn {
+                                Some(live) => turn.id() == live.as_str(),
+                                None => turn_ix == last_turn,
+                            };
+                            let settled = !is_live || crate::runtime::captures() || idle;
                             let item = item.child(transcript::turn_row(turn, row, settled, &folds, window, cx));
                             // docs/82 6.4: an undone turn ends in its note.
                             match folds.undone.get(turn.id()).filter(|_| last_of_turn) {
@@ -1251,11 +1257,17 @@ impl SessionView {
         };
         let last_turn = self.cached_turns.len().saturating_sub(1);
         let live_tail = self.runtime.read(cx).working() && !crate::runtime::captures();
+        // docs/90 1.4: live by the running turn's id, not by being last.
+        let live_turn = self.runtime.read(cx).live_turn_id();
         self.row_counts.truncate(from);
         let rows = Rc::make_mut(&mut self.rows);
         rows.truncate(offset);
         for (turn_ix, turn) in self.cached_turns.iter().enumerate().skip(from) {
-            let settled = turn_ix != last_turn || !live_tail;
+            let is_live = match &live_turn {
+                Some(live) => turn.id() == live.as_str(),
+                None => turn_ix == last_turn,
+            };
+            let settled = !is_live || !live_tail;
             let inputs = (settled, self.toggled_gen, fold);
             let n = match self.row_memo.get(turn.id()) {
                 Some(hit) if Rc::ptr_eq(&hit.turn, turn) && hit.inputs == inputs => hit.rows,
