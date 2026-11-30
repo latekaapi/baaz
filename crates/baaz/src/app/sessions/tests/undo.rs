@@ -34,7 +34,14 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             self.inner.connect(client)
         }
         fn capabilities(&self) -> provider::CapabilitySet {
-            self.inner.capabilities()
+            // Stops are recorded (docs/90 3.2), so the seam lets them
+            // through to `dispatch`.
+            let inner = self.inner.capabilities();
+            provider::CapabilitySet::new(std::array::from_fn(|i| {
+                let capability = provider::Capability::all()[i];
+                let state = if capability == provider::Capability::TurnControl { provider::CapabilityState::Native } else { inner.state(capability).clone() };
+                (capability, state)
+            }))
         }
         fn dispatch(&self, command: provider::Command) -> Result<provider::Ack, provider::ProviderError> {
             // A resume (docs/85 14.1's restart) echoes the session.
@@ -64,6 +71,12 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             if let provider::Command::SetGoal { objective, paused, .. } = &command {
                 let tag = if *paused { "goal-paused" } else { "goal" };
                 self.sent.lock().expect("sent").push((format!("{tag}:{}", objective.as_deref().unwrap_or("clear")), String::new()));
+            }
+            // A stop (docs/90 3.2) is recorded as `interrupt:<retract>`
+            // and taken; the turn ends when the test folds its end.
+            if let provider::Command::InterruptTurn { retract, .. } = &command {
+                self.sent.lock().expect("sent").push((format!("interrupt:{retract}"), String::new()));
+                return Ok(provider::Ack::Accepted);
             }
             if let provider::Command::SubmitInput { parts, display_text, .. } = &command {
                 let text: String = parts

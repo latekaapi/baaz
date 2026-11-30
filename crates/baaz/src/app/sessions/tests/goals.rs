@@ -288,3 +288,103 @@ fn a_relaunch_resends_a_running_goal_once(cx: &mut gpui::TestAppContext) {
     assert!(stored.resent);
     cleanup(&root, state);
 }
+
+/// A turn of the session starts and keeps running.
+fn start_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext, n: u32) {
+    use aui_protocol::{Turn, TurnMeta};
+    let session = vc.update(|_, cx| rt.read(cx).session_id.clone());
+    let deltas = vec![provider::Delta::TurnStarted { turn: Turn::Assistant { id: format!("goal-turn-{n}"), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }];
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(session), deltas }], cx)));
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "the turn runs");
+}
+
+fn sent_texts(sent: &super::undo::Sent) -> Vec<String> {
+    sent.lock().unwrap().iter().map(|s| s.0.clone()).collect()
+}
+
+/// Whether the transcript holds the goal's "Goal stopped" row.
+fn has_stopped_row(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext) -> bool {
+    vc.update(|_, cx| {
+        rt.read(cx).session().is_some_and(|session| {
+            session.turns.iter().any(|turn| match turn {
+                aui_protocol::Turn::Assistant { blocks, .. } => blocks.iter().any(|block| {
+                    matches!(block, aui_protocol::Block::Marker { text, .. } if text.starts_with(crate::session::goals::GOAL_STOPPED_PREFIX))
+                }),
+                _ => false,
+            })
+        })
+    })
+}
+
+/// docs/90 3.2 (F-035, F-076): Stop on the pill during the person's own
+/// turn ends the goal and nothing else — no interrupt, the provider's goal
+/// cleared, a row says so — and the person's next message (once) tells
+/// the agent it is over (F-078).
+#[gpui::test]
+fn stop_on_the_pill_ends_the_goal_and_never_the_turn(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-stop-codex");
+    let root = folder(&state.2, true);
+    with_check(&root, "false");
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, _) = session_with(cx, &root, factory);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Fix the parser and keep going until the tests pass".into(), cx)));
+    vc.run_until_parked();
+    start_turn(&rt, vc, 1);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    vc.run_until_parked();
+    let seen = sent_texts(&sent);
+    assert!(!seen.iter().any(|s| s.starts_with("interrupt:")), "the person's turn runs on: {seen:#?}");
+    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "still running");
+    assert!(seen.iter().any(|s| s == "goal:clear"), "Codex's own goal is cleared: {seen:#?}");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
+    assert!(has_stopped_row(&rt, vc), "a row says the goal stopped");
+    finish_turn(&rt, vc, 1, "Done with the parser.");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Now tidy the README".into(), cx)));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("And the changelog".into(), cx)));
+    vc.run_until_parked();
+    let seen = sent_texts(&sent);
+    let tidy = seen.iter().find(|s| s.starts_with("Now tidy the README")).expect("sent");
+    assert!(tidy.contains("the person stopped the goal \"the tests pass\""), "{tidy}");
+    let changelog = seen.iter().find(|s| s.starts_with("And the changelog")).expect("sent");
+    assert!(!changelog.contains("stopped the goal"), "told once: {changelog}");
+    cleanup(&root, state);
+}
+
+/// docs/90 3.2 on Claude Code: the provider's `/goal` waits for the
+/// person's message, so a Stop during it drops the `/goal` (nothing to
+/// clear, no interrupt). A goal whose `/goal` turn runs — Claude's own
+/// goal loop, the goal itself — is stopped without a retract and cleared
+/// with `/goal clear` after it; a typed `/goal clear` takes the same path.
+#[gpui::test]
+fn a_claude_goal_stop_drops_the_held_goal_or_clears_it_after_the_turn(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-stop-claude");
+    let root = folder(&state.2, true);
+    with_check(&root, "false");
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, ProviderId::ClaudeCode);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the notes and keep going until all 12 terms are in".into(), cx)));
+    vc.run_until_parked();
+    start_turn(&rt, vc, 1);
+    assert!(!sent_texts(&sent).iter().any(|s| s.starts_with("/goal")), "held until the message finishes");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    finish_turn(&rt, vc, 1, "Wrote three.");
+    let seen = sent_texts(&sent);
+    assert!(!seen.iter().any(|s| s.starts_with("/goal") || s.starts_with("interrupt:")), "the held /goal is dropped, the turn untouched: {seen:#?}");
+    // Again, past the person's turn: the `/goal` goes, its loop runs.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the notes and keep going until all 12 terms are in".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 2, "Wrote three.");
+    assert!(sent_texts(&sent).iter().any(|s| s.starts_with("/goal all 12 terms are in")), "sent once the message finished");
+    start_turn(&rt, vc, 3);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal clear".into(), cx)));
+    vc.run_until_parked();
+    let seen = sent_texts(&sent);
+    assert!(seen.iter().any(|s| s == "interrupt:false"), "the goal's own loop ends, without a retract: {seen:#?}");
+    assert!(!seen.iter().any(|s| s == "interrupt:true"), "{seen:#?}");
+    assert_eq!(seen.iter().filter(|s| *s == "/goal clear").count(), 1, "{seen:#?}");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
+    cleanup(&root, state);
+}

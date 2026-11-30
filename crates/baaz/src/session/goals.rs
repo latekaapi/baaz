@@ -7,7 +7,9 @@
 //! * [`provider::ProviderTrait::GoalCommand`] (Codex): `SetGoal` with the
 //!   goal's words and its check; the provider keeps working toward it.
 //! * [`provider::ProviderTrait::GoalSlashCommand`] (Claude Code): its own
-//!   `/goal <words>` message, queued behind the person's.
+//!   `/goal <words>` message, sent once the person's message that set it
+//!   has finished (held here until then, so a Stop can still drop it: the
+//!   CLI cannot take back a line it was given).
 //! * Anything else: the message alone; Baaz's own evaluator judges each
 //!   turn and sends the next.
 //!
@@ -17,6 +19,20 @@ use baaz_core::goals::{Detected, Goal, GoalState};
 use gpui::{AppContext as _, Context};
 
 use super::{RuntimeEvent, SessionEvent, SessionRuntime};
+
+/// The marker row's text after a stop: the prefix, then the condition. The
+/// row rides the `SessionStarted` marker kind, which nothing else in Baaz
+/// sends; the transcript draws it by this prefix (`crate::transcript`).
+pub(crate) const GOAL_STOPPED_PREFIX: &str = "Goal stopped: ";
+
+/// Whether `text` is one of the messages a goal sends on its own (its
+/// first words, a continue, a failing check, a provider's `/goal`).
+fn is_goal_message(text: &str) -> bool {
+    matches!(typed(text), Some(Typed::Set(_)))
+        || text.starts_with("Work toward this goal until it is met: ")
+        || text.starts_with("Keep going until the goal is met: ")
+        || text.starts_with("Baaz ran `")
+}
 
 /// The first words a goal sends on a provider that holds none natively.
 pub(crate) fn work_toward_text(condition: &str) -> String {
@@ -51,6 +67,14 @@ impl SessionRuntime {
         if let Some(typed) = typed(&text) {
             match typed {
                 Typed::Set(condition) => self.start_goal(condition, None, cx),
+                // With no goal of Baaz's to stop (a relaunch dropped it, or
+                // it was set outside Baaz), Claude Code's own `/goal clear`
+                // still reaches it.
+                Typed::Clear if !self.goal.as_ref().is_some_and(|g| g.state != GoalState::Stopped)
+                    && self.provider_kind().has(provider::ProviderTrait::GoalSlashCommand) =>
+                {
+                    self.submit(text, cx)
+                }
                 Typed::Clear => self.stop_goal(cx),
             }
             return;
@@ -88,13 +112,21 @@ impl SessionRuntime {
         let opening = first.unwrap_or_else(|| {
             if provider.has(provider::ProviderTrait::GoalSlashCommand) { String::new() } else { work_toward_text(&condition) }
         });
-        if !opening.is_empty() {
+        let slash = provider.has(provider::ProviderTrait::GoalSlashCommand).then(|| format!("/goal {native_text}"));
+        if opening.is_empty() {
+            // Typed: the provider's own goal is the first message, and it
+            // works on until it judges the goal met (probed: "Goal set: …",
+            // then the work, inside one turn).
+            if let Some(slash) = slash {
+                self.send_or_queue(slash, cx);
+            }
+        } else {
             self.submit(opening, cx);
-        }
-        if provider.has(provider::ProviderTrait::GoalSlashCommand) {
-            // Queued behind the message: the provider works on until it
-            // judges the goal met (probed: "Goal set: …", then the work).
-            self.submit(format!("/goal {native_text}"), cx);
+            // After the person's message, held here until it finishes
+            // ([`Self::goal_turn_ended`]), so Stop can drop it.
+            if let Some(goal) = self.goal.as_mut() {
+                goal.native_pending = slash;
+            }
         }
         cx.emit(RuntimeEvent::BannerChanged);
         cx.emit(SessionEvent::GoalChanged);
@@ -122,6 +154,12 @@ impl SessionRuntime {
         if goal.last_turn.as_deref() == Some(turn_id) {
             return;
         }
+        // The person's message that set the goal finished: the provider's
+        // own goal goes now.
+        if let Some(slash) = goal.native_pending.take() {
+            self.send_or_queue(slash, cx);
+        }
+        let Some(goal) = self.goal.as_mut() else { return };
         goal.last_turn = Some(turn_id.to_owned());
         goal.count_turn(meta.tokens_in + meta.tokens_out);
         goal.stall = None;
@@ -158,29 +196,108 @@ impl SessionRuntime {
         goal.tokens = 0;
         goal.same_failures = 0;
         let (native, text) = (goal.native_text(), goal.continue_text(None));
+        // Paused before the message that set it finished: the provider's
+        // own goal was never sent, so it goes now, as the next turn.
+        let pending = goal.native_pending.take();
         self.save_goal(cx);
         if self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
             self.send_goal_command(Some(native), false, cx);
         }
-        self.send_or_queue(text, cx);
+        self.send_or_queue(pending.unwrap_or(text), cx);
         cx.emit(RuntimeEvent::BannerChanged);
         cx.emit(SessionEvent::GoalChanged);
     }
 
-    /// Stop: the turn stops, the provider's own goal is cleared, the pill
-    /// goes.
+    /// Stop (the pill's, or a typed `/goal clear`): the goal ends and
+    /// nothing else does (docs/90 3.2, D9). The person's running turn and
+    /// its prompt stay; a goal message Baaz still holds is dropped; the
+    /// provider's own goal is cleared (Codex `SetGoal None`; Claude Code's
+    /// `/goal clear`, which the CLI runs after the running turn); a row
+    /// says the goal stopped, and the agent is told with the person's next
+    /// message. The composer's Stop still stops the turn.
+    ///
+    /// One turn is ended: Claude Code's own goal loop, which runs inside
+    /// the `/goal` turn until the goal is met (probed, docs/90-evidence/3.5:
+    /// a clear queued behind it waited through 13 iterations). That turn
+    /// is the goal, not the person's, so it stops without a retract.
     pub(crate) fn stop_goal(&mut self, cx: &mut Context<Self>) {
         let Some(goal) = self.goal.as_mut().filter(|g| g.state != GoalState::Stopped) else { return };
+        let settled = goal.state == GoalState::Met;
         goal.state = GoalState::Stopped;
+        goal.stop_told = false;
+        // Never sent: the provider never had it, so there is nothing to clear.
+        let unsent = goal.native_pending.take().is_some();
+        let condition = goal.condition.clone();
         self.save_goal(cx);
-        if self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
+        self.drop_held_goal_sends();
+        let provider = self.provider_kind();
+        if !settled && provider.has(provider::ProviderTrait::GoalCommand) {
             self.send_goal_command(None, false, cx);
         }
-        if self.turn_running() {
-            self.interrupt(cx);
+        if !settled && !unsent && provider.has(provider::ProviderTrait::GoalSlashCommand) {
+            if self.turn_running() && self.running_turn_is_goal_command() {
+                self.stop_turn_without_retract(cx);
+            }
+            self.send_or_queue("/goal clear".to_owned(), cx);
         }
+        self.note_goal_stopped(&condition, cx);
         cx.emit(RuntimeEvent::BannerChanged);
         cx.emit(SessionEvent::GoalChanged);
+    }
+
+    /// Goal messages still waiting for the session to start are dropped
+    /// (a Stop before the lane landed).
+    fn drop_held_goal_sends(&mut self) {
+        if let Some(queue) = self.start_queue() {
+            queue.sends.retain(|text| !is_goal_message(text));
+        }
+    }
+
+    /// Whether the newest submission, which the running turn is answering
+    /// on a provider that takes one line at a time, is one the goal sent
+    /// (its `/goal <condition>`, a continue): then the turn is the goal's
+    /// work, not the person's.
+    fn running_turn_is_goal_command(&self) -> bool {
+        self.store.last_command_text().is_some_and(is_goal_message)
+    }
+
+    /// End the running turn and keep what it wrote: no retract, so nothing
+    /// goes back to the composer.
+    fn stop_turn_without_retract(&mut self, cx: &mut Context<Self>) {
+        let command = provider::Command::InterruptTurn {
+            request_id: provider::new_request_id(),
+            session_id: self.session_id.clone(),
+            turn: self.running.as_ref().map(|r| r.turn_id.clone()),
+            retract: false,
+        };
+        self.provider_send(command, cx, |this, result, cx| {
+            if let Err(error) = result {
+                this.report_provider_error(&error, cx);
+            }
+        });
+    }
+
+    /// The transcript's one-line row: "Goal stopped · <condition>"
+    /// (rule 35: what Baaz did is drawn as a row, never a bubble).
+    fn note_goal_stopped(&mut self, condition: &str, cx: &mut Context<Self>) {
+        let id = format!("goal-stopped-{}", now());
+        let text = format!("{GOAL_STOPPED_PREFIX}{condition}");
+        self.append_client_block(&id, aui_protocol::Block::Marker { kind: aui_protocol::MarkerKind::SessionStarted, text });
+        cx.emit(RuntimeEvent::EntriesAppended);
+    }
+
+    /// The notice the person's next message carries after a stop, once
+    /// (F-078: a stopped goal kept steering the next turn). Never on a
+    /// `/` command, which the provider would no longer read as one.
+    pub(super) fn take_goal_stop_notice(&mut self, text: &str, cx: &mut Context<Self>) -> Option<String> {
+        if text.starts_with('/') {
+            return None;
+        }
+        let goal = self.goal.as_mut().filter(|g| g.state == GoalState::Stopped && !g.stop_told)?;
+        goal.stop_told = true;
+        let notice = goal.stopped_notice();
+        self.save_goal(cx);
+        Some(notice)
     }
 
     /// docs/87 18.10: the backend's own word on the goal

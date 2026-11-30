@@ -2745,6 +2745,13 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
     let p = cx.aui().colors;
     let row = marker_row(id);
     match kind {
+        // docs/90 3.2: the goal's stop rides this kind with its prefix
+        // (`session::goals::GOAL_STOPPED_PREFIX`): "Goal stopped" and the
+        // condition, said by Baaz in a row (rule 35).
+        MarkerKind::SessionStarted if text.starts_with(crate::session::goals::GOAL_STOPPED_PREFIX) => row
+            .glyph(IconName::X, None)
+            .text("Goal stopped ")
+            .strong(text.trim_start_matches(crate::session::goals::GOAL_STOPPED_PREFIX).to_owned()),
         MarkerKind::SessionStarted => row.glyph(IconName::Clock, None).text(text.to_owned()),
         MarkerKind::ContextCompacted => row.text(text.to_owned()),
         // The fold's own text already ends in the mode's label, so the row does

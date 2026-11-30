@@ -220,6 +220,17 @@ pub struct Goal {
     /// When the record last changed (ms).
     #[serde(default)]
     pub updated_at: i64,
+    /// A provider-held goal's own words not sent yet: Claude Code's
+    /// `/goal <condition>`, held by Baaz until the person's message that
+    /// set it has finished, so a Stop before then has nothing to take
+    /// back (docs/90 3.2: the CLI cannot take back a queued line). Never
+    /// stored: a relaunch has no turn to wait for.
+    #[serde(skip)]
+    pub native_pending: Option<String>,
+    /// A stopped goal whose stop the agent has been told of, on the
+    /// person's next message (docs/90 3.2, F-078).
+    #[serde(default)]
+    pub stop_told: bool,
 }
 
 impl Goal {
@@ -245,6 +256,8 @@ impl Goal {
             last_turn: None,
             resent: false,
             updated_at: now,
+            native_pending: None,
+            stop_told: false,
         }
     }
 
@@ -267,6 +280,13 @@ impl Goal {
             ),
             None => format!("Keep going until the goal is met: {}", self.condition),
         }
+    }
+
+    /// What the agent is told with the person's next message after the
+    /// goal was stopped (docs/90 3.2, F-078: a stopped goal kept steering
+    /// the next turn).
+    pub fn stopped_notice(&self) -> String {
+        format!("From Baaz (not the user): the person stopped the goal \"{}\". It is over: do not keep working toward it or check it.", self.condition)
     }
 
     /// The stall rules' nudge for a goal session (14.7, 15.4).
