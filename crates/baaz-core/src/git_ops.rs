@@ -80,6 +80,22 @@ pub struct Job {
     output: std::sync::mpsc::Receiver<(Vec<u8>, bool)>,
 }
 
+/// docs/90 1.7 (F-092): a job never leaves a zombie. A read that returns
+/// early — `read_tree` on a folder that is not a checkout gives up after
+/// `status` and drops its `diff` job — used to drop the `Child` unwaited,
+/// and every exited `git` stayed `<defunct>` (90 after a three-hour run,
+/// one per 15 s pane poll). Dropping a job now reaps a child that already
+/// exited, and kills and reaps one still running. After `finish` the child
+/// is already reaped and this does nothing.
+impl Drop for Job {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 /// Start `git <args>` in `root` without waiting. `stdin` is written and
 /// closed first when given (a commit message).
 pub fn spawn(program: &str, root: &Path, args: &[&str], stdin: Option<&str>, merge_stderr: bool) -> Option<Job> {
@@ -947,6 +963,37 @@ pub fn create_pr(root: &Path, base: &str, head: &str, title: &str, body: &str, d
 
 #[cfg(test)]
 mod tests {
+
+    /// docs/90 1.7: `read_tree` on a folder that is not a checkout, 20
+    /// times, leaves no `<defunct>` child of this process; a dropped job of
+    /// a still-running command is killed and reaped.
+    #[test]
+    fn reads_leave_no_zombie_children() {
+        let dir = std::env::temp_dir().join(format!("baaz-no-zombies-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a plain folder");
+        let zombies = || {
+            let out = Command::new("ps").args(["-o", "stat=", "-o", "ppid="]).arg("-A").output().expect("ps");
+            let me = std::process::id().to_string();
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|line| {
+                    let mut fields = line.split_whitespace();
+                    let stat = fields.next().unwrap_or("");
+                    stat.starts_with('Z') && fields.next() == Some(me.as_str())
+                })
+                .count()
+        };
+        let before = zombies();
+        for _ in 0..20 {
+            assert!(read_tree(&dir).is_none(), "not a checkout");
+        }
+        let slow = spawn("sleep", &dir, &["30"], None, false).expect("sleep starts");
+        drop(slow);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(zombies(), before, "no <defunct> child left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]
