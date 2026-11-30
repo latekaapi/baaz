@@ -209,13 +209,14 @@ fn tools_list_advertises_every_tool_with_schemas() {
             "{name} is described"
         );
         assert!(tool.get("inputSchema").is_some(), "{name} has a schema");
-        // Only the looking tools claim `readOnlyHint` (Read-only lets
-        // them run on Codex and Muse); every acting one carries none.
+        // Only the reads claim `readOnlyHint` (Read-only lets them run on
+        // Codex and Muse); every acting one carries none (docs/90 2.1).
         let read_only = tool.pointer("/annotations/readOnlyHint") == Some(&json!(true));
-        assert_eq!(read_only, mcp_bridge::READ_ONLY_TOOL_NAMES.contains(&name), "{name}: {tool}");
+        let class = mcp_bridge::classes::entry(name).map(|entry| entry.class);
+        assert_eq!(read_only, class == Some(mcp_bridge::classes::ToolClass::Read), "{name}: {tool}");
     }
     for acting in ["terminal_open", "terminal_run", "terminal_send", "terminal_close", "browser_act", "browser_run"] {
-        assert!(!mcp_bridge::READ_ONLY_TOOL_NAMES.contains(&acting), "{acting} acts");
+        assert_eq!(mcp_bridge::classes::entry(acting).map(|entry| entry.class), Some(mcp_bridge::classes::ToolClass::Act), "{acting} acts");
     }
     let run = tools.iter().find(|tool| tool.get("name") == Some(&json!("terminal_run"))).expect("run");
     assert!(

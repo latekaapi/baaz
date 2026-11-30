@@ -802,9 +802,14 @@ impl TerminalService {
         // thread (baaz.db and the transcript store stay off this one).
         if super::memory_tools::MEMORY_TOOL_NAMES.contains(&job.tool.as_str()) {
             let Job { id, tool, params, reply, .. } = job;
-            std::thread::spawn(move || match super::memory_tools::handle(&tool, &params, &root.to_string_lossy(), &session) {
-                Ok(result) => send(&reply, &id, true, result),
-                Err(error) => send(&reply, &id, false, json!({"error": error})),
+            std::thread::spawn(move || {
+                let root = root.to_string_lossy();
+                // docs/90 2.1: a Read-only worker reads only its lead's project.
+                let limit = matches!(tool.as_str(), "session_search" | "session_read").then(|| super::memory_tools::read_limit(&session, &root)).flatten();
+                match super::memory_tools::handle(&tool, &params, &root, &session, limit.as_deref()) {
+                    Ok(result) => send(&reply, &id, true, result),
+                    Err(error) => send(&reply, &id, false, json!({"error": error})),
+                }
             });
             return;
         }

@@ -9,6 +9,7 @@ repository.workspace = true
 description = "Baaz's tools spoken as MCP: a stdio JSON-RPC bridge any MCP-speaking provider can spawn."
 
 [dependencies]
+aui-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

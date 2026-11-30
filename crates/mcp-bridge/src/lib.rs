@@ -23,6 +23,8 @@ pub mod memory;
 pub mod pane;
 /// The orchestration relay: delegate to other agents; workers report back.
 pub mod orchestra;
+/// One classification for every tool (docs/90 2.1, rule 33).
+pub mod classes;
 
 /// Protocol version the probe server answered with, and this bridge keeps.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -306,6 +308,34 @@ fn tool_search_def() -> Value {
     })
 }
 
+/// Every Baaz tool family for the session `target` names, with their
+/// steering as the bridge's `instructions` (`mcp-bridge --terminal`).
+pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::TerminalTarget) {
+    registry.set_instructions(format!(
+        "{}\n{}\n{}\n{}\n{}",
+        terminal::INSTRUCTIONS,
+        browser::INSTRUCTIONS,
+        memory::INSTRUCTIONS,
+        pane::INSTRUCTIONS,
+        orchestra::INSTRUCTIONS
+    ));
+    terminal::register_terminal_tools(registry, target);
+    browser::register_browser_tools(registry, target);
+    memory::register_memory_tools(registry, target);
+    pane::register_pane_tools(registry, target);
+    orchestra::register_orchestra_tools(registry, target);
+}
+
+/// The diagnostic `ping`, which every bridge serves.
+pub fn register_ping(registry: &mut ToolRegistry) -> Result<(), RegistryError> {
+    registry.register(
+        "ping",
+        "Diagnostic ping: replies PONG so the bridge can be smoke-tested by hand.",
+        json!({"type": "object", "properties": {}}),
+        |_| Ok(ToolOutcome::text("PONG")),
+    )
+}
+
 /// Build the `{"mcpServers":{...}}` config value for this server.
 ///
 /// `server_name` is the provider-side name (the probe used `"baazprobe"`),
@@ -412,45 +442,6 @@ fn initialize_result(registry: &ToolRegistry) -> Value {
     result
 }
 
-/// The bridge tools that only look — list, read, screen, open a page,
-/// read the console and network, screenshot — advertised with the MCP `readOnlyHint`
-/// annotation. Codex runs an annotated tool without an approval and Muse
-/// allows it by policy (`allow:mcp_read_only_hint`), so in Read-only these
-/// keep working while every other bridge tool — unannotated — is refused.
-/// The same split as Claude Code's Read-only deny list
-/// (`provider_claude_code::argv::READ_ONLY_DENIED_BRIDGE_TOOLS`). Named,
-/// never defaulted: a new tool is acting until it is listed here.
-pub const READ_ONLY_TOOL_NAMES: [&str; 21] = [
-    "terminal_list",
-    "terminal_read",
-    "terminal_screen",
-    "browser_tabs",
-    "browser_navigate",
-    "browser_snapshot",
-    "browser_read",
-    "browser_screenshot",
-    "browser_wait",
-    "browser_fetch",
-    "browser_console",
-    "browser_network",
-    "browser_errors",
-    // docs/85 13.1, 13.2, 13.4: show in the pane, read Changes, read the PR.
-    "pane_show",
-    "changes_read",
-    "pr_status",
-    // docs/85 14.2: the reads, and a worker's own report and escalation
-    // (a reviewer in Read-only must still be able to finish its task).
-    "agents_available",
-    "task_status",
-    "task_wait",
-    "report",
-    "escalate",
-];
-
-/// The bridge tools that can change something beyond the page's view, advertised
-/// with `destructiveHint`.
-pub const DESTRUCTIVE_TOOL_NAMES: [&str; 3] = ["browser_act", "browser_run", "browser_upload"];
-
 fn tools_list_result(registry: &ToolRegistry) -> Value {
     let mut tools: Vec<Value> = registry
         .listed()
@@ -460,11 +451,11 @@ fn tools_list_result(registry: &ToolRegistry) -> Value {
                 "description": t.description,
                 "inputSchema": t.input_schema,
             });
-            if READ_ONLY_TOOL_NAMES.contains(&t.name.as_str()) {
-                tool["annotations"] = json!({"readOnlyHint": true});
-            }
-            if DESTRUCTIVE_TOOL_NAMES.contains(&t.name.as_str()) {
-                tool["annotations"] = json!({"destructiveHint": true});
+            // docs/90 2.1: derived from the one table, never a hand list.
+            // A tool the table does not class advertises nothing, which MCP
+            // reads as acting (and the ratchet test refuses).
+            if let Some(entry) = classes::entry(&t.name) {
+                tool["annotations"] = entry.annotations();
             }
             tool
         })

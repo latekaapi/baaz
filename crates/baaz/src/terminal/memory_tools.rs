@@ -14,11 +14,12 @@ use serde_json::{json, Value};
 pub const MEMORY_TOOL_NAMES: [&str; 5] = ["session_search", "session_read", "memory_save", "memory_edit", "code_find"];
 
 /// Answer one call. `root` is the calling session's project root and
-/// `session` its id.
-pub fn handle(tool: &str, params: &Value, root: &str, session: &str) -> Result<Value, String> {
+/// `session` its id; `limit`, when set, the one project its past-session
+/// reads may reach ([`read_limit`]).
+pub fn handle(tool: &str, params: &Value, root: &str, session: &str, limit: Option<&Path>) -> Result<Value, String> {
     match tool {
-        "session_search" => search(params, root),
-        "session_read" => read(params, session),
+        "session_search" => search(params, root, limit),
+        "session_read" => read(params, session, limit),
         "memory_save" => save(params, root),
         "memory_edit" => edit(params, root),
         "code_find" => code_find(params, root),
@@ -26,14 +27,36 @@ pub fn handle(tool: &str, params: &Value, root: &str, session: &str) -> Result<V
     }
 }
 
-fn search(params: &Value, root: &str) -> Result<Value, String> {
+/// docs/90 2.1, D36: the project a Read-only worker's (a reviewer's or a
+/// helper's) `session_search` and `session_read` are limited to — its
+/// lead's. Cross-project reads are a lead's tool for finding earlier work,
+/// not a worker's. `None` for any other session. Reads baaz.db: call it
+/// off the UI thread.
+pub fn read_limit(session: &str, root: &str) -> Option<std::path::PathBuf> {
+    let worker = session.to_owned();
+    let task = baaz_core::db::read(baaz_core::db::path(), move |opened| baaz_core::db::tasks::for_worker(&opened.conn, &worker).ok().flatten()).flatten()?;
+    let lead = task.lead_session.clone();
+    let lead_workspace = baaz_core::db::read(baaz_core::db::path(), move |opened| baaz_core::session_tools::facts_from_db(&opened.conn, &lead))
+        .flatten()
+        .and_then(|facts| facts.workspace);
+    limit_for(task.role, lead_workspace.as_deref(), root)
+}
+
+/// [`read_limit`]'s rule: a worker that does not write reads its lead's
+/// project (its own folder's when the lead's is unknown).
+fn limit_for(role: baaz_core::tasks::Role, lead_workspace: Option<&str>, root: &str) -> Option<std::path::PathBuf> {
+    (!role.writes()).then(|| baaz_core::providers::main_repo_root(Path::new(lead_workspace.unwrap_or(root))))
+}
+
+fn search(params: &Value, root: &str, limit: Option<&Path>) -> Result<Value, String> {
     let queries: Vec<String> = params
         .get("queries")
         .and_then(Value::as_array)
         .map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default();
-    let all = params.get("scope").and_then(Value::as_str) == Some("all");
-    let project = baaz_core::providers::main_repo_root(Path::new(root));
+    // A limited worker searches its lead's project, whatever scope it asks.
+    let all = limit.is_none() && params.get("scope").and_then(Value::as_str) == Some("all");
+    let project = limit.map(Path::to_path_buf).unwrap_or_else(|| baaz_core::providers::main_repo_root(Path::new(root)));
     let in_project = move |folder: &str| baaz_core::providers::main_repo_root(Path::new(folder)) == project;
     // Each phrasing's words, then the digests that mention them (12.4).
     let state = crate::store::support_dir();
@@ -93,7 +116,21 @@ fn write_preview(state: &Path, found: &baaz_core::session_tools::Found) -> Optio
     Some(path)
 }
 
-fn read(params: &Value, current: &str) -> Result<Value, String> {
+fn read(params: &Value, current: &str, limit: Option<&Path>) -> Result<Value, String> {
+    let facts = |id: &str| {
+        let lookup = id.to_owned();
+        baaz_core::db::read(baaz_core::db::path(), move |opened| baaz_core::session_tools::facts_from_db(&opened.conn, &lookup)).flatten()
+    };
+    read_with(params, current, limit, &facts)
+}
+
+/// `session_read` with its session lookup passed in (`facts`).
+fn read_with(
+    params: &Value,
+    current: &str,
+    limit: Option<&Path>,
+    facts: &dyn Fn(&str) -> Option<baaz_core::session_tools::Facts>,
+) -> Result<Value, String> {
     // Agents spell the id's key their own way (seen live: `sessionId`).
     let session = ["session", "sessionId", "session_id", "id"]
         .iter()
@@ -101,13 +138,11 @@ fn read(params: &Value, current: &str) -> Result<Value, String> {
         .unwrap_or(current)
         .to_owned();
     let query = params.get("query").and_then(Value::as_str).map(str::to_owned);
-    let lookup = session.clone();
-    let facts = baaz_core::db::read(baaz_core::db::path(), move |opened| baaz_core::session_tools::facts_from_db(&opened.conn, &lookup))
-        .flatten()
-        .ok_or_else(|| format!("no session {session} in Baaz"))?;
+    let facts = facts(&session).ok_or_else(|| format!("no session {session} in Baaz"))?;
     if facts.excluded {
         return Err("that is a side session; it has nothing to read".into());
     }
+    within_limit(limit, &session, current, facts.workspace.as_deref())?;
     let state = crate::store::support_dir();
     // A session Baaz never opened (or one the provider has moved past) is
     // read from the provider's own file (docs/87 18.7), text only.
@@ -117,6 +152,16 @@ fn read(params: &Value, current: &str) -> Result<Value, String> {
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Baaz cannot read that session's turns (it keeps none, and the provider left no file Baaz can read)".to_owned())?;
     Ok(json!({"session": session, "title": facts.title, "provider": facts.provider, "turns": baaz_core::session_tools::read(&turns, query.as_deref())}))
+}
+
+/// Refuse a limited worker's read of a session outside its lead's project
+/// ([`read_limit`]); its own session is always its to read.
+fn within_limit(limit: Option<&Path>, session: &str, current: &str, workspace: Option<&str>) -> Result<(), String> {
+    let Some(limit) = limit else { return Ok(()) };
+    if session == current || workspace.is_some_and(|folder| baaz_core::providers::main_repo_root(Path::new(folder)) == limit) {
+        return Ok(());
+    }
+    Err("a reviewer or helper reads only its lead's project's sessions; that session is in another project".into())
 }
 
 /// docs/85 12.6: one watched index per project (by main repo), made on the
@@ -184,27 +229,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         let root = repo.to_string_lossy().into_owned();
-        let saved = handle("memory_save", &json!({"title": "Release day", "description": "When releases go out", "type": "project", "body": "Releases go out on Thursdays."}), &root, "s").unwrap();
+        let saved = handle("memory_save", &json!({"title": "Release day", "description": "When releases go out", "type": "project", "body": "Releases go out on Thursdays."}), &root, "s", None).unwrap();
         assert_eq!(saved["saved"], "Release day");
         assert_eq!(saved["scope"], "project memory");
         let path = std::path::PathBuf::from(saved["path"].as_str().unwrap());
         assert!(path.is_file());
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         assert!(!path.starts_with(home.join(".claude")), "a test never writes the owner's memory: {}", path.display());
-        handle("memory_edit", &json!({"title": "Release day", "body": "Releases go out on Fridays."}), &root, "s").unwrap();
+        handle("memory_edit", &json!({"title": "Release day", "body": "Releases go out on Fridays."}), &root, "s", None).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("Fridays"));
-        let removed = handle("memory_edit", &json!({"title": "Release day", "delete": true}), &root, "s").unwrap();
+        let removed = handle("memory_edit", &json!({"title": "Release day", "delete": true}), &root, "s", None).unwrap();
         assert_eq!(removed["removed"], "Release day");
         assert!(!path.exists());
-        assert!(handle("memory_save", &json!({"title": "x", "type": "gossip", "body": "y"}), &root, "s").is_err());
-        assert!(handle("session_search", &json!({"queries": []}), &root, "s").is_err(), "phrasings are required");
+        assert!(handle("memory_save", &json!({"title": "x", "type": "gossip", "body": "y"}), &root, "s", None).is_err());
+        assert!(handle("session_search", &json!({"queries": []}), &root, "s", None).is_err(), "phrasings are required");
         // code_find over the same throwaway repo (12.6).
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::write(repo.join("src/lib.rs"), "pub fn release_day() -> u8 { 4 }\n").unwrap();
-        let found = handle("code_find", &json!({"query": "release_day", "kind": "symbol"}), &root, "s").unwrap();
+        let found = handle("code_find", &json!({"query": "release_day", "kind": "symbol"}), &root, "s", None).unwrap();
         assert_eq!(found["results"][0]["path"], "src/lib.rs");
         assert!(found["results"][0]["kind"].as_str().unwrap().starts_with("definition"), "{found}");
-        assert!(handle("code_find", &json!({"query": "x", "kind": "regex"}), &root, "s").is_err());
+        assert!(handle("code_find", &json!({"query": "x", "kind": "regex"}), &root, "s", None).is_err());
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// docs/90 2.1, D36: a reviewer or helper reads only its lead's
+    /// project's sessions — another project's is refused before anything
+    /// is read, its own session and its lead's project's stay readable, and
+    /// a writer or a lead is not limited.
+    #[test]
+    fn a_read_only_workers_session_read_stays_in_its_leads_project() {
+        use baaz_core::tasks::Role;
+        let base = std::env::temp_dir().join(format!("baaz-read-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (lead_repo, other_repo) = (base.join("lead"), base.join("other"));
+        for repo in [&lead_repo, &other_repo] {
+            std::fs::create_dir_all(repo.join(".git")).unwrap();
+        }
+        let (lead, other) = (lead_repo.to_string_lossy().into_owned(), other_repo.to_string_lossy().into_owned());
+        let limit = limit_for(Role::Reviewer, Some(&lead), "/elsewhere").expect("a reviewer is limited");
+        assert_eq!(limit, baaz_core::providers::main_repo_root(&lead_repo));
+        assert_eq!(limit_for(Role::Helper, None, &lead), Some(limit.clone()), "a helper too; its own folder when the lead's is unknown");
+        assert_eq!(limit_for(Role::Writer, Some(&lead), &lead), None, "a writer is not limited");
+        let facts = |id: &str| {
+            Some(baaz_core::session_tools::Facts {
+                provider: "codex".into(),
+                title: id.into(),
+                workspace: Some(if id == "theirs" { other.clone() } else { lead.clone() }),
+                updated_ms: None,
+                digest: String::new(),
+                excluded: false,
+            })
+        };
+        let refused = read_with(&json!({"session": "theirs"}), "me", Some(&limit), &facts).unwrap_err();
+        assert!(refused.contains("lead's project"), "{refused}");
+        assert_eq!(within_limit(None, "theirs", "lead", Some(&other)), Ok(()), "a lead is not limited");
+        assert_eq!(within_limit(Some(&limit), "ours", "me", Some(&lead)), Ok(()));
+        assert_eq!(within_limit(Some(&limit), "me", "me", Some(&other)), Ok(()), "its own session");
+        assert!(within_limit(Some(&limit), "theirs", "me", None).is_err(), "an unknown folder is not the lead's");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

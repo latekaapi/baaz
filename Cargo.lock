@@ -5046,6 +5046,7 @@ dependencies = [
 name = "mcp-bridge"
 version = "0.1.0"
 dependencies = [
+ "aui-protocol",
  "serde",
  "serde_json",
 ]
