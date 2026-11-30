@@ -44,9 +44,9 @@ pub(crate) fn typed(text: &str) -> Option<Typed> {
 }
 
 impl SessionRuntime {
-    /// The person's message, sent: a clear end in it sets the goal, a
-    /// possible one offers the chip (15.1). A typed `/goal` is the goal
-    /// itself.
+    /// The person's message, sent: an explicit form in it sets the goal
+    /// ([`baaz_core::goals::detect`], docs/90 3.1), a possible end offers
+    /// the chip (15.1). A typed `/goal` is the goal itself.
     pub(crate) fn send_with_goal(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(typed) = typed(&text) {
             match typed {
@@ -361,6 +361,8 @@ mod tests {
     #[test]
     fn a_typed_goal_line_sets_or_clears() {
         assert_eq!(typed("/goal the tests pass"), Some(Typed::Set("the tests pass".into())));
+        // H2, as typed in the acceptance run (docs/90 3.1's positive).
+        assert_eq!(typed("/goal make the lighthouse score 100 on all pages"), Some(Typed::Set("make the lighthouse score 100 on all pages".into())));
         assert_eq!(typed("/goal clear"), Some(Typed::Clear));
         assert_eq!(typed("/goal"), None, "no condition");
         assert_eq!(typed("/goals pass"), None, "another word");

@@ -2,10 +2,13 @@
 //! every provider, with one pill. The pure half: what a message asks for,
 //! the goal's record, its limits, the usage-limit wait, its progress note.
 //!
-//! * **Detection is a fixed phrase list** ([`detect`]): a clear end
-//!   ("until …", "keep going …", "don't stop until …", "all N …") sets the
-//!   goal; a weaker one ("make … pass", "get … working") only offers a chip
-//!   and sets nothing by itself.
+//! * **A goal starts only from an explicit form** ([`detect`], docs/90 3.1):
+//!   "keep going until …", "keep working until …", "don't / do not stop
+//!   until …" followed by a clause (and `/goal <condition>`, typed). Never
+//!   from a bare "until" or "keep going", and never when the clause waits
+//!   on the person ("until I say", "until you understand", "ask me", "grill
+//!   me", "wait"). A weaker end ("make … pass", "get … working") only offers
+//!   a chip and sets nothing by itself; the bare forms offer nothing.
 //! * **The goal names its check** ([`Goal::native_text`]): "<condition>
 //!   (verified by `<command>` exiting 0)" — the command found by 14.5b, which
 //!   Baaz runs itself when the provider says the goal is met (Codex), or
@@ -33,9 +36,17 @@ pub enum Detected {
     None,
 }
 
-/// The phrases that set a goal, longest first (each is matched at a word
-/// boundary, case-insensitive). The condition is what follows.
-const SET_PHRASES: [&str; 6] = ["don't stop until", "do not stop until", "keep going until", "keep working until", "until", "keep going"];
+/// The phrases that set a goal (each is matched at a word boundary,
+/// case-insensitive). The condition is what follows. A bare "until" or
+/// "keep going" is not one (docs/90 3.1: every false goal in the
+/// acceptance run came from them).
+const SET_PHRASES: [&str; 6] = ["don't stop until", "don\u{2019}t stop until", "dont stop until", "do not stop until", "keep going until", "keep working until"];
+/// Words anywhere in the message that make it a conversation with the
+/// person, not a goal ("Grill me … until you understand").
+const ASKS_THE_PERSON: [&str; 4] = ["grill me", "ask me", "quiz me", "interview me"];
+/// How a clause that waits on the person starts ("until I say which one",
+/// "until you understand what I want").
+const WAITS_ON_THE_PERSON: [&str; 10] = ["i ", "i'", "i\u{2019}", "we ", "you understand", "you know what", "you have asked", "you've asked", "you hear", "told "];
 /// Phrases that only offer a chip.
 const OFFER_PHRASES: [&str; 3] = ["make ", "get ", "fix "];
 const OFFER_ENDS: [&str; 4] = [" pass", " passing", " working", " green"];
@@ -44,27 +55,36 @@ fn trim_condition(text: &str) -> String {
     text.trim().trim_start_matches([',', ':', '-']).trim().trim_end_matches(['.', '!', '?']).trim().to_owned()
 }
 
+/// Whether `condition` (or the message it came from) waits on the person
+/// rather than naming an end the agent can reach by itself.
+fn waits_on_the_person(lower_message: &str, condition: &str) -> bool {
+    let condition = condition.to_lowercase();
+    ASKS_THE_PERSON.iter().any(|words| find_word(lower_message, words).is_some())
+        || WAITS_ON_THE_PERSON.iter().any(|start| condition.starts_with(start))
+        || condition == "i"
+        || ["wait", "waiting", "waits"].iter().any(|word| find_word(&condition, word).is_some())
+}
+
 /// What `message` asks for (see the module doc).
 pub fn detect(message: &str) -> Detected {
+    // The condition is cut from the original at the lowercase's offsets:
+    // a message whose lowercase changes length (a few non-ASCII capitals)
+    // sets nothing rather than cutting at the wrong place.
     let lower = message.to_lowercase();
+    if lower.len() != message.len() {
+        return Detected::None;
+    }
     for phrase in SET_PHRASES {
         if let Some(at) = find_word(&lower, phrase) {
             let rest = trim_condition(&message[at + phrase.len()..]);
-            // "keep going" alone carries no condition: it still needs one.
-            if phrase == "keep going" && rest.is_empty() {
-                continue;
+            if rest.is_empty() || waits_on_the_person(&lower, &rest) {
+                return Detected::None;
             }
-            if !rest.is_empty() {
-                return Detected::Set(rest);
-            }
+            return Detected::Set(rest);
         }
     }
-    // "all 15 imported", "all N questions"
-    if let Some(at) = find_word(&lower, "all ") {
-        let rest = &lower[at + 4..];
-        if rest.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_ascii_digit())) {
-            return Detected::Set(trim_condition(&message[at..]));
-        }
+    if ASKS_THE_PERSON.iter().any(|words| find_word(&lower, words).is_some()) {
+        return Detected::None;
     }
     for start in OFFER_PHRASES {
         if let Some(at) = find_word(&lower, start.trim_end()) {
@@ -368,15 +388,53 @@ pub fn evaluator_says_met(answer: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// docs/90 3.1: only the explicit forms set a goal. Every sentence the
+    /// acceptance run turned into a goal is a negative (C3, U7, U8, F-035's
+    /// "keep going here"); H1's form is a positive.
     #[test]
-    fn phrases_set_a_goal_and_weaker_ones_offer_a_chip() {
-        assert_eq!(detect("Keep going until the tests pass."), Detected::Set("the tests pass".into()));
-        assert_eq!(detect("Fix the parser and don't stop until cargo test is green"), Detected::Set("cargo test is green".into()));
-        assert_eq!(detect("Import them, all 15 imported please"), Detected::Set("all 15 imported please".into()));
-        assert_eq!(detect("keep going"), Detected::None, "no condition, nothing to set");
+    fn only_an_explicit_form_sets_a_goal() {
+        let set = [
+            ("Keep going until the tests pass.", "the tests pass"),
+            ("Fix the parser and don't stop until cargo test is green", "cargo test is green"),
+            ("Fix the parser and don\u{2019}t stop until cargo test is green", "cargo test is green"),
+            ("Do not stop until the build passes", "the build passes"),
+            ("keep working until all 15 are imported", "all 15 are imported"),
+            // H1, as typed in the run.
+            (
+                "keep going until every page has unit tests and `npm test` passes with at least 30 tests",
+                "every page has unit tests and `npm test` passes with at least 30 tests",
+            ),
+        ];
+        for (message, condition) in set {
+            assert_eq!(detect(message), Detected::Set(condition.into()), "{message}");
+        }
+        let none = [
+            // C3 (F-035).
+            "I want to start a newsletter about indie SaaS. Grill me with questions one at a time until you understand what I want, then research competitors and write a positioning doc.",
+            // U7 (F-076).
+            "Do not start work on any of them until I say which one",
+            // U8 and F-035's update.
+            "start a separate session to look into the export bug and give me its link; keep going here",
+            "keep going here with: list the files in src/pages",
+            // Bare forms.
+            "Refactor the parser until it reads well",
+            "keep going",
+            "Import them, all 15 imported please",
+            // An explicit form whose clause waits on the person.
+            "Keep going until I tell you to stop",
+            "Don't stop until you understand what I want",
+            "keep working until we agree on the plan",
+            "keep going until the tests pass, then wait for me",
+            "Ask me what you need and keep going until the doc is done",
+            "keep going until",
+            "What does untilDone do?",
+            "Tell me about the release",
+        ];
+        for message in none {
+            assert_eq!(detect(message), Detected::None, "{message}");
+        }
         assert_eq!(detect("Make the login test pass"), Detected::Offer("Make the login test pass".into()));
-        assert_eq!(detect("What does untilDone do?"), Detected::None, "a word inside another is not a phrase");
-        assert_eq!(detect("Tell me about the release"), Detected::None);
+        assert_eq!(detect("Grill me first, then make the login test pass"), Detected::None, "no chip when it asks the person");
     }
 
     #[test]
