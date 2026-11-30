@@ -9,11 +9,16 @@
 //! keeps the shared `Claude Code-credentials` Keychain item instead of a
 //! suffixed one that does not exist).
 //!
-//! The home holds symlinks to the owner's `settings.json`, `skills/` and
-//! `plugins/` (plus `CLAUDE.md`, `agents/` and `commands/` when they
-//! exist): hooks, permissions, skills and plugins keep applying, while
-//! `projects/` and `sessions/` stay private to Baaz. Links are created only
-//! when absent — never copied, never overwritten.
+//! The home holds a copy of the owner's `settings.json` and symlinks to
+//! their `plugins/` (plus `CLAUDE.md`, `agents/` and `commands/` when they
+//! exist), and `skills/` is one link per skill: hooks, permissions, skills
+//! and plugins keep applying, while `projects/` and `sessions/` stay
+//! private to Baaz. Links are created only when absent, never overwritten.
+//! `settings.json` is a copy, not a link (docs/90 1.0, rule 32): re-made
+//! from the owner's file at every spawn, so a CLI's own write in a Baaz
+//! session (a plugin's `enabledPlugins`, a `/model` pick) lands in Baaz's
+//! copy and never in the owner's `~/.claude`. Baaz's own keys ride
+//! `--settings`, on top of it. (`plugins/` is still a link until docs/90 4.1.)
 //!
 //! One folder is shared on purpose (docs/85 10.1): Claude's per-project
 //! auto memory. Every Baaz-homed child carries `--settings
@@ -32,8 +37,23 @@ use std::path::{Path, PathBuf};
 pub const HOME_DIR_NAME: &str = "claude-home";
 
 /// Owner entries symlinked into the Baaz home when they exist.
-pub const LINKED_ENTRIES: &[&str] =
-    &["settings.json", "plugins", "CLAUDE.md", "agents", "commands"];
+pub const LINKED_ENTRIES: &[&str] = &["plugins", "CLAUDE.md", "agents", "commands"];
+
+/// Owner files the Baaz home holds as its own copy (docs/90 1.0): a CLI
+/// writes them, so a link would carry its write into the owner's file.
+pub const COPIED_ENTRIES: &[&str] = &["settings.json"];
+
+/// The home's links and copies over `owner_config` (the owner's
+/// `~/.claude`): the absent-only links of [`LINKED_ENTRIES`] and a fresh
+/// copy of each [`COPIED_ENTRIES`] file, the owner's text as it is.
+/// Run before every spawn.
+pub fn ensure_entries(home: &Path, owner_config: &Path) -> std::io::Result<()> {
+    provider::child_env::ensure_linked_dir(&home.to_path_buf(), owner_config, LINKED_ENTRIES)?;
+    for name in COPIED_ENTRIES {
+        provider::child_env::ensure_copied_file(home, owner_config, name, &|owner, _| owner.to_owned())?;
+    }
+    Ok(())
+}
 
 /// The skill folders whose skills the home's `skills/` links one by one
 /// (docs/85 16.2), first wins on a name both hold: the owner's own Claude
@@ -145,14 +165,14 @@ pub fn owner_config_dir(owner_home: &Path) -> PathBuf {
     owner_home.join(".claude")
 }
 
-/// Ensure the Baaz home exists with its owner symlinks: creates
-/// `<state_dir>/claude-home` and links every [`LINKED_ENTRIES`] entry
+/// Ensure the Baaz home exists with its owner entries ([`ensure_entries`]):
+/// creates `<state_dir>/claude-home`, links every [`LINKED_ENTRIES`] entry
 /// whose source exists in the owner's `~/.claude` and whose target is
-/// absent. Idempotent; never overwrites a real file, never copies, never
-/// writes inside the owner's home. Returns the home path.
+/// absent, and re-makes the [`COPIED_ENTRIES`] copies. Never writes inside
+/// the owner's home. Returns the home path.
 pub fn ensure_home(owner_home: &Path, state_dir: &Path) -> std::io::Result<PathBuf> {
     let home = home_dir(state_dir);
-    provider::child_env::ensure_linked_dir(&home, &owner_config_dir(owner_home), LINKED_ENTRIES)?;
+    ensure_entries(&home, &owner_config_dir(owner_home))?;
     ensure_skills_dir(&home, &skill_sources(owner_home))?;
     Ok(home)
 }
@@ -532,13 +552,12 @@ mod tests {
 
         let home = ensure_home(&owner, &state).expect("ensure");
         assert_eq!(home, state.join("claude-home"));
-        for name in ["settings.json", "plugins"] {
-            let dst = home.join(name);
-            assert!(
-                std::fs::symlink_metadata(&dst).expect("linked").file_type().is_symlink(),
-                "{name} is a link, not a copy"
-            );
-        }
+        assert!(
+            std::fs::symlink_metadata(home.join("plugins")).expect("linked").file_type().is_symlink(),
+            "plugins is a link, not a copy"
+        );
+        // docs/90 1.0: settings.json is Baaz's own copy, not a link.
+        assert!(std::fs::symlink_metadata(home.join("settings.json")).expect("copied").file_type().is_file());
         // docs/85 16.2: skills/ is a real folder of per-skill links.
         assert!(!std::fs::symlink_metadata(home.join("skills")).expect("made").file_type().is_symlink());
         assert_eq!(
@@ -565,22 +584,59 @@ mod tests {
         let owner = root.join("owner-home");
         let state = root.join("state");
         std::fs::create_dir_all(owner.join(".claude")).expect("owner claude dir");
-        std::fs::write(owner.join(".claude").join("settings.json"), "{}").expect("owner settings");
+        std::fs::write(owner.join(".claude").join("CLAUDE.md"), "owner rules").expect("owner CLAUDE.md");
 
         ensure_home(&owner, &state).expect("first ensure");
         ensure_home(&owner, &state).expect("second ensure is a no-op");
         let home = state.join("claude-home");
-        assert!(std::fs::symlink_metadata(home.join("settings.json")).expect("meta").file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(home.join("CLAUDE.md")).expect("meta").file_type().is_symlink());
 
-        // A real file in the way survives re-ensures.
-        std::fs::remove_file(home.join("settings.json")).expect("unlink");
-        std::fs::write(home.join("settings.json"), "mine").expect("a real file in the way");
+        // A real file in the way of a link survives re-ensures.
+        std::fs::remove_file(home.join("CLAUDE.md")).expect("unlink");
+        std::fs::write(home.join("CLAUDE.md"), "mine").expect("a real file in the way");
         ensure_home(&owner, &state).expect("re-ensure");
         assert_eq!(
-            std::fs::read_to_string(home.join("settings.json")).expect("reads"),
+            std::fs::read_to_string(home.join("CLAUDE.md")).expect("reads"),
             "mine",
             "a real file is never overwritten"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// docs/90 1.0 (rule 32): the home's `settings.json` carries the whole
+    /// of the owner's file — hooks, plugins, env, apiKeyHelper — as a copy;
+    /// an old link is replaced; a CLI's write to it never reaches the owner;
+    /// no link in the home points at a file a CLI writes.
+    #[test]
+    fn settings_json_is_a_copy_of_the_whole_owner_file() {
+        let root = temp_root("settings-copy");
+        let owner = root.join("owner-home");
+        let state = root.join("state");
+        let owner_settings = owner.join(".claude").join("settings.json");
+        std::fs::create_dir_all(owner.join(".claude").join("plugins")).expect("owner plugins");
+        let text = r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/bin/h.sh"}]}]},"enabledPlugins":{"x@m":true},"env":{"A":"1"},"apiKeyHelper":"~/bin/key.sh"}"#;
+        std::fs::write(&owner_settings, text).expect("owner settings");
+        // The shape a home had before 1.0: a link into the owner's file.
+        let home = state.join("claude-home");
+        std::fs::create_dir_all(&home).expect("home");
+        std::os::unix::fs::symlink(&owner_settings, home.join("settings.json")).expect("old link");
+
+        ensure_home(&owner, &state).expect("ensure");
+        let copy = home.join("settings.json");
+        assert!(std::fs::symlink_metadata(&copy).expect("meta").file_type().is_file(), "not a link");
+        let parsed: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&copy).expect("copy")).expect("json");
+        for key in ["hooks", "enabledPlugins", "env", "apiKeyHelper"] {
+            assert!(parsed.get(key).is_some(), "the copy carries {key}");
+        }
+        std::fs::write(&copy, r#"{"enabledPlugins":{"marketing@m":true}}"#).expect("a CLI writes its home");
+        assert_eq!(std::fs::read_to_string(&owner_settings).expect("owner"), text, "the owner's file is unchanged");
+        ensure_home(&owner, &state).expect("next spawn");
+        assert_eq!(std::fs::read_to_string(&copy).expect("copy"), text, "re-made from the owner's file");
+        for entry in std::fs::read_dir(&home).expect("home").filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            assert!(!(is_link && COPIED_ENTRIES.contains(&name.as_str())), "{name} must not be a link");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

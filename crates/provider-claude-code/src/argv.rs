@@ -356,16 +356,84 @@ fn put_settings(launch: &mut SessionLaunch, layer: serde_json::Map<String, serde
 /// Merge `extra` into the launch's one `--settings` layer (the CLI reads a
 /// single `--settings`, so every key Baaz sets at launch rides the same
 /// JSON object): the session-wide keys — `autoMemoryDirectory` (docs/85
-/// 10.1) — beside the Read-only layer when there is one. `extra` wins a
-/// key both name.
+/// 10.1) — beside the Read-only layer when there is one, merged by
+/// [`merge_settings`] (a scalar in `extra` wins; objects such as `hooks`
+/// and `permissions` merge; arrays such as `permissions.deny` join).
 pub fn with_settings(mut launch: SessionLaunch, extra: serde_json::Map<String, serde_json::Value>) -> SessionLaunch {
     if extra.is_empty() {
         return launch;
     }
     let mut layer = take_settings(&mut launch);
-    layer.extend(extra);
+    merge_settings(&mut layer, extra);
     put_settings(&mut launch, layer);
     launch
+}
+
+/// Merge `extra` into `layer`: two objects merge key by key, two arrays
+/// join without repeating an entry (so a deny list or a hook list from two
+/// sources both stand, and merging the same keys twice changes nothing),
+/// anything else in `extra` replaces what `layer` held.
+pub fn merge_settings(layer: &mut serde_json::Map<String, serde_json::Value>, extra: serde_json::Map<String, serde_json::Value>) {
+    for (key, value) in extra {
+        match (layer.get_mut(&key), value) {
+            (Some(serde_json::Value::Object(held)), serde_json::Value::Object(more)) => merge_settings(held, more),
+            (Some(serde_json::Value::Array(held)), serde_json::Value::Array(more)) => {
+                for item in more {
+                    if !held.contains(&item) {
+                        held.push(item);
+                    }
+                }
+            }
+            (_, value) => {
+                layer.insert(key, value);
+            }
+        }
+    }
+}
+
+/// The CLI commands that install a plugin or add an MCP server into a
+/// CLI's own config (docs/90 1.0, F-052, F-088): Claude Code's and
+/// Codex's, bare or by path. A Baaz session never runs them: a Claude
+/// plugin lands in the shared `plugins/` folder, and a Codex install in the
+/// owner's `~/.codex`.
+pub const OWNER_CONFIG_COMMANDS: &[&str] = &[
+    "claude plugin*",
+    "*/claude plugin*",
+    "claude mcp add*",
+    "*/claude mcp add*",
+    "codex plugin*",
+    "*/codex plugin*",
+    "codex mcp add*",
+    "*/codex mcp add*",
+];
+
+/// What the agent is told when one of [`OWNER_CONFIG_COMMANDS`] is refused.
+pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI plugins or add MCP servers: it would change the person's own Claude Code or Codex setup outside this app. A skill for every agent belongs in ~/.agents/skills, which Baaz's Skills page shows; an MCP server is added by the person. Say what you wanted to install and why, and let the person add it.";
+
+/// The settings layer that refuses [`OWNER_CONFIG_COMMANDS`] (docs/90 1.0,
+/// rule 32), probed on claude 2.1.276 (`docs/90-evidence/1.0/`) under
+/// `--dangerously-skip-permissions` too: a `permissions.deny` rule per
+/// command, which refuses it inside a `&&` chain and by absolute path as
+/// well, and a `PreToolUse` hook per command (filtered with the hook's
+/// `if`, so it runs only for those calls) that answers `deny` with
+/// [`OWNER_CONFIG_REFUSAL`], so the agent learns why.
+pub fn owner_config_guard_settings() -> serde_json::Map<String, serde_json::Value> {
+    let deny: Vec<String> = OWNER_CONFIG_COMMANDS.iter().map(|command| format!("Bash({command})")).collect();
+    let answer = serde_json::json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": OWNER_CONFIG_REFUSAL,
+    }})
+    .to_string();
+    let command = format!("printf '%s' '{}'", answer.replace('\'', r"'\''"));
+    let hooks: Vec<serde_json::Value> = deny
+        .iter()
+        .map(|rule| serde_json::json!({"type": "command", "if": rule, "command": command}))
+        .collect();
+    let mut settings = serde_json::Map::new();
+    settings.insert("permissions".into(), serde_json::json!({"deny": deny}));
+    settings.insert("hooks".into(), serde_json::json!({"PreToolUse": [{"matcher": "Bash", "hooks": hooks}]}));
+    settings
 }
 
 /// Set the launch's `--append-system-prompt` to `note` (docs/85 10.5):

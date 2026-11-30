@@ -200,6 +200,75 @@ pub fn ensure_linked_dir(dir: &PathBuf, owner_root: &std::path::Path, names: &[&
     Ok(())
 }
 
+/// Make `dir/name` Baaz's own copy of the owner's `owner_root/name` (docs/90
+/// 1.0, rule 32): the text `merge(owner_text, previous_copy)` returns,
+/// written atomically, owner-only (0600: a settings file may name an
+/// `apiKeyHelper`, a config an MCP server's env). A link there — the way the
+/// homes used to carry these files — is removed first (the link only, never
+/// what it points at), so a CLI's own write lands in the copy and never in
+/// the owner's file. Re-made on every call, so an edit the owner makes
+/// reaches the next spawn; unchanged text is not rewritten. No owner file:
+/// a link is removed and a real copy is left as it is. A file that is not
+/// UTF-8 is copied byte for byte.
+pub fn ensure_copied_file(
+    dir: &std::path::Path,
+    owner_root: &std::path::Path,
+    name: &str,
+    merge: &dyn Fn(&str, Option<&str>) -> String,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let dst = dir.join(name);
+    let dst_is_link = std::fs::symlink_metadata(&dst).is_ok_and(|meta| meta.file_type().is_symlink());
+    let Ok(owner) = std::fs::read(owner_root.join(name)) else {
+        if dst_is_link {
+            std::fs::remove_file(&dst)?;
+        }
+        return Ok(());
+    };
+    let previous = if dst_is_link { None } else { std::fs::read(&dst).ok() };
+    let bytes = match String::from_utf8(owner) {
+        Ok(text) => {
+            let previous = previous.as_deref().and_then(|bytes| std::str::from_utf8(bytes).ok());
+            merge(&text, previous).into_bytes()
+        }
+        Err(raw) => raw.into_bytes(),
+    };
+    if dst_is_link {
+        std::fs::remove_file(&dst)?;
+    } else if previous.as_deref() == Some(bytes.as_slice()) {
+        return Ok(());
+    }
+    write_private_atomic(&dst, &bytes)
+}
+
+/// Write `bytes` to `path` through a sibling temporary file named for this
+/// process and a counter (two writers never share one) and a rename, mode
+/// 0600. The temporary is removed when the write fails.
+pub fn write_private_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt as _;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".tmp{}-{n}", std::process::id()));
+    let temporary = PathBuf::from(name);
+    let written = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 // There is deliberately no process-env guard here anymore: an earlier
 // revision removed the scrubbed vars from the whole process around the
 // spawn and restored them after, which raced concurrent `getenv` (UB on
@@ -473,6 +542,45 @@ mod tests {
             "mine",
             "a real file is never overwritten"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_copied_file_replaces_the_link_and_never_writes_the_owner() {
+        let root = std::env::temp_dir().join(format!("provider-child-env-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let owner = root.join("owner");
+        let home = root.join("home");
+        std::fs::create_dir_all(&owner).expect("owner");
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::write(owner.join("settings.json"), "{\"a\":1}").expect("owner settings");
+        // The old shape: a link to the owner's file.
+        std::os::unix::fs::symlink(owner.join("settings.json"), home.join("settings.json")).expect("old link");
+        let keep = |owner: &str, _previous: Option<&str>| owner.to_owned();
+        ensure_copied_file(&home, &owner, "settings.json", &keep).expect("copy");
+        let meta = std::fs::symlink_metadata(home.join("settings.json")).expect("meta");
+        assert!(meta.file_type().is_file(), "a real file now, not a link");
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "owner-only");
+        assert_eq!(std::fs::read_to_string(home.join("settings.json")).expect("copy"), "{\"a\":1}");
+        // A CLI writing its home's file writes the copy, never the owner's.
+        std::fs::write(home.join("settings.json"), "{\"enabledPlugins\":{}}").expect("cli write");
+        assert_eq!(std::fs::read_to_string(owner.join("settings.json")).expect("owner"), "{\"a\":1}", "the owner file is untouched");
+        // The next spawn re-makes it from the owner's text, handing the merge what the copy held.
+        let seen = std::cell::RefCell::new(None);
+        let record = |owner: &str, previous: Option<&str>| {
+            *seen.borrow_mut() = previous.map(str::to_owned);
+            owner.to_owned()
+        };
+        ensure_copied_file(&home, &owner, "settings.json", &record).expect("re-copy");
+        assert_eq!(seen.borrow().as_deref(), Some("{\"enabledPlugins\":{}}"), "the merge sees the previous copy");
+        assert_eq!(std::fs::read_to_string(home.join("settings.json")).expect("copy"), "{\"a\":1}");
+        // No owner file: a link goes, a real copy stays.
+        std::fs::remove_file(owner.join("settings.json")).expect("owner gone");
+        ensure_copied_file(&home, &owner, "settings.json", &keep).expect("no source");
+        assert!(home.join("settings.json").is_file(), "a real copy is left");
+        let leftovers: Vec<_> = std::fs::read_dir(&home).expect("home").filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().contains(".tmp")).collect();
+        assert!(leftovers.is_empty(), "no temporary left behind");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -620,9 +620,10 @@ impl ClaudeCodeAdapter {
     /// Best-effort home upkeep before a spawn: re-run the absent-only
     /// owner links over the resolved Baaz home, so entries the owner
     /// created after adapter setup (`skills/`, `agents/`, …) are linked
-    /// on the next spawn instead of waiting for a restart. Cheap stat
-    /// checks only ([`provider::child_env::ensure_linked_dir`]); errors
-    /// are ignored — the spawn below reports an unusable home honestly.
+    /// on the next spawn instead of waiting for a restart, and re-make the
+    /// copied `settings.json` from the owner's current file
+    /// ([`crate::home::ensure_entries`]); errors are ignored — the spawn
+    /// below reports an unusable home honestly.
     /// Skipped for a legacy resume: that child reads the owner's home
     /// itself, and linking the owner onto itself would plant Baaz-home
     /// symlinks inside it.
@@ -632,7 +633,7 @@ impl ClaudeCodeAdapter {
         }
         let home = self.resolved_config_dir();
         let owner_root = self.owner_config_dir();
-        let _ = provider::child_env::ensure_linked_dir(&home, &owner_root, crate::home::LINKED_ENTRIES);
+        let _ = crate::home::ensure_entries(&home, &owner_root);
         // docs/85 16.2: `skills/` is one link per skill, the owner's own and
         // the shared `~/.agents/skills`, re-made on every spawn.
         if let Some(owner_home) = owner_root.parent() {
@@ -1114,7 +1115,8 @@ impl ClaudeCodeAdapter {
     /// [`crate::home::memory_dir`]; skipped without a known folder);
     /// `idleCompaction` on a claude that has it (docs/85 12.1); the
     /// output-trimming `PostToolUse` hook, Baaz's own binary (12.2,
-    /// [`hook`]); and
+    /// [`hook`]); the refusal of CLI plugin and MCP installs (docs/90 1.0,
+    /// [`argv::owner_config_guard_settings`]); and
     /// `--append-system-prompt` with the session's stored note (docs/85
     /// 10.5, [`Self::note_for`]).
     fn with_session_settings(&self, launch: SessionLaunch) -> SessionLaunch {
@@ -1139,12 +1141,15 @@ impl ClaudeCodeAdapter {
         // docs/85 12.2: Baaz's own binary is the PostToolUse hook that trims
         // long Bash output (and, from 2.1.317, stubs a repeated read).
         if let Ok(exe) = std::env::current_exe() {
-            extra.extend(hook::hook_settings(&exe, hook::wants_read_stub(version.as_deref())));
+            argv::merge_settings(&mut extra, hook::hook_settings(&exe, hook::wants_read_stub(version.as_deref())));
         }
+        // docs/90 1.0: no agent here installs a CLI plugin or MCP server
+        // into the person's own Claude Code or Codex config.
+        argv::merge_settings(&mut extra, argv::owner_config_guard_settings());
         extra.extend(argv::token_settings());
         // docs/85 16.2: the skills the person switched off on the Skills
         // page, as Claude's own `skillOverrides` on the settings layer
-        // (rule 26: never in the linked settings.json).
+        // (rule 26: never in the home's settings.json, a copy since docs/90 1.0).
         let off = provider::skill_switches::load(&provider::child_env::state_dir()).off_for("claude-code");
         if !off.is_empty() {
             let overrides: serde_json::Map<String, serde_json::Value> = off.into_iter().map(|name| (name, serde_json::Value::String("off".into()))).collect();
@@ -3544,6 +3549,40 @@ mod tests {
         assert_eq!(spawned.argv.iter().filter(|arg| *arg == "--disallowedTools").count(), 1, "once, however often built");
     }
 
+    /// docs/90 1.0: every spawn refuses CLI plugin and MCP installs — a deny
+    /// rule and a reason-giving `PreToolUse` hook per command — beside the
+    /// Read-only denies and Baaz's `PostToolUse` hook, none dropping another,
+    /// and building twice adds nothing.
+    #[test]
+    fn every_spawn_refuses_cli_plugin_and_mcp_installs() {
+        let root = scratch_dir("owner-config-guard");
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(root.join("home"));
+        let read_only = || argv::with_permission_mode(argv::argv_for_resume("sess-guard", None, None, None), Some(PermissionMode::DenyUnmatched));
+        for spawned in [adapter.with_session_settings(read_only()), adapter.with_session_settings(adapter.with_session_settings(read_only()))] {
+            let settings = argv::settings_on(&spawned).expect("a settings layer");
+            let deny: Vec<&str> = settings["permissions"]["deny"].as_array().expect("deny").iter().filter_map(|rule| rule.as_str()).collect();
+            for rule in ["Bash(claude plugin*)", "Bash(*/claude plugin*)", "Bash(claude mcp add*)", "Bash(codex plugin*)", "Bash(codex mcp add*)", "Bash(*/codex mcp add*)"] {
+                assert_eq!(deny.iter().filter(|held| **held == rule).count(), 1, "{rule} once in {deny:?}");
+            }
+            assert!(deny.contains(&"Bash"), "the Read-only denies still stand: {deny:?}");
+            let pre = settings["hooks"]["PreToolUse"][0]["hooks"].as_array().expect("pre hooks");
+            assert_eq!(pre.len(), argv::OWNER_CONFIG_COMMANDS.len(), "one hook per command, not doubled");
+            for hook in pre {
+                assert!(hook["if"].as_str().expect("if").starts_with("Bash("));
+                let command = hook["command"].as_str().expect("command");
+                assert!(command.contains("permissionDecision") && command.contains("~/.agents/skills"), "{command}");
+            }
+            assert!(settings["hooks"]["PostToolUse"].is_array(), "Baaz's output hook still rides");
+        }
+        // The hook's shell line prints the JSON the CLI reads, apostrophes and all.
+        let settings = argv::owner_config_guard_settings();
+        let command = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().expect("command").to_owned();
+        let out = std::process::Command::new("/bin/sh").arg("-c").arg(&command).output().expect("sh");
+        let answer: serde_json::Value = serde_json::from_slice(&out.stdout).expect("the hook prints JSON");
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], argv::OWNER_CONFIG_REFUSAL);
+    }
+
     /// docs/82 6.2: `ResumeSession.env` reaches the resumed child too — a
     /// worktree session reopened after a restart keeps its port block.
     #[test]
@@ -3725,8 +3764,8 @@ mod tests {
         adapter.prepare_home(false);
         let home = state.join("claude-home");
         assert!(
-            std::fs::symlink_metadata(home.join("settings.json")).expect("meta").file_type().is_symlink(),
-            "what exists at setup is linked"
+            std::fs::symlink_metadata(home.join("settings.json")).expect("meta").file_type().is_file(),
+            "settings.json is copied at spawn, not linked (docs/90 1.0)"
         );
         // docs/85 16.2: `skills/` is a real folder of one link per skill.
         assert!(home.join("skills").is_dir(), "the skills folder is made");

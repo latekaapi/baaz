@@ -5,9 +5,15 @@
 //! now run with `CODEX_HOME=<state dir>/codex-home`, so sessions, the state
 //! db and logs all live under Baaz's own state dir.
 //!
-//! The home holds symlinks to the owner's `config.toml`, `auth.json`,
-//! `skills/` and `plugins/`: config and login keep working, while the
-//! session stores stay private. `auth.json` holds a rotating refresh
+//! The home holds a copy of the owner's `config.toml` and symlinks to
+//! their `auth.json`, `skills/` and `plugins/`: config and login keep
+//! working, while the session stores stay private. `config.toml` is a copy,
+//! not a link (docs/90 1.0, rule 32), re-made from the owner's file at every
+//! spawn: Codex writes its config itself (a project's `trust_level`, a
+//! plugin marketplace), and through a link that write landed in the owner's
+//! `~/.codex`. The project-trust tables Codex wrote into the copy are kept
+//! across re-copies ([`merge_config`]); Baaz's own settings ride `-c`.
+//! (`plugins/` is still a link until docs/90 4.2.) `auth.json` holds a rotating refresh
 //! token, so a copy would fork the rotation and log the owner out — it is
 //! a symlink, re-checked before each spawn (codex may rewrite it in place
 //! by temp-file-plus-rename, quietly replacing the link with a private
@@ -25,7 +31,49 @@ pub const HOME_DIR_NAME: &str = "codex-home";
 /// `AGENTS.md` is the owner's global instructions file (docs/85 10.2): linked
 /// when they have one, so a Baaz session reads what the terminal's `codex`
 /// reads.
-pub const LINKED_ENTRIES: &[&str] = &["config.toml", "auth.json", "skills", "plugins", "AGENTS.md"];
+pub const LINKED_ENTRIES: &[&str] = &["auth.json", "skills", "plugins", "AGENTS.md"];
+
+/// Owner files the Baaz home holds as its own copy (docs/90 1.0).
+pub const COPIED_ENTRIES: &[&str] = &["config.toml"];
+
+/// The home's `config.toml`: the owner's text as it is, then every
+/// `[projects."<path>"]` table the previous copy held that the owner's
+/// text does not — the trust Codex itself recorded for a Baaz session's
+/// folder (seen 30 Nov 2026: codex-cli 0.172.0 writes one per new folder),
+/// kept so it is not asked for again. Nothing is kept when the owner's
+/// file defines `projects` some other way (a `projects = …` line), where
+/// an added table would not parse.
+pub fn merge_config(owner: &str, previous: Option<&str>) -> String {
+    let Some(previous) = previous else { return owner.to_owned() };
+    let headers: std::collections::HashSet<&str> = owner.lines().map(str::trim).filter(|line| line.starts_with('[')).collect();
+    if owner.lines().any(|line| line.trim_start().strip_prefix("projects").is_some_and(|rest| rest.trim_start().starts_with('='))) {
+        return owner.to_owned();
+    }
+    let mut kept = String::new();
+    let mut taking = false;
+    for line in previous.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            taking = trimmed.starts_with("[projects.") && !trimmed.starts_with("[[") && !headers.contains(trimmed);
+            if taking {
+                kept.push('\n');
+            }
+        }
+        if taking {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    if kept.is_empty() {
+        return owner.to_owned();
+    }
+    let mut merged = owner.to_owned();
+    if !merged.is_empty() && !merged.ends_with('\n') {
+        merged.push('\n');
+    }
+    merged.push_str(&kept);
+    merged
+}
 
 /// The auth file: the one entry whose link is re-checked before each
 /// spawn, because its token rotates.
@@ -48,18 +96,23 @@ pub fn owner_home_dir(owner_home: &Path) -> PathBuf {
     owner_home.join(".codex")
 }
 
-/// Ensure the Baaz home exists with its owner symlinks: creates
-/// `<state_dir>/codex-home` and links every [`LINKED_ENTRIES`] entry whose
-/// source exists in the owner's `~/.codex` and whose target is absent.
-/// Idempotent; never overwrites a real file, never copies, never writes
-/// inside the owner's home. Returns the home path.
+/// Ensure the Baaz home exists with its owner entries: creates
+/// `<state_dir>/codex-home`, links every [`LINKED_ENTRIES`] entry whose
+/// source exists in the owner's `~/.codex` and whose target is absent, and
+/// re-makes the [`COPIED_ENTRIES`] copies ([`merge_config`]). Never
+/// overwrites a real file of a linked entry, never writes inside the
+/// owner's home. Returns the home path.
 ///
 /// The per-spawn [`relink_auth`] check is separate: this only ever fills
 /// in what is absent, so a rotated `auth.json` copy is left alone here
 /// and repaired there, where the intent is explicit.
 pub fn ensure_home(owner_home: &Path, state_dir: &Path) -> std::io::Result<PathBuf> {
     let home = home_dir(state_dir);
-    provider::child_env::ensure_linked_dir(&home, &owner_home_dir(owner_home), LINKED_ENTRIES)?;
+    let owner_root = owner_home_dir(owner_home);
+    provider::child_env::ensure_linked_dir(&home, &owner_root, LINKED_ENTRIES)?;
+    for name in COPIED_ENTRIES {
+        provider::child_env::ensure_copied_file(&home, &owner_root, name, &merge_config)?;
+    }
     Ok(home)
 }
 
@@ -427,18 +480,67 @@ mod tests {
         ensure_home(&owner, &state).expect("first ensure");
         ensure_home(&owner, &state).expect("second ensure is a no-op");
         let home = state.join("codex-home");
-        assert!(std::fs::symlink_metadata(home.join("config.toml")).expect("meta").file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(home.join("AGENTS.md")).expect("meta").file_type().is_symlink());
 
-        // A real file in the way survives re-ensures.
-        std::fs::remove_file(home.join("config.toml")).expect("unlink");
-        std::fs::write(home.join("config.toml"), "mine").expect("a real file in the way");
+        // A real file in the way of a link survives re-ensures.
+        std::fs::remove_file(home.join("AGENTS.md")).expect("unlink");
+        std::fs::write(home.join("AGENTS.md"), "mine").expect("a real file in the way");
         ensure_home(&owner, &state).expect("re-ensure");
-        assert_eq!(
-            std::fs::read_to_string(home.join("config.toml")).expect("reads"),
-            "mine",
-            "a real file is never overwritten"
-        );
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).expect("reads"), "mine", "a real file is never overwritten");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// docs/90 1.0 (rule 32): `config.toml` is a copy carrying the whole of
+    /// the owner's file; an old link is replaced; Codex's own write lands
+    /// in the copy, never the owner's file, and the trust it recorded
+    /// survives the next spawn's re-copy; no link points at it.
+    #[test]
+    fn config_toml_is_a_copy_and_keeps_the_trust_codex_wrote() {
+        let root = temp_root("config-copy");
+        let owner = root.join("owner-home");
+        let state = root.join("state");
+        std::fs::create_dir_all(&owner).expect("owner home");
+        seed_owner(&owner);
+        let owner_config = owner.join(".codex").join("config.toml");
+        let text = "model = \"gpt\"\n\n[mcp_servers.docs]\ncommand = \"docs-mcp\"\n\n[marketplaces.m]\nsource = \"x/y\"\n\n[memories]\nenabled = true\n\n[projects.\"/owner/repo\"]\ntrust_level = \"trusted\"\n";
+        std::fs::write(&owner_config, text).expect("owner config");
+        let home = state.join("codex-home");
+        std::fs::create_dir_all(&home).expect("home");
+        std::os::unix::fs::symlink(&owner_config, home.join("config.toml")).expect("old link");
+
+        ensure_home(&owner, &state).expect("ensure");
+        let copy = home.join("config.toml");
+        assert!(std::fs::symlink_metadata(&copy).expect("meta").file_type().is_file(), "not a link");
+        assert_eq!(std::fs::read_to_string(&copy).expect("copy"), text, "the whole owner file");
+
+        // Codex records trust for a Baaz folder, and an agent adds a marketplace.
+        let written = format!("{text}\n[projects.\"/Users/me/BaazAT/tally\"]\ntrust_level = \"trusted\"\n\n[marketplaces.examplepack]\nsource = \"a/b\"\n");
+        std::fs::write(&copy, &written).expect("codex writes its home");
+        assert_eq!(std::fs::read_to_string(&owner_config).expect("owner"), text, "the owner's file is unchanged");
+
+        ensure_home(&owner, &state).expect("next spawn");
+        let again = std::fs::read_to_string(&copy).expect("copy");
+        assert!(again.starts_with(text), "the owner's text first, as it is");
+        assert!(again.contains("[projects.\"/Users/me/BaazAT/tally\"]\ntrust_level = \"trusted\""), "Codex's trust is kept");
+        assert!(!again.contains("examplepack"), "anything else Codex or an agent wrote is not");
+        assert_eq!(again.matches("[projects.\"/owner/repo\"]").count(), 1, "the owner's own table is not doubled");
+        for entry in std::fs::read_dir(&home).expect("home").filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            assert!(!(is_link && COPIED_ENTRIES.contains(&name.as_str())), "{name} must not be a link");
+        }
+        // A third spawn changes nothing.
+        ensure_home(&owner, &state).expect("third spawn");
+        assert_eq!(std::fs::read_to_string(&copy).expect("copy"), again, "stable");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_keeps_nothing_when_the_owner_defines_projects_inline() {
+        let owner = "projects = { \"/a\" = { trust_level = \"trusted\" } }\n";
+        let previous = "[projects.\"/b\"]\ntrust_level = \"trusted\"\n";
+        assert_eq!(merge_config(owner, Some(previous)), owner);
+        assert_eq!(merge_config("model = \"x\"", None), "model = \"x\"");
     }
 
     #[test]

@@ -358,7 +358,7 @@ impl CodexAdapter {
         };
         // A repo with only CLAUDE.md: Codex reads it when no AGENTS.md is
         // there (probed live 25 Nov 2026, docs/85-evidence/10.2). On the
-        // argv, never in the linked config.toml (rule 26).
+        // argv, never in the home's config.toml (rule 26; a copy since docs/90 1.0).
         args.extend(claude_md_fallback());
         args.extend(tool_output_limit());
         // docs/85 16.2: the skills the person switched off on the Skills
