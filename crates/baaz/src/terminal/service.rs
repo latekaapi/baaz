@@ -1772,8 +1772,10 @@ impl TerminalService {
         });
     }
 
-    /// The page a job acts on: its named tab (only if this session owns it), else
-    /// the session's current page.
+    /// The page a job acts on: its named tab (only if this session owns it, a
+    /// grant gives it, or — a worker — its lead owns it), else the session's
+    /// current page, else — a worker with none — its lead's (docs/90 2.8;
+    /// `browser_tool` refuses acting on a borrowed page).
     fn page_for(&self, session: &str, tab: Option<u64>) -> Result<Option<Entity<WebviewState>>, String> {
         let key = self.resolve_session(session);
         if let Some(tab) = tab {
