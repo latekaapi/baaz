@@ -189,6 +189,55 @@ fn texts(params: &Value, key: &str) -> Vec<String> {
     }
 }
 
+/// docs/90 6.7 (F-136): the most of a brief file Baaz reads.
+const BRIEF_FILE_MOST: u64 = 256 * 1024;
+
+/// docs/90 6.7 (F-136): the text of `brief_file` — a file the lead wrote
+/// so a long brief never has to survive as one escaped JSON string — when
+/// it lies inside the session's folder `root` or a temp folder (`/tmp`,
+/// the system temp dir), is text, and is at most 256 KB. A relative path is
+/// read from `root`.
+pub(crate) fn read_brief_file(path: &str, root: &std::path::Path) -> Result<String, Refusal> {
+    let given = std::path::Path::new(path.trim());
+    let full = if given.is_absolute() { given.to_path_buf() } else { root.join(given) };
+    let real = std::fs::canonicalize(&full).map_err(|e| Refusal::new(Code::NotFound, format!("brief_file {}: {e}", full.display())))?;
+    let allowed: Vec<std::path::PathBuf> = [root.to_path_buf(), std::env::temp_dir(), std::path::PathBuf::from("/tmp")]
+        .into_iter()
+        .filter_map(|dir| std::fs::canonicalize(dir).ok())
+        .collect();
+    if !allowed.iter().any(|dir| real.starts_with(dir)) {
+        return Err(Refusal::new(Code::BadArgument, format!("brief_file must be inside this session's folder or /tmp, not {}", real.display())));
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| Refusal::new(Code::NotFound, format!("brief_file {}: {e}", real.display())))?;
+    if !meta.is_file() {
+        return Err(Refusal::new(Code::BadArgument, format!("brief_file {} is not a file", real.display())));
+    }
+    if meta.len() > BRIEF_FILE_MOST {
+        return Err(Refusal::new(Code::BadArgument, format!("brief_file is {} KB; at most {} KB", meta.len() / 1024, BRIEF_FILE_MOST / 1024)));
+    }
+    let text = std::fs::read_to_string(&real).map_err(|_| Refusal::new(Code::BadArgument, format!("brief_file {} is not UTF-8 text", real.display())))?;
+    if text.trim().is_empty() {
+        return Err(Refusal::new(Code::BadArgument, format!("brief_file {} is empty", real.display())));
+    }
+    Ok(text)
+}
+
+/// docs/90 6.7: the words of a call that takes them inline (`key`) or from
+/// `brief_file`, or both (inline first): `None` when it has neither.
+pub(crate) fn words_or_brief_file(params: &Value, key: &str, root: &std::path::Path) -> Result<Option<String>, Refusal> {
+    let inline = text(params, key);
+    let file = match text(params, "brief_file") {
+        Some(path) => Some(read_brief_file(&path, root)?),
+        None => None,
+    };
+    Ok(match (inline, file) {
+        (Some(words), Some(file)) => Some(format!("{words}\n\n{}", file.trim_end())),
+        (Some(words), None) => Some(words),
+        (None, Some(file)) => Some(file.trim_end().to_owned()),
+        (None, None) => None,
+    })
+}
+
 /// Run `work` against baaz.db on the writer thread, from any thread.
 fn with_db<R: Send + 'static>(work: impl FnOnce(&mut crate::db::Connection) -> R + Send + 'static) -> Option<R> {
     crate::db::call(crate::db::path(), move |opened| work(&mut opened.conn))
@@ -499,8 +548,14 @@ impl Harness {
     /// waiting on its `after` links).
     fn delegate_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let params = call.params.clone();
-        let Some(prompt) = text(&params, "task").or_else(|| text(&params, "prompt")) else {
-            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "say what the worker should do (task)"))));
+        // docs/90 6.7: a long brief comes as a file the lead wrote.
+        let prompt = match words_or_brief_file(&params, "task", &call.root) {
+            Ok(Some(prompt)) => Some(prompt),
+            Ok(None) => text(&params, "prompt"),
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
+        let Some(prompt) = prompt else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "say what the worker should do (task, or brief_file for a long brief)"))));
         };
         let role = match Role::parse(text(&params, "role").as_deref()) {
             Ok(role) => role,
@@ -996,8 +1051,13 @@ impl Harness {
     /// D19): the row's criteria (and scope) change, so the worker and
     /// Baaz's check agree, and the worker is told the revised list.
     fn task_send_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
-        let (Some(id), Some(words)) = (text(&call.params, "task"), text(&call.params, "text")) else {
-            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task and the text"))));
+        // docs/90 6.7: the text inline, or a long one from brief_file.
+        let words = match words_or_brief_file(&call.params, "text", &call.root) {
+            Ok(words) => words,
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
+        let (Some(id), Some(words)) = (text(&call.params, "task"), words) else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task and the text (or brief_file)"))));
         };
         let amendment = match call.params.get("amend") {
             None | Some(Value::Null) => None,
@@ -2803,6 +2863,32 @@ impl Harness {
 #[cfg(test)]
 mod needs_you_tests {
     use super::*;
+
+    /// docs/90 6.7 (F-136): a brief file is read from the session's folder
+    /// (relative or absolute) or /tmp, and refused anywhere else, empty or
+    /// missing; inline words come first when both are given.
+    #[test]
+    fn a_brief_file_is_read_only_from_the_folder_or_tmp() {
+        let root = std::env::temp_dir().join(format!("baaz-brief-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let brief = "Add a \"Duplicate\" button; paths like C:\\x and \\n stay as written.";
+        std::fs::write(root.join("brief.md"), brief).unwrap();
+        assert_eq!(read_brief_file("brief.md", &root).unwrap(), brief, "relative to the folder");
+        assert_eq!(read_brief_file(&root.join("brief.md").to_string_lossy(), &root).unwrap(), brief);
+        let tmp = std::path::Path::new("/tmp").join(format!("baaz-brief-{}.md", std::process::id()));
+        std::fs::write(&tmp, "from tmp").unwrap();
+        assert_eq!(read_brief_file(&tmp.to_string_lossy(), std::path::Path::new("/nowhere")).unwrap(), "from tmp");
+        assert_eq!(read_brief_file("/etc/hosts", &root).unwrap_err().code, Code::BadArgument, "outside the folder and /tmp");
+        assert_eq!(read_brief_file("../../../../../../../../../../etc/hosts", &root).unwrap_err().code, Code::BadArgument, "no climbing out");
+        assert_eq!(read_brief_file("absent.md", &root).unwrap_err().code, Code::NotFound);
+        std::fs::write(root.join("empty.md"), "  \n").unwrap();
+        assert!(read_brief_file("empty.md", &root).is_err(), "empty");
+        let params = serde_json::json!({"task": "Short summary", "brief_file": "brief.md"});
+        assert_eq!(words_or_brief_file(&params, "task", &root).unwrap().unwrap(), format!("Short summary\n\n{brief}"));
+        assert_eq!(words_or_brief_file(&serde_json::json!({}), "task", &root).unwrap(), None);
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// docs/90 6.3: a watch fires once for each watcher, a renewed ask does
     /// not double it, an expired one goes unsaid, and a watcher that left

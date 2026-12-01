@@ -2698,6 +2698,22 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
         block: Block::Generic { kind: name.to_owned(), status: "running".into(), text },
     };
     let shell_body = || ToolBody::Shell { output_lines: Vec::new(), exit_code: None, live: true };
+    // docs/90 6.7 (F-136): a call whose input the model wrote as broken
+    // JSON reaches the stream as `{"__unparsedToolInput": {raw, len}}` and
+    // the CLI answers it with an InputValidationError; the agent then tries
+    // again. The card says so in words — never the raw key or the broken
+    // text as its title.
+    if unparsed_input(input) {
+        if let Some((server, tool)) = mcp_split(name) {
+            let kind = ToolKind::Mcp { server, tool };
+            let body = ToolBody::Mcp { params: Vec::new(), result_json: String::new() };
+            let target = UNPARSED_TITLE.to_owned();
+            let verbs = Verbs::of(&kind);
+            let block = ToolEvent::new(id, kind.clone(), target.clone(), ToolStatus::Running).verbs(verbs).body(body).block();
+            return ToolCard { kind, verbs, target, params: Vec::new(), block };
+        }
+        return generic(UNPARSED_TITLE.to_owned());
+    }
     let (kind, verbs, target, body) = match name {
         "Bash" => (ToolKind::Shell, Verbs::of(&ToolKind::Shell), field(&["command"]), shell_body()),
         // File cards: the header names the path; the body (diff, line
@@ -2775,6 +2791,17 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
     };
     let block = ToolEvent::new(id, kind.clone(), target.clone(), ToolStatus::Running).verbs(verbs).body(body).block();
     ToolCard { kind, verbs, target, params, block }
+}
+
+/// What a tool card reads when its call's input was not valid JSON (docs/90
+/// 6.7): the CLI refuses the call and the agent sends it again.
+pub const UNPARSED_TITLE: &str = "The call's input was not valid JSON \u{2014} retried";
+
+/// Whether `input` is the CLI's stand-in for a tool input the model wrote
+/// as broken JSON: exactly one key, `__unparsedToolInput`, holding `{raw,
+/// len}` (claude 2.1.276; seen live at Gate 5b on a ~4 KB `delegate` brief).
+pub fn unparsed_input(input: &serde_json::Value) -> bool {
+    input.as_object().is_some_and(|object| object.len() == 1 && object.get("__unparsedToolInput").is_some_and(serde_json::Value::is_object))
 }
 
 /// B12fix: the Artifact tool's raw detail for its one-line summary card:
@@ -4170,6 +4197,58 @@ mod tests {
             ))
             .count();
         assert_eq!(searches, 1);
+    }
+
+    /// docs/90 6.7 (F-136): a `delegate` whose input the model wrote as
+    /// broken JSON (the CLI's `__unparsedToolInput` stand-in, refused with
+    /// an InputValidationError) draws as one plain sentence, never the raw
+    /// key or the broken brief.
+    #[test]
+    fn a_call_with_broken_json_input_reads_as_a_sentence_not_its_raw_input() {
+        let session = "unparsed-1";
+        let raw = "{\"provider\": \"codex\", \"task\": \"Add a \\\"D";
+        let lines = vec![
+            serde_json::json!({
+                "type": "assistant",
+                "message": {
+                    "model": "m", "id": "msg_1", "type": "message", "role": "assistant",
+                    "content": [{
+                        "type": "tool_use", "id": "toolu_bad1",
+                        "name": "mcp__baaz__delegate",
+                        "input": {"__unparsedToolInput": {"raw": raw, "len": 4096}},
+                    }],
+                },
+                "parent_tool_use_id": null, "session_id": session,
+                "uuid": "u-1", "timestamp": "2026-12-01T00:00:00.000Z", "request_id": "req_1",
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": [{
+                    "type": "tool_result", "tool_use_id": "toolu_bad1", "is_error": true,
+                    "content": "<tool_use_error>InputValidationError: mcp__baaz__delegate was called with input that could not be parsed as JSON</tool_use_error>",
+                }]},
+                "parent_tool_use_id": null, "session_id": session,
+                "uuid": "u-2", "timestamp": "2026-12-01T00:00:01.000Z",
+            })
+            .to_string(),
+        ];
+        let (_, deltas) = fold_lines(&lines);
+        let cards: Vec<(String, Vec<(String, String)>)> = deltas
+            .iter()
+            .filter_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::ToolCall { target, body: ToolBody::Mcp { params, .. }, .. }, .. }
+                | Delta::BlockUpdated { block: Block::ToolCall { target, body: ToolBody::Mcp { params, .. }, .. }, .. } => Some((target.clone(), params.clone())),
+                _ => None,
+            })
+            .collect();
+        assert!(!cards.is_empty(), "{deltas:#?}");
+        for (target, params) in &cards {
+            assert_eq!(target, UNPARSED_TITLE);
+            assert!(params.is_empty(), "no raw input: {params:?}");
+        }
+        assert!(unparsed_input(&serde_json::json!({"__unparsedToolInput": {"raw": "x", "len": 1}})));
+        assert!(!unparsed_input(&serde_json::json!({"task": "x"})), "a real input is not");
     }
 
     /// A `terminal_run` tool_use opens a shell card naming the command —

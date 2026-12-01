@@ -1112,3 +1112,30 @@ fn session_watch_with_notify_tells_the_watcher_once_when_the_session_finishes(cx
     cleanup(&root, state);
 }
 
+/// docs/90 6.7 (F-136): a delegate whose brief is a file the lead wrote
+/// sends the worker the file's words — quotes and backslashes intact — and
+/// task_send takes one too; one outside the folder or /tmp is refused.
+#[gpui::test]
+fn a_delegate_takes_its_brief_from_a_file(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("brief-file");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let brief = "Add a \"Duplicate\" button to Settings.\nKeep C:\\paths and \\n as written.";
+    std::fs::write(root.join("brief.md"), brief).unwrap();
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"brief_file": "brief.md", "provider": "codex", "role": "helper", "title": "Duplicate"})));
+    assert_eq!(out["ok"], true, "{out}");
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.contains(brief)), "the worker got the file's words: {:?}", sent.lock().unwrap());
+    std::fs::write(root.join("steer.md"), "Also \"keep\" the order.").unwrap();
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": task, "brief_file": "steer.md"})));
+    assert_eq!(out["ok"], true, "{out}");
+    vc.run_until_parked();
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.starts_with("From your lead") && s.0.ends_with("Also \"keep\" the order.")));
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"brief_file": "/etc/hosts", "provider": "codex"})));
+    assert!(error_text(&out).starts_with("[bad_argument]"), "{out}");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"provider": "codex"})));
+    assert!(error_text(&out).starts_with("[bad_argument]"), "neither task nor brief_file: {out}");
+    cleanup(&root, state);
+}

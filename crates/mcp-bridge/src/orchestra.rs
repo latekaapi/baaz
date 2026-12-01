@@ -51,9 +51,10 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "delegate",
-            "Hand a task to another agent, which works in its own session the person can watch: \"write this with Sonnet\", \"have Codex review it\", \"use Muse to import them\", \"do these in parallel\". A writer gets its own worktree, cut from this folder as it is now (your uncommitted work included); a reviewer reads, changing nothing and writing no file: its findings come back in its report, which a task chained after it receives. Give 2-5 acceptance criteria from the person's words; Baaz checks the work before it counts as done. Use after to chain tasks (the next starts when the previous passes, with its report and branch). You are woken once when your tasks settle.",
-            json!({"type": "object", "required": ["task", "provider"], "properties": {
-                "task": {"type": "string", "description": "What the worker should do, complete enough to act on alone."},
+            "Hand a task to another agent, which works in its own session the person can watch: \"write this with Sonnet\", \"have Codex review it\", \"use Muse to import them\", \"do these in parallel\". A writer gets its own worktree, cut from this folder as it is now (your uncommitted work included); a reviewer reads, changing nothing and writing no file: its findings come back in its report, which a task chained after it receives. Give 2-5 acceptance criteria from the person's words; Baaz checks the work before it counts as done. Use after to chain tasks (the next starts when the previous passes, with its report and branch). You are woken once when your tasks settle. A brief over ~1 KB goes in a file you write first (brief_file), never inline.",
+            json!({"type": "object", "required": ["provider"], "properties": {
+                "task": {"type": "string", "description": "What the worker should do, complete enough to act on alone. Over ~1 KB, write it to a file and pass brief_file instead (a long inline brief can fail to parse)."},
+                "brief_file": {"type": "string", "description": "A file you wrote holding the brief, in this folder or /tmp: Baaz reads it as the task (after task, when both are given). Use it for any brief over ~1 KB."},
                 "title": {"type": "string", "description": "A few words for the sidebar."},
                 "provider": {"type": "string", "description": "claude-code, codex, muse, … (agents_available)."},
                 "model": {"type": "string", "description": "A model the provider knows; omit for its default."},
@@ -75,9 +76,10 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         def(
             "task_send",
             "Steer your task's worker: a message steered into its running turn where the provider allows, else queued for its next. It reads as from its lead (you), and the worker follows it as a revision of its task. When the person changes what the task must do, pass amend: its criteria (and scope) in the task are replaced, so Baaz checks the worker against the revised ones.",
-            json!({"type": "object", "required": ["task", "text"], "properties": {
+            json!({"type": "object", "required": ["task"], "properties": {
                 "task": {"type": "string"},
-                "text": {"type": "string"},
+                "text": {"type": "string", "description": "The message. Over ~1 KB, use brief_file instead."},
+                "brief_file": {"type": "string", "description": "A file you wrote holding the message, in this folder or /tmp; read after text when both are given."},
                 "amend": {"type": "object", "description": "Revise the task: criteria replaces its acceptance criteria (1-5), scope the paths its change may touch.", "properties": {
                     "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5},
                     "scope": {"type": "array", "items": {"type": "string"}},
@@ -169,6 +171,22 @@ mod tests {
         assert_eq!(names, ORCHESTRA_TOOL_NAMES);
         assert!(defs[1].1.contains("have Codex review it") && defs[1].1.contains("in parallel"));
         assert_eq!(defs[1].2["properties"]["criteria"]["maxItems"], 5);
+    }
+
+    /// docs/90 6.7 (F-136): a long brief travels as a file on delegate and
+    /// task_send, and the text says when to use one.
+    #[test]
+    fn a_long_brief_goes_as_a_file() {
+        let defs = tool_defs();
+        for name in ["delegate", "task_send"] {
+            let (_, description, schema) = defs.iter().find(|(n, _, _)| n == name).expect(name);
+            assert_eq!(schema["properties"]["brief_file"]["type"], "string", "{name}");
+            let required: Vec<&str> = schema["required"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+            assert!(!required.contains(&"text") && (name != "delegate" || !required.contains(&"task")), "{name}: {required:?}");
+            let _ = description;
+        }
+        let delegate = &defs.iter().find(|(n, _, _)| n == "delegate").unwrap().1;
+        assert!(delegate.contains("over ~1 KB") && delegate.contains("brief_file"), "{delegate}");
     }
 
     /// docs/90 6.3 (F-091): session_watch takes notify, and the text says
