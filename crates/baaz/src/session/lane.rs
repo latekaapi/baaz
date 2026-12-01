@@ -2873,6 +2873,19 @@ mod tests {
         provider_id: &str,
         adapter: RecordingProvider,
     ) -> (Entity<SessionView>, futures::channel::mpsc::UnboundedSender<provider::ProviderEvent>) {
+        open_recording_view_in(vc, session_id, provider_id, adapter, "/tmp/w3-lane")
+    }
+
+    /// [`open_recording_view`] in a folder of the test's own: what a test
+    /// that writes project state (memory notes) needs, so lane tests sharing
+    /// `/tmp/w3-lane` never see it.
+    fn open_recording_view_in(
+        vc: &mut gpui::VisualTestContext,
+        session_id: &str,
+        provider_id: &str,
+        adapter: RecordingProvider,
+        workspace: &str,
+    ) -> (Entity<SessionView>, futures::channel::mpsc::UnboundedSender<provider::ProviderEvent>) {
         use provider::ProviderAdapter as _;
         let mut adapter = adapter;
         adapter
@@ -2885,7 +2898,7 @@ mod tests {
         let view = vc.update(|window, cx| {
             let host = SessionHost {
                 provider_id,
-                workspace: "/tmp/w3-lane".to_owned(),
+                workspace: workspace.to_owned(),
                 overlays: cx.new(|_| crate::overlays::Overlays::default()),
                 capture: crate::runtime::CaptureToken::default(),
             
@@ -4838,7 +4851,11 @@ mod tests {
     #[gpui::test]
     fn the_memory_index_rides_the_first_message_once_where_the_provider_needs_it(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let dir = baaz_core::memory::project_dir(std::path::Path::new("/tmp/w3-lane"));
+        // Its own folder: a note saved under `/tmp/w3-lane` would ride the
+        // first message of every concurrent lane test on a provider that
+        // needs the index (the Muse tail test read it).
+        let workspace = "/tmp/w3-lane-memory-index";
+        let dir = baaz_core::memory::project_dir(std::path::Path::new(workspace));
         let note = baaz_core::memory::Note { title: "Release day".into(), description: "When releases go out".into(), kind: "project".into(), body: "Thursdays.".into() };
         baaz_core::memory::save(&dir, &note).expect("saved in the test's redirected folder");
         let words = |handle: &RecordingHandle| -> Vec<String> {
@@ -4857,11 +4874,23 @@ mod tests {
             baaz_core::memory::forget_marks(&crate::store::support_dir(), std::slice::from_ref(&id));
             let vc = cx.add_empty_window();
             let (adapter, handle) = RecordingProvider::new();
-            let (view, tx) = open_recording_view(vc, &id, provider, adapter);
+            let (view, tx) = open_recording_view_in(vc, &id, provider, adapter, workspace);
             for text in ["first", "second"] {
                 vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text(text.to_owned(), cx))));
                 vc.run_until_parked();
                 drain_recording(&view, &tx, vc);
+                // docs/90 7.3: a message while a turn runs steers or waits;
+                // the second message here is the next turn's, so the first
+                // ends before it.
+                if let Some(turn_id) = vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone())) {
+                    tx.unbounded_send(provider::ProviderEvent::TurnSettled {
+                        session_id: id.clone(),
+                        turn_id,
+                        outcome: provider::facts::TurnOutcome::Completed,
+                    })
+                    .expect("open");
+                    vc.run_until_parked();
+                }
             }
             let sent = words(&handle);
             assert_eq!(sent.len(), 2, "{provider}: {sent:?}");
@@ -6734,7 +6763,14 @@ mod tests {
         vc.simulate_input("words first");
         vc.simulate_keystrokes("enter");
         vc.run_until_parked();
-        assert_eq!(submitted_texts(&handle), ["words first"], "⏎ in the composer sends, field open or not");
+        // docs/90 7.3: the card's turn is running and Claude Code's steering
+        // is Emulated, so the composer's ⏎ queues the words for the next
+        // turn (held, not written to the CLI) — still the composer's, never
+        // the card's.
+        let held = |vc: &mut gpui::VisualTestContext| -> Vec<String> {
+            vc.update(|_, cx| view.read(cx).rt(cx).held.iter().map(|held| held.text.clone()).collect())
+        };
+        assert_eq!(held(vc), ["words first"], "⏎ in the composer takes the words, field open or not");
         assert!(decisions(&handle).is_empty(), "the composer's ⏎ never answers the card");
         // The card settles from elsewhere: its field cannot outlive it.
         settle_denied(&tx, vc);
@@ -6742,6 +6778,9 @@ mod tests {
         vc.simulate_input("and again");
         vc.simulate_keystrokes("enter");
         vc.run_until_parked();
+        // The settled card ended its turn: the held words went as the next
+        // turn, and the new ones follow them.
+        assert!(held(vc).is_empty());
         assert_eq!(submitted_texts(&handle), ["words first", "and again"]);
         assert!(decisions(&handle).is_empty());
     }
@@ -6777,7 +6816,10 @@ mod tests {
         vc.simulate_input("after");
         vc.simulate_keystrokes("enter");
         vc.run_until_parked();
-        assert_eq!(submitted_texts(&handle), ["after"]);
+        // docs/90 7.3: the turn still runs on Claude Code (steering
+        // Emulated): the words wait for the next turn instead of answering
+        // anything.
+        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).held.iter().map(|held| held.text.clone()).collect::<Vec<_>>()), ["after"]);
         assert_eq!(decisions(&handle).len(), 1, "nothing re-decides the dropped card");
     }
 

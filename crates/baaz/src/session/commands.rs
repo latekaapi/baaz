@@ -430,7 +430,10 @@ impl SessionRuntime {
     /// any message while nothing runs, is an ordinary send. A message with
     /// attachments still goes at once: the queued row holds words only.
     pub(crate) fn submit_or_steer(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        // A reply already whole while the provider saves memories (Muse's
+        // tail) is not a turn to steer: the send queues behind the tail as
+        // before (`submit_on_provider`'s tail path).
+        if self.running.is_some() && !self.saving_memories() {
             match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
                 provider::CapabilityState::Native => return self.steer_text(text, cx),
                 provider::CapabilityState::Emulated { .. } if self.images.is_empty() && self.files.is_empty() => {
@@ -447,7 +450,9 @@ impl SessionRuntime {
     /// docs/90 7.3: what ⏎ does now, said in the empty composer while a turn
     /// runs — `None` when nothing runs (the provider's own placeholder).
     pub(crate) fn enter_hint(&self) -> Option<&'static str> {
-        self.running.as_ref()?;
+        if self.running.is_none() || self.saving_memories() {
+            return None;
+        }
         match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
             provider::CapabilityState::Native => Some("\u{23ce} adds to this turn"),
             provider::CapabilityState::Emulated { .. } => Some("\u{23ce} queues for the next turn"),
@@ -1427,6 +1432,7 @@ impl SessionView {
 }
 
 impl SessionRuntime {
+
     pub(super) fn plan_block(&self, id: &str) -> Option<Block> {
         let session = self.session()?;
         session.turns.iter().find_map(|turn| match turn {
