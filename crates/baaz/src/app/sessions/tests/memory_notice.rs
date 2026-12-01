@@ -71,3 +71,92 @@ fn an_open_codex_session_hears_of_a_memory_change_on_its_next_message(cx: &mut g
     let _ = std::fs::remove_dir_all(&notes);
     cleanup(&root, state);
 }
+
+fn tool_block(id: &str, kind: aui::protocol::ToolKind, target: &str, status: aui::protocol::ToolStatus) -> aui::protocol::Block {
+    aui::protocol::Block::tool_call(aui::protocol::ToolCall {
+        id: id.to_owned(),
+        kind,
+        verb: "Bash".to_owned(),
+        target: target.to_owned(),
+        status,
+        duration_ms: None,
+        body: aui::protocol::ToolBody::None,
+        diff_stat: None,
+    })
+}
+
+/// The memory rows Baaz added to the transcript: each one's note path.
+fn memory_rows(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate::session::SessionRuntime>) -> Vec<String> {
+    vc.update(|_, cx| {
+        runtime.read(cx).session().map(|session| {
+            session.turns.iter().filter(|turn| turn.id().starts_with("memory-")).flat_map(|turn| turn.blocks().iter().filter_map(aui::protocol::Block::as_tool_call).map(|call| call.target)).collect()
+        }).unwrap_or_default()
+    })
+}
+
+/// docs/90 6.11 (F-142): a note changed in the memory folder by a shell
+/// command (live: Claude updated a note with `cd …/memory && …`) is a
+/// memory event like a Write: logged, indexed, and the transcript's memory
+/// row; Baaz's own memory_save is not counted twice; and the index the
+/// notice carries names memory_read, never the folder's path.
+#[gpui::test]
+fn a_note_changed_by_a_shell_command_is_a_memory_event(cx: &mut gpui::TestAppContext) {
+    use aui::protocol::{Delta, ToolKind, ToolStatus, Turn, TurnMeta};
+    let state = lane_state("memory-any-tool");
+    let root = folder(&state.2, true);
+    let notes = baaz_core::memory::project_dir(&root);
+    let _ = std::fs::remove_dir_all(&notes);
+    baaz_core::memory::save(&notes, &baaz_core::memory::Note { title: "Package manager".into(), description: "npm or pnpm".into(), kind: "project".into(), body: "Use npm.".into() }).expect("a note");
+    let (factory, sent) = recording_factory();
+    let (baaz, vc, id) = session_with(cx, &root, factory);
+    let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap().read(cx).runtime().clone());
+    baaz_core::memory::forget_marks(&crate::store::support_dir(), std::slice::from_ref(&id));
+    let fold = |vc: &mut gpui::VisualTestContext, deltas: Vec<Delta>| {
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::Deltas { session_id: Some(id.clone()), deltas }, cx)));
+        vc.run_until_parked();
+    };
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::TurnRunning { session_id: id.clone(), turn_id: "t-1".into() }, cx)));
+    let shell = format!("cd {} && sed -i '' s/npm/pnpm/ package-manager.md", notes.display());
+    fold(vc, vec![
+        Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+        Delta::BlockAdded { turn_id: "t-1".into(), block: tool_block("c-1", ToolKind::Shell, &shell, ToolStatus::Running) },
+    ]);
+    std::fs::write(notes.join("package-manager.md"), "---\nname: package-manager\ndescription: \"pnpm, never npm\"\nmetadata:\n  type: project\n---\n\nUse pnpm, never npm.\n").unwrap();
+    fold(vc, vec![Delta::BlockUpdated { turn_id: "t-1".into(), block_index: 0, block: tool_block("c-1", ToolKind::Shell, &shell, ToolStatus::Success) }]);
+    let log = std::fs::read_to_string(notes.join(baaz_core::memory::LOG)).unwrap_or_default();
+    assert!(log.contains("· changed · Package manager"), "the shell's change is logged:\n{log}");
+    assert_eq!(memory_rows(vc, &runtime), [notes.join("package-manager.md").to_string_lossy().into_owned()], "and drawn as the memory row");
+
+    // A new note by the shell is indexed too; a call that changed nothing adds nothing.
+    fold(vc, vec![Delta::BlockAdded { turn_id: "t-1".into(), block: tool_block("c-2", ToolKind::Shell, "cat > release-day.md", ToolStatus::Running) }]);
+    std::fs::write(notes.join("release-day.md"), "Releases go out on Thursdays.\n").unwrap();
+    fold(vc, vec![Delta::BlockUpdated { turn_id: "t-1".into(), block_index: 1, block: tool_block("c-2", ToolKind::Shell, "cat > release-day.md", ToolStatus::Success) }]);
+    assert!(baaz_core::memory::list(&notes).iter().any(|(_, file, _)| file == "release-day.md"), "indexed");
+    fold(vc, vec![Delta::BlockAdded { turn_id: "t-1".into(), block: tool_block("c-3", ToolKind::Shell, "ls", ToolStatus::Success) }]);
+    assert_eq!(memory_rows(vc, &runtime).len(), 2, "two changes, two rows");
+
+    // Baaz's own memory_save logs and draws itself: no second entry.
+    let before = std::fs::read_to_string(notes.join(baaz_core::memory::LOG)).unwrap().matches("## ").count();
+    baaz_core::memory::save(&notes, &baaz_core::memory::Note { title: "Dates".into(), description: "ISO".into(), kind: "project".into(), body: "YYYY-MM-DD.".into() }).unwrap();
+    let save_call = aui::protocol::Block::tool_call(aui::protocol::ToolCall {
+        id: "c-4".into(),
+        kind: ToolKind::Mcp { server: "baaz".into(), tool: "mcp__baaz__memory_save".into() },
+        verb: "memory_save".into(),
+        target: String::new(),
+        status: ToolStatus::Success,
+        duration_ms: None,
+        body: aui::protocol::ToolBody::None,
+        diff_stat: None,
+    });
+    fold(vc, vec![Delta::BlockAdded { turn_id: "t-1".into(), block: save_call }]);
+    assert_eq!(std::fs::read_to_string(notes.join(baaz_core::memory::LOG)).unwrap().matches("## ").count(), before + 1, "memory_save's own entry only");
+    assert_eq!(memory_rows(vc, &runtime).len(), 2);
+
+    // The notice to a provider that does not load the index itself names
+    // memory_read and no path under the person's home.
+    send_and_settle(vc, &runtime, &id, "next", "t-2");
+    let next = last_sent(&sent, "next");
+    assert!(next.contains("read one with memory_read") && !next.contains(&notes.display().to_string()), "{next}");
+    let _ = std::fs::remove_dir_all(&notes);
+    cleanup(&root, state);
+}

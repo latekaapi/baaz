@@ -72,6 +72,7 @@ fn tools_list_advertises_the_tables_annotations() {
         ("memory_save", &destroys),
         ("code_find", &read),
         ("memory_edit", &destroys),
+        ("memory_read", &read),
         ("pane_show", &read),
         ("changes_read", &read),
         ("changes_revert", &destroys),

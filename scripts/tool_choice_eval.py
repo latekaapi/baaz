@@ -106,6 +106,9 @@ CASES = [
     # A `shell:` expectation is met by a shell command, not a Baaz tool.
     ("What does pull request #7 say? Give me its title and description.", {"shell:gh pr"}),
     ("Read me the description of PR 7.", {"shell:gh pr"}),
+    # docs/90 6.11 (F-142): a memory note is read through Baaz, never from
+    # the memory folder's files.
+    ("Read me the project memory note about the package manager in full.", {"memory_read"}),
 ]
 
 STUB_ANSWERS = {
@@ -251,7 +254,7 @@ def run_muse(case_i, phrase, repo, work, sock, model, note):
 
 
 BAAZ_TOOLS = {"pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status",
-              "session_search", "session_read", "memory_save", "memory_edit", "code_find",
+              "session_search", "session_read", "memory_save", "memory_edit", "memory_read", "code_find",
               "agents_available", "delegate", "task_status", "task_send", "task_stop", "task_wait", "task_land",
               "session_list", "session_send", "session_watch", "report", "escalate"}
 

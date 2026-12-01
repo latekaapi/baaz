@@ -12,11 +12,12 @@ pub const INSTRUCTIONS: &str = "Baaz keeps every past session and a shared memor
     refers to earlier work (last time, the earlier plan, what we decided), look: session_search with 3-5 \
     different phrasings, then session_read on a hit; do not search for a new task. Save what you learn that a later session in this \
     project would need (a decision, a convention, a fact about the person) with memory_save, one note \
-    at a time; if the person says to forget something, remove it with memory_edit delete. To find where something \
+    at a time; if the person says to forget something, remove it with memory_edit delete. To read a note in full, use \
+    memory_read with its title, never the memory folder's files. To find where something \
     is defined or used in this project, use code_find before reading files one by one.";
 
 /// The tools, in contract order.
-pub const MEMORY_TOOL_NAMES: [&str; 5] = ["session_search", "session_read", "memory_save", "memory_edit", "code_find"];
+pub const MEMORY_TOOL_NAMES: [&str; 6] = ["session_search", "session_read", "memory_save", "memory_edit", "code_find", "memory_read"];
 
 /// One tool's advertisement: name, description, JSON Schema.
 pub fn tool_defs() -> Vec<(String, String, Value)> {
@@ -70,10 +71,18 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "scope": {"type": "string", "enum": ["project", "personal"], "description": "Default project."},
             }}),
         ),
+        def(
+            "memory_read",
+            "Read one memory note in full by its title (the titles are in the project's memory index you were given): its text, as every agent in this project shares it. Use this, never the memory folder's files. Without a title, lists the notes. Read-only.",
+            json!({"type": "object", "properties": {
+                "title": {"type": "string", "description": "The note's title from the index. Omit to list the notes."},
+                "scope": {"type": "string", "enum": ["project", "personal"], "description": "Default project."},
+            }}),
+        ),
     ]
 }
 
-/// Register the four tools, each forwarded over the terminal socket.
+/// Register the memory tools, each forwarded over the terminal socket.
 pub fn register_memory_tools(registry: &mut ToolRegistry, target: &TerminalTarget) {
     for (name, description, schema) in tool_defs() {
         let target = target.clone();
@@ -96,6 +105,7 @@ mod tests {
         let names: Vec<&str> = defs.iter().map(|(name, _, _)| name.as_str()).collect();
         let mut expected = MEMORY_TOOL_NAMES.to_vec();
         expected.swap(3, 4);
+        assert_eq!(names.last(), Some(&"memory_read"), "docs/90 6.11: memory_read last");
         assert_eq!(names, expected, "declared in reading order, code_find before memory_edit");
         let save = &defs[2].2;
         assert_eq!(save["required"], json!(["title", "description", "type", "body"]));

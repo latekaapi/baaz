@@ -80,7 +80,7 @@ const fn consent(name: &'static str, destructive: bool) -> ToolEntry {
 
 /// Every tool the bridge registers, by family in contract order. Named,
 /// never defaulted: a new tool has no class until it is listed here.
-pub const TOOL_TABLE: [ToolEntry; 52] = [
+pub const TOOL_TABLE: [ToolEntry; 53] = [
     // The terminal.
     read("terminal_list"),
     act("terminal_open"),
@@ -114,6 +114,7 @@ pub const TOOL_TABLE: [ToolEntry; 52] = [
     read("session_read"),
     destructive_act("memory_save"),
     destructive_act("memory_edit"),
+    read("memory_read"),
     read("code_find"),
     // The right pane and Changes. A revert is confirmed on Baaz's own card.
     read("pane_show"),

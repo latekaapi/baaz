@@ -63,6 +63,9 @@ pub struct SessionRuntime {
     /// prompt arrived as a delta; this is the tap on the shoulder, kept so
     /// the question surface can answer it.
     pub(super) external_questions: lane::ExternalQuestions,
+    /// docs/90 6.11 (F-142): the project's memory folder as the last tool
+    /// call left it, so a change there by any tool is a memory event.
+    pub(super) memory_watch: lane::MemoryWatch,
     /// The workspace the session runs in, for the header and the empty state.
     pub(super) workspace: String,
     /// The spans sent quotes were taken from, by (source turn, words): what
@@ -499,6 +502,7 @@ impl SessionRuntime {
             external_approvals: ExternalApprovalStore::empty(),
             external_outbox: Vec::new(),
             external_questions: lane::ExternalQuestions::default(),
+            memory_watch: lane::MemoryWatch::default(),
             workspace,
             sent_quote_spans: HashMap::new(),
             last_tick_secs: None,

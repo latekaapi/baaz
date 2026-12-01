@@ -1764,6 +1764,25 @@ impl TerminalService {
         }
     }
 
+    /// docs/90 6.11 (F-143): `session`'s turn ended, so nothing it asked the
+    /// person can still be answered: each question it holds settles as "no"
+    /// (the tool answers to a call nobody waits on) and the hand-over bar
+    /// goes with it. Whether one was waiting.
+    pub fn end_asks_of(&self, session: &str) -> bool {
+        let session = self.resolve_session(session);
+        let mut ended = false;
+        for job in self.jobs.borrow_mut().iter_mut().filter(|job| job.session == session) {
+            if job.asking.take().is_some() {
+                if let Some(running) = job.job.as_mut() {
+                    running.decide(false);
+                }
+                job.deadline = Instant::now() + self.job_timeout();
+                ended = true;
+            }
+        }
+        ended
+    }
+
     /// The person takes the wheel: `session`'s jobs wait until they hand it back.
     pub fn take_over(&self, session: &str) {
         self.held.borrow_mut().insert(self.resolve_session(session));
@@ -3722,6 +3741,24 @@ mod tests {
         let reply = breceive(cx, &fx, &mut reader, id);
         assert_eq!(result(&reply)["stopped"], "needs_approval");
         assert_eq!(fx.service.session_asking(), None);
+    }
+
+    /// docs/90 6.11 (F-143): a `browser_ask` whose turn ended leaves the
+    /// line — the hand-over bar does not outlive the turn — and its tool
+    /// answers `done: false`; another session's ask is untouched.
+    #[gpui::test]
+    fn an_ask_ends_with_the_turn_that_asked(cx: &mut gpui::TestAppContext) {
+        let (fx, _) = scripted_fixture(cx, "sb-ask", "https://github.com/login");
+        let (mut reader, id) = bsend(&fx, "sb-ask", "browser_ask", json!({"kind": "login", "message": "Sign in to GitHub"}));
+        drain_until(cx, &fx, || fx.service.session_asking().is_some());
+        assert!(fx.service.agent_activity("sb-ask").and_then(|a| a.asking).is_some(), "the bar is up");
+        assert!(!fx.service.end_asks_of("another-session"), "not that session's");
+        assert!(fx.service.session_asking().is_some());
+        assert!(fx.service.end_asks_of("sb-ask"));
+        assert_eq!(fx.service.session_asking(), None, "the bar goes with the turn");
+        let reply = breceive(cx, &fx, &mut reader, id);
+        assert_eq!(result(&reply)["done"], false);
+        assert!(!fx.service.end_asks_of("sb-ask"), "nothing left to end");
     }
 
     /// Taking over pauses the tool; handing back lets it finish.

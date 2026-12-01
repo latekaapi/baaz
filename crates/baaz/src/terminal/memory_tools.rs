@@ -1,5 +1,5 @@
-//! The service's answers to the four session and memory tools (docs/85
-//! 12.3): `session_search`, `session_read`, `memory_save`, `memory_edit`.
+//! The service's answers to the session and memory tools (docs/85
+//! 12.3; docs/90 6.11): `session_search`, `session_read`, `memory_save`, `memory_edit`, `memory_read`, `code_find`.
 //!
 //! Each runs on a worker thread (baaz.db and the transcript store, which
 //! holds the search tables, are never read on the UI thread) and answers its reply channel
@@ -11,7 +11,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 /// The tools this module answers.
-pub const MEMORY_TOOL_NAMES: [&str; 5] = ["session_search", "session_read", "memory_save", "memory_edit", "code_find"];
+pub const MEMORY_TOOL_NAMES: [&str; 6] = ["session_search", "session_read", "memory_save", "memory_edit", "code_find", "memory_read"];
 
 /// Answer one call. `root` is the calling session's project root and
 /// `session` its id; `limit`, when set, the one project its past-session
@@ -24,6 +24,7 @@ pub fn handle(tool: &str, params: &Value, root: &str, session: &str, limit: Opti
         "session_read" => read(params, session, limit, live),
         "memory_save" => save(params, root),
         "memory_edit" => edit(params, root),
+        "memory_read" => read_note(params, root),
         "code_find" => code_find(params, root),
         other => Err(format!("unknown tool: {other}")),
     }
@@ -225,6 +226,21 @@ fn save(params: &Value, root: &str) -> Result<Value, String> {
     Ok(json!({"saved": note.title, "scope": scope.words(), "path": path.to_string_lossy()}))
 }
 
+/// docs/90 6.11 (F-142): `memory_read` — one note's whole text by its
+/// title, or with none the notes' titles and descriptions, so no agent is
+/// pointed at the folder under the person's home (D15 keeps it there).
+fn read_note(params: &Value, root: &str) -> Result<Value, String> {
+    use baaz_core::memory::{self, Scope};
+    let scope = Scope::parse(text(params, "scope"))?;
+    let dir = memory::dir_for(scope, Path::new(root));
+    let Some(title) = text(params, "title") else {
+        let notes: Vec<Value> = memory::list(&dir).into_iter().map(|(title, _, description)| json!({"title": title, "description": description})).collect();
+        return Ok(json!({"notes": notes, "scope": scope.words()}));
+    };
+    let (title, _, text) = memory::read_note(&dir, title)?;
+    Ok(json!({"title": title, "scope": scope.words(), "text": text}))
+}
+
 fn edit(params: &Value, root: &str) -> Result<Value, String> {
     use baaz_core::memory::{self, Change, Scope};
     let scope = Scope::parse(text(params, "scope"))?;
@@ -261,6 +277,14 @@ mod tests {
         assert!(!path.starts_with(home.join(".claude")), "a test never writes the owner's memory: {}", path.display());
         handle("memory_edit", &json!({"title": "Release day", "body": "Releases go out on Fridays."}), &root, "s", None, None).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("Fridays"));
+        // docs/90 6.11: memory_read gives the note's text by its title, and
+        // with no title the notes there are.
+        let read = handle("memory_read", &json!({"title": "release day"}), &root, "s", None, None).unwrap();
+        assert_eq!(read["title"], "Release day");
+        assert!(read["text"].as_str().unwrap().contains("Releases go out on Fridays."), "{read}");
+        let listed = handle("memory_read", &json!({}), &root, "s", None, None).unwrap();
+        assert_eq!(listed["notes"][0]["title"], "Release day");
+        assert!(handle("memory_read", &json!({"title": "Deploy day"}), &root, "s", None, None).is_err());
         let removed = handle("memory_edit", &json!({"title": "Release day", "delete": true}), &root, "s", None, None).unwrap();
         assert_eq!(removed["removed"], "Release day");
         assert!(!path.exists());

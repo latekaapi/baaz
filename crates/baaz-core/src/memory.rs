@@ -23,7 +23,12 @@
 //! **Claude's own writes.** Claude's auto-memory writes the same folder.
 //! Baaz's PostToolUse hook hands each Write or Edit there to
 //! [`record_native_write`], so the note gets the log entry and index line
-//! [`save`] gives (docs/90 6.5).
+//! [`save`] gives (docs/90 6.5). A change there by any other tool — a
+//! shell's `sed` or `rm`, another provider's edit — is seen by comparing
+//! the folder's [`manifest`] before and after each tool call (the session
+//! runtime's watch, docs/90 6.11) and recorded by [`record_changes`].
+//! Agents read a note through `memory_read` ([`read_note`]), never by the
+//! folder's path.
 
 use std::path::{Path, PathBuf};
 
@@ -217,6 +222,25 @@ pub fn edit(dir: &Path, name: &str, change: &Change) -> Result<String, String> {
     Ok(note.title)
 }
 
+/// docs/90 6.11 (F-142): one note's whole text by `name` — its index
+/// title (any case), its file name or a title's slug — as `(title, file,
+/// text)`: what `memory_read` answers, so no agent reads the folder itself.
+pub fn read_note(dir: &Path, name: &str) -> Result<(String, String, String), String> {
+    let listed = list(dir);
+    let wanted = name.trim();
+    let file = listed
+        .iter()
+        .find(|(title, _, _)| title.eq_ignore_ascii_case(wanted))
+        .map(|(_, file, _)| file.clone())
+        .or_else(|| find(dir, wanted))
+        // Never the index or the log, in any case (the folder may not
+        // tell `memory.md` from `MEMORY.md`), nor a path out of the folder.
+        .filter(|file| !file.eq_ignore_ascii_case(INDEX) && !file.eq_ignore_ascii_case(LOG) && !file.contains('/') && dir.join(file).is_file())
+        .ok_or_else(|| format!("no note named {wanted:?}; the notes are: {}", listed.iter().map(|(title, _, _)| title.as_str()).collect::<Vec<_>>().join(", ")))?;
+    let text = std::fs::read_to_string(dir.join(&file)).map_err(|e| format!("cannot read the note: {e}"))?;
+    Ok((note_title(dir, &file, &text), file, text))
+}
+
 /// The note file `name` names: the file itself, or a title's slug.
 fn find(dir: &Path, name: &str) -> Option<String> {
     let name = name.trim();
@@ -283,7 +307,10 @@ pub fn index_for_prompt(dir: &Path) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
-    let mut out = format!("Project memory notes (in {}; read one with your file tools):\n", dir.display());
+    // docs/90 6.11 (F-142): named by Baaz's own tool, never by the folder's
+    // path — an agent told the path read the folder under the person's
+    // home itself.
+    let mut out = String::from("Project memory notes (read one with memory_read, by its title):\n");
     for line in lines.iter().take(INDEX_LINES) {
         out.push_str(line);
         out.push('\n');
@@ -345,8 +372,7 @@ pub fn record_native_write(dir: &Path, hook_input: &str) -> Option<String> {
     };
     let path = PathBuf::from(call.pointer("/tool_input/file_path")?.as_str()?);
     let parent = path.parent()?;
-    let same = |a: &Path, b: &Path| a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b);
-    if !same(parent, dir) {
+    if !same_dir(parent, dir) {
         return None;
     }
     let file = path.file_name()?.to_str()?.to_owned();
@@ -354,17 +380,86 @@ pub fn record_native_write(dir: &Path, hook_input: &str) -> Option<String> {
         let _ = dedupe_index(dir);
         return None;
     }
-    if !file.ends_with(".md") || file == LOG {
+    record_note(dir, &file, action)
+}
+
+/// Whether two paths name the same folder.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
+}
+
+/// The log entry (and, for a note the index does not name yet, its index
+/// line) for the note `file` in `dir` that something other than
+/// memory_save wrote (`saved` / `changed`); a removed note's index line
+/// goes and its removal is logged. The note's title; `None` for anything
+/// that is not a note.
+fn record_note(dir: &Path, file: &str, action: &str) -> Option<String> {
+    if !file.ends_with(".md") || file == LOG || file == INDEX {
         return None;
     }
-    let text = std::fs::read_to_string(&path).ok()?;
-    let title = note_title(dir, &file, &text);
-    if !list(dir).iter().any(|(_, listed, _)| *listed == file) {
-        let note = parse(&text, &file);
-        let _ = set_index_line(dir, &file, Some(&index_line(&Note { title: title.clone(), ..note }, &file)));
+    if action == "removed" {
+        let title = list(dir).into_iter().find(|(_, listed, _)| listed == file).map(|(title, _, _)| title).unwrap_or_else(|| file.trim_end_matches(".md").to_owned());
+        let _ = set_index_line(dir, file, None);
+        append_log(dir, action, &title, None);
+        return Some(title);
+    }
+    let text = std::fs::read_to_string(dir.join(file)).ok()?;
+    let title = note_title(dir, file, &text);
+    if !list(dir).iter().any(|(_, listed, _)| listed == file) {
+        let note = parse(&text, file);
+        let _ = set_index_line(dir, file, Some(&index_line(&Note { title: title.clone(), ..note }, file)));
     }
     append_log(dir, action, &title, None);
     Some(title)
+}
+
+/// docs/90 6.11 (F-142): what the notes in a memory folder look like now —
+/// each note file (not the index or the log) with its modified time and
+/// length — so a change by any tool (a shell's `sed`, `cat >`, `rm`) is
+/// seen by comparing before and after.
+pub type Manifest = std::collections::BTreeMap<String, (std::time::SystemTime, u64)>;
+
+/// `dir`'s [`Manifest`]; empty when it does not exist.
+pub fn manifest(dir: &Path) -> Manifest {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Manifest::new() };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let file = entry.file_name().to_str()?.to_owned();
+            if !file.ends_with(".md") || file == INDEX || file == LOG {
+                return None;
+            }
+            let meta = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            Some((file, (meta.modified().ok()?, meta.len())))
+        })
+        .collect()
+}
+
+/// What changed between two manifests: `(file, "saved" | "changed" |
+/// "removed")`, by file name.
+pub fn changed_notes(before: &Manifest, after: &Manifest) -> Vec<(String, &'static str)> {
+    let mut out: Vec<(String, &'static str)> = after
+        .iter()
+        .filter_map(|(file, stamp)| match before.get(file) {
+            None => Some((file.clone(), "saved")),
+            Some(was) if was != stamp => Some((file.clone(), "changed")),
+            Some(_) => None,
+        })
+        .collect();
+    out.extend(before.keys().filter(|file| !after.contains_key(*file)).map(|file| (file.clone(), "removed")));
+    out
+}
+
+/// docs/90 6.11 (F-142): record what [`changed_notes`] found, except the
+/// files in `logged` (a Write or Edit Baaz's hook already logged): each a
+/// log entry and index line as [`record_native_write`] gives. The changes
+/// recorded, `(file, action, title)`.
+pub fn record_changes(dir: &Path, changes: &[(String, &'static str)], logged: &[String]) -> Vec<(String, &'static str, String)> {
+    changes
+        .iter()
+        .filter(|(file, _)| !logged.contains(file))
+        .filter_map(|(file, action)| record_note(dir, file, action).map(|title| (file.clone(), *action, title)))
+        .collect()
 }
 
 /// Keep one index line per note: the last one (Claude's, when it added its
@@ -500,6 +595,70 @@ mod tests {
         assert!(log.contains("· removed · Postcode rules") && log.contains("> Only CA now."), "the old text is kept:\n{log}");
         assert!(edit(&dir, "nothing", &Change::default()).is_err());
         assert!(save(&dir, &Note { kind: "gossip".into(), ..note("x") }).is_err(), "Claude's four types only");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 6.11 (F-142): a change in the folder by any tool — a new
+    /// note, an edit, a removal — is told by comparing before and after,
+    /// recorded with its log entry and index line (a removal drops the line),
+    /// and a file the hook already logged is left to it.
+    #[test]
+    fn a_change_by_any_tool_is_seen_and_recorded() {
+        let dir = temp("any-tool");
+        std::fs::create_dir_all(&dir).unwrap();
+        save(&dir, &note("Postcode rules")).unwrap();
+        let before = manifest(&dir);
+        assert_eq!(before.keys().collect::<Vec<_>>(), ["postcode-rules.md"], "notes only, never the index or the log");
+        assert!(changed_notes(&before, &manifest(&dir)).is_empty(), "nothing changed");
+        // A shell writes a new note and rewrites the old one, longer.
+        std::fs::write(dir.join("package-manager.md"), "---\nname: package-manager\ndescription: \"pnpm, never npm\"\nmetadata:\n  type: project\n---\n\nUse pnpm.\n").unwrap();
+        std::fs::write(dir.join("postcode-rules.md"), "---\nname: postcode-rules\n---\n\nCA, GB and NL now branch.\n").unwrap();
+        let after = manifest(&dir);
+        let changes = changed_notes(&before, &after);
+        assert_eq!(changes, [("package-manager.md".to_owned(), "saved"), ("postcode-rules.md".to_owned(), "changed")]);
+        let recorded = record_changes(&dir, &changes, &[]);
+        assert_eq!(recorded.iter().map(|(_, action, title)| (*action, title.as_str())).collect::<Vec<_>>(), [("saved", "package-manager"), ("changed", "Postcode rules")]);
+        assert!(list(&dir).iter().any(|(_, file, _)| file == "package-manager.md"), "the new note is indexed");
+        let log = std::fs::read_to_string(dir.join(LOG)).unwrap();
+        assert!(log.contains("· saved · package-manager") && log.contains("· changed · Postcode rules"), "{log}");
+        // A file the hook logged is not logged twice.
+        let before = after;
+        std::fs::write(dir.join("package-manager.md"), "Use pnpm only.\n").unwrap();
+        let changes = changed_notes(&before, &manifest(&dir));
+        assert!(record_changes(&dir, &changes, &["package-manager.md".to_owned()]).is_empty());
+        // `rm`: the removal is logged and the index line goes.
+        let before = manifest(&dir);
+        std::fs::remove_file(dir.join("package-manager.md")).unwrap();
+        let changes = changed_notes(&before, &manifest(&dir));
+        assert_eq!(changes, [("package-manager.md".to_owned(), "removed")]);
+        record_changes(&dir, &changes, &[]);
+        assert!(!list(&dir).iter().any(|(_, file, _)| file == "package-manager.md"), "its index line goes");
+        assert!(std::fs::read_to_string(dir.join(LOG)).unwrap().contains("· removed · package-manager"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 6.11 (F-142): memory_read's lookup — by the index's title in
+    /// any case, the file name or the slug; the index and the log are no
+    /// notes; an unknown name lists the notes there are. The prompt's index
+    /// names the tool, never the folder's path.
+    #[test]
+    fn a_note_is_read_by_its_title_and_the_notice_names_the_tool_not_the_path() {
+        let dir = temp("read");
+        std::fs::create_dir_all(&dir).unwrap();
+        save(&dir, &note("Postcode rules")).unwrap();
+        for name in ["Postcode rules", "postcode RULES", "postcode-rules.md", "postcode-rules"] {
+            let (title, file, text) = read_note(&dir, name).expect(name);
+            assert_eq!((title.as_str(), file.as_str()), ("Postcode rules", "postcode-rules.md"), "{name}");
+            assert!(text.contains("CA and GB branch."));
+        }
+        for name in ["MEMORY.md", "MEMORY", "log.md", "log"] {
+            assert!(read_note(&dir, name).is_err(), "{name} is no note");
+        }
+        let missing = read_note(&dir, "Release day").unwrap_err();
+        assert!(missing.contains("Postcode rules"), "{missing}");
+        let prompt = index_for_prompt(&dir).expect("an index");
+        assert!(prompt.starts_with("Project memory notes (read one with memory_read, by its title):"), "{prompt}");
+        assert!(!prompt.contains(&dir.display().to_string()) && !prompt.contains(".claude"), "no path: {prompt}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
