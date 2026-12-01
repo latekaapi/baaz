@@ -244,6 +244,8 @@ impl SessionRuntime {
         self.escalations.insert(card_id.to_owned(), (task_id.to_owned(), options));
         self.append_client_block(card_id, block);
         cx.emit(RuntimeEvent::EntriesAppended);
+        // docs/90 6.9: the row stands on the card while it waits.
+        cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
     }
 
     /// The task and options of the escalation card `block_id`, if it is one
@@ -270,6 +272,7 @@ impl SessionRuntime {
         };
         self.settle_escalation_card(card_id, answer);
         cx.emit(RuntimeEvent::QuestionsChanged);
+        cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         cx.emit(SessionEvent::EscalationAnswered { task_id, card_id: card_id.to_owned(), answer: words });
     }
 
@@ -283,6 +286,7 @@ impl SessionRuntime {
         }
         if !cards.is_empty() {
             cx.emit(RuntimeEvent::QuestionsChanged);
+            cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         }
         cards.len()
     }

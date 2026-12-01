@@ -938,7 +938,7 @@ impl Harness {
         // The receiving row's mark, unless the person is reading it now:
         // the transcript draws 5.4's row there either way.
         if !own_worker && !self.reading_at_end(to, cx) {
-            let mark = format!("Message from {title} · {}", baaz_core::origin::first_line(words));
+            let mark = format!("{}{title} · {}", crate::sidebar::MESSAGE_MARK, baaz_core::origin::first_line(words));
             self.session_list.update(cx, |list, cx| list.set_message_mark(to, Some(mark), cx));
         }
         let (running, busy, steers) = {
@@ -1374,6 +1374,8 @@ impl Harness {
                     if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &session, cx) {
                         runtime.update(cx, |rt, _| rt.settle_escalation_card(&card, aui_protocol::Answer { selected: Vec::new(), other: Some(words.clone()) }));
                     }
+                    // docs/90 6.9: both rows stand down off the answered card.
+                    this.sync_row_live(&session, false, cx);
                 }
                 if let Some(runtime) = task.worker_session.as_deref().and_then(|w| this.registry.find_runtime(this.active.as_ref(), w, cx)) {
                     runtime.update(cx, |rt, cx| rt.send_or_queue(baaz_core::origin::from_baaz(&format!("The person answered your question: {words}")), cx));

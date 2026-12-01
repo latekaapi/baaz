@@ -113,9 +113,22 @@ impl ExternalQuestions {
         self.questions.insert(question.id.clone(), (self.next, question));
     }
 
-    /// Forget every parked question: the child that asked is gone.
-    fn clear(&mut self) {
+    /// Forget every parked question: the child that asked is gone, or the
+    /// turn that asked ended (docs/90 6.9). Whether there were any.
+    pub(super) fn clear(&mut self) -> bool {
+        let had = !self.questions.is_empty();
         self.questions.clear();
+        had
+    }
+
+    /// docs/90 6.9: the question card `block_id` was answered in the fold,
+    /// so its tap no longer waits on the person. A fold names a card by the
+    /// tap's id itself (Claude Code) or `<tap id>:<question id>` (one card
+    /// per question of a prompt). Whether a tap went.
+    pub(super) fn answered(&mut self, block_id: &str) -> bool {
+        let before = self.questions.len();
+        self.questions.retain(|id, _| !(block_id == id || block_id.strip_prefix(id.as_str()).is_some_and(|rest| rest.starts_with(':'))));
+        self.questions.len() != before
     }
 
     /// Whether any provider question is still waiting on the person.
@@ -604,6 +617,9 @@ impl SessionRuntime {
                     headline,
                 });
                 cx.emit(RuntimeEvent::EntriesAppended);
+                // docs/90 6.9 (F-140): the row stands on the question from
+                // the moment it is asked, not from the turn's end.
+                cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
             }
             // The facts beside the transcript, whole: the meter, the queue,
             // the retry clock, what waits on the person, the cursor.
@@ -1241,6 +1257,18 @@ impl SessionRuntime {
                     if let Block::Approval { id, state, .. } = block {
                         if *state != ApprovalState::Pending {
                             self.resolve_external_approval(id, cx);
+                        }
+                        cx.emit(super::SessionEvent::ProviderApprovalsChanged {
+                            session_id: self.session_id.clone(),
+                        });
+                    }
+                    // docs/90 6.9 (F-140): a question card landing or being
+                    // answered moves the row too — it stands on the needs-you
+                    // state while the card waits, and the answer stands it
+                    // down (its tap goes with it).
+                    if let Block::Question { id, answer, .. } = block {
+                        if answer.is_some() {
+                            self.external_questions.answered(id);
                         }
                         cx.emit(super::SessionEvent::ProviderApprovalsChanged {
                             session_id: self.session_id.clone(),

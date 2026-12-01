@@ -232,12 +232,34 @@ impl SessionRow for SessionEntry {
         if self.running {
             row = row.pulse();
         }
-        if self.session_state() == SessionState::DoneUnread {
+        // docs/90 6.9 (F-140): another session's unread message shows on
+        // the default one-line row as the unread dot, where the row has no
+        // other state to show; its words stay on the summary line and in
+        // the hover card. A watch's "asked to be told" mark is no message.
+        let peer_message = self.message.as_deref().is_some_and(|m| m.starts_with(MESSAGE_MARK));
+        if self.session_state() == SessionState::DoneUnread || (peer_message && self.state() == AgentState::Idle) {
             row = row.unread();
         }
         row
     }
 }
+
+/// An ask as the hover card says it (docs/90 6.9): a message another
+/// session, a lead or Baaz sent reads by who sent it ("Message from deploy ·
+/// <first line>"), never by its frame; the person's own words as they are.
+pub(crate) fn ask_line(text: &str) -> String {
+    match baaz_core::origin::parse(text) {
+        Some((origin, body)) => match baaz_core::origin::first_line(body) {
+            "" => origin.label(),
+            line => format!("{} · {line}", origin.label()),
+        },
+        None => text.to_owned(),
+    }
+}
+
+/// How a row's mark for another session's message begins (docs/90 6.2):
+/// "Message from <session> · <first line>".
+pub(crate) const MESSAGE_MARK: &str = "Message from ";
 
 /// The branch of the worktree `entry` runs in, when it runs in one of
 /// Baaz's (docs/82 6.2), from the process cache.

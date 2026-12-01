@@ -561,6 +561,12 @@ impl SessionRuntime {
             crate::baaz_log!("provider approval {id}: its turn ended unanswered; withdrawing it");
             self.withdraw_approval(&id, cx);
         }
+        // docs/90 6.9 (F-140): a question tap is the turn's too. Kept past
+        // its turn, it stood the row on "Needs you" after the answer, for
+        // good.
+        if self.external_questions.clear() {
+            cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
+        }
     }
 
     /// docs/90 5.5 (P2-11, F-086 residue): this worker's task was stopped
@@ -574,6 +580,10 @@ impl SessionRuntime {
         for id in &ids {
             crate::baaz_log!("provider approval {id}: its task was stopped; withdrawing it");
             self.withdraw_approval_as(id, "Not needed: the task was stopped.".to_owned(), cx);
+        }
+        // docs/90 6.9: its question taps too.
+        if self.external_questions.clear() {
+            cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         }
         ids.len()
     }

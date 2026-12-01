@@ -853,23 +853,28 @@ impl Harness {
         // pending words live only there. A presentation-local overlay, never
         // a write to the list — the wire sync owns the entries.
         let mut entry = entry.clone();
-        if let Some(view) = self.active.clone() {
-            let view = view.read(cx);
-            if view.rt(cx).session_id == id {
-                let (approval, question) = view.rt(cx).row_pending();
-                if approval.is_some() {
-                    entry.approval_command = approval;
+        // docs/90 6.9 (F-140): any live runtime, not only the open one — a
+        // parked session's fold is as current, and a turn another session
+        // started there (or one waiting on a question) is newer than the
+        // byline its last settled turn left.
+        if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &id, cx) {
+            let rt = runtime.read(cx);
+            let (approval, question) = rt.row_pending();
+            let in_flight = rt.working() || approval.is_some() || question.is_some();
+            if approval.is_some() {
+                entry.approval_command = approval;
+            }
+            if question.is_some() {
+                entry.pending_question = question;
+            }
+            if in_flight || entry.last_ask.as_deref().map(str::trim).is_none_or(|s| s.is_empty()) {
+                if let Some(ask) = rt.last_user_text() {
+                    entry.last_ask = Some(crate::sidebar::ask_line(&ask));
                 }
-                if question.is_some() {
-                    entry.pending_question = question;
-                }
-                if entry.last_ask.as_deref().map(str::trim).is_none_or(|s| s.is_empty()) {
-                    entry.last_ask = view.rt(cx).last_user_text();
-                }
-                if entry.description.trim().is_empty() {
-                    if let Some(summary) = view.rt(cx).last_summary_text() {
-                        entry.description = summary;
-                    }
+            }
+            if in_flight || entry.description.trim().is_empty() {
+                if let Some(summary) = rt.last_summary_text() {
+                    entry.description = summary;
                 }
             }
         }
