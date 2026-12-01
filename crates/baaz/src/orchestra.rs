@@ -90,6 +90,7 @@ impl Watches {
     }
 
     /// Who waits on `watched` now.
+    #[cfg(test)]
     pub fn watchers(&self, watched: &str, now: i64) -> Vec<String> {
         self.by_watched.get(watched).map(|list| list.iter().filter(|(_, until)| *until > now).map(|(who, _)| who.clone()).collect()).unwrap_or_default()
     }
@@ -144,6 +145,7 @@ impl Inbox {
     }
 
     /// How many messages wait on `to`.
+    #[cfg(test)]
     pub fn waiting(&self, to: &str) -> usize {
         self.pending.get(to).map_or(0, Vec::len)
     }
@@ -337,7 +339,7 @@ impl Harness {
             .filter(|row| !row.hidden && !row.archived && !row.side_marker && !list.side_sessions.contains(&row.id))
             .filter(|row| all || project.is_none() || row.project == project)
             .collect();
-        rows.sort_by(|a, b| b.updated.cmp(&a.updated));
+        rows.sort_by_key(|row| std::cmp::Reverse(row.updated));
         let total = rows.len();
         let sessions: Vec<Value> = rows
             .into_iter()
