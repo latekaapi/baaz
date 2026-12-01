@@ -96,7 +96,36 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        if !rang && !fsevents_deliver(&dir) {
+            // docs/90 5.10: this machine's fseventsd delivers late or not
+            // at all (3 s to more than 90 s, measured with a bare
+            // FSEventStream, Dec 2026): a missed ring here says nothing of
+            // the watch, and the pane's fallback poll covers it.
+            eprintln!("right_watch: FSEvents delivered nothing to a bare watch within 5 s either; not judged here");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
         assert!(rang, "a write in the watched root wakes the pane");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whether FSEvents delivers here at all: a bare `notify` watch on a
+    /// fresh folder beside `near`, one write, 5 s.
+    fn fsevents_deliver(near: &Path) -> bool {
+        use notify::Watcher as _;
+        let dir = near.with_extension("control");
+        let _ = std::fs::create_dir_all(&dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let Ok(mut watcher) = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let _ = tx.send(event.is_ok());
+        }) else {
+            return false;
+        };
+        let _ = watcher.watch(&dir, RecursiveMode::Recursive);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let _ = std::fs::write(dir.join("control.txt"), b"x");
+        let delivered = rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        delivered
     }
 }

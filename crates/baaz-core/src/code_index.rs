@@ -347,7 +347,12 @@ mod tests {
 /// `notify`) collects the files that change under the project — edits made
 /// outside Baaz included — and a move of `.git/HEAD` or the refs (a branch
 /// switch) asks for a full re-check. [`Watched::find`] applies what was
-/// collected, then answers.
+/// collected, then answers. The watcher is not trusted alone: a find more
+/// than [`RECHECK`] after the last full re-check makes another (unchanged
+/// files are skipped on their fingerprint), so an outside edit is found
+/// even when FSEvents is late or silent — on this Mac in December 2026
+/// fseventsd delivered in 3 s to more than 90 s, or not at all (docs/90
+/// 5.10 side question).
 pub struct Watched {
     root: PathBuf,
     db: PathBuf,
@@ -355,10 +360,16 @@ pub struct Watched {
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
+/// How old the last full re-check may be before a find makes another,
+/// whatever the watcher said.
+pub const RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
+
 #[derive(Default)]
 struct Pending {
     full: bool,
     paths: Vec<PathBuf>,
+    /// When the last full re-check ran.
+    checked: Option<std::time::Instant>,
 }
 
 impl Watched {
@@ -366,7 +377,7 @@ impl Watched {
     /// whole project.
     pub fn new(state: &Path, root: &Path) -> Self {
         use notify::Watcher as _;
-        let pending = std::sync::Arc::new(std::sync::Mutex::new(Pending { full: true, paths: Vec::new() }));
+        let pending = std::sync::Arc::new(std::sync::Mutex::new(Pending { full: true, ..Pending::default() }));
         let sink = pending.clone();
         let git = root.join(".git");
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -394,7 +405,11 @@ impl Watched {
         let mut conn = open_at(&self.db).map_err(|e| e.to_string())?;
         let (full, paths) = {
             let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            (std::mem::take(&mut pending.full), std::mem::take(&mut pending.paths))
+            let stale = pending.checked.is_none_or(|at| at.elapsed() >= RECHECK);
+            if stale || pending.full {
+                pending.checked = Some(std::time::Instant::now());
+            }
+            (std::mem::take(&mut pending.full) || stale, std::mem::take(&mut pending.paths))
         };
         if full {
             refresh(&mut conn, &self.root).map_err(|e| e.to_string())?;
@@ -425,8 +440,29 @@ impl Watched {
 mod watched_tests {
     use super::*;
 
-    /// An edit made outside Baaz is found within 2 s; a branch switch
-    /// (HEAD moving) re-checks everything.
+    /// docs/90 5.10: with no watcher event at all (FSEvents late or
+    /// silent), an edit made outside Baaz is still found once the last
+    /// full re-check is [`RECHECK`] old.
+    #[test]
+    fn an_outside_edit_is_found_without_any_watcher_event() {
+        let root = std::env::temp_dir().join(format!("baaz-code-unwatched-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn first() {}\n").unwrap();
+        let root = root.canonicalize().unwrap();
+        let state = root.join("state");
+        let watched = Watched { root: root.clone(), db: db_path(&state, &root), pending: Default::default(), _watcher: None };
+        assert_eq!(watched.find("first", Some("symbol")).unwrap().len(), 1);
+        std::fs::write(root.join("src/b.rs"), "pub fn added_outside() {}\n").unwrap();
+        assert!(watched.find("added_outside", Some("symbol")).unwrap().is_empty(), "within RECHECK the last answer stands");
+        std::thread::sleep(RECHECK);
+        assert_eq!(watched.find("added_outside", Some("symbol")).unwrap().len(), 1, "found with no event");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An edit made outside Baaz is found within 2 s (by the watcher, or
+    /// by the re-check when FSEvents is late); a branch switch (HEAD
+    /// moving) re-checks everything.
     #[test]
     fn an_edit_outside_baaz_is_found_within_two_seconds() {
         let root = std::env::temp_dir().join(format!("baaz-code-watch-{}", std::process::id()));
