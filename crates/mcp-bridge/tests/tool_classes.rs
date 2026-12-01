@@ -91,6 +91,10 @@ fn tools_list_advertises_the_tables_annotations() {
         ("session_new", &act),
         ("report", &read),
         ("escalate", &read),
+        ("session_rename", &act),
+        ("session_compact", &act),
+        ("session_archive", &act),
+        ("session_continue_in", &act),
         ("ping", &read),
     ];
     let listed: Vec<(&str, &Value)> = listed.iter().map(|(name, annotations)| (name.as_str(), annotations)).collect();

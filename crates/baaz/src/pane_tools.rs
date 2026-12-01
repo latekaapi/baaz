@@ -74,6 +74,7 @@ impl Harness {
                 });
             }
             other if crate::orchestra::ORCHESTRA_TOOL_NAMES.contains(&other) => self.orchestra_call(call, cx),
+            other if crate::own_session::OWN_SESSION_TOOL_NAMES.contains(&other) => self.own_session_call(call, cx),
             other => call.answer(Err(format!("unknown pane tool: {other}"))),
         }
     }

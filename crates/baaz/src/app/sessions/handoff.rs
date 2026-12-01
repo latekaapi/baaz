@@ -16,7 +16,7 @@ impl Harness {
     /// session with no turns, or a pending question / approval / an
     /// uninterruptible turn, never reaches the dialog — the refusal lands
     /// on the transcript as a Refused card instead.
-    pub(in crate::app) fn show_handoff_confirm(&mut self, source: String, to: ProviderId, cx: &mut Context<Self>) {
+    pub(crate) fn show_handoff_confirm(&mut self, source: String, to: ProviderId, cx: &mut Context<Self>) {
         let Some(view) = self.find_view(&source, cx) else { return };
         // The preview the dialog draws, frozen before it opens: `None`
         // when the session holds no turns to carry.

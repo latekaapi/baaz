@@ -22,5 +22,6 @@ mod branches;
 mod goals;
 mod usage;
 mod orchestra;
+mod own_session;
 mod one_ask;
 mod page_moves;

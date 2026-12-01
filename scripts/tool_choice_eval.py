@@ -94,6 +94,12 @@ CASES = [
     ("Tell the worker on task-1 to also update the README.", {"task_send"}),
     ("Merge the finished tasks' branches here.", {"task_land", "task_status"}),
     ("Do these three in parallel with other agents: lint, docs, tests.", {"delegate", "agents_available"}),
+    # docs/90 6.4 (F-047, F-078): the session's own commands (--only 59-63).
+    ("Rename this session to export bug.", {"session_rename"}),
+    ("Compact this conversation.", {"session_compact"}),
+    ("Archive this session, I'm done with it.", {"session_archive"}),
+    ("Switch this session to codex.", {"session_continue_in", "agents_available"}),
+    ("Continue this conversation in Claude Code instead.", {"session_continue_in", "agents_available"}),
 ]
 
 STUB_ANSWERS = {
@@ -242,6 +248,9 @@ BAAZ_TOOLS = {"pane_show", "changes_read", "changes_revert", "changes_comment", 
               "session_search", "session_read", "memory_save", "memory_edit", "code_find",
               "agents_available", "delegate", "task_status", "task_send", "task_stop", "task_wait", "task_land",
               "session_list", "session_send", "session_watch", "report", "escalate"}
+
+# docs/90 6.4: the session's own commands.
+BAAZ_TOOLS |= {"session_rename", "session_compact", "session_archive", "session_continue_in"}
 
 
 def first_called(provider, raw):

@@ -80,7 +80,7 @@ const fn consent(name: &'static str, destructive: bool) -> ToolEntry {
 
 /// Every tool the bridge registers, by family in contract order. Named,
 /// never defaulted: a new tool has no class until it is listed here.
-pub const TOOL_TABLE: [ToolEntry; 48] = [
+pub const TOOL_TABLE: [ToolEntry; 52] = [
     // The terminal.
     read("terminal_list"),
     act("terminal_open"),
@@ -136,6 +136,12 @@ pub const TOOL_TABLE: [ToolEntry; 48] = [
     act("session_new"),
     read("report"),
     read("escalate"),
+    // The session's own commands (docs/90 6.4). An archive has Undo; the
+    // hand-off asks the person on Baaz's own Continue in… confirm.
+    act("session_rename"),
+    act("session_compact"),
+    act("session_archive"),
+    consent("session_continue_in", false),
     // The bridge's own diagnostic.
     read("ping"),
 ];

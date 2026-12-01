@@ -25,6 +25,8 @@ pub mod pane;
 pub mod orchestra;
 /// One classification for every tool (docs/90 2.1, rule 33).
 pub mod classes;
+/// The session's own commands: rename, compact, archive, Continue in….
+pub mod own_session;
 
 /// Protocol version the probe server answered with, and this bridge keeps.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -337,18 +339,20 @@ fn tool_run_def() -> Value {
 /// steering as the bridge's `instructions` (`mcp-bridge --terminal`).
 pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::TerminalTarget) {
     registry.set_instructions(format!(
-        "{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}",
         terminal::INSTRUCTIONS,
         browser::INSTRUCTIONS,
         memory::INSTRUCTIONS,
         pane::INSTRUCTIONS,
-        orchestra::INSTRUCTIONS
+        orchestra::INSTRUCTIONS,
+        own_session::INSTRUCTIONS
     ));
     terminal::register_terminal_tools(registry, target);
     browser::register_browser_tools(registry, target);
     memory::register_memory_tools(registry, target);
     pane::register_pane_tools(registry, target);
     orchestra::register_orchestra_tools(registry, target);
+    own_session::register_own_session_tools(registry, target);
 }
 
 /// The diagnostic `ping`, which every bridge serves.

@@ -34,12 +34,13 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             self.inner.connect(client)
         }
         fn capabilities(&self) -> provider::CapabilitySet {
-            // Stops are recorded (docs/90 3.2), so the seam lets them
-            // through to `dispatch`.
+            // Stops (docs/90 3.2) and compactions (6.4) are recorded, so
+            // the seam lets them through to `dispatch`.
             let inner = self.inner.capabilities();
             provider::CapabilitySet::new(std::array::from_fn(|i| {
                 let capability = provider::Capability::all()[i];
-                let state = if capability == provider::Capability::TurnControl { provider::CapabilityState::Native } else { inner.state(capability).clone() };
+                let recorded = matches!(capability, provider::Capability::TurnControl | provider::Capability::CompactSession);
+                let state = if recorded { provider::CapabilityState::Native } else { inner.state(capability).clone() };
                 (capability, state)
             }))
         }
@@ -83,6 +84,12 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             // and taken; the turn ends when the test folds its end.
             if let provider::Command::InterruptTurn { retract, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("interrupt:{retract}"), String::new()));
+                return Ok(provider::Ack::Accepted);
+            }
+            // A compaction (docs/90 6.4) is recorded as `compact:<focus>`
+            // and taken (the scripted double offers none).
+            if let provider::Command::CompactSession { focus, .. } = &command {
+                self.sent.lock().expect("sent").push((format!("compact:{}", focus.as_deref().unwrap_or("")), String::new()));
                 return Ok(provider::Ack::Accepted);
             }
             // An effort on a submit (docs/90 5.7) is recorded first as
