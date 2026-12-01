@@ -7,7 +7,7 @@
 //! construction. A comment is not a check, so this test reads the source:
 //! if a log call appears in `terminal/service.rs`, it fails.
 //!
-//! The behavioural contract (the seven tools over a real socket) is pinned
+//! The behavioural contract (the eight tools over a real socket) is pinned
 //! by the unit tests inside `terminal/service.rs` itself, which drive the
 //! socket with scripted ptys.
 
@@ -37,6 +37,7 @@ const TOOLS: &[&str] = &[
     "terminal_screen",
     "terminal_send",
     "terminal_close",
+    "terminal_stop",
 ];
 
 fn service_source() -> String {
@@ -57,7 +58,7 @@ fn the_service_carries_no_logging() {
 }
 
 #[test]
-fn the_service_dispatches_all_seven_tools() {
+fn the_service_dispatches_all_eight_tools() {
     let source = service_source();
     for tool in TOOLS {
         assert!(

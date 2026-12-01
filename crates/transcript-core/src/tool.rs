@@ -31,6 +31,7 @@ pub fn is_terminal_tool(tool: &str) -> bool {
             | "terminal_screen"
             | "terminal_send"
             | "terminal_close"
+            | "terminal_stop"
     )
 }
 

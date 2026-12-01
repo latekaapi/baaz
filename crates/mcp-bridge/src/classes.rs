@@ -80,7 +80,7 @@ const fn consent(name: &'static str, destructive: bool) -> ToolEntry {
 
 /// Every tool the bridge registers, by family in contract order. Named,
 /// never defaulted: a new tool has no class until it is listed here.
-pub const TOOL_TABLE: [ToolEntry; 46] = [
+pub const TOOL_TABLE: [ToolEntry; 47] = [
     // The terminal.
     read("terminal_list"),
     act("terminal_open"),
@@ -89,6 +89,7 @@ pub const TOOL_TABLE: [ToolEntry; 46] = [
     read("terminal_screen"),
     destructive_act("terminal_send"),
     destructive_act("terminal_close"),
+    destructive_act("terminal_stop"),
     // The browser. `browser_tabs` opens a URL too (`op: open`), so it is
     // marked like `browser_navigate`.
     network_read("browser_tabs"),

@@ -199,7 +199,7 @@ fn tools_list_advertises_every_tool_with_schemas() {
         assert!(names.contains(&name), "listed: {names:?}");
     }
     assert!(names.contains(&"ping"), "ping stays: {names:?}");
-    assert_eq!(TOOL_NAMES.len(), 7);
+    assert_eq!(TOOL_NAMES.len(), 8);
     assert_eq!(BROWSER_TOOL_NAMES.len(), 15);
     assert_eq!(tools.len(), TOOL_NAMES.len() + BROWSER_TOOL_NAMES.len() + 1);
     for tool in tools {
@@ -293,7 +293,7 @@ fn a_gone_socket_answers_unavailable_not_a_crash() {
     // so invalid args would fail without ever touching the socket.
     let args_for = |name: &str| match name {
         "terminal_run" => json!({"command": "true"}),
-        "terminal_read" | "terminal_screen" | "terminal_send" | "terminal_close" => {
+        "terminal_read" | "terminal_screen" | "terminal_send" | "terminal_close" | "terminal_stop" => {
             json!({"tab": "t1"})
         }
         "browser_navigate" => json!({"url": "https://example.com"}),

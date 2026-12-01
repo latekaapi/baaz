@@ -59,8 +59,8 @@ use serde_json::{Value, json};
 use super::{TabOwner, TerminalHost, title_from_command};
 use crate::browser::automation::{tools, Job as PageJob, JobStep, PersonAsk, TabHandle};
 
-/// The seven tools, in contract order.
-pub const TOOL_NAMES: [&str; 7] = [
+/// The eight tools, in contract order.
+pub const TOOL_NAMES: [&str; 8] = [
     "terminal_list",
     "terminal_open",
     "terminal_run",
@@ -68,6 +68,7 @@ pub const TOOL_NAMES: [&str; 7] = [
     "terminal_screen",
     "terminal_send",
     "terminal_close",
+    "terminal_stop",
 ];
 
 /// The six browser tools, in contract order (`docs/15-browser-tools.md`).
@@ -896,12 +897,13 @@ impl TerminalService {
             return;
         }
         let outcome: Result<Value, String> = match job.tool.as_str() {
-            "terminal_list" => self.list(&root, cx),
+            "terminal_list" => self.list(&root, &session, cx),
             "terminal_open" => self.open(&root, Some(session.clone()), &job.params, cx),
             "terminal_read" => self.read(&root, &job.params, cx),
             "terminal_screen" => self.screen(&root, &job.params, cx),
             "terminal_send" => self.send(&root, &session, &job.params, cx),
             "terminal_close" => self.close(&root, &job.params, cx),
+            "terminal_stop" => self.stop(&root, &session, &job.params, cx),
             other => {
                 let mut names = TOOL_NAMES.to_vec();
                 names.extend(BROWSER_TOOL_NAMES);
@@ -1107,27 +1109,55 @@ impl TerminalService {
         &self.shared.host
     }
 
-    fn list(&self, root: &Path, cx: &mut App) -> Result<Value, String> {
+    /// docs/90 5.9 (F-060): every tab of the project, with who opened it —
+    /// `owner` (`user` or `agent`, no provider name: rule 14), the opening
+    /// `session` and whether it is the caller's own (`mine`), so an agent
+    /// finds its own job and leaves another session's alone.
+    fn list(&self, root: &Path, caller: &str, cx: &mut App) -> Result<Value, String> {
         let tabs = self.host().read(cx).tabs_for(root).into_iter().map(|tab| {
             let session = tab.session.read(cx);
             let blocks = session.blocks();
             let last = blocks.len().checked_sub(1).map(|i| format!("{}:{i}", tab.id));
+            let opened_by = tab.origin_session.as_deref().map(|origin| self.resolve_session(origin));
             json!({
                 "tab": tab.id,
                 "title": tab.title,
                 "cwd": tab.cwd.to_string_lossy(),
                 "owner": match tab.owner {
                     TabOwner::User => "user",
-                    // The contract names the agent `muse` (§4); the host's
-                    // enum stays product-free, the label is the wire's.
-                    TabOwner::Agent => "muse",
+                    TabOwner::Agent => "agent",
                 },
+                "session": opened_by,
+                "mine": tab.owner == TabOwner::Agent && opened_by.as_deref() == Some(caller),
                 "busy": session.alt_screen() || blocks.iter().any(|block| block.running()),
                 "alt_screen": session.alt_screen(),
                 "last_block": last,
             })
         });
         Ok(json!({"tabs": tabs.collect::<Vec<_>>()}))
+    }
+
+    /// docs/90 5.9 (F-060): `terminal_stop {tab}` — the caller stops a job
+    /// it started: SIGINT, then SIGTERM, to what runs at the tab's prompt
+    /// ([`TerminalHost::stop_tab`]); the tab and its shell stay. Refused
+    /// for the person's tabs and for a tab another session opened (or one
+    /// whose session is gone), naming the tab; and when nothing runs there.
+    fn stop(&self, root: &Path, caller: &str, params: &Value, cx: &mut App) -> Result<Value, String> {
+        let tab_arg = params.get("tab").and_then(Value::as_str).ok_or("terminal_stop needs tab")?;
+        let tab = self.tab_in_project(root, tab_arg, cx)?;
+        let (owner, opened_by, command) = {
+            let host = self.host().read(cx);
+            let state = host.get(&tab).expect("checked");
+            (state.owner, state.origin_session.as_deref().map(|origin| self.resolve_session(origin)), host.running_command(cx, &tab))
+        };
+        if owner == TabOwner::User {
+            return Err(format!("tab {tab} is the person's; an agent stops only jobs it started (terminal_list says which tabs are yours)"));
+        }
+        if opened_by.as_deref() != Some(caller) {
+            return Err(format!("tab {tab} was opened by another session; stop only your own jobs (terminal_list marks them mine)"));
+        }
+        let group = self.host().update(cx, |host, cx| host.stop_tab(&tab, cx))?;
+        Ok(json!({"tab": tab, "stopped": command.unwrap_or_else(|| "the running command".to_owned()), "group": group, "note": "interrupted (SIGINT), then terminated if it did not exit; the tab stays"}))
     }
 
     fn open(
@@ -2669,12 +2699,12 @@ mod tests {
         let tabs = result(&call(cx, &fx, "terminal_list", json!({})));
         let tabs = tabs.get("tabs").and_then(Value::as_array).expect("tabs array");
         assert_eq!(tabs.len(), 2);
-        assert_eq!(tabs[0].get("owner"), Some(&json!("muse")));
+        assert_eq!(tabs[0].get("owner"), Some(&json!("agent")));
         assert_eq!(tabs[0].get("cwd"), Some(&json!(fx.root.to_string_lossy())));
         assert_eq!(tabs[0].get("last_block"), Some(&Value::Null));
         assert_eq!(tabs[0].get("busy"), Some(&Value::Bool(false)));
         assert_eq!(tabs[1].get("cwd"), Some(&json!(subdir.to_string_lossy())));
-        assert_eq!(tabs[1].get("owner"), Some(&json!("muse")));
+        assert_eq!(tabs[1].get("owner"), Some(&json!("agent")));
     }
 
     #[gpui::test]
@@ -2830,7 +2860,7 @@ mod tests {
         assert_eq!(out.get("tab"), Some(&json!("t3")), "D43: a busy tab never takes a command");
         let tabs = result(&call(cx, &fx, "terminal_list", json!({})));
         let tabs = tabs.get("tabs").and_then(Value::as_array).expect("tabs array");
-        assert_eq!(tabs[2].get("owner"), Some(&json!("muse")), "the fallback tab is the agent's");
+        assert_eq!(tabs[2].get("owner"), Some(&json!("agent")), "the fallback tab is the agent's");
         let refused = call(cx, &fx, "terminal_run", json!({"command": "echo hi", "tab": "t2"}));
         let message = err_text(&refused);
         assert!(
@@ -2878,7 +2908,7 @@ mod tests {
         assert_eq!(out.get("tab"), Some(&json!("t2")), "auto never takes an alt-screen tab");
         let tabs = result(&call(cx, &fx, "terminal_list", json!({})));
         let tabs = tabs.get("tabs").and_then(Value::as_array).expect("tabs array");
-        assert_eq!(tabs[1].get("owner"), Some(&json!("muse")), "the fallback tab is the agent's");
+        assert_eq!(tabs[1].get("owner"), Some(&json!("agent")), "the fallback tab is the agent's");
     }
 
     #[gpui::test]
@@ -3152,7 +3182,7 @@ mod tests {
     }
 
     #[test]
-    fn the_contract_lists_seven_tools() {
+    fn the_contract_lists_eight_tools() {
         assert_eq!(
             TOOL_NAMES,
             [
@@ -3162,7 +3192,8 @@ mod tests {
                 "terminal_read",
                 "terminal_screen",
                 "terminal_send",
-                "terminal_close"
+                "terminal_close",
+                "terminal_stop"
             ]
         );
         assert_eq!((RUN_DEFAULT_TIMEOUT_MS, RUN_MAX_TIMEOUT_MS), (30_000, 600_000));
@@ -3873,6 +3904,92 @@ mod tests {
             let body = &service[service.find(from).expect(from)..service.find(to).expect(to)];
             assert!(body.contains("refuses_owner_config("), "{from} checks the list");
         }
+    }
+
+    /// docs/90 5.9 (F-060): two sessions of one project — a main session
+    /// and a worktree one — each see whose tab is whose (`owner` is
+    /// `agent`, never a provider; `session`; `mine`); an agent stops its own
+    /// job by handle (SIGINT reaches the job, the shell stays) and is
+    /// refused another session's tab and the person's; the owner map follows
+    /// a lane's new id and an ended worker's lead, and is cleared when the
+    /// session leaves the list.
+    #[gpui::test]
+    fn an_agent_stops_its_own_jobs_and_only_those(cx: &mut gpui::TestAppContext) {
+        if !Path::new("/bin/zsh").exists() {
+            return;
+        }
+        let fx = fixture(cx, "s-main");
+        fx.service.register_session("s-tree", fx.root.clone());
+        let config = aui_terminal::PtyConfig::new("/bin/zsh", fx.root.clone()).without_user_rc();
+        let root = fx.root.clone();
+        let (mine, theirs, persons) = cx.update(|cx| {
+            fx.host.update(cx, |host, cx| {
+                (
+                    host.open_config(&root, &config, TabOwner::Agent, Some("s-main".into()), cx),
+                    host.open_config(&root, &config, TabOwner::Agent, Some("s-tree".into()), cx),
+                    host.open_config(&root, &config, TabOwner::User, None, cx),
+                )
+            })
+        });
+        let listed = |cx: &mut gpui::TestAppContext, who: &str| -> Vec<Value> {
+            result(&call_as(cx, &fx, who, "terminal_list", json!({})))["tabs"].as_array().cloned().unwrap_or_default()
+        };
+        let row = |tabs: &[Value], id: &str| tabs.iter().find(|t| t["tab"] == id).cloned().expect("listed");
+        let tabs = listed(cx, "s-main");
+        assert_eq!((row(&tabs, &mine)["owner"].clone(), row(&tabs, &mine)["session"].clone(), row(&tabs, &mine)["mine"].clone()), (json!("agent"), json!("s-main"), json!(true)));
+        assert_eq!((row(&tabs, &theirs)["session"].clone(), row(&tabs, &theirs)["mine"].clone()), (json!("s-tree"), json!(false)));
+        assert_eq!((row(&tabs, &persons)["owner"].clone(), row(&tabs, &persons)["mine"].clone()), (json!("user"), json!(false)));
+        assert_eq!(row(&listed(cx, "s-tree"), &theirs)["mine"], json!(true), "the worktree session sees its own");
+
+        // Both run a server; the worktree session cannot stop the main one's.
+        for (who, tab) in [("s-main", &mine), ("s-tree", &theirs)] {
+            result(&call_as(cx, &fx, who, "terminal_run", json!({"command": "sleep 60", "tab": tab, "wait": "none"})));
+        }
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let group_of = |cx: &mut gpui::TestAppContext, tab: &str| {
+            let shell = cx.read(|cx| fx.host.read(cx).get(tab).and_then(|t| t.shell_pid)).expect("a real shell");
+            provider::runtime::foreground_group(shell as i32)
+        };
+        let (main_group, tree_group) = loop {
+            cx.update(|cx| fx.service.drain(cx));
+            if let (Some(a), Some(b)) = (group_of(cx, &mine), group_of(cx, &theirs)) {
+                break (a, b);
+            }
+            assert!(Instant::now() < deadline, "the servers never took the foreground");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let refused = err_text(&call_as(cx, &fx, "s-tree", "terminal_stop", json!({"tab": mine})));
+        assert!(refused.contains("another session"), "{refused}");
+        let refused = err_text(&call_as(cx, &fx, "s-tree", "terminal_stop", json!({"tab": persons})));
+        assert!(refused.contains("the person's"), "{refused}");
+        let stopped = result(&call_as(cx, &fx, "s-tree", "terminal_stop", json!({"tab": theirs})));
+        assert_eq!(stopped["group"], json!(tree_group), "{stopped}");
+        // The signals go off the UI thread.
+        cx.run_until_parked();
+        let gone = Instant::now() + Duration::from_secs(10);
+        // SAFETY: signal 0 only asks.
+        while unsafe { libc::kill(-tree_group, 0) } == 0 {
+            assert!(Instant::now() < gone, "SIGINT ended the worktree session's server");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // SAFETY: signal 0 only asks.
+        assert_eq!(unsafe { libc::kill(-main_group, 0) }, 0, "the main session's server survives");
+        assert!(cx.read(|cx| fx.host.read(cx).get(&theirs).is_some()), "the tab stays");
+        let idle = err_text(&call_as(cx, &fx, "s-tree", "terminal_stop", json!({"tab": theirs})));
+        assert!(idle.contains("nothing is running"), "{idle}");
+
+        // The owner map: a lane's new id, a worker's end, the session gone.
+        cx.update(|cx| fx.service.alias_session("s-main", "s-main-2", cx));
+        fx.service.register_session("s-main-2", fx.root.clone());
+        assert_eq!(row(&listed(cx, "s-main-2"), &mine)["mine"], json!(true), "the tab follows the lane's id");
+        cx.update(|cx| fx.host.update(cx, |host, _| host.rehome_tabs("s-tree", "s-main-2")));
+        assert_eq!(row(&listed(cx, "s-main-2"), &theirs)["mine"], json!(true), "an ended worker's tabs are its lead's");
+        cx.update(|cx| fx.host.update(cx, |host, cx| host.forget_tasks(&["s-main-2".to_owned()], cx)));
+        let tabs = listed(cx, "s-main-2");
+        assert_eq!((row(&tabs, &mine)["session"].clone(), row(&tabs, &mine)["mine"].clone()), (Value::Null, json!(false)), "a session that left owns nothing");
+        assert!(err_text(&call_as(cx, &fx, "s-main-2", "terminal_stop", json!({"tab": mine}))).contains("another session"));
+        // The test's own leftover server.
+        provider::runtime::end_groups(&[main_group], Duration::from_millis(300));
     }
 
     /// The real thing: a shell in a pty, a command that ignores SIGTERM and

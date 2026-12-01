@@ -51,6 +51,7 @@ fn tools_list_advertises_the_tables_annotations() {
         ("terminal_screen", &read),
         ("terminal_send", &destroys),
         ("terminal_close", &destroys),
+        ("terminal_stop", &destroys),
         ("browser_tabs", &read),
         ("browser_navigate", &read),
         ("browser_snapshot", &read),

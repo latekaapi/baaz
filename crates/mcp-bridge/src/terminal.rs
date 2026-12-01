@@ -44,11 +44,13 @@ pub fn unavailable_for(tool: &str) -> &'static str {
 pub const INSTRUCTIONS: &str = "Baaz's terminal tools drive the person's visible terminal: \
     every command the agent runs there the person can watch. Use the terminal when the user \
     says terminal, for long-running or interactive commands, or anything the user should \
-    watch; use the shell tool for quick captured checks. If a terminal tool reports that \
-    Baaz isn't running, the terminal is unavailable — say so and carry on without it.";
+    watch; use the shell tool for quick captured checks. Start servers with terminal_run, \
+    stop them with terminal_stop; never pkill or killall by name — another session's server \
+    may match. If a terminal tool reports that Baaz isn't running, the terminal is \
+    unavailable — say so and carry on without it.";
 
-/// The seven tools, in contract order (`docs/14-terminal.md` §4).
-pub const TOOL_NAMES: [&str; 7] = [
+/// The eight tools, in contract order (`docs/14-terminal.md` §4).
+pub const TOOL_NAMES: [&str; 8] = [
     "terminal_list",
     "terminal_open",
     "terminal_run",
@@ -56,6 +58,7 @@ pub const TOOL_NAMES: [&str; 7] = [
     "terminal_screen",
     "terminal_send",
     "terminal_close",
+    "terminal_stop",
 ];
 
 /// Where to forward calls: the socket path and the session id Baaz
@@ -81,7 +84,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     vec![
         (
             "terminal_list".to_owned(),
-            "List this project's terminal tabs: id, title, owner, busy state. Read-only.".to_owned(),
+            "List this project's terminal tabs: id, title, owner (user or agent), the session that opened it, whether it is yours (mine), busy state. Read-only.".to_owned(),
             json!({"type": "object", "properties": {}}),
         ),
         (
@@ -142,6 +145,17 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         (
             "terminal_close".to_owned(),
             "Close an agent-opened tab. Refused for tabs the person opened.".to_owned(),
+            json!({"type": "object", "required": ["tab"], "properties": {
+                "tab": {"type": "string"},
+            }}),
+        ),
+        (
+            "terminal_stop".to_owned(),
+            "Stop a job you started in a terminal tab (a dev server, a watcher): it is interrupted, \
+            then terminated if it does not exit; the tab stays. Only your own tabs (terminal_list \
+            marks them mine); refused for the person's and another session's. Use this, never pkill \
+            or killall by name."
+                .to_owned(),
             json!({"type": "object", "required": ["tab"], "properties": {
                 "tab": {"type": "string"},
             }}),

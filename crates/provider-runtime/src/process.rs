@@ -181,6 +181,21 @@ pub fn end_groups(pgids: &[i32], grace: Duration) -> bool {
     wait_until(KILL_WAIT, || live.iter().all(|pgid| !group_alive(*pgid)))
 }
 
+/// Interrupt group `pgid` as Ctrl-C would (SIGINT), wait up to `grace` for
+/// it to empty, then end it as [`end_groups`] does (SIGTERM, SIGKILL after
+/// `grace`). True when the group is gone. What an agent's `terminal_stop`
+/// uses (docs/90 5.9): a dev server gets its own clean shutdown first.
+pub fn interrupt_group(pgid: i32, grace: Duration) -> bool {
+    if !group_alive(pgid) {
+        return true;
+    }
+    signal_group(pgid, libc::SIGINT);
+    if wait_until(grace, || !group_alive(pgid)) {
+        return true;
+    }
+    end_groups(&[pgid], grace)
+}
+
 /// The process group in the foreground of the terminal `session_leader`
 /// controls — the command running at its prompt — when it is not the
 /// leader's own group. `None` while the shell sits at its prompt (the shell

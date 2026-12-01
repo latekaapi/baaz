@@ -76,7 +76,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
 /// prefix. The approval title asks what the tool would do, so both
 /// spellings map to the terminal verb.
 fn is_terminal_tool_name(tool: &str) -> bool {
-    const TOOLS: [&str; 7] = [
+    const TOOLS: [&str; 8] = [
         "terminal_list",
         "terminal_open",
         "terminal_run",
@@ -84,6 +84,7 @@ fn is_terminal_tool_name(tool: &str) -> bool {
         "terminal_screen",
         "terminal_send",
         "terminal_close",
+        "terminal_stop",
     ];
     TOOLS.iter().any(|name| tool == *name || tool == format!("mcp__baaz__{name}"))
 }

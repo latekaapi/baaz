@@ -24,12 +24,13 @@ use super::tasks::{listening_ports, Seen, TaskBook, TaskRow, POLL_EVERY, PORTS_E
 /// A session id, as [`SessionView`][crate::session::SessionView] spells it.
 pub type SessionId = String;
 
-/// Who owns a tab: the person, or Muse.
+/// Who owns a tab: the person, or an agent (which session opened it is
+/// [`TerminalTab::origin_session`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabOwner {
     /// The person opened the tab.
     User,
-    /// Muse opened the tab.
+    /// An agent opened the tab.
     Agent,
 }
 
@@ -46,8 +47,11 @@ pub struct TerminalTab {
     pub title: String,
     /// Who opened the tab.
     pub owner: TabOwner,
-    /// The session the tab was opened from, if any. Written here, read by
-    /// the agent route (H1b), which is the only consumer of tab provenance.
+    /// The session the tab was opened from, if any: who may stop its jobs
+    /// (docs/90 5.9) and what `terminal_list` reports as its `session`.
+    /// Re-homed when the session's lane takes a new id or a worker ends
+    /// ([`TerminalHost::rehome_tabs`]); cleared when the session leaves the
+    /// list ([`TerminalHost::forget_tasks`]).
     pub origin_session: Option<SessionId>,
     /// The emulator behind the tab.
     pub session: Entity<TerminalSession>,
@@ -599,16 +603,48 @@ impl TerminalHost {
     }
 
     /// These sessions are gone: their finished tasks go (running ones stay
-    /// until they end).
+    /// until they end), and the tabs they opened belong to no session any
+    /// more (docs/90 5.9: no agent may stop them; the person still can).
     pub fn forget_tasks(&mut self, sessions: &[String], cx: &mut Context<Self>) {
         self.tasks.forget_finished(sessions);
+        for tab in self.tabs.iter_mut() {
+            if tab.origin_session.as_ref().is_some_and(|origin| sessions.contains(origin)) {
+                tab.origin_session = None;
+            }
+        }
         self.ensure_task_poll(cx);
     }
 
-    /// A session answers as `to` now: its tasks follow.
+    /// A session answers as `to` now: its tasks follow, and so do the tabs
+    /// it opened (docs/90 5.9).
     pub fn rekey_tasks(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         self.tasks.rekey(from, to);
+        self.rehome_tabs(from, to);
         self.ensure_task_poll(cx);
+    }
+
+    /// The tabs `from` opened belong to `to` from now on (docs/90 5.9): a
+    /// lane's new id, or an ended worker's lead, which may then stop them.
+    pub fn rehome_tabs(&mut self, from: &str, to: &str) {
+        for tab in self.tabs.iter_mut().filter(|tab| tab.origin_session.as_deref() == Some(from)) {
+            tab.origin_session = Some(to.to_owned());
+        }
+    }
+
+    /// docs/90 5.9 (F-060): stop what runs in `tab` — its foreground
+    /// process group gets SIGINT, then SIGTERM (and SIGKILL) after
+    /// [`STOP_GRACE`] each, off the UI thread; the shell stays. `Err` when
+    /// the tab is gone or nothing of its own runs at its prompt — then
+    /// nothing was signalled. The caller checks who may stop it.
+    pub fn stop_tab(&mut self, tab: &str, cx: &mut Context<Self>) -> Result<i32, String> {
+        self.get(tab).ok_or_else(|| format!("unknown tab: {tab}"))?;
+        let group = self.foreground_group(tab).ok_or_else(|| format!("nothing is running in tab {tab}"))?;
+        cx.background_spawn(async move {
+            provider::runtime::interrupt_group(group, STOP_GRACE);
+        })
+        .detach();
+        self.ensure_task_poll(cx);
+        Ok(group)
     }
 
     /// Run [`Self::poll_tasks`] now and every [`POLL_EVERY`] while it says

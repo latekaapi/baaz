@@ -1166,6 +1166,10 @@ impl Harness {
             if on_screen {
                 continue;
             }
+            // docs/90 5.9: the jobs the worker started in the terminal are
+            // its lead's to stop from now on.
+            let lead = task.lead_session.clone();
+            self.terminal_host(cx).update(cx, |host, _| host.rehome_tabs(worker, &lead));
             if let Some((runtime, _view)) = self.registry.take(worker) {
                 crate::baaz_log!("orchestra: {} ended ({}); releasing worker {worker}", task.id, task.status.as_str());
                 runtime.update(cx, |rt, _| rt.shutdown_lane());
