@@ -51,6 +51,48 @@ pub(crate) struct Orchestra {
     /// docs/90 6.2: what sessions sent each other and their receivers have
     /// not settled yet (the throttle).
     pub inbox: Inbox,
+    /// docs/90 6.3: who asked to be told when which session finishes.
+    pub watches: Watches,
+}
+
+/// docs/90 6.3 (F-091, research Gap 11): `session_watch` with `notify` —
+/// watched session → the sessions waiting to be told when it next finishes
+/// a turn or is closed, each until its watch expires ([`Watches::FOR_MS`]).
+/// One notice per watch: it is taken when it fires.
+#[derive(Default)]
+pub(crate) struct Watches {
+    by_watched: HashMap<String, Vec<(String, i64)>>,
+}
+
+impl Watches {
+    /// How long a watch lasts: 12 hours, as Claude Code's own.
+    pub const FOR_MS: i64 = 12 * 60 * 60 * 1000;
+
+    /// `watcher` waits for `watched`, from `now`; a second ask renews it.
+    pub fn add(&mut self, watched: &str, watcher: &str, now: i64) {
+        let list = self.by_watched.entry(watched.to_owned()).or_default();
+        list.retain(|(who, _)| who != watcher);
+        list.push((watcher.to_owned(), now + Self::FOR_MS));
+    }
+
+    /// `watched` finished (or closed) at `now`: the watchers to tell, each
+    /// once; expired watches go unsaid.
+    pub fn take(&mut self, watched: &str, now: i64) -> Vec<String> {
+        self.by_watched.remove(watched).unwrap_or_default().into_iter().filter(|(_, until)| *until > now).map(|(who, _)| who).collect()
+    }
+
+    /// `sessions` left the list as watchers: their watches go.
+    pub fn forget_watchers(&mut self, sessions: &[String]) {
+        for list in self.by_watched.values_mut() {
+            list.retain(|(who, _)| !sessions.contains(who));
+        }
+        self.by_watched.retain(|_, list| !list.is_empty());
+    }
+
+    /// Who waits on `watched` now.
+    pub fn watchers(&self, watched: &str, now: i64) -> Vec<String> {
+        self.by_watched.get(watched).map(|list| list.iter().filter(|(_, until)| *until > now).map(|(who, _)| who.clone()).collect()).unwrap_or_default()
+    }
 }
 
 /// docs/90 6.2 (research Gap 11): the messages one session sent another
@@ -859,14 +901,88 @@ impl Harness {
     }
 
     /// docs/90 6.2: `session` finished a turn — the messages that waited on
-    /// it have been read, so the throttle lets the same words through again.
-    pub(crate) fn session_turn_settled(&mut self, session: &str, _cx: &mut Context<Self>) {
+    /// it have been read, so the throttle lets the same words through again
+    /// — and whoever watched it is told (6.3). Every provider's lane comes
+    /// through here (`ProviderTurnFinished`).
+    pub(crate) fn session_turn_settled(&mut self, session: &str, cx: &mut Context<Self>) {
         self.registry.orchestra.inbox.settled(session);
+        self.notify_watchers(session, "finished", cx);
+    }
+
+    /// docs/90 6.3: `session_watch` with `notify` — `caller` is told once
+    /// when each of `sessions` next finishes a turn or is closed, and is
+    /// woken by it, on any provider; nothing is sent to the watched session.
+    /// Its row says who asked. Refused for the caller itself and for a
+    /// session Baaz has not opened (nothing there can finish).
+    fn watch_for_notice(&mut self, caller: &str, sessions: &[String], cx: &mut Context<Self>) -> Result<Value, String> {
+        let mut rows = Vec::new();
+        for session in sessions {
+            if session == caller {
+                return Err(refuse(Refusal::new(Code::BadArgument, "a session cannot watch itself")));
+            }
+            let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), session, cx) else {
+                return Err(refuse(Refusal::new(Code::NotFound, format!("session {session} is not open in Baaz, so it cannot finish a turn (session_list says which are open)"))));
+            };
+            let working = runtime.read(cx).working();
+            rows.push((session.clone(), self.shown_title(session, cx), working));
+        }
+        let at = now();
+        let asker = self.shown_title(caller, cx);
+        for (session, _, _) in &rows {
+            self.registry.orchestra.watches.add(session, caller, at);
+            let mark = format!("{asker} asked to be told when this finishes");
+            self.session_list.update(cx, |list, cx| list.set_message_mark(session, Some(mark), cx));
+        }
+        crate::baaz_log!("orchestra: {caller} watches {} for a notice", sessions.join(", "));
+        let watching: Vec<Value> = rows
+            .iter()
+            .map(|(session, title, working)| json!({"session": session, "title": title, "state": if *working { "working" } else { "idle: you are told when its next turn ends" }}))
+            .collect();
+        Ok(json!({"watching": watching, "notify": "one message each, when it next finishes a turn or is closed; it wakes you. End your turn now; do not poll. Expires in 12 hours."}))
+    }
+
+    /// The name the person sees for `session`.
+    fn shown_title(&self, session: &str, cx: &gpui::App) -> String {
+        self.session_list.read(cx).sessions.iter().find(|row| row.id == session).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into())
+    }
+
+    /// docs/90 6.3: tell `session`'s watchers it `ended` ("finished",
+    /// "was closed"), each once, as Baaz's own message that wakes them.
+    fn notify_watchers(&mut self, session: &str, ended: &str, cx: &mut Context<Self>) {
+        let watchers = self.registry.orchestra.watches.take(session, now());
+        if watchers.is_empty() {
+            return;
+        }
+        let title = self.shown_title(session, cx);
+        let line = self
+            .registry
+            .find_runtime(self.active.as_ref(), session, cx)
+            .and_then(|rt| rt.read(cx).last_assistant_text())
+            .and_then(|text| crate::byline::excerpt_line(&text))
+            .filter(|line| !line.trim().is_empty());
+        let time = baaz_core::clock::now_local().format("%H:%M").to_string();
+        let mut notice = format!("{title} {ended} · {time}");
+        if let Some(line) = line {
+            notice.push_str(&format!(" · {line}"));
+        }
+        notice.push_str(&format!(" (session {session}; session_read reads it)"));
+        for watcher in watchers {
+            match self.registry.find_runtime(self.active.as_ref(), &watcher, cx) {
+                Some(runtime) => runtime.update(cx, |rt, cx| rt.send_or_queue(baaz_core::origin::from_baaz(&notice), cx)),
+                None => crate::baaz_log!("orchestra: {watcher} is not open; {title} {ended} unsaid"),
+            }
+        }
     }
 
     /// docs/90 6.2: `sessions` left the list (archive, delete, hide): their
-    /// message marks and their waiting messages go with them.
+    /// message marks and their waiting messages go with them; whoever
+    /// watched them is told they were closed, and their own watches go
+    /// (6.3).
     pub(crate) fn forget_session_messages(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+        for session in sessions {
+            self.notify_watchers(session, "was closed", cx);
+        }
+        self.registry.orchestra.watches.forget_watchers(sessions);
         self.registry.orchestra.inbox.forget(sessions);
         self.session_list.update(cx, |list, cx| {
             for session in sessions {
@@ -945,6 +1061,10 @@ impl Harness {
         let sessions = texts(&call.params, "sessions");
         if sessions.is_empty() {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the sessions to watch"))));
+        }
+        if call.params.get("notify").and_then(Value::as_bool).unwrap_or(false) {
+            let answer = self.watch_for_notice(&call.session, &sessions, cx);
+            return call.answer(answer);
         }
         let mut tasks = Vec::new();
         for session in &sessions {
@@ -2683,6 +2803,25 @@ impl Harness {
 #[cfg(test)]
 mod needs_you_tests {
     use super::*;
+
+    /// docs/90 6.3: a watch fires once for each watcher, a renewed ask does
+    /// not double it, an expired one goes unsaid, and a watcher that left
+    /// the list is dropped.
+    #[test]
+    fn a_watch_fires_once_and_expires_after_twelve_hours() {
+        let mut watches = Watches::default();
+        watches.add("deploy", "lead", 0);
+        watches.add("deploy", "lead", 10);
+        watches.add("deploy", "other", 0);
+        assert_eq!(watches.watchers("deploy", 1), ["lead", "other"]);
+        assert_eq!(watches.take("deploy", 1), ["lead", "other"], "each once");
+        assert!(watches.take("deploy", 2).is_empty(), "taken when it fired");
+        watches.add("deploy", "lead", 0);
+        assert!(watches.take("deploy", Watches::FOR_MS).is_empty(), "expired after 12 hours");
+        watches.add("deploy", "lead", 0);
+        watches.forget_watchers(&["lead".to_owned()]);
+        assert!(watches.watchers("deploy", 1).is_empty(), "a watcher that left the list");
+    }
 
     /// docs/90 6.2: the loop guard — an identical repeat from the same
     /// sender is dropped while it waits, another sender's or other words

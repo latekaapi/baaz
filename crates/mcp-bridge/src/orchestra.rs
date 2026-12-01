@@ -18,7 +18,9 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     choices it returns; a reviewer's findings go back to the writer with task_send (or a fix-up task), never into \
     this folder by you. Never edit a file the person has uncommitted changes in while you have tasks open: that \
     work is theirs; have the writer change it on its branch and let task_land ask. To open a session that works on its own, nested under yours \
-    (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent).";
+    (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent). \
+    session_list names Baaz's sessions as the person sees them; to be told when one finishes, use session_watch with \
+    notify (never poll it or read Baaz's database).";
 
 /// The tools, in contract order.
 pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
@@ -108,8 +110,12 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "session_watch",
-            "Treat existing sessions as your tasks (\"these three sessions, then land and push\"): Baaz checks and lands them like delegated work.",
-            json!({"type": "object", "required": ["sessions"], "properties": {"sessions": {"type": "array", "items": {"type": "string"}}, "check": {"type": "string"}}}),
+            "Be told when other sessions finish, on any provider (\"tell me when the codex session finishes\"): with notify true you get one message when each next finishes a turn or is closed, and are woken by it; nothing is spent in the watched session, and a watch expires after 12 hours. Never poll, run ps or read Baaz's files to find out. Without notify, the sessions become your tasks (\"these three sessions, then land and push\"): Baaz checks and lands them like delegated work. Session ids come from session_list.",
+            json!({"type": "object", "required": ["sessions"], "properties": {
+                "sessions": {"type": "array", "items": {"type": "string"}},
+                "notify": {"type": "boolean", "description": "Only tell you when each finishes (default false: they become your tasks)."},
+                "check": {"type": "string", "description": "As tasks only: a command that must exit 0."},
+            }}),
         ),
         def(
             "session_new",
@@ -163,6 +169,17 @@ mod tests {
         assert_eq!(names, ORCHESTRA_TOOL_NAMES);
         assert!(defs[1].1.contains("have Codex review it") && defs[1].1.contains("in parallel"));
         assert_eq!(defs[1].2["properties"]["criteria"]["maxItems"], 5);
+    }
+
+    /// docs/90 6.3 (F-091): session_watch takes notify, and the text says
+    /// to watch rather than poll.
+    #[test]
+    fn session_watch_notifies_instead_of_polling() {
+        let defs = tool_defs();
+        let (_, description, schema) = defs.iter().find(|(name, _, _)| name == "session_watch").expect("session_watch");
+        assert_eq!(schema["properties"]["notify"]["type"], "boolean");
+        assert!(description.contains("notify true") && description.contains("12 hours") && description.contains("Never poll"), "{description}");
+        assert!(INSTRUCTIONS.contains("session_watch with") && INSTRUCTIONS.contains("never poll"), "{INSTRUCTIONS}");
     }
 
     /// docs/90 5.12 (F-129): the lead lands only with task_land, never by

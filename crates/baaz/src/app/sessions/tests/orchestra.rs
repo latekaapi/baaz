@@ -1058,3 +1058,57 @@ fn a_message_between_sessions_marks_the_receivers_row_and_repeats_are_throttled(
     assert_eq!((mark, waiting), (None, 0), "archive clears the mark and the queue");
     cleanup(&root, state);
 }
+
+/// docs/90 6.3 (F-091): "tell me when X finishes" on any provider —
+/// session_watch with notify sends the watcher one notice from Baaz when the
+/// watched session's turn settles (and wakes it), nothing to the watched
+/// session, whose row says who asked; a closed session tells its watchers
+/// too, and a watcher that leaves the list is dropped.
+#[gpui::test]
+fn session_watch_with_notify_tells_the_watcher_once_when_the_session_finishes(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("session-watch-notify");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Write the README", "title": "readme", "provider": "codex"})));
+    let watched = out["result"]["session"].as_str().unwrap().to_owned();
+    vc.run_until_parked();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.set_override(&lead, |meta| meta.name = Some("tally-f1".into()), cx)));
+    vc.run_until_parked();
+
+    let watch = |vc: &mut gpui::VisualTestContext, who: &str, sessions: serde_json::Value| reply(&pane_call(&baaz, vc, who, &root, "session_watch", serde_json::json!({"sessions": sessions, "notify": true})));
+    assert!(error_text(&watch(vc, &lead, serde_json::json!([lead.clone()]))).starts_with("[bad_argument]"), "not itself");
+    assert!(error_text(&watch(vc, &lead, serde_json::json!(["s-nowhere"]))).starts_with("[not_found]"));
+    let before = sent.lock().unwrap().len();
+    let out = watch(vc, &lead, serde_json::json!([watched.clone()]));
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["result"]["watching"][0]["title"], "readme", "{out}");
+    vc.run_until_parked();
+    assert_eq!(sent.lock().unwrap().len(), before, "nothing is sent to the watched session");
+    let (mark, is_task) = vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        (h.session_list.read(cx).message_marks.get(&watched).cloned(), h.registry.orchestra.workers.contains_key(&watched))
+    });
+    assert_eq!(mark.as_deref(), Some("tally-f1 asked to be told when this finishes"), "the watched row says who asked");
+    assert!(!is_task, "a notice watch makes no task");
+
+    let notices = || sent.lock().unwrap().iter().filter(|s| s.0.starts_with("From Baaz (not the user): readme ")).map(|s| s.0.clone()).collect::<Vec<_>>();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.session_turn_settled(&watched, cx)));
+    vc.run_until_parked();
+    let told = notices();
+    assert_eq!(told.len(), 1, "one notice: {told:?}");
+    assert!(told[0].contains("readme finished · ") && told[0].contains(&format!("session {watched}")), "{}", told[0]);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.session_turn_settled(&watched, cx)));
+    vc.run_until_parked();
+    assert_eq!(notices().len(), 1, "once, not on every turn");
+
+    // Closed: the watcher is told so.
+    assert_eq!(watch(vc, &lead, serde_json::json!([watched.clone()]))["ok"], true);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.archive_session(watched.clone(), Some(window), cx)));
+    vc.run_until_parked();
+    assert!(notices().iter().any(|n| n.contains("readme was closed")), "{:?}", notices());
+    let left = vc.update(|_, cx| baaz.read(cx).registry.orchestra.watches.watchers(&watched, crate::orchestra::now()));
+    assert!(left.is_empty(), "archive clears the watch");
+    cleanup(&root, state);
+}
+
