@@ -13,8 +13,12 @@
 //!   The person's other edits stay uncommitted and their untracked files stay
 //!   untracked.
 //! * Each branch's worktree is saved first ([`crate::worktrees::archive`]:
-//!   its work to `refs/baaz/preserved/<task id>`, the folder removed, the
-//!   branch kept), so nothing a worker did is lost whatever happens next.
+//!   its uncommitted work, when it has any, to `refs/baaz/preserved/<task id>`
+//!   — a clean one, ignored files aside, leaves no ref (docs/90 5.10) —
+//!   the folder removed, the branch kept), so nothing a worker did is lost
+//!   whatever happens next.
+//! * The check runs one at a time per project ([`crate::checks::one_at_a_time`]),
+//!   with the done-checks of the same project's workers.
 //! * The check runs on the replayed tree; only a passing check commits it. A
 //!   conflict or a failing check puts the replayed paths back as they were
 //!   (history is never rewritten) and stops, naming the conflicted files or
@@ -177,7 +181,7 @@ pub fn land(state_dir: &Path, root: &Path, items: &[Item], check: &Check, deadli
         }
         let (passed, tail) = match check {
             Check::Command(command) => {
-                let outcome = crate::checks::run(root, command, deadline);
+                let outcome = crate::checks::one_at_a_time(root, || crate::checks::run(root, command, deadline));
                 (outcome.passed, outcome.tail)
             }
             Check::Parse => match crate::checks::parse_files(root, &paths) {

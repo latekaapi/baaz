@@ -16,8 +16,9 @@
 //! brings it back ([`Harness::unarchive_with_worktrees`]), "Move back to the
 //! project folder" hands its changes to the root ([`Harness::move_back_to_root`]),
 //! and a session landing where another one is working is warned once
-//! ([`Harness::warn_if_folder_busy`]). After each turn and at each reopen a
-//! session's folder is looked at (docs/90 5.8,
+//! ([`Harness::warn_if_folder_busy`]). After each turn, at each reopen, and
+//! when a send, a failed turn or a lost child finds it gone (docs/90 5.10),
+//! a session's folder is looked at (docs/90 5.8,
 //! [`Harness::check_session_folder`]): a worktree removed after landing
 //! re-homes it to the project root, a folder gone holds its sends behind
 //! Locate… ([`Harness::locate_session_folder`]).
@@ -446,8 +447,10 @@ impl Harness {
 
     /// docs/90 5.8 (F-059, F-093): look at `session_id`'s folder off the UI
     /// thread ([`worktrees::folder_state`]) and say what was found
-    /// ([`Self::apply_folder_state`]). Run after each turn settles and at
-    /// each reopen.
+    /// ([`Self::apply_folder_state`]). Run after each turn settles, at
+    /// each reopen, after a failed turn, and when the session itself found
+    /// its folder gone at a send or a lost child (docs/90 5.10,
+    /// `SessionEvent::FolderGone`).
     pub(crate) fn check_session_folder(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if is_local_draft(session_id) {
             return;

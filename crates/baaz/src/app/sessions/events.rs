@@ -37,6 +37,12 @@ impl Harness {
                 self.provider_model.update(cx, |model, cx| model.raise_typed_signed_out(id, cx));
                 crate::provider_status::reprobe_provider(id);
             }
+            // docs/90 5.10 (F-126): the session found its folder gone at
+            // a send or a lost child: mark it (missing, or landed).
+            SessionEvent::FolderGone => {
+                let session_id = runtime.read(cx).session_id.clone();
+                self.check_session_folder(&session_id, cx);
+            }
             // The child's exit already reached the hub's connection stream,
             // whose handler owns the reconnect.
             // A destination that errors out before it acknowledged the pack
@@ -75,6 +81,9 @@ impl Harness {
                 self.record_turn_outcome(&session_id, failed, error.as_deref(), cx);
                 if failed {
                     self.goal_turn_failed(runtime.clone(), error.as_deref(), cx);
+                    // docs/90 5.10 (F-126): a turn that failed on a missing
+                    // path reads as the folder's, never a crash.
+                    self.check_session_folder(&session_id, cx);
                 }
             }
             SessionEvent::Closed => {

@@ -10,7 +10,10 @@
 //! files parse.
 //!
 //! [`run`] runs a command in a folder with a deadline and keeps the tail of
-//! its output: what a failing check sends back.
+//! its output: what a failing check sends back. Checks of one project run
+//! one at a time ([`one_at_a_time`]), and a failure that is the
+//! environment's — a missing tool or dependency folder — is told apart
+//! from the work's ([`environment_cause`], docs/90 5.10).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -154,6 +157,55 @@ pub fn run(folder: &Path, command: &str, deadline: Duration) -> Outcome {
     Outcome { passed: code == Some(0), code, tail, seconds: started.elapsed().as_secs() }
 }
 
+/// docs/90 5.10 (F-124): why a failed run is the environment's, not the
+/// work's — the command or a tool it calls is not there (the shell's exit
+/// 127 or its "command not found"), it never started, or a dependency
+/// folder is missing (Node's "Cannot find module", Python's "No module
+/// named"). `None` when the failure is the work's own (a test failed).
+/// What Baaz owns: it is never handed to a worker to fix.
+pub fn environment_cause(outcome: &Outcome) -> Option<String> {
+    if outcome.passed {
+        return None;
+    }
+    const SIGNS: [&str; 6] = ["command not found", "not found in PATH", "Cannot find module", "ERR_MODULE_NOT_FOUND", "No module named", "could not start `"];
+    let line = outcome.tail.lines().rev().find(|line| SIGNS.iter().any(|sign| line.contains(sign)));
+    match (outcome.code, line) {
+        (_, Some(line)) => Some(line.trim().to_owned()),
+        (Some(127), None) => Some("a command it runs is not installed where it ran (exit 127)".to_owned()),
+        _ => None,
+    }
+}
+
+/// The key checks of one project share ([`one_at_a_time`]): the
+/// repository's common git folder, so the project folder and every
+/// worktree of it agree; the folder itself outside git.
+pub fn project_key(folder: &Path) -> std::path::PathBuf {
+    std::process::Command::new("git")
+        .current_dir(folder)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+        .and_then(|dir| dir.canonicalize().ok())
+        .unwrap_or_else(|| folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf()))
+}
+
+/// docs/90 5.10 (F-124): run `work` — a check in `folder` — while no other
+/// check of the same project ([`project_key`]) runs in this process: two
+/// workers' checks (or a land's) queue instead of sharing the machine (a
+/// Lighthouse total-blocking-time reading failed with two runs side by
+/// side). Checks of different projects still run at once. Blocks.
+pub fn one_at_a_time<T>(folder: &Path, work: impl FnOnce() -> T) -> T {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+    static LOCKS: OnceLock<Mutex<HashMap<std::path::PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = project_key(folder);
+    let lock = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner).entry(key).or_default().clone();
+    let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    work()
+}
+
 /// Whether each changed file parses, by its kind (JSON, TOML, YAML-free:
 /// the formats a parse can be checked for without a toolchain); other kinds
 /// pass. `Err` names the first file that does not.
@@ -236,6 +288,57 @@ mod tests {
         let slow = run(&dir, "sleep 5", Duration::from_millis(300));
         assert!(!slow.passed && slow.code.is_none() && slow.tail.contains("stopped after"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 5.10 (F-124): a missing tool or dependency folder is the
+    /// environment's; a failing test is the work's.
+    #[test]
+    fn a_missing_tool_is_the_environments_and_a_failing_test_is_not() {
+        let dir = fixture(&[]);
+        let missing = run(&dir, "no-such-tool-baaz-test --run", Duration::from_secs(10));
+        assert_eq!(missing.code, Some(127));
+        assert!(environment_cause(&missing).is_some_and(|why| why.contains("not found")), "{missing:?}");
+        let module = Outcome { passed: false, code: Some(1), tail: "Error: Cannot find module 'vitest'\n    at x".into(), seconds: 0 };
+        assert_eq!(environment_cause(&module).as_deref(), Some("Error: Cannot find module 'vitest'"));
+        let failed = run(&dir, "echo 'FAIL src/a.test.ts > adds'; exit 1", Duration::from_secs(10));
+        assert_eq!(environment_cause(&failed), None, "a failing test is the work's");
+        let passed = run(&dir, "true", Duration::from_secs(10));
+        assert_eq!(environment_cause(&passed), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 5.10 (F-124): two checks of one project queue (the second
+    /// starts after the first ends, also from a worktree of it); another
+    /// project's check does not wait.
+    #[test]
+    fn two_checks_of_one_project_queue() {
+        let dir = fixture(&[("a.txt", "a\n")]);
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&dir).args(args).output().unwrap().status.success(), "{args:?}");
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "-A"]);
+        git(&["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"]);
+        let wt = dir.with_extension("wt");
+        git(&["worktree", "add", "-q", &wt.to_string_lossy()]);
+        let log = dir.join("log");
+        let step = format!("echo start >> {0}; sleep 0.4; echo end >> {0}", log.display());
+        let runs: Vec<_> = [dir.clone(), wt.clone()]
+            .into_iter()
+            .map(|folder| {
+                let step = step.clone();
+                std::thread::spawn(move || one_at_a_time(&folder, || run(&folder, &step, Duration::from_secs(10))))
+            })
+            .collect();
+        for run in runs {
+            assert!(run.join().unwrap().passed);
+        }
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\nend\nstart\nend\n", "the second check waited for the first");
+        // Another project is another key: it does not wait.
+        let other = fixture(&[]);
+        assert_ne!(project_key(&other), project_key(&dir));
+        assert_eq!(project_key(&wt), project_key(&dir), "a worktree is its project's");
+        let _ = std::fs::remove_dir_all(&wt);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]

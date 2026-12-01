@@ -707,6 +707,39 @@ fn a_session_whose_worktree_landed_and_went_is_rehomed_and_told(cx: &mut gpui::T
     cleanup(&root, state);
 }
 
+/// docs/90 5.10 (F-126): the first send after a session's folder is
+/// deleted — no reopen, no settled turn since — is held under the
+/// missing-folder banner (never a crash banner), the words go back to the
+/// composer, no turn starts, and the window marks the session missing.
+#[gpui::test]
+fn the_first_send_after_the_folder_went_is_held(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("worktree-first-send");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    let (id, folder) = worktree_session(&baaz, vc, &project);
+    send(&baaz, vc, "make a change");
+    vc.run_until_parked();
+    assert_eq!(mark_of(&baaz, vc, &id), None, "the folder is there after the first turn");
+    std::fs::write(folder.join("b.txt"), "unlanded\n").expect("work");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "work"]);
+    std::fs::remove_dir_all(&folder).expect("the folder is deleted by hand");
+    vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("open");
+        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("first words after".into(), cx)));
+    });
+    let (banner, action, pending) = banner_of(&baaz, vc);
+    assert_eq!(banner.as_deref(), Some(crate::session::FOLDER_MISSING_TEXT), "the missing-folder banner, at the first send");
+    assert_eq!(action, Some(crate::session::BannerAction::Locate));
+    let held = pending.or_else(|| vc.update(|_, cx| Some(baaz.read(cx).active.as_ref().expect("open").read(cx).draft_text(cx))));
+    assert_eq!(held.as_deref(), Some("first words after"), "the send is held: the words go back to the composer");
+    vc.update(|_, cx| assert!(!baaz.read(cx).active.as_ref().expect("open").read(cx).rt(cx).is_sending(), "no turn started"));
+    vc.run_until_parked();
+    assert_eq!(mark_of(&baaz, vc, &id), Some(crate::session_list::FolderMark::Missing), "the window marked it");
+    cleanup(&root, state);
+}
+
 /// docs/90 5.8 (F-093): a session whose folder was deleted (its branch not
 /// landed) shows the quiet banner with Locate… at its reopen check, holds
 /// its sends (the words go back to the composer), and Locate re-homes it:

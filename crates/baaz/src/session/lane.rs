@@ -791,6 +791,13 @@ impl SessionRuntime {
     /// typed failure (docs/71 §2–§3), the transcript and the composer
     /// still there.
     fn note_child_lost(&mut self, reason: &str, stderr: Option<Vec<String>>, cx: &mut Context<Self>) {
+        // docs/90 5.10 (F-126): a child that died because its folder is
+        // gone did not crash: the missing-folder banner says so, and holds
+        // sends, instead of "stopped unexpectedly … Retry now".
+        if self.folder_newly_gone() || self.banner_action == Some(super::BannerAction::Locate) {
+            self.note_folder_gone(cx);
+            return;
+        }
         let now = crate::clock::now_instant();
         let twice = self.lost_at.is_some_and(|at| now.saturating_duration_since(at) < super::LOST_TWICE_WINDOW);
         self.lost_at = Some(now);

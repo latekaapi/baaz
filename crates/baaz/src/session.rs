@@ -466,6 +466,10 @@ pub enum SessionEvent {
     SignedOut,
     /// The child exited; the application owns the reconnect.
     Closed,
+    /// docs/90 5.10 (F-126): the session found its folder gone (before a
+    /// send, or when its child died): the window looks at the folder
+    /// (`check_session_folder`) and marks it missing or landed.
+    FolderGone,
     /// The lane's child died twice within [`LOST_TWICE_WINDOW`] without
     /// finishing a turn (docs/71 §2): the view grows its lost banner into
     /// the typed failure (its Retry revives the child); the application

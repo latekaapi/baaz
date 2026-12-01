@@ -1038,9 +1038,12 @@ impl Harness {
     /// The verdict (docs/85 14.5): for a writer, a commit exists, the diff
     /// stays in scope, and the check passes; for a reviewer or helper, its
     /// report is the verdict. A failing check gets one automatic fix-up
-    /// turn with the failing tail, then needs the person. Off the UI
-    /// thread; the check runs in the task's worktree (rule 29: under the
-    /// worker's own mode, which already ran its commands there).
+    /// turn with the failing tail, then needs the person. A check that
+    /// could not run (a missing tool) is Baaz's and is never sent to the
+    /// worker ([`run_task_check`], docs/90 5.10). Off the UI thread; the
+    /// check runs in the task's worktree with the lead's dependencies lent,
+    /// one at a time per project (rule 29: under the worker's own mode,
+    /// which already ran its commands there).
     pub(crate) fn check_task(&mut self, task: Task, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let lead_root = this.update(cx, |this, cx| this.session_workspace(&task.lead_session, cx)).ok().map(std::path::PathBuf::from);
@@ -1197,6 +1200,48 @@ pub(crate) fn release_task_worktree(state_dir: &std::path::Path, task: &Task) {
     }
 }
 
+/// docs/90 5.10 (F-086): at launch, every live task worktree (`task-…`)
+/// left behind is let go by 5.6's rules: its task gone → removed when
+/// nothing was committed on it, else archived (work saved, folder gone and
+/// unlocked, branch kept); its task Stopped or failed → released
+/// ([`release_task_worktree`]: kept only while it holds commits); a settled
+/// task whose lead is archived (`archived_leads`) → archived. A running or
+/// passed task's worktree stays. Returns how many went. Blocking.
+pub(crate) fn sweep_task_worktrees(state_dir: &std::path::Path, tasks: &[Task], archived_leads: &std::collections::HashSet<String>) -> usize {
+    let mut gone = 0;
+    for worktree in baaz_core::worktrees::live_rows(state_dir).into_iter().filter(|w| w.name.starts_with("task-")) {
+        let folder = worktree.path.to_string_lossy();
+        let owner = tasks.iter().find(|t| t.worktree.as_deref() == Some(folder.as_ref()));
+        let went = match owner {
+            None => baaz_core::worktrees::one_at_a_time(|| {
+                let key = worktree.name.clone();
+                match baaz_core::worktrees::release_ended_task(state_dir, &worktree, &key)? {
+                    baaz_core::worktrees::Released::Removed => Ok(true),
+                    baaz_core::worktrees::Released::Kept => baaz_core::worktrees::archive(state_dir, &worktree, &key).map(|_| true),
+                }
+            }),
+            Some(task) if task.status.settled() && archived_leads.contains(&task.lead_session) => {
+                archive_lead_task_worktrees(state_dir, std::slice::from_ref(task));
+                Ok(!worktree.path.exists())
+            }
+            Some(task) if matches!(task.status, Status::Stopped | Status::Failed) => {
+                release_task_worktree(state_dir, task);
+                Ok(!worktree.path.exists())
+            }
+            Some(_) => Ok(false),
+        };
+        match went {
+            Ok(true) => {
+                crate::baaz_log!("orchestra: swept the stale task worktree {}", worktree.path.display());
+                gone += 1;
+            }
+            Ok(false) => {}
+            Err(why) => crate::baaz_log!("orchestra: the task worktree {} stays ({why})", worktree.path.display()),
+        }
+    }
+    gone
+}
+
 /// docs/90 5.6: the lead sessions `leads` were archived: every settled task
 /// of theirs that still has a worktree has it archived (work saved to a
 /// ref, folder removed and unlocked, branch kept). Blocking.
@@ -1214,8 +1259,10 @@ pub(crate) fn archive_lead_task_worktrees(state_dir: &std::path::Path, tasks: &[
 /// D18): the lead folder's `HEAD` plus a snapshot of its uncommitted work
 /// ([`baaz_core::worktrees::lead_state`]), never `origin`. Sets the task's
 /// `worktree` and `base` (the snapshot: what the done-check and `task_land`
-/// measure from) and returns the worktree with the tool result's account of
-/// what was carried and what was left out. Blocking.
+/// measure from), lends it the lead's installed dependencies (docs/90
+/// 5.10, [`baaz_core::worktrees::link_dependencies`]) and returns the
+/// worktree with the tool result's account of what was carried, what was
+/// left out and what was lent. Blocking.
 pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, root: &std::path::Path, project: Option<&str>, prefix: &str) -> Result<(baaz_core::worktrees::Worktree, Value), String> {
     let lead = baaz_core::worktrees::lead_state(root)?;
     let short: String = task.id.trim_start_matches("task-").chars().take(8).collect();
@@ -1229,6 +1276,9 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     })?;
     task.worktree = Some(worktree.path.to_string_lossy().into_owned());
     task.base = Some(worktree.base.clone());
+    // docs/90 5.10 (F-124): the worker (and Baaz's check) find the lead's
+    // installed dependencies there, never a missing tool.
+    let lent = baaz_core::worktrees::link_dependencies(root, &worktree.path);
     let skipped: Vec<Value> = lead.skipped.iter().map(|(path, why)| json!({"path": path, "why": why})).collect();
     let mut carried = json!({
         "branch": worktree.branch,
@@ -1239,6 +1289,9 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     });
     if lead.skipped_more > 0 {
         carried["skipped_more"] = json!(lead.skipped_more);
+    }
+    if !lent.is_empty() {
+        carried["dependencies"] = json!({"linked_from_this_folder": lent, "note": "the installed dependencies are this folder's, linked; do not install them again"});
     }
     Ok((worktree, carried))
 }
@@ -1322,27 +1375,26 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Op
     if !out_of_scope.is_empty() {
         failures.push(format!("files outside the task's scope changed: {}", out_of_scope.join(", ")));
     }
-    let (passed, tail) = if commits == 0 {
-        (false, String::new())
+    let (passed, tail, environment) = if commits == 0 {
+        (false, String::new(), None)
     } else {
         match &check {
-            baaz_core::checks::Check::Command(command) => {
-                let outcome = baaz_core::checks::run(dir, command, CHECK_DEADLINE);
-                (outcome.passed, outcome.tail)
-            }
+            baaz_core::checks::Check::Command(command) => run_task_check(dir, command, lead),
             baaz_core::checks::Check::Parse => match baaz_core::checks::parse_files(dir, &changed) {
-                Ok(()) => (true, String::new()),
-                Err(why) => (false, why),
+                Ok(()) => (true, String::new(), None),
+                Err(why) => (false, why, None),
             },
         }
     };
-    if commits > 0 && !passed {
+    // A check that could not run (a missing tool or dependency folder) is
+    // Baaz's, never the worker's to fix (docs/90 5.10, F-124).
+    if commits > 0 && !passed && environment.is_none() {
         failures.push(format!("{} failed", check.describe()));
     }
     let short_tail: String = tail.lines().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
     let claims: Vec<core::Claim> = task.report.as_ref().and_then(|r| r.get("criteria")).and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
     let matched = core::match_claims(&task.criteria, &claims).unwrap_or_else(|_| vec![None; task.criteria.len()]);
-    let ok = failures.is_empty();
+    let ok = failures.is_empty() && environment.is_none();
     let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), Some(ok), None)).collect();
     task.verdict = Some(json!({
         "passed": ok,
@@ -1353,11 +1405,16 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Op
         "tail": if ok { Value::Null } else { json!(short_tail) },
         "criteria": lines,
     }));
+    if let (Some(verdict), Some(cause)) = (task.verdict.as_mut(), &environment) {
+        verdict["environment"] = json!(format!("Baaz could not run {} where the worker's change is: {cause}. This is Baaz's, not the worker's work.", check.describe()));
+    }
     if ok {
         let _ = task.move_to(Status::Passed, at);
         return (task, None);
     }
-    if task.fixups == 0 {
+    // Only the worker's own failures go back to it; one that is only
+    // Baaz's needs the person (or the lead) instead.
+    if task.fixups == 0 && !failures.is_empty() {
         task.fixups = 1;
         task.prodded = None;
         let _ = task.move_to(Status::Running, at);
@@ -1367,6 +1424,30 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Op
     }
     let _ = task.move_to(Status::NeedsYou, at);
     (task, None)
+}
+
+/// Run a writer's check `command` in its worktree `dir` (docs/90 5.10,
+/// F-124): one at a time per project ([`baaz_core::checks::one_at_a_time`]),
+/// with the lead folder's installed dependencies lent first
+/// ([`baaz_core::worktrees::link_dependencies`]). A failure that is the
+/// environment's ([`baaz_core::checks::environment_cause`]) is Baaz's: when
+/// lending anything fixes it, the check runs once more; otherwise the
+/// cause comes back as the third value, for the verdict and never for the
+/// worker. Blocking.
+pub(crate) fn run_task_check(dir: &std::path::Path, command: &str, lead: Option<&std::path::Path>) -> (bool, String, Option<String>) {
+    baaz_core::checks::one_at_a_time(dir, || {
+        let lend = || lead.map(|lead| baaz_core::worktrees::link_dependencies(lead, dir)).unwrap_or_default();
+        lend();
+        let outcome = baaz_core::checks::run(dir, command, CHECK_DEADLINE);
+        let Some(cause) = baaz_core::checks::environment_cause(&outcome) else { return (outcome.passed, outcome.tail, None) };
+        crate::baaz_log!("orchestra: the check in {} could not run ({cause}); Baaz's, not the worker's", dir.display());
+        if lend().is_empty() {
+            return (false, outcome.tail, Some(cause));
+        }
+        let again = baaz_core::checks::run(dir, command, CHECK_DEADLINE);
+        let cause = baaz_core::checks::environment_cause(&again);
+        (again.passed, again.tail, cause)
+    })
 }
 
 /// `git <args>` in `task`'s worktree: its trimmed output, `None` on a
@@ -1431,6 +1512,9 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             if let Some(failures) = verdict.get("failures").and_then(Value::as_array).filter(|f| !f.is_empty()) {
                 out.push_str(&format!("\n    failed: {}", failures.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")));
             }
+            if let Some(environment) = verdict.get("environment").and_then(Value::as_str) {
+                out.push_str(&format!("\n    not checked: {environment}"));
+            }
         }
         if task.report.as_ref().is_some_and(|report| report["taken_from_reply"] == true) {
             out.push_str("\n    it did not call report: its last reply was taken as its report");
@@ -1465,8 +1549,9 @@ impl Harness {
     /// docs/85 14.1: the reconcile when the app opens — every pending
     /// outbox item is carried out again, a running task whose worker is not
     /// live is resumed from the provider's own files and told to continue,
-    /// and a waiting task whose links passed meanwhile starts. Off the UI
-    /// thread for the read; never in a capture.
+    /// a waiting task whose links passed meanwhile starts, and task
+    /// worktrees left behind are swept ([`sweep_task_worktrees`], docs/90
+    /// 5.10). Off the UI thread for the read; never in a capture.
     pub(crate) fn reconcile_tasks_on_open(&mut self, cx: &mut Context<Self>) {
         if crate::runtime::captures() {
             return;
@@ -1478,6 +1563,15 @@ impl Harness {
                 })
                 .await;
             let (tasks, pending) = read;
+            // docs/90 5.10 (F-086): task worktrees earlier runs left locked go.
+            let archived_leads: std::collections::HashSet<String> = this
+                .update(cx, |this, cx| {
+                    let list = this.session_list.read(cx);
+                    tasks.iter().map(|t| t.lead_session.clone()).filter(|lead| list.overrides.get(lead).is_some_and(|meta| meta.archived)).collect()
+                })
+                .unwrap_or_default();
+            let swept = tasks.clone();
+            cx.background_spawn(async move { sweep_task_worktrees(&crate::store::support_dir(), &swept, &archived_leads) }).detach();
             if tasks.is_empty() {
                 return;
             }
@@ -2260,6 +2354,134 @@ mod writer_base_tests {
         assert_eq!(worktrees(), 1, "only main afterwards");
         assert!(!git(&root, &["branch", "--list", &made.branch]).is_empty(), "its branch is kept");
         baaz_core::db::close(baaz_core::db::path_in(&state));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A lead repo whose git-ignored `node_modules` holds the tool its
+    /// check calls (`faketest`), and a state dir beside it.
+    fn lead_with_dependencies(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("baaz-deps-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lead/node_modules/.bin")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (root, state) = (dir.join("lead"), dir.join("state"));
+        git(&root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join(".gitignore"), "node_modules/\ntarget/\n").unwrap();
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"]);
+        let tool = root.join("node_modules/.bin/faketest");
+        std::fs::write(&tool, "#!/bin/sh\necho 'tests pass'\n").unwrap();
+        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        (dir, root, state)
+    }
+
+    fn worked(task: &mut Task, folder: &Path) {
+        std::fs::write(folder.join("b.txt"), "work\n").unwrap();
+        git(folder, &["add", "-A"]);
+        git(folder, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "work"]);
+        task.status = Status::Reported;
+        task.worker_session = Some("w".into());
+        task.report = Some(json!({"result": "done"}));
+    }
+
+    /// docs/90 5.10 (F-124): a writer's worktree is lent the lead's
+    /// installed dependencies at the cut (and again at the check, when
+    /// they went), so Baaz's check finds the tool; never the build output.
+    #[test]
+    fn a_writers_check_runs_with_the_leads_dependencies() {
+        let (dir, root, state) = lead_with_dependencies("found");
+        std::fs::create_dir_all(root.join("target/debug")).unwrap();
+        let mut task = queued_writer();
+        let (worktree, carried) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
+        assert_eq!(carried["dependencies"]["linked_from_this_folder"], json!(["node_modules"]), "the answer says what was lent");
+        assert!(worktree.path.join("node_modules/.bin/faketest").exists(), "lent at the cut");
+        assert!(!worktree.path.join("target").exists(), "build output is never lent");
+        // The worker removed them: the check lends them again.
+        std::fs::remove_dir_all(worktree.path.join("node_modules")).unwrap();
+        worked(&mut task, &worktree.path);
+        task.check = Some("PATH=node_modules/.bin:$PATH faketest".into());
+        let (judged, fixup) = judge(task, Some(&root));
+        assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
+        assert_eq!(fixup, None);
+        assert_eq!(git(&worktree.path, &["status", "--porcelain"]), "", "the lent folder leaves the worktree clean");
+        baaz_core::db::close(baaz_core::db::path_in(&state));
+        let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &worktree.path.to_string_lossy()]).output();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 5.10 (F-124): a check that cannot run where the worker's
+    /// change is (a tool nobody installed) is Baaz's: the worker is never
+    /// told to fix it (no fix-up message, its one fix-up kept), the task
+    /// needs the person, and the lead hears it is not the worker's.
+    #[test]
+    fn a_missing_tool_is_baazs_and_never_the_workers_to_fix() {
+        let (dir, root, state) = lead_with_dependencies("missing");
+        let mut task = queued_writer();
+        let (worktree, _) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
+        worked(&mut task, &worktree.path);
+        task.check = Some("no-such-tool-baaz-test run".into());
+        let (judged, fixup) = judge(task, Some(&root));
+        assert_eq!(fixup, None, "nothing goes to the worker");
+        assert_eq!(judged.fixups, 0, "its one fix-up turn is still its own");
+        assert_eq!(judged.status, Status::NeedsYou);
+        let verdict = judged.verdict.clone().unwrap();
+        assert_eq!(verdict["failures"], json!([]), "no failure is the worker's: {verdict}");
+        assert!(verdict["environment"].as_str().is_some_and(|e| e.contains("not found") && e.contains("Baaz's")), "{verdict}");
+        let wake = wake_text(&[judged]);
+        assert!(wake.contains("not checked: Baaz could not run"), "{wake}");
+        // A real failing test is still the worker's to fix.
+        let mut task = queued_writer();
+        task.id = "task-failing00".into();
+        let (other, _) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
+        worked(&mut task, &other.path);
+        task.fixups = 0;
+        task.check = Some("echo 'FAIL adds'; exit 1".into());
+        let (judged, fixup) = judge(task, Some(&root));
+        assert!(fixup.is_some_and(|text| text.contains("Fix it")), "a failing test goes back to the worker");
+        assert_eq!(judged.status, Status::Running);
+        baaz_core::db::close(baaz_core::db::path_in(&state));
+        for wt in [&worktree.path, &other.path] {
+            let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &wt.to_string_lossy()]).output();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 5.10 (F-086): launch sweeps the task worktrees earlier runs
+    /// left locked — one whose task is gone (removed, or archived with its
+    /// commits: branch kept), one whose task stopped with nothing committed
+    /// — and leaves a running task's alone; `git worktree list` shows only
+    /// main and the running one afterwards.
+    #[test]
+    fn launch_sweeps_task_worktrees_left_behind() {
+        let (dir, root, state) = lead_with_dependencies("sweep");
+        let listed = || git(&root, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count();
+        let cut = |id: &str| {
+            let mut task = Task { id: id.into(), ..queued_writer() };
+            let (made, _) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
+            (task, made)
+        };
+        let (_, orphan) = cut("task-orphan000");
+        let (_, orphan_work) = cut("task-orphanwk0");
+        worked(&mut queued_writer(), &orphan_work.path);
+        let (mut stopped, stopped_tree) = cut("task-stopped00");
+        stopped.status = Status::Stopped;
+        let (mut running, running_tree) = cut("task-running00");
+        running.status = Status::Running;
+        assert_eq!(listed(), 5);
+        let locked = |path: &Path| git(&root, &["worktree", "list", "--porcelain"]).split("\n\n").any(|b| b.contains(&format!("worktree {}", path.display())) && b.contains("locked"));
+        assert!(locked(&orphan.path) && locked(&stopped_tree.path), "left locked");
+
+        let gone = sweep_task_worktrees(&state, &[stopped, running], &Default::default());
+        assert_eq!(gone, 3, "the two orphans and the stopped task's");
+        for path in [&orphan, &orphan_work, &stopped_tree] {
+            assert!(!path.path.exists(), "{} swept", path.path.display());
+        }
+        assert!(running_tree.path.exists(), "a running task's worktree stays");
+        assert_eq!(listed(), 2, "main and the running task's");
+        assert!(!git(&root, &["branch", "--list", &orphan_work.branch]).is_empty(), "an orphan's commits stay on its branch");
+        baaz_core::db::close(baaz_core::db::path_in(&state));
+        let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &running_tree.path.to_string_lossy()]).output();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

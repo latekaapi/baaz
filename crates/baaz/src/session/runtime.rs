@@ -136,6 +136,12 @@ pub struct SessionRuntime {
     /// The banner's action, when the error is one the person can do something
     /// about: the label and what pressing it does.
     pub(super) banner_action: Option<BannerAction>,
+    /// docs/90 5.10 (F-126): what this session saw of its folder, for the
+    /// look before each send ([`Self::folder_newly_gone`]): whether it was
+    /// ever there (a folder never seen is not "gone"), and whether Baaz
+    /// re-homed the session after its worktree landed ([`Self::show_landed`]),
+    /// so its own folder being gone is known and holds nothing.
+    pub(super) folder_seen: FolderSeen,
     /// The banner shows the Auto-fallback notice (a model pick left Auto
     /// for Ask), which a later mode pick takes down.
     pub(super) banner_is_mode_fallback: bool,
@@ -372,6 +378,15 @@ pub struct SessionRuntime {
     pub(super) tasks: Vec<Task<()>>,
 }
 
+/// What a session saw of its folder (docs/90 5.10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FolderSeen {
+    /// The folder was there at a look.
+    pub(crate) present: bool,
+    /// Its worktree landed and the session was re-homed.
+    pub(crate) landed: bool,
+}
+
 /// What a [`SessionRuntime`] tells the view drawing it: each names what
 /// moved, and the view redraws on every one (a list operation first, for
 /// the transcript's). Nothing here reaches the root.
@@ -510,6 +525,7 @@ impl SessionRuntime {
             lost_at: None,
             child_failure: None,
             banner_action: None,
+            folder_seen: FolderSeen::default(),
             billing_hold: None,
             shared_child_starting: false,
             answers: HashMap::new(),

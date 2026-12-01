@@ -34,8 +34,9 @@
 //! * **An unused worktree goes** ([`discard_unused`]): `git worktree remove`
 //!   without `--force`, so a worktree with changes in it stays.
 //! * **Archive and unarchive** (docs/82 6.2, docs/26b §2.8): [`archive`]
-//!   preserves the work to `refs/baaz/preserved/<session uuid>` through a
-//!   temporary index ([`preserve`], on [`crate::checkpoints::write_tree`]),
+//!   preserves the work (when it has any: a clean folder, ignored files
+//!   aside, keeps only its head) to `refs/baaz/preserved/<session uuid>`
+//!   through a temporary index ([`preserve`], on [`crate::checkpoints::write_tree`]),
 //!   records the ref and the branch head on the row, then removes the
 //!   folder (the branch stays); [`restore`] adds it back and puts the work
 //!   back unstaged. [`move_back`] hands the worktree's changes to the
@@ -103,8 +104,9 @@ pub struct Worktree {
 pub struct Snapshot {
     /// `refs/baaz/preserved/<key>`, a commit whose tree is the worktree's
     /// files as they were (ignored files aside) and whose parent is
-    /// [`Self::head`]. `None` when the folder was already gone, so there
-    /// was nothing to keep but the branch.
+    /// [`Self::head`]. `None` when the folder was already gone or held
+    /// nothing git keeps beyond its head (clean, ignored files aside), so
+    /// there was nothing to keep but the branch.
     pub reference: Option<String>,
     /// The commit the worktree's branch was on.
     pub head: String,
@@ -594,6 +596,54 @@ pub fn copy_included(root: &Path, dest: &Path) -> Result<usize, String> {
     Ok(copied)
 }
 
+/// The names of the folders a project's installed dependencies live in,
+/// which [`link_dependencies`] lends a task's worktree. Build output
+/// (`target`, `dist`, `build`, `.next`) is never one: a worker's build
+/// writes there, and the lead's must stay the lead's.
+pub const DEPENDENCY_FOLDERS: [&str; 6] = ["node_modules", ".venv", "venv", "vendor", "bower_components", "__pypackages__"];
+
+/// docs/90 5.10 (F-124): lend `worktree` the lead folder's installed
+/// dependencies, so a check (and the worker's own commands) run there as
+/// they do in the lead. Each git-ignored folder of the lead's named in
+/// [`DEPENDENCY_FOLDERS`] (at any depth: a workspace's `packages/a/node_modules`
+/// too) that the worktree lacks is made in the worktree as a real folder
+/// whose entries are links to the lead's: a real folder, because git's
+/// `node_modules/` pattern ignores a folder but not a link, so the worktree
+/// stays clean and nothing is committed or preserved for it. One the
+/// worktree already has (the worker installed its own) is left alone.
+/// Returns the relative folders lent. Blocks.
+pub fn link_dependencies(lead: &Path, worktree: &Path) -> Vec<String> {
+    let Some(listed) = git(lead, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], GIT_TIMEOUT).filter(|done| done.ok) else {
+        return Vec::new();
+    };
+    let mut lent = Vec::new();
+    for rel in listed.text.split('\0').filter_map(|path| path.strip_suffix('/')) {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        if !DEPENDENCY_FOLDERS.contains(&name) {
+            continue;
+        }
+        let (source, target) = (lead.join(rel), worktree.join(rel));
+        let parent_there = target.parent().is_some_and(Path::is_dir);
+        if !source.is_dir() || target.symlink_metadata().is_ok() || !parent_there {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&source) else { continue };
+        if std::fs::create_dir(&target).is_err() {
+            continue;
+        }
+        for entry in entries.flatten() {
+            if let Err(error) = std::os::unix::fs::symlink(entry.path(), target.join(entry.file_name())) {
+                crate::baaz_log!("worktree: lending {rel}/{} failed ({error})", entry.file_name().to_string_lossy());
+            }
+        }
+        lent.push(rel.to_owned());
+    }
+    if !lent.is_empty() {
+        crate::baaz_log!("worktree: lent {} the lead's {}", worktree.display(), lent.join(", "));
+    }
+    lent
+}
+
 // ----------------------------------------------------------- project.toml
 
 /// What a project declares in `.baaz/project.toml`. Stage 6 runs `setup`;
@@ -942,14 +992,20 @@ pub fn cached_branch_for_folder(folder: &Path) -> Option<String> {
     cached(|map| map.get(folder).map(|worktree| worktree.branch.clone()))
 }
 
+/// Every worktree row that is not archived (its folder should be there).
+/// Blocks.
+pub fn live_rows(state_dir: &Path) -> Vec<Worktree> {
+    let rows = crate::db::read(crate::db::path_in(state_dir), |db| crate::db::worktrees::list(&db.conn).ok())
+        .flatten()
+        .unwrap_or_default();
+    rows.into_iter().filter(|worktree| worktree.snapshot.is_none()).collect()
+}
+
 /// Read every live worktree row into the cache once ([`cached_branch_for_folder`],
 /// [`cached_env_for_folder`]): what a launch does before the sidebar names
 /// branches. Returns how many it knows. Blocks; off the UI thread.
 pub fn remember_all(state_dir: &Path) -> usize {
-    let rows = crate::db::read(crate::db::path_in(state_dir), |db| crate::db::worktrees::list(&db.conn).ok())
-        .flatten()
-        .unwrap_or_default();
-    let live: Vec<Worktree> = rows.into_iter().filter(|worktree| worktree.snapshot.is_none()).collect();
+    let live = live_rows(state_dir);
     let count = live.len();
     for worktree in &live {
         remember_env(worktree);
@@ -1099,11 +1155,19 @@ fn remove_folder(worktree: &Worktree) -> Result<(), String> {
     Ok(())
 }
 
-/// The snapshot of a worktree about to go: [`preserve`] when its folder is
-/// there, else just the branch's tip (nothing else is left to keep).
+/// The snapshot of a worktree about to go: [`preserve`] when its folder
+/// holds work git would keep (a change or an untracked file), else just
+/// the branch's tip — a clean folder, or one whose only extras are
+/// ignored (a worker's `node_modules`), leaves no preserved ref behind
+/// (docs/90 5.10, F-124); nothing else is left to keep.
 fn snapshot_of(worktree: &Worktree, key: &str) -> Result<Snapshot, String> {
     if worktree.path.exists() {
-        return preserve(worktree, key);
+        let clean = git_ok(&worktree.path, &["status", "--porcelain"]).is_ok_and(|status| status.is_empty());
+        if !clean {
+            return preserve(worktree, key);
+        }
+        let head = git_ok(&worktree.path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        return Ok(Snapshot { reference: None, head });
     }
     let head = git_ok(&worktree.project_root, &["rev-parse", "--verify", &format!("refs/heads/{}^{{commit}}", worktree.branch)])
         .unwrap_or_else(|_| worktree.base.clone());
@@ -1119,7 +1183,8 @@ fn record_archived(state_dir: &Path, worktree: &Worktree, snapshot: &Snapshot) -
     }
 }
 
-/// Archive a worktree (docs/82 6.2): [`preserve`] its work under `key`,
+/// Archive a worktree (docs/82 6.2): [`preserve`] its work under `key`
+/// (when it has any: a clean one keeps only its head, [`snapshot_of`]),
 /// record the snapshot on its row (committed first), then unlock and
 /// remove the folder. Its branch, port block and row stay, so [`restore`]
 /// brings it back. Already archived: `Ok` with the row as it is. Blocks.

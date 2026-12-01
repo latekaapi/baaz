@@ -314,6 +314,11 @@ pub enum FailureKind {
     Crashed,
     /// The provider refused the open, with its typed hint.
     Refused(provider::RefusalHint),
+    /// The folder it was to start in is gone (moved or deleted): nothing
+    /// is wrong with the CLI (docs/90 5.10, F-126 addendum: a spawn's
+    /// "No such file or directory" for its working folder read as a
+    /// missing CLI, with Install offered).
+    FolderMissing,
 }
 
 impl FailureKind {
@@ -367,7 +372,17 @@ impl FailureKind {
                 format!("This session's history is not on this Mac any more, so {label} can't reopen it.")
             }
             FailureKind::Refused(_) => format!("{label} refused to start this session."),
+            FailureKind::FolderMissing => format!("This session's folder was moved or deleted, so {label} can't start in it."),
         }
+    }
+
+    /// [`Self::classify`] for an open that was to run in `folder`: a folder
+    /// that is gone is the story, whatever the spawn said (docs/90 5.10).
+    pub fn classify_in(id: ProviderId, error: Option<&provider::ProviderError>, folder: &str) -> Self {
+        if !folder.is_empty() && !std::path::Path::new(folder).is_dir() {
+            return FailureKind::FolderMissing;
+        }
+        Self::classify(id, error)
     }
 
     /// The failure's own words under this kind's sentence, when they add
@@ -375,7 +390,9 @@ impl FailureKind {
     /// whole story: its raw line ("thread/resume errored: no rollout found
     /// for thread id …") would only repeat it with an id.
     pub fn detail(self, message: &str, sentence: &str, stderr: &[String]) -> Option<String> {
-        if self == FailureKind::Refused(provider::RefusalHint::HistoryMissing) {
+        // A missing folder's raw line ("could not spawn …: No such file or
+        // directory") would only say the CLI is missing, which it is not.
+        if matches!(self, FailureKind::Refused(provider::RefusalHint::HistoryMissing) | FailureKind::FolderMissing) {
             return None;
         }
         failure_detail(message, sentence, stderr)
@@ -387,7 +404,7 @@ impl FailureKind {
             FailureKind::NotInstalled => Some(FailureAction::Install),
             FailureKind::SignedOut => Some(FailureAction::SignIn),
             FailureKind::TooOld => Some(FailureAction::Update),
-            FailureKind::Crashed | FailureKind::Refused(_) => None,
+            FailureKind::Crashed | FailureKind::Refused(_) | FailureKind::FolderMissing => None,
         }
     }
 }
@@ -3168,6 +3185,27 @@ mod tests {
         assert_eq!(FailureKind::TooOld.action(), Some(FailureAction::Update));
         assert_eq!(FailureKind::Crashed.action(), None);
         assert!(FailureKind::Crashed.sentence("Codex").starts_with("Codex"));
+    }
+
+    /// docs/90 5.10 (F-126 addendum): an open in a folder that is gone
+    /// reads as the folder's — not "isn't installed", no Install, no raw
+    /// spawn line — while one in a folder that is there keeps its kind.
+    #[test]
+    fn an_open_in_a_folder_that_is_gone_says_so_not_a_missing_cli() {
+        let spawn = provider::ProviderError::launch_refusal(
+            provider::RefusalHint::NotInstalled,
+            "Claude Code isn't installed",
+            "could not spawn claude: No such file or directory (os error 2)",
+        );
+        let gone = std::env::temp_dir().join(format!("baaz-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&gone);
+        let kind = FailureKind::classify_in(ProviderId::ClaudeCode, Some(&spawn), &gone.to_string_lossy());
+        assert_eq!(kind, FailureKind::FolderMissing);
+        assert_eq!(kind.sentence("Claude Code"), "This session's folder was moved or deleted, so Claude Code can't start in it.");
+        assert_eq!(kind.action(), None, "no Install");
+        assert_eq!(kind.detail(&spawn.to_string(), &kind.sentence("Claude Code"), &[]), None, "no raw spawn line");
+        let there = std::env::temp_dir();
+        assert_eq!(FailureKind::classify_in(ProviderId::ClaudeCode, Some(&spawn), &there.to_string_lossy()), FailureKind::NotInstalled);
     }
 
     /// A reopen whose stored history is gone (a transcript or rollout no

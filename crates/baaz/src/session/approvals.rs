@@ -242,7 +242,33 @@ impl SessionRuntime {
     /// docs/90 5.8 (F-059): the session's worktree was removed after
     /// landing; it now belongs to the project folder. Said once, quietly.
     pub(crate) fn show_landed(&mut self, cx: &mut Context<Self>) {
+        self.folder_seen.landed = true;
         self.set_banner(crate::session::LANDED_TEXT, Some(BannerAction::Landed), cx);
+    }
+
+    /// docs/90 5.10 (F-126): the session's folder, there at an earlier
+    /// look, is gone and Baaz has not said so yet (no Locate banner, not
+    /// re-homed after a landing). A stat, cheap enough for a send.
+    pub(super) fn folder_newly_gone(&mut self) -> bool {
+        if self.workspace.is_empty() {
+            return false;
+        }
+        if std::path::Path::new(&self.workspace).is_dir() {
+            self.folder_seen.present = true;
+            return false;
+        }
+        self.folder_seen.present && !self.folder_seen.landed && self.banner_action != Some(BannerAction::Locate)
+    }
+
+    /// docs/90 5.10 (F-126): the folder was found gone at a send or at a
+    /// failed turn: the missing-folder banner goes up at once (replacing a
+    /// crash banner: nothing crashed, and Retry cannot work), and the
+    /// window is asked to look ([`SessionEvent::FolderGone`]), which marks
+    /// the session missing — or landed, which takes the hold down.
+    pub(super) fn note_folder_gone(&mut self, cx: &mut Context<Self>) {
+        crate::baaz_log!("session {}: its folder {} is gone", self.session_id, self.workspace);
+        self.show_folder_missing(cx);
+        cx.emit(crate::session::SessionEvent::FolderGone);
     }
 
     /// docs/90 5.8: the folder is back (found again, or located): the
@@ -263,8 +289,14 @@ impl SessionRuntime {
     }
 
     /// docs/90 5.8: whether a send is held because the session's folder is
-    /// gone. The words go back to the composer and the banner stays.
+    /// gone (checked here before each send, 5.10). The words go back to the
+    /// composer and the banner stays.
     pub(super) fn folder_hold(&mut self, text: String, cx: &mut Context<Self>) -> Option<String> {
+        // docs/90 5.10 (F-126): looked at before each send, so the first
+        // send after a deletion is held too.
+        if self.folder_newly_gone() {
+            self.note_folder_gone(cx);
+        }
         if self.banner_action != Some(BannerAction::Locate) {
             return Some(text);
         }

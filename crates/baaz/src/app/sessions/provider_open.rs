@@ -951,7 +951,9 @@ impl Harness {
         self.close_view(provisional, cx);
         self.resubscribe_live_views(cx);
         self.open_state.switch_pending = false;
-        let kind = crate::provider_status::FailureKind::classify(provider_id, Some(&failed.error));
+        // docs/90 5.10 (F-126 addendum): a project folder that is gone is
+        // the story, not a missing CLI.
+        let kind = crate::provider_status::FailureKind::classify_in(provider_id, Some(&failed.error), &workspace);
         self.open_state.provider_open_error = Some(LaunchFailure {
             session_id: None,
             provider: provider_id,
@@ -1017,7 +1019,11 @@ impl Harness {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let kind = crate::provider_status::FailureKind::classify(provider, Some(&failed.error));
+        let folder = match &retry {
+            ProviderOpenRetry::OpenNew { workspace, .. } => workspace.clone(),
+            ProviderOpenRetry::Reopen(record) => record.workspace.clone().unwrap_or_default(),
+        };
+        let kind = crate::provider_status::FailureKind::classify_in(provider, Some(&failed.error), &folder);
         let reason = failed.error.to_string();
         let stderr_excerpt = failed.stderr;
         if self.open_state.is_replacing() {

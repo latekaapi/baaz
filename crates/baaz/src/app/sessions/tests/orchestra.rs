@@ -596,8 +596,10 @@ fn task_land_merges_passed_work_and_stops_at_a_conflict(cx: &mut gpui::TestAppCo
     assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "mine\n", "nothing was resolved");
     assert_eq!(status_of(&tasks[0]).status, baaz_core::tasks::Status::Landed);
     assert_eq!(status_of(&tasks[2]).status, baaz_core::tasks::Status::Passed);
-    let saved = steps[0]["saved_as"].as_str().expect("saved to a ref first");
-    assert!(!super::checkpoints::git(&root, &["rev-parse", "--verify", saved]).is_empty(), "the saved ref stays");
+    // docs/90 5.10 (F-124): a landed worktree with nothing uncommitted
+    // leaves no preserved ref behind.
+    assert!(steps[0]["saved_as"].is_null(), "a clean worktree is not saved to a ref: {out}");
+    assert_eq!(super::checkpoints::git(&root, &["for-each-ref", "refs/baaz/preserved/"]), "", "no preserved ref is left");
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [tasks[0]]})));
     assert!(error_text(&out).starts_with("[wrong_state]"), "{out}");
     cleanup(&root, state);
