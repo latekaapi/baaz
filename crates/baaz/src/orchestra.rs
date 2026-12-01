@@ -880,7 +880,8 @@ impl Harness {
     /// worker's own mode, which already ran its commands there).
     pub(crate) fn check_task(&mut self, task: Task, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let (task, fixup) = cx.background_spawn(async move { judge(task) }).await;
+            let lead_root = this.update(cx, |this, cx| this.session_workspace(&task.lead_session, cx)).ok().map(std::path::PathBuf::from);
+            let (task, fixup) = cx.background_spawn(async move { judge(task, lead_root.as_deref()) }).await;
             let saved = task.clone();
             cx.background_spawn(async move {
                 with_db(move |conn| {
@@ -1042,9 +1043,55 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     Ok((worktree, carried))
 }
 
+/// What a writer itself changed, for its scope (docs/90 5.2, F-080): the
+/// paths changed since its base (the lead's snapshot, 5.1) — or, when the
+/// lead's branch has moved on and the worker took it in, since the
+/// merge-base with it — less every path whose content in the worker's
+/// `HEAD` equals the lead folder's (its `HEAD` or its file on disk): a
+/// baseline the worker carried, or one the lead committed after the cut,
+/// never counts. `lead` is the lead's folder; `None` skips both. Blocking.
+pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path>) -> Vec<String> {
+    let git = |args: &[&str]| task_git(task, args);
+    let lead_head = lead.and_then(|lead| lead_git(lead, &["rev-parse", "--verify", "HEAD^{commit}"]));
+    let mut from = base.to_owned();
+    if let Some(lead_head) = &lead_head {
+        if let Some(meet) = git(&["merge-base", "HEAD", lead_head]) {
+            // The lead moved on and the worker's branch holds that: measure
+            // from where the two meet, never from behind it.
+            if meet != from && git(&["merge-base", "--is-ancestor", &from, &meet]).is_some() {
+                from = meet;
+            }
+        }
+    }
+    let changed: Vec<String> = git(&["diff", "--name-only", "--no-renames", &format!("{from}..HEAD")]).map(|s| s.lines().map(str::to_owned).collect()).unwrap_or_default();
+    let Some(lead) = lead else { return changed };
+    changed
+        .into_iter()
+        .filter(|path| {
+            let mine = git(&["rev-parse", "--verify", "--quiet", &format!("HEAD:{path}")]);
+            let in_lead_head = lead_head.as_ref().and_then(|head| lead_git(lead, &["rev-parse", "--verify", "--quiet", &format!("{head}:{path}")]));
+            let on_disk = lead.join(path);
+            let in_lead_files = if on_disk.is_file() { lead_git(lead, &["hash-object", "--", path]) } else { None };
+            let same = match &mine {
+                Some(blob) => in_lead_head.as_ref() == Some(blob) || in_lead_files.as_ref() == Some(blob),
+                // Deleted by the worker: the lead has it nowhere either.
+                None => in_lead_head.is_none() && !on_disk.exists(),
+            };
+            !same
+        })
+        .collect()
+}
+
+/// `git <args>` in the lead's folder: trimmed output, `None` on failure.
+fn lead_git(lead: &std::path::Path, args: &[&str]) -> Option<String> {
+    std::process::Command::new("git").current_dir(lead).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
 /// The verdict on `task` (blocking): the task with its new status and
 /// verdict, and — for the one automatic fix-up — the message to its worker.
-pub(crate) fn judge(mut task: Task) -> (Task, Option<String>) {
+/// Its scope is judged on what the worker itself changed ([`own_changes`];
+/// `lead` is the lead's folder).
+pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Option<String>) {
     let at = now();
     let _ = task.move_to(Status::Checking, at);
     if !task.role.writes() {
@@ -1065,8 +1112,9 @@ pub(crate) fn judge(mut task: Task) -> (Task, Option<String>) {
         Some(command) => baaz_core::checks::Check::Command(command),
         None => baaz_core::checks::detect(dir),
     };
-    let out_of_scope: Vec<String> = if task.scope.is_empty() { Vec::new() } else { changed.iter().filter(|f| !task.scope.iter().any(|s| f.starts_with(s.as_str()))).cloned().collect() };
-    let check_files: Vec<String> = changed.iter().filter(|f| touches_check(&check, f)).cloned().collect();
+    let own = own_changes(&task, &base, lead);
+    let out_of_scope: Vec<String> = if task.scope.is_empty() { Vec::new() } else { own.iter().filter(|f| !task.scope.iter().any(|s| f.starts_with(s.as_str()))).cloned().collect() };
+    let check_files: Vec<String> = own.iter().filter(|f| touches_check(&check, f)).cloned().collect();
     let mut failures: Vec<String> = Vec::new();
     if commits == 0 {
         failures.push(if dirty { "the work is not committed".into() } else { "there is no commit".into() });
@@ -2001,5 +2049,143 @@ mod writer_base_tests {
             updated_at: 0,
             started_at: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod judge_scope_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git").current_dir(dir).args(args).output().expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn commit(dir: &Path, message: &str) {
+        git(dir, &["add", "-A"]);
+        git(dir, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", message]);
+    }
+
+    /// A lead repository with `src/app.js` committed, and a worker worktree
+    /// cut at `base`.
+    fn lead(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("baaz-judge-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lead/src")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let root = dir.join("lead");
+        git(&root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join("src/app.js"), "one\n").unwrap();
+        commit(&root, "first");
+        (dir, root)
+    }
+
+    fn worker(dir: &Path, root: &Path, base: &str) -> PathBuf {
+        let wt = dir.join("wt");
+        git(root, &["worktree", "add", "-q", "-b", "baaz/task-t", &wt.to_string_lossy(), base]);
+        wt
+    }
+
+    fn task(wt: &Path, base: &str) -> Task {
+        Task {
+            id: "task-t".into(),
+            lead_session: "lead".into(),
+            lead_provider: "claude-code".into(),
+            worker_session: Some("w".into()),
+            provider: "codex".into(),
+            model: None,
+            parent: None,
+            depth: 1,
+            role: Role::Writer,
+            worktree: Some(wt.to_string_lossy().into_owned()),
+            status: Status::Reported,
+            title: "Build packs".into(),
+            prompt: String::new(),
+            inputs: Vec::new(),
+            criteria: Vec::new(),
+            check: Some("true".into()),
+            scope: vec!["src/".into()],
+            verdict: None,
+            report: Some(json!({"result": "done"})),
+            budget: Budget::default(),
+            used_tokens: 0,
+            generation: 0,
+            after: Vec::new(),
+            watched: false,
+            past_workers: Vec::new(),
+            base: Some(base.to_owned()),
+            fixups: 1,
+            stall: None,
+            prodded: None,
+            created_at: 0,
+            updated_at: 0,
+            started_at: Some(0),
+        }
+    }
+
+    fn failures(task: &Task) -> Vec<String> {
+        serde_json::from_value(task.verdict.as_ref().unwrap()["failures"].clone()).unwrap()
+    }
+
+    /// docs/90 5.2 (F-080): the done-check judges only what the worker
+    /// changed. A carried baseline (in the snapshot it started from, or
+    /// committed by the worker itself while the lead still holds it
+    /// uncommitted) passes; a real out-of-scope edit fails, named; a
+    /// baseline the lead committed after the cut passes, whether the worker
+    /// took the lead's branch in or not.
+    #[test]
+    fn the_done_check_judges_only_what_the_worker_changed() {
+        // Carried in the snapshot (5.1): the plan is in the base.
+        let (dir, root) = lead("snapshot");
+        std::fs::write(root.join("plan.md"), "the plan\n").unwrap();
+        let snap = baaz_core::worktrees::lead_state(&root).unwrap().commit;
+        let wt = worker(&dir, &root, &snap);
+        std::fs::write(wt.join("src/app.js"), "two\n").unwrap();
+        commit(&wt, "work");
+        let (judged, _) = judge(task(&wt, &snap), Some(&root));
+        assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
+        // An out-of-scope edit fails, named.
+        std::fs::write(wt.join("README.md"), "mine\n").unwrap();
+        commit(&wt, "out of scope");
+        let (judged, _) = judge(task(&wt, &snap), Some(&root));
+        assert_eq!(judged.status, Status::NeedsYou);
+        assert_eq!(failures(&judged), vec!["files outside the task's scope changed: README.md".to_owned()]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Cut at HEAD (before 5.1): the worker commits the lead's
+        // uncommitted baseline itself; it equals the lead's file, so it
+        // never counts.
+        let (dir, root) = lead("carried");
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        let wt = worker(&dir, &root, &head);
+        std::fs::write(root.join("plan.md"), "the plan\n").unwrap();
+        std::fs::write(wt.join("plan.md"), "the plan\n").unwrap();
+        std::fs::write(wt.join("src/app.js"), "two\n").unwrap();
+        commit(&wt, "baseline and work");
+        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
+
+        // The lead commits the same baseline after the cut: still a pass,
+        // and also once the worker merges the lead's branch in.
+        git(&root, &["add", "plan.md"]);
+        std::fs::write(root.join("notes.md"), "lead's own\n").unwrap();
+        commit(&root, "lead commits the baseline");
+        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
+        git(&wt, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", "main"]);
+        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        assert_eq!(judged.status, Status::Passed, "the lead's own notes.md came with the merge: {:?}", judged.verdict);
+        // The lead moves on again: what came in with the merge is measured
+        // from the merge-base, so it still never counts.
+        std::fs::write(root.join("notes.md"), "lead's own, later\n").unwrap();
+        commit(&root, "lead moves on");
+        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
+        // Without the lead's folder the old measure stands: it fails.
+        let (judged, _) = judge(task(&wt, &head), None);
+        assert_eq!(judged.status, Status::NeedsYou);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
