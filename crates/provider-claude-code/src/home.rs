@@ -174,10 +174,13 @@ pub fn plugin_seed_env(home: &Path, owner_config: &Path) -> Option<(String, Stri
 }
 
 /// The skill folders whose skills the home's `skills/` links one by one
-/// (docs/85 16.2), first wins on a name both hold: the owner's own Claude
-/// skills, then the shared `~/.agents/skills` every provider reads.
+/// (docs/85 16.2), first wins on a name two hold: the owner's own Claude
+/// skills, the shared `~/.agents/skills` every provider reads, then the
+/// owner's Codex skills, so every skill of the person's reaches Claude Code
+/// with no Share control (docs/90 4.5). Codex's `.system` built-ins hold no
+/// top-level `SKILL.md` and are never linked.
 pub fn skill_sources(owner_home: &Path) -> Vec<PathBuf> {
-    vec![owner_config_dir(owner_home).join("skills"), owner_home.join(".agents").join("skills")]
+    vec![owner_config_dir(owner_home).join("skills"), owner_home.join(".agents").join("skills"), owner_home.join(".codex").join("skills")]
 }
 
 /// The home's `skills/`: a real folder of one link per skill (docs/85
@@ -598,7 +601,7 @@ mod tests {
         let root = temp_root("skills-migrate");
         let owner = root.join("owner-home");
         let home = root.join("claude-home");
-        for (dir, name) in [(owner.join(".claude/skills"), "review"), (owner.join(".agents/skills"), "review"), (owner.join(".agents/skills"), "shared")] {
+        for (dir, name) in [(owner.join(".claude/skills"), "review"), (owner.join(".agents/skills"), "review"), (owner.join(".agents/skills"), "shared"), (owner.join(".codex/skills"), "codex-only")] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
             std::fs::write(dir.join(name).join("SKILL.md"), "x").unwrap();
         }
@@ -608,6 +611,8 @@ mod tests {
         assert!(!std::fs::symlink_metadata(home.join("skills")).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_link(home.join("skills/review")).unwrap(), owner.join(".claude/skills/review"), "the owner's own wins");
         assert_eq!(std::fs::read_link(home.join("skills/shared")).unwrap(), owner.join(".agents/skills/shared"));
+        // docs/90 4.5: a skill only in ~/.codex/skills is Claude Code's too.
+        assert_eq!(std::fs::read_link(home.join("skills/codex-only")).unwrap(), owner.join(".codex/skills/codex-only"));
         assert!(owner.join(".claude/skills/review/SKILL.md").is_file(), "nothing of the owner's moved");
         let _ = std::fs::remove_dir_all(&root);
     }

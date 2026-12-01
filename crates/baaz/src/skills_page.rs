@@ -1,7 +1,11 @@
 //! The Skills page (docs/15-skills.md §4, brief S2): the centre column's
 //! `Route::Skills`, replacing the transcript area while it is open.
 //!
-//! The page reads one [`SkillsCatalog`](crate::skills::SkillsCatalog): the
+//! Its main list is skills × providers (docs/90 4.5): every skill in the
+//! person's and the project's skill folders, plus Codex's built-ins, with
+//! a cell for every provider ([`crate::skill_folders`]). Below it, the
+//! managed provider's own list reads one
+//! [`SkillsCatalog`](crate::skills::SkillsCatalog): that
 //! list is the only truth (D55), every mutation runs `muse skills …` on a
 //! background thread and then re-lists, and nothing moves before the re-list
 //! lands. A failed CLI call sets the banner with the CLI's message and a
@@ -23,8 +27,8 @@
 //! flag, catalog, filter, selection, dialogs, its three fields, the A5 arm
 //! and its background CLI calls, and renders itself; `Harness::render`
 //! composes its view in the centre while it stands open. What only the root
-//! knows (the root it lists for, the project's name, the lane it speaks
-//! for) reaches it as [`SkillsFacts`], pushed every frame and before every
+//! knows (the root it lists for, the project's name) reaches it as
+//! [`SkillsFacts`], pushed every frame and before every
 //! root call into it (`Harness::with_skills_page`). What it cannot do
 //! itself goes out as a [`SkillsPageEvent`]: the project menu, a new Muse
 //! session for "Ask Muse to write one". Its keys (↑ ↓ Space ↩ ⌘F Esc) are
@@ -185,13 +189,26 @@ impl TargetScope {
 }
 
 /// The "Add skill ▾" menu's import trails, counted when the menu opens and
-/// cached for the menu's life (A1): how many candidates per source are new.
+/// cached for the menu's life (A1): per source, how many candidates are
+/// new and how many are already here (docs/90 4.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImportCounts {
-    /// New Claude Code candidates.
-    pub claude: usize,
-    /// New Codex candidates.
-    pub codex: usize,
+    /// Claude Code candidates: (new, already here).
+    pub claude: (usize, usize),
+    /// Codex candidates: (new, already here).
+    pub codex: (usize, usize),
+}
+
+/// An import row's trail (docs/90 4.5, F-044): "N new · M already here",
+/// either half left out at zero, "none found" with neither — so four
+/// skills Muse already has never read as "none".
+pub fn import_trail((new, here): (usize, usize)) -> String {
+    match (new, here) {
+        (0, 0) => "none found".to_owned(),
+        (new, 0) => format!("{new} new"),
+        (0, here) => format!("{here} already here"),
+        (new, here) => format!("{new} new · {here} already here"),
+    }
 }
 
 /// One import-preview row: a dry-run candidate classified against the landed
@@ -374,9 +391,6 @@ pub(crate) struct SkillsFacts {
     pub root: String,
     /// The header crumb's project name ("Unfiled" with no project).
     pub project_name: String,
-    /// The lane the page speaks for: the open session's, else the pick new
-    /// sessions start on.
-    pub lane: Option<crate::providers::ProviderId>,
 }
 
 /// What the page asks of the root (see the module doc).
@@ -515,7 +529,7 @@ impl SkillsPage {
             pending_create: false,
             program,
             overlays,
-            facts: SkillsFacts { root, project_name: "Unfiled".to_owned(), lane: crate::providers::ProviderId::with(provider::ProviderTrait::ManagedSkills) },
+            facts: SkillsFacts { root, project_name: "Unfiled".to_owned() },
             tasks: Vec::new(),
         }
     }
@@ -658,24 +672,6 @@ pub fn meter_text(catalog: &SkillsCatalog) -> (String, String) {
     let total = format_tokens(catalog.meter_tokens() as u32);
     let caption = format!("tokens of context · {} of {} on", catalog.on_count(), catalog.rows.len());
     (total, caption)
-}
-
-/// Whether the page's provider line shows: the skills listed load into
-/// the sessions of the provider whose skills the page manages
-/// ([`provider::ProviderTrait::ManagedSkills`]), while the others read
-/// their own skill folders. No line without a lane.
-pub(crate) fn skills_provider_line(lane: Option<crate::providers::ProviderId>) -> Option<String> {
-    let lane = lane?;
-    if lane.has(provider::ProviderTrait::ManagedSkills) {
-        return None;
-    }
-    // Every name from the registry (rule 14): the manager, then the rest.
-    let others: Vec<&str> = crate::providers::ProviderId::all()
-        .into_iter()
-        .filter(|id| !id.has(provider::ProviderTrait::ManagedSkills))
-        .map(crate::providers::ProviderId::label)
-        .collect();
-    Some(format!("These are the skills {} loads. {} read their own skill folders.", managed_skills_label(), others.join(" and ")))
 }
 
 /// The name of the provider whose skills the page manages
@@ -988,17 +984,15 @@ impl SkillsPage {
             cx,
             move || {
                 let count = |source: skills::ImportSource| {
-                    skills::import_dry_run(&program, source)
-                        .unwrap_or_default()
+                    let candidates = skills::import_dry_run(&program, source).unwrap_or_default();
+                    let found: Vec<_> = candidates.iter().filter(|candidate| !candidate.source_path.is_empty()).collect();
+                    let new = found
                         .iter()
                         .filter(|candidate| {
-                            !candidate.source_path.is_empty()
-                                && matches!(
-                                    skills::import_status(&candidate.name, &candidate.source_path, &catalog),
-                                    skills::ImportStatus::New
-                                )
+                            matches!(skills::import_status(&candidate.name, &candidate.source_path, &catalog), skills::ImportStatus::New)
                         })
-                        .count()
+                        .count();
+                    (new, found.len() - new)
                 };
                 ImportCounts { claude: count(skills::ImportSource::ClaudeCode), codex: count(skills::ImportSource::Codex) }
             },
@@ -1010,7 +1004,7 @@ impl SkillsPage {
         );
     }
 
-    /// The menu's import trailing: "N new", "none", or "…" while counting.
+    /// The menu's import trailing ([`import_trail`]), or "…" while counting.
     fn add_menu_trail(&self, source: skills::ImportSource) -> String {
         if self.import_loading {
             return "…".to_owned();
@@ -1021,8 +1015,8 @@ impl SkillsPage {
                 skills::ImportSource::ClaudeCode => counts.claude,
                 skills::ImportSource::Codex => counts.codex,
             })
-            .unwrap_or(0);
-        if count == 0 { "none".to_owned() } else { format!("{count} new") }
+            .unwrap_or_default();
+        import_trail(count)
     }
 
     /// Open New skill… (A2): fresh fields, This project, no error.
@@ -1580,7 +1574,7 @@ impl SkillsPage {
         match rest.trim() {
             "add-menu" => {
                 self.set_add_menu(true, cx);
-                self.import_counts = Some(ImportCounts { claude: 1, codex: 0 });
+                self.import_counts = Some(ImportCounts { claude: (1, 3), codex: (0, 0) });
             }
             "import-preview" => {
                 self.dialog = SkillsDialog::Import {
@@ -1690,25 +1684,21 @@ impl SkillsPage {
         // it cannot move the meter, the filter row or the list.
         let mut column = v_flex().size_full().child(header);
 
-        // Provider sessions still open the page; the line under the header
-        // says whose skills these are.
-        if let Some(line) = skills_provider_line(self.facts.lane) {
-            column = column.child(
-                div()
-                    .flex_none()
+        // docs/90 4.5: the main list is skills × providers — every skill in
+        // the person's and the project's skill folders, every provider on
+        // every row. It leads the scrolling column; the managed provider's
+        // own list (its meter, filter and rows) follows under its name.
+        let mut scrolled = v_flex().w_full().child(self.render_folder_skills(cx));
+        if let Some(managed) = crate::providers::ProviderId::with(provider::ProviderTrait::ManagedSkills) {
+            scrolled = scrolled.child(
+                v_flex()
                     .w_full()
                     .px(px(SKILLS_ROW_INSET))
-                    .pt(px(scale::SP_2))
-                    .role_in(TextRole::Caption, cx)
-                    .text_color(p.fg_muted)
-                    .child(line),
+                    .pt(px(scale::SP_6))
+                    .gap(px(scale::SP_1))
+                    .child(div().role_in(TextRole::Body, cx).text_color(p.ink).child(managed.label()))
+                    .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child("Its own list: when each skill loads in its sessions, and what it costs at startup.")),
             );
-        }
-
-        // docs/85 16.2: the shared skill folders, every provider at once —
-        // each provider's own switch, or "pasted" where one loads none.
-        if let Some(section) = self.render_folder_skills(cx) {
-            column = column.child(section);
         }
 
         // The error banner, with the CLI's message and Try again (S1).
@@ -1717,7 +1707,7 @@ impl SkillsPage {
                 this.error = None;
                 this.relist_skills(cx);
             });
-            column = column.child(
+            scrolled = scrolled.child(
                 div().flex_none().w_full().px(px(SKILLS_ROW_INSET)).pt(px(scale::SP_3)).child(
                     banner("skills-error", BannerKind::Error, vec![BannerRun::Text(error.into())])
                         .action("Try again", BannerActionStyle::Secondary)
@@ -1738,7 +1728,7 @@ impl SkillsPage {
                 CostSegment::new(format!("{} {}", section.label(), format_tokens(*tokens as u32)), *tokens as f32, level)
             })
             .collect();
-        column = column.child(div().flex_none().w_full().pt(px(scale::SP_3)).child(cost_meter(total, caption, segments)));
+        scrolled = scrolled.child(div().flex_none().w_full().pt(px(scale::SP_3)).child(cost_meter(total, caption, segments)));
 
         // The filter row: segments with counts, the Hide off switch.
         let labels: Vec<SharedString> =
@@ -1771,7 +1761,7 @@ impl SkillsPage {
                     .accessibility_label("Hide off")
                     .on_intent(move |intent, window, cx| flip_hide(&intent, window, cx)),
             );
-        column = column.child(filter_row);
+        scrolled = scrolled.child(filter_row);
 
         // The body: the list beside the 460 px detail pane.
         let mut list = v_flex().w_full().pb(px(scale::SP_6));
@@ -1873,7 +1863,7 @@ impl SkillsPage {
                     .min_h_0()
                     .min_w_0()
                     .overflow_y_scroll()
-                    .child(list),
+                    .child(scrolled.child(list)),
             );
         let detail = self.render_skill_detail(window, cx);
         let (column_max, column_pad) = skills_column(detail.is_some());
@@ -1937,37 +1927,25 @@ impl SkillsPage {
             .into_any_element()
     }
 
-    /// The "Add skill ▾" menu (A1): the library two-line rows in order —
-    /// New skill…, Install from folder…, Import from Claude Code / Codex
-    /// with their "N new" trails, Ask Muse to write one. It floats in the
-    /// popover layer, right-aligned under the header — never in the page
-    /// column, so opening it cannot move the page's layout. Every row
-    /// carries its menu role and label from the library component.
-    /// docs/85 16.2: "In skill folders" — one row per skill in the shared
-    /// folders, where it lives, and each provider's own switch (or
-    /// "pasted"). A switch writes the provider's switch file; it applies to
-    /// sessions that start after it. `None` with no folder skills.
-    fn render_folder_skills(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// docs/90 4.5 (docs/85 16.2): the page's main list, skills ×
+    /// providers — one row per skill in the person's and the project's
+    /// skill folders and Codex's built-ins, every provider on every row
+    /// ([`crate::skill_folders::reach`]): its own switch, "pasted", "built
+    /// in", or "not seen" with the reason. Sharing is automatic through the
+    /// private homes' links, so there is no Share control. A switch writes
+    /// the provider's switch file; it applies to sessions that start after
+    /// it. With no skill anywhere, where to put one.
+    fn render_folder_skills(&self, cx: &mut Context<Self>) -> AnyElement {
         let folders = crate::skill_folders::catalog(&self.root());
-        if folders.is_empty() {
-            return None;
-        }
         let p = cx.aui().colors;
         let switches = provider::skill_switches::load(&provider::child_env::state_dir());
         let mut list = v_flex().w_full();
         for (i, skill) in folders.iter().enumerate() {
             let providers: Vec<aui::skills::CatalogProvider> = crate::providers::ProviderId::all()
                 .into_iter()
-                .filter_map(|id| {
+                .map(|id| {
                     let wire = id.as_str();
-                    let reach = if skill.seen_by().contains(&wire) {
-                        aui::skills::CatalogReach::Loads { on: switches.is_on(wire, &crate::skill_folders::switch_key(wire, skill)) }
-                    } else if !crate::skill_folders::loads_folders(wire) {
-                        aui::skills::CatalogReach::Pasted
-                    } else {
-                        return None;
-                    };
-                    Some(aui::skills::CatalogProvider { id: wire.into(), name: id.label().into(), reach })
+                    aui::skills::CatalogProvider { id: wire.into(), name: id.label().into(), reach: crate::skill_folders::reach(wire, skill, &switches) }
                 })
                 .collect();
             let skill_key = skill.path.to_string_lossy().into_owned();
@@ -1990,23 +1968,38 @@ impl SkillsPage {
             });
             list = list.child(div().w_full().px(px(SKILLS_ROW_INSET)).when(i > 0, |d| d.border_t_1().border_color(p.line)).child(row));
         }
-        Some(
-            v_flex()
-                .flex_none()
-                .w_full()
-                .pt(px(scale::SP_4))
-                .child(
-                    v_flex()
-                        .px(px(SKILLS_ROW_INSET))
-                        .gap(px(scale::SP_1))
-                        .child(div().role_in(TextRole::Body, cx).text_color(p.ink).child("In skill folders"))
-                        .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child("Every provider's view of the shared skill folders. A switch applies to sessions you start after it.")),
-                )
-                .child(list)
-                .into_any_element(),
-        )
+        if folders.is_empty() {
+            list = list.child(
+                div()
+                    .w_full()
+                    .px(px(SKILLS_ROW_INSET))
+                    .py(px(scale::SP_3))
+                    .role_in(TextRole::Body, cx)
+                    .text_color(p.fg_muted)
+                    .child("No skills in your skill folders yet. A skill in ~/.agents/skills, or this project's .agents/skills, reaches every agent."),
+            );
+        }
+        v_flex()
+            .flex_none()
+            .w_full()
+            .pt(px(scale::SP_4))
+            .child(
+                v_flex()
+                    .px(px(SKILLS_ROW_INSET))
+                    .gap(px(scale::SP_1))
+                    .child(div().role_in(TextRole::Body, cx).text_color(p.ink).child("Skills for every agent"))
+                    .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child("Each skill in your skill folders reaches every agent that can load it. A switch applies to sessions you start after it.")),
+            )
+            .child(list)
+            .into_any_element()
     }
 
+    /// The "Add skill ▾" menu (A1): the library two-line rows in order —
+    /// New skill…, Install from folder…, Import from Claude Code / Codex
+    /// with their "N new · M already here" trails ([`import_trail`]), Ask Muse to write one. It floats in the
+    /// popover layer, right-aligned under the header — never in the page
+    /// column, so opening it cannot move the page's layout. Every row
+    /// carries its menu role and label from the library component.
     fn render_add_menu(&self, column_max: f32, column_pad: f32, cx: &mut Context<Self>) -> AnyElement {
         // One listener per row: the rows share nothing, so no handler
         // moves twice.
@@ -2800,11 +2793,6 @@ impl Harness {
                 .map(|project| project.root.to_string_lossy().into_owned())
                 .unwrap_or_else(|| self.args.workspace.to_string_lossy().into_owned()),
             project_name: project.map(|project| project.name.clone()).unwrap_or_else(|| "Unfiled".to_owned()),
-            lane: self
-                .active
-                .as_ref()
-                .map(|view| view.read(cx).rt(cx).provider_kind())
-                .or_else(|| self.new_provider_id(cx)),
         }
     }
 
@@ -3030,16 +3018,14 @@ mod tests {
         assert!(empty.section_rows(ScopeSection::Project).is_empty());
     }
 
+    /// docs/90 4.5 (F-044): skills already here are counted, not hidden
+    /// behind "none".
     #[test]
-    fn provider_lanes_get_the_line() {
-        use crate::providers::ProviderId;
-        assert_eq!(skills_provider_line(Some(ProviderId::Muse)), None);
-        assert_eq!(skills_provider_line(None), None);
-        assert_eq!(
-            skills_provider_line(Some(ProviderId::ClaudeCode)).as_deref(),
-            Some("These are the skills Muse loads. Claude Code and Codex read their own skill folders.")
-        );
-        assert!(skills_provider_line(Some(ProviderId::Codex)).is_some());
+    fn the_import_trail_says_what_is_new_and_what_is_already_here() {
+        assert_eq!(import_trail((0, 4)), "4 already here");
+        assert_eq!(import_trail((2, 3)), "2 new · 3 already here");
+        assert_eq!(import_trail((1, 0)), "1 new");
+        assert_eq!(import_trail((0, 0)), "none found");
     }
 
     #[test]

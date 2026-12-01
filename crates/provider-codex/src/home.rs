@@ -7,7 +7,8 @@
 //!
 //! The home holds a copy of the owner's `config.toml`, symlinks to their
 //! `auth.json` and `AGENTS.md`, a `skills/` folder of one link per skill
-//! (the owner's `~/.codex/skills` and the shared `~/.agents/skills`), and
+//! (the owner's `~/.codex/skills`, the shared `~/.agents/skills` and the
+//! owner's `~/.claude/skills`), and
 //! its own `plugins/`: config, login and skills keep working, while the
 //! session stores stay private. Nothing linked here is a file Codex writes
 //! (docs/90 4.2, rule 32): a skill or plugin install in a Baaz session lands
@@ -103,13 +104,16 @@ fn ensure_guard_rules(home: &Path) -> std::io::Result<()> {
 }
 
 /// The skill folders whose skills the home's `skills/` links one by one,
-/// first wins on a name both hold: the owner's own Codex skills, then the
+/// first wins on a name two hold: the owner's own Codex skills, then the
 /// shared `~/.agents/skills` (which Codex also reads itself; it lists a
-/// skill reached both ways once, by its real path — probed 1 Dec 2026).
-/// Codex's own `.system` skills hold no top-level `SKILL.md` and are never
-/// linked: Codex writes them into the home's folder itself.
+/// skill reached both ways once, by its real path — probed 1 Dec 2026),
+/// then the owner's Claude Code skills, so every skill of the person's
+/// reaches Codex with no Share control (docs/90 4.5; the same link the
+/// probe listed). Codex's own `.system` skills hold no top-level
+/// `SKILL.md` and are never linked: Codex writes them into the home's
+/// folder itself.
 pub fn skill_sources(owner_home: &Path) -> Vec<PathBuf> {
-    vec![owner_home_dir(owner_home).join("skills"), owner_home.join(".agents").join("skills")]
+    vec![owner_home_dir(owner_home).join("skills"), owner_home.join(".agents").join("skills"), owner_home.join(".claude").join("skills")]
 }
 
 /// Owner files the Baaz home holds as its own copy (docs/90 1.0).
@@ -586,8 +590,9 @@ mod tests {
     /// docs/90 4.2 (rule 32): with a fixture `~/.codex`, the home links
     /// nothing Codex writes — no `config.toml` or `plugins` link (an old one
     /// is replaced, its target untouched); `skills/` is Baaz's folder with
-    /// one resolving link per skill of `~/.codex/skills` and
-    /// `~/.agents/skills` (Codex's `.system` left to Codex); a skill
+    /// one resolving link per skill of `~/.codex/skills`,
+    /// `~/.agents/skills` and `~/.claude/skills` (Codex's `.system` left to
+    /// Codex); a skill
     /// installed in the home stays out of the owner's; the copy keeps every
     /// key of the owner's config.
     #[test]
@@ -599,7 +604,7 @@ mod tests {
         seed_owner(&owner);
         let config = "model = \"gpt-x\"\n\n[features]\nmemories = true\n\n[mcp_servers.node]\ncommand = \"node\"\n\n[marketplaces.m]\nsource = \"a/b\"\n\n[plugins.\"p@m\"]\nenabled = true\n";
         std::fs::write(codex.join("config.toml"), config).expect("owner config");
-        for (folder, name) in [(codex.join("skills"), "own"), (owner.join(".agents/skills"), "shared"), (owner.join(".agents/skills"), "own")] {
+        for (folder, name) in [(codex.join("skills"), "own"), (owner.join(".agents/skills"), "shared"), (owner.join(".agents/skills"), "own"), (owner.join(".claude/skills"), "claude-only"), (owner.join(".claude/skills"), "shared")] {
             std::fs::create_dir_all(folder.join(name)).expect("skill dir");
             std::fs::write(folder.join(name).join("SKILL.md"), format!("---\nname: {name}\n---\n")).expect("skill");
         }
@@ -619,8 +624,10 @@ mod tests {
         }
         assert!(codex.join("plugins/cache/m/p/1.0").is_dir() && codex.join("skills/own/SKILL.md").is_file(), "targets untouched");
         assert_eq!(std::fs::read_link(home.join("skills/own")).expect("own"), codex.join("skills/own"), "~/.codex/skills wins a shared name");
-        assert_eq!(std::fs::read_link(home.join("skills/shared")).expect("shared"), owner.join(".agents/skills/shared"));
-        for name in ["own", "shared"] {
+        assert_eq!(std::fs::read_link(home.join("skills/shared")).expect("shared"), owner.join(".agents/skills/shared"), "~/.agents/skills wins over ~/.claude/skills");
+        // docs/90 4.5: a skill only in ~/.claude/skills is Codex's too.
+        assert_eq!(std::fs::read_link(home.join("skills/claude-only")).expect("claude-only"), owner.join(".claude/skills/claude-only"));
+        for name in ["own", "shared", "claude-only"] {
             assert!(home.join("skills").join(name).join("SKILL.md").is_file(), "{name} resolves");
         }
         assert!(std::fs::symlink_metadata(home.join("skills/.system")).is_err(), "Codex writes its own .system");

@@ -328,6 +328,23 @@ pub fn claude_memory_dir(workspace: &std::path::Path, home: &std::path::Path, re
     provider_claude_code::home::memory_dir(workspace, &provider_claude_code::home::owner_config_dir(home), redirected)
 }
 
+/// Baaz's private Codex home under `state_dir` (`CODEX_HOME` for every
+/// Codex child), where Codex writes its built-in skills (docs/90 4.5).
+pub fn codex_home(state_dir: &std::path::Path) -> PathBuf {
+    provider_codex::home::home_dir(state_dir)
+}
+
+/// The skill folders whose skills `id`'s private home links one by one
+/// (docs/85 16.2, docs/90 4.5), for the person at `owner_home`; none for a
+/// provider with no such home.
+pub fn skill_link_sources(id: ProviderId, owner_home: &std::path::Path) -> Vec<PathBuf> {
+    match id {
+        ProviderId::ClaudeCode => provider_claude_code::home::skill_sources(owner_home),
+        ProviderId::Codex => provider_codex::home::skill_sources(owner_home),
+        _ => Vec::new(),
+    }
+}
+
 /// The main repository a folder belongs to: a subfolder walks up to its
 /// repo, a linked worktree resolves to its main repo (the rule Claude
 /// Code's memory folder follows, so every provider means the same project).

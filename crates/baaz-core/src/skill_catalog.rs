@@ -4,18 +4,26 @@
 //! them on any provider. Muse's own list stays its CLI's
 //! ([`crate::skills`]); this covers the folders.
 //!
-//! Who sees what (probed 25 Nov 2026 where it says so):
-//! * `~/.agents/skills` — Codex natively (probed, codex 0.144.6), Claude
-//!   Code through Baaz's per-skill links in its home.
+//! Who sees what (probed 25 Nov 2026 where it says so). The person's three
+//! folders reach both CLIs through Baaz's private homes (docs/90 4.5): each
+//! home's `skills/` holds one link per skill of all three
+//! (`provider_claude_code::home::skill_sources`,
+//! `provider_codex::home::skill_sources`), so sharing needs no control.
+//! * `~/.agents/skills` — Codex natively (probed, codex 0.144.6) and
+//!   through its home's links, Claude Code through its home's links.
+//! * `~/.claude/skills` — Claude Code; Codex through its home's links.
+//! * `~/.codex/skills` — Codex; Claude Code through its home's links.
 //! * a repo's `.agents/skills` — Codex natively (probed). Claude Code does
 //!   not read it (probed 26 Nov 2026, claude 2.1.276); it sees it through
 //!   Baaz's per-repo folder of links handed over with `--add-dir`.
-//! * `~/.claude/skills`, a repo's `.claude/skills` — Claude Code.
-//! * `~/.codex/skills`, a repo's `.codex/skills` — Codex.
+//! * a repo's `.claude/skills` — Claude Code only; a repo's
+//!   `.codex/skills` — Codex only ([`not_seen_reason`] says why).
+//! * Codex's built-in skills (`<codex home>/skills/.system`, written by
+//!   Codex) — Codex only, listed read-only ([`scan_codex_builtins`]).
 //!
 //! A provider that loads no skill folder (Muse for these folders, ACP) is
 //! offered a skill as its SKILL.md pasted into the prompt, capped
-//! ([`paste_text`]).
+//! ([`paste_text`]); never a built-in, which is Codex's own.
 
 use std::path::{Path, PathBuf};
 
@@ -34,15 +42,17 @@ pub enum Source {
     Codex,
     /// A repo's `.codex/skills`.
     RepoCodex,
+    /// Codex's own built-in skills: listed, never switched or pasted.
+    CodexBuiltin,
 }
 
 impl Source {
     /// The providers (wire ids) that load skills from here themselves.
     pub fn seen_by(self) -> &'static [&'static str] {
         match self {
-            Self::Agents | Self::RepoAgents => &["claude-code", "codex"],
-            Self::Codex | Self::RepoCodex => &["codex"],
-            Self::Claude | Self::RepoClaude => &["claude-code"],
+            Self::Agents | Self::Claude | Self::Codex | Self::RepoAgents => &["claude-code", "codex"],
+            Self::RepoCodex | Self::CodexBuiltin => &["codex"],
+            Self::RepoClaude => &["claude-code"],
         }
     }
 
@@ -55,6 +65,7 @@ impl Source {
             Self::RepoClaude => ".claude/skills",
             Self::Codex => "~/.codex/skills",
             Self::RepoCodex => ".codex/skills",
+            Self::CodexBuiltin => "built in",
         }
     }
 
@@ -62,6 +73,30 @@ impl Source {
     pub fn in_repo(self) -> bool {
         matches!(self, Self::RepoAgents | Self::RepoClaude | Self::RepoCodex)
     }
+
+    /// Whether it is a provider's own built-in: read-only on the page, never
+    /// pasted into another provider's prompt.
+    pub fn built_in(self) -> bool {
+        matches!(self, Self::CodexBuiltin)
+    }
+}
+
+/// Why `wire` (a provider that loads skill folders) does not see a skill
+/// from `source`, in words for that provider's own cell, its name read
+/// from the registry (rule 14); `None` when it does. A provider that loads
+/// no folder is not asked: it gets a paste.
+pub fn not_seen_reason(source: Source, wire: &str) -> Option<String> {
+    use crate::providers::ProviderId;
+    if source.seen_by().contains(&wire) {
+        return None;
+    }
+    let reader = |id: ProviderId, own: &str| format!("{} reads this project's .agents/skills and {own}. Move the skill to .agents/skills to share it.", id.label());
+    Some(match source {
+        Source::RepoClaude => reader(ProviderId::Codex, ".codex/skills"),
+        Source::RepoCodex => reader(ProviderId::ClaudeCode, ".claude/skills"),
+        Source::CodexBuiltin => format!("Built into {}.", ProviderId::Codex.label()),
+        _ => "Not in a folder this agent reads.".to_owned(),
+    })
 }
 
 /// One skill in the catalog.
@@ -134,6 +169,15 @@ pub fn scan(home: &Path, repo: Option<&Path>) -> Vec<CatalogSkill> {
     out
 }
 
+/// Codex's built-in skills in `codex_home` (Baaz's private Codex home):
+/// what Codex itself writes to `skills/.system` and lists in `skills/list`
+/// (probed 1 Dec 2026, docs/90-evidence/4.2). None until Codex first ran.
+pub fn scan_codex_builtins(codex_home: &Path) -> Vec<CatalogSkill> {
+    let mut out = Vec::new();
+    scan_dir(&codex_home.join("skills").join(".system"), Source::CodexBuiltin, &mut out);
+    out
+}
+
 /// How much of a SKILL.md a pasted skill carries.
 pub const PASTE_CAP: usize = 8_000;
 
@@ -171,13 +215,41 @@ mod tests {
         assert_eq!(rows, vec![
             ("deploy", Source::RepoAgents, &["claude-code", "codex"][..]),
             ("shared", Source::Agents, &["claude-code", "codex"][..]),
-            ("review", Source::Claude, &["claude-code"][..]),
-            ("lint", Source::Codex, &["codex"][..]),
+            ("review", Source::Claude, &["claude-code", "codex"][..]),
+            ("lint", Source::Codex, &["claude-code", "codex"][..]),
         ]);
         assert_eq!(all[1].description.as_deref(), Some("Shared by all"));
         assert_eq!(all[0].description.as_deref(), Some("Ship it"), "a name from its folder, a description from the file");
         let pasted = paste_text(&all[1]).unwrap();
         assert!(pasted.starts_with("Use the skill \"shared\":") && pasted.contains("Do the shared thing.") && !pasted.contains("description:"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// docs/90 4.5: the person's folders reach both CLIs (a skill only in
+    /// `~/.claude/skills` is Codex's too, through its home's links); a
+    /// project's CLI-named folder is its own CLI's, with a reason on the
+    /// other's cell; Codex's built-ins are read from its home, Codex's only.
+    #[test]
+    fn every_personal_skill_reaches_both_clis_and_codex_builtins_are_listed() {
+        for source in [Source::Agents, Source::Claude, Source::Codex, Source::RepoAgents] {
+            assert_eq!(source.seen_by(), &["claude-code", "codex"][..], "{source:?}");
+            assert_eq!(not_seen_reason(source, "codex"), None);
+            assert_eq!(not_seen_reason(source, "claude-code"), None);
+        }
+        assert!(not_seen_reason(Source::RepoClaude, "codex").is_some_and(|why| why.contains(".agents/skills")));
+        assert!(not_seen_reason(Source::RepoCodex, "claude-code").is_some_and(|why| why.contains(".agents/skills")));
+        assert_eq!(not_seen_reason(Source::CodexBuiltin, "claude-code").as_deref(), Some("Built into Codex."));
+        assert_eq!(not_seen_reason(Source::CodexBuiltin, "codex"), None);
+        assert!(Source::CodexBuiltin.built_in() && !Source::Claude.built_in());
+
+        let root = std::env::temp_dir().join(format!("skill-builtins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        skill(&root.join("skills/.system"), "imagegen", "---\nname: imagegen\ndescription: Make images\n---\nDraw.");
+        skill(&root.join("skills"), "linked", "---\nname: linked\n---\n");
+        std::fs::write(root.join("skills/.system/.codex-system-skills.marker"), "x").unwrap();
+        let built: Vec<(String, Source)> = scan_codex_builtins(&root).into_iter().map(|s| (s.name, s.source)).collect();
+        assert_eq!(built, vec![("imagegen".to_owned(), Source::CodexBuiltin)], "only .system, never the home's links");
+        assert!(scan_codex_builtins(&root.join("missing")).is_empty(), "none before Codex first ran");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
