@@ -21,7 +21,7 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent).";
 
 /// The tools, in contract order.
-pub const ORCHESTRA_TOOL_NAMES: [&str; 12] = [
+pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
     "agents_available",
     "delegate",
     "task_status",
@@ -29,6 +29,7 @@ pub const ORCHESTRA_TOOL_NAMES: [&str; 12] = [
     "task_stop",
     "task_wait",
     "task_land",
+    "session_list",
     "session_send",
     "session_watch",
     "session_new",
@@ -96,8 +97,13 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
+            "session_list",
+            "Baaz's sessions by the names the person sees in the sidebar (their rename first): each one's id, title, provider, project, state, whether a turn is running and whether it is open in Baaz; yours is marked. Newest first; this project unless scope is all. Use it to find \"the deploy session\" before session_send or session_watch. Read-only.",
+            json!({"type": "object", "properties": {"scope": {"type": "string", "enum": ["project", "all"], "description": "Default project."}}}),
+        ),
+        def(
             "session_send",
-            "Send another Baaz session a message (by session id from session_search or task_status): steered where its provider allows, else queued; an idle session starts a turn. It reads as from your session (an agent), not the person; to your own task's worker use task_send.",
+            "Send another Baaz session a message (by session id from session_list, session_search or task_status): steered where its provider allows, else queued; an idle session starts a turn. It reads as from your session (an agent), not the person; to your own task's worker use task_send.",
             json!({"type": "object", "required": ["session", "text"], "properties": {"session": {"type": "string"}, "text": {"type": "string"}}}),
         ),
         def(

@@ -24,7 +24,7 @@ use crate::layout::LayoutGlobal as _;
 use crate::terminal::service::PaneCall;
 
 /// The orchestration tools the harness answers (lead, then worker).
-pub const ORCHESTRA_TOOL_NAMES: [&str; 12] = [
+pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
     "agents_available",
     "delegate",
     "task_status",
@@ -32,6 +32,7 @@ pub const ORCHESTRA_TOOL_NAMES: [&str; 12] = [
     "task_stop",
     "task_wait",
     "task_land",
+    "session_list",
     "session_send",
     "session_watch",
     "session_new",
@@ -139,6 +140,10 @@ impl Harness {
             "task_status" => self.task_status_call(call, cx),
             "task_stop" => self.task_stop_call(call, cx),
             "task_send" => self.task_send_call(call, cx),
+            "session_list" => {
+                let answer = self.session_list_answer(&call.session, &call.root, &call.params, cx);
+                call.answer(Ok(answer));
+            }
             "session_send" => {
                 let outcome = match (text(&call.params, "session").or_else(|| text(&call.params, "sessionId")), text(&call.params, "text")) {
                     (Some(to), Some(words)) => self.deliver_from(&call.session, &to, &words, cx),
@@ -154,6 +159,72 @@ impl Harness {
             "escalate" => self.escalate_call(call, cx),
             other => call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("{other} is not built yet"))))),
         }
+    }
+
+    /// `session_list` (docs/90 6.1, F-090): Baaz's sessions as the person
+    /// sees them in the sidebar — the shown title (their rename first, then
+    /// the generated one: the row's label), provider, project, state, and
+    /// whether a turn runs and whether it is open in Baaz (what
+    /// `session_send` and `session_watch` need). Newest first, this project
+    /// unless `scope` is `all`; hidden, archived and side sessions are left
+    /// out. Read on every call, so a rename shows on the next one.
+    pub(crate) fn session_list_answer(&self, caller: &str, root: &std::path::Path, params: &Value, cx: &gpui::App) -> Value {
+        const MOST: usize = 40;
+        let list = self.session_list.read(cx);
+        let all = text(params, "scope").as_deref() == Some("all");
+        let root = root.to_string_lossy();
+        let project = list.projects.resolve(Some(&root), None).map(|p| p.id.clone());
+        let live: HashMap<String, bool> = self
+            .registry
+            .runtimes(self.active.as_ref(), cx)
+            .iter()
+            .map(|rt| {
+                let rt = rt.read(cx);
+                (rt.session_id.clone(), rt.working())
+            })
+            .collect();
+        let mut rows: Vec<&baaz_core::sidebar::SessionEntry> = list
+            .sessions
+            .iter()
+            .filter(|row| !row.hidden && !row.archived && !row.side_marker && !list.side_sessions.contains(&row.id))
+            .filter(|row| all || project.is_none() || row.project == project)
+            .collect();
+        rows.sort_by(|a, b| b.updated.cmp(&a.updated));
+        let total = rows.len();
+        let sessions: Vec<Value> = rows
+            .into_iter()
+            .take(MOST)
+            .map(|row| {
+                let running = live.get(&row.id).copied().unwrap_or(row.running);
+                let state = match row.session_state() {
+                    baaz_core::sidebar::SessionState::NeedsYou(baaz_core::sidebar::NeedKind::Approval) => "needs the person (an approval)",
+                    baaz_core::sidebar::SessionState::NeedsYou(baaz_core::sidebar::NeedKind::Question) => "needs the person (a question)",
+                    _ if running => "working",
+                    baaz_core::sidebar::SessionState::Failed => "failed",
+                    _ => "idle",
+                };
+                let mut v = json!({
+                    "session": row.id,
+                    "title": row.label,
+                    "provider": row.provider.as_str(),
+                    "state": state,
+                    "running": running,
+                    "open": live.contains_key(&row.id),
+                });
+                if let Some(name) = &row.project_name {
+                    v["project"] = json!(name);
+                }
+                if row.id == caller {
+                    v["you"] = json!(true);
+                }
+                v
+            })
+            .collect();
+        let mut answer = json!({"sessions": sessions, "scope": if all || project.is_none() { "all" } else { "project" }});
+        if total > MOST {
+            answer["more"] = json!(format!("{} older sessions not listed", total - MOST));
+        }
+        answer
     }
 
     /// `session_new` (owner 2026-11-28, twice): a new session that runs the

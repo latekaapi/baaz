@@ -241,7 +241,7 @@ def run_muse(case_i, phrase, repo, work, sock, model, note):
 BAAZ_TOOLS = {"pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status",
               "session_search", "session_read", "memory_save", "memory_edit", "code_find",
               "agents_available", "delegate", "task_status", "task_send", "task_stop", "task_wait", "task_land",
-              "session_send", "session_watch", "report", "escalate"}
+              "session_list", "session_send", "session_watch", "report", "escalate"}
 
 
 def first_called(provider, raw):

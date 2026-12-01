@@ -960,3 +960,38 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
     assert!(live(vc), "its view is live again while it shows");
     cleanup(&root, state);
 }
+
+/// docs/90 6.1 (F-090): `session_list` names sessions as the sidebar does —
+/// a rename made by the person shows on the very next call — with the
+/// provider, the state and whether each is open; the caller is marked.
+#[gpui::test]
+fn session_list_names_sessions_as_the_sidebar_does_and_a_rename_shows_next_call(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("session-list");
+    let root = folder(&state.2, true);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Deploy the tally app", "title": "tally-f1", "provider": "codex"})));
+    let other = out["result"]["session"].as_str().unwrap().to_owned();
+    vc.run_until_parked();
+    let row_of = |vc: &mut gpui::VisualTestContext, id: &str| -> serde_json::Value {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_list", serde_json::json!({"scope": "all"})));
+        assert_eq!(out["ok"], true, "{out}");
+        out["result"]["sessions"].as_array().unwrap().iter().find(|row| row["session"] == id).cloned().unwrap_or_else(|| panic!("{id} listed: {out}"))
+    };
+    let row = row_of(vc, &other);
+    assert_eq!((row["title"].as_str(), row["provider"].as_str(), row["open"].as_bool()), (Some("tally-f1"), Some("codex"), Some(true)), "{row}");
+    assert!(row["state"].is_string() && row["running"].is_boolean(), "{row}");
+    assert_eq!(row_of(vc, &lead)["you"], true, "the caller is marked");
+
+    // The person renames it in the sidebar: the next call reads the new name.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.set_override(&other, |meta| meta.name = Some("deploy".into()), cx)));
+    vc.run_until_parked();
+    assert_eq!(row_of(vc, &other)["title"], "deploy", "a rename shows on the next call");
+
+    // Archived sessions are not offered.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.set_override(&other, |meta| meta.archived = true, cx)));
+    vc.run_until_parked();
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_list", serde_json::json!({"scope": "all"})));
+    assert!(!out["result"]["sessions"].as_array().unwrap().iter().any(|row| row["session"] == other), "archived is left out: {out}");
+    cleanup(&root, state);
+}
