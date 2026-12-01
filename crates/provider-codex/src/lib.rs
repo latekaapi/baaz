@@ -1209,8 +1209,8 @@ impl ProviderAdapter for CodexAdapter {
         // The version floor is enforced here, before any session exists:
         // `codex --version` prints `codex-cli 0.144.6` and the prefix is
         // stripped before comparing (see `codex_version_supported`). The
-        // child's `PATH` is the login-shell `PATH` with the program's own
-        // directory first, so a Dock launch still runs a home install and
+        // child's `PATH` is the login-shell `PATH`, then the program's own
+        // directory (docs/90 4.9), so a Dock launch still runs a home install and
         // its `env`-shebang neighbours; the inherited desktop-agent env is
         // scrubbed (see [`provider::child_env`]). No Baaz home is set: a
         // version check reads no store.

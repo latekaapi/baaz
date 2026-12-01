@@ -536,8 +536,8 @@ pub(crate) fn codex_login_command(program: &str) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     command
         .arg("app-server")
-        // The login-shell PATH with the program's own directory first, as
-        // every lane gets: from the Dock an npm/nvm `codex` is an
+        // The login-shell PATH, then the program's own directory, as every
+        // lane gets (docs/90 4.9): from the Dock an npm/nvm `codex` is an
         // `env node` script whose node is not on the inherited PATH.
         .env("PATH", provider::env_path::child_path_for(std::path::Path::new(program)))
         .stdin(std::process::Stdio::piped())

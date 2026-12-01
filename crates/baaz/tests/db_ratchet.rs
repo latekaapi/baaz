@@ -44,7 +44,7 @@ const ADAPTER_CRATES: [&str; 6] =
 /// written, why it is not a store Baaz keeps by session)`. A new one is a
 /// new store until it is listed here with its reason — and one keyed by
 /// session id belongs in `baaz.db` instead.
-const ADAPTER_JSON: [(&str, &str, &str); 12] = [
+const ADAPTER_JSON: [(&str, &str, &str); 14] = [
     (
         "provider-claude-code/src/hook.rs",
         "{safe}.json",
@@ -55,7 +55,17 @@ const ADAPTER_JSON: [(&str, &str, &str); 12] = [
         "{session_id}.json",
         "the CLI's own --mcp-config input, rewritten at every spawn and never read back by Baaz",
     ),
-    ("provider-claude-code/src/home.rs", "settings.json", "the CLI's own settings, linked from the owner's ~/.claude"),
+    ("provider-claude-code/src/home.rs", "settings.json", "the CLI's own settings, copied from the owner's ~/.claude at every spawn (docs/90 1.0)"),
+    (
+        "provider-claude-code/src/home.rs",
+        "installed_plugins.json",
+        "the owner's own plugin record, read only to keep the paths it names inside Baaz's home resolving (docs/90 4.1)",
+    ),
+    (
+        "provider-claude-code/src/home.rs",
+        "known_marketplaces.json",
+        "the owner's own marketplace record, read only to keep the paths it names inside Baaz's home resolving (docs/90 4.1)",
+    ),
     (
         "provider-claude-code/src/terminal.rs",
         ".claude.json",
@@ -64,7 +74,7 @@ const ADAPTER_JSON: [(&str, &str, &str); 12] = [
     (
         "provider-claude-code/src/terminal.rs",
         "settings.json",
-        "the CLI's own settings (linked from ~/.claude), read for Settings › MCP's plugin list",
+        "the CLI's own settings (a copy of ~/.claude's since docs/90 1.0), read for Settings › MCP's plugin list",
     ),
     ("provider-claude-code/src/terminal.rs", "mcp-claude.json", "a recorded fixture the MCP list reads in tests and captures"),
     ("provider-claude-code/src/terminal.rs", "mcp-settings.json", "a recorded fixture the MCP list reads in tests and captures"),

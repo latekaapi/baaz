@@ -2037,7 +2037,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
         // The version floor is enforced here, before any session exists:
         // `claude --version` prints `2.1.276 (Claude Code)` and the shared
         // parser tolerates that trailer. The child's `PATH` is the
-        // login-shell `PATH` with the program's own directory first, so a
+        // login-shell `PATH`, then the program's own directory (docs/90 4.9), so a
         // Dock launch still runs a home install and its `env`-shebang
         // neighbours; the inherited desktop-agent env is scrubbed (see
         // [`provider::child_env`]). No Baaz home is set: a version check

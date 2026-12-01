@@ -170,8 +170,8 @@ pub(crate) fn tap_for(
 /// The child spawns like Claude Code's and Codex's (docs/81 B PM-12): with
 /// the shared scrubbed env ([`provider::child_env`], as per-child
 /// `env_remove`s on `provider_muse::client`'s serve command — the process env is
-/// never touched), the login-shell `PATH` with the program's own directory
-/// first ([`provider::env_path::child_path_for`]), the person's home as
+/// never touched), the login-shell `PATH` and then the program's own
+/// directory ([`provider::env_path::child_path_for`], docs/90 4.9), the person's home as
 /// its working directory (a Dock launch's is `/`; the child must not depend
 /// on where Baaz was started), and through the shared runtime: its own
 /// session and process group, the pid ledger, a group kill on hang-up.

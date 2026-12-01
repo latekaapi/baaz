@@ -1133,8 +1133,9 @@ mod tests {
     #[test]
     fn auth_children_carry_the_login_path() {
         // From the Dock the inherited PATH lacks ~/.local/bin and nvm: the
-        // sign-out and the Codex sign-in run with the login-shell PATH, the
-        // program's own directory first (docs/65 §3.1 #10).
+        // sign-out and the Codex sign-in run with the login-shell PATH and
+        // the program's own directory (docs/65 §3.1 #10), which comes after
+        // the login order since docs/90 4.9.
         for command in [
             auth_command("/opt/tools/claude", &["auth", "logout"]),
             crate::connect::codex_login_command("/opt/tools/codex"),
@@ -1145,7 +1146,8 @@ mod tests {
                 .and_then(|(_, value)| value)
                 .map(|value| value.to_string_lossy().into_owned())
                 .expect("PATH is set");
-            assert!(path.starts_with("/opt/tools"), "program dir first: {path}");
+            assert!(path.starts_with(&*provider::env_path::login_path().to_string_lossy()), "the login order first: {path}");
+            assert!(path.split(':').any(|dir| dir == "/opt/tools"), "the program's own dir is on it: {path}");
         }
     }
 

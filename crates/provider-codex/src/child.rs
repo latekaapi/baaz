@@ -1282,8 +1282,8 @@ impl RunningChild {
         // `extra_args` rides after `app-server`: the global `-c`
         // config overrides live there too (`codex app-server -c …`), and
         // they are process-scoped — this child's config only. The child's
-        // `PATH` is the login-shell `PATH` with the program's own directory
-        // first, so a Dock launch still runs a home install and its
+        // `PATH` is the login-shell `PATH`, then the program's own directory
+        // (docs/90 4.9), so a Dock launch still runs a home install and its
         // `env`-shebang neighbours. The inherited desktop-agent env is
         // scrubbed ([`provider::child_env`]).
         let mut command = Command::new(program);
