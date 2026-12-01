@@ -643,6 +643,9 @@ pub enum SessionEvent {
     /// "Run in a worktree" on the shared-folder warning (docs/82 6.2): the
     /// application moves this unsent draft into a worktree of its own.
     RunInWorktree,
+    /// "Locate…" on the missing-folder banner (docs/90 5.8): the
+    /// application opens the folder picker and re-homes this session.
+    LocateFolder,
     /// The new-session row's folder control (docs/82 6.6): the application
     /// lists the projects and opens the view's folder picker on them.
     FolderMenu,
@@ -2935,6 +2938,12 @@ pub enum BannerAction {
     /// Revive a lane whose child died, now, without sending a turn
     /// ("Retry now", docs/71 §2).
     RetryNow,
+    /// docs/90 5.8 (F-093): the session's folder is gone. "Locate…" asks
+    /// the application for the folder picker; sends are held while it shows.
+    Locate,
+    /// docs/90 5.8 (F-059): the session's worktree went after landing — a
+    /// fact, said once on the quiet banner; its button only dismisses.
+    Landed,
     /// The shared-folder warning (docs/82 6.2): another session has a turn
     /// running in this session's folder. `worktree` when the session is an
     /// unsent draft that can move into a worktree of its own ("Run in a
@@ -2955,6 +2964,11 @@ pub enum BannerAction {
 
 /// The shared-folder warning's words (docs/82 6.2). No provider name
 /// (rule 14).
+/// docs/90 5.8 (F-093): the banner on a session whose folder is gone.
+pub(crate) const FOLDER_MISSING_TEXT: &str = "This session's folder was moved or deleted.";
+/// docs/90 5.8 (F-059): the banner on a session whose worktree was removed
+/// after its branch landed.
+pub(crate) const LANDED_TEXT: &str = "This session's worktree was removed after landing. It now belongs to the project folder.";
 pub(crate) const SHARED_FOLDER_TEXT: &str = "Another session is working in this folder. Edits from both will mix.";
 
 

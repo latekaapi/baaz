@@ -720,3 +720,68 @@ fn an_ended_tasks_worktree_goes_unless_it_holds_commits() {
     assert!(!run(&root, &["branch", "--list", &worked.branch]).is_empty(), "the branch stays");
     assert_eq!(listed_worktrees(&root), (1, false), "only main afterwards");
 }
+
+/// docs/90 5.8 (F-113): when the local default branch is ahead of the
+/// fetched remote one, a new worktree is cut from the local branch, and it
+/// says so; when the remote is ahead, from the remote.
+#[test]
+fn a_local_default_branch_ahead_of_origin_is_the_base() {
+    let scratch = Scratch::new("local-ahead");
+    let (root, _moved) = project_with_origin(&scratch);
+    run(&root, &["pull", "-q", "--ff-only", "origin", "main"]);
+    std::fs::write(root.join("c.txt"), "local only\n").expect("c.txt");
+    run(&root, &["add", "-A"]);
+    run(&root, &["commit", "-q", "-m", "not pushed"]);
+    let local = run(&root, &["rev-parse", "HEAD"]);
+    let (worktree, base) = create_from(&spec(&scratch.state(), &root, None)).expect("created");
+    assert_eq!((base.commit.as_str(), base.label.as_str()), (local.as_str(), "main"));
+    assert_eq!(worktree.base, local);
+    assert_eq!(base_line(&base), format!("From main · {}", &local[..7]));
+
+    let scratch = Scratch::new("remote-ahead");
+    let (root, moved) = project_with_origin(&scratch);
+    let base = resolve_base(&root).expect("base");
+    assert_eq!(base, Base { commit: moved, label: "origin/main".into() });
+}
+
+/// docs/90 5.8 (F-059, F-093): a worktree removed after its branch merged
+/// (or was deleted) reads Landed, and its row goes; one removed with its
+/// branch unmerged, or any other folder gone, reads Missing; a folder that
+/// is there reads Present.
+#[test]
+fn a_removed_folder_reads_landed_or_missing() {
+    let scratch = Scratch::new("folder-state");
+    let root = project(&scratch);
+    let state = scratch.state();
+    assert_eq!(folder_state(&state, &root), FolderState::Present);
+
+    let merged = create(&spec(&state, &root, Some("merged"))).expect("created");
+    assert_eq!(folder_state(&state, &merged.path), FolderState::Present);
+    std::fs::write(merged.path.join("m.txt"), "m\n").expect("work");
+    run(&merged.path, &["add", "-A"]);
+    run(&merged.path, &["commit", "-q", "-m", "work"]);
+    run(&root, &["merge", "-q", "--no-edit", &merged.branch]);
+    run(&root, &["worktree", "unlock", &merged.path.to_string_lossy()]);
+    run(&root, &["worktree", "remove", &merged.path.to_string_lossy()]);
+    assert_eq!(folder_state(&state, &merged.path), FolderState::Landed { root: root.clone() });
+    assert!(rows(&state).iter().all(|row| row.id != merged.id), "the landed worktree's row goes");
+
+    let deleted = create(&spec(&state, &root, Some("deleted"))).expect("created");
+    run(&root, &["worktree", "unlock", &deleted.path.to_string_lossy()]);
+    run(&root, &["worktree", "remove", &deleted.path.to_string_lossy()]);
+    run(&root, &["branch", "-D", &deleted.branch]);
+    assert_eq!(folder_state(&state, &deleted.path), FolderState::Landed { root: root.clone() }, "a deleted branch landed too");
+
+    let unmerged = create(&spec(&state, &root, Some("unmerged"))).expect("created");
+    std::fs::write(unmerged.path.join("u.txt"), "u\n").expect("work");
+    run(&unmerged.path, &["add", "-A"]);
+    run(&unmerged.path, &["commit", "-q", "-m", "work"]);
+    std::fs::remove_dir_all(&unmerged.path).expect("folder deleted by hand");
+    assert_eq!(folder_state(&state, &unmerged.path), FolderState::Missing);
+    assert!(rows(&state).iter().any(|row| row.id == unmerged.id), "a missing worktree keeps its row");
+
+    let plain = scratch.path().join("plain");
+    std::fs::create_dir_all(&plain).expect("plain");
+    std::fs::remove_dir_all(&plain).expect("gone");
+    assert_eq!(folder_state(&state, &plain), FolderState::Missing);
+}

@@ -16,7 +16,11 @@
 //! brings it back ([`Harness::unarchive_with_worktrees`]), "Move back to the
 //! project folder" hands its changes to the root ([`Harness::move_back_to_root`]),
 //! and a session landing where another one is working is warned once
-//! ([`Harness::warn_if_folder_busy`]).
+//! ([`Harness::warn_if_folder_busy`]). After each turn and at each reopen a
+//! session's folder is looked at (docs/90 5.8,
+//! [`Harness::check_session_folder`]): a worktree removed after landing
+//! re-homes it to the project root, a folder gone holds its sends behind
+//! Locate… ([`Harness::locate_session_folder`]).
 //!
 //! Part of [`Harness`]; see [`crate::app`] for what the entity owns.
 
@@ -128,7 +132,7 @@ impl Harness {
         let prefix = crate::layout::Layout::get(cx).worktree_branch_prefix();
         let (work_root, work_project) = (root.clone(), project.clone());
         let work = move || {
-            worktrees::create(&worktrees::CreateSpec {
+            worktrees::create_from(&worktrees::CreateSpec {
                 state_dir: &state_dir,
                 project_root: std::path::Path::new(&work_root),
                 project_id: work_project.as_deref(),
@@ -143,12 +147,14 @@ impl Harness {
                 (None, None) => false,
             };
             match made {
-                Ok(worktree) if !current => {
+                Ok((worktree, _)) if !current => {
                     crate::baaz_log!("worktree: the new session moved on before {} was made", worktree.path.display());
                     Self::discard_worktree_in_background(worktree, cx);
                 }
-                Ok(worktree) => {
+                Ok((worktree, base)) => {
                     let folder = worktree.path.to_string_lossy().into_owned();
+                    // docs/90 5.8 (F-113): say which commit it starts from.
+                    this.overlays.update(cx, |overlays, cx| overlays.toast("New worktree", worktrees::base_line(&base), cx));
                     this.run_worktree_setup(worktree, cx);
                     this.open_new_on_provider(wanted, project, folder, switch, window, cx);
                 }
@@ -404,7 +410,12 @@ impl Harness {
             })
         };
         self.wire_call_in(cx, work, move |this, moved, window, cx| match moved {
-            Ok(root) => this.reopen_in_folder(&session_id, root, window, cx),
+            Ok(root) => {
+                this.reopen_in_folder(&session_id, root, window, cx);
+                this.overlays.update(cx, |overlays, cx| {
+                    overlays.toast("Moved to the project folder", "The worktree's changes are in the project folder, uncommitted.", cx)
+                });
+            }
             Err(error) => {
                 crate::baaz_log!("worktree: move back refused ({error})");
                 this.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't move back", error, cx));
@@ -413,9 +424,10 @@ impl Harness {
         Ok(())
     }
 
-    /// The session now runs in `folder`: its record says so, its open
-    /// lane closes, and it reopens there (the provider resumes it in the
-    /// folder its `ResumeSession` names).
+    /// The session now runs in `folder`: its record says so, its lane
+    /// closes, and — when it is the open one — it reopens there (the
+    /// provider resumes it in the folder its `ResumeSession` names); a
+    /// parked one reopens there when next opened. The caller says why.
     fn reopen_in_folder(&mut self, session_id: &str, folder: String, window: &mut Window, cx: &mut Context<Self>) {
         self.session_list.update(cx, |list, _| {
             if let Some(record) = list.provider_sessions.get_mut(session_id) {
@@ -425,13 +437,160 @@ impl Harness {
         self.persist_provider_sessions(cx);
         self.merge_provider_rows(cx);
         self.registry.forget_where(|id| id == session_id);
-        if self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id) {
+        let was_active = self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id);
+        if was_active {
             self.active = None;
+            self.resume(session_id.to_owned(), window, cx);
         }
-        self.overlays.update(cx, |overlays, cx| {
-            overlays.toast("Moved to the project folder", "The worktree's changes are in the project folder, uncommitted.", cx)
+    }
+
+    /// docs/90 5.8 (F-059, F-093): look at `session_id`'s folder off the UI
+    /// thread ([`worktrees::folder_state`]) and say what was found
+    /// ([`Self::apply_folder_state`]). Run after each turn settles and at
+    /// each reopen.
+    pub(crate) fn check_session_folder(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if is_local_draft(session_id) {
+            return;
+        }
+        let folder = self
+            .session_list
+            .read(cx)
+            .provider_sessions
+            .get(session_id)
+            .and_then(|record| record.workspace.clone())
+            .or_else(|| self.find_view(session_id, cx).map(|view| view.read(cx).rt(cx).workspace_path().to_owned()))
+            .unwrap_or_default();
+        if folder.is_empty() {
+            return;
+        }
+        let state_dir = crate::store::support_dir();
+        let id = session_id.to_owned();
+        let work = move || worktrees::folder_state(&state_dir, std::path::Path::new(&folder));
+        self.wire_call_in(cx, work, move |this, state, _, cx| this.apply_folder_state(&id, state, cx));
+    }
+
+    /// What [`Self::check_session_folder`] found, said on the session:
+    /// - **there**: a missing mark goes, with its banner;
+    /// - **landed** (its worktree removed after its branch landed; the row
+    ///   is already forgotten): marked landed, its record re-homed to the
+    ///   project root, and its banner says so once;
+    /// - **missing**: marked, and the quiet banner with Locate… holds its
+    ///   sends.
+    ///
+    /// The marks live in the session list (rule 9).
+    pub(crate) fn apply_folder_state(&mut self, session_id: &str, state: worktrees::FolderState, cx: &mut Context<Self>) {
+        let runtime = self.registry.find_runtime(self.active.as_ref(), session_id, cx);
+        let before = self.session_list.read(cx).folder_marks.get(session_id).copied();
+        match state {
+            worktrees::FolderState::Present => {
+                if before == Some(crate::session_list::FolderMark::Missing) {
+                    self.session_list.update(cx, |list, _| list.folder_marks.remove(session_id));
+                }
+                if let Some(runtime) = runtime {
+                    runtime.update(cx, |rt, cx| rt.clear_folder_missing(cx));
+                }
+            }
+            worktrees::FolderState::Landed { root } => {
+                let root = root.to_string_lossy().into_owned();
+                self.session_list.update(cx, |list, _| {
+                    list.folder_marks.insert(session_id.to_owned(), crate::session_list::FolderMark::Landed);
+                    if let Some(record) = list.provider_sessions.get_mut(session_id) {
+                        record.workspace = Some(root.clone());
+                    }
+                });
+                self.persist_provider_sessions(cx);
+                self.merge_provider_rows(cx);
+                crate::baaz_log!("worktree: session {session_id}'s worktree was removed after landing; re-homed to {root}");
+                if let Some(runtime) = runtime {
+                    runtime.update(cx, |rt, cx| {
+                        rt.clear_folder_missing(cx);
+                        rt.show_landed(cx);
+                    });
+                }
+                self.invalidate_list(cx);
+            }
+            worktrees::FolderState::Missing => {
+                if before != Some(crate::session_list::FolderMark::Missing) {
+                    crate::baaz_log!("session {session_id}: its folder is gone; sends held");
+                    self.session_list.update(cx, |list, _| {
+                        list.folder_marks.insert(session_id.to_owned(), crate::session_list::FolderMark::Missing);
+                    });
+                }
+                if let Some(runtime) = runtime {
+                    runtime.update(cx, |rt, cx| rt.show_folder_missing(cx));
+                }
+            }
+        }
+    }
+
+    /// "Locate…" on the missing-folder banner (docs/90 5.8): the folder
+    /// panel Add project uses; the chosen folder re-homes the session
+    /// ([`Self::relocate_session`]). Cancel leaves the banner up.
+    pub(crate) fn locate_session_folder(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
+        let session_id = runtime.read(cx).session_id.clone();
+        // The panel opens behind everything when this app is not active.
+        cx.activate(true);
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Locate".into()) });
+        self.tasks.push(cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if let Some(folder) = paths.first() {
+                        if let Err(why) = this.relocate_session(&session_id, folder, Some(window), cx) {
+                            this.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't use that folder", why, cx));
+                        }
+                    }
+                });
+            }
+        }));
+    }
+
+    /// The session `session_id` now lives in `folder` (Locate…): its record
+    /// says so, its missing mark and banner go, and — open, idle — it
+    /// reopens there. `Err` when `folder` is no folder.
+    pub(crate) fn relocate_session(&mut self, session_id: &str, folder: &std::path::Path, window: Option<&mut Window>, cx: &mut Context<Self>) -> Result<(), String> {
+        if !folder.is_dir() {
+            return Err(format!("{} is not a folder", folder.display()));
+        }
+        let folder = folder.to_string_lossy().into_owned();
+        self.session_list.update(cx, |list, _| {
+            list.folder_marks.remove(session_id);
         });
-        self.resume(session_id.to_owned(), window, cx);
+        if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), session_id, cx) {
+            runtime.update(cx, |rt, cx| rt.clear_folder_missing(cx));
+        }
+        crate::baaz_log!("session {session_id}: located at {folder}");
+        match window {
+            Some(window) => self.reopen_in_folder(session_id, folder, window, cx),
+            None => {
+                self.session_list.update(cx, |list, _| {
+                    if let Some(record) = list.provider_sessions.get_mut(session_id) {
+                        record.workspace = Some(folder.clone());
+                    }
+                });
+                self.persist_provider_sessions(cx);
+                self.merge_provider_rows(cx);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "probe")]
+    /// `folder-gone:<landed|missing>`: [`Self::apply_folder_state`] on the
+    /// open session as if its folder had been found landed (re-homed to the
+    /// current project's root) or missing — no folder is touched. Fails with
+    /// no open session, or nothing to re-home to.
+    pub(crate) fn step_folder_gone(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let id = self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone()).ok_or("no open session")?;
+        let state = match rest.trim() {
+            "landed" => {
+                let root = self.current_project(cx).map(|project| project.root.clone()).ok_or("no current project to re-home to")?;
+                worktrees::FolderState::Landed { root }
+            }
+            "missing" => worktrees::FolderState::Missing,
+            other => return Err(format!("folder-gone wants landed or missing, not {other:?}")),
+        };
+        self.apply_folder_state(&id, state, cx);
+        Ok(())
     }
 
     /// Why the open session `runtime` cannot move now, or `Ok`: only the

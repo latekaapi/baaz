@@ -3,7 +3,8 @@
 //! A session that opts in runs in its own `git worktree`, made under
 //! `<state>/worktrees/<project>/<name>` on a new branch `<prefix><name>`
 //! (prefix from Settings, [`DEFAULT_BRANCH_PREFIX`] by default), cut from
-//! the project's fetched default branch ([`resolve_base`]). Its row in
+//! the project's fetched default branch, or the local one when it is ahead
+//! ([`resolve_base`]). Its row in
 //! `baaz.db` ([`crate::db::worktrees`]) holds the folder, the branch, the
 //! commit it was cut from and its block of ten ports; the session row's
 //! `worktree_id` ties the two once the session has an id.
@@ -219,8 +220,10 @@ fn remote_default(root: &Path) -> Option<String> {
 
 /// The commit a new worktree is cut from: the remote's default branch,
 /// fetched first (that branch only, within [`FETCH_TIMEOUT`]; a fetch that
-/// fails or times out leaves the cached ref, and says so in the log), else
-/// the project's `HEAD` when it tracks no remote.
+/// fails or times out leaves the cached ref, and says so in the log) — or,
+/// when the local branch of that name is ahead of it (the person's latest
+/// work not pushed yet, docs/90 5.8, F-113), the local branch — else the
+/// project's `HEAD` when it tracks no remote.
 pub fn resolve_base(root: &Path) -> Result<Base, String> {
     if let Some(branch) = remote_default(root) {
         match git(root, &["fetch", "--no-tags", "--quiet", "origin", &branch], FETCH_TIMEOUT) {
@@ -236,6 +239,11 @@ pub fn resolve_base(root: &Path) -> Result<Base, String> {
         }
         let label = format!("origin/{branch}");
         let commit = git_ok(root, &["rev-parse", "--verify", &format!("refs/remotes/{label}^{{commit}}")])?;
+        if let Ok(local) = git_ok(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}^{{commit}}")]) {
+            if local != commit && git_ok(root, &["merge-base", "--is-ancestor", &commit, &local]).is_ok() {
+                return Ok(Base { commit: local, label: branch });
+            }
+        }
         return Ok(Base { commit, label });
     }
     let commit = git_ok(root, &["rev-parse", "--verify", "HEAD^{commit}"])
@@ -362,6 +370,12 @@ pub struct CreateSpec<'a> {
 /// `git worktree add -b`, lock it, copy the `.worktreeinclude` files.
 /// Blocks; off the UI thread. A failure leaves no row and no folder.
 pub fn create(spec: &CreateSpec) -> Result<Worktree, String> {
+    create_from(spec).map(|(worktree, _)| worktree)
+}
+
+/// [`create`], also answering what it was cut from (docs/90 5.8: a new
+/// worktree says which commit).
+pub fn create_from(spec: &CreateSpec) -> Result<(Worktree, Base), String> {
     let root = spec.project_root;
     if git_ok(root, &["rev-parse", "--show-toplevel"]).is_err() {
         return Err(format!("{} is not a git repository.", root.display()));
@@ -432,7 +446,65 @@ pub fn create(spec: &CreateSpec) -> Result<Worktree, String> {
         worktree.port,
         worktree.port + PORT_BLOCK - 1
     );
-    Ok(worktree)
+    Ok((worktree, base))
+}
+
+/// One line saying what a new worktree was cut from: `From main · 7865768`.
+pub fn base_line(base: &Base) -> String {
+    let short = &base.commit[..base.commit.len().min(7)];
+    let from = if base.label == "checkpoint" { "a turn's checkpoint" } else { base.label.as_str() };
+    format!("From {from} · {short}")
+}
+
+// ------------------------------------------------------ a session's folder
+
+/// What a session's folder is now (docs/90 5.8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FolderState {
+    /// It is there (or is an archived worktree's, gone on purpose).
+    Present,
+    /// One of Baaz's worktrees, removed after its branch landed: the branch
+    /// is gone or merged into the project root's `HEAD`. Its project root.
+    Landed { root: PathBuf },
+    /// Gone, and not that.
+    Missing,
+}
+
+/// Look at `folder` (blocking): [`FolderState`]. A landed worktree's row,
+/// cache entry and git's record of it go here ([`forget_landed`]), so
+/// nothing shows its deleted branch again.
+pub fn folder_state(state_dir: &Path, folder: &Path) -> FolderState {
+    if folder.as_os_str().is_empty() || folder.is_dir() {
+        return FolderState::Present;
+    }
+    let Some(worktree) = by_path(state_dir, folder) else { return FolderState::Missing };
+    if worktree.snapshot.is_some() {
+        return FolderState::Present;
+    }
+    let root = &worktree.project_root;
+    if !root.is_dir() {
+        return FolderState::Missing;
+    }
+    let tip = git_ok(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}^{{commit}}", worktree.branch)]).ok().filter(|tip| !tip.is_empty());
+    let landed = match tip {
+        None => true,
+        Some(tip) => git_ok(root, &["merge-base", "--is-ancestor", &tip, "HEAD"]).is_ok(),
+    };
+    if !landed {
+        return FolderState::Missing;
+    }
+    forget_landed(state_dir, &worktree);
+    FolderState::Landed { root: root.clone() }
+}
+
+/// A landed worktree's folder is gone: git's record of it is pruned, and its
+/// row and cache entry go (so no header or row shows its branch).
+pub fn forget_landed(state_dir: &Path, worktree: &Worktree) {
+    let _ = git_ok(&worktree.project_root, &["worktree", "prune"]);
+    forget(&worktree.path);
+    let id = worktree.id.clone();
+    crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::delete(&db.conn, &id));
+    crate::baaz_log!("worktree: {} was removed after its branch {} landed; forgotten", worktree.path.display(), worktree.branch);
 }
 
 /// `git worktree add -b <branch> <path> <base>`, then the lock.

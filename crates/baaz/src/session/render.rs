@@ -2114,13 +2114,18 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let label = match self.runtime.read(cx).banner_action {
             Some(crate::session::BannerAction::OpenProviders) => "Enable",
             Some(crate::session::BannerAction::RetryNow) => "Retry now",
+            Some(crate::session::BannerAction::Locate) => "Locate…",
+            Some(crate::session::BannerAction::Landed) => "Dismiss",
             Some(_) => "Retry",
             None => "Dismiss",
         };
         // A lost child is not an error the person made: the quiet banner
         // (docs/71 §2), with its way back.
         let lost = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::RetryNow);
-        let kind = if lost { BannerKind::Info } else { BannerKind::Error };
+        // docs/90 5.8: a missing folder wears the same quiet banner.
+        let missing = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::Locate);
+        let landed = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::Landed);
+        let kind = if lost || missing || landed { BannerKind::Info } else { BannerKind::Error };
         let press = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.run_banner_action(cx)));
         let row = banner("session-banner", kind, vec![BannerRun::Text(message.clone().into())])
             .action(label, BannerActionStyle::Ghost)
@@ -2128,11 +2133,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // The banner's button is the library's and takes no role of its
         // own: the lost-child banner names itself and its action here, so
         // a screen reader (and relay) can find "Retry now".
-        let row = if lost {
+        let row = if lost || missing || landed {
             div()
-                .id("session-banner-lost")
+                .id(if lost { "session-banner-lost" } else if missing { "session-banner-folder-missing" } else { "session-banner-landed" })
                 .role(gpui::Role::Status)
-                .aria_label(format!("{message} Retry now"))
+                .aria_label(format!("{message} {label}"))
                 .child(row)
                 .into_any_element()
         } else {

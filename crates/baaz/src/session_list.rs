@@ -212,6 +212,21 @@ pub(crate) struct SessionList {
     /// What each pull request read said, by folder and branch (docs/82
     /// 7.3): the rows look theirs up when the visible list is built.
     pub(crate) pull_requests: crate::right_pr::PrBook,
+    /// docs/90 5.8 (F-059, F-093): what Baaz last found of each session's
+    /// folder, when it was not simply there: landed (its worktree removed
+    /// after its branch landed; the session re-homed to the project root) or
+    /// missing (sends held behind the Locate… banner). Re-measured after
+    /// every turn and at every reopen, so it lives in memory only.
+    pub(crate) folder_marks: HashMap<String, FolderMark>,
+}
+
+/// What a session's folder was found to be ([`SessionList::folder_marks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FolderMark {
+    /// Its worktree was removed after landing; it runs in the project root.
+    Landed,
+    /// Its folder was moved or deleted.
+    Missing,
 }
 
 impl EventEmitter<SessionListEvent> for SessionList {}
@@ -247,6 +262,7 @@ impl SessionList {
             titled: HashSet::new(),
             undo_stack: Vec::new(),
             pull_requests: crate::right_pr::PrBook::default(),
+            folder_marks: HashMap::new(),
         }
     }
 

@@ -657,3 +657,95 @@ fn the_project_menu_flips_the_worktree_default_only_in_git(cx: &mut gpui::TestAp
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.flip_worktree_default(&plain_id, cx)))
         .expect_err("no row outside git");
 }
+
+/// The open session's banner, its action, and the words held back.
+fn banner_of(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> (Option<String>, Option<crate::session::BannerAction>, Option<String>) {
+    vc.run_until_parked();
+    vc.update(|_, cx| baaz.read(cx).active.as_ref().expect("open").read(cx).rt(cx).banner_for_test())
+}
+
+fn mark_of(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Option<crate::session_list::FolderMark> {
+    vc.update(|_, cx| baaz.read(cx).session_list.read(cx).folder_marks.get(id).copied())
+}
+
+fn record_folder(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Option<String> {
+    vc.update(|_, cx| baaz.read(cx).session_list.read(cx).provider_sessions.get(id).and_then(|record| record.workspace.clone()))
+}
+
+/// docs/90 5.8 (F-059): an agent merges its worktree's branch and removes
+/// the worktree; the next turn's settle finds it landed: the session is
+/// marked landed and re-homed to the project root, the worktree's row is
+/// gone, and its banner says so.
+#[gpui::test]
+fn a_session_whose_worktree_landed_and_went_is_rehomed_and_told(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("worktree-landed");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    let (id, folder) = worktree_session(&baaz, vc, &project);
+    send(&baaz, vc, "make a change");
+    let branch = git(&folder, &["branch", "--show-current"]);
+    std::fs::write(folder.join("b.txt"), "landed\n").expect("work");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "work"]);
+    // What the agent did in G2: merge, remove the worktree, delete the branch.
+    git(&root, &["merge", "-q", "--no-edit", &branch]);
+    git(&root, &["worktree", "unlock", &folder.to_string_lossy()]);
+    git(&root, &["worktree", "remove", &folder.to_string_lossy()]);
+    git(&root, &["branch", "-d", &branch]);
+    assert_eq!(mark_of(&baaz, vc, &id), None);
+    send(&baaz, vc, "anything else?");
+    vc.run_until_parked();
+    assert_eq!(mark_of(&baaz, vc, &id), Some(crate::session_list::FolderMark::Landed));
+    assert_eq!(record_folder(&baaz, vc, &id).as_deref(), Some(root.to_string_lossy().as_ref()), "re-homed to the project root");
+    let (banner, action, _) = banner_of(&baaz, vc);
+    assert_eq!(banner.as_deref(), Some(crate::session::LANDED_TEXT));
+    assert_eq!(action, Some(crate::session::BannerAction::Landed), "a fact: its button only dismisses");
+    crate::db::flush();
+    let rows = crate::db::call(crate::db::path_in(&state.2), |db| crate::db::worktrees::list(&db.conn).expect("list")).expect("db");
+    assert!(rows.is_empty(), "the worktree's row went: {rows:?}");
+    cleanup(&root, state);
+}
+
+/// docs/90 5.8 (F-093): a session whose folder was deleted (its branch not
+/// landed) shows the quiet banner with Locate… at its reopen check, holds
+/// its sends (the words go back to the composer), and Locate re-homes it:
+/// its record names the chosen folder, the mark and the banner go.
+#[gpui::test]
+fn a_session_whose_folder_went_holds_its_sends_until_located(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("worktree-missing");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    let (id, folder) = worktree_session(&baaz, vc, &project);
+    send(&baaz, vc, "make a change");
+    std::fs::write(folder.join("b.txt"), "unlanded\n").expect("work");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "work"]);
+    std::fs::remove_dir_all(&folder).expect("the folder is deleted by hand");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.check_session_folder(&id, cx)));
+    vc.run_until_parked();
+    assert_eq!(mark_of(&baaz, vc, &id), Some(crate::session_list::FolderMark::Missing));
+    let (banner, action, _) = banner_of(&baaz, vc);
+    assert_eq!(banner.as_deref(), Some(crate::session::FOLDER_MISSING_TEXT));
+    assert_eq!(action, Some(crate::session::BannerAction::Locate));
+    vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("open");
+        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("held words".into(), cx)));
+    });
+    let (banner, _, pending) = banner_of(&baaz, vc);
+    let held = pending.or_else(|| vc.update(|_, cx| Some(baaz.read(cx).active.as_ref().expect("open").read(cx).draft_text(cx))));
+    assert_eq!(held.as_deref(), Some("held words"), "the send is held: the words go back to the composer");
+    assert_eq!(banner.as_deref(), Some(crate::session::FOLDER_MISSING_TEXT), "and the banner stays");
+    vc.update(|_, cx| assert!(!baaz.read(cx).active.as_ref().expect("open").read(cx).rt(cx).is_sending(), "no turn started"));
+
+    let elsewhere = root.with_file_name(format!("{}-moved", root.file_name().expect("named").to_string_lossy()));
+    std::fs::create_dir_all(&elsewhere).expect("the moved folder");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.relocate_session(&id, &elsewhere, None, cx))).expect("located");
+    assert_eq!(mark_of(&baaz, vc, &id), None);
+    assert_eq!(record_folder(&baaz, vc, &id).as_deref(), Some(elsewhere.to_string_lossy().as_ref()), "re-homed where it was located");
+    let (banner, action, _) = banner_of(&baaz, vc);
+    assert_eq!((banner, action), (None, None), "the banner goes");
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    cleanup(&root, state);
+}

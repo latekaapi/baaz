@@ -177,6 +177,12 @@ impl SessionRuntime {
             Some(BannerAction::RetryShell(command)) => self.run_user_shell(command, cx),
             Some(BannerAction::OpenProviders) => cx.emit(SessionEvent::OpenProviders),
             Some(BannerAction::RetryNow) => self.retry_lost_child(cx),
+            // The banner stays until the folder is found: the picker may be
+            // cancelled, and sends stay held meanwhile.
+            Some(BannerAction::Locate) => {
+                self.set_banner(crate::session::FOLDER_MISSING_TEXT, Some(BannerAction::Locate), cx);
+                cx.emit(SessionEvent::LocateFolder);
+            }
             Some(BannerAction::SharedFolder { worktree: true }) => {
                 cx.emit(RuntimeEvent::BannerChanged);
                 cx.emit(SessionEvent::RunInWorktree);
@@ -185,7 +191,7 @@ impl SessionRuntime {
                 self.add_note_to_agents_md(&note, &repo);
                 cx.emit(RuntimeEvent::BannerChanged);
             }
-            Some(BannerAction::SharedFolder { worktree: false }) | None => cx.emit(RuntimeEvent::BannerChanged),
+            Some(BannerAction::SharedFolder { worktree: false }) | Some(BannerAction::Landed) | None => cx.emit(RuntimeEvent::BannerChanged),
         }
     }
 
@@ -222,6 +228,49 @@ impl SessionRuntime {
         self.shared_folder_warned = true;
         self.set_banner(crate::session::SHARED_FOLDER_TEXT, Some(BannerAction::SharedFolder { worktree }), cx);
         true
+    }
+
+    /// docs/90 5.8: the session's folder is gone — the quiet banner with
+    /// Locate…, holding sends ([`Self::folder_hold`]). A banner already up
+    /// is replaced: nothing sent from here would work.
+    pub(crate) fn show_folder_missing(&mut self, cx: &mut Context<Self>) {
+        if self.banner_action != Some(BannerAction::Locate) {
+            self.set_banner(crate::session::FOLDER_MISSING_TEXT, Some(BannerAction::Locate), cx);
+        }
+    }
+
+    /// docs/90 5.8 (F-059): the session's worktree was removed after
+    /// landing; it now belongs to the project folder. Said once, quietly.
+    pub(crate) fn show_landed(&mut self, cx: &mut Context<Self>) {
+        self.set_banner(crate::session::LANDED_TEXT, Some(BannerAction::Landed), cx);
+    }
+
+    /// docs/90 5.8: the folder is back (found again, or located): the
+    /// missing-folder banner goes. `false` when it was not up.
+    pub(crate) fn clear_folder_missing(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.banner_action != Some(BannerAction::Locate) {
+            return false;
+        }
+        self.dismiss_banner(cx);
+        true
+    }
+
+    #[cfg(test)]
+    /// The banner's words and action and the words handed back to the
+    /// composer, for the window's tests (docs/90 5.8).
+    pub(crate) fn banner_for_test(&self) -> (Option<String>, Option<BannerAction>, Option<String>) {
+        (self.banner.clone(), self.banner_action.clone(), self.pending_prompt.clone())
+    }
+
+    /// docs/90 5.8: whether a send is held because the session's folder is
+    /// gone. The words go back to the composer and the banner stays.
+    pub(super) fn folder_hold(&mut self, text: String, cx: &mut Context<Self>) -> Option<String> {
+        if self.banner_action != Some(BannerAction::Locate) {
+            return Some(text);
+        }
+        self.restore_prompt(text, cx);
+        cx.emit(RuntimeEvent::BannerChanged);
+        None
     }
 
     /// Put `message` on the session's banner, with no action.

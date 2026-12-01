@@ -239,6 +239,7 @@
 //! | `worktree-default:on\|off` | the current project's worktree default for new sessions, stored with its other defaults; fails when it already says so |
 //! | `unarchive:<id>` | put an archived session back (the Archive tray action); a worktree session's worktree is restored first (docs/82 6.2). Fails when the id names no archived row |
 //! | `move-back` | "Move back to project folder" on the open session: its worktree's changes land in the project root, uncommitted, and it reopens there (docs/82 6.2). Fails where the header's ⋯ would not offer it |
+//! | `folder-gone:<landed\|missing>` | the open session's folder as if found landed (its worktree removed after landing: re-homed to the current project's root, the one-line banner) or missing (the quiet banner with Locate…, sends held), docs/90 5.8; no folder is touched. No open session, no current project (landed) or another word fails the step, free |
 //! | `wheel:<dy>` | dispatch one synthetic wheel event at the window centre and log `baaz: wheel dy=<dy> list_px=<before>-><after>` (the palette-scroll instrument) |
 //! | `sidebar-wheel:<dy>[,n]` | dispatch n synthetic wheel events at a sidebar point and log `baaz: sbwheel dy=<dy> n=<n> sidebar_ix=<before_ix>+<before_off>-><after_ix>+<after_off> rows=<entries> pane=<pane> root=<root> centre=<centre> drains=<drains>` (the sidebar-scroll instrument: the virtual list's `ListOffset`, item index plus the pixel offset into that row, in place of the old div's pixel offset; pair with `wait:<ms>` and a trailing `sidebar-wheel:0,0` to read the burst's renders; `centre` is the cached transcript column's rebuilds) |
 //! | `centre` | log `baaz: centre hero=<hero> loading=<loading>`: hero vs loading-row paints since the last call (the open-flicker instrument) |
@@ -596,6 +597,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "worktree-default", run: |this, rest, _, cx| this.step_worktree_default(rest, cx) },
     WindowVerb { verb: "unarchive", run: |this, rest, _, cx| this.step_unarchive(rest, cx) },
     WindowVerb { verb: "move-back", run: |this, _, _, cx| this.step_move_back(cx) },
+    WindowVerb { verb: "folder-gone", run: |this, rest, _, cx| this.step_folder_gone(rest, cx) },
     WindowVerb { verb: "terminal-dock", run: |this, rest, window, cx| this.step_terminal_dock(rest, window, cx) },
     WindowVerb { verb: "wheel", run: |this, rest, window, cx| this.step_wheel(rest, window, cx) },
     WindowVerb { verb: "sidebar-wheel", run: |this, rest, window, cx| this.step_sidebar_wheel(rest, window, cx) },

@@ -160,6 +160,8 @@ impl Harness {
             // Providers page, where the switch lives.
             SessionEvent::OpenProviders => self.open_providers(cx),
             // "Run in a worktree" on the shared-folder warning (docs/82 6.2).
+            // "Locate…" on the missing-folder banner (docs/90 5.8).
+            SessionEvent::LocateFolder => self.locate_session_folder(runtime.clone(), cx),
             SessionEvent::RunInWorktree => {
                 if let Err(why) = self.move_draft_worktree(runtime.clone(), true, cx) {
                     crate::baaz_log!("worktree: run in a worktree refused ({why})");
@@ -657,6 +659,9 @@ impl Harness {
         // first prompt for its last reply on open.
         if live {
             self.record_last_summary(&runtime, cx);
+            // docs/90 5.8: a turn may have landed and removed its own
+            // worktree, or the folder went meanwhile.
+            self.check_session_folder(&session_id, cx);
         }
         // A settled pack turn fails its handoff here, with its
         // reason on the card and the row — never a silent Active.

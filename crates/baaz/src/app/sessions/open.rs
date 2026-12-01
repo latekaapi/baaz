@@ -1127,6 +1127,9 @@ impl Harness {
         self.active = Some(view.clone());
         // Another session working in this folder: one warning (docs/82 6.2).
         self.warn_if_folder_busy(&view, cx);
+        // docs/90 5.8: a reopen looks at the session's folder.
+        let opened = view.read(cx).rt(cx).session_id.clone();
+        self.check_session_folder(&opened, cx);
         // Reopening a session that stands at its end reads it (task 3.1);
         // one still loading reads on its `HistoryReady`.
         if view.read(cx).at_transcript_end() && !view.read(cx).rt(cx).history_loading() {

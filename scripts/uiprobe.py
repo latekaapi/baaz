@@ -688,6 +688,13 @@ ENTRIES = {
     "launch-failure-signed-out": _p6_entry("launch-failed:claude-code:signed-out", "SignedOut"),
     "child-lost-banner":    _p6_entry("new;setprovider:codex;send:hello lost probe;wait:3000;child-lost"),
     "child-lost-twice":     _p6_entry("new;setprovider:codex;send:hello lost probe;wait:3000;child-lost;child-lost"),
+    # docs/90 5.8 (F-059, F-093): a scripted Codex session whose worktree
+    # was removed after landing (re-homed to the project root, the one-line
+    # banner) and one whose folder went (the quiet banner with Locate…,
+    # sends held). `folder-gone` touches no folder; offline, no turn beyond
+    # the scripted one, no baseline yet — generate on main after merge.
+    "session-landed":         _p6_entry("new;setprovider:codex;send:hello landed probe;wait:3000;folder-gone:landed"),
+    "session-folder-missing": _p6_entry("new;setprovider:codex;send:hello folder probe;wait:3000;folder-gone:missing"),
     # docs/82 6.2: a new draft opened in the folder where another scripted
     # session has a turn running (`[hold <ms>]` keeps it running) wears the
     # shared-folder banner above the composer, "Run in a worktree" and

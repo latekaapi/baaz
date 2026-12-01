@@ -123,6 +123,9 @@ impl SessionRuntime {
     }
 
     pub(super) fn submit(&mut self, text: String, cx: &mut Context<Self>) {
+        // docs/90 5.8: the session's folder is gone: nothing is sent until
+        // it is found or located; the words stay in the composer.
+        let Some(text) = self.folder_hold(text, cx) else { return };
         // No session stands behind the view (its start failed): nothing may
         // arm the busy state — it would never clear, and the send button
         // stood as a stop square forever (QA 2026-10-30). The words go back.
