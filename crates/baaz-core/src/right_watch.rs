@@ -79,53 +79,58 @@ mod tests {
 
     #[test]
     fn a_write_under_the_root_rings_the_watch() {
+        use notify::Watcher as _;
+        use std::time::{Duration, Instant};
         let dir = std::env::temp_dir().join(format!("baaz-right-watch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
-        let dir = dir.canonicalize().expect("canonical");
-        let (_watch, mut rx) = RightWatch::start(&dir).expect("watch starts");
-        // FSEvents needs a moment to arm before the first write is seen.
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        std::fs::write(dir.join("seen.txt"), b"x").expect("write");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let mut rang = false;
-        while std::time::Instant::now() < deadline {
-            if rx.try_recv().is_ok() {
-                rang = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        let control = dir.with_extension("control");
+        for folder in [&dir, &control] {
+            let _ = std::fs::remove_dir_all(folder);
+            std::fs::create_dir_all(folder).expect("dir");
         }
-        if !rang && !fsevents_deliver(&dir) {
-            // docs/90 5.10: this machine's fseventsd delivers late or not
-            // at all (3 s to more than 90 s, measured with a bare
-            // FSEventStream, Dec 2026): a missed ring here says nothing of
-            // the watch, and the pane's fallback poll covers it.
-            eprintln!("right_watch: FSEvents delivered nothing to a bare watch within 5 s either; not judged here");
-            let _ = std::fs::remove_dir_all(&dir);
+        let dir = dir.canonicalize().expect("canonical");
+        let control = control.canonicalize().expect("canonical");
+        let (_watch, mut rx) = RightWatch::start(&dir).expect("watch starts");
+        // A bare `notify` watch on a folder beside it, written in the same
+        // moment and read over the same window: whether FSEvents delivers
+        // here at all right now (docs/90 5.10: this machine's fseventsd
+        // delivers late or not at all, 3 s to more than 90 s with a bare
+        // FSEventStream, Dec 2026). Judged one after the other, a late
+        // flush landed in the bare watch's later window while the watch's
+        // own window had already closed, and the test failed on the OS.
+        let (control_tx, control_rx) = std::sync::mpsc::channel();
+        let mut bare = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if event.is_ok() {
+                let _ = control_tx.send(());
+            }
+        })
+        .expect("bare watch");
+        bare.watch(&control, RecursiveMode::Recursive).expect("bare watch starts");
+        // FSEvents needs a moment to arm before the first write is seen.
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(dir.join("seen.txt"), b"x").expect("write");
+        std::fs::write(control.join("control.txt"), b"x").expect("write");
+        let mut deadline = Instant::now() + Duration::from_secs(5);
+        let (mut rang, mut delivered) = (false, false);
+        while !rang && Instant::now() < deadline {
+            rang = rx.try_recv().is_ok();
+            if !delivered && control_rx.try_recv().is_ok() {
+                delivered = true;
+                // The OS is delivering: the watch gets the same flush's
+                // grace from this moment, however late it came.
+                deadline = deadline.max(Instant::now() + Duration::from_secs(2));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        delivered |= control_rx.try_recv().is_ok();
+        drop(bare);
+        let _ = std::fs::remove_dir_all(&control);
+        let _ = std::fs::remove_dir_all(&dir);
+        if !rang && !delivered {
+            // A missed ring here says nothing of the watch, and the pane's
+            // fallback poll covers it.
+            eprintln!("right_watch: FSEvents delivered nothing to a bare watch in the same 5 s either; not judged here");
             return;
         }
         assert!(rang, "a write in the watched root wakes the pane");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Whether FSEvents delivers here at all: a bare `notify` watch on a
-    /// fresh folder beside `near`, one write, 5 s.
-    fn fsevents_deliver(near: &Path) -> bool {
-        use notify::Watcher as _;
-        let dir = near.with_extension("control");
-        let _ = std::fs::create_dir_all(&dir);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let Ok(mut watcher) = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            let _ = tx.send(event.is_ok());
-        }) else {
-            return false;
-        };
-        let _ = watcher.watch(&dir, RecursiveMode::Recursive);
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let _ = std::fs::write(dir.join("control.txt"), b"x");
-        let delivered = rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
-        let _ = std::fs::remove_dir_all(&dir);
-        delivered
     }
 }

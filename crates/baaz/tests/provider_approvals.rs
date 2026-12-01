@@ -257,7 +257,7 @@ fn codex_approved_command_completes() {
 
 /// `codex/mcp-terminal.jsonl` (captured live 2026-09-27): the MCP
 /// tool-call gate cards an answerable approval — the gated command from
-/// the call's arguments, the terminal tool face, exactly the three wire
+/// the call's arguments, the terminal tool face, exactly the two wire
 /// answers — and the refused call reads denied under its own command
 /// while the gate settles denied. Remove the elicitation arm and no
 /// card lands; restore the forged-success fallback and the refused call
@@ -280,24 +280,26 @@ fn codex_mcp_tool_gate_is_answerable_and_refusal_reads_denied() {
         }
         other => panic!("an approval card, got {other:?}"),
     }
+    // The call's card is up from `item/started`, above the gate (7.7),
+    // so its refusal lands as an update of that card, not a new one.
     assert!(
-        deltas.iter().any(|delta| matches!(
-            delta,
-            Delta::BlockAdded {
-                block: Block::ToolCall { kind: ToolKind::Shell, verb, target, status: ToolStatus::Cancelled, .. },
-                ..
-            } if verb == "Denied" && target == "echo hi-from-codex"
-        )),
+        deltas.iter().any(|delta| match delta {
+            Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => matches!(
+                block,
+                Block::ToolCall { kind: ToolKind::Shell, verb, target, status: ToolStatus::Cancelled, .. }
+                    if verb == "Denied" && target == "echo hi-from-codex"
+            ),
+            _ => false,
+        }),
         "the refused call reads denied under its command: {deltas:?}"
     );
     assert!(
-        !deltas.iter().any(|delta| matches!(
-            delta,
-            Delta::BlockAdded {
-                block: Block::ToolCall { status: ToolStatus::Success, .. },
-                ..
+        !deltas.iter().any(|delta| match delta {
+            Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => {
+                matches!(block, Block::ToolCall { status: ToolStatus::Success, .. })
             }
-        )),
+            _ => false,
+        }),
         "nothing reads success for a call that never ran"
     );
     assert!(
@@ -324,14 +326,18 @@ fn codex_file_change_lands_path_and_diff_on_done() {
         }
         other => panic!("an approval card, got {other:?}"),
     }
+    // The change's card is up from `item/started`, above the ask (7.7);
+    // `item/completed` settles that same card, so the done words arrive
+    // as its update.
     assert!(
-        deltas.iter().any(|delta| matches!(
-            delta,
-            Delta::BlockAdded {
-                block: Block::ToolCall { kind: ToolKind::Write | ToolKind::Edit, verb, status: ToolStatus::Success, target, .. },
-                ..
-            } if (verb == "Wrote" || verb == "Edited") && !target.is_empty()
-        )),
+        deltas.iter().any(|delta| match delta {
+            Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => matches!(
+                block,
+                Block::ToolCall { kind: ToolKind::Write | ToolKind::Edit, verb, status: ToolStatus::Success, target, .. }
+                    if (verb == "Wrote" || verb == "Edited") && !target.is_empty()
+            ),
+            _ => false,
+        }),
         "the done card names the path in the past tense"
     );
 }
