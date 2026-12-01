@@ -14,8 +14,14 @@ impl SessionView {
     /// A radio or checkbox on a pending question. In a wizard (several
     /// questions, one at a time) a single choice advances on its own; a
     /// pick-all waits for Next (docs/41 §2.6).
+    ///
+    /// docs/90 7.6 (F-081): single or pick-all is read the way Continue
+    /// reads the question ([`SessionRuntime::provider_question`]: a Muse
+    /// prompt, else the folded card). A Claude or Codex card is no Muse
+    /// prompt, so the Muse-only lookup read every pick-all as single and
+    /// each click replaced the last: one label was sent.
     pub fn select_option(&mut self, block_id: String, index: usize, cx: &mut Context<Self>) {
-        let pending = self.runtime.read(cx).question(&block_id);
+        let pending = self.runtime.read(cx).provider_question(&block_id);
         let multi = pending.as_ref().is_some_and(|q| q.multi);
         let selected = self.selections.entry(block_id.clone()).or_default();
         match (multi, selected.iter().position(|i| *i == index)) {

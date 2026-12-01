@@ -3662,6 +3662,46 @@ mod tests {
         });
     }
 
+    /// docs/90 7.6 (F-081): "pick all that apply" on a Claude question card
+    /// (no Muse prompt behind it) keeps every pick: two clicks, then
+    /// Continue, send both labels; a third click on a picked box unticks it.
+    #[gpui::test]
+    fn a_pick_all_card_keeps_every_pick(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+        let mut deltas = question_deltas();
+        if let aui_protocol::Delta::BlockAdded { block: aui_protocol::Block::Question { id, multi, options, .. }, .. } = &mut deltas[1] {
+            *id = "ask-req-0".to_owned();
+            *multi = true;
+            options.push(aui_protocol::QuestionOption { label: "cheap".to_owned(), description: String::new(), key: "3".to_owned(), preview: None });
+        }
+        vc.update(|_, _| {
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("the lane channel is open");
+        });
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.select_option("ask-req-0".to_owned(), 0, cx);
+                view.select_option("ask-req-0".to_owned(), 2, cx);
+                view.select_option("ask-req-0".to_owned(), 1, cx);
+                view.select_option("ask-req-0".to_owned(), 1, cx);
+                view.answer_question("ask-req-0".to_owned(), cx);
+            });
+        });
+        vc.run_until_parked();
+        let answers = handle.question_commands();
+        assert_eq!(answers.len(), 1, "one AnswerQuestion, drew {answers:?}");
+        match &answers[0] {
+            provider::Command::AnswerQuestion { answers, .. } => {
+                assert_eq!(answers.len(), 1);
+                assert_eq!(answers[0].selected_labels.as_deref(), Some(&["fast".to_owned(), "cheap".to_owned()][..]), "both picks go");
+            }
+            other => panic!("an answer must travel as AnswerQuestion, travelled as {other:?}"),
+        }
+    }
+
     #[gpui::test]
     fn questions_answer_dismiss_and_clarify_through_the_lane(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
