@@ -1169,6 +1169,18 @@ ENTRIES.update({
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-skills-codex-state-")}},
 })
 
+# docs/90 7.5 (F-027): Claude Code's own plan mode ends on Baaz's plan card —
+# its ExitPlanMode ask drawn as the plan (sections, numbered steps) with
+# Accept / Refine / Reject, no "Use ExitPlanMode?" card and no tool row. A
+# hand-written Claude stream-json recording (`--replay` reads Claude's own
+# stdout since 7.5), offline.
+ENTRIES.update({
+    "plan-approval-card":      {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/claude-code/synthetic-plan-approval.jsonl",
+                                         "--steps", "wait:1500;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-plan-card-state-")}},
+})
+
 # docs/82 5.7 (provider #4): a hand-written ACP recording replayed into the
 # app through the registry (`--replay` asks every registered provider; ACP's
 # own `replay` reads it), offline, with no agent configured or run. The

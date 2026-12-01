@@ -1405,6 +1405,25 @@ impl SessionRuntime {
 impl SessionView {
     /// Accept / Refine / Reject on a plan card (spec §3.1).
     pub(super) fn plan_action(&mut self, id: &str, action: PlanAction, window: &mut Window, cx: &mut Context<Self>) {
+        // docs/90 7.5 (F-027): a provider's own plan approval drawn as this
+        // card (Claude Code's `ExitPlanMode`; the card's id is the ask's).
+        // Accept allows it, and the provider leaves plan mode and runs the
+        // plan itself; Refine and Reject deny it with a note saying which.
+        // The provider's answer settles the card; nothing is sent besides.
+        if self.runtime.read(cx).provider_plan_pending(id) {
+            let (choice, note) = match action {
+                PlanAction::Accept => ("allow", None),
+                PlanAction::Refine => ("deny", Some(provider::plan::REFINE_NOTE)),
+                PlanAction::Reject => ("deny", Some(provider::plan::REJECT_NOTE)),
+            };
+            let (approval, note) = (id.to_owned(), note.map(str::to_owned));
+            self.runtime.update(cx, |rt, cx| rt.decide_provider_approval(approval, choice.to_owned(), note, cx));
+            if action == PlanAction::Refine {
+                self.focus_composer(window, cx);
+            }
+            cx.notify();
+            return;
+        }
         let state = match action {
             PlanAction::Accept => PlanState::Accepted,
             PlanAction::Reject => PlanState::Rejected,
@@ -1432,6 +1451,11 @@ impl SessionView {
 }
 
 impl SessionRuntime {
+    /// Whether plan card `id` is a provider's plan approval still waiting
+    /// on the person (docs/90 7.5): its id is a pending ask's.
+    pub(super) fn provider_plan_pending(&self, id: &str) -> bool {
+        self.external_approvals.get(id).is_some()
+    }
 
     pub(super) fn plan_block(&self, id: &str) -> Option<Block> {
         let session = self.session()?;

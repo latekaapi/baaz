@@ -70,7 +70,7 @@ use std::time::Instant;
 
 use aui_protocol::{
     ApprovalBodyKind, ApprovalState, Attachment, AttachmentKind, Block,
-    Delta, Diff, Hunk, MarkerKind, PermissionMode, Provider, ThinkingState, TodoItem, TodoState, ToolBody, ToolKind,
+    Delta, Diff, Hunk, MarkerKind, PermissionMode, PlanState, Provider, ThinkingState, TodoItem, TodoState, ToolBody, ToolKind,
     ToolStatus, Turn, TurnMeta, UploadState,
 };
 use provider::{ProviderError, ProviderEvent};
@@ -562,6 +562,14 @@ pub struct ClaudeFold {
     ask_tool_uses: HashMap<String, (String, serde_json::Value)>,
     /// Tool-use ids whose questions got live cards.
     carded_asks: HashSet<String>,
+    /// docs/90 7.5 (F-027): `ExitPlanMode` tool uses, drawn as the plan
+    /// card rather than a tool row. Tool-use id → (turn id, input), so a
+    /// call that never asked live (a stored history) still draws its card
+    /// at the result.
+    plan_tool_uses: HashMap<String, (String, serde_json::Value)>,
+    /// Tool-use id → the `can_use_tool` request whose plan card is up: the
+    /// result settles that card (allowed → accepted, denied → rejected).
+    carded_plans: HashMap<String, String>,
     /// Turn id → its todo card's rows (the card is filed under
     /// `todo:<turn>`). Ordered, so two concurrent todo cards resolve
     /// deterministically: a `HashMap` here made the fallback lookup (and
@@ -1357,6 +1365,7 @@ impl ClaudeFold {
             // pending and carded — never folded away, or the turn hangs
             // forever with no timeout to save it.
             Frame::ControlRequest(request) if request.tool_name == ASK_TOOL => self.apply_ask(request),
+            Frame::ControlRequest(request) if request.tool_name == PLAN_TOOL => self.apply_plan_request(request),
             Frame::ControlRequest(request) => self.apply_approval(request),
             // An unrecognised control subtype: recorded and carded, never
             // dropped and never panicked on. The next subtype must be
@@ -1541,6 +1550,10 @@ impl ClaudeFold {
                     } else if name == ASK_TOOL {
                         // The live question cards say it (see `apply_ask`).
                         self.ask_tool_uses.insert(id.clone(), (turn_id.to_owned(), input.clone()));
+                    } else if name == PLAN_TOOL {
+                        // The plan card says it (see `apply_plan_request`):
+                        // no tool row beside it.
+                        self.plan_tool_uses.insert(id.clone(), (turn_id.to_owned(), input.clone()));
                     } else {
                         self.add_tool_site(turn_id, id, name, input);
                     }
@@ -1860,6 +1873,22 @@ impl ClaudeFold {
             self.add_tool_site(&turn_id, &result.tool_use_id, ASK_TOOL, &input);
             return self.apply_result(result);
         }
+        if let Some((turn_id, input)) = self.plan_tool_uses.remove(&result.tool_use_id) {
+            // Allowed, the CLI left plan mode and runs the plan; denied
+            // (Refine or Reject), it plans again.
+            let state = if result.is_error { PlanState::Rejected } else { PlanState::Accepted };
+            match self.carded_plans.remove(&result.tool_use_id) {
+                Some(request_id) => {
+                    self.builder.update(&plan_card_key(&request_id), plan_block(&request_id, &input, state));
+                }
+                // No live card (a stored history): the plan as it was decided.
+                None => {
+                    let id = format!("plan-{}", result.tool_use_id);
+                    self.builder.add(&turn_id, Some(&plan_card_key(&id)), plan_block(&id, &input, state));
+                }
+            }
+            return;
+        }
         let Some(site) = self.tools.get(&result.tool_use_id).cloned() else { return };
         let status = if result.is_error { ToolStatus::Error } else { ToolStatus::Success };
         if site.kind == ToolKind::SubAgent {
@@ -2053,6 +2082,33 @@ impl ClaudeFold {
                 self.builder.update(&tool_key(id), agent_block(id, site, card.status, &card.blocks));
             }
         }
+    }
+
+    /// docs/90 7.5 (F-027): Claude's native plan mode ends by asking to run
+    /// `ExitPlanMode`. That ask is Baaz's plan card — the plan's steps with
+    /// Accept / Refine / Reject — not a generic "Use ExitPlanMode?" card:
+    /// the card's id is the request's, so the app answers it as this
+    /// approval (Accept allows it and the CLI leaves plan mode; Refine and
+    /// Reject deny it with the person's note). It waits like any other ask
+    /// (pending, the app's tap); the tool's result settles it.
+    fn apply_plan_request(&mut self, request: &ApprovalRequest) {
+        if !self.pending.iter().any(|queued| queued.request_id == request.request_id) {
+            self.pending.push(request.clone());
+        }
+        if self.carded_plans.values().any(|carded| carded == &request.request_id) {
+            return;
+        }
+        let turn_id = self.control_turn(&request.request_id);
+        // The call's own input when it arrived first, else the request's.
+        let input = match self.plan_tool_uses.get(&request.tool_use_id) {
+            Some((_, input)) => input.clone(),
+            None => {
+                self.plan_tool_uses.insert(request.tool_use_id.clone(), (turn_id.clone(), request.input.clone()));
+                request.input.clone()
+            }
+        };
+        self.carded_plans.insert(request.tool_use_id.clone(), request.request_id.clone());
+        self.builder.add(&turn_id, Some(&plan_card_key(&request.request_id)), plan_block(&request.request_id, &input, PlanState::Proposed));
     }
 
     /// Queue a `can_use_tool` request as pending and card it. The card rides
@@ -2331,6 +2387,36 @@ pub fn compaction_text(pre_tokens: u64, post_tokens: Option<u64>) -> String {
 
 /// Claude Code's question tool.
 pub const ASK_TOOL: &str = "AskUserQuestion";
+
+/// Claude Code's tool for leaving its own plan mode (docs/90 7.5).
+pub const PLAN_TOOL: &str = "ExitPlanMode";
+
+fn plan_card_key(id: &str) -> String {
+    format!("plan:{id}")
+}
+
+/// The plan an `ExitPlanMode` call proposes: its `plan` text, else the
+/// plan file its input names (any `.md` path it carries), read as written.
+pub fn exit_plan_text(input: &serde_json::Value) -> String {
+    if let Some(plan) = input.get("plan").and_then(serde_json::Value::as_str).filter(|plan| !plan.trim().is_empty()) {
+        return plan.to_owned();
+    }
+    input
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.values())
+        .filter_map(serde_json::Value::as_str)
+        .filter(|value| value.ends_with(".md"))
+        .find_map(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+/// The plan card for an `ExitPlanMode` call: its steps, read the way every
+/// plan is ([`provider::plan::steps`]).
+fn plan_block(id: &str, input: &serde_json::Value, state: PlanState) -> Block {
+    let (items, sections) = provider::plan::steps(&exit_plan_text(input));
+    Block::Plan { id: id.to_owned(), items, sections, state }
+}
 
 /// One question of an `AskUserQuestion` call.
 #[derive(Clone, Debug, PartialEq)]
@@ -3110,6 +3196,28 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
             emit(ProviderEvent::ApprovalModeChanged { session_id, mode });
         }
     }
+}
+
+/// docs/90 7.5: a recording of Claude Code's stream-json stdout, folded with
+/// no child the way the live pump folds it ([`step_line`], replay timing):
+/// what `--replay` opens. `None` unless it is this wire's — its `init` line
+/// and no other wire's envelope (`_dir`, `jsonrpc`). `#` lines are comments.
+pub fn replay_recording(text: &str) -> Option<provider::Replay> {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
+    let init = lines.iter().any(|line| {
+        serde_json::from_str::<serde_json::Value>(line)
+            .is_ok_and(|value| value["type"] == "system" && value["subtype"] == "init")
+    });
+    let foreign = lines.iter().any(|line| line.contains("\"_dir\"") || line.contains("\"jsonrpc\""));
+    if !init || foreign {
+        return None;
+    }
+    let mut fold = ClaudeFold::new();
+    let mut events = Vec::new();
+    for line in lines {
+        step_line(&mut fold, line, &mut |event| events.push(event));
+    }
+    Some(provider::Replay { session_id: fold.session_id().map(str::to_owned), sent: Vec::new(), events })
 }
 
 /// Fold a whole stream: [`step_line`] per line until EOF or a broken pipe.
@@ -6032,6 +6140,104 @@ mod tests {
 
     /// `step_line` announces the alias before the deltas that carry the
     /// streamed id, so the app maps the ack's id first.
+    /// docs/90 7.5 (F-027): Claude's native plan mode ends on Baaz's plan
+    /// card. The `ExitPlanMode` call draws no tool row; its `can_use_tool`
+    /// ask is the plan card (the plan's steps, its id the ask's), waiting
+    /// like any ask and named "Plan ready for review" on the row; the
+    /// person's allow settles it accepted, a deny rejected. A stored
+    /// history draws the decided plan at the result; a plan given only as
+    /// a file is read from it. The frames are written in the shape of the
+    /// recorded `AskUserQuestion` ask (no ExitPlanMode stream was recorded).
+    #[test]
+    fn exit_plan_mode_is_the_plan_card_and_its_answer_settles_it() {
+        let call = |input: serde_json::Value| {
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"id": "msg-plan", "content": [{"type": "tool_use", "id": "toolu_plan", "name": "ExitPlanMode", "input": input}]},
+                "session_id": "s", "uuid": "u-plan", "parent_tool_use_id": null,
+            })
+            .to_string()
+        };
+        let ask = |input: serde_json::Value| {
+            serde_json::json!({
+                "type": "control_request", "request_id": "req-plan",
+                "request": {"subtype": "can_use_tool", "tool_name": "ExitPlanMode", "display_name": "ExitPlanMode", "input": input, "tool_use_id": "toolu_plan"},
+            })
+            .to_string()
+        };
+        let result = |is_error: bool| {
+            serde_json::json!({
+                "type": "user",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_plan", "content": if is_error { "denied" } else { "User has approved your plan." }, "is_error": is_error}]},
+                "session_id": "s", "uuid": "u-res", "parent_tool_use_id": null,
+            })
+            .to_string()
+        };
+        let plans = |deltas: &[Delta]| -> Vec<(String, Vec<String>, PlanState)> {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    Delta::BlockAdded { block: Block::Plan { id, items, state, .. }, .. }
+                    | Delta::BlockUpdated { block: Block::Plan { id, items, state, .. }, .. } => Some((id.clone(), items.clone(), *state)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let input = serde_json::json!({"plan": "## Change it\n1. Edit the parser\n2. Run the tests"});
+        let steps = vec!["Edit the parser".to_owned(), "Run the tests".to_owned()];
+        for (allow, settled) in [(true, PlanState::Accepted), (false, PlanState::Rejected)] {
+            let mut fold = ClaudeFold::new();
+            fold.set_live(true);
+            let mut asked = fold.apply(&decode_line(&call(input.clone())).expect("decodes"));
+            let mut tap = Vec::new();
+            step_line(&mut fold, &ask(input.clone()), &mut |event| match event {
+                ProviderEvent::Deltas { deltas, .. } => asked.extend(deltas),
+                ProviderEvent::ApprovalRequested { headline, .. } => tap.push(headline),
+                _ => {}
+            });
+            assert_eq!(plans(&asked), [("req-plan".to_owned(), steps.clone(), PlanState::Proposed)], "the ask is the plan card");
+            assert!(!asked.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::ToolCall { .. } | Block::Approval { .. }, .. })), "no tool row, no generic approval: {asked:?}");
+            assert_eq!(tap, ["Plan ready for review"]);
+            let request = fold.take_approval("req-plan").expect("the plan waits on the person");
+            let line = decide_approval(&request, if allow { "allow" } else { "deny" }, (!allow).then_some(provider::plan::REJECT_NOTE)).expect("answers");
+            assert!(line.contains(if allow { "\"allow\"" } else { "rejected this plan" }), "{line}");
+            let done = fold.apply(&decode_line(&result(!allow)).expect("decodes"));
+            assert_eq!(plans(&done), [("req-plan".to_owned(), steps.clone(), settled)]);
+        }
+        // A stored history: the decided plan, at the result.
+        let (_, stored) = fold_lines(&[call(input.clone()), result(false)]);
+        assert_eq!(plans(&stored), [("plan-toolu_plan".to_owned(), steps.clone(), PlanState::Accepted)]);
+        assert!(!stored.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::ToolCall { .. }, .. })));
+        // A plan named only by its file.
+        let dir = std::env::temp_dir().join(format!("baaz-exit-plan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("plan.md");
+        std::fs::write(&file, "- Read the file\n- Write the fix").expect("plan file");
+        let by_file = serde_json::json!({"planFilePath": file.to_string_lossy()});
+        let (_, stored) = fold_lines(&[call(by_file), result(false)]);
+        assert_eq!(plans(&stored)[0].1, ["Read the file", "Write the fix"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        // The capture fixture (`--replay`, the `plan-approval-card` entry):
+        // Claude's own recording reads as Claude's, the plan card up with its
+        // sections, waiting on the person.
+        let text = fixture_lines("synthetic-plan-approval.jsonl").join("\n");
+        let replay = replay_recording(&text).expect("a Claude recording replays");
+        let mut waiting = Vec::new();
+        let mut folded = Vec::new();
+        for event in replay.events {
+            match event {
+                ProviderEvent::Deltas { deltas, .. } => folded.extend(deltas),
+                ProviderEvent::ApprovalRequested { approval_id, .. } => waiting.push(approval_id),
+                _ => {}
+            }
+        }
+        let carded = plans(&folded);
+        assert_eq!(carded.len(), 1);
+        assert_eq!((carded[0].1.len(), carded[0].2), (5, PlanState::Proposed));
+        assert_eq!(waiting, [carded[0].0.clone()], "the card's id is the ask the app answers");
+        assert!(replay_recording("{\"jsonrpc\":\"2.0\",\"method\":\"x\"}").is_none(), "another wire's recording is not Claude's");
+    }
+
     fn ask_request_line(request_id: &str, questions: serde_json::Value) -> String {
         serde_json::json!({
             "type": "control_request",

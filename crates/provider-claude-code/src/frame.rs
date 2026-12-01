@@ -562,6 +562,10 @@ pub struct PermissionDenial {
 /// approved, on the provider seam (`ApprovalRequested` headline,
 /// `PendingApproval` headline).
 pub fn approval_headline(request: &ApprovalRequest) -> String {
+    // docs/90 7.5: the plan card is the ask; the row says what waits.
+    if request.tool_name == crate::fold::PLAN_TOOL {
+        return "Plan ready for review".to_owned();
+    }
     if request.display_name.is_empty() {
         request.tool_name.clone()
     } else {

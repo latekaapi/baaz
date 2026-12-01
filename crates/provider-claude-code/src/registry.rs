@@ -104,6 +104,11 @@ impl ProviderFactory for ClaudeCodeFactory {
         crate::history::stored_transcripts(home)
     }
 
+    /// docs/90 7.5: a recording of Claude Code's own stream-json stdout
+    /// (`fixtures/claude-code/*.jsonl`), folded with no child.
+    fn replay(&self, recording: &str) -> Option<provider::Replay> {
+        crate::fold::replay_recording(recording)
+    }
 }
 
 fn not_installed() -> ProviderError {

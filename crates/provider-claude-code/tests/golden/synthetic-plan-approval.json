@@ -1,0 +1,86 @@
+{
+  "final": {
+    "claude": {
+      "id": "claude",
+      "agent": "claude",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "assistant",
+          "id": "msg_synthetic_plan_1",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "I read the exporter and the settings model. Here is the plan.",
+              "streaming": false
+            },
+            {
+              "kind": "plan",
+              "id": "3f2e1d0c-9b8a-4c7d-8e6f-5a4b3c2d1e0f",
+              "items": [
+                "Find where the export builds its header row (`export/csv.rs`)",
+                "Find where the column order is stored in Settings",
+                "Build the header and every row from the stored order",
+                "Keep columns the order does not name at the end, in their old order",
+                "Add a test that exports with a reordered set and reads the header back"
+              ],
+              "sections": [
+                {
+                  "label": "Read what exists",
+                  "first_item": 0
+                },
+                {
+                  "label": "Change it",
+                  "first_item": 2
+                },
+                {
+                  "label": "Prove it",
+                  "first_item": 4
+                }
+              ],
+              "state": "proposed"
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": 0,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:ffdc458af9e37b66",
+    "3:930633039c8c906b",
+    "4:0cef030892d7f23a"
+  ],
+  "abandon": [
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "3:4baf81fda4b92eb7",
+    "3:0c3fa1a0140d3f03",
+    "3:930633039c8c906b",
+    "4:2c43812cfd79be9e",
+    "4:c3804e662262f2b0",
+    "4:0cef030892d7f23a",
+    "4:ca11c0910813728e"
+  ]
+}
