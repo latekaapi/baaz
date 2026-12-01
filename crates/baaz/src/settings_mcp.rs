@@ -46,6 +46,27 @@ impl ServerKind {
     }
 }
 
+/// What happens to Settings › MCP's added servers
+/// ([`SettingsPage::mcp_intent`]).
+pub(crate) enum McpIntent {
+    /// Open the sheet: to add, or on a stored server by name.
+    Open(Option<String>),
+    /// Close it unsaved.
+    Close,
+    /// Switch it between a command and a URL.
+    Kind(ServerKind),
+    /// Save it (off the UI thread).
+    Save,
+    /// The save landed.
+    Saved(Result<(), String>),
+    /// A row's Remove pressed (the second press removes).
+    Remove(String),
+    /// The remove landed.
+    Removed(Result<(), String>),
+    /// Re-read the list.
+    Reload,
+}
+
 /// The open sheet: its fields, which server it edits, and the last refusal.
 pub(crate) struct McpSheet {
     /// The server being edited, by its stored name; `None` adds one.
@@ -131,9 +152,50 @@ fn text_state(placeholder: &str, rows: usize, value: &str, window: &mut Window, 
 }
 
 impl SettingsPage {
+    /// Every change to Settings › MCP's added servers, their sheet and an
+    /// armed Remove, and the page's one redraw for it (the state's owner
+    /// notifies once). `window` is needed only to open the sheet (its
+    /// fields are made and focused); without one an open does nothing.
+    pub(crate) fn mcp_intent(&mut self, intent: McpIntent, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        match intent {
+            McpIntent::Open(editing) => {
+                if let Some(window) = window {
+                    self.open_mcp_sheet(editing, window, cx);
+                }
+            }
+            McpIntent::Close => self.mcp_added.sheet = None,
+            McpIntent::Kind(kind) => {
+                if let Some(sheet) = self.mcp_added.sheet.as_mut() {
+                    sheet.kind = kind;
+                    sheet.error = None;
+                }
+            }
+            McpIntent::Save => self.save_mcp_sheet(cx),
+            McpIntent::Saved(Ok(())) => {
+                self.mcp_added.sheet = None;
+                self.mcp_added.reload();
+            }
+            McpIntent::Saved(Err(error)) => {
+                if let Some(sheet) = self.mcp_added.sheet.as_mut() {
+                    sheet.saving = false;
+                    sheet.error = Some(error);
+                }
+            }
+            McpIntent::Remove(name) => self.press_remove_mcp(name, cx),
+            McpIntent::Removed(result) => {
+                self.mcp_added.reload();
+                if let Err(error) = result {
+                    self.overlays.update(cx, |overlays, cx| overlays.toast("Could not remove the server", error, cx));
+                }
+            }
+            McpIntent::Reload => self.mcp_added.reload(),
+        }
+        cx.notify();
+    }
+
     /// Open the sheet: empty to add, or filled from `editing`'s stored
     /// fields (each value shown as [`mcp_servers::KEEP`], which keeps it).
-    pub(crate) fn open_mcp_sheet(&mut self, editing: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_mcp_sheet(&mut self, editing: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let stored = editing.as_ref().and_then(|name| self.mcp_added.servers.iter().find(|server| &server.name == name).cloned());
         let (kind, command, env, url, headers) = match stored.as_ref().map(|server| &server.transport) {
             Some(StoredTransport::Stdio { command, args, .. }) => {
@@ -161,13 +223,6 @@ impl SettingsPage {
         self.mcp_added.sheet = Some(sheet);
         self.mcp_added.remove_armed = None;
         window.focus(&focus, cx);
-        cx.notify();
-    }
-
-    /// Close the sheet without saving.
-    pub(crate) fn close_mcp_sheet(&mut self, cx: &mut Context<Self>) {
-        self.mcp_added.sheet = None;
-        cx.notify();
     }
 
     /// Whether the sheet stands open (Escape closes it first).
@@ -175,19 +230,10 @@ impl SettingsPage {
         self.mcp_added.sheet.is_some()
     }
 
-    /// Switch the sheet between a command and a URL.
-    pub(crate) fn set_mcp_sheet_kind(&mut self, kind: ServerKind, cx: &mut Context<Self>) {
-        if let Some(sheet) = self.mcp_added.sheet.as_mut() {
-            sheet.kind = kind;
-            sheet.error = None;
-        }
-        cx.notify();
-    }
-
     /// Save the sheet: checked here, then the values into the Keychain and
     /// the list into its file off the UI thread; the sheet closes and the
     /// list re-reads when it lands, or the sheet says what stopped it.
-    pub(crate) fn save_mcp_sheet(&mut self, cx: &mut Context<Self>) {
+    fn save_mcp_sheet(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = self.mcp_added.sheet.as_mut() else { return };
         if sheet.saving {
             return;
@@ -198,7 +244,6 @@ impl SettingsPage {
             Ok(draft) => draft,
             Err(error) => {
                 sheet.error = Some(error);
-                cx.notify();
                 return;
             }
         };
@@ -209,45 +254,23 @@ impl SettingsPage {
         let save = cx.background_spawn(async move { mcp_servers::save(&state, secrets(), draft, editing.as_deref()) });
         cx.spawn(async move |this, cx| {
             let result = save.await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.mcp_added.sheet = None;
-                        this.mcp_added.reload();
-                    }
-                    Err(error) => {
-                        if let Some(sheet) = this.mcp_added.sheet.as_mut() {
-                            sheet.saving = false;
-                            sheet.error = Some(error);
-                        }
-                    }
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.mcp_intent(McpIntent::Saved(result), None, cx));
         })
         .detach();
-        cx.notify();
     }
 
     /// A row's Remove: the first press arms it, the second removes the
     /// server and forgets its values.
-    pub(crate) fn press_remove_mcp(&mut self, name: String, cx: &mut Context<Self>) {
+    fn press_remove_mcp(&mut self, name: String, cx: &mut Context<Self>) {
         if self.mcp_added.remove_armed.as_deref() != Some(name.as_str()) {
             self.mcp_added.remove_armed = Some(name);
-            cx.notify();
             return;
         }
         let state = crate::store::support_dir();
         let remove = cx.background_spawn(async move { mcp_servers::remove(&state, secrets(), &name) });
         cx.spawn(async move |this, cx| {
             let result = remove.await;
-            let _ = this.update(cx, |this, cx| {
-                this.mcp_added.reload();
-                if let Err(error) = result {
-                    this.overlays.update(cx, |overlays, cx| overlays.toast("Could not remove the server", error, cx));
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.mcp_intent(McpIntent::Removed(result), None, cx));
         })
         .detach();
     }
@@ -262,9 +285,9 @@ impl SettingsPage {
         for server in &self.mcp_added.servers {
             let name = server.name.clone();
             let edit_name = name.clone();
-            let edit = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| this.open_mcp_sheet(Some(edit_name.clone()), window, cx));
+            let edit = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| this.mcp_intent(McpIntent::Open(Some(edit_name.clone())), Some(window), cx));
             let remove_name = name.clone();
-            let remove = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.press_remove_mcp(remove_name.clone(), cx));
+            let remove = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.mcp_intent(McpIntent::Remove(remove_name.clone()), None, cx));
             let armed = self.mcp_added.remove_armed.as_deref() == Some(name.as_str());
             let remove_label = if armed { "Confirm remove" } else { "Remove" };
             let mut remove_button = button(SharedString::from(format!("settings-mcp-remove-{name}")), remove_label)
@@ -291,7 +314,7 @@ impl SettingsPage {
                     .into_any_element(),
             );
         }
-        let add = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.open_mcp_sheet(None, window, cx));
+        let add = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.mcp_intent(McpIntent::Open(None), Some(window), cx));
         let group = aui::data::section("Added in Baaz")
             .rows(rows)
             .note("Every new session gets these, with their values from your Keychain. Sessions already open keep what they started with.");
@@ -335,11 +358,11 @@ impl SettingsPage {
         let active = ServerKind::ALL.iter().position(|kind| *kind == sheet.kind).unwrap_or(0);
         let pick = cx.listener(|this: &mut Self, index: &usize, _, cx| {
             if let Some(kind) = ServerKind::ALL.get(*index).copied() {
-                this.set_mcp_sheet_kind(kind, cx);
+                this.mcp_intent(McpIntent::Kind(kind), None, cx);
             }
         });
-        let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_mcp_sheet(cx));
-        let save = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.save_mcp_sheet(cx));
+        let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.mcp_intent(McpIntent::Close, None, cx));
+        let save = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.mcp_intent(McpIntent::Save, None, cx));
         let (name, command, env, url, headers) = (sheet.name.clone(), sheet.command.clone(), sheet.env.clone(), sheet.url.clone(), sheet.headers.clone());
         let (kind, error, saving, editing) = (sheet.kind, sheet.error.clone(), sheet.saving, sheet.editing.is_some());
         let mut card = v_flex()
@@ -417,6 +440,7 @@ impl crate::app::Harness {
     /// re-reads the list; `add` opens the sheet filled as a person would
     /// fill it; `edit` opens it on the first added server. `Err` when the
     /// page is not on MCP, or nothing is there to edit.
+    #[cfg(feature = "probe")]
     pub(crate) fn step_mcp(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let page = self.settings_page.clone();
         let on_mcp = page.read(cx).state.open && page.read(cx).state.section == "mcp";
@@ -431,15 +455,12 @@ impl crate::app::Harness {
                     let replacing = mcp_servers::load(&state).iter().any(|server| server.name == name).then_some(name);
                     mcp_servers::save(&state, secrets(), draft, replacing.as_deref())?;
                 }
-                page.update(cx, |page, cx| {
-                    page.mcp_added.reload();
-                    cx.notify();
-                });
+                page.update(cx, |page, cx| page.mcp_intent(McpIntent::Reload, None, cx));
                 Ok(())
             }
             "add" => {
                 page.update(cx, |page, cx| {
-                    page.open_mcp_sheet(None, window, cx);
+                    page.mcp_intent(McpIntent::Open(None), Some(window), cx);
                     if let Some(sheet) = page.mcp_added.sheet.as_ref() {
                         let fill = [
                             (&sheet.name, "dataforseo"),
@@ -455,7 +476,7 @@ impl crate::app::Harness {
             }
             "edit" => {
                 let first = page.read(cx).mcp_added.servers.first().map(|server| server.name.clone()).ok_or("no server is added to edit")?;
-                page.update(cx, |page, cx| page.open_mcp_sheet(Some(first), window, cx));
+                page.update(cx, |page, cx| page.mcp_intent(McpIntent::Open(Some(first)), Some(window), cx));
                 Ok(())
             }
             other => Err(format!("unknown mcp step `{other}` (added, add or edit)")),

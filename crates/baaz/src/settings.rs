@@ -881,8 +881,7 @@ impl SettingsPage {
     /// the rest and redraws (`Harness::close_settings`).
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.state.close();
-        self.recording = None;
-        cx.notify();
+        self.shut(cx);
     }
 
     /// Leave for navigation: nothing to restore. `false` when the page
@@ -892,26 +891,33 @@ impl SettingsPage {
             return false;
         }
         self.state.exit_for_navigation();
-        self.recording = None;
-        cx.notify();
+        self.shut(cx);
         true
+    }
+
+    /// What every way of leaving the page drops: a recording, and Settings
+    /// › MCP's sheet unsaved (docs/90 4.6); then the page redraws.
+    fn shut(&mut self, cx: &mut Context<Self>) {
+        self.recording = None;
+        self.mcp_added.sheet = None;
+        cx.notify();
     }
 
     /// One Escape press on the open page (§1.3 order): what it did. Every
     /// layer but [`SettingsEscape::Close`] is the page's own; closing is
     /// the root's ([`Harness::settings_escape`]).
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> SettingsEscape {
-        if self.mcp_sheet_open() {
-            self.close_mcp_sheet(cx);
-            return SettingsEscape::CloseSheet;
-        }
-        let step = settings_escape(
+        let step = if self.mcp_sheet_open() {
+            SettingsEscape::CloseSheet
+        } else {
+            settings_escape(
             self.recording.is_some(),
             !self.state.shortcut_search.trim().is_empty(),
             &self.state.section,
-        );
+            )
+        };
         match step {
-            SettingsEscape::CloseSheet => {}
+            SettingsEscape::CloseSheet => self.mcp_added.sheet = None,
             SettingsEscape::CancelRecording => self.recording = None,
             SettingsEscape::ClearSearch => self.state.shortcut_search.clear(),
             SettingsEscape::UpToProviders => {
