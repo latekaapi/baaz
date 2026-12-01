@@ -1509,7 +1509,17 @@ impl SessionView {
     /// [`Self::reveal_workspace_path`] ("open in default app"); so do
     /// `mailto:` and other non-http schemes, which only a browser
     /// resolves.
-    pub(super) fn handle_link(&mut self, target: LinkTarget, cmd: bool, cx: &mut Context<Self>) {
+    ///
+    /// Baaz's own session link (`baaz://session/<id>`, docs/90 6.10: what
+    /// `session_new` and `session_list` hand an agent to write as a
+    /// markdown link) opens that session here, as the hand-off card's "Open
+    /// the new session" does — whichever arm the markdown classified it in.
+    pub(crate) fn handle_link(&mut self, target: LinkTarget, cmd: bool, cx: &mut Context<Self>) {
+        let (LinkTarget::Url(link) | LinkTarget::Path(link)) = &target;
+        if let Some(session) = baaz_core::origin::session_of_link(link) {
+            cx.emit(SessionEvent::HandoffOpenSession { destination: session.to_owned() });
+            return;
+        }
         match target {
             LinkTarget::Url(url) => {
                 let external = cmd || !(url.starts_with("http://") || url.starts_with("https://"));

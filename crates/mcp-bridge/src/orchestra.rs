@@ -102,7 +102,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "session_list",
-            "Baaz's sessions by the names the person sees in the sidebar (their rename first): each one's id, title, provider, project, state, whether a turn is running and whether it is open in Baaz; yours is marked. Newest first; this project unless scope is all. Use it to find \"the deploy session\" before session_send or session_watch. Read-only.",
+            "Baaz's sessions by the names the person sees in the sidebar (their rename first): each one's id, link (written as a markdown link, [title](baaz://session/<id>), a click opens it in Baaz), title, provider, project, state, whether a turn is running and whether it is open in Baaz; yours is marked. Newest first; this project unless scope is all. Use it to find \"the deploy session\" before session_send or session_watch. Read-only.",
             json!({"type": "object", "properties": {"scope": {"type": "string", "enum": ["project", "all"], "description": "Default project."}}}),
         ),
         def(
@@ -121,7 +121,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "session_new",
-            "Open a new session that runs your prompt now, nested under this one in the sidebar: \"open a new session with Codex and have it…\", \"start a session that…\", \"spin up a session to do X\". The person watches it there; you stay here. Its result does not come back to you (for work you need back, checked, use delegate). Set draft only when the person wants to review the prompt first (\"draft\", \"let me check it\"): it then waits in its composer, unsent. Answers the new session's id.",
+            "Open a new session that runs your prompt now, nested under this one in the sidebar: \"open a new session with Codex and have it…\", \"start a session that…\", \"spin up a session to do X\". The person watches it there; you stay here. Its result does not come back to you (for work you need back, checked, use delegate). Set draft only when the person wants to review the prompt first (\"draft\", \"let me check it\"): it then waits in its composer, unsent. Answers the new session's id and link; to point the person at it, write the link as a markdown link, [its title](baaz://session/<id>): a click opens it in Baaz.",
             json!({"type": "object", "required": ["prompt"], "properties": {
                 "prompt": {"type": "string", "description": "The prompt, complete enough for the new session to act on alone."},
                 "title": {"type": "string", "description": "A few words for the sidebar."},

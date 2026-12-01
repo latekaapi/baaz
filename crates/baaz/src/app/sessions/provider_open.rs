@@ -245,6 +245,21 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_on_provider_in(provider_id, project, workspace, None, window, cx);
+    }
+
+    /// [`Self::open_on_provider`] in `mode` when one is given — a hand-off
+    /// carries its source's (docs/90 6.10) — else in
+    /// [`Self::provider_open_mode`]'s.
+    pub(crate) fn open_on_provider_in(
+        &mut self,
+        provider_id: ProviderId,
+        project: Option<String>,
+        workspace: String,
+        mode: Option<aui_protocol::PermissionMode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.load_menu_sources(std::path::PathBuf::from(workspace.clone()), cx);
         // The switch lands on the round-trip below, like the muse path: the
         // session verbs wait for it instead of acting on the session that is
@@ -260,7 +275,7 @@ impl Harness {
         let factory = self.lane_factory(provider_id);
         let inline = factory.lands_inline();
         let workspace_bg = workspace.clone();
-        let mode = self.provider_open_mode(provider_id, Some(&workspace), project.as_deref(), cx);
+        let mode = mode.unwrap_or_else(|| self.provider_open_mode(provider_id, Some(&workspace), project.as_deref(), cx));
         // The terminal relay's route: the request id is the session id the
         // bridge will answer for (Claude Code takes it as `--session-id`;
         // Codex's bridge answers for it until the minted thread id lands) —

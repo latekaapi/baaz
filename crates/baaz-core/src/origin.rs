@@ -108,9 +108,39 @@ pub fn first_line(words: &str) -> &str {
     words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
 }
 
+/// How Baaz links to one of its own sessions (docs/90 6.10): what
+/// `session_new` and `session_list` hand an agent, and what the transcript
+/// opens in place when the person clicks it.
+pub const SESSION_LINK: &str = "baaz://session/";
+
+/// The link to the session `id`.
+pub fn session_link(id: &str) -> String {
+    format!("{SESSION_LINK}{id}")
+}
+
+/// The session a link names, when it is one of [`session_link`]'s: a bare
+/// id after the prefix (a trailing slash allowed), nothing else.
+pub fn session_of_link(link: &str) -> Option<&str> {
+    let id = link.trim().strip_prefix(SESSION_LINK)?.trim_end_matches('/');
+    (!id.is_empty() && !id.contains(['/', '?', '#', ' '])).then_some(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 6.10: a session's link round-trips; anything else is no
+    /// session link.
+    #[test]
+    fn a_session_link_names_its_session() {
+        let link = session_link("019a-77f2");
+        assert_eq!(link, "baaz://session/019a-77f2");
+        assert_eq!(session_of_link(&link), Some("019a-77f2"));
+        assert_eq!(session_of_link("baaz://session/019a-77f2/"), Some("019a-77f2"));
+        for other in ["baaz://session/", "baaz://settings/browser", "https://example.com/019a", "baaz://session/a/b", "src/main.rs"] {
+            assert_eq!(session_of_link(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn every_frame_parses_back_to_its_sender() {

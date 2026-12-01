@@ -126,6 +126,9 @@ impl Harness {
         struct Facts {
             from: ProviderId,
             from_model: String,
+            /// docs/90 6.10 (F-141): the approval mode the destination
+            /// opens in — the source's, not that provider's last pick.
+            mode: aui_protocol::PermissionMode,
             workspace: String,
             running: bool,
             has_turns: bool,
@@ -138,6 +141,7 @@ impl Harness {
             Facts {
                 from: view.rt(cx).provider_kind(),
                 from_model: view.rt(cx).model_id(),
+                mode: view.rt(cx).mode(),
                 workspace: view.rt(cx).workspace_path().to_owned(),
                 running: view.rt(cx).handoff_turn_running(),
                 has_turns: view.rt(cx).has_turns(),
@@ -254,7 +258,7 @@ impl Harness {
         self.ensure_provider_started(to, cx);
         let workspace = facts.workspace.clone();
         let project = self.session_list.read(cx).projects.resolve_available(Some(&workspace), None).map(|p| p.id.clone());
-        self.open_on_provider(to, project, workspace, window, cx);
+        self.open_on_provider_in(to, project, workspace, Some(facts.mode), window, cx);
     }
 
     /// Carry the source's pane state onto a handoff destination that holds

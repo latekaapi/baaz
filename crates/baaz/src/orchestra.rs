@@ -355,6 +355,7 @@ impl Harness {
                 };
                 let mut v = json!({
                     "session": row.id,
+                    "link": baaz_core::origin::session_link(&row.id),
                     "title": row.label,
                     "provider": row.provider.as_str(),
                     "state": state,
@@ -455,7 +456,8 @@ impl Harness {
                         "opened under yours and working on the prompt; the person sees it in the sidebar. Its result is not sent back to you (that is delegate)"
                     };
                     crate::baaz_log!("orchestra: session_new {id} for {opener} (draft {draft})");
-                    call.answer(Ok(json!({"session": id, "state": state})));
+                    // docs/90 6.10 (F-141): the link the transcript opens.
+                    call.answer(Ok(json!({"session": id, "link": baaz_core::origin::session_link(&id), "state": state})));
                 }
                 Err(why) => call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("the new session did not open: {why}"))))),
             }, window, cx);
