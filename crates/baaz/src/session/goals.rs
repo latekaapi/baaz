@@ -124,9 +124,11 @@ impl SessionRuntime {
             Detected::Offer(condition) if !running_goal => {
                 self.goal_offer = Some(condition);
                 cx.emit(RuntimeEvent::BannerChanged);
-                self.submit(text, cx);
+                self.submit_or_steer(text, cx);
             }
-            _ => self.submit(text, cx),
+            // docs/90 7.3: the person's Enter mid-turn steers or queues by
+            // the provider's capability.
+            _ => self.submit_or_steer(text, cx),
         }
     }
 

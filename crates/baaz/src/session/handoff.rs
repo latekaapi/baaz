@@ -88,6 +88,8 @@ impl SessionRuntime {
     /// now on, and the sidebar row keeps the destination.
     pub(crate) fn retire_for_handoff(&mut self, to: ProviderId, destination: String, cx: &mut Context<Self>) {
         self.handed_off_to = Some((to, destination));
+        // docs/90 7.3: held messages do not follow a hand-off.
+        self.drop_held();
         self.banner = self.handoff_readonly_notice();
         self.banner_action = None;
         cx.emit(RuntimeEvent::BannerChanged);

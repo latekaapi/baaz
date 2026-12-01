@@ -838,6 +838,19 @@ struct PendingOptimistic {
     text: String,
 }
 
+/// docs/90 7.3: a message the person sent while a turn ran on a provider
+/// whose steering is Emulated (Claude Code): Baaz holds it, labelled and
+/// removable in the queued strip, and sends it as its own turn when the
+/// running one ends ([`SessionRuntime::send_next_held`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldSend {
+    pub(crate) id: String,
+    pub(crate) text: String,
+}
+
+/// The id prefix of a held send's row in the queued strip.
+pub(crate) const HELD_ROW_PREFIX: &str = "held-";
+
 /// How many completed turn ids a view remembers. A `turn/started` for a
 /// remembered id is a re-delivered start from a re-attach, not new work —
 /// and must not mark the view running (item 3). Turn ids accumulate one per
@@ -1605,6 +1618,7 @@ impl SessionRuntime {
     pub(crate) fn workspace_for_tests(&self) -> &str {
         &self.workspace
     }
+
 
     /// Whether this session's provider offers `capability` (docs/82 0.7):
     /// what every control that sends a command asks first.

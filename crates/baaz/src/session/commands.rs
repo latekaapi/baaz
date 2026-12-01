@@ -427,6 +427,70 @@ impl SessionRuntime {
         parts
     }
 
+    /// docs/90 7.3 (F-021, F-022): the person's message while a turn runs
+    /// does one thing per capability — steers into the running turn where
+    /// steering is Native (Codex, Muse), waits as a labelled, removable row
+    /// for the next turn where it is Emulated (Claude Code) — and the
+    /// composer's hint says which ([`Self::enter_hint`]). Anything else, and
+    /// any message while nothing runs, is an ordinary send. A message with
+    /// attachments still goes at once: the queued row holds words only.
+    pub(crate) fn submit_or_steer(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
+                provider::CapabilityState::Native => return self.steer_text(text, cx),
+                provider::CapabilityState::Emulated { .. } if self.images.is_empty() && self.files.is_empty() => {
+                    self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text });
+                    cx.emit(RuntimeEvent::TurnChanged);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.submit(text, cx);
+    }
+
+    /// docs/90 7.3: what ⏎ does now, said in the empty composer while a turn
+    /// runs — `None` when nothing runs (the provider's own placeholder).
+    pub(crate) fn enter_hint(&self) -> Option<&'static str> {
+        self.running.as_ref()?;
+        match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
+            provider::CapabilityState::Native => Some("\u{23ce} adds to this turn"),
+            provider::CapabilityState::Emulated { .. } => Some("\u{23ce} queues for the next turn"),
+            _ => None,
+        }
+    }
+
+    /// docs/90 7.3: once nothing runs, the oldest held message goes as its
+    /// own turn — one at a time, so each waits for the turn before it.
+    pub(crate) fn send_next_held(&mut self, cx: &mut Context<Self>) {
+        if self.held.is_empty() || self.busy() || !matches!(self.start, StartState::Started) {
+            return;
+        }
+        let next = self.held.remove(0);
+        self.submit(next.text, cx);
+    }
+
+    /// docs/90 7.3: the queued strip's buttons on a held row: Edit puts the
+    /// words back in the composer, Remove drops them, Steer sends them into
+    /// the running turn now. `false` when `id` is not a held row.
+    pub(crate) fn act_on_held(&mut self, id: &str, edit: bool, steer: bool, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.held.iter().position(|held| held.id == id) else { return false };
+        let held = self.held.remove(at);
+        if steer {
+            self.steer_text(held.text, cx);
+        } else if edit {
+            self.restore_prompt(held.text, cx);
+        }
+        cx.emit(RuntimeEvent::TurnChanged);
+        true
+    }
+
+    /// docs/90 7.3: the held messages leave with the session's turn list
+    /// (a hand-off moves the work elsewhere).
+    pub(crate) fn drop_held(&mut self) {
+        self.held.clear();
+    }
+
     /// The agent card's ↩ (R3): steer `text` into the running turn, or send
     /// it as the next turn when nothing runs (queued while the session
     /// starts).

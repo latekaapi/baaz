@@ -138,6 +138,15 @@ impl SessionView {
                 self.note_draft(cx);
             }
         }
+        // docs/90 7.3: while a turn runs the empty composer says what ⏎
+        // does on this provider; otherwise it asks as it always did.
+        let placeholder: SharedString = match self.runtime.read(cx).enter_hint() {
+            Some(hint) => hint.into(),
+            None => self.runtime.read(cx).provider_kind().composer_placeholder().into(),
+        };
+        if self.composer.read(cx).presentation().placeholder() != &placeholder {
+            self.composer.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
+        }
         let composer = self.render_composer(cx);
         // The composer is a card on the transcript's measure,
         // COMPOSER_BOTTOM above the column's bottom; no pane-wide band or
@@ -2013,7 +2022,7 @@ impl SessionView {
             // The reminder tail never reaches here: it reads as a finished
             // turn (`working` is false), with its quiet note by the composer.
             let elapsed = (elapsed > 0).then(|| transcript::elapsed(elapsed));
-            let queued = self.runtime.read(cx).store.side().queued.len();
+            let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).held.len();
             let note = (queued > 0).then(|| format!("{queued} queued"));
             Some(InlineProgress { phase, elapsed, note })
         }
@@ -2329,14 +2338,17 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     }
 
     /// The queued strip: exactly what `SideState::queued` holds, in server
-    /// order.
+    /// order, then the messages Baaz holds for the next turn (docs/90 7.3).
     pub(super) fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let side = self.runtime.read(cx).store.side();
+        let held = &self.runtime.read(cx).held;
         // A tail send's row is drawn as its bubble instead.
-        if side.queued.iter().all(|q| self.runtime.read(cx).tail_queued.contains_key(&q.turn_id)) {
+        if held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).tail_queued.contains_key(&q.turn_id)) {
             return None;
         }
         let editing = self.runtime.read(cx).unqueueing.clone();
+        let held_rows: Vec<QueueStripRow> =
+            held.iter().map(|held| QueueStripRow::new(held.id.clone(), held.text.clone())).collect();
         let rows: Vec<QueueStripRow> = side
             .queued
             .iter()
@@ -2352,8 +2364,15 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                     row
                 }
             })
+            .chain(held_rows)
             .collect();
         let intent = cx.listener(|this: &mut Self, (id, intent): &(SharedString, QueueIntent), _, cx| {
+            // docs/90 7.3: a row Baaz holds never reached the provider.
+            if id.starts_with(crate::session::HELD_ROW_PREFIX) {
+                let (edit, steer) = (matches!(intent, QueueIntent::Edit), matches!(intent, QueueIntent::Steer));
+                this.runtime.update(cx, |rt, cx| rt.act_on_held(id.as_ref(), edit, steer, cx));
+                return;
+            }
             let why = match intent {
                 QueueIntent::Edit => Unqueue::Edit,
                 QueueIntent::Remove => Unqueue::Remove,

@@ -97,6 +97,12 @@ pub struct SessionRuntime {
     /// still pending (X1b). An early stop drains them and hands the newest
     /// text back to the composer.
     pub(super) pending_optimistic: Vec<PendingOptimistic>,
+    /// docs/90 7.3: what the person sent while a turn ran where steering is
+    /// Emulated, oldest first: drawn in the queued strip (Edit, Remove),
+    /// sent one turn at a time as each turn ends. Rule 10: per session,
+    /// held by this runtime only — dropped with it (delete, archive), never
+    /// copied to a fork, emptied when the session is handed off.
+    pub(super) held: Vec<super::HeldSend>,
     /// The running turn whose last model call ended on a whole reply: a
     /// token-usage reading landed while its reply stood complete. What
     /// [`Self::on_reminder_tail`] stands on, so a reply that completes
@@ -512,6 +518,7 @@ impl SessionRuntime {
             turn_aliases: HashMap::new(),
             submitting: false,
             pending_optimistic: Vec::new(),
+            held: Vec::new(),
             reply_done: None,
             models_fixture: false,
             tail_queued: HashMap::new(),
