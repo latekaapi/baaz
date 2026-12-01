@@ -224,6 +224,11 @@ pub const BACKFILL_ABORTED_PREFIX: &str = "Backfill did not finish: ";
 /// cancellation (a shutdown, a superseded turn) carries its own sentence.
 pub const STOPPED_TEXT: &str = "Stopped";
 
+/// docs/90 7.10 (F-048): the row a turn that was running when Baaz quit
+/// ends on — kept with what had streamed — and the row a reopened history
+/// gets when it ends on an ask nothing answered.
+pub const QUIT_TEXT: &str = "Interrupted \u{2014} Baaz quit";
+
 /// One skill a provider offers as a `/name` command in its sessions
 /// ([`crate::ProviderEvent::SkillsListed`]).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1623,6 +1623,13 @@ impl SessionRuntime {
         &self.workspace
     }
 
+    /// Make the transcript live for tests outside this module, as a lane's
+    /// install does.
+    #[cfg(feature = "probe")]
+    #[cfg(test)]
+    pub(crate) fn make_live_for_tests(&mut self, agent: aui_protocol::Provider) {
+        self.store.ensure_live(agent, String::new(), self.workspace.clone());
+    }
 
     /// Whether this session's provider offers `capability` (docs/82 0.7):
     /// what every control that sends a command asks first.
@@ -2846,6 +2853,49 @@ impl SessionRuntime {
             self.announce_landed(&landed, cx);
         }
         cx.emit(RuntimeEvent::TurnChanged);
+    }
+
+    /// docs/90 7.10 (F-048): Baaz is quitting under a running turn. The
+    /// turn ends here, in the view, with what streamed kept (a streaming
+    /// block settles) and one "Interrupted — Baaz quit" row — on the reply
+    /// when one was drawn, else on its own after the ask — and the turn list
+    /// comes back for Baaz's transcript store, so a reopen shows it. `None`
+    /// when nothing runs.
+    pub(crate) fn settle_for_quit(&mut self, cx: &mut Context<Self>) -> Option<Vec<Turn>> {
+        if !self.is_sending() {
+            return None;
+        }
+        let marker = Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, text: provider::facts::QUIT_TEXT.to_owned() };
+        let reply = self.session().and_then(|session| match session.turns.last() {
+            Some(Turn::Assistant { id, blocks, .. }) => Some((id.clone(), blocks.clone())),
+            _ => None,
+        });
+        let mut deltas = Vec::new();
+        let turn_id = match reply {
+            Some((id, blocks)) => {
+                for (index, block) in blocks.into_iter().enumerate() {
+                    if let Block::Text { text, streaming: true } = block {
+                        deltas.push(Delta::BlockUpdated { turn_id: id.clone(), block_index: index, block: Block::Text { text, streaming: false } });
+                    }
+                }
+                id
+            }
+            None => {
+                let id = format!("quit-{}", provider::new_request_id());
+                deltas.push(Delta::TurnStarted {
+                    turn: Turn::Assistant { id: id.clone(), blocks: Vec::new(), meta: aui_protocol::TurnMeta::default(), timestamp: None },
+                });
+                id
+            }
+        };
+        deltas.push(Delta::BlockAdded { turn_id: turn_id.clone(), block: marker });
+        deltas.push(Delta::TurnFinished { turn_id, meta: aui_protocol::TurnMeta::default() });
+        let landed = self.store.apply_deltas(deltas);
+        self.announce_landed(&landed, cx);
+        self.clear_running();
+        self.submitting = false;
+        cx.emit(RuntimeEvent::TurnChanged);
+        self.session().map(|session| session.turns.clone())
     }
 
     /// docs/90 7.8: whether a send waits on the session's start (the status

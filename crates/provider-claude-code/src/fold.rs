@@ -1553,6 +1553,16 @@ impl ClaudeFold {
     pub fn finish_stored_turns(&mut self) -> Vec<Delta> {
         self.flush_agents();
         self.finish_open_turns();
+        // docs/90 7.10 (F-048): a history that ends on an ask nothing
+        // answered was cut off — the CLI writes a reply only once it
+        // completes, so a quit mid-stream leaves just the ask. Say so.
+        if let Some(Turn::User { id, .. }) = self.builder.session().turns.last() {
+            let key = format!("unanswered-{id}");
+            self.builder.open_turn(&key, None);
+            let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: provider::facts::QUIT_TEXT.to_owned() };
+            self.builder.add(&key, None, marker);
+            self.builder.finish_turn(&key, TurnMeta::default());
+        }
         self.builder.take()
     }
 
@@ -3166,6 +3176,14 @@ mod tests {
         assert_eq!(bubbles, vec!["write an essay", "never mind", "what does [Request interrupted by user] mean?"]);
         let turns = &fold.builder.session().turns;
         let first = turns.iter().find(|turn| turn.id() == "m1").expect("the stopped reply");
+        // docs/90 7.10: a history cut off after its last ask says so.
+        let (mut cut, _) = fold_lines(&[user("u9", "write a story")]);
+        cut.finish_stored_turns();
+        let rows: Vec<String> = cut.builder.session().turns.iter().flat_map(|turn| turn.blocks().to_vec()).filter_map(|block| match block {
+            Block::Marker { kind: MarkerKind::TurnCancelled, text } => Some(text),
+            _ => None,
+        }).collect();
+        assert_eq!(rows, vec![provider::facts::QUIT_TEXT.to_owned()]);
         assert!(matches!(first.blocks().last(), Some(Block::Marker { kind: MarkerKind::TurnCancelled, .. })), "the row ends the reply it stopped");
     }
 

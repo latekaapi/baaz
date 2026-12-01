@@ -500,6 +500,77 @@ fn quit_asks_when_a_turn_is_running(cx: &mut gpui::TestAppContext) {
     lane_restore(state);
 }
 
+/// docs/90 7.10 (F-048): quitting under a streaming turn keeps it. The
+/// confirm sees the turn running; the quit ends it in the view with what
+/// streamed and an "Interrupted — Baaz quit" row, and Baaz's transcript
+/// store holds the partial and the row for the reopen.
+#[gpui::test]
+fn quit_during_a_turn_keeps_what_streamed_and_says_baaz_quit(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, MarkerKind, Turn, TurnMeta};
+    let state = lane_state("quit-keeps-stream");
+    let (factory, _commands) = recording_resumable_factory();
+    let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            let host = SessionHost {
+                provider_id: ProviderId::ClaudeCode.as_str().to_owned(),
+                workspace: harness.workspace(cx),
+                overlays: harness.overlays.clone(),
+                capture: crate::runtime::CaptureToken::default(),
+                terminal_host: None,
+            };
+            let view = cx.new(|cx| SessionView::new("s-quit-keep".to_owned(), host, window, cx));
+            view.update(cx, |view, cx| {
+                view.runtime().clone().update(cx, |rt, cx| {
+                    rt.make_live_for_tests(aui_protocol::Provider::Claude);
+                    rt.fold_provider_events(
+                        vec![
+                            provider::ProviderEvent::TurnRunning { session_id: "s-quit-keep".into(), turn_id: "t".into() },
+                            provider::ProviderEvent::Deltas {
+                                session_id: Some("s-quit-keep".into()),
+                                deltas: vec![
+                                    Delta::TurnStarted { turn: Turn::User { id: "u".into(), text: "write a story".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } },
+                                    Delta::TurnStarted { turn: Turn::Assistant { id: "t".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+                                    Delta::BlockAdded { turn_id: "t".into(), block: Block::Text { text: "The lighthouse keeper woke".into(), streaming: true } },
+                                ],
+                            },
+                        ],
+                        cx,
+                    )
+                });
+            });
+            harness.park_active(cx);
+            harness.active = Some(view);
+        });
+    });
+    let asked = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.maybe_confirm_quit(cx)));
+    assert!(asked, "a streaming turn reads as running to the quit confirm");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.shutdown_provider_views(cx)));
+    let quit_row = |turns: &[Turn]| {
+        turns.iter().any(|turn| {
+            turn.blocks().iter().any(|block| matches!(block, Block::Marker { kind: MarkerKind::TurnCancelled, text } if text == provider::facts::QUIT_TEXT))
+        })
+    };
+    let streamed = |turns: &[Turn]| {
+        turns.iter().any(|turn| turn.blocks().iter().any(|block| matches!(block, Block::Text { text, streaming: false } if text.starts_with("The lighthouse"))))
+    };
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        let rt = harness.active.as_ref().expect("the view").read(cx).rt(cx);
+        assert!(!rt.busy(), "the turn ended");
+        let turns = &rt.session().expect("turns").turns;
+        assert!(quit_row(turns) && streamed(turns), "{turns:?}");
+    });
+    let kept = baaz_core::transcripts::with_store(&crate::store::support_dir(), |conn| {
+        baaz_core::transcripts::read(conn, ProviderId::ClaudeCode.as_str(), "s-quit-keep")
+    })
+    .expect("the store opens")
+    .expect("it reads")
+    .expect("the session is kept");
+    assert!(quit_row(&kept) && streamed(&kept), "the store holds the partial and the row: {kept:?}");
+    lane_restore(state);
+}
+
 /// docs/81 A F1: a parked session with a turn running is never evicted —
 /// shutting its lane down would kill the child mid-turn. Nine later
 /// sessions park behind it: past the cap it loses its view, never its

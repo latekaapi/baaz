@@ -430,6 +430,12 @@ pub fn set_menus(cx: &mut App) {
     });
     cx.on_action(|_: &QuitApp, cx: &mut App| {
         crate::baaz_log!("QuitApp (global)");
+        // docs/90 7.10 (F-048): ⌘Q pressed in the window reaches this
+        // listener while that window is still being updated by its own
+        // dispatch, so `handle.update` below failed for it and read as "no
+        // turn running": the confirm never showed and the lanes were not
+        // hung up here. Deferred, the window is free again.
+        cx.defer(|cx| {
         // A running terminal command asks first (D52), naming the command:
         // the first window holding one opens the confirm dialog instead of
         // quitting. This stays a global listener — validation consults the
@@ -502,6 +508,7 @@ pub fn set_menus(cx: &mut App) {
         crate::tier::cleanup_probes();
         crate::browser::cleanup_screenshots();
         cx.quit();
+        });
     });
     cx.set_menus([
         gpui::Menu::new("Baaz").items([
@@ -4389,6 +4396,15 @@ impl Harness {
         self.registry.shutdown_all(self.active.as_ref(), cx);
         if let Some(shared) = self.providers.shared() {
             shared.shutdown();
+        // docs/90 7.10 (F-048): every running turn ends in its view with
+        // what streamed and an "Interrupted — Baaz quit" row, and is kept
+        // in Baaz's transcript store once its child is gone (so the
+        // fingerprint is the file's last word): a reopen shows it.
+        let kept = self.settle_running_turns_for_quit(cx);
+        }
+        let state = crate::store::support_dir();
+        for (provider, session_id, muse_stamp, turns) in kept {
+            crate::transcripts::record_settled(&state, &provider, &session_id, muse_stamp, 0, &turns);
         }
         self.terminal_dock.read(cx).host().read(cx).end_all_tasks(cx);
     }
@@ -4396,6 +4412,27 @@ impl Harness {
     /// The inline state for a provider that could not start (Z4, typed in
     /// docs/71 §3) of a session that never opened: the title, one sentence
     /// from the failure's kind, the failure's own words only when they add
+    /// docs/90 7.10: settle every runtime with a turn in flight for the quit
+    /// (rule 10: enumerated by `registry.iter_running`, the same list
+    /// `maybe_confirm_quit` asks about and `shutdown_all` hangs up): each
+    /// one's provider, id, Muse index stamp and turn list, to keep.
+    pub(crate) fn settle_running_turns_for_quit(&mut self, cx: &mut Context<Self>) -> Vec<(String, String, Option<i64>, Vec<aui_protocol::Turn>)> {
+        let running = self.registry.iter_running(self.active.as_ref(), cx);
+        let mut kept = Vec::new();
+        for runtime in running {
+            let (provider, session_id) = {
+                let rt = runtime.read(cx);
+                (rt.provider_kind().as_str().to_owned(), rt.session_id.clone())
+            };
+            if let Some(turns) = runtime.update(cx, |rt, cx| rt.settle_for_quit(cx)) {
+                crate::baaz_log!("quit: kept the running turn of {session_id} ({} turns)", turns.len());
+                let muse_stamp = self.session_list.read(cx).index.get(&session_id).and_then(|entry| entry.updated_at_us);
+                kept.push((provider, session_id, muse_stamp, turns));
+            }
+        }
+        kept
+    }
+
     /// to it ([`crate::provider_status::failure_detail`]), the child's last
     /// stderr lines in a mono well, then
     /// Retry, the action the kind implies (Install / Sign in / Update, each
