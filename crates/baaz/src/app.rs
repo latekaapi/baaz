@@ -2275,9 +2275,10 @@ impl Harness {
     /// the folder whose tabs it shows, the active session, and the durable
     /// provider records for the origins of those tabs.
     ///
-    /// The folder is the active session's terminal root — where its agent's
+    /// The folder is the active session's terminal root when that is one of
+    /// Baaz's worktrees — where its agent's
     /// tabs open ([`crate::terminal::TerminalService::session_root`]) — and
-    /// the current project's root only when no session names one. docs/90
+    /// the current project's root otherwise. docs/90
     /// 5.16 (F-134): a session in its own worktree has its agent's tabs
     /// under the worktree, so a dock keyed by the project root drew "No
     /// terminal yet" beside "Ran in terminal" and a row reading "2 running".
@@ -2286,6 +2287,11 @@ impl Harness {
         let project = origin
             .as_deref()
             .and_then(|id| self.terminal_service.session_root(id))
+            // Only a session in one of Baaz's worktrees has a folder of its
+            // own; every other session's dock is its project's (a browse
+            // chat's root is a temp folder, an unfiled one's is not where
+            // the person's tabs are).
+            .filter(|root| Self::in_worktree(&root.to_string_lossy()))
             .or_else(|| self.current_project(cx).map(|project| project.root.clone()));
         let mut records = HashMap::new();
         if let Some(root) = &project {
