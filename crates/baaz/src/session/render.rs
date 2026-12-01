@@ -429,7 +429,7 @@ impl SessionView {
             at_rest: self.at_rest,
             // One clock per frame for every turn age, and the one turn (if
             // any) holding its copy check.
-            now_ms: transcript::transcript_now_ms(&self.cached_turns),
+            now_ms: self.frame_now_ms(),
             copied: Rc::new(self.copied_turn.iter().cloned().collect()),
             // Rule 13: only where the fork cuts at the turn (Claude Code, Codex, Muse).
             branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession)
@@ -637,7 +637,7 @@ impl SessionView {
                 let scroll = cx.listener(|this: &mut Self, (turn, words): &(String, String), _, cx| this.scroll_to_quote(turn, words, cx));
                 Some(Rc::new(move |turn: String, words: String, window: &mut Window, cx: &mut gpui::App| scroll(&(turn, words), window, cx)))
             },
-            tool_starts: Rc::new(self.tool_first_seen.clone()),
+            tool_starts: Rc::clone(&self.tool_first_seen),
             // docs/82 6.4: "Undo turn" on the fold rows of the turns Undo
             // can act on now, and the note under an undone turn.
             undo_turn: self.rt(cx).undo_offered().map(|offered| {
@@ -1408,6 +1408,22 @@ impl SessionView {
         } else {
             newest
         }
+    }
+
+    /// The frame's clock, read without walking the transcript: under the
+    /// deterministic flag the newest turn timestamp is the last refresh's
+    /// prefix maximum ([`Self::frame_clock_ms`] runs wherever
+    /// `cached_turns` is written, so a prefix one longer than the cache is
+    /// its own); otherwise wall time. docs/90 6.8: `fold_intents` walked
+    /// every turn per frame for this, a cost that grew with the session.
+    fn frame_now_ms(&self) -> u64 {
+        if crate::runtime::clock().is_frozen() && self.ts_prefix.len() == self.cached_turns.len() + 1 {
+            return match self.ts_prefix.last().copied() {
+                Some(newest) if newest > 0 => newest,
+                _ => transcript::transcript_now_ms(&[]),
+            };
+        }
+        transcript::transcript_now_ms(&self.cached_turns)
     }
 
     /// The per-refresh card facts: the newest pending approval, which open

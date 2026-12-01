@@ -219,7 +219,9 @@ pub struct Folds {
     /// no selection of its own.
     pub span_flash: Option<(String, MessageSelection, f32)>,
     /// Q1b: tool-call id → the wall time (epoch ms) its block first
-    /// appeared, snapshotted once per frame by the session view. Live
+    /// appeared: the session view's own map, shared (not copied) into
+    /// every frame — a copy per frame grew with the session (docs/90
+    /// 6.8). Live
     /// run rows tick from the run's first member start, never from summed
     /// durations; unknown ids fall back to the turn timestamp.
     pub tool_starts: Rc<HashMap<String, u64>>,
@@ -236,53 +238,52 @@ pub struct Folds {
     pub find_marks: Rc<HashMap<String, Rc<Vec<aui::transcript::FindMark>>>>,
 }
 
-/// Q1b: stamp first-seen wall times for every tool-call id in `turns`
-/// (group members included) and drop ids that left the transcript, so the
-/// map stays bounded by what is on screen. The session view calls this
-/// where applied deltas materialise, with the frame's own clock.
-/// [`refresh_tool_starts`] for the turns a streaming refresh rebuilt: new
-/// calls get their first-seen time, and nothing is forgotten (the kept
-/// turns above still hold theirs; a removal takes the full refresh).
-pub fn note_tool_starts(turns: &[Rc<Turn>], starts: &mut HashMap<String, u64>, now_ms: u64) {
+/// Every tool-call id in `turns`, group members included, in turn order.
+fn each_tool_call_id<'a>(turns: &'a [Rc<Turn>], mut f: impl FnMut(&'a str)) {
     for turn in turns {
         let Turn::Assistant { blocks, .. } = turn.as_ref() else { continue };
         for block in blocks {
             match block {
-                Block::ToolCall { id, .. } => {
-                    starts.entry(id.clone()).or_insert(now_ms);
-                }
-                Block::ToolGroup { calls, .. } => {
-                    for call in calls {
-                        starts.entry(call.id.clone()).or_insert(now_ms);
-                    }
-                }
+                Block::ToolCall { id, .. } => f(id),
+                Block::ToolGroup { calls, .. } => calls.iter().for_each(|call| f(&call.id)),
                 _ => {}
             }
         }
     }
 }
 
-pub fn refresh_tool_starts(turns: &[Rc<Turn>], starts: &mut HashMap<String, u64>, now_ms: u64) {
-    let mut seen = HashSet::new();
-    for turn in turns {
-        let Turn::Assistant { blocks, .. } = turn.as_ref() else { continue };
-        for block in blocks {
-            match block {
-                Block::ToolCall { id, .. } => {
-                    seen.insert(id.clone());
-                    starts.entry(id.clone()).or_insert(now_ms);
-                }
-                Block::ToolGroup { calls, .. } => {
-                    for call in calls {
-                        seen.insert(call.id.clone());
-                        starts.entry(call.id.clone()).or_insert(now_ms);
-                    }
-                }
-                _ => {}
-            }
+/// [`refresh_tool_starts`] for the turns a streaming refresh rebuilt: new
+/// calls get their first-seen time, and nothing is forgotten (the kept
+/// turns above still hold theirs; a removal takes the full refresh).
+///
+/// The map is shared with the frame's [`Folds`] (docs/90 6.8): it is
+/// written — and so copied, while a frame still holds it — only when a
+/// call is new, never on a chunk that only grew text.
+pub fn note_tool_starts(turns: &[Rc<Turn>], starts: &mut Rc<HashMap<String, u64>>, now_ms: u64) {
+    each_tool_call_id(turns, |id| {
+        if !starts.contains_key(id) {
+            Rc::make_mut(starts).insert(id.to_owned(), now_ms);
         }
+    });
+}
+
+/// Q1b: stamp first-seen wall times for every tool-call id in `turns`
+/// (group members included) and drop ids that left the transcript, so the
+/// map stays bounded by what is on screen. The session view calls this
+/// where applied deltas materialise, with the frame's own clock. Like
+/// [`note_tool_starts`], the shared map is written only when something
+/// is new or gone.
+pub fn refresh_tool_starts(turns: &[Rc<Turn>], starts: &mut Rc<HashMap<String, u64>>, now_ms: u64) {
+    let mut seen = HashSet::new();
+    each_tool_call_id(turns, |id| {
+        seen.insert(id);
+        if !starts.contains_key(id) {
+            Rc::make_mut(starts).insert(id.to_owned(), now_ms);
+        }
+    });
+    if starts.keys().any(|id| !seen.contains(id.as_str())) {
+        Rc::make_mut(starts).retain(|id, _| seen.contains(id.as_str()));
     }
-    starts.retain(|id, _| seen.contains(id));
 }
 
 /// What a handoff card needs to talk back: "Open the new session" opens
@@ -3570,6 +3571,36 @@ mod tests {
             body: ToolBody::Read { lines: 42, output_lines: Vec::new() },
             diff_stat: None,
         }
+    }
+
+    /// docs/90 6.8: the tool-start map is shared with each frame's `Folds`,
+    /// so a refresh that finds no new or gone call must not write it (a
+    /// write copies the whole map while a frame holds it — the per-frame
+    /// copy that grew with the session). A new call is stamped once; a
+    /// call that left the transcript is dropped by the full refresh.
+    #[test]
+    fn tool_starts_are_written_only_when_a_call_is_new_or_gone() {
+        let turn = |calls: &[&str]| {
+            Rc::new(Turn::Assistant {
+                id: "turn-starts".to_owned(),
+                blocks: calls.iter().map(|target| read_call(target)).collect(),
+                meta: TurnMeta::default(),
+                timestamp: None,
+            })
+        };
+        let mut starts = Rc::new(HashMap::new());
+        note_tool_starts(&[turn(&["a.rs"])], &mut starts, 10);
+        assert_eq!(starts.get("read:a.rs"), Some(&10));
+        let frame = Rc::clone(&starts);
+        note_tool_starts(&[turn(&["a.rs"])], &mut starts, 20);
+        refresh_tool_starts(&[turn(&["a.rs"])], &mut starts, 20);
+        assert!(Rc::ptr_eq(&frame, &starts), "nothing new or gone: the frame's map is not copied");
+        note_tool_starts(&[turn(&["a.rs", "b.rs"])], &mut starts, 30);
+        assert!(!Rc::ptr_eq(&frame, &starts), "a new call is written");
+        assert_eq!((starts.get("read:a.rs"), starts.get("read:b.rs")), (Some(&10), Some(&30)), "first seen, kept");
+        assert_eq!(frame.len(), 1, "the frame's snapshot is untouched");
+        refresh_tool_starts(&[turn(&["b.rs"])], &mut starts, 40);
+        assert_eq!(starts.keys().collect::<Vec<_>>(), vec!["read:b.rs"], "a gone call is dropped");
     }
 
     fn search_call(target: &str) -> Block {

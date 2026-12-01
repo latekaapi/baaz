@@ -1074,8 +1074,9 @@ pub struct SessionView {
     /// Q1b: tool-call id → the wall time (epoch ms) its block first
     /// appeared. Stamped in `refresh_render_cache` where applied deltas
     /// materialise, read back through the transcript `Folds` so live run
-    /// rows tick from the run's first member start.
-    tool_first_seen: HashMap<String, u64>,
+    /// rows tick from the run's first member start. An `Rc` the frame's
+    /// `Folds` shares; written only when a call is new or gone.
+    tool_first_seen: Rc<HashMap<String, u64>>,
     /// Which approval's feedback field is open, as `(approvalId, choiceId)`.
     feedback_open: Option<(String, String)>,
     /// The feedback field itself. The card never owns text; this does.
@@ -1300,7 +1301,7 @@ impl SessionView {
             quote_flash: None,
             transcript_bounds: None,
             copied_turn: None,
-            tool_first_seen: HashMap::new(),
+            tool_first_seen: Rc::new(HashMap::new()),
             feedback_open: None,
             feedback,
             clarify_open: None,
