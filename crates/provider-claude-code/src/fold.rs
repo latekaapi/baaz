@@ -1660,6 +1660,16 @@ impl ClaudeFold {
         if !self.builder.update(&tool_key(id), card.block.clone()) {
             self.builder.add(turn_id, Some(&tool_key(id)), card.block);
         }
+        // docs/90 7.12 (F-147): the call's own ask came before its complete
+        // block (the CLI asks from its streaming executor while the message
+        // is still open): it is waiting on the person, never "live".
+        let own_ask = self.tool_approvals.get(id).is_some_and(|request| self.pending.iter().any(|queued| &queued.request_id == request));
+        if own_ask {
+            if let Some(block) = self.tools.get(id).and_then(|site| gated_tool_block(id, site, ToolStatus::Pending)) {
+                self.builder.update(&tool_key(id), block);
+            }
+            return;
+        }
         // A call arriving while an ask is parked queues behind it (F-094).
         if !self.pending.is_empty() && self.reads_running(id) {
             self.hold(id);
@@ -6539,6 +6549,94 @@ mod tests {
         assert_eq!((carded[0].1.len(), carded[0].2), (5, PlanState::Proposed));
         assert_eq!(waiting, [carded[0].0.clone()], "the card's id is the ask the app answers");
         assert!(replay_recording("{\"jsonrpc\":\"2.0\",\"method\":\"x\"}").is_none(), "another wire's recording is not Claude's");
+    }
+
+    /// docs/90 7.12 (F-147): in Claude's own plan mode a gated tool's ask
+    /// is the ordinary approval card. The session reports `plan`, the Bash
+    /// call streams (7.7's block-start card), completes, and its
+    /// `can_use_tool` ask arrives: the card is raised, the row is told, the
+    /// call reads waiting, and the person's answer is a line for the CLI.
+    /// An `ExitPlanMode` ask in the same session is still the plan card.
+    #[test]
+    fn a_tool_ask_in_plan_mode_draws_its_approval_card() {
+        let event = |event: serde_json::Value| {
+            serde_json::json!({"type": "stream_event", "event": event, "session_id": "s", "parent_tool_use_id": null, "uuid": "u"}).to_string()
+        };
+        let piece = |json: &str| event(serde_json::json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": json}}));
+        let command = "find ~ -maxdepth 4 -iname \"*todo*\" -not -path \"*/node_modules/*\"";
+        let input = serde_json::json!({"command": command, "description": "Find todo apps"});
+        let status = r#"{"type":"system","subtype":"status","status":null,"permissionMode":"plan","session_id":"s"}"#.to_owned();
+        let streamed = [
+            event(serde_json::json!({"type": "message_start", "message": {"id": "msg-find"}})),
+            event(serde_json::json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_find", "name": "Bash", "input": {}}})),
+            piece("{\"command\": \"find ~ -maxdepth 4 -iname \\\"*todo*\\\""),
+            piece(" -not -path \\\"*/node_modules/*\\\"\", \"description\": \"Find todo apps\"}"),
+            event(serde_json::json!({"type": "content_block_stop", "index": 1})),
+        ];
+        let complete = serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "msg-find", "content": [{"type": "tool_use", "id": "toolu_find", "name": "Bash", "input": input}]},
+            "session_id": "s", "uuid": "u-find", "parent_tool_use_id": null,
+        })
+        .to_string();
+        let ask = serde_json::json!({
+            "type": "control_request", "request_id": "req-find",
+            "request": {"subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash", "input": input, "tool_use_id": "toolu_find"},
+        })
+        .to_string();
+        // The ask after the complete block, and before it (the CLI's
+        // streaming executor can ask while the message is still open).
+        for ask_first in [false, true] {
+            let tail = if ask_first { [ask.clone(), complete.clone()] } else { [complete.clone(), ask.clone()] };
+            let lines: Vec<String> = std::iter::once(status.clone()).chain(streamed.iter().cloned()).chain(tail).collect();
+            let mut fold = ClaudeFold::new();
+            fold.set_live(true);
+            let mut deltas = Vec::new();
+            let mut asked = Vec::new();
+            for line in &lines {
+                step_line(&mut fold, line, &mut |event| match event {
+                    ProviderEvent::Deltas { deltas: more, .. } => deltas.extend(more),
+                    ProviderEvent::ApprovalRequested { approval_id, .. } => asked.push(approval_id),
+                    _ => {}
+                });
+            }
+            assert!(fold.plan_mode, "the session is in plan mode");
+            let cards: Vec<&Block> = deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    Delta::BlockAdded { block: block @ Block::Approval { .. }, .. } => Some(block),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(cards.len(), 1, "ask first {ask_first}: the ask draws its approval card: {deltas:?}");
+            assert!(matches!(cards[0], Block::Approval { id, state: ApprovalState::Pending, .. } if id == "req-find"), "{:?}", cards[0]);
+            assert_eq!(asked, ["req-find"], "the row is told a decision is owed");
+            assert!(
+                matches!(fold.builder.block(&tool_key("toolu_find")), Some(Block::ToolCall { status: ToolStatus::Pending, .. })),
+                "ask first {ask_first}: the call reads waiting, not live: {:?}",
+                fold.builder.block(&tool_key("toolu_find"))
+            );
+            let request = fold.take_approval("req-find").expect("the ask waits on the person");
+            let line = decide_approval(&request, "allow", None).expect("answers");
+            assert!(line.contains("req-find") && line.contains("\"allow\""), "{line}");
+        }
+        let mut fold = ClaudeFold::new();
+        fold.set_live(true);
+        step_line(&mut fold, &status, &mut |_| {});
+        // The plan's own end in the same session is still the plan card.
+        let plan = serde_json::json!({
+            "type": "control_request", "request_id": "req-plan",
+            "request": {"subtype": "can_use_tool", "tool_name": "ExitPlanMode", "input": {"plan": "1. Move the store\n2. Run the tests"}, "tool_use_id": "toolu_plan"},
+        })
+        .to_string();
+        let mut planned = Vec::new();
+        step_line(&mut fold, &plan, &mut |event| {
+            if let ProviderEvent::Deltas { deltas, .. } = event {
+                planned.extend(deltas);
+            }
+        });
+        assert!(planned.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::Plan { id, .. }, .. } if id == "req-plan")), "{planned:?}");
+        assert!(!planned.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::Approval { .. }, .. })), "{planned:?}");
     }
 
     fn ask_request_line(request_id: &str, questions: serde_json::Value) -> String {
