@@ -583,7 +583,9 @@ impl Harness {
     /// Deliver `words` from the session `from` to the session `to`, marked
     /// as an agent's (it carries no approval): steered into a running turn
     /// where the provider steers, queued behind it where it doesn't, a new
-    /// turn on an idle session. Only a session open in Baaz.
+    /// turn on an idle session. Only a session open in Baaz. To one of
+    /// `from`'s own task workers it reads as from its lead, a revision of
+    /// its task (docs/90 5.3, F-077); to anyone else as another session's.
     pub(crate) fn deliver_from(&mut self, from: &str, to: &str, words: &str, cx: &mut Context<Self>) -> Result<Value, String> {
         if from == to {
             return Err(refuse(Refusal::new(Code::BadArgument, "that is this session")));
@@ -592,8 +594,14 @@ impl Harness {
             .registry
             .find_runtime(self.active.as_ref(), to, cx)
             .ok_or_else(|| refuse(Refusal::new(Code::NotFound, format!("session {to} is not open in Baaz; open it first"))))?;
-        let title = self.session_list.read(cx).sessions.iter().find(|row| row.id == from).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());
-        let message = agent_message(&title, words);
+        let list = self.session_list.read(cx);
+        let own_worker = self.registry.orchestra.workers.contains_key(to) && list.worker_leads.get(to).map(String::as_str) == Some(from);
+        let message = if own_worker {
+            baaz_core::origin::from_lead(from, words)
+        } else {
+            let title = list.sessions.iter().find(|row| row.id == from).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());
+            baaz_core::origin::from_session(&title, from, words)
+        };
         let (running, busy, steers) = {
             let rt = runtime.read(cx);
             (rt.turn_running(), rt.is_sending(), baaz_core::providers::capability_state(rt.provider_kind(), provider::Capability::SteerTurn).allows_attempt())
@@ -610,21 +618,64 @@ impl Harness {
         Ok(json!({"delivered": how, "session": to}))
     }
 
-    /// `task_send`: a message to one of the caller's tasks' worker.
+    /// `task_send`: a message to one of the caller's tasks' worker, from
+    /// its lead. With `amend` the lead revises the task first (docs/90 5.3,
+    /// D19): the row's criteria (and scope) change, so the worker and
+    /// Baaz's check agree, and the worker is told the revised list.
     fn task_send_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let (Some(id), Some(words)) = (text(&call.params, "task"), text(&call.params, "text")) else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task and the text"))));
         };
+        let amendment = match call.params.get("amend") {
+            None | Some(Value::Null) => None,
+            Some(amend) => {
+                let amendment = core::Amendment {
+                    criteria: amend.get("criteria").map(|_| texts(amend, "criteria")),
+                    scope: amend.get("scope").map(|_| texts(amend, "scope")),
+                };
+                if amendment.is_empty() {
+                    return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "amend takes criteria, scope or both"))));
+                }
+                Some(amendment)
+            }
+        };
         let lead = call.session.clone();
+        let amended = amendment.is_some();
         cx.spawn(async move |this, cx| {
-            let found = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::load(conn, &id).ok().flatten()).flatten() }).await;
+            let found = cx
+                .background_spawn(async move {
+                    with_db(move |conn| -> Result<(Task, String), Refusal> {
+                        let mut task = crate::db::tasks::load(conn, &id).ok().flatten().ok_or_else(|| Refusal::new(Code::NotFound, "no such task"))?;
+                        if task.lead_session != lead {
+                            return Err(Refusal::new(Code::NotYours, format!("task {} is another session's", task.id)));
+                        }
+                        if task.worker_session.is_none() {
+                            return Err(Refusal::new(Code::WrongState, format!("task {} has no worker yet ({})", task.id, task.status.as_str())));
+                        }
+                        let mut words = words;
+                        if let Some(amendment) = &amendment {
+                            task.amend(amendment, proof_for, now())?;
+                            crate::db::tasks::save(conn, &task).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
+                            words.push_str(&amendment.told(&task));
+                        }
+                        Ok((task, words))
+                    })
+                    .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))
+                })
+                .await;
             let outcome = match found {
-                None => Err(refuse(Refusal::new(Code::NotFound, "no such task"))),
-                Some(task) if task.lead_session != lead => Err(refuse(Refusal::new(Code::NotYours, format!("task {} is another session's", task.id)))),
-                Some(task) => match task.worker_session.clone() {
-                    None => Err(refuse(Refusal::new(Code::WrongState, format!("task {} has no worker yet ({})", task.id, task.status.as_str())))),
-                    Some(worker) => this.update(cx, |this, cx| this.deliver_from(&lead, &worker, &words, cx)).unwrap_or_else(|_| Err("the window closed".into())),
-                },
+                Err(refusal) => Err(refuse(refusal)),
+                Ok((task, words)) => {
+                    let worker = task.worker_session.clone().unwrap_or_default();
+                    let delivered = this.update(cx, |this, cx| this.deliver_from(&task.lead_session, &worker, &words, cx)).unwrap_or_else(|_| Err("the window closed".into()));
+                    delivered.map(|mut v| {
+                        if amended {
+                            v["criteria"] = json!(task.criteria.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
+                            v["scope"] = json!(task.scope);
+                        }
+                        v
+                    })
+                }
             };
             call.answer(outcome);
         })
@@ -1291,12 +1342,6 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
     }
     out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it.");
     out
-}
-
-/// A message from another session, as its receiver reads it: from an
-/// agent, never the person, so it carries no approval (docs/85 14.2).
-pub(crate) fn agent_message(from_title: &str, words: &str) -> String {
-    format!("From session \"{from_title}\" (an agent, not the user):\n\n{words}")
 }
 
 /// How a criterion will be proven, from its words (docs/85 14.4): a

@@ -71,12 +71,12 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
     let out = reply(&pane_call(&baaz, vc, &helper, &root, "delegate", serde_json::json!({"task": "deeper", "provider": "codex", "role": "helper"})));
     assert!(error_text(&out).starts_with("[too_deep]"), "{out}");
 
-    // task_send and session_send reach the worker as an agent's words.
+    // task_send reaches the worker as its lead's words (docs/90 5.3).
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": task, "text": "Also add a newline."})));
     assert_eq!(out["ok"], true, "{out}");
     vc.run_until_parked();
     let seen = sent.lock().unwrap().clone();
-    assert!(seen.iter().any(|s| s.0.starts_with("From session") && s.0.contains("(an agent, not the user)") && s.0.ends_with("Also add a newline.")), "{out} {seen:#?}");
+    assert!(seen.iter().any(|s| s.0.starts_with("From your lead") && s.0.ends_with("Also add a newline.")), "{out} {seen:#?}");
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_send", serde_json::json!({"session": "s-nowhere", "text": "hi"})));
     assert!(error_text(&out).starts_with("[not_found]"));
     // session_watch wraps an open session in a task of the caller's.
@@ -271,6 +271,76 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     });
     let out = reply(&pane_call(&baaz, vc, &writer, &root, "report", serde_json::json!({"result": "late"})));
     assert!(error_text(&out).starts_with("[stale_generation]"), "{out}");
+    cleanup(&root, state);
+}
+
+/// docs/90 5.3 (F-077, J5): the lead steers its own worker as its lead —
+/// never as a stranger session — while another session's message still
+/// reads as an agent's; `amend` replaces the task's criteria in its row,
+/// and Baaz's next check judges the revised ones.
+#[gpui::test]
+fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-amend");
+    let root = folder(&state.2, true);
+    std::fs::create_dir_all(root.join(".baaz")).unwrap();
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    super::checkpoints::git(&root, &["add", "-A"]);
+    super::checkpoints::git(&root, &["commit", "-qm", "check"]);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let delegate = |vc: &mut gpui::VisualTestContext, body: serde_json::Value| -> String {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", body));
+        assert_eq!(out["ok"], true, "{out}");
+        out["result"]["task"].as_str().unwrap().to_owned()
+    };
+    let build = delegate(vc, serde_json::json!({"task": "Build habit packs", "provider": "codex", "criteria": ["the tests pass"]}));
+    let other = delegate(vc, serde_json::json!({"task": "Read the README", "provider": "codex", "role": "helper"}));
+    settle(vc);
+    let builder = worker_of(&baaz, vc, &build);
+    let helper = worker_of(&baaz, vc, &other);
+    let brief = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|t| t.starts_with("Build habit packs")).expect("the brief");
+    assert!(brief.contains("your lead may revise them") && !brief.contains("you cannot change them"), "{brief}");
+
+    // The lead's steer reads as its lead's; a peer's as another session's.
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": build, "text": "Keep the pack format as JSON."})));
+    assert_eq!(out["ok"], true, "{out}");
+    let out = reply(&pane_call(&baaz, vc, &helper, &root, "session_send", serde_json::json!({"session": builder, "text": "I read the README."})));
+    assert_eq!(out["ok"], true, "{out}");
+    vc.run_until_parked();
+    let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
+    let steer = seen.iter().find(|t| t.ends_with("Keep the pack format as JSON.")).expect("the steer went");
+    assert!(steer.starts_with("From your lead (the session that gave you this task") && !steer.contains("not the user"), "{steer}");
+    let peer = seen.iter().find(|t| t.ends_with("I read the README.")).expect("the peer's message went");
+    assert!(peer.starts_with("From session \"") && peer.contains("an agent, not the user") && !peer.contains("your lead"), "{peer}");
+
+    // An amendment changes the row and tells the worker the revised list.
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": build, "text": "Also make sure packs can be imported from a URL.", "amend": {"criteria": ["the tests pass", "packs can be imported from a URL"]}})));
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["result"]["criteria"][1], "packs can be imported from a URL", "{out}");
+    vc.run_until_parked();
+    let row = status_of(&build);
+    assert_eq!(row.criteria.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["the tests pass", "packs can be imported from a URL"]);
+    let told = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|t| t.contains("Also make sure packs can be imported")).unwrap();
+    assert!(told.starts_with("From your lead") && told.contains("Revised acceptance criteria") && told.contains("2. packs can be imported from a URL"), "{told}");
+    // A bad amendment is refused by code; another lead's task too.
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": build, "text": "x", "amend": {}})));
+    assert!(error_text(&out).starts_with("[bad_argument]"), "{out}");
+    let out = reply(&pane_call(&baaz, vc, &helper, &root, "task_send", serde_json::json!({"task": build, "text": "x", "amend": {"criteria": ["y"]}})));
+    assert!(error_text(&out).starts_with("[not_yours]"), "{out}");
+
+    // The worker reports against the revised criterion; the check uses it.
+    commit_in(row.worktree.as_deref().expect("a worktree"), "packs.rs", "// url import\n");
+    let out = reply(&pane_call(&baaz, vc, &builder, &root, "report", serde_json::json!({"result": "done", "criteria": [{"criterion": "packs can be imported from a URL", "met": true, "evidence": "packs.rs"}]})));
+    assert_eq!(out["ok"], true, "a claim against the revised criterion is accepted: {out}");
+    settle(vc);
+    let t = status_of(&build);
+    assert_eq!(t.status, baaz_core::tasks::Status::Passed, "{:?}", t.verdict);
+    let lines = t.verdict.as_ref().unwrap()["criteria"].as_array().unwrap().clone();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[1]["criterion"], "packs can be imported from a URL");
+    // An ended task takes no amendment.
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": build, "text": "x", "amend": {"criteria": ["y"]}})));
+    assert!(error_text(&out).starts_with("[wrong_state]"), "{out}");
     cleanup(&root, state);
 }
 

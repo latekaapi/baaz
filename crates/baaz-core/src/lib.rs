@@ -55,6 +55,7 @@ pub mod log;
 pub mod mcp_servers;
 pub mod memory;
 pub mod memory_lint;
+pub mod origin;
 pub mod pane_tools;
 pub mod plan;
 pub mod projects;

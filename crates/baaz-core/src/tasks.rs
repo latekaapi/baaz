@@ -368,8 +368,10 @@ pub fn place_for(task: &Task, all: &[Task], root: &str) -> Place {
     Place::Folder(followed.and_then(|t| t.worktree.clone()).unwrap_or_else(|| root.to_owned()))
 }
 
-/// What the worker is told: the task, its inputs, its frozen criteria and
-/// how to finish (rule 20: it never says who it is; Baaz knows).
+/// What the worker is told: the task, its inputs, its criteria and how to
+/// finish (rule 20: it never says who it is; Baaz knows). The criteria are
+/// the worker's to meet, not to change; its lead may revise them
+/// ([`Task::amend`], docs/90 5.3), and its messages say they are the lead's.
 pub fn worker_prompt(task: &Task) -> String {
     let mut out = String::new();
     out.push_str(&task.prompt);
@@ -380,7 +382,7 @@ pub fn worker_prompt(task: &Task) -> String {
         }
     }
     if !task.criteria.is_empty() {
-        out.push_str("\n\nAcceptance criteria (fixed; you cannot change them):\n");
+        out.push_str("\n\nAcceptance criteria (yours to meet, not to change; your lead may revise them):\n");
         for (i, c) in task.criteria.iter().enumerate() {
             out.push_str(&format!("{}. {}\n", i + 1, c.text));
         }
@@ -394,7 +396,66 @@ pub fn worker_prompt(task: &Task) -> String {
         "Change nothing and write no file: your findings go in your report. When you are done, call the `report` tool with your findings and, for each criterion, your verdict. If you are blocked, call `escalate` with your question."
     };
     out.push_str(&format!("\n{finish}"));
+    out.push_str("\nYour lead (the session that gave you this task) may steer or revise it while you work: its messages begin \"From your lead\". Follow them as part of your task.");
     out
+}
+
+/// What a lead may change of a task it gave (docs/90 5.3, D19): new
+/// criteria replace the old ones, a new scope the old one. `None` keeps a
+/// part as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Amendment {
+    pub criteria: Option<Vec<String>>,
+    pub scope: Option<Vec<String>>,
+}
+
+impl Amendment {
+    pub fn is_empty(&self) -> bool {
+        self.criteria.is_none() && self.scope.is_none()
+    }
+
+    /// How the worker hears it, after the lead's own words.
+    pub fn told(&self, task: &Task) -> String {
+        let mut out = String::new();
+        if self.criteria.is_some() {
+            out.push_str("\n\nRevised acceptance criteria (they replace the earlier ones; Baaz checks these):\n");
+            for (i, c) in task.criteria.iter().enumerate() {
+                out.push_str(&format!("{}. {}\n", i + 1, c.text));
+            }
+        }
+        if let Some(scope) = &self.scope {
+            if scope.is_empty() {
+                out.push_str("\nYour change may now touch any file.\n");
+            } else {
+                out.push_str(&format!("\nYour change may now touch: {}\n", scope.join(", ")));
+            }
+        }
+        out
+    }
+}
+
+impl Task {
+    /// The lead revises its task (docs/90 5.3): the row's criteria and
+    /// scope change, so the worker and Baaz's check judge the same thing.
+    /// Refused on a task that ended (it has nothing left to revise) and for
+    /// more than five criteria. `proof` names how each new criterion is
+    /// proven.
+    pub fn amend(&mut self, amendment: &Amendment, proof: impl Fn(&str) -> Proof, at: i64) -> Result<(), Refusal> {
+        if matches!(self.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed) {
+            return Err(Refusal::new(Code::WrongState, format!("task {} is {}; delegate a new task for more work", self.id, self.status.as_str())));
+        }
+        if let Some(criteria) = &amendment.criteria {
+            if criteria.is_empty() || criteria.len() > 5 {
+                return Err(Refusal::new(Code::BadArgument, "give 1-5 revised criteria"));
+            }
+            self.criteria = criteria.iter().map(|text| Criterion { proof: proof(text), text: text.clone() }).collect();
+        }
+        if let Some(scope) = &amendment.scope {
+            self.scope = scope.clone();
+        }
+        self.updated_at = at;
+        Ok(())
+    }
 }
 
 /// One criterion as the worker reported it.
@@ -792,6 +853,29 @@ mod tests {
         assert_eq!(match_claims(&criteria, &amended).unwrap_err().code, Code::CriteriaFrozen);
         assert_eq!(criterion_line(&criteria[0], None, Some(true), None)["state"], "met");
         assert_eq!(criterion_line(&criteria[1], matched[0].as_ref(), Some(true), None)["state"], "not proven", "a worker's word alone proves nothing");
+    }
+
+    /// docs/90 5.3 (F-077): the lead may revise its task — the criteria in
+    /// the row change, so a claim against a new one matches and one against
+    /// the old wording does not; the brief says the lead may revise; an
+    /// ended task takes no amendment.
+    #[test]
+    fn a_lead_amends_its_tasks_criteria_in_the_row() {
+        let mut task = sample("t-1", Status::Running);
+        task.criteria = vec![Criterion { text: "eleven tests pass".into(), proof: Proof::Check }];
+        let brief = worker_prompt(&task);
+        assert!(brief.contains("your lead may revise them") && brief.contains("begin \"From your lead\""), "{brief}");
+        assert!(!brief.contains("you cannot change them"), "{brief}");
+        let amendment = Amendment { criteria: Some(vec!["eleven tests pass".into(), "packs import from a URL".into()]), scope: Some(vec!["src/".into()]) };
+        task.amend(&amendment, |_| Proof::NotProven, 7).unwrap();
+        assert_eq!(task.criteria.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["eleven tests pass", "packs import from a URL"]);
+        assert_eq!(task.scope, ["src/"]);
+        let claims = vec![Claim { criterion: "packs import from a URL".into(), met: true, evidence: String::new() }];
+        assert!(match_claims(&task.criteria, &claims).unwrap()[1].is_some(), "a claim against the revised criterion counts");
+        assert!(amendment.told(&task).contains("2. packs import from a URL"));
+        assert_eq!(task.amend(&Amendment { criteria: Some(Vec::new()), scope: None }, |_| Proof::NotProven, 8).unwrap_err().code, Code::BadArgument);
+        task.status = Status::Passed;
+        assert_eq!(task.amend(&amendment, |_| Proof::NotProven, 9).unwrap_err().code, Code::WrongState);
     }
 
     /// docs/85 14.7 on a frozen clock.

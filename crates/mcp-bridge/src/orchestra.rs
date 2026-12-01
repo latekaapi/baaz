@@ -51,7 +51,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "provider": {"type": "string", "description": "claude-code, codex, muse, … (agents_available)."},
                 "model": {"type": "string", "description": "A model the provider knows; omit for its default."},
                 "role": {"type": "string", "enum": ["writer", "reviewer", "helper"], "description": "Default writer."},
-                "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "2-5 acceptance criteria, frozen once given."},
+                "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "2-5 acceptance criteria; the worker meets them as given, and only you revise them (task_send with amend)."},
                 "check": {"type": "string", "description": "A command that must exit 0 (default: the project's tests, found by Baaz)."},
                 "after": {"type": "array", "items": {"type": "string"}, "description": "Task ids that must pass first."},
                 "inputs": {"type": "array", "items": {"type": "string"}, "description": "Files, notes or facts the worker needs."},
@@ -66,8 +66,15 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "task_send",
-            "Send a task's worker a message: steered into its running turn where the provider allows, else queued for its next. It reads as from you (an agent), not from the person.",
-            json!({"type": "object", "required": ["task", "text"], "properties": {"task": {"type": "string"}, "text": {"type": "string"}}}),
+            "Steer your task's worker: a message steered into its running turn where the provider allows, else queued for its next. It reads as from its lead (you), and the worker follows it as a revision of its task. When the person changes what the task must do, pass amend: its criteria (and scope) in the task are replaced, so Baaz checks the worker against the revised ones.",
+            json!({"type": "object", "required": ["task", "text"], "properties": {
+                "task": {"type": "string"},
+                "text": {"type": "string"},
+                "amend": {"type": "object", "description": "Revise the task: criteria replaces its acceptance criteria (1-5), scope the paths its change may touch.", "properties": {
+                    "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5},
+                    "scope": {"type": "array", "items": {"type": "string"}},
+                }},
+            }}),
         ),
         def("task_stop", "Stop a task: its worker's turn ends and the task is stopped.", task.clone()),
         def(
@@ -82,7 +89,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "session_send",
-            "Send another Baaz session a message (by session id from session_search or task_status): steered where its provider allows, else queued; an idle session starts a turn. It reads as from you (an agent), not the person.",
+            "Send another Baaz session a message (by session id from session_search or task_status): steered where its provider allows, else queued; an idle session starts a turn. It reads as from your session (an agent), not the person; to your own task's worker use task_send.",
             json!({"type": "object", "required": ["session", "text"], "properties": {"session": {"type": "string"}, "text": {"type": "string"}}}),
         ),
         def(
