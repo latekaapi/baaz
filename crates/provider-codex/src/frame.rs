@@ -303,12 +303,27 @@ pub enum Item {
         /// The wire item id.
         id: String,
     },
-    /// An item kind this decoder does not know. Carried, not dropped.
+    /// A `webSearch` (docs/90 7.7, F-016): the model searched the web.
+    WebSearch {
+        /// The wire item id.
+        id: String,
+        /// What it searched for (`query`, else the action's own).
+        query: String,
+        /// The page it opened or searched in, when the action names one.
+        url: String,
+    },
+    /// An item kind this decoder does not know. Carried, not dropped: its
+    /// own type name and its best words (docs/90 7.7).
     Other {
         /// The wire `type` string.
         item_type: String,
         /// The wire item id, when present.
         id: String,
+        /// Its best words: the first of the fields an item usually says
+        /// itself in (`text`, `query`, `message`, …), else empty.
+        text: String,
+        /// Its wire `status`, when it carries one.
+        status: String,
     },
 }
 
@@ -690,8 +705,36 @@ fn decode_item(item: &Value) -> Item {
             duration_ms: item.get("durationMs").and_then(Value::as_u64),
         },
         "contextCompaction" => Item::ContextCompaction { id },
-        other => Item::Other { item_type: other.to_owned(), id },
+        "webSearch" => {
+            let action = item.get("action");
+            let from_action = |key: &str| action.and_then(|action| action.get(key)).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let query = Some(str_field(item, "query")).filter(|query| !query.is_empty()).unwrap_or_else(|| from_action("query"));
+            Item::WebSearch { id, query, url: from_action("url") }
+        }
+        other => Item::Other { item_type: other.to_owned(), id, text: best_text(item), status: str_field(item, "status") },
     }
+}
+
+/// An unknown item's best words (docs/90 7.7): the first non-empty field an
+/// item usually says itself in, a string or a list of strings.
+fn best_text(item: &Value) -> String {
+    for key in ["text", "query", "message", "summary", "prompt", "command", "title", "url", "path", "name", "content"] {
+        match item.get(key) {
+            Some(Value::String(text)) if !text.trim().is_empty() => return text.clone(),
+            Some(Value::Array(parts)) => {
+                let joined = parts
+                    .iter()
+                    .filter_map(|part| part.as_str().or_else(|| part.get("text").and_then(Value::as_str)))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !joined.trim().is_empty() {
+                    return joined;
+                }
+            }
+            _ => {}
+        }
+    }
+    String::new()
 }
 
 /// A failed turn's `error` (`TurnError`: `{message, codexErrorInfo,
@@ -806,6 +849,8 @@ fn decode_notification(method: &str, params: &Value) -> Notification {
             item: params.get("item").map(decode_item).unwrap_or(Item::Other {
                 item_type: String::new(),
                 id: String::new(),
+                text: String::new(),
+                status: String::new(),
             }),
         },
         "item/completed" => Notification::ItemCompleted {
@@ -814,6 +859,8 @@ fn decode_notification(method: &str, params: &Value) -> Notification {
             item: params.get("item").map(decode_item).unwrap_or(Item::Other {
                 item_type: String::new(),
                 id: String::new(),
+                text: String::new(),
+                status: String::new(),
             }),
         },
         "item/agentMessage/delta" => Notification::AgentMessageDelta {
@@ -961,12 +1008,15 @@ impl Item {
             | Item::CollabAgentToolCall { id, .. }
             | Item::McpToolCall { id, .. }
             | Item::ContextCompaction { id }
+            | Item::WebSearch { id, .. }
             | Item::Other { id, .. } => id,
         }
     }
 
-    /// The wire `type` string (`agentMessage`, `userMessage`, …).
-    pub fn kind(&self) -> &'static str {
+    /// The wire `type` string (`agentMessage`, `userMessage`, …); an item
+    /// this decoder does not know keeps its own (docs/90 7.7: it read
+    /// "other").
+    pub fn kind(&self) -> &str {
         match self {
             Item::AgentMessage { .. } => "agentMessage",
             Item::UserMessage { .. } => "userMessage",
@@ -977,24 +1027,27 @@ impl Item {
             Item::CollabAgentToolCall { .. } => "collabAgentToolCall",
             Item::McpToolCall { .. } => "mcpToolCall",
             Item::ContextCompaction { .. } => "contextCompaction",
-            Item::Other { .. } => "other",
+            Item::WebSearch { .. } => "webSearch",
+            Item::Other { item_type, .. } => item_type,
         }
     }
 
     /// Renderable text: full `text` for agent messages, joined parts for
-    /// user messages, the trace for reasoning; empty for anything else.
+    /// user messages, the trace for reasoning, the query for a web search,
+    /// an unknown item's best words; empty for anything else.
     pub fn text(&self) -> &str {
         match self {
             Item::AgentMessage { text, .. }
             | Item::UserMessage { text, .. }
-            | Item::Reasoning { text, .. } => text,
+            | Item::Reasoning { text, .. }
+            | Item::Other { text, .. } => text,
+            Item::WebSearch { query, .. } => query,
             Item::CommandExecution { .. }
             | Item::FileChange { .. }
             | Item::SubAgentActivity { .. }
             | Item::CollabAgentToolCall { .. }
             | Item::McpToolCall { .. }
-            | Item::ContextCompaction { .. }
-            | Item::Other { .. } => "",
+            | Item::ContextCompaction { .. } => "",
         }
     }
 
@@ -1020,7 +1073,8 @@ impl Item {
             Item::CommandExecution { status, .. }
             | Item::FileChange { status, .. }
             | Item::CollabAgentToolCall { status, .. }
-            | Item::McpToolCall { status, .. } => status,
+            | Item::McpToolCall { status, .. }
+            | Item::Other { status, .. } => status,
             _ => "",
         }
     }
@@ -1161,6 +1215,14 @@ impl Item {
             Item::SubAgentActivity { agent_thread, .. } if !agent_thread.is_empty() => vec![agent_thread.as_str()],
             Item::CollabAgentToolCall { receivers, .. } => receivers.iter().map(String::as_str).collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// A web search's page, when its action names one; empty otherwise.
+    pub fn web_url(&self) -> &str {
+        match self {
+            Item::WebSearch { url, .. } => url,
+            _ => "",
         }
     }
 

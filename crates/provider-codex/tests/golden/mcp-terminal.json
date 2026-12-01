@@ -22,6 +22,25 @@
               "streaming": false
             },
             {
+              "kind": "tool_call",
+              "id": "exec-706edd70-19d1-4f76-a298-8470ac2adfc5",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Denied",
+              "target": "echo hi-from-codex",
+              "status": "cancelled",
+              "duration_ms": 0,
+              "body": {
+                "kind": "shell",
+                "output_lines": [
+                  "user rejected MCP tool call"
+                ],
+                "exit_code": null,
+                "live": false
+              }
+            },
+            {
               "kind": "approval",
               "id": "mcp-elicitation-0",
               "tool": "terminal_run",
@@ -54,25 +73,6 @@
               "badges": {
                 "protected_write": false,
                 "judge_escalated": false
-              }
-            },
-            {
-              "kind": "tool_call",
-              "id": "exec-706edd70-19d1-4f76-a298-8470ac2adfc5",
-              "tool_kind": {
-                "kind": "shell"
-              },
-              "verb": "Denied",
-              "target": "echo hi-from-codex",
-              "status": "cancelled",
-              "duration_ms": 0,
-              "body": {
-                "kind": "shell",
-                "output_lines": [
-                  "user rejected MCP tool call"
-                ],
-                "exit_code": null,
-                "live": false
               }
             },
             {
@@ -109,11 +109,12 @@
     "17:706b845137892774",
     "19:18385a50747ca150",
     "40:4a7ef0f22adb7283",
-    "45:1328ee3423852092",
-    "47:ec1f09398fb249c2",
-    "49:70df637859dbb1ca",
-    "71:aba98f2e230148c3",
-    "75:eb49992206fe5356"
+    "43:6e53881a168aba88",
+    "45:4dca931f82518937",
+    "47:00e03f53cd5439fd",
+    "49:9488eaf0b5c9ac70",
+    "71:f9f34f0100dd4bc9",
+    "75:daa01c25fa6c2a98"
   ],
   "abandon": [
     "1:c11f324e035c08d3",
@@ -158,38 +159,38 @@
     "40:e25dc073589f5f5b",
     "41:4cf67eadeec7f9a2",
     "42:4cf67eadeec7f9a2",
-    "43:4cf67eadeec7f9a2",
-    "44:4cf67eadeec7f9a2",
-    "45:61aa4a9905e6d8cf",
-    "46:61aa4a9905e6d8cf",
-    "47:61aa4a9905e6d8cf",
-    "48:61aa4a9905e6d8cf",
-    "49:7122d60989cb2339",
-    "50:cd49737b589af99d",
-    "51:cd49737b589af99d",
-    "52:cd49737b589af99d",
-    "53:cd49737b589af99d",
-    "54:cd49737b589af99d",
-    "55:995ce9c3281370bf",
-    "56:332867e02b724960",
-    "57:95c4c31e71e5aa97",
-    "58:5462e631b8a59b31",
-    "59:4866a470fe567e7d",
-    "60:835aee81d3959a97",
-    "61:a5a9d79cca929926",
-    "62:38232238898961e8",
-    "63:9b110639cab537a4",
-    "64:7e2140ded0ad27c6",
-    "65:a898d265ecdfd6bd",
-    "66:e65d9d387b864b48",
-    "67:cd9e033426696651",
-    "68:e90bf98a8d4970c8",
-    "69:62371757d5ba36f0",
-    "70:78a1fcd83d3ecf1a",
-    "71:5b6351247a40b028",
-    "72:adefbffba6d11dfe",
-    "73:adefbffba6d11dfe",
-    "74:adefbffba6d11dfe",
-    "75:eb49992206fe5356"
+    "43:e3dcd5b316b366bc",
+    "44:e3dcd5b316b366bc",
+    "45:61a768f001e9e881",
+    "46:61a768f001e9e881",
+    "47:61a768f001e9e881",
+    "48:61a768f001e9e881",
+    "49:a5886811d768b627",
+    "50:a98fc8f9d3d8c6b3",
+    "51:a98fc8f9d3d8c6b3",
+    "52:a98fc8f9d3d8c6b3",
+    "53:a98fc8f9d3d8c6b3",
+    "54:a98fc8f9d3d8c6b3",
+    "55:9a3364930a8405d1",
+    "56:2ee92b3242e1e5f2",
+    "57:67faf3180c42b40d",
+    "58:c2475294142dd53b",
+    "59:d14de38a162d105b",
+    "60:f0ee408594b6568d",
+    "61:d67b681f1934e6cc",
+    "62:c1f94c3b0ad1081e",
+    "63:2daa8b0033934606",
+    "64:437838fd87605694",
+    "65:020cce599f076adf",
+    "66:c2a05ce1be7437be",
+    "67:fae5b3dffb9da83f",
+    "68:349308f0ec59e04e",
+    "69:5239b5f70c687416",
+    "70:661a0368a1986e20",
+    "71:dc9640bb36649566",
+    "72:2e164c93dc875d28",
+    "73:2e164c93dc875d28",
+    "74:2e164c93dc875d28",
+    "75:daa01c25fa6c2a98"
   ]
 }

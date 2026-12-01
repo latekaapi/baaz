@@ -259,6 +259,24 @@ pub enum StreamPiece {
         /// The text written since the last event.
         text: String,
     },
+    /// `content_block_start` of a `tool_use` block (docs/90 7.7): the call
+    /// is known before its input streams.
+    ToolStart {
+        /// The block's index within its message.
+        index: usize,
+        /// The tool-use id the complete block will carry.
+        id: String,
+        /// The tool's name.
+        name: String,
+    },
+    /// `content_block_delta` of an `input_json_delta`: the next piece of a
+    /// tool call's input JSON.
+    ToolInputDelta {
+        /// The block's index within its message.
+        index: usize,
+        /// The JSON written since the last event.
+        partial_json: String,
+    },
     /// Anything else.
     Other,
 }
@@ -275,6 +293,20 @@ fn decode_stream_piece(event: Option<&Value>) -> StreamPiece {
             .map_or(StreamPiece::Other, |id| StreamPiece::MessageStart { message_id: id.to_owned() }),
         Some("content_block_start") if event.get("content_block").and_then(|b| b.get("type")).and_then(Value::as_str) == Some("text") => {
             index().map_or(StreamPiece::Other, |index| StreamPiece::TextStart { index })
+        }
+        Some("content_block_start") if event.get("content_block").and_then(|b| b.get("type")).and_then(Value::as_str) == Some("tool_use") => {
+            let block = event.get("content_block");
+            let text = |key: &str| block.and_then(|b| b.get(key)).and_then(Value::as_str).map(str::to_owned);
+            match (index(), text("id"), text("name")) {
+                (Some(index), Some(id), Some(name)) => StreamPiece::ToolStart { index, id, name },
+                _ => StreamPiece::Other,
+            }
+        }
+        Some("content_block_delta") if event.get("delta").and_then(|d| d.get("type")).and_then(Value::as_str) == Some("input_json_delta") => {
+            match (index(), event.get("delta").and_then(|d| d.get("partial_json")).and_then(Value::as_str)) {
+                (Some(index), Some(json)) => StreamPiece::ToolInputDelta { index, partial_json: json.to_owned() },
+                _ => StreamPiece::Other,
+            }
         }
         Some("content_block_delta") if event.get("delta").and_then(|d| d.get("type")).and_then(Value::as_str) == Some("text_delta") => {
             match (index(), event.get("delta").and_then(|d| d.get("text")).and_then(Value::as_str)) {

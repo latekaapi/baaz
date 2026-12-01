@@ -780,6 +780,57 @@ fn collab_label(tool: &str) -> String {
     }
 }
 
+/// docs/90 7.7: the card an item that is work draws — `running` at its
+/// start, settled at its end: a web search as "Searched the web · <query>"
+/// (F-016), a file change and an MCP call as their own cards, and a kind
+/// this build does not know under its own type name with its best words.
+/// `None` for an item that draws no card (a nameless one).
+fn item_card(item: &Item, running: bool) -> Option<Block> {
+    match item.kind() {
+        "webSearch" => {
+            let status = if running { ToolStatus::Running } else { ToolStatus::Success };
+            let target = if item.text().is_empty() { item.web_url().to_owned() } else { item.text().to_owned() };
+            let results = match item.web_url() {
+                "" => Vec::new(),
+                url => vec![aui_protocol::WebResult {
+                    title: url.to_owned(),
+                    url: url.to_owned(),
+                    domain: url.split("//").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or_default().to_owned(),
+                }],
+            };
+            Some(
+                ToolEvent::new(item.id(), ToolKind::Web, target, status)
+                    .verbs(Verbs::WEB_SEARCH)
+                    .body(ToolBody::Web { results, hidden: 0 })
+                    .block(),
+            )
+        }
+        "fileChange" if running => {
+            let changes = item.changes();
+            let is_write = !changes.is_empty() && changes.iter().all(|change| change.kind == "add");
+            let kind = if is_write { ToolKind::Write } else { ToolKind::Edit };
+            let path = changes.first().map(|change| change.path.clone()).unwrap_or_default();
+            Some(ToolEvent::new(item.id(), kind, path.clone(), ToolStatus::Running).body(ToolBody::Edit { diff: file_change_diff(&path, changes) }).block())
+        }
+        "mcpToolCall" if running => {
+            let (server, tool) = (item.mcp_server(), item.mcp_tool());
+            if server == crate::terminal::SERVER_NAME && is_terminal_tool(tool) {
+                return Some(terminal_mcp_card(item).1);
+            }
+            Some(Block::Generic { kind: mcp_card_kind(server, tool), status: "inProgress".into(), text: String::new() })
+        }
+        "" => None,
+        kind => {
+            let status = match (item.status(), running) {
+                ("", true) => "inProgress",
+                ("", false) => "completed",
+                (status, _) => status,
+            };
+            Some(Block::Generic { kind: kind.to_owned(), status: status.to_owned(), text: item.text().to_owned() })
+        }
+    }
+}
+
 /// Whether a collab call starts subagents.
 fn is_spawn(tool: &str) -> bool {
     matches!(tool, "spawnAgent" | "spawn_agent")
@@ -1739,6 +1790,12 @@ impl CodexFold {
     /// the completion updates that same card in place — one card per
     /// command, running in between. A start for a command already running
     /// (a re-delivered start) cards nothing twice.
+    /// An item started. docs/90 7.7 (F-016, F-018): every item that is
+    /// work — a command, a web search, a file change, an MCP call, a kind
+    /// this build does not know — draws its running card now, not when it
+    /// completes (12 s of bare "Working…" before the first card); its
+    /// completion replaces that card in place. Words (messages, reasoning)
+    /// and subagent plumbing draw on completion as before.
     fn remember_item(&mut self, notification: &Notification) {
         let (Some(turn_id), Some(item)) = (notification.turn_id(), notification.item()) else { return };
         if item.kind() == "commandExecution" {
@@ -1748,14 +1805,22 @@ impl CodexFold {
             }
             return;
         }
-        let changes = item.changes();
-        if item.kind() == "fileChange" && !changes.is_empty() && self.file_changes.len() < 64 {
-            self.file_changes.insert(item.id().to_owned(), changes.to_owned());
-        }
-        // B12: the arrival clock for reasoning the wire never times.
-        // Bounded like every other per-item map here.
-        if item.kind() == "reasoning" && self.reasoning_started.len() < 64 {
-            self.reasoning_started.insert(item.id().to_owned(), Instant::now());
+        self.remember_gate(item);
+        match item.kind() {
+            // B12: the arrival clock for reasoning the wire never times.
+            // Bounded like every other per-item map here.
+            "reasoning" if self.reasoning_started.len() < 64 => {
+                self.reasoning_started.insert(item.id().to_owned(), Instant::now());
+            }
+            "agentMessage" | "userMessage" | "reasoning" | "contextCompaction" | "subAgentActivity" | "collabAgentToolCall" => {}
+            _ => {
+                if self.builder.block(&tool_key(item.id())).is_none() {
+                    if let Some(card) = item_card(item, true) {
+                        self.builder.open_turn(turn_id, None);
+                        self.builder.add(turn_id, Some(&tool_key(item.id())), card);
+                    }
+                }
+            }
         }
     }
 
@@ -1889,7 +1954,8 @@ impl CodexFold {
                 let card = ToolEvent::new(item.id(), kind, path.clone(), status)
                     .body(ToolBody::Edit { diff: file_change_diff(&path, changes) })
                     .diff_stat(Some(file_change_stat(changes)));
-                self.builder.add(turn_id, None, card.block());
+                // docs/90 7.7: the card its start drew, replaced in place.
+                self.builder.upsert(turn_id, &tool_key(item.id()), card.block());
                 // A terminal completion settles the approval that gated this
                 // change, the way executions settle theirs, and drops the
                 // remembered `item/started` changes — the ask is answered.
@@ -1941,14 +2007,13 @@ impl CodexFold {
                 self.builder.add(turn_id, None, card);
             }
             "mcpToolCall" => self.apply_mcp_tool_call(turn_id, item),
+            // docs/90 7.7 (F-016): a web search, and any kind this build
+            // does not know (its own type name and best words, never a bare
+            // "other"), replace the card their start drew.
             _ => {
+                let Some(card) = item_card(item, false) else { return };
                 self.builder.open_turn(turn_id, None);
-                let card = Block::Generic {
-                    kind: item.kind().to_owned(),
-                    status: item.status().to_owned(),
-                    text: item.text().to_owned(),
-                };
-                self.builder.add(turn_id, None, card);
+                self.builder.upsert(turn_id, &tool_key(item.id()), card);
             }
         }
     }
@@ -1978,7 +2043,8 @@ impl CodexFold {
             let text = item.mcp_error().unwrap_or_default().to_owned();
             (status, Block::Generic { kind: mcp_card_kind(server, tool), status: wire.into(), text })
         };
-        self.builder.add(turn_id, None, card);
+        // docs/90 7.7: the card its start drew, replaced in place.
+        self.builder.upsert(turn_id, &tool_key(item.id()), card);
         if !matches!(status, ToolStatus::Running) {
             self.settle_mcp_elicitation(turn_id, server, tool, item);
         }
@@ -3037,26 +3103,28 @@ mod tests {
     #[test]
     fn file_change_folds_to_write_card_with_diff_stat() {
         let (_, deltas) = replay("edit.jsonl");
+        // docs/90 7.7: the card is up (running) from `item/started` and the
+        // completion replaces it in place: one card added, the last face
+        // settled.
+        let added = deltas
+            .iter()
+            .filter(|delta| matches!(delta, Delta::BlockAdded { block: Block::ToolCall { kind: ToolKind::Write, .. }, .. }))
+            .count();
+        assert_eq!(added, 1, "one file change, one card");
         let writes: Vec<_> = deltas
             .iter()
             .filter_map(|delta| match delta {
-                Delta::BlockAdded {
-                    block:
-                        Block::ToolCall {
-                            kind: ToolKind::Write,
-                            target,
-                            status,
-                            body: ToolBody::Edit { diff },
-                            diff_stat,
-                            ..
-                        },
-                    ..
-                } => Some((target.clone(), *status, diff.clone(), *diff_stat)),
+                Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => match block {
+                    Block::ToolCall { kind: ToolKind::Write, target, status, body: ToolBody::Edit { diff }, diff_stat, .. } => {
+                        Some((target.clone(), *status, diff.clone(), *diff_stat))
+                    }
+                    _ => None,
+                },
                 _ => None,
             })
             .collect();
-        assert_eq!(writes.len(), 1, "one file change, one card");
-        let (target, status, diff, stat) = &writes[0];
+        assert_eq!(writes[0].1, ToolStatus::Running, "running from its start");
+        let (target, status, diff, stat) = writes.last().expect("the settled card");
         assert!(target.ends_with("greet-codex.txt"), "target: {target}");
         assert_eq!(*status, ToolStatus::Success);
         let stat = stat.expect("the chip counts ride the card");
@@ -3593,10 +3661,8 @@ mod tests {
         assert!(
             rest.iter().any(|delta| matches!(
                 delta,
-                Delta::BlockAdded {
-                    block: Block::ToolCall { kind: ToolKind::Write, status: ToolStatus::Success, .. },
-                    ..
-                }
+                Delta::BlockAdded { block: Block::ToolCall { kind: ToolKind::Write, status: ToolStatus::Success, .. }, .. }
+                    | Delta::BlockUpdated { block: Block::ToolCall { kind: ToolKind::Write, status: ToolStatus::Success, .. }, .. }
             )),
             "the path and the diff land on the Wrote card below"
         );
@@ -4312,6 +4378,55 @@ mod tests {
         assert!(stop.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::ToolCall { kind: ToolKind::SubAgent, status: ToolStatus::Cancelled, .. }, .. })), "the running card stops with the lead");
     }
 
+    /// docs/90 7.7 (F-016): a web search draws "Search the web · <query>"
+    /// running from `item/started` and "Searched the web" when it ends —
+    /// one card, never an empty "other"; a kind this build does not know
+    /// keeps its own name and best words, also from its start; a search the
+    /// turn's end leaves open stops spinning.
+    #[test]
+    fn codex_work_shows_from_its_start_and_a_web_search_reads_in_words() {
+        let f = |v: serde_json::Value| frame_of(v);
+        let item = |method: &str, item: serde_json::Value| f(serde_json::json!({"method": method, "params": {"threadId": "th", "turnId": "t-1", "item": item}}));
+        let cards = |deltas: &[Delta]| -> Vec<(bool, String, String, String)> {
+            deltas
+                .iter()
+                .filter_map(|delta| {
+                    let (added, block) = match delta {
+                        Delta::BlockAdded { block, .. } => (true, block),
+                        Delta::BlockUpdated { block, .. } => (false, block),
+                        _ => return None,
+                    };
+                    match block {
+                        Block::ToolCall { verb, target, status, .. } => Some((added, verb.clone(), target.clone(), format!("{status:?}"))),
+                        Block::Generic { kind, status, text } => Some((added, kind.clone(), text.clone(), status.clone())),
+                        _ => None,
+                    }
+                })
+                .collect()
+        };
+        let mut fold = CodexFold::new();
+        fold.set_root_thread("th");
+        fold.apply(&f(serde_json::json!({"method": "turn/started", "params": {"threadId": "th", "turn": {"id": "t-1", "status": "inProgress", "items": []}}})));
+        let search = serde_json::json!({"type": "webSearch", "id": "ws_1", "query": "calm interface design"});
+        let started = cards(&fold.apply(&item("item/started", search.clone())));
+        assert_eq!(started, [(true, "Search the web".to_owned(), "calm interface design".to_owned(), "Running".to_owned())]);
+        let done = cards(&fold.apply(&item("item/completed", search)));
+        assert_eq!(done, [(false, "Searched the web".to_owned(), "calm interface design".to_owned(), "Success".to_owned())], "the same card, settled");
+        let novel = serde_json::json!({"type": "imageGeneration", "id": "ig_1", "status": "inProgress", "prompt": "a calm landscape"});
+        let started = cards(&fold.apply(&item("item/started", novel)));
+        assert_eq!(started, [(true, "imageGeneration".to_owned(), "a calm landscape".to_owned(), "inProgress".to_owned())], "its own name and words, never \"other\"");
+        let finished = cards(&fold.apply(&item("item/completed", serde_json::json!({"type": "imageGeneration", "id": "ig_1", "status": "completed", "prompt": "a calm landscape"}))));
+        assert_eq!(finished, [(false, "imageGeneration".to_owned(), "a calm landscape".to_owned(), "completed".to_owned())]);
+        // An action-only search (no top-level query) still names what it searched.
+        let by_action = serde_json::json!({"type": "webSearch", "id": "ws_2", "query": "", "action": {"type": "search", "query": "gpui list virtualization"}});
+        assert_eq!(cards(&fold.apply(&item("item/started", by_action)))[0].2, "gpui list virtualization");
+        let end = fold.apply(&f(serde_json::json!({"method": "turn/completed", "params": {"threadId": "th", "turn": {"id": "t-1", "status": "completed", "items": []}}})));
+        assert!(
+            end.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::ToolCall { id, status, .. }, .. } if id == "ws_2" && *status != ToolStatus::Running)),
+            "a search the turn's end leaves open stops spinning"
+        );
+    }
+
     /// docs/90 2.11b: a held ask Codex withdraws before its turn comes is
     /// carded settled ("Not run — Codex withdrew it"), and the ask behind
     /// it comes up; one Codex withdraws while it is up stops holding the
@@ -4663,26 +4778,26 @@ mod tests {
         }
         // The refused call: denied under its own command, never success
         // under `terminal`.
+        // docs/90 7.7: one card, up from the call's start, its last face
+        // the refusal.
+        let added = deltas
+            .iter()
+            .filter(|delta| matches!(delta, Delta::BlockAdded { block: Block::ToolCall { kind: ToolKind::Shell, .. }, .. }))
+            .count();
+        assert_eq!(added, 1, "one MCP call, one card");
         let denied: Vec<_> = deltas
             .iter()
             .filter_map(|delta| match delta {
-                Delta::BlockAdded {
-                    block:
-                        Block::ToolCall {
-                            kind: ToolKind::Shell,
-                            verb,
-                            target,
-                            status,
-                            body,
-                            ..
-                        },
-                    ..
-                } => Some((verb.clone(), target.clone(), *status, body.clone())),
+                Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => match block {
+                    Block::ToolCall { kind: ToolKind::Shell, verb, target, status, body, .. } => {
+                        Some((verb.clone(), target.clone(), *status, body.clone()))
+                    }
+                    _ => None,
+                },
                 _ => None,
             })
             .collect();
-        assert_eq!(denied.len(), 1, "one MCP call, one card");
-        let (verb, target, status, body) = &denied[0];
+        let (verb, target, status, body) = denied.last().expect("the settled card");
         assert_eq!(verb, "Denied");
         assert_eq!(*status, ToolStatus::Cancelled);
         assert_eq!(target, "echo hi-from-codex");

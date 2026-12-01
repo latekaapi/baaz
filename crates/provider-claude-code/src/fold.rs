@@ -479,6 +479,21 @@ struct AgentCard {
     refreshed: Option<Instant>,
 }
 
+/// docs/90 7.7 (F-018): a tool call whose input is still streaming: its card
+/// is up (running) from the block's start, and refined as the input grows.
+#[derive(Clone, Debug)]
+struct StreamingTool {
+    /// The block's index within its message.
+    index: usize,
+    id: String,
+    name: String,
+    /// The input JSON so far.
+    json: String,
+    /// What the card last showed: closed fields and lines written, so an
+    /// unchanged piece redraws nothing.
+    shown: (usize, usize),
+}
+
 /// A text block being streamed.
 #[derive(Clone, Debug)]
 struct StreamingText {
@@ -538,6 +553,8 @@ pub struct ClaudeFold {
     /// is replaced by the message's complete `assistant` text block, or
     /// settled as written when the turn ends first (a Stop).
     streaming: Vec<StreamingText>,
+    /// docs/90 7.7: tool calls whose input is still streaming.
+    streaming_tools: Vec<StreamingTool>,
     /// Counter for the streamed blocks' keys.
     stream_seq: u64,
     tools: HashMap<String, ToolSite>,
@@ -1416,6 +1433,8 @@ impl ClaudeFold {
     fn fold_stream(&mut self, piece: &StreamPiece) {
         match piece {
             StreamPiece::MessageStart { message_id } => {
+                // A new message numbers its blocks from 0 again.
+                self.streaming_tools.clear();
                 let _ = self.assistant_turn_id(message_id);
             }
             StreamPiece::TextStart { index } => {
@@ -1431,6 +1450,47 @@ impl ClaudeFold {
                 let (key, so_far) = (held.key.clone(), held.text.clone());
                 self.builder.update(&key, Block::Text { text: so_far, streaming: true });
             }
+            // docs/90 7.7 (F-018): a tool call's card is up from its block's
+            // start — before its input has streamed (a long Write streams for
+            // 30 s and more) — and grows with it; the complete block then
+            // replaces it in place. Calls drawn as something else (the todo
+            // card, questions, the plan card) wait for their complete block.
+            StreamPiece::ToolStart { index, id, name } => {
+                let Some(turn_id) = self.assistant_turn.clone() else { return };
+                if is_todo_tool(name) || name == ASK_TOOL || name == PLAN_TOOL || self.tools.contains_key(id) {
+                    return;
+                }
+                self.add_tool_site(&turn_id, id, name, &serde_json::json!({}));
+                self.streaming_tools.push(StreamingTool {
+                    index: *index,
+                    id: id.clone(),
+                    name: name.clone(),
+                    json: String::new(),
+                    shown: (0, 0),
+                });
+            }
+            StreamPiece::ToolInputDelta { index, partial_json } => {
+                let Some(held) = self.streaming_tools.iter_mut().rev().find(|held| held.index == *index) else { return };
+                held.json.push_str(partial_json);
+                let (fields, open) = partial_input(&held.json);
+                let lines = streamed_lines(&held.name, &fields, open.as_ref());
+                if (fields.len(), lines) == held.shown {
+                    return;
+                }
+                held.shown = (fields.len(), lines);
+                let (id, name) = (held.id.clone(), held.name.clone());
+                let mut block = tool_card(&id, &name, &serde_json::Value::Object(fields)).block;
+                if let Block::ToolCall { diff_stat, .. } = &mut block {
+                    if lines > 0 {
+                        *diff_stat = Some(aui_protocol::DiffStat { added: lines as u64, removed: 0, files: 1 });
+                    }
+                }
+                // A call parked behind an ask reads as it was drawn.
+                if self.held.contains(&id) || self.tool_approvals.contains_key(&id) {
+                    return;
+                }
+                self.builder.update(&tool_key(&id), block);
+            }
             StreamPiece::Other => {}
         }
     }
@@ -1438,6 +1498,7 @@ impl ClaudeFold {
     /// End every streamed text block as written: the turn ended (a result, a
     /// Stop, the next prompt) before its complete block arrived.
     fn settle_streaming(&mut self) {
+        self.streaming_tools.clear();
         for held in std::mem::take(&mut self.streaming) {
             self.builder.update(&held.key, Block::Text { text: held.text, streaming: false });
         }
@@ -1565,29 +1626,33 @@ impl ClaudeFold {
 
     /// One tool card appended to `turn_id`, filed under its id, with what
     /// it was.
+    ///
+    /// docs/90 7.7: a card already up for this id (drawn when its input
+    /// began to stream) is replaced in place, keeping when it started.
     fn add_tool_site(&mut self, turn_id: &str, id: &str, name: &str, input: &serde_json::Value) {
         let card = tool_card(id, name, input);
         if card.kind == ToolKind::SubAgent {
-            self.agents.insert(
-                id.to_owned(),
-                AgentCard {
-                    status: ToolStatus::Running,
-                    blocks: Vec::new(),
-                    nested_tools: HashMap::new(),
-                    flushed: false,
-                    refreshed: None,
-                },
-            );
+            self.agents.entry(id.to_owned()).or_insert_with(|| AgentCard {
+                status: ToolStatus::Running,
+                blocks: Vec::new(),
+                nested_tools: HashMap::new(),
+                flushed: false,
+                refreshed: None,
+            });
         }
+        let started = self.tools.get(id).map_or_else(Instant::now, |site| site.started);
         self.tools.insert(id.to_owned(), ToolSite {
             kind: card.kind,
             verbs: card.verbs,
             target: card.target,
             name: name.to_owned(),
             params: card.params,
-            started: Instant::now(),
+            started,
         });
-        self.builder.add(turn_id, Some(&tool_key(id)), card.block);
+        self.streaming_tools.retain(|held| held.id != id);
+        if !self.builder.update(&tool_key(id), card.block.clone()) {
+            self.builder.add(turn_id, Some(&tool_key(id)), card.block);
+        }
         // A call arriving while an ask is parked queues behind it (F-094).
         if !self.pending.is_empty() && self.reads_running(id) {
             self.hold(id);
@@ -2872,6 +2937,126 @@ struct ToolCard {
 /// for anything else (a richer card would be a guess). Every opening card
 /// reads its present verb: the call has not run yet, and past tense
 /// beside a spinner reads done while an approval may still be gating it.
+/// docs/90 7.7: what a tool call's input says so far, from the JSON
+/// streamed for it: every top-level string field already closed, and the
+/// one still being written (its key and its text so far). Anything that is
+/// not a string is skipped; nothing here fails on a cut-off piece.
+fn partial_input(json: &str) -> (serde_json::Map<String, serde_json::Value>, Option<(String, String)>) {
+    let mut fields = serde_json::Map::new();
+    let mut chars = json.chars().peekable();
+    if !chars.by_ref().any(|c| c == '{') {
+        return (fields, None);
+    }
+    let skip_blank = |chars: &mut std::iter::Peekable<std::str::Chars>| {
+        while chars.peek().is_some_and(|c| c.is_whitespace() || *c == ',') {
+            chars.next();
+        }
+    };
+    loop {
+        skip_blank(&mut chars);
+        if chars.next() != Some('"') {
+            return (fields, None);
+        }
+        let (key, closed) = read_json_string(&mut chars);
+        if !closed {
+            return (fields, None);
+        }
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+        if chars.next() != Some(':') {
+            return (fields, None);
+        }
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+        match chars.peek() {
+            None => return (fields, None),
+            Some('"') => {
+                chars.next();
+                let (value, closed) = read_json_string(&mut chars);
+                if !closed {
+                    return (fields, Some((key, value)));
+                }
+                fields.insert(key, serde_json::Value::String(value));
+            }
+            Some(_) => {
+                // A number, a flag, an object or a list: skipped whole.
+                let mut depth = 0usize;
+                loop {
+                    match chars.peek().copied() {
+                        None => return (fields, None),
+                        Some('"') => {
+                            chars.next();
+                            if !read_json_string(&mut chars).1 {
+                                return (fields, None);
+                            }
+                        }
+                        Some('{' | '[') => {
+                            depth += 1;
+                            chars.next();
+                        }
+                        Some('}' | ']') if depth > 0 => {
+                            depth -= 1;
+                            chars.next();
+                        }
+                        Some(',' | '}') if depth == 0 => break,
+                        Some(_) => {
+                            chars.next();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One JSON string's text after its opening quote, unescaped as far as it
+/// goes, and whether its closing quote came.
+fn read_json_string(chars: &mut std::iter::Peekable<std::str::Chars>) -> (String, bool) {
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return (text, true),
+            '\\' => match chars.next() {
+                Some('n') => text.push('\n'),
+                Some('t') => text.push('\t'),
+                Some('r') => text.push('\r'),
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        Some(c) if hex.len() == 4 => text.push(c),
+                        _ => return (text, false),
+                    }
+                }
+                Some(other) => text.push(other),
+                None => return (text, false),
+            },
+            other => text.push(other),
+        }
+    }
+    (text, false)
+}
+
+/// The lines a streaming Write or Edit has written so far (its `content` or
+/// `new_string`, closed or still open); 0 for any other tool.
+fn streamed_lines(
+    name: &str,
+    fields: &serde_json::Map<String, serde_json::Value>,
+    open: Option<&(String, String)>,
+) -> usize {
+    let key = match name {
+        "Write" => "content",
+        "Edit" => "new_string",
+        _ => return 0,
+    };
+    match (fields.get(key).and_then(serde_json::Value::as_str), open) {
+        (Some(text), _) => text.lines().count(),
+        (None, Some((open_key, text))) if open_key == key => text.lines().count(),
+        _ => 0,
+    }
+}
+
 fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
     let params = input
         .as_object()
@@ -4581,7 +4766,67 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(outputs, ["HELLO_FROM_TOOL"]);
+        // docs/90 7.7: the card is up from the call's block start and
+        // redrawn as its input streams (no output yet); the result fills it.
+        assert_eq!(outputs.last().map(String::as_str), Some("HELLO_FROM_TOOL"));
+        assert!(outputs[..outputs.len() - 1].iter().all(String::is_empty), "{outputs:?}");
+    }
+
+    /// docs/90 7.7 (F-018): a long Write shows as it is written — its card
+    /// is up (running) at the block's start, names its file as soon as the
+    /// path has streamed and counts the lines written so far — and the
+    /// complete block replaces that card in place (one card, never two).
+    #[test]
+    fn a_streaming_write_shows_its_file_and_lines_as_they_arrive() {
+        let event = |event: serde_json::Value| {
+            serde_json::json!({"type": "stream_event", "event": event, "session_id": "s", "parent_tool_use_id": null, "uuid": "u"}).to_string()
+        };
+        let piece = |json: &str| event(serde_json::json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": json}}));
+        let lines = [
+            event(serde_json::json!({"type": "message_start", "message": {"id": "msg-w"}})),
+            event(serde_json::json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_w", "name": "Write", "input": {}}})),
+            piece("{\"file_path\": \"/w/essay"),
+            piece(".md\", \"content\": \"# Calm\\n\\nInterfaces"),
+            piece(" that wait.\\nThird line"),
+            piece("\\u00e9\"}"),
+        ];
+        let mut fold = ClaudeFold::new();
+        fold.set_live(true);
+        let mut seen: Vec<(bool, String, ToolStatus, Option<u64>)> = Vec::new();
+        for line in &lines {
+            for delta in fold.apply(&decode_line(line).expect("decodes")) {
+                match delta {
+                    Delta::BlockAdded { block: Block::ToolCall { target, status, diff_stat, .. }, .. } => seen.push((true, target, status, diff_stat.map(|stat| stat.added))),
+                    Delta::BlockUpdated { block: Block::ToolCall { target, status, diff_stat, .. }, .. } => seen.push((false, target, status, diff_stat.map(|stat| stat.added))),
+                    _ => {}
+                }
+            }
+        }
+        assert!(seen[0].0, "the card is up at the block's start: {seen:?}");
+        assert_eq!(seen[0].2, ToolStatus::Running);
+        let last = seen.last().expect("redrawn as it streams");
+        assert_eq!((last.1.as_str(), last.3), ("/w/essay.md", Some(4)), "the file and the lines written so far: {seen:?}");
+        assert!(seen.iter().any(|row| row.1 == "/w/essay.md" && row.3 == Some(3)), "it grows: {seen:?}");
+        let complete = serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "msg-w", "content": [{"type": "tool_use", "id": "toolu_w", "name": "Write", "input": {"file_path": "/w/essay.md", "content": "# Calm\n\nInterfaces that wait.\nThird line"}}]},
+            "session_id": "s", "uuid": "u-w", "parent_tool_use_id": null,
+        })
+        .to_string();
+        let done = fold.apply(&decode_line(&complete).expect("decodes"));
+        assert!(!done.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::ToolCall { .. }, .. })), "the complete block replaces the card: {done:?}");
+        assert!(done.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::ToolCall { target, .. }, .. } if target == "/w/essay.md")));
+        assert_eq!(fold.builder.session().turns.iter().map(|turn| turn.blocks().len()).sum::<usize>(), 1, "one card");
+    }
+
+    #[test]
+    fn a_partial_tool_input_reads_what_has_closed_so_far() {
+        let (fields, open) = partial_input(r#"{"file_path": "/a\"b.md", "replace_all": false, "edits": [{"x": "}"}], "content": "one\ntw"#);
+        assert_eq!(fields.get("file_path").and_then(serde_json::Value::as_str), Some("/a\"b.md"));
+        assert_eq!(fields.len(), 1, "only closed strings: {fields:?}");
+        assert_eq!(open, Some(("content".to_owned(), "one\ntw".to_owned())));
+        assert_eq!(partial_input("").0.len(), 0);
+        assert_eq!(partial_input("{\"comm").0.len(), 0);
     }
 
     #[test]
