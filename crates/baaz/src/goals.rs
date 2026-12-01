@@ -5,7 +5,7 @@
 //! `goal_status` record) or Baaz's evaluator on the cheapest model (Muse,
 //! ACP); with none of them, the person. It also keeps the
 //! limits (15.4), the usage-limit wait, the stall rules, the Mac awake
-//! (15.5), the relaunch's one resend (15.6) and the progress note (15.7).
+//! (15.5), the relaunch's one carry-on (15.6; docs/90 3.10 on a provider that holds the goal) and the progress note (15.7).
 //!
 //! The session holds the record (`crate::session::goals`); this side only
 //! reads it and answers with [`SessionRuntime::settle_goal`].
@@ -297,7 +297,12 @@ impl Harness {
                 GoalState::UsageWait if resume_at.is_some_and(|at| now >= at) => runtime.update(cx, |rt, cx| rt.end_usage_wait(cx)),
                 GoalState::Running => {
                     // Rule 36: the pill's elapsed minutes move each tick.
-                    runtime.update(cx, |_, cx| cx.emit(crate::session::RuntimeEvent::BannerChanged));
+                    // Stored too (docs/90 3.10): a quit keeps the time and
+                    // the provider's count up to the last minute.
+                    runtime.update(cx, |rt, cx| {
+                        rt.save_goal(cx);
+                        cx.emit(crate::session::RuntimeEvent::BannerChanged);
+                    });
                     let step = baaz_core::tasks::stall_step(now, last, stall);
                     runtime.update(cx, |rt, cx| match step {
                         baaz_core::tasks::StallStep::Wait => {}
@@ -350,9 +355,11 @@ impl Harness {
         crate::keep_awake::hold(goals || workers);
     }
 
-    /// 15.6: a goal the last run left running is resent once, as "Continue
-    /// from where you stopped", never its first message; it opens in the
-    /// background, like a resumed worker. Never in a capture.
+    /// 15.6: a goal the last run left running is carried on once, never
+    /// with its first message: "Continue from where you stopped", or, on a
+    /// provider that holds the goal, its goal set again (docs/90 3.10,
+    /// [`crate::session::SessionRuntime::carry_goal_after_restart`]); it
+    /// opens in the background, like a resumed worker. Never in a capture.
     pub(crate) fn resume_goals_on_open(&mut self, cx: &mut Context<Self>) {
         if crate::runtime::captures() {
             return;
@@ -377,13 +384,11 @@ impl Harness {
     fn resume_goal_after_restart(&mut self, mut goal: Goal, cx: &mut Context<Self>) {
         let session = goal.session.clone();
         goal.resent = true;
-        // Live already (its view opened with the boot): resend there.
+        // The time Baaz was closed is not time on the goal (docs/90 3.10).
+        goal.restart_run(now());
+        // Live already (its view opened with the boot): carry it on there.
         if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
-            runtime.update(cx, |rt, cx| {
-                rt.goal = Some(goal);
-                rt.save_goal(cx);
-                rt.send_or_queue(crate::orchestra::CONTINUE_TEXT.to_owned(), cx);
-            });
+            runtime.update(cx, |rt, cx| rt.carry_goal_after_restart(goal, cx));
             self.update_keep_awake(cx);
             return;
         }
@@ -394,11 +399,7 @@ impl Harness {
             this.reopen_worker(&wanted, mode, move |this, resumed, cx| match resumed {
                 Ok(session) => {
                     if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &session, cx) {
-                        runtime.update(cx, |rt, cx| {
-                            rt.goal = Some(goal);
-                            rt.save_goal(cx);
-                            rt.send_or_queue(crate::orchestra::CONTINUE_TEXT.to_owned(), cx);
-                        });
+                        runtime.update(cx, |rt, cx| rt.carry_goal_after_restart(goal, cx));
                     }
                     this.update_keep_awake(cx);
                 }

@@ -68,9 +68,16 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             }
             // A native goal (docs/85 15.1) is recorded as `goal:<words>`
             // (`goal:clear` when cleared, `goal-paused:` when paused).
+            // A test that records `refuse:goal-paused` first has a pause
+            // refused, as Muse refuses one for a goal it does not hold
+            // (docs/90 3.10, F-119: `missing_goal`).
             if let provider::Command::SetGoal { objective, paused, .. } = &command {
                 let tag = if *paused { "goal-paused" } else { "goal" };
-                self.sent.lock().expect("sent").push((format!("{tag}:{}", objective.as_deref().unwrap_or("clear")), String::new()));
+                let mut sent = self.sent.lock().expect("sent");
+                sent.push((format!("{tag}:{}", objective.as_deref().unwrap_or("clear")), String::new()));
+                if *paused && sent.iter().any(|s| s.0 == "refuse:goal-paused") {
+                    return Err(provider::ProviderError::Rejected { reason: "missing_goal".into() });
+                }
             }
             // A stop (docs/90 3.2) is recorded as `interrupt:<retract>`
             // and taken; the turn ends when the test folds its end.

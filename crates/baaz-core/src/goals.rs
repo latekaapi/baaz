@@ -297,8 +297,10 @@ pub struct Goal {
     pub provider_tokens: Option<u64>,
     /// The session's running token total when the goal last counted a turn
     /// (or started): the running turn's tokens are the total's move since
-    /// (Muse's cumulative usage, docs/90 3.6). Never stored.
-    #[serde(skip)]
+    /// (Muse's cumulative usage, docs/90 3.6). Stored (docs/90 3.10,
+    /// F-119): the total is the session's own and survives a quit, so a
+    /// turn cut off by one is still counted after the relaunch.
+    #[serde(default)]
     pub totals_mark: Option<u64>,
     /// Nothing can judge it (no check, no provider signal, no evaluator,
     /// docs/90 3.5): it works until the person stops it, inside its limits.
@@ -314,11 +316,13 @@ pub struct Goal {
     #[serde(default)]
     pub updated_at: i64,
     /// A provider-held goal's own words not sent yet: Claude Code's
-    /// `/goal <condition>`, held by Baaz until the person's message that
-    /// set it has finished, so a Stop before then has nothing to take
-    /// back (docs/90 3.2: the CLI cannot take back a queued line). Never
-    /// stored: a relaunch has no turn to wait for.
-    #[serde(skip)]
+    /// `/goal <condition>`, Muse's `goal/set` objective (docs/90 3.9),
+    /// held by Baaz until the person's message that set it has finished,
+    /// so a Stop before then has nothing to take back (docs/90 3.2: the
+    /// CLI cannot take back a queued line). Stored (docs/90 3.10, F-119:
+    /// a quit during that message lost it, and Muse never had the goal):
+    /// the relaunch sends it.
+    #[serde(default)]
     pub native_pending: Option<String>,
     /// A stopped goal whose stop the agent has been told of, on the
     /// person's next message (docs/90 3.2, F-078).
@@ -333,6 +337,11 @@ pub struct Goal {
     /// current run's start, which the time ceiling counts from).
     #[serde(default)]
     pub run_base_ms: i64,
+    /// The most the pill has shown, stored with each save (docs/90 3.10,
+    /// F-119: "0 tokens" after a relaunch, before the provider's running
+    /// total is back): the pill never shows less.
+    #[serde(default)]
+    pub seen_tokens: u64,
 }
 
 impl Goal {
@@ -366,6 +375,7 @@ impl Goal {
             stop_told: false,
             run_base_tokens: 0,
             run_base_ms: 0,
+            seen_tokens: 0,
         }
     }
 
@@ -422,12 +432,20 @@ impl Goal {
     /// counted turns plus the running turn's so far — the session's running
     /// total (`session_total`) past [`Goal::totals_mark`].
     pub fn shown_tokens(&self, session_total: u64) -> u64 {
-        if let Some(tokens) = self.provider_tokens {
+        let counted = if let Some(tokens) = self.provider_tokens {
             // The provider counts the current run only.
-            return self.run_base_tokens + tokens;
-        }
-        let live = if self.state == GoalState::Running { self.totals_mark.map_or(0, |mark| session_total.saturating_sub(mark)) } else { 0 };
-        self.tokens + live
+            self.run_base_tokens + tokens
+        } else {
+            let live = if self.state == GoalState::Running { self.totals_mark.map_or(0, |mark| session_total.saturating_sub(mark)) } else { 0 };
+            self.tokens + live
+        };
+        counted.max(self.seen_tokens)
+    }
+
+    /// The record is about to be stored: what the pill shows now is kept
+    /// ([`Goal::seen_tokens`]).
+    pub fn note_shown(&mut self, session_total: u64) {
+        self.seen_tokens = self.shown_tokens(session_total);
     }
 
     /// The ceiling reached at `now`, if any, in one line: the current
@@ -476,6 +494,22 @@ impl Goal {
         self.run_base_tokens = self.tokens;
         self.provider_tokens = None;
         self.started_at = now;
+    }
+
+    /// The goal comes back after a quit (docs/85 15.6, docs/90 3.10): the
+    /// time it was pursued ends at its last change (`updated_at`), not
+    /// across the hours Baaz was closed, and a new run starts at `now`.
+    /// The provider's own count is banked: a provider that counts its
+    /// goal again from zero adds to it. The pill's numbers carry on.
+    pub fn restart_run(&mut self, now: i64) {
+        if let Some(tokens) = self.provider_tokens.take() {
+            self.tokens = self.tokens.max(self.run_base_tokens + tokens);
+        }
+        if self.state.active() {
+            self.run_base_ms += (self.updated_at - self.started_at).max(0);
+            self.started_at = now;
+        }
+        self.run_base_tokens = self.tokens;
     }
 
     /// Whether a progress note is due (every 10 turns, and on a pause).

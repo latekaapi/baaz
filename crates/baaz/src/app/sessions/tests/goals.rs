@@ -264,35 +264,47 @@ fn a_usage_limit_waits_and_resumes_by_itself(cx: &mut gpui::TestAppContext) {
     assert_eq!(goal_of(&rt, vc).state, GoalState::UsageWait, "not yet");
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_tick(at, cx)));
     vc.run_until_parked();
-    assert!(sent.lock().unwrap().iter().any(|s| s.0 == "Keep going until the goal is met: all 15 imported"), "resumed by itself");
+    // Codex holds the goal: set again (which wakes its turn), no words of
+    // Baaz's to queue behind it (docs/90 3.10).
+    let seen = sent_texts(&sent);
+    assert!(seen.iter().any(|s| s == "goal:all 15 imported"), "resumed by itself: {seen:#?}");
+    assert!(!seen.iter().any(|s| s.starts_with("Keep going")), "{seen:#?}");
     cleanup(&root, state);
 }
 
-/// 15.6: a goal the last run left running is resent once — "Continue from
-/// where you stopped", never its first message — and only once.
+/// 15.6: a goal the last run left running is carried on once, never with
+/// its first message, and only once: "Continue from where you stopped" on
+/// a provider Baaz carries the goal for (ACP); on one that holds the goal
+/// (Codex), its goal set again and no words (docs/90 3.10).
 #[gpui::test]
 fn a_relaunch_resends_a_running_goal_once(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-resend");
-    let root = folder(&state.2, true);
-    with_check(&root, "true");
-    let (factory, sent) = recording_factory_numbered(true);
-    let (baaz, vc, session) = session_with(cx, &root, factory);
-    // Left by an earlier run: last changed before this one began.
-    let goal = baaz_core::goals::Goal::new(&session, "codex", "all 15 imported", Some("true".into()), true, baaz_core::goals::limits_for(provider::BillingMode::Subscription), 1);
-    crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &goal).unwrap());
-    // And one this run set (another session's): never resent.
-    let mut own = baaz_core::goals::Goal::new("s-this-run", "codex", "x", None, true, baaz_core::goals::limits_for(provider::BillingMode::Subscription), baaz_core::clock::now_ms() as i64);
-    own.updated_at = baaz_core::clock::now_ms() as i64 + 1;
-    crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &own).unwrap());
-    for _ in 0..2 {
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.resume_goals_on_open(cx)));
-        vc.run_until_parked();
+    for (provider, native) in [(acp(), false), (ProviderId::Codex, true)] {
+        let state = lane_state(&format!("goal-resend-{}", provider.as_str()));
+        let root = folder(&state.2, true);
+        with_check(&root, "true");
+        let (factory, sent) = recording_factory_numbered(true);
+        let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, provider);
+        // Left by an earlier run: last changed before this one began.
+        let goal = baaz_core::goals::Goal::new(&session, provider.as_str(), "all 15 imported", Some("true".into()), native, baaz_core::goals::limits_for(provider::BillingMode::Subscription), 1);
+        crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &goal).unwrap());
+        // And one this run set (another session's): never resent.
+        let mut own = baaz_core::goals::Goal::new("s-this-run", provider.as_str(), "x", None, native, baaz_core::goals::limits_for(provider::BillingMode::Subscription), baaz_core::clock::now_ms() as i64);
+        own.updated_at = baaz_core::clock::now_ms() as i64 + 1;
+        crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &own).unwrap());
+        for _ in 0..2 {
+            vc.update(|_, cx| baaz.update(cx, |h, cx| h.resume_goals_on_open(cx)));
+            vc.run_until_parked();
+            vc.executor().advance_clock(std::time::Duration::from_secs(3));
+            vc.run_until_parked();
+        }
+        let count = |text: &str| sent.lock().unwrap().iter().filter(|s| s.0 == text).count();
+        let (continues, sets) = (count(crate::orchestra::CONTINUE_TEXT), count("goal:all 15 imported"));
+        assert_eq!((continues, sets), if native { (0, 1) } else { (1, 0) }, "{provider:?}: once");
+        let id = session.clone();
+        let stored = crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::load(&opened.conn, &id).unwrap()).flatten().unwrap();
+        assert!(stored.resent);
+        cleanup(&root, state);
     }
-    let resent = sent.lock().unwrap().iter().filter(|s| s.0 == crate::orchestra::CONTINUE_TEXT).count();
-    assert_eq!(resent, 1, "once");
-    let stored = crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::load(&opened.conn, &session).unwrap()).flatten().unwrap();
-    assert!(stored.resent);
-    cleanup(&root, state);
 }
 
 /// A turn of the session starts and keeps running.
@@ -915,6 +927,116 @@ fn a_muse_goal_held_for_its_check_is_set_only_when_the_check_fails(cx: &mut gpui
             _ => assert_eq!(goal_lines, vec![&format!("goal:`{check}` passes")], "{seen:#?}"),
         }
         assert!(!seen.iter().any(|s| s.starts_with("Baaz ran") || s.starts_with("Keep going")), "{seen:#?}");
+        cleanup(&root, state);
+    }
+}
+
+/// A Muse `session/tokenUsage` frame: the session's running total.
+fn muse_usage(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext, session: &str, turn: &str, total: u64) {
+    let frame = crate::session::wire_note(
+        "session/tokenUsage",
+        session,
+        serde_json::json!({"turnId": turn, "promptTokens": 0, "totalTokens": 0, "cumulative": {"promptTokens": total, "outputTokens": 0, "totalTokens": total}}),
+    );
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.apply(frame, cx)));
+    vc.run_until_parked();
+}
+
+/// docs/90 3.10 (F-119): quit while a Muse goal's first message runs, and
+/// relaunch. The held `goal/set` was stored with the goal row, so the
+/// reopened session sends it once — and no "Baaz restarted …" continue,
+/// which waited queued behind the turn Muse woke on its own resume. The
+/// turn the quit cut off is drawn ended (history is never a running turn).
+/// A turn Muse runs at the reopen is judged first: the goal goes at its
+/// end. The pill keeps what was spent across the quit; a usage wait's end
+/// sends Muse's goal, never words; a pause Muse refuses says so.
+#[gpui::test]
+fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
+    for muse_woke_a_turn in [false, true] {
+        let state = lane_state(&format!("goal-muse-quit-{muse_woke_a_turn}"));
+        let root = folder(&state.2, true);
+        let (factory, sent) = recording_factory_numbered(true);
+        let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+        let rt = runtime_of(&baaz, vc);
+        let condition = "README.md has a Testing section";
+        let goal_lines = |sent: &super::undo::Sent| sent_texts(sent).into_iter().filter(|s| s.starts_with("goal")).collect::<Vec<_>>();
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal(format!("Write it and keep going until {condition}"), cx)));
+        vc.run_until_parked();
+        muse_turn(&rt, vc, &session, "t-msg-1", None);
+        muse_usage(&rt, vc, &session, "t-msg-1", 37_000);
+        assert!(goal_lines(&sent).is_empty(), "held while the message's turn runs (3.9)");
+        let shown = |rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| {
+                let rt = rt.read(cx);
+                let goal = rt.goal.clone().expect("a goal");
+                crate::session::goals::pill_model(&goal, baaz_core::clock::now_ms() as i64, rt.store_totals()).expect("a pill").tokens.to_string()
+            })
+        };
+        assert_eq!(shown(&rt, vc), "37k");
+        // The minute's tick stores the goal as it stands; then Baaz quits.
+        let now = baaz_core::clock::now_ms() as i64;
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_tick(now, cx)));
+        vc.run_until_parked();
+        let id = session.clone();
+        let mut row = crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::load(&opened.conn, &id).unwrap()).flatten().expect("the stored goal");
+        assert_eq!(row.native_pending.as_deref(), Some(condition), "the held goal is stored with the row");
+        assert_eq!((row.totals_mark, row.seen_tokens), (Some(0), 37_000), "and what the pill showed");
+        // Left by the earlier run, ten minutes into the goal, and last
+        // changed before this run began.
+        row.updated_at = 1;
+        row.started_at = row.updated_at - 10 * 60_000;
+        crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &row).unwrap());
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.new_session(window, cx)));
+        vc.run_until_parked();
+        vc.update(|_, cx| baaz.update(cx, |h, _| h.registry.forget_where(|s| s == session)));
+        // The relaunch: the session reopens in the background.
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.resume_goals_on_open(cx)));
+        vc.run_until_parked();
+        assert!(sent_texts(&sent).iter().any(|s| *s == format!("resumed:{session}")), "{:#?}", sent_texts(&sent));
+        let reopened = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &session, cx)).expect("reopened");
+        assert_ne!(reopened, rt, "a new runtime, as after a relaunch");
+        // Its history: the message's turn, cut off by the quit, no end.
+        let cut = vec![provider::Delta::TurnStarted {
+            turn: aui_protocol::Turn::Assistant { id: "t-msg-1".into(), blocks: Vec::new(), meta: aui_protocol::TurnMeta::default(), timestamp: None },
+        }];
+        vc.update(|_, cx| reopened.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(session.clone()), deltas: cut }], cx)));
+        assert!(!vc.update(|_, cx| reopened.read(cx).turn_running()), "a turn that ended while Baaz was closed is not drawn running");
+        assert_eq!(shown(&reopened, vc), "37k", "the pill keeps what was spent before Muse's total is back (F-119: 0)");
+        if muse_woke_a_turn {
+            // F-119: Muse's resume woke a turn of its own.
+            muse_turn(&reopened, vc, &session, "t-inbox", None);
+        }
+        vc.executor().advance_clock(std::time::Duration::from_secs(3));
+        vc.run_until_parked();
+        if muse_woke_a_turn {
+            assert!(goal_lines(&sent).is_empty(), "never a goal set on a busy session: {:#?}", sent_texts(&sent));
+            muse_usage(&reopened, vc, &session, "t-inbox", 52_000);
+            assert_eq!(shown(&reopened, vc), "52k", "Muse's own total, counted from the stored mark");
+            muse_turn(&reopened, vc, &session, "t-inbox", Some("The tests pass."));
+        }
+        assert_eq!(goal_lines(&sent), vec![format!("goal:{condition}")], "the held goal, once");
+        assert!(!sent_texts(&sent).iter().any(|s| s == crate::orchestra::CONTINUE_TEXT || s.starts_with("Keep going")), "no words of Baaz's: {:#?}", sent_texts(&sent));
+        let goal = goal_of(&reopened, vc);
+        assert_eq!((goal.state, goal.native_pending.clone(), goal.resent), (GoalState::Running, None, true));
+        assert!(goal.elapsed(baaz_core::clock::now_ms() as i64).starts_with("10m"), "the time before the quit kept, the hours closed not counted: {}", goal.elapsed(baaz_core::clock::now_ms() as i64));
+        if !muse_woke_a_turn {
+            cleanup(&root, state);
+            continue;
+        }
+        // A usage limit on Muse: its end sets Muse's goal again, no words.
+        vc.update(|_, cx| reopened.update(cx, |rt, cx| rt.wait_goal_for_usage(1, cx)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_tick(2, cx)));
+        vc.run_until_parked();
+        assert_eq!(goal_lines(&sent), vec![format!("goal:{condition}"), format!("goal:{condition}")]);
+        assert!(!sent_texts(&sent).iter().any(|s| s.starts_with("Keep going") || s == crate::orchestra::CONTINUE_TEXT), "{:#?}", sent_texts(&sent));
+        // A pause Muse refuses (it holds no goal): the pill says so.
+        sent.lock().unwrap().push(("refuse:goal-paused".into(), String::new()));
+        vc.update(|_, cx| reopened.update(cx, |rt, cx| rt.pause_goal(Some("Paused by you.".into()), cx)));
+        vc.run_until_parked();
+        let goal = goal_of(&reopened, vc);
+        assert_eq!((goal.state, goal.reason.as_deref()), (GoalState::Paused, Some(crate::session::goals::PAUSE_REFUSED)));
+        let pill = crate::session::goals::pill_model(&goal, 0, 0).expect("a pill");
+        assert_eq!(pill.check.as_deref(), Some(crate::session::goals::PAUSE_REFUSED));
         cleanup(&root, state);
     }
 }

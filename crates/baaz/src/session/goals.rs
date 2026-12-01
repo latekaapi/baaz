@@ -30,6 +30,16 @@ use super::{RuntimeEvent, SessionEvent, SessionRuntime};
 /// sends; the transcript draws it by this prefix (`crate::transcript`).
 pub(crate) const GOAL_STOPPED_PREFIX: &str = "Goal stopped: ";
 
+/// The pill's line when the provider had no goal to pause (docs/90 3.10):
+/// nothing more is sent, and Resume sets the goal again. No provider name
+/// (rule 14).
+pub(crate) const PAUSE_REFUSED: &str = "Paused here. The agent held no goal to pause; Resume sets it again.";
+
+/// How long a reopened session's own events get to land (a turn the
+/// provider woke on the resume) before Baaz sets a goal on it: never a
+/// goal set on a busy session, which nothing probed (docs/90 3.9, 3.10).
+const REOPEN_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Whether `text` is one of the messages a goal sends on its own (its
 /// first words, a continue, a failing check, a provider's `/goal`).
 fn is_goal_message(text: &str) -> bool {
@@ -168,6 +178,9 @@ impl SessionRuntime {
             if let Some(goal) = self.goal.as_mut() {
                 goal.native_pending = held;
             }
+            // Stored with it (docs/90 3.10): a quit during the message
+            // keeps the goal the provider has not had yet.
+            self.save_goal(cx);
         }
         cx.emit(RuntimeEvent::BannerChanged);
         cx.emit(SessionEvent::GoalChanged);
@@ -245,7 +258,7 @@ impl SessionRuntime {
         self.save_goal(cx);
         let provider = self.provider_kind();
         if provider.has(provider::ProviderTrait::GoalCommand) && !held {
-            self.send_goal_command(Some(native), true, cx);
+            self.send_pause_command(native, cx);
         }
         if self.turn_running() && !provider.has(provider::ProviderTrait::GoalQueuesMessages) {
             self.stop_turn_without_retract(cx);
@@ -502,27 +515,98 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::BannerChanged);
     }
 
-    /// The wait is over: the goal runs again.
+    /// The wait is over: the goal runs again. A provider that holds the
+    /// goal (Codex, Muse) has its own goal set again, which wakes its turn:
+    /// no words of Baaz's, which would wait queued behind that turn
+    /// (docs/90 3.10, F-118 addendum). Elsewhere the continue goes.
     pub(crate) fn end_usage_wait(&mut self, cx: &mut Context<Self>) {
+        let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
         let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::UsageWait) else { return };
         goal.state = GoalState::Running;
         goal.resume_at = None;
         goal.reason = None;
         let text = goal.continue_text(None);
+        let objective = goal.native_pending.take().unwrap_or_else(|| goal.native_text());
         self.save_goal(cx);
-        self.send_or_queue(text, cx);
+        if goal_command {
+            self.send_goal_command(Some(objective), false, cx);
+        } else {
+            self.send_or_queue(text, cx);
+        }
         cx.emit(RuntimeEvent::BannerChanged);
+    }
+
+    /// docs/85 15.6, docs/90 3.10 (F-119): a goal the last run left
+    /// running, on the runtime that reopened its session. A provider that
+    /// holds the goal (Codex, Muse) gets no words of Baaz's — the restart's
+    /// "Continue from where you stopped" waited queued behind the turn Muse
+    /// woke on its own resume — but its goal, set once the reopened
+    /// session's own events have landed and only on an idle session: a
+    /// turn running then is judged at its end like any goal turn, and a
+    /// goal still held goes then ([`Self::goal_turn_ended`]). Elsewhere
+    /// the held `/goal` goes, else the continue. A goal waiting out a usage
+    /// limit just comes back; its tick resumes it.
+    pub(crate) fn carry_goal_after_restart(&mut self, goal: Goal, cx: &mut Context<Self>) {
+        let running = goal.state == GoalState::Running;
+        self.goal = Some(goal);
+        if running && self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
+            self.save_goal(cx);
+            self.tasks.push(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REOPEN_SETTLE).await;
+                let _ = this.update(cx, |rt, cx| rt.set_native_goal_if_idle(cx));
+            }));
+        } else if running {
+            let held = self.goal.as_mut().and_then(|g| g.native_pending.take());
+            self.save_goal(cx);
+            self.send_or_queue(held.unwrap_or_else(|| crate::orchestra::CONTINUE_TEXT.to_owned()), cx);
+        } else {
+            self.save_goal(cx);
+        }
+        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(SessionEvent::GoalChanged);
+    }
+
+    /// The reopened session has settled: with no turn running, the
+    /// provider's goal is set (the held objective, else the goal's own
+    /// words), which wakes its turn (probed, docs/90-evidence/3.8).
+    pub(crate) fn set_native_goal_if_idle(&mut self, cx: &mut Context<Self>) {
+        if self.turn_running() || self.submitting {
+            return;
+        }
+        let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
+        let objective = goal.native_pending.take().unwrap_or_else(|| goal.native_text());
+        self.save_goal(cx);
+        self.send_goal_command(Some(objective), false, cx);
     }
 
     /// Write the record (stamped now) off the UI thread.
     pub(crate) fn save_goal(&mut self, cx: &mut Context<Self>) {
+        let session_total = self.store.side().totals.total_tokens;
         let Some(goal) = self.goal.as_mut() else { return };
         goal.updated_at = now();
+        goal.note_shown(session_total);
         let goal = goal.clone();
         cx.background_spawn(async move {
             crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &goal).ok());
         })
         .detach();
+    }
+
+    /// The provider's goal paused. A provider that holds no goal to pause
+    /// refuses (F-119: Muse's `missing_goal` after a relaunch lost its
+    /// `goal/set`): the pill says so rather than a plain "Paused", and
+    /// Resume sets the goal again (a goal the provider does not hold
+    /// paused is set, never resumed: `provider_muse::translate`).
+    fn send_pause_command(&mut self, objective: String, cx: &mut Context<Self>) {
+        let command = provider::Command::SetGoal { request_id: provider::new_request_id(), session_id: self.session_id.clone(), objective: Some(objective), paused: true };
+        self.provider_send(command, cx, |this, result, cx| {
+            let Err(error) = result else { return };
+            crate::baaz_log!("goal: the provider refused its goal ({error})");
+            let Some(goal) = this.goal.as_mut().filter(|g| g.state == GoalState::Paused) else { return };
+            goal.reason = Some(PAUSE_REFUSED.to_owned());
+            this.save_goal(cx);
+            cx.emit(RuntimeEvent::BannerChanged);
+        });
     }
 
     fn send_goal_command(&mut self, objective: Option<String>, paused: bool, cx: &mut Context<Self>) {

@@ -1174,7 +1174,8 @@ pub(crate) fn proof_for(text: &str) -> Proof {
 }
 
 /// What a resumed worker is told after a restart (docs/85 14.1, 15.6):
-/// never the original prompt again.
+/// never the original prompt again. A goal on a provider that holds it
+/// natively gets its goal set again instead (docs/90 3.10).
 pub(crate) const CONTINUE_TEXT: &str = "Baaz restarted while you were working. Continue from where you stopped.";
 
 impl Harness {
