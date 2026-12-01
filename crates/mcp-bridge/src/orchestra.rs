@@ -16,7 +16,8 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     calling report, or escalate when blocked. A worker's change reaches this folder only through task_land: never \
     copy, apply or merge it by hand. When task_land stops on the person's uncommitted files, ask the person with the \
     choices it returns; a reviewer's findings go back to the writer with task_send (or a fix-up task), never into \
-    this folder by you. To open a session that works on its own, nested under yours \
+    this folder by you. Never edit a file the person has uncommitted changes in while you have tasks open: that \
+    work is theirs; have the writer change it on its branch and let task_land ask. To open a session that works on its own, nested under yours \
     (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent).";
 
 /// The tools, in contract order.
@@ -168,6 +169,8 @@ mod tests {
         assert!(description.contains("never copy, apply or merge it by hand"), "{description}");
         assert!(description.contains("skip_paths"));
         assert!(INSTRUCTIONS.contains("only through task_land: never copy, apply or merge it by hand"), "{INSTRUCTIONS}");
+        // docs/90 5.12 (F-137): the lead's own edits stay out of the person's uncommitted files.
+        assert!(INSTRUCTIONS.contains("Never edit a file the person has uncommitted changes in"), "{INSTRUCTIONS}");
         assert!(INSTRUCTIONS.contains("go back to the writer with task_send"));
     }
 }

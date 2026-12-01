@@ -1586,7 +1586,7 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             out.push_str("\n    it did not call report: its last reply was taken as its report");
         }
     }
-    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). A reviewer's findings go back to the writer with task_send, not into this folder.");
+    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
     out
 }
 
