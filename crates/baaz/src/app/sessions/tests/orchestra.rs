@@ -38,8 +38,10 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
     let (worker, of) = workers.iter().next().map(|(w, t)| (w.clone(), t.clone())).expect("a worker was started");
     assert_eq!(of, task);
     assert_ne!(worker, lead, "the worker is a session of its own");
-    let prompt = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|t| t.starts_with("Write hello.txt")).expect("the worker got its task");
+    let prompt = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|t| baaz_core::origin::words(t).starts_with("Write hello.txt")).expect("the worker got its task");
     assert!(prompt.contains("1. the tests pass") && prompt.contains("call the `report` tool"), "{prompt}");
+    // docs/90 5.4: the brief is the lead's words, framed as such.
+    assert!(prompt.starts_with("From your lead (the session that gave you this task") && prompt.contains(&format!("session {lead})")), "{prompt}");
 
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_status", serde_json::json!({})));
     let row = &out["result"]["tasks"][0];
@@ -205,7 +207,7 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     settle(vc);
     let t = status_of(&write);
     assert_eq!((t.status, t.fixups), (baaz_core::tasks::Status::Running, 1), "{:?}", t.verdict);
-    assert!(sent.lock().unwrap().iter().any(|s| s.0.starts_with("Baaz checked your work and it is not done yet") && s.0.contains("there is no commit")));
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.starts_with("From Baaz (not the user): Baaz checked your work and it is not done yet") && s.0.contains("there is no commit")));
     assert_eq!(wakes(&sent), 0, "the lead is not woken by a fix-up");
     // Committed: it passes, and the review starts by itself.
     commit_in(t.worktree.as_deref().expect("a worktree"), "questions.md", "1. What?\n");
@@ -232,7 +234,7 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.answer_escalation(&card, aui_protocol::Answer { selected: vec![1], other: None }, cx)));
     settle(vc);
     assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Running);
-    assert!(sent.lock().unwrap().iter().any(|s| s.0 == "The person answered your question: Drop"));
+    assert!(sent.lock().unwrap().iter().any(|s| s.0 == "From Baaz (not the user): The person answered your question: Drop"));
     let worker_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &reviewer, cx).unwrap());
     assert!(vc.update(|_, cx| worker_rt.read(cx).escalation_of_any()).is_none(), "the worker's card settled too");
 
@@ -249,7 +251,7 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     settle(vc);
     assert_eq!(status_of(&import).status, baaz_core::tasks::Status::Passed);
     assert_eq!(wakes(&sent), 1, "the lead wakes once, when every task has settled");
-    let wake = sent.lock().unwrap().iter().find(|s| s.0.starts_with("From Baaz")).unwrap().0.clone();
+    let wake = sent.lock().unwrap().iter().find(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).unwrap().0.clone();
     assert!(wake.contains("Write 15 questions") && wake.contains("15 questions written — not proven") && wake.contains("the tests pass — met"), "{wake}");
     // docs/90 1.8 (F-092): the wake carried every result, so the ended
     // workers let go of their CLIs — none is live in the window any more.
@@ -298,7 +300,7 @@ fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
     settle(vc);
     let builder = worker_of(&baaz, vc, &build);
     let helper = worker_of(&baaz, vc, &other);
-    let brief = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|t| t.starts_with("Build habit packs")).expect("the brief");
+    let brief = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|t| baaz_core::origin::words(t).starts_with("Build habit packs")).expect("the brief");
     assert!(brief.contains("your lead may revise them") && !brief.contains("you cannot change them"), "{brief}");
 
     // The lead's steer reads as its lead's; a peer's as another session's.
@@ -368,7 +370,7 @@ fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAp
     assert_eq!(row.effort.as_deref(), Some("xhigh"));
     assert!(row.scope.is_empty() && row.inputs.iter().any(|i| i == "Look at: src/packs.ts, src/"), "{:?} {:?}", row.scope, row.inputs);
     let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
-    let brief = seen.iter().position(|t| t.starts_with("Review the pack code")).expect("the brief went");
+    let brief = seen.iter().position(|t| baaz_core::origin::words(t).starts_with("Review the pack code")).expect("the brief went");
     assert!(seen[..brief].iter().any(|t| t == "effort:xhigh"), "the effort rides the first send: {seen:#?}");
     assert!(seen[brief].contains("Look at: src/packs.ts, src/"), "{}", seen[brief]);
 

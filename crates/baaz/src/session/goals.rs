@@ -43,6 +43,8 @@ const REOPEN_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 /// Whether `text` is one of the messages a goal sends on its own (its
 /// first words, a continue, a failing check, a provider's `/goal`).
 fn is_goal_message(text: &str) -> bool {
+    // A continue or a failing check is framed as Baaz's (docs/90 5.4).
+    let text = baaz_core::origin::words(text);
     matches!(typed(text), Some(Typed::Set(_)))
         || text.starts_with("Work toward this goal until it is met: ")
         || text.starts_with("Keep going until the goal is met: ")

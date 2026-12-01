@@ -283,7 +283,9 @@ pub fn label_ladder<'a>(
         .or_else(|| pick(meta.and_then(|m| m.handoff_title.as_deref())))
         .or_else(|| pick(meta.and_then(|m| m.generated_title.as_deref())))
         .or_else(|| pick(wire.and_then(|w| w.title.as_deref())))
-        .or_else(|| pick(wire.and_then(|w| w.first_user_prompt.as_deref())))
+        // A first message from a lead or from Baaz labels the row by its
+        // own words (docs/90 5.4).
+        .or_else(|| pick(wire.and_then(|w| w.first_user_prompt.as_deref()).map(crate::origin::words)))
         .or_else(|| index.and_then(IndexEntry::label))
         .or_else(|| pick(meta.and_then(|m| m.derived_title.as_deref())))
 }

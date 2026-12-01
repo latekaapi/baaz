@@ -1118,6 +1118,17 @@ def _jump_entry(*extra, steps="wait:1500;wheel:300;wait:800"):
             "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-jump-state-")}}
 
 
+# docs/90 5.4 (rule 35): a worker's transcript where only one message is the
+# person's: its lead's brief and steer, Baaz's fix message and another
+# session's message each draw as one quiet row naming the sender.
+ENTRIES.update({
+    "transcript-origin-rows":  {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/msp/synthetic-origin-rows.jsonl",
+                                         "--steps", "wait:1500;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-origin-state-")}},
+})
+
+
 # docs/82 5.5 (product parity): the new states, each offline. Expected to
 # change with this row on purpose — rebaseline on main after merge, never
 # to silence a finding.

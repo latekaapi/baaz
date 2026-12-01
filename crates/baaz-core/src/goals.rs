@@ -399,13 +399,14 @@ impl Goal {
     /// The message that keeps a goal going after a turn ends short of it:
     /// the failing check's tail when there is one.
     pub fn continue_text(&self, failing: Option<(&str, &str)>) -> String {
-        match failing {
+        // docs/90 5.4: Baaz's words, drawn as "From Baaz", never the person's.
+        crate::origin::from_baaz(&match failing {
             Some((command, tail)) => format!(
                 "Baaz ran `{command}` and it fails:\n```\n{tail}\n```\nKeep going until the goal is met: {}",
                 self.condition
             ),
             None => format!("Keep going until the goal is met: {}", self.condition),
-        }
+        })
     }
 
     /// What the agent is told with the person's next message after the

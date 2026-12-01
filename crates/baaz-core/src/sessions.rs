@@ -445,7 +445,9 @@ pub fn shell_title(command: &str) -> Option<String> {
 /// ([`crate::sidebar::one_line`]).
 pub fn first_user_title(submissions: &[&str], turns: &[aui_protocol::Turn]) -> Option<String> {
     fn first_line(text: &str) -> Option<&str> {
-        let line = text.lines().next().map(str::trim).unwrap_or("");
+        // A worker's brief or a message from Baaz is named by its own words,
+        // never by its frame (docs/90 5.4).
+        let line = crate::origin::words(text).lines().next().map(str::trim).unwrap_or("");
         (!line.is_empty()).then_some(line)
     }
     let said = submissions

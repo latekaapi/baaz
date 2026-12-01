@@ -557,7 +557,8 @@ impl Harness {
         self.terminal_service.set_worker_lead(&session, Some(&lead));
         task.worker_session = Some(session.clone());
         let _ = task.move_to(Status::Running, now());
-        let prompt = core::worker_prompt(&task);
+        // docs/90 5.4: the brief is the lead's, drawn as "From your lead".
+        let prompt = baaz_core::origin::lead_brief(&task.lead_session, &core::worker_prompt(&task));
         let lead_for_block = task.lead_session.clone();
         let effort = task.effort.as_deref().and_then(baaz_core::projects::parse_effort);
         if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
@@ -1028,7 +1029,7 @@ impl Harness {
                     }
                 }
                 if let Some(runtime) = task.worker_session.as_deref().and_then(|w| this.registry.find_runtime(this.active.as_ref(), w, cx)) {
-                    runtime.update(cx, |rt, cx| rt.send_or_queue(format!("The person answered your question: {words}"), cx));
+                    runtime.update(cx, |rt, cx| rt.send_or_queue(baaz_core::origin::from_baaz(&format!("The person answered your question: {words}")), cx));
                 }
             });
         })
@@ -1419,7 +1420,7 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Op
         task.prodded = None;
         let _ = task.move_to(Status::Running, at);
         let tail_block = if short_tail.is_empty() { String::new() } else { format!("\nThe end of the check's output:\n```\n{short_tail}\n```") };
-        let message = format!("Baaz checked your work and it is not done yet:\n- {}{tail_block}\nFix it, commit, and call report again.", failures.join("\n- "));
+        let message = baaz_core::origin::from_baaz(&format!("Baaz checked your work and it is not done yet:\n- {}{tail_block}\nFix it, commit, and call report again.", failures.join("\n- ")));
         return (task, Some(message));
     }
     let _ = task.move_to(Status::NeedsYou, at);
@@ -1543,7 +1544,7 @@ pub(crate) fn proof_for(text: &str) -> Proof {
 /// What a resumed worker is told after a restart (docs/85 14.1, 15.6):
 /// never the original prompt again. A goal on a provider that holds it
 /// natively gets its goal set again instead (docs/90 3.10).
-pub(crate) const CONTINUE_TEXT: &str = "Baaz restarted while you were working. Continue from where you stopped.";
+pub(crate) const CONTINUE_TEXT: &str = "From Baaz (not the user): Baaz restarted while you were working. Continue from where you stopped.";
 
 impl Harness {
     /// docs/85 14.1: the reconcile when the app opens — every pending

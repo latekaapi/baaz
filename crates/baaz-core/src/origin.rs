@@ -91,6 +91,18 @@ pub fn parse(text: &str) -> Option<(Origin, &str)> {
     None
 }
 
+/// `text`'s own words: after its frame when it has one, else all of it.
+/// What a title or a row label reads (a worker's brief is named by its
+/// task, never "From your lead …").
+pub fn words(text: &str) -> &str {
+    parse(text).map_or(text, |(_, body)| body)
+}
+
+/// A worker's brief from its lead, the session `lead` (docs/90 5.4).
+pub fn lead_brief(lead: &str, brief: &str) -> String {
+    format!("{LEAD}; session {lead}). Your task:\n\n{brief}")
+}
+
 /// The first line of a message's words, for its one-line row.
 pub fn first_line(words: &str) -> &str {
     words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
@@ -118,6 +130,11 @@ mod tests {
         assert_eq!(origin, Origin::Session { title: "Deploy 'prod'".into(), session: Some("s-peer".into()) });
         assert_eq!(first_line(body), "The go-ahead.");
         assert_eq!(origin.label(), "Message from Deploy 'prod'");
+
+        let brief = lead_brief("s-lead", "Write hello.txt");
+        assert_eq!(parse(&brief).unwrap(), (Origin::Lead { session: Some("s-lead".into()) }, "Write hello.txt"));
+        assert_eq!(words(&brief), "Write hello.txt");
+        assert_eq!(words("plain words"), "plain words");
 
         // The older frame (no id) still reads as a session's.
         let old = "From session \"Designing\" (an agent, not the user): Scope addition";

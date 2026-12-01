@@ -64,7 +64,7 @@ fn a_goal_from_the_message_runs_the_check_and_ends_met(cx: &mut gpui::TestAppCon
     let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
     assert!(seen.iter().any(|s| s == "goal:the tests pass"), "the native goal is the condition as typed: {seen:#?}");
     assert!(seen.iter().any(|s| s == "Fix the date parser and keep going until the tests pass."), "{seen:#?}");
-    let continued: Vec<&String> = seen.iter().filter(|s| s.starts_with("Baaz ran `test -f done.txt")).collect();
+    let continued: Vec<&String> = seen.iter().filter(|s| baaz_core::origin::words(s).starts_with("Baaz ran `test -f done.txt")).collect();
     assert_eq!(continued.len(), 1, "one message with the failing tail: {seen:#?}");
     assert!(continued[0].contains("not yet") && continued[0].ends_with("Keep going until the goal is met: the tests pass"));
     let goal = goal_of(&rt, vc);
@@ -121,7 +121,7 @@ fn the_same_failure_three_turns_running_blocks_the_goal(cx: &mut gpui::TestAppCo
     let goal = goal_of(&rt, vc);
     assert_eq!(goal.state, GoalState::Blocked, "{goal:?}");
     assert!(goal.reason.as_deref().unwrap().contains("failed the same way 3 turns running"));
-    let messages = sent.lock().unwrap().iter().filter(|s| s.0.starts_with("Baaz ran")).count();
+    let messages = sent.lock().unwrap().iter().filter(|s| baaz_core::origin::words(&s.0).starts_with("Baaz ran")).count();
     assert_eq!(messages, 2, "the first two failures are sent; the third blocks");
     cleanup(&root, state);
 }
@@ -436,7 +436,7 @@ fn the_goal_loop_waits_for_the_person_and_never_answers_for_them(cx: &mut gpui::
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, acp());
     let rt = runtime_of(&baaz, vc);
-    let continues = |sent: &super::undo::Sent| sent_texts(sent).iter().filter(|s| s.starts_with("Keep going until the goal is met")).count();
+    let continues = |sent: &super::undo::Sent| sent_texts(sent).iter().filter(|s| baaz_core::origin::words(s).starts_with("Keep going until the goal is met")).count();
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the glossary and keep going until all 12 terms are in".into(), cx)));
     vc.run_until_parked();
     // 1. A question card left open.
@@ -619,7 +619,7 @@ fn a_goal_nothing_can_judge_works_on_until_the_person_stops_it(cx: &mut gpui::Te
     assert!(goal.judged_by_person);
     let pill = crate::session::goals::pill_model(&goal, goal.started_at, 0).expect("a pill");
     assert_eq!(pill.check.as_deref(), Some("Stop it when you are satisfied"));
-    assert_eq!(sent_texts(&sent).iter().filter(|s| s.starts_with("Keep going until the goal is met")).count(), 1);
+    assert_eq!(sent_texts(&sent).iter().filter(|s| baaz_core::origin::words(s).starts_with("Keep going until the goal is met")).count(), 1);
     // Its ceiling still stops it.
     vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal.as_mut().unwrap().limits = baaz_core::goals::Limits { minutes: 600, tokens: 1 }));
     finish_turn(&rt, vc, 2, "Six terms in.");
@@ -647,7 +647,7 @@ fn a_muse_goal_is_muses_own(cx: &mut gpui::TestAppContext) {
     let seen = sent_texts(&sent);
     let goal_lines: Vec<&String> = seen.iter().filter(|s| s.starts_with("goal")).collect();
     assert_eq!(goal_lines, vec!["goal:the glossary has 12 terms", "goal-paused:the glossary has 12 terms", "goal:the glossary has 12 terms"], "{seen:#?}");
-    assert!(!seen.iter().any(|s| s.starts_with("Work toward this goal") || s.starts_with("Keep going until the goal is met")), "Muse wakes its own turns: {seen:#?}");
+    assert!(!seen.iter().any(|s| s.starts_with("Work toward this goal") || baaz_core::origin::words(s).starts_with("Keep going until the goal is met")), "Muse wakes its own turns: {seen:#?}");
     assert_eq!(goal_of(&rt, vc).state, GoalState::Running, "a turn's end is not Muse's verdict");
     let event = provider::ProviderEvent::GoalStatus { session_id: session.clone(), status: "complete".into() };
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
@@ -1015,7 +1015,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
             muse_turn(&reopened, vc, &session, "t-inbox", Some("The tests pass."));
         }
         assert_eq!(goal_lines(&sent), vec![format!("goal:{condition}")], "the held goal, once");
-        assert!(!sent_texts(&sent).iter().any(|s| s == crate::orchestra::CONTINUE_TEXT || s.starts_with("Keep going")), "no words of Baaz's: {:#?}", sent_texts(&sent));
+        assert!(!sent_texts(&sent).iter().any(|s| s == crate::orchestra::CONTINUE_TEXT || baaz_core::origin::words(s).starts_with("Keep going")), "no words of Baaz's: {:#?}", sent_texts(&sent));
         let goal = goal_of(&reopened, vc);
         assert_eq!((goal.state, goal.native_pending.clone(), goal.resent), (GoalState::Running, None, true));
         assert!(goal.elapsed(baaz_core::clock::now_ms() as i64).starts_with("10m"), "the time before the quit kept, the hours closed not counted: {}", goal.elapsed(baaz_core::clock::now_ms() as i64));
@@ -1028,7 +1028,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_tick(2, cx)));
         vc.run_until_parked();
         assert_eq!(goal_lines(&sent), vec![format!("goal:{condition}"), format!("goal:{condition}")]);
-        assert!(!sent_texts(&sent).iter().any(|s| s.starts_with("Keep going") || s == crate::orchestra::CONTINUE_TEXT), "{:#?}", sent_texts(&sent));
+        assert!(!sent_texts(&sent).iter().any(|s| baaz_core::origin::words(s).starts_with("Keep going") || s == crate::orchestra::CONTINUE_TEXT), "{:#?}", sent_texts(&sent));
         // A pause Muse refuses (it holds no goal): the pill says so.
         sent.lock().unwrap().push(("refuse:goal-paused".into(), String::new()));
         vc.update(|_, cx| reopened.update(cx, |rt, cx| rt.pause_goal(Some("Paused by you.".into()), cx)));

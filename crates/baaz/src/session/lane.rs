@@ -5842,6 +5842,38 @@ mod tests {
         });
     }
 
+    /// docs/90 5.4 (rule 35): a message Baaz delivers (a lead's steer, a
+    /// fix message) is sent framed; the optimistic row and the provider's
+    /// echo of it are one turn — never a second bubble — on Codex and on
+    /// Claude Code, and that one turn reads as its sender's.
+    #[gpui::test]
+    fn a_delivered_message_and_its_echo_are_one_origin_row(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Delta, Turn};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        for provider in ["codex", "claude-code"] {
+            let vc = cx.add_empty_window();
+            let (adapter, _handle) = RecordingProvider::new();
+            let (view, tx) = open_recording_view(vc, "s-1", provider, adapter);
+            let framed = baaz_core::origin::from_lead("s-lead", "Also import packs from a URL.");
+            vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_or_queue(framed.clone(), cx))));
+            vc.run_until_parked();
+            tx.unbounded_send(provider::ProviderEvent::Deltas {
+                session_id: Some("s-1".to_owned()),
+                deltas: vec![Delta::TurnStarted { turn: Turn::User { id: "u-echo".into(), text: framed.clone(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } }],
+            })
+            .expect("lane open");
+            vc.run_until_parked();
+            vc.update(|_, cx| {
+                let rt = view.read(cx).rt(cx);
+                let users: Vec<&Turn> = rt.session().expect("a session").turns.iter().filter(|t| matches!(t, Turn::User { .. })).collect();
+                assert_eq!(users.len(), 1, "{provider}: the echo replaced the sent row, never a second: {users:?}");
+                assert_eq!(users[0].id(), "u-echo", "{provider}");
+                let Turn::User { text, .. } = users[0] else { unreachable!() };
+                assert!(matches!(baaz_core::origin::parse(text), Some((baaz_core::origin::Origin::Lead { .. }, _))), "{provider}: drawn as the lead's");
+            });
+        }
+    }
+
     /// docs/90 1.4, F-019 (live, Gate 1): Codex draws nothing of a turn
     /// until an item completes, so when the person steers, the running turn
     /// is still empty and their sent bubble already sits below it. The

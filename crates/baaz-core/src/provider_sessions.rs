@@ -283,7 +283,9 @@ pub fn note_first_prompt(
     session_id: &str,
     prompt: &str,
 ) -> bool {
-    let prompt = prompt.trim();
+    // A worker's brief or Baaz's message names the row by its own words,
+    // never by its frame (docs/90 5.4).
+    let prompt = crate::origin::words(prompt).trim();
     if prompt.is_empty() || !store.contains_key(session_id) {
         return false;
     }

@@ -1643,6 +1643,12 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             if row != 0 {
                 return div().into_any_element();
             }
+            // docs/90 5.4 (rule 35): words Baaz, a lead or another session
+            // sent are not the person's bubble — one line saying who sent
+            // them, no Edit, no Branch.
+            if let Some((origin, body)) = baaz_core::origin::parse(text) {
+                return origin_row(id, &origin, body, folds, cx);
+            }
             // D4: what went out with the turn — Baaz's own record first (it
             // keeps the pictures' paths), else what the wire echoed.
             let sent = folds.sent.get(id);
@@ -2008,6 +2014,48 @@ fn handoff_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElement
         }
         _ => row.into_any_element(),
     }
+}
+
+/// docs/90 5.4 (rule 35, concept 5): a message the person did not write —
+/// from Baaz, from the worker's lead, from another session — as one quiet
+/// row: who sent it, then its first line; a click shows the whole message
+/// and, when the sender is a session, a link to it. It carries no Edit and
+/// no Branch: those are for the person's own words.
+fn origin_row(id: &str, origin: &baaz_core::origin::Origin, body: &str, folds: &Folds, cx: &mut App) -> AnyElement {
+    use aui_tokens::ActiveAui;
+    let p = cx.aui().colors;
+    let key = format!("{id}:origin");
+    let open = folds.toggled.contains(&key);
+    let who = origin.label();
+    let first = baaz_core::origin::first_line(body).to_owned();
+    let mut words = v_flex().w_full().gap(px(aui_tokens::scale::SP_2)).pb(px(aui_tokens::scale::SP_2)).text_color(p.fg_muted).child(div().w_full().whitespace_normal().child(body.to_owned()));
+    if let (Some(sender), Some(handoff)) = (origin.session().map(str::to_owned), &folds.handoff) {
+        let open_sender = handoff.open.clone();
+        let label = match origin {
+            baaz_core::origin::Origin::Lead { .. } => "Open your lead".to_owned(),
+            _ => "Open the session that sent this".to_owned(),
+        };
+        aui::data::record_ax_label(&label);
+        words = words.child(
+            div()
+                .id(SharedString::from(format!("{id}:origin-sender")))
+                .flex_none()
+                .underline()
+                .cursor_pointer()
+                .hover(|style| style.text_color(p.ink))
+                .role(gpui::Role::Link)
+                .aria_label(label.clone())
+                .on_click(move |_, window, cx| open_sender(sender.clone(), window, cx))
+                .child(label),
+        );
+    }
+    aui::transcript::quiet_row(SharedString::from(key.clone()), open)
+        .part(div().flex_none().text_color(p.ink).child(who.clone()))
+        .part(div().min_w_0().overflow_hidden().text_ellipsis().child(format!("· {first}")))
+        .label(format!("{who}: {first}. Show the whole message."))
+        .on_toggle(fold_toggle(&key, folds))
+        .body(words)
+        .into_any_element()
 }
 
 /// A skill load's quiet one-line row (D63): muted text, no card chrome, no
@@ -3382,6 +3430,61 @@ mod tests {
             undone: Rc::new(HashMap::new()),
             find_marks: Rc::new(HashMap::new()),
         }
+    }
+
+    /// docs/90 5.4 (rule 35): a message the person did not write draws as
+    /// one row naming its sender — its first line, a link to the sending
+    /// session once opened — with no Edit and no Branch; the person's own
+    /// words keep their bubble and its actions.
+    #[gpui::test]
+    fn a_message_the_person_did_not_write_draws_as_one_row_without_edit_or_branch(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let folds = |open: Option<&str>| {
+            let mut folds = quiet_folds();
+            folds.branchable = true;
+            folds.user_action = Some(Rc::new(|_: String, _: String, _: UserTurnAction, _: &mut Window, _: &mut App| {}));
+            folds.handoff = Some(HandoffCards { open: Rc::new(|_: String, _: &mut Window, _: &mut App| {}), cancel: Rc::new(|_: String, _: &mut Window, _: &mut App| {}) });
+            folds.toggled = Rc::new(open.map(|key| HashSet::from([key.to_owned()])).unwrap_or_default());
+            folds
+        };
+        let user = |id: &str, text: String| Turn::User { id: id.into(), text, attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+        struct RowProbe {
+            turn: Turn,
+            folds: Folds,
+        }
+        impl gpui::Render for RowProbe {
+            fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                v_flex().w(px(720.)).child(turn_row(&self.turn, 0, true, &self.folds, window, cx))
+            }
+        }
+        let mut draw = |turn: Turn, open: Option<&'static str>| -> Vec<String> {
+            aui::data::arm_ax_probe(true);
+            let probe = RowProbe { turn, folds: folds(open) };
+            vc.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(400.)), move |_, cx| cx.new(|_| probe).into_any_element());
+            vc.run_until_parked();
+            let labels = aui::data::take_ax_labels();
+            aui::data::arm_ax_probe(false);
+            labels
+        };
+        let mine = |labels: &[String]| labels.iter().any(|l| l == "Edit message") && labels.iter().any(|l| l == "Branch from here");
+        let person = draw(user("u-0", "Build habit packs".into()), None);
+        assert!(mine(&person), "the person's bubble keeps Edit and Branch: {person:?}");
+        for (text, who) in [
+            (baaz_core::origin::from_lead("s-lead", "Also make sure packs import from a URL.\nKeep JSON."), "From your lead"),
+            (baaz_core::origin::from_baaz("Baaz checked your work and it is not done yet"), "From Baaz"),
+            (baaz_core::origin::from_session("Deploy", "s-deploy", "The go-ahead arrived."), "Message from Deploy"),
+        ] {
+            let labels = draw(user("u-1", text.clone()), None);
+            assert!(!labels.iter().any(|l| l == "Edit message" || l == "Branch from here" || l == "Copy message"), "{who}: no bubble actions: {labels:?}");
+            let first = baaz_core::origin::first_line(baaz_core::origin::words(&text)).to_owned();
+            assert!(labels.contains(&format!("{who}: {first}. Show the whole message.")), "{who}: one row naming its sender: {labels:?}");
+        }
+        // Opened, the row links to the session that sent it.
+        let opened = draw(user("u-1", baaz_core::origin::from_lead("s-lead", "Also URLs.")), Some("u-1:origin"));
+        assert!(opened.iter().any(|l| l == "Open your lead"), "{opened:?}");
+        let baaz = draw(user("u-1", baaz_core::origin::from_baaz("You have been quiet.")), Some("u-1:origin"));
+        assert!(!baaz.iter().any(|l| l.starts_with("Open ")), "Baaz is no session to open: {baaz:?}");
     }
 
     fn thinking_id() -> ElementId {
