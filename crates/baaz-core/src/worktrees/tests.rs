@@ -786,13 +786,16 @@ fn a_removed_folder_reads_landed_or_missing() {
     assert_eq!(folder_state(&state, &plain), FolderState::Missing);
 }
 
-/// docs/90 5.10 (F-124): a task's worktree is lent the lead's git-ignored
-/// dependency folders (at any depth), never its build output; the tool a
-/// check calls is found there; the worktree stays clean (a real folder of
-/// links, which `node_modules/` ignores), so archiving it after a land
-/// leaves no preserved ref; one the worker made itself is left alone.
+/// docs/90 5.10 (F-124), 5.11 (F-128): a task's worktree gets the lead's
+/// git-ignored dependency folders (at any depth), never its build output,
+/// as clones of its own: real folders, not links, so a write in one (vite's
+/// `node_modules/.vite-temp`) stays in the worktree and the lead's folder
+/// is never written; the tool a check calls is found there; the worktree
+/// stays clean (`node_modules/` ignores the folder), so a land carries
+/// nothing of it and archiving it leaves no preserved ref, and the clone
+/// goes with the folder; one the worker made itself is left alone.
 #[test]
-fn a_worktree_is_lent_the_leads_dependencies_and_leaves_no_ref_for_them() {
+fn a_worktree_gets_its_own_clone_of_the_leads_dependencies_and_leaves_no_ref_for_them() {
     let scratch = Scratch::new("lend");
     let state = scratch.state();
     let root = project(&scratch);
@@ -801,9 +804,10 @@ fn a_worktree_is_lent_the_leads_dependencies_and_leaves_no_ref_for_them() {
     std::fs::write(root.join("web/app.js"), "x\n").expect("app");
     run(&root, &["add", "-A"]);
     run(&root, &["commit", "-q", "-m", "ignore"]);
-    for folder in ["node_modules/.bin", "web/node_modules/left-pad", ".venv/bin", "target/debug"] {
+    for folder in ["node_modules/.bin", "node_modules/left-pad", "web/node_modules/left-pad", ".venv/bin", "target/debug"] {
         std::fs::create_dir_all(root.join(folder)).expect(folder);
     }
+    std::fs::write(root.join("node_modules/left-pad/index.js"), "lead\n").expect("module");
     let tool = root.join("node_modules/.bin/faketest");
     std::fs::write(&tool, "#!/bin/sh\necho tests pass\n").expect("tool");
     std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
@@ -814,28 +818,47 @@ fn a_worktree_is_lent_the_leads_dependencies_and_leaves_no_ref_for_them() {
     assert_eq!(before.code, Some(127), "no dependencies in a fresh worktree: {before:?}");
     assert!(crate::checks::environment_cause(&before).is_some(), "a missing tool is the environment's");
 
-    let mut lent = link_dependencies(&root, &worktree.path);
-    lent.sort();
-    assert_eq!(lent, vec![".venv", "node_modules", "web/node_modules"], "dependencies at any depth; never target/");
+    let mut lent = lend_dependencies(&root, &worktree.path);
+    lent.cloned.sort();
+    assert_eq!(lent.cloned, vec![".venv", "node_modules", "web/node_modules"], "dependencies at any depth, cloned; never target/");
+    assert_eq!(lent.linked, Vec::<String>::new(), "the scratch dir is on APFS: nothing falls back to a link");
     assert!(!worktree.path.join("target").exists(), "build output is not lent");
-    assert!(worktree.path.join("node_modules/.bin").symlink_metadata().expect("lent").file_type().is_symlink());
+    for inner in ["node_modules", "node_modules/.bin", "node_modules/left-pad", "node_modules/left-pad/index.js", "node_modules/.bin/faketest"] {
+        let kind = worktree.path.join(inner).symlink_metadata().expect(inner).file_type();
+        assert!(!kind.is_symlink(), "{inner} is the worktree's own, not a link");
+    }
     let after = crate::checks::run(&worktree.path, check, Duration::from_secs(10));
     assert!(after.passed && after.tail.contains("tests pass"), "the check finds the lead's tool: {after:?}");
-    assert_eq!(status(&worktree.path), Vec::<String>::new(), "the lent folders are ignored: the worktree is clean");
-    assert_eq!(link_dependencies(&root, &worktree.path), Vec::<String>::new(), "lent once");
+
+    // The worker writes into its own: vite's temp folder, a changed module.
+    std::fs::create_dir_all(worktree.path.join("node_modules/.vite-temp")).expect("the worker can write its clone");
+    std::fs::write(worktree.path.join("node_modules/.vite-temp/vitest.config.mjs"), "bundled\n").expect("temp");
+    std::fs::write(worktree.path.join("node_modules/left-pad/index.js"), "worker\n").expect("module");
+    assert!(!root.join("node_modules/.vite-temp").exists(), "the worker's write never reaches the lead's folder");
+    assert_eq!(std::fs::read_to_string(root.join("node_modules/left-pad/index.js")).expect("lead"), "lead\n", "the lead's module is untouched");
+    assert_eq!(status(&worktree.path), Vec::<String>::new(), "the cloned folders are ignored: the worktree is clean");
+    assert_eq!(lend_dependencies(&root, &worktree.path), Lent::default(), "lent once");
 
     // The worker's own node_modules is its own.
     let other = create(&spec(&state, &root, None)).expect("created");
     std::fs::create_dir_all(other.path.join("node_modules/own")).expect("own");
-    let lent = link_dependencies(&root, &other.path);
-    assert!(!lent.contains(&"node_modules".to_owned()) && other.path.join("node_modules/own").is_dir());
+    let lent = lend_dependencies(&root, &other.path);
+    assert!(!lent.cloned.contains(&"node_modules".to_owned()) && other.path.join("node_modules/own").is_dir());
 
-    // A land archives the worktree: clean, ignored files aside → no ref.
-    let archived = archive(&state, &worktree, "task-lent").expect("archived");
-    let snapshot = archived.snapshot.expect("archived");
-    assert_eq!(snapshot.reference, None, "nothing but ignored files: no preserved ref");
+    // The worker commits its change (`add -A` passes the ignored clone by)
+    // and it lands: only its change, the worktree archived — clean, ignored
+    // files aside, so no ref — and the clone goes with the folder.
+    std::fs::write(worktree.path.join("web/app.js"), "y\n").expect("work");
+    run(&worktree.path, &["add", "-A"]);
+    run(&worktree.path, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "work"]);
+    let item = crate::land::Item { task_id: "task-lent".into(), branch: worktree.branch.clone(), base: Some(worktree.base.clone()), worktree: Some(worktree.clone()) };
+    let steps = crate::land::land(&state, &root, &[item], &crate::checks::Check::Command("true".into()), Duration::from_secs(10));
+    assert_eq!(steps, vec![crate::land::Step::Landed { task_id: "task-lent".into(), branch: worktree.branch.clone(), saved: None }], "landed, nothing preserved");
+    assert_eq!(run(&root, &["show", "--name-only", "--format=", "HEAD"]).trim(), "web/app.js", "the land carries nothing of the clone");
     assert_eq!(run(&root, &["for-each-ref", "refs/baaz/preserved/"]), "");
+    assert!(!worktree.path.exists(), "the clone went with the worktree");
     assert!(root.join("node_modules/.bin/faketest").is_file(), "the lead's own dependencies are untouched");
+    assert!(!root.join("node_modules/.vite-temp").exists());
     // An untracked file of the worker's is still kept.
     std::fs::write(other.path.join("notes.txt"), "mine\n").expect("notes");
     let archived = archive(&state, &other, "task-own").expect("archived");

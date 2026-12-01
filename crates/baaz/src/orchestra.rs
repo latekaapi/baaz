@@ -1053,7 +1053,7 @@ impl Harness {
     /// turn with the failing tail, then needs the person. A check that
     /// could not run (a missing tool) is Baaz's and is never sent to the
     /// worker ([`run_task_check`], docs/90 5.10). Off the UI thread; the
-    /// check runs in the task's worktree with the lead's dependencies lent,
+    /// check runs in the task's worktree with the lead's dependencies cloned in,
     /// one at a time per project (rule 29: under the worker's own mode,
     /// which already ran its commands there).
     pub(crate) fn check_task(&mut self, task: Task, cx: &mut Context<Self>) {
@@ -1283,10 +1283,10 @@ pub(crate) fn archive_lead_task_worktrees(state_dir: &std::path::Path, tasks: &[
 /// D18): the lead folder's `HEAD` plus a snapshot of its uncommitted work
 /// ([`baaz_core::worktrees::lead_state`]), never `origin`. Sets the task's
 /// `worktree` and `base` (the snapshot: what the done-check and `task_land`
-/// measure from), lends it the lead's installed dependencies (docs/90
-/// 5.10, [`baaz_core::worktrees::link_dependencies`]) and returns the
-/// worktree with the tool result's account of what was carried, what was
-/// left out and what was lent. Blocking.
+/// measure from), gives it a copy-on-write clone of the lead's installed
+/// dependencies (docs/90 5.10, 5.11, [`baaz_core::worktrees::lend_dependencies`])
+/// and returns the worktree with the tool result's account of what was
+/// carried, what was left out and what was cloned (or linked). Blocking.
 pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, root: &std::path::Path, project: Option<&str>, prefix: &str) -> Result<(baaz_core::worktrees::Worktree, Value), String> {
     let lead = baaz_core::worktrees::lead_state(root)?;
     let short: String = task.id.trim_start_matches("task-").chars().take(8).collect();
@@ -1300,9 +1300,10 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     })?;
     task.worktree = Some(worktree.path.to_string_lossy().into_owned());
     task.base = Some(worktree.base.clone());
-    // docs/90 5.10 (F-124): the worker (and Baaz's check) find the lead's
-    // installed dependencies there, never a missing tool.
-    let lent = baaz_core::worktrees::link_dependencies(root, &worktree.path);
+    // docs/90 5.10 (F-124), 5.11 (F-128): the worker (and Baaz's check)
+    // find the lead's installed dependencies there, never a missing tool,
+    // as a clone of its own that it may write into.
+    let lent = baaz_core::worktrees::lend_dependencies(root, &worktree.path);
     let skipped: Vec<Value> = lead.skipped.iter().map(|(path, why)| json!({"path": path, "why": why})).collect();
     let mut carried = json!({
         "branch": worktree.branch,
@@ -1314,8 +1315,12 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     if lead.skipped_more > 0 {
         carried["skipped_more"] = json!(lead.skipped_more);
     }
-    if !lent.is_empty() {
-        carried["dependencies"] = json!({"linked_from_this_folder": lent, "note": "the installed dependencies are this folder's, linked; do not install them again"});
+    if !lent.cloned.is_empty() {
+        carried["dependencies"] = json!({"cloned_from_this_folder": lent.cloned, "note": "the installed dependencies are a copy of this folder's, the worker's own to write into; do not install them again"});
+    }
+    if !lent.linked.is_empty() {
+        carried["dependencies"]["linked_from_this_folder"] = json!(lent.linked);
+        carried["dependencies"]["linked_note"] = json!("these could not be copied here, so they are links to this folder's: a write there changes this folder's");
     }
     Ok((worktree, carried))
 }
@@ -1452,15 +1457,15 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Op
 
 /// Run a writer's check `command` in its worktree `dir` (docs/90 5.10,
 /// F-124): one at a time per project ([`baaz_core::checks::one_at_a_time`]),
-/// with the lead folder's installed dependencies lent first
-/// ([`baaz_core::worktrees::link_dependencies`]). A failure that is the
+/// with the lead folder's installed dependencies cloned in first
+/// ([`baaz_core::worktrees::lend_dependencies`]; 5.11). A failure that is the
 /// environment's ([`baaz_core::checks::environment_cause`]) is Baaz's: when
 /// lending anything fixes it, the check runs once more; otherwise the
 /// cause comes back as the third value, for the verdict and never for the
 /// worker. Blocking.
 pub(crate) fn run_task_check(dir: &std::path::Path, command: &str, lead: Option<&std::path::Path>) -> (bool, String, Option<String>) {
     baaz_core::checks::one_at_a_time(dir, || {
-        let lend = || lead.map(|lead| baaz_core::worktrees::link_dependencies(lead, dir)).unwrap_or_default();
+        let lend = || lead.map(|lead| baaz_core::worktrees::lend_dependencies(lead, dir)).unwrap_or_default();
         lend();
         let outcome = baaz_core::checks::run(dir, command, CHECK_DEADLINE);
         let Some(cause) = baaz_core::checks::environment_cause(&outcome) else { return (outcome.passed, outcome.tail, None) };
@@ -2646,26 +2651,33 @@ mod writer_base_tests {
         task.report = Some(json!({"result": "done"}));
     }
 
-    /// docs/90 5.10 (F-124): a writer's worktree is lent the lead's
-    /// installed dependencies at the cut (and again at the check, when
-    /// they went), so Baaz's check finds the tool; never the build output.
+    /// docs/90 5.10 (F-124), 5.11 (F-128): a writer's worktree gets a
+    /// clone of its own of the lead's installed dependencies at the cut
+    /// (and again at the check, when they went), so Baaz's check finds the
+    /// tool and the worker's writes there never reach the lead's folder;
+    /// never the build output.
     #[test]
     fn a_writers_check_runs_with_the_leads_dependencies() {
         let (dir, root, state) = lead_with_dependencies("found");
         std::fs::create_dir_all(root.join("target/debug")).unwrap();
         let mut task = queued_writer();
         let (worktree, carried) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
-        assert_eq!(carried["dependencies"]["linked_from_this_folder"], json!(["node_modules"]), "the answer says what was lent");
-        assert!(worktree.path.join("node_modules/.bin/faketest").exists(), "lent at the cut");
+        assert_eq!(carried["dependencies"]["cloned_from_this_folder"], json!(["node_modules"]), "the answer says what was cloned");
+        assert!(carried["dependencies"].get("linked_from_this_folder").is_none(), "nothing linked on APFS: {carried}");
+        assert!(worktree.path.join("node_modules/.bin/faketest").exists(), "cloned at the cut");
+        assert!(!worktree.path.join("node_modules/.bin").symlink_metadata().unwrap().file_type().is_symlink(), "the worker's own, not a link");
+        std::fs::write(worktree.path.join("node_modules/.bin/scratch"), "x").unwrap();
+        assert!(!root.join("node_modules/.bin/scratch").exists(), "a write in the clone never reaches the lead");
         assert!(!worktree.path.join("target").exists(), "build output is never lent");
-        // The worker removed them: the check lends them again.
+        // The worker removed them: the check clones them again.
         std::fs::remove_dir_all(worktree.path.join("node_modules")).unwrap();
         worked(&mut task, &worktree.path);
         task.check = Some("PATH=node_modules/.bin:$PATH faketest".into());
         let (judged, fixup) = judge(task, Some(&root));
         assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
         assert_eq!(fixup, None);
-        assert_eq!(git(&worktree.path, &["status", "--porcelain"]), "", "the lent folder leaves the worktree clean");
+        assert_eq!(git(&worktree.path, &["status", "--porcelain"]), "", "the cloned folder leaves the worktree clean");
+        assert!(worktree.path.join("node_modules/.bin/faketest").exists(), "cloned again at the check");
         baaz_core::db::close(baaz_core::db::path_in(&state));
         let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &worktree.path.to_string_lossy()]).output();
         let _ = std::fs::remove_dir_all(&dir);

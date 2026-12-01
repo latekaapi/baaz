@@ -597,26 +597,48 @@ pub fn copy_included(root: &Path, dest: &Path) -> Result<usize, String> {
 }
 
 /// The names of the folders a project's installed dependencies live in,
-/// which [`link_dependencies`] lends a task's worktree. Build output
+/// which [`lend_dependencies`] gives a task's worktree. Build output
 /// (`target`, `dist`, `build`, `.next`) is never one: a worker's build
 /// writes there, and the lead's must stay the lead's.
 pub const DEPENDENCY_FOLDERS: [&str; 6] = ["node_modules", ".venv", "venv", "vendor", "bower_components", "__pypackages__"];
 
-/// docs/90 5.10 (F-124): lend `worktree` the lead folder's installed
-/// dependencies, so a check (and the worker's own commands) run there as
-/// they do in the lead. Each git-ignored folder of the lead's named in
-/// [`DEPENDENCY_FOLDERS`] (at any depth: a workspace's `packages/a/node_modules`
-/// too) that the worktree lacks is made in the worktree as a real folder
-/// whose entries are links to the lead's: a real folder, because git's
-/// `node_modules/` pattern ignores a folder but not a link, so the worktree
-/// stays clean and nothing is committed or preserved for it. One the
-/// worktree already has (the worker installed its own) is left alone.
-/// Returns the relative folders lent. Blocks.
-pub fn link_dependencies(lead: &Path, worktree: &Path) -> Vec<String> {
+/// The dependency folders [`lend_dependencies`] gave a worktree, by how.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lent {
+    /// Cloned (copy-on-write): the worktree's own, written there only.
+    pub cloned: Vec<String>,
+    /// Linked, because cloning failed (another filesystem): a write through
+    /// one lands in the lead's folder.
+    pub linked: Vec<String>,
+}
+
+impl Lent {
+    /// Nothing was given.
+    pub fn is_empty(&self) -> bool {
+        self.cloned.is_empty() && self.linked.is_empty()
+    }
+}
+
+/// docs/90 5.10 (F-124), 5.11 (F-128): give `worktree` the lead folder's
+/// installed dependencies, so a check (and the worker's own commands) run
+/// there as they do in the lead. Each git-ignored folder of the lead's
+/// named in [`DEPENDENCY_FOLDERS`] (at any depth: a workspace's
+/// `packages/a/node_modules` too) that the worktree lacks is made in the
+/// worktree as a copy-on-write clone (APFS `clonefile`: no bytes move), so
+/// it is the worker's own — writable inside its sandbox (vite writes under
+/// `node_modules/.vite-temp`) — and the lead's folder is never written. A
+/// real folder, which git's `node_modules/` pattern ignores, so the
+/// worktree stays clean and nothing is committed, landed or preserved for
+/// it; it goes with the worktree's folder. Only when cloning fails (not
+/// APFS, another volume) is it a real folder of links to the lead's
+/// entries instead, said in the log. One the worktree already has (the
+/// worker installed its own) is left alone. Blocks (a large folder clones
+/// in seconds): callers run it off the UI thread.
+pub fn lend_dependencies(lead: &Path, worktree: &Path) -> Lent {
     let Some(listed) = git(lead, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], GIT_TIMEOUT).filter(|done| done.ok) else {
-        return Vec::new();
+        return Lent::default();
     };
-    let mut lent = Vec::new();
+    let mut lent = Lent::default();
     for rel in listed.text.split('\0').filter_map(|path| path.strip_suffix('/')) {
         let name = rel.rsplit('/').next().unwrap_or(rel);
         if !DEPENDENCY_FOLDERS.contains(&name) {
@@ -627,21 +649,65 @@ pub fn link_dependencies(lead: &Path, worktree: &Path) -> Vec<String> {
         if !source.is_dir() || target.symlink_metadata().is_ok() || !parent_there {
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(&source) else { continue };
-        if std::fs::create_dir(&target).is_err() {
-            continue;
-        }
-        for entry in entries.flatten() {
-            if let Err(error) = std::os::unix::fs::symlink(entry.path(), target.join(entry.file_name())) {
-                crate::baaz_log!("worktree: lending {rel}/{} failed ({error})", entry.file_name().to_string_lossy());
+        match clone_folder(&source, &target) {
+            Ok(()) => lent.cloned.push(rel.to_owned()),
+            Err(why) => {
+                crate::baaz_log!("worktree: could not clone the lead's {rel} into {} ({why}); linking it instead — writes there land in the lead's folder", worktree.display());
+                // A failed clone may leave a part behind: it is ours (the
+                // target was not there), so it goes before the links.
+                if target.symlink_metadata().is_ok() {
+                    let _ = std::fs::remove_dir_all(&target);
+                }
+                if link_folder(&source, &target, rel) {
+                    lent.linked.push(rel.to_owned());
+                }
             }
         }
-        lent.push(rel.to_owned());
     }
-    if !lent.is_empty() {
-        crate::baaz_log!("worktree: lent {} the lead's {}", worktree.display(), lent.join(", "));
+    if !lent.cloned.is_empty() {
+        crate::baaz_log!("worktree: cloned the lead's {} into {}", lent.cloned.join(", "), worktree.display());
+    }
+    if !lent.linked.is_empty() {
+        crate::baaz_log!("worktree: linked the lead's {} into {}", lent.linked.join(", "), worktree.display());
     }
     lent
+}
+
+/// A copy-on-write clone of the folder `source` at `target` (which must
+/// not exist): `clonefile(2)`, which clones a whole tree on APFS. Fails on
+/// another filesystem, across volumes, and off macOS.
+fn clone_folder(source: &Path, target: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let from = std::ffi::CString::new(source.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        let to = std::ffi::CString::new(target.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        // SAFETY: two NUL-terminated paths that live across the call.
+        if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+            return Ok(());
+        }
+        Err(std::io::Error::last_os_error().to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (source, target);
+        Err("no clonefile here".into())
+    }
+}
+
+/// 5.10's fallback: `target` as a real folder whose entries are links to
+/// `source`'s. False when the folder could not be made.
+fn link_folder(source: &Path, target: &Path, rel: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(source) else { return false };
+    if std::fs::create_dir(target).is_err() {
+        return false;
+    }
+    for entry in entries.flatten() {
+        if let Err(error) = std::os::unix::fs::symlink(entry.path(), target.join(entry.file_name())) {
+            crate::baaz_log!("worktree: linking {rel}/{} failed ({error})", entry.file_name().to_string_lossy());
+        }
+    }
+    true
 }
 
 // ----------------------------------------------------------- project.toml
