@@ -4233,8 +4233,11 @@ impl Harness {
         }
     }
 
-    /// ⌘V. An image on the clipboard becomes an attachment; anything else is
-    /// the textarea's own paste, which is re-dispatched rather than reimplemented.
+    /// ⌘V. An image on the clipboard becomes an attachment, a long text a
+    /// "Pasted text · N lines" file chip (docs/90 7.4); anything else is the
+    /// textarea's own paste, which is re-dispatched rather than reimplemented.
+    /// Reached with the field focused through the keymap's field-depth twin
+    /// (`keymap::field_twin`, F-024).
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Q4b: like `with_session` — no paste into the hidden session
         // while its replacement loads, and no re-dispatch either: no
@@ -4245,7 +4248,7 @@ impl Harness {
         let handled = self
             .active
             .clone()
-            .map(|view| view.update(cx, |view, cx| view.paste_image(cx)))
+            .map(|view| view.update(cx, |view, cx| view.paste_image(cx) || view.paste_long_text(cx)))
             .unwrap_or(false);
         if !handled {
             window.dispatch_action(Box::new(gpui_kit::base::input::Paste), cx);

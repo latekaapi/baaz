@@ -123,7 +123,7 @@ pub fn rekey(provider: &str, old: &str, new: &str, items: Vec<SentItem>) -> Vec<
 }
 
 /// The files a forgotten session leaves under `state_dir`'s `sent/`: its
-/// pictures' folder and the index it had before the database (D-8).
+/// pictures' (and folded pastes') folder and the index it had before the database (D-8).
 pub fn files_of(state_dir: &std::path::Path, session_id: &str) -> Vec<PathBuf> {
     let stem = file_stem(session_id);
     [state_dir.join("sent").join(&stem), state_dir.join("sent").join(format!("{stem}.json"))]
@@ -132,7 +132,8 @@ pub fn files_of(state_dir: &std::path::Path, session_id: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Copies a picture's bytes into the session's folder and returns its path.
+/// Copies a picture's bytes — or a folded paste's words, as `txt`
+/// (docs/90 7.4) — into the session's folder and returns its path.
 pub fn save_picture(session_id: &str, extension: &str, bytes: &[u8]) -> Option<String> {
     let dir = folder(session_id);
     std::fs::create_dir_all(&dir).ok()?;

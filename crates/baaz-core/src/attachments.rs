@@ -37,11 +37,51 @@ pub struct AttachedFile {
 }
 
 impl AttachedFile {
-    /// The chip's muted suffix (`PDF · 12.4 KB`).
+    /// The chip's muted suffix (`PDF · 12.4 KB`); a long paste's is its
+    /// line count (`53 lines`), so the chip reads "Pasted text · 53 lines".
     pub fn detail(&self) -> String {
+        if self.is_pasted() {
+            return lines_label(&self.text);
+        }
         format!("{} · {}", kind_label(&self.name), size_label(self.size_bytes))
     }
 
+    /// Whether this is a long paste folded into a chip ([`pasted_text`]),
+    /// not a file from disk.
+    pub fn is_pasted(&self) -> bool {
+        self.path.is_none() && self.name == PASTED_TEXT
+    }
+}
+
+/// The name a folded paste's chip carries ([`pasted_text`]).
+pub const PASTED_TEXT: &str = "Pasted text";
+/// A paste of more than this many lines folds into a chip (docs/90 D24).
+pub const PASTE_FOLD_LINES: usize = 20;
+/// A paste of more than this many bytes folds into a chip (docs/90 D24).
+pub const PASTE_FOLD_BYTES: usize = 2 * 1024;
+
+/// Whether a text paste is long enough to go into the composer as a
+/// "Pasted text · N lines" file chip instead of into the field (docs/90 7.4,
+/// F-083): over [`PASTE_FOLD_LINES`] lines or [`PASTE_FOLD_BYTES`] bytes.
+/// A short snippet stays inline.
+pub fn folds_paste(text: &str) -> bool {
+    !text.trim().is_empty() && (text.len() > PASTE_FOLD_BYTES || text.lines().count() > PASTE_FOLD_LINES)
+}
+
+/// A long paste as a file chip: named [`PASTED_TEXT`], its words kept
+/// exactly (line breaks and tabs), capped like any attached file. It travels
+/// inline as `--- file: Pasted text ---` like a dropped text file.
+pub fn pasted_text(id: impl Into<String>, text: &str) -> AttachedFile {
+    let (kept, truncated) = cap(text);
+    AttachedFile { id: id.into(), name: PASTED_TEXT.to_owned(), size_bytes: text.len() as u64, text: kept, truncated, path: None }
+}
+
+/// `1 line`, `53 lines`.
+pub fn lines_label(text: &str) -> String {
+    match text.lines().count() {
+        1 => "1 line".to_owned(),
+        n => format!("{n} lines"),
+    }
 }
 
 /// Text-like extensions, read as UTF-8. The format is sniffed from the bytes
@@ -257,6 +297,31 @@ fn size_label(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 7.4 (F-083, D24): a paste over 20 lines or 2 kB folds into a
+    /// "Pasted text · N lines" chip that keeps its words exactly; a short
+    /// snippet stays inline.
+    #[test]
+    fn a_long_paste_folds_into_a_pasted_text_chip() {
+        let short = "one\ntwo\nthree";
+        assert!(!folds_paste(short), "a short snippet stays in the field");
+        let twenty: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        assert!(!folds_paste(&twenty), "exactly 20 lines stays inline");
+        let brief: String = (1..=53).map(|n| format!("line\t{n}\n")).collect();
+        assert!(folds_paste(&brief), "53 lines fold");
+        assert!(folds_paste(&"x".repeat(2049)), "one line over 2 kB folds");
+        assert!(!folds_paste(&"x".repeat(2048)), "2 kB exactly stays");
+        assert!(!folds_paste(&"\n".repeat(40)), "blank lines are not a paste worth a chip");
+        let chip = pasted_text("file-1", &brief);
+        assert!(chip.is_pasted());
+        assert_eq!(chip.name, "Pasted text");
+        assert_eq!(chip.detail(), "53 lines");
+        assert_eq!(chip.text, brief, "line breaks and tabs kept");
+        // A file from disk with the same name is still a file.
+        let mut dropped = chip.clone();
+        dropped.path = Some("/tmp/Pasted text".into());
+        assert!(!dropped.is_pasted());
+    }
     use std::io::Write as _;
 
     #[test]

@@ -191,7 +191,7 @@ pub(crate) fn build_bindings() -> Vec<gpui::KeyBinding> {
     bindings
 }
 
-/// The composer's arrow keys, again at the text field's own depth.
+/// The composer's arrow keys and ⌘V, again at the text field's own depth.
 ///
 /// The composer's textarea wears the input layer's `Input` context, whose
 /// own `up` / `down` / `left` / `right` bindings (caret moves) match deeper
@@ -205,10 +205,16 @@ pub(crate) fn build_bindings() -> Vec<gpui::KeyBinding> {
 /// field's full depth, ties the textarea's binding, and wins by
 /// registration order (Baaz binds after the libraries). The plain binding
 /// stays for when focus is elsewhere in the composer (a chip clicked).
+///
+/// ⌘V met the same wall (F-024, docs/90 7.4): the textarea binds `cmd-v` →
+/// its own text-only `Paste`, so `PasteMaybeImage` never fired with the
+/// field focused and an image on the clipboard pasted nothing. Its twin
+/// lets the composer's paste see the clipboard first; a plain short text
+/// paste is handed back to the textarea's `Paste`.
 fn field_twin(context: Option<&str>, keystroke: &str) -> Option<String> {
     let context = context?;
-    let arrow = matches!(keystroke, "up" | "down" | "left" | "right");
-    (arrow && context.starts_with(crate::app::COMPOSER_CONTEXT)).then(|| format!("({context}) > Input"))
+    let twinned = matches!(keystroke, "up" | "down" | "left" | "right" | "cmd-v");
+    (twinned && context.starts_with(crate::app::COMPOSER_CONTEXT)).then(|| format!("({context}) > Input"))
 }
 
 /// One [`gpui::KeyBinding`] for a table action name, or `None` when the name
@@ -1286,7 +1292,7 @@ mod tests {
         // Then the composer arrows' field-depth twins (`field_twin`), one
         // per composer arrow row, each matching inside the text field.
         let twins: Vec<_> = KEYMAP.iter().filter_map(|row| super::field_twin(row.context, row.keystroke)).collect();
-        assert_eq!(twins.len(), 6, "menu up/down/left/right and history prev/next");
+        assert_eq!(twins.len(), 7, "menu up/down/left/right, history prev/next and paste");
         for (binding, twin) in bindings[KEYMAP.len()..KEYMAP.len() + twins.len()].iter().zip(twins.iter()) {
             assert!(twin.ends_with("> Input"), "{twin} matches at the field's depth");
             assert!(binding.predicate().is_some(), "a twin carries its predicate");
@@ -1948,6 +1954,32 @@ mod tests {
         let claimed = super::claimed_shortcuts(&loaded.bindings);
         assert!(!claimed_has(&claimed, "cmd-k"), "the unbound library ⌘K stays with the page");
         assert!(claimed_has(&claimed, "cmd-l"), "the rest of the set is untouched");
+    }
+
+    /// docs/90 7.4 (F-024): ⌘V with the composer's text field focused
+    /// resolves to `PasteMaybeImage`, not the field's own text-only `Paste`
+    /// — the library binds `cmd-v` on `Input`, which matches deeper than
+    /// `BaazComposer`, so without the field-depth twin an image on the
+    /// clipboard pasted nothing. Outside the composer the field's paste
+    /// stays the field's.
+    #[test]
+    fn cmd_v_in_the_composer_field_is_paste_maybe_image() {
+        // Libraries bind first (gpui-base's `Input` paste), Baaz after.
+        let mut bindings = vec![gpui::KeyBinding::new("cmd-v", gpui_kit::base::input::Paste, Some("Input"))];
+        bindings.extend(super::build_bindings());
+        let keymap = gpui::Keymap::new(bindings);
+        let ctx = |source: &str| gpui::KeyContext::parse(source).expect("a context");
+        let winner = |stack: &[gpui::KeyContext]| -> Option<String> {
+            let keystroke = gpui::Keystroke::parse("cmd-v").expect("a keystroke");
+            let (found, _) = keymap.bindings_for_input(&[keystroke], stack);
+            found.first().map(|binding| binding.action().name().rsplit("::").next().unwrap_or_default().to_owned())
+        };
+        let root = ctx(aui::keys::ROOT_CONTEXT);
+        let composer = ctx(crate::app::COMPOSER_CONTEXT);
+        let field = ctx("Input");
+        assert_eq!(winner(&[root.clone(), composer.clone(), field.clone()]).as_deref(), Some("PasteMaybeImage"));
+        assert_eq!(winner(&[root.clone(), composer]).as_deref(), Some("PasteMaybeImage"), "a chip focused");
+        assert_eq!(winner(&[root, field]).as_deref(), Some("Paste"), "another field keeps its own paste");
     }
 
     /// docs/82 7.5: ⌘F opens the transcript's find at the Sessions root, and

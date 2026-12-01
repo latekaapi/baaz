@@ -1169,9 +1169,38 @@ impl SessionView {
         }
         pasted
     }
+
+    /// ⌘V of a long text (docs/90 7.4, F-083): over 20 lines or 2 kB it
+    /// goes into the composer as a "Pasted text · N lines" file chip — the
+    /// chip a dropped text file gets — instead of a wall of text in the
+    /// field. Returns `false` for anything else (a short snippet, no text),
+    /// so the caller hands the keystroke to the textarea's own paste.
+    pub fn paste_long_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return false };
+        if !crate::attachments::folds_paste(&text) {
+            return false;
+        }
+        self.runtime.update(cx, |rt, cx| rt.attach_pasted_text(&text, cx))
+    }
 }
 
 impl SessionRuntime {
+    /// A long paste as a file chip ([`SessionView::paste_long_text`]).
+    /// `false` when the turn already carries the most files it can, with
+    /// the banner saying so — the paste then goes nowhere rather than into
+    /// the field behind the person's back.
+    pub(super) fn attach_pasted_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.files.len() >= attachments::MAX_FILES {
+            self.banner = Some(format!("at most {} files per turn; the paste was not attached", attachments::MAX_FILES));
+            cx.emit(RuntimeEvent::ComposerChanged);
+            return true;
+        }
+        self.file_seq += 1;
+        self.files.push(attachments::pasted_text(format!("file-{}", self.file_seq), text));
+        cx.emit(RuntimeEvent::ComposerChanged);
+        true
+    }
+
     /// The `+` menu's "Attach file or photo", and the drop of files from
     /// Finder. Image extensions attach as images; everything else is extracted
     /// to text by `attachments` (MSP has no file part to carry the bytes).
@@ -1307,13 +1336,22 @@ impl SessionRuntime {
             });
         }
         for file in &self.files {
+            // A folded paste (docs/90 7.4) has no file behind it: its words
+            // are kept in the session's sent folder so the sent chip opens
+            // them in the pane (a small `.txt` reads there as text), and the
+            // chip says how long it is.
+            let (path, meta) = if file.is_pasted() {
+                (crate::sent::save_picture(&self.session_id, "txt", file.text.as_bytes()), Some(file.detail()))
+            } else {
+                (file.path.clone(), None)
+            };
             attachments.push(Attachment {
                 name: file.name.clone(),
                 kind: AttachmentKind::File,
                 size_bytes: Some(file.size_bytes),
-                meta: None,
+                meta,
                 state: UploadState::Ready,
-                path: file.path.clone(),
+                path,
                 quote_of: None,
             });
         }
