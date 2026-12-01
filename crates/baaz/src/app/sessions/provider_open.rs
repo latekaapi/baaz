@@ -905,6 +905,9 @@ impl Harness {
         crate::baaz_log!("provider lane workspace session={session_id} workspace={workspace}");
         self.record_provider_open(provider_id, &session_id, project, workspace, title, cx);
         view.update(cx, |view, cx| view.start_landed(window, cx));
+        // docs/90 5.15: the worktree toggle clicked while it opened.
+        let runtime = view.read(cx).runtime().clone();
+        self.move_queued_worktree(provisional, runtime, cx);
         crate::log::trace_mark("provider lane open");
         crate::baaz_log!(
             "provider lane open provider={} session={session_id}",
@@ -933,6 +936,8 @@ impl Harness {
         cx: &mut Context<Self>,
     ) {
         self.open_state.forget_opening(provisional);
+        // A worktree move queued on it has no draft to move (docs/90 5.15).
+        let _ = self.take_queued_worktree(provisional);
         self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
         let reason = failed.error.to_string();
         let Some(view) = self.find_view(provisional, cx) else {

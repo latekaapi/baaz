@@ -597,7 +597,8 @@ pub fn copy_included(root: &Path, dest: &Path) -> Result<usize, String> {
 }
 
 /// The names of the folders a project's installed dependencies live in,
-/// which [`lend_dependencies`] gives a task's worktree. Build output
+/// which [`lend_dependencies`] gives a task's worktree and a session's own
+/// (docs/90 5.15). Build output
 /// (`target`, `dist`, `build`, `.next`) is never one: a worker's build
 /// writes there, and the lead's must stay the lead's.
 pub const DEPENDENCY_FOLDERS: [&str; 6] = ["node_modules", ".venv", "venv", "vendor", "bower_components", "__pypackages__"];
@@ -619,7 +620,8 @@ impl Lent {
     }
 }
 
-/// docs/90 5.10 (F-124), 5.11 (F-128): give `worktree` the lead folder's
+/// docs/90 5.10 (F-124), 5.11 (F-128), 5.15 (F-132, a session's own
+/// worktree too): give `worktree` the lead (or project) folder's
 /// installed dependencies, so a check (and the worker's own commands) run
 /// there as they do in the lead. Each git-ignored folder of the lead's
 /// named in [`DEPENDENCY_FOLDERS`] (at any depth: a workspace's

@@ -26,6 +26,7 @@ pub mod probe;
 pub mod rollout;
 pub mod registry;
 pub mod terminal;
+pub mod worktree_git;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -153,6 +154,13 @@ pub struct CodexAdapter {
     /// A revive took the dead child out and has not yet put a live one
     /// back (its spawn or handshake failed): the session is still lost.
     revive_owed: std::sync::atomic::AtomicBool,
+    /// docs/90 5.15 (F-133): the extra sandbox roots a session in a linked
+    /// git worktree needs to commit on its own branch
+    /// ([`worktree_git::linked_worktree_git_roots`]), from the folder its
+    /// `OpenSession` / `ResumeSession` named; empty elsewhere. Every spawn
+    /// carries them on the argv and every `workspaceWrite` policy a turn or
+    /// a settings update sends carries them too.
+    git_roots: Mutex<Vec<String>>,
 }
 
 /// Where the terminal relay lives: the bridge to spawn and the socket to
@@ -213,6 +221,7 @@ impl CodexAdapter {
             home_override: None,
             stderr: provider::StderrTail::new(),
             revive_owed: std::sync::atomic::AtomicBool::new(false),
+            git_roots: Mutex::new(Vec::new()),
         }
     }
 
@@ -406,10 +415,22 @@ impl CodexAdapter {
             // installed remotely (see `plugins_off`).
             args.extend(crate::terminal::plugins_off());
         }
+        // docs/90 5.15: a linked worktree's git dirs, so a commit on its own
+        // branch needs no ask.
+        if let Some(roots) = worktree_git::writable_roots_override(&self.git_roots.lock().expect("git roots mutex")) {
+            args.extend(roots);
+        }
         // docs/90 4.6: the servers the person added in Baaz, last, so they
         // win over a same-named server from the person's own config.
         args.extend(crate::terminal::added_overrides(&added));
         args
+    }
+
+    /// The folder the session runs in, as its open or resume named it:
+    /// what its sandbox's extra git roots are read from (docs/90 5.15).
+    pub fn set_workspace(&self, workspace: Option<&str>) {
+        let roots = workspace.map(|folder| worktree_git::linked_worktree_git_roots(std::path::Path::new(folder))).unwrap_or_default();
+        *self.git_roots.lock().expect("git roots mutex") = roots;
     }
 
     fn require_child(&self) -> Result<(), ProviderError> {
@@ -913,8 +934,11 @@ impl CodexAdapter {
     /// nothing pending sends nothing.
     fn remode_thread(&self, thread_id: &str) -> Result<(), ProviderError> {
         let Some(mode) = *self.pending_turn_mode.lock().expect("mode mutex") else { return Ok(()) };
+        let roots = self.git_roots.lock().expect("git roots mutex").clone();
         self.with_child(|running| {
-            running.send_frame(child::thread_settings_update_request(running.next_request_id(), thread_id, mode))
+            let mut frame = child::thread_settings_update_request(running.next_request_id(), thread_id, mode);
+            worktree_git::with_writable_roots(&mut frame, &roots);
+            running.send_frame(frame)
         })?
         .map_err(Self::unavailable)?;
         *self.thread_mode.lock().expect("mode mutex") = Some(mode);
@@ -981,16 +1005,19 @@ impl CodexAdapter {
         if let Some(display) = display_text {
             self.fold.lock().expect("fold mutex").record_display_text(None, text, display);
         }
+        let roots = self.git_roots.lock().expect("git roots mutex").clone();
         let turn = self
             .with_child(|running| {
-                running.send_frame(turn_start_request(
+                let mut frame = turn_start_request(
                     running.next_request_id(),
                     &thread_id,
                     &model,
                     text,
                     wire_effort.as_deref(),
                     mode,
-                ))
+                );
+                worktree_git::with_writable_roots(&mut frame, &roots);
+                running.send_frame(frame)
             })
             .and_then(|sent| sent.map_err(Self::unavailable));
         // The override never reached a started turn — the write failed,
@@ -1298,10 +1325,12 @@ impl ProviderAdapter for CodexAdapter {
         match command {
             Command::OpenSession { request_id, workspace, model, mode, env, .. } => {
                 *self.session_env.lock().expect("session env mutex") = env;
+                self.set_workspace(workspace.as_deref());
                 self.open_session(&request_id, workspace.as_deref(), model.as_deref(), mode)
             }
-            Command::ResumeSession { session_id, mode, env, metadata_only, .. } => {
+            Command::ResumeSession { session_id, mode, env, metadata_only, workspace, .. } => {
                 *self.session_env.lock().expect("session env mutex") = env;
+                self.set_workspace(workspace.as_deref());
                 self.resume_session(&session_id, mode, metadata_only)
             }
             // `thread/fork {threadId, lastTurnId}` (docs/85 16.3, probed

@@ -133,13 +133,21 @@ impl Harness {
         let prefix = crate::layout::Layout::get(cx).worktree_branch_prefix();
         let (work_root, work_project) = (root.clone(), project.clone());
         let work = move || {
-            worktrees::create_from(&worktrees::CreateSpec {
+            let made = worktrees::create_from(&worktrees::CreateSpec {
                 state_dir: &state_dir,
                 project_root: std::path::Path::new(&work_root),
                 project_id: work_project.as_deref(),
                 branch_prefix: &prefix,
                 name: None, base: None,
-            })
+            });
+            // docs/90 5.15 (F-132): the session's own copy-on-write clone
+            // of the main folder's installed dependencies, as a task
+            // worktree gets (5.11), so its tests and dev server run there
+            // without an install. Never build output.
+            if let Ok((worktree, _)) = &made {
+                worktrees::lend_dependencies(std::path::Path::new(&work_root), &worktree.path);
+            }
+            made
         };
         self.wire_call_in(cx, work, move |this, made, window, cx| {
             let current = match (switch, epoch) {
@@ -668,6 +676,47 @@ impl Harness {
         self.open_state.worktree_pick = Some(on);
         self.on_switch_provider(runtime, &provider, cx);
         Ok(())
+    }
+
+    /// [`Self::move_draft_worktree`], except that a draft whose lane is
+    /// still opening is not refused (docs/90 5.15, F-132): the move is
+    /// queued on the open ([`OpenState::worktree_after_open`]) and made
+    /// when the draft lands ([`Self::move_queued_worktree`]). Any other
+    /// refusal is returned as it is.
+    pub(crate) fn move_draft_worktree_when_open(&mut self, runtime: Entity<SessionRuntime>, on: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        match self.worktree_move_refusal(&runtime, on, cx) {
+            Err(why) if why == STILL_OPENING => {
+                let id = runtime.read(cx).session_id.clone();
+                crate::baaz_log!("worktree: {id} is still opening; it moves {} once it lands", if on { "into a worktree" } else { "to the project root" });
+                self.open_state.worktree_after_open = Some((id, on));
+                Ok(())
+            }
+            _ => self.move_draft_worktree(runtime, on, cx),
+        }
+    }
+
+    /// The draft `provisional` landed: when a worktree move was queued on
+    /// it while it opened ([`Self::move_draft_worktree_when_open`]), make
+    /// it now on `runtime` (the landed draft). A move that can no longer be
+    /// made (the person sent meanwhile, or moved on) says why in a toast.
+    pub(super) fn move_queued_worktree(&mut self, provisional: &str, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
+        let Some(on) = self.take_queued_worktree(provisional) else { return };
+        if let Err(why) = self.move_draft_worktree(runtime, on, cx) {
+            crate::baaz_log!("worktree: the queued move {} refused ({why})", if on { "on" } else { "off" });
+            let title = if on { "Couldn't move to a worktree" } else { "Couldn't move to the project folder" };
+            self.overlays.update(cx, |overlays, cx| overlays.toast(title, why, cx));
+        }
+    }
+
+    /// The side a worktree move queued on `provisional` asked for, taken.
+    pub(super) fn take_queued_worktree(&mut self, provisional: &str) -> Option<bool> {
+        match self.open_state.worktree_after_open.take() {
+            Some((id, on)) if id == provisional => Some(on),
+            other => {
+                self.open_state.worktree_after_open = other;
+                None
+            }
+        }
     }
 
     /// The shared-folder warning (docs/82 6.2): when `view`'s session

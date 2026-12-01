@@ -188,10 +188,11 @@ impl Harness {
     }
 
     /// The "Own worktree" toggle on `runtime`'s draft: into a worktree of
-    /// its project, or back to the project root. A refusal says why.
+    /// its project, or back to the project root; a draft still opening
+    /// moves once it lands (docs/90 5.15). A refusal says why.
     pub(super) fn on_toggle_worktree(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
         let on = !Self::in_worktree(runtime.read(cx).workspace_path());
-        if let Err(why) = self.move_draft_worktree(runtime, on, cx) {
+        if let Err(why) = self.move_draft_worktree_when_open(runtime, on, cx) {
             crate::baaz_log!("new-session row: worktree {} refused ({why})", if on { "on" } else { "off" });
             let title = if on { "Couldn't move to a worktree" } else { "Couldn't move to the project folder" };
             self.overlays.update(cx, |overlays, cx| overlays.toast(title, why, cx));

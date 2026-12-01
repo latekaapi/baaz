@@ -188,6 +188,11 @@ pub struct OpenState<D> {
     /// draft through a same-provider switch, whose replacement's start
     /// takes it. `None` starts in the current project.
     pub folder_pick: Option<String>,
+    /// docs/90 5.15 (F-132): the "Own worktree" toggle clicked while the
+    /// draft keyed here (its provisional id) was still opening, and the
+    /// side it asked for. The draft's landing takes it and makes the move
+    /// then, instead of the toggle refusing with "still opening".
+    pub worktree_after_open: Option<(String, bool)>,
 }
 
 impl<D> OpenState<D> {

@@ -172,7 +172,7 @@ impl Harness {
             // "Locate…" on the missing-folder banner (docs/90 5.8).
             SessionEvent::LocateFolder => self.locate_session_folder(runtime.clone(), cx),
             SessionEvent::RunInWorktree => {
-                if let Err(why) = self.move_draft_worktree(runtime.clone(), true, cx) {
+                if let Err(why) = self.move_draft_worktree_when_open(runtime.clone(), true, cx) {
                     crate::baaz_log!("worktree: run in a worktree refused ({why})");
                     self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't move to a worktree", why, cx));
                 }

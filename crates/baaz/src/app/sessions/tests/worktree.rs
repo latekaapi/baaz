@@ -782,3 +782,62 @@ fn a_session_whose_folder_went_holds_its_sends_until_located(cx: &mut gpui::Test
     let _ = std::fs::remove_dir_all(&elsewhere);
     cleanup(&root, state);
 }
+
+/// docs/90 5.15 (F-132): a session's own worktree gets its own
+/// copy-on-write clone of the project's git-ignored dependency folders, as
+/// a task worktree does (5.11) — a real folder, not a link, whose writes
+/// stay there — and never build output.
+#[gpui::test]
+fn a_session_worktree_gets_its_own_clone_of_the_projects_dependencies(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("worktree-deps");
+    let root = repo(&state.2);
+    std::fs::write(root.join(".gitignore"), "node_modules/\ntarget/\n").expect("ignore");
+    git(&root, &["add", "-A"]);
+    git(&root, &["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "ignore"]);
+    std::fs::create_dir_all(root.join("node_modules/.bin")).expect("deps");
+    std::fs::write(root.join("node_modules/.bin/vite"), "#!/bin/sh\n").expect("a tool");
+    std::fs::create_dir_all(root.join("target")).expect("build output");
+    std::fs::write(root.join("target/out"), "built\n").expect("built");
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    let (_, folder) = worktree_session(&baaz, vc, &project);
+    let deps = folder.join("node_modules");
+    let meta = std::fs::symlink_metadata(&deps).expect("the worktree has node_modules");
+    assert!(meta.is_dir() && !meta.file_type().is_symlink(), "a real folder, not a link");
+    assert!(!std::fs::symlink_metadata(deps.join(".bin")).expect(".bin").file_type().is_symlink(), "its entries are its own too");
+    assert!(deps.join(".bin/vite").is_file(), "the tool is there");
+    std::fs::create_dir_all(deps.join(".vite-temp")).expect("a write in the clone");
+    assert!(!root.join("node_modules/.vite-temp").exists(), "it never reaches the project's");
+    assert!(!folder.join("target").exists(), "build output is never carried");
+    assert_eq!(git(&folder, &["status", "--porcelain"]), "", "the clone is ignored, not the session's change");
+    let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", "--force"]).arg(&folder).output();
+    cleanup(&root, state);
+}
+
+/// docs/90 5.15 (F-132): the "Own worktree" toggle clicked while the draft
+/// is still opening is not refused: the move waits for the draft and is
+/// made when it lands.
+#[gpui::test]
+fn the_toggle_while_the_draft_opens_moves_it_once_it_lands(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("worktree-toggle-opening");
+    let root = repo(&state.2);
+    let (factory, seen) = recording_factory();
+    let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+    let rt = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the draft is drawn").read(cx).runtime().clone());
+    assert!(vc.update(|_, cx| rt.read(cx).is_opening_lane()), "still opening");
+    let plain = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.worktree_move_refusal(&rt, true, cx)));
+    assert_eq!(plain, Err("the draft is still opening".to_owned()), "the move itself cannot be made yet");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_toggle_worktree(rt.clone(), cx)));
+    vc.run_until_parked();
+    let (_, folder) = active(&baaz, vc);
+    assert!(Harness::in_worktree(&folder), "once it landed it moved into a worktree: {folder}");
+    {
+        let seen = seen.lock().expect("seen");
+        assert_eq!(seen.first(), Some(&root.to_string_lossy().into_owned()), "it opened in the root first");
+        assert_eq!(seen.get(seen.len() - 2), Some(&folder), "then reopened in the worktree");
+    }
+    vc.update(|_, cx| assert_eq!(baaz.read(cx).open_state.worktree_after_open, None, "the queued move was taken"));
+    let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", "--force"]).arg(&folder).output();
+    cleanup(&root, state);
+}
