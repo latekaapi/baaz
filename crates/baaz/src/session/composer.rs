@@ -517,6 +517,21 @@ impl SessionRuntime {
         }
     }
 
+    /// docs/90 5.7: the effort an agent asked for a session it opened (a
+    /// worker, a `session_new`), set before its first send. Not the
+    /// person's pick: it becomes no default (no `EffortSelected`).
+    pub(crate) fn set_effort_for_agent(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
+        if self.effort != effort {
+            self.effort = effort;
+            cx.emit(RuntimeEvent::ComposerChanged);
+        }
+    }
+
+    /// [`Self::effort_levels`] for the orchestration tools (docs/90 5.7).
+    pub(crate) fn agent_effort_levels(&self) -> Vec<ReasoningEffort> {
+        self.effort_levels()
+    }
+
     /// The effort levels the slider walks (no Default), low to high.
     pub(super) fn effort_levels(&self) -> Vec<ReasoningEffort> {
         self.effort_options().options().map(|options| options.iter().filter_map(|o| o.effort).collect()).unwrap_or_default()

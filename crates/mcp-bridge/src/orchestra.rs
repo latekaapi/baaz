@@ -39,7 +39,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     vec![
         def(
             "agents_available",
-            "Which agents can take a task now: each provider (Claude Code, Codex, Muse, …), whether it is signed in, its models, how it bills and whether it can be steered mid-turn; and the limits. Read-only.",
+            "Which agents can take a task now: each provider (Claude Code, Codex, Muse, …), whether it is signed in, its models and effort levels, how it bills and whether it can be steered mid-turn; and the limits. Read-only.",
             json!({"type": "object", "properties": {}}),
         ),
         def(
@@ -50,12 +50,13 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "title": {"type": "string", "description": "A few words for the sidebar."},
                 "provider": {"type": "string", "description": "claude-code, codex, muse, … (agents_available)."},
                 "model": {"type": "string", "description": "A model the provider knows; omit for its default."},
+                "effort": {"type": "string", "description": "Reasoning effort the person asked for (low, medium, high, xhigh, …; agents_available lists each provider's); omit for the provider's default."},
                 "role": {"type": "string", "enum": ["writer", "reviewer", "helper"], "description": "Default writer."},
                 "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "2-5 acceptance criteria; the worker meets them as given, and only you revise them (task_send with amend)."},
                 "check": {"type": "string", "description": "A command that must exit 0 (default: the project's tests, found by Baaz)."},
                 "after": {"type": "array", "items": {"type": "string"}, "description": "Task ids that must pass first."},
                 "inputs": {"type": "array", "items": {"type": "string"}, "description": "Files, notes or facts the worker needs."},
-                "scope": {"type": "array", "items": {"type": "string"}, "description": "Paths a writer's change may touch (none for a reviewer)."},
+                "scope": {"type": "array", "items": {"type": "string"}, "description": "A writer: the paths its change may touch. A reviewer or helper: the files to look at (it reads them and writes nothing; name only files that exist)."},
                 "budget": {"type": "object", "properties": {"tokens": {"type": "integer"}, "minutes": {"type": "integer"}}},
             }}),
         ),
@@ -105,6 +106,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "title": {"type": "string", "description": "A few words for the sidebar."},
                 "provider": {"type": "string", "description": "claude-code, codex, muse, … (agents_available); omit for your own."},
                 "model": {"type": "string", "description": "A model id from agents_available; omit for the provider's default."},
+                "effort": {"type": "string", "description": "Reasoning effort (low, medium, high, xhigh, …; agents_available lists each provider's); omit for the provider's default."},
                 "draft": {"type": "boolean", "description": "Leave the prompt unsent for the person to review (default false: it runs now)."},
             }}),
         ),

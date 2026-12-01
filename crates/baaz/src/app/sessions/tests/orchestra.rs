@@ -344,6 +344,57 @@ fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
+/// docs/90 5.7 (F-070, F-085): delegate and session_new take the effort the
+/// person asked for and set it before the worker's first send; a reviewer's
+/// scope is the files it looks at, moved into its brief, and only a file it
+/// would have to write is refused.
+#[gpui::test]
+fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-effort");
+    let root = folder(&state.2, true);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/packs.ts"), "export {}\n").unwrap();
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "agents_available", serde_json::json!({})));
+    assert!(out["result"]["agents"].as_array().unwrap().iter().all(|a| !a["efforts"].is_null()), "every agent says its efforts: {out}");
+
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Review the pack code", "provider": "codex", "role": "reviewer", "effort": "xhigh", "scope": ["src/packs.ts", "src/"]})));
+    assert_eq!(out["ok"], true, "a reviewer's files to look at are taken: {out}");
+    assert_eq!(out["result"]["effort"], "xhigh");
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let row = status_of(&task);
+    assert_eq!(row.effort.as_deref(), Some("xhigh"));
+    assert!(row.scope.is_empty() && row.inputs.iter().any(|i| i == "Look at: src/packs.ts, src/"), "{:?} {:?}", row.scope, row.inputs);
+    let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
+    let brief = seen.iter().position(|t| t.starts_with("Review the pack code")).expect("the brief went");
+    assert!(seen[..brief].iter().any(|t| t == "effort:xhigh"), "the effort rides the first send: {seen:#?}");
+    assert!(seen[brief].contains("Look at: src/packs.ts, src/"), "{}", seen[brief]);
+
+    // A file a reviewer would have to write is refused; an unknown effort too.
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "review into review.json", "provider": "codex", "role": "reviewer", "scope": ["review.json"]})));
+    assert!(error_text(&out).starts_with("[bad_argument]") && error_text(&out).contains("review.json"), "{out}");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "provider": "codex", "effort": "turbo"})));
+    assert!(error_text(&out).starts_with("[bad_argument]") && error_text(&out).contains("unknown effort"), "{out}");
+    // A writer's scope is still the paths its change may touch.
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Write it", "provider": "codex", "scope": ["src/new.ts"]})));
+    assert_eq!(out["ok"], true, "{out}");
+    let writer = status_of(out["result"]["task"].as_str().unwrap());
+    assert_eq!(writer.scope, ["src/new.ts"]);
+    assert!(writer.effort.is_none(), "no effort asked, the provider's default");
+    settle(vc);
+
+    // session_new takes one too.
+    sent.lock().unwrap().clear();
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Summarise the README", "effort": "high"})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
+    assert!(seen.iter().any(|t| t == "effort:high") && seen.iter().any(|t| t.starts_with("Summarise the README")), "{seen:#?}");
+    cleanup(&root, state);
+}
+
 /// docs/85 14.1: a restart mid-task resumes. The worker's session is gone
 /// from the window (as after a quit); the reconcile on open resumes it from
 /// the provider's own record in the background and tells it to continue;

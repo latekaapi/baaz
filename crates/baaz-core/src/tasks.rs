@@ -238,6 +238,11 @@ pub struct Task {
     /// task ([`idle_step`]); a fix-up, an answer or a retry clears it.
     #[serde(default)]
     pub prodded: Option<i64>,
+    /// docs/90 5.7 (F-070): the reasoning effort the lead asked for
+    /// (`"xhigh"`), applied to the worker before its first send. `None` is
+    /// the provider's default.
+    #[serde(default)]
+    pub effort: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     pub started_at: Option<i64>,
@@ -717,6 +722,7 @@ pub(crate) fn sample(id: &str, status: Status) -> Task {
         fixups: 0,
         stall: None,
         prodded: None,
+        effort: None,
         created_at: 1,
         updated_at: 1,
         started_at: None,

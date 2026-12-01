@@ -85,6 +85,11 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
                 self.sent.lock().expect("sent").push((format!("interrupt:{retract}"), String::new()));
                 return Ok(provider::Ack::Accepted);
             }
+            // An effort on a submit (docs/90 5.7) is recorded first as
+            // `effort:<level>`.
+            if let provider::Command::SubmitInput { effort: Some(effort), .. } = &command {
+                self.sent.lock().expect("sent").push((format!("effort:{effort}"), String::new()));
+            }
             if let provider::Command::SubmitInput { parts, display_text, .. } = &command {
                 let text: String = parts
                     .iter()

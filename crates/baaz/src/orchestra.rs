@@ -49,6 +49,23 @@ pub(crate) struct Orchestra {
     pub workers: HashMap<String, String>,
 }
 
+/// docs/90 5.7: `word` as an effort `provider` (its label) takes, in its
+/// stored spelling (`"extra high"` → `"xhigh"`): one of `listed` when the
+/// provider's levels have been read, else any level Baaz knows (the
+/// provider checks it).
+pub(crate) fn check_effort(provider: &str, word: &str, listed: &[String]) -> Result<String, Refusal> {
+    let spelled = word.trim().to_lowercase().replace([' ', '-', '_'], "");
+    let spelled = if spelled == "extrahigh" { "xhigh".to_owned() } else { spelled };
+    let Some(effort) = baaz_core::projects::parse_effort(&spelled).and_then(|e| baaz_core::projects::effort_string(Some(e))) else {
+        let known = if listed.is_empty() { "none, minimal, low, medium, high, xhigh, max, ultra".to_owned() } else { listed.join(", ") };
+        return Err(Refusal::new(Code::BadArgument, format!("unknown effort `{word}`; {provider} takes {known} (agents_available lists them)")));
+    };
+    if !listed.is_empty() && !listed.contains(&effort) {
+        return Err(Refusal::new(Code::BadArgument, format!("{provider} does not offer effort `{effort}` here; it takes {} (agents_available lists them)", listed.join(", "))));
+    }
+    Ok(effort)
+}
+
 /// A refusal as the tool's error text: its code first, so a lead can act
 /// on the kind.
 fn refuse(refusal: Refusal) -> String {
@@ -165,6 +182,14 @@ impl Harness {
         let project = self.session_list.read(cx).projects.resolve(Some(&root), None).map(|p| p.id.clone());
         let title = text(&call.params, "title").filter(|t| !t.trim().is_empty());
         let model = text(&call.params, "model");
+        // docs/90 5.7: an asked effort, checked as delegate's is.
+        let effort = match text(&call.params, "effort") {
+            None => None,
+            Some(word) => match self.effort_for(provider_id, &word, cx) {
+                Ok(effort) => baaz_core::projects::parse_effort(&effort),
+                Err(refusal) => return call.answer(Err(refuse(refusal))),
+            },
+        };
         // Owner 2026-11-28: the new session runs the prompt at once, nested
         // under the session that opened it; only a draft the person asked
         // for waits unsent in its composer.
@@ -193,7 +218,12 @@ impl Harness {
                         "opened under yours; the prompt waits in its composer, unsent, for the person to review and send"
                     } else {
                         if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &id, cx) {
-                            runtime.update(cx, |rt, cx| rt.send_or_queue(prompt.clone(), cx));
+                            runtime.update(cx, |rt, cx| {
+                                if effort.is_some() {
+                                    rt.set_effort_for_agent(effort, cx);
+                                }
+                                rt.send_or_queue(prompt.clone(), cx);
+                            });
                         }
                         this.overlays.update(cx, |o, cx| o.toast_open(headline, "Working on your prompt.", &id, cx));
                         "opened under yours and working on the prompt; the person sees it in the sidebar. Its result is not sent back to you (that is delegate)"
@@ -233,6 +263,34 @@ impl Harness {
         rows
     }
 
+    /// The effort levels an agent may name for `id`: what an open session
+    /// of that provider offers for its model now (the composer's own
+    /// list), across every such session; empty when none is open (then the
+    /// provider itself checks the word).
+    fn efforts_for(&self, id: crate::providers::ProviderId, cx: &gpui::App) -> Vec<String> {
+        let mut levels: Vec<aui_protocol::ReasoningEffort> = Vec::new();
+        for view in self.registry.live(self.active.as_ref()) {
+            let rt = view.read(cx).rt(cx);
+            if rt.provider_kind() != id {
+                continue;
+            }
+            for level in rt.agent_effort_levels() {
+                if !levels.contains(&level) {
+                    levels.push(level);
+                }
+            }
+        }
+        levels.sort_by_key(|level| *level as u8);
+        levels.into_iter().filter_map(|level| baaz_core::projects::effort_string(Some(level))).collect()
+    }
+
+    /// docs/90 5.7 (F-070): `word` as an effort `id` takes: a level the
+    /// provider lists (when an open session has listed them), else any
+    /// level Baaz knows. Its stored spelling.
+    fn effort_for(&self, id: crate::providers::ProviderId, word: &str, cx: &gpui::App) -> Result<String, Refusal> {
+        check_effort(id.label(), word, &self.efforts_for(id, cx))
+    }
+
     /// `agents_available`: per provider, whether it can take a task now.
     fn agents_available(&self, cx: &mut Context<Self>) -> Value {
         use baaz_core::provider_status::{Auth, Installed};
@@ -246,6 +304,7 @@ impl Harness {
                 let billing = status.map(|s| s.auth.billing_mode());
                 let enabled = baaz_core::provider_status::provider_enabled(id);
                 let models = self.models_for(id, cx);
+                let efforts = self.efforts_for(id, cx);
                 json!({
                     "provider": id.as_str(),
                     "name": id.label(),
@@ -254,6 +313,7 @@ impl Harness {
                     "billing": billing.map(|b| format!("{b:?}").to_lowercase()),
                     "models": if models.is_empty() { json!("not read yet: omit model for the provider's default") } else { json!(models) },
                     "steers": baaz_core::providers::capability_state(id, provider::Capability::SteerTurn).allows_attempt(),
+                    "efforts": if efforts.is_empty() { json!("not read yet: name one (low, medium, high, xhigh …) and the provider checks it, or omit for its default") } else { json!(efforts) },
                 })
             })
             .collect();
@@ -280,16 +340,36 @@ impl Harness {
         if !role.writes() && !provider_id.descriptor().modes.iter().any(|m| m.id == aui_protocol::PermissionMode::DenyUnmatched) {
             return call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("{} has no Read-only mode, so it cannot review; pick another provider", provider_id.label())))));
         }
-        // A reviewer or helper runs Read-only: a task that names files for it
-        // to write would only end in an escalation (Gate 14's live run: the
-        // reviewer was asked to save review.json). Its findings travel in its
-        // report, which a chained task receives as an input.
-        if !role.writes() && !texts(&params, "scope").is_empty() {
-            return call.answer(Err(refuse(Refusal::new(
-                Code::BadArgument,
-                "a reviewer or helper changes no file, so it takes no scope: its findings come back in its report, and a task chained after it gets that report as an input. Drop scope (and any file it should write), or make it a writer",
-            ))));
+        // docs/90 5.7 (F-085): a reviewer's or helper's scope is the files it
+        // should look at, moved into its brief. It runs Read-only, so only a
+        // path that is not there — a file it would have to write (Gate 14's
+        // live run: the reviewer was asked to save review.json) — is
+        // refused; its findings travel in its report, which a chained task
+        // receives as an input.
+        let root_dir = call.root.clone();
+        let mut inputs = texts(&params, "inputs");
+        let mut scope = texts(&params, "scope");
+        if !role.writes() && !scope.is_empty() {
+            let absent: Vec<&String> = scope.iter().filter(|path| !root_dir.join(path.trim_end_matches(['*', '/'])).exists()).collect();
+            if !absent.is_empty() {
+                let names = absent.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ");
+                return call.answer(Err(refuse(Refusal::new(
+                    Code::BadArgument,
+                    format!("a reviewer or helper reads and writes no file, and {names} is not there to read: its findings come back in its report, and a task chained after it gets that report as an input. Name only files to look at in scope, or make it a writer"),
+                ))));
+            }
+            inputs.push(format!("Look at: {}", scope.join(", ")));
+            scope.clear();
         }
+        // docs/90 5.7 (F-070): the effort asked for, checked against what the
+        // provider offers, set on the worker before its first send.
+        let effort = match text(&params, "effort") {
+            None => None,
+            Some(word) => match self.effort_for(provider_id, &word, cx) {
+                Ok(effort) => Some(effort),
+                Err(refusal) => return call.answer(Err(refuse(refusal))),
+            },
+        };
         let Some(lead) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
             return call.answer(Err(refuse(Refusal::new(Code::NotFound, "this session is not open in Baaz"))));
         };
@@ -318,10 +398,10 @@ impl Harness {
             status: Status::Queued,
             title: text(&params, "title").unwrap_or_else(|| prompt.chars().take(60).collect()),
             prompt,
-            inputs: texts(&params, "inputs"),
+            inputs,
             criteria,
             check: text(&params, "check"),
-            scope: texts(&params, "scope"),
+            scope,
             verdict: None,
             report: None,
             budget,
@@ -334,6 +414,7 @@ impl Harness {
             fixups: 0,
             stall: None,
             prodded: None,
+            effort: effort.clone(),
             created_at: now(),
             updated_at: now(),
             started_at: None,
@@ -368,8 +449,11 @@ impl Harness {
                 Ok(task) => task,
                 Err(refusal) => return call.answer(Err(refuse(refusal))),
             };
-            let answer = json!({"task": task.id, "status": task.status.as_str(), "role": task.role.as_str(), "provider": task.provider,
+            let mut answer = json!({"task": task.id, "status": task.status.as_str(), "role": task.role.as_str(), "provider": task.provider,
                 "note": if task.status == Status::Waiting { "waits for its after tasks; starts by itself" } else { "starting; task_status shows it, and you are woken when your tasks settle" }});
+            if let Some(effort) = &task.effort {
+                answer["effort"] = json!(effort);
+            }
             if task.status == Status::Queued {
                 // Answered once the worker is placed, so the answer says what
                 // of this folder's uncommitted work it carries (docs/90 5.1).
@@ -475,8 +559,15 @@ impl Harness {
         let _ = task.move_to(Status::Running, now());
         let prompt = core::worker_prompt(&task);
         let lead_for_block = task.lead_session.clone();
+        let effort = task.effort.as_deref().and_then(baaz_core::projects::parse_effort);
         if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
-            runtime.update(cx, |rt, cx| rt.send_or_queue(prompt, cx));
+            runtime.update(cx, |rt, cx| {
+                // docs/90 5.7: the asked effort rides the first send.
+                if effort.is_some() {
+                    rt.set_effort_for_agent(effort, cx);
+                }
+                rt.send_or_queue(prompt, cx);
+            });
         }
         cx.background_spawn(async move {
             with_db(move |conn| {
@@ -731,6 +822,7 @@ impl Harness {
                 fixups: 0,
                 stall: None,
                 prodded: None,
+                effort: None,
                 created_at: now(),
                 updated_at: now(),
                 started_at: Some(now()),
@@ -1901,6 +1993,7 @@ impl Harness {
                 fixups: 0,
                 stall: None,
                 prodded: None,
+                effort: None,
                 created_at: at,
                 updated_at: at,
                 started_at: (status != Status::Waiting).then_some(at - minutes * 60_000),
@@ -2037,6 +2130,7 @@ mod needs_you_tests {
             fixups: 0,
             stall: None,
             prodded: None,
+            effort: None,
             created_at: 0,
             updated_at: 0,
             started_at: Some(0),
@@ -2047,6 +2141,20 @@ mod needs_you_tests {
     /// reads Needs you on its lead's row, with what it waits for; one not
     /// waiting reads Running; a settled task never reads Needs you from a
     /// leftover wait.
+    /// docs/90 5.7 (F-070): an effort is checked against the provider's own
+    /// levels when they are known, and spelled as stored.
+    #[test]
+    fn an_asked_effort_is_checked_against_the_providers_levels() {
+        let listed: Vec<String> = ["low", "medium", "high", "xhigh"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::check_effort("Muse", "xhigh", &listed).unwrap(), "xhigh");
+        assert_eq!(super::check_effort("Muse", "Extra High", &listed).unwrap(), "xhigh");
+        let refused = super::check_effort("Codex", "ultra", &listed).unwrap_err();
+        assert_eq!(refused.code, Code::BadArgument);
+        assert!(refused.message.contains("low, medium, high, xhigh"), "{}", refused.message);
+        assert_eq!(super::check_effort("Codex", "turbo", &[]).unwrap_err().code, Code::BadArgument);
+        assert_eq!(super::check_effort("Codex", "max", &[]).unwrap(), "max", "unlisted: the provider checks it");
+    }
+
     #[test]
     fn a_worker_waiting_on_an_approval_reads_needs_you_on_its_lead() {
         let tasks = vec![running("w-1"), running("w-2")];
@@ -2182,6 +2290,7 @@ mod writer_base_tests {
             fixups: 0,
             stall: None,
             prodded: None,
+            effort: None,
             created_at: 0,
             updated_at: 0,
             started_at: None,
@@ -2256,6 +2365,7 @@ mod judge_scope_tests {
             fixups: 1,
             stall: None,
             prodded: None,
+            effort: None,
             created_at: 0,
             updated_at: 0,
             started_at: Some(0),
