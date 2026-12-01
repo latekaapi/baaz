@@ -1931,12 +1931,72 @@ impl Harness {
 impl Harness {
     /// docs/85 14.9: the Workers block's ↗ — the worker opens beside its
     /// lead in the right pane (its own view and composer); the person stays
-    /// on the lead.
+    /// on the lead. A folded chain's row names its last step (5.5, 5.13),
+    /// so that is the one that opens.
+    ///
+    /// docs/90 5.17 (F-135): a finished worker's runtime was released
+    /// ([`Self::release_ended_workers`]), so it is reopened from its record
+    /// first — resumed in the background as the sidebar reopens a finished
+    /// session, in the mode its task gave it — and opens beside once it
+    /// lands. Nothing to reopen (no record) says so in a toast.
     pub(crate) fn open_worker_beside(&mut self, worker: &str, cx: &mut Context<Self>) {
-        let Some(view) = self.registry.parked(worker) else {
-            crate::baaz_log!("orchestra: worker {worker} is not live; nothing to open beside");
+        if self.registry.parked(worker).is_some() {
+            self.show_worker_beside(worker, cx);
             return;
-        };
+        }
+        if !self.session_list.read(cx).provider_sessions.contains_key(worker) {
+            crate::baaz_log!("orchestra: worker {worker} has no record; nothing to open beside");
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't open the worker", "Baaz has no record of its session.", cx));
+            return;
+        }
+        crate::baaz_log!("orchestra: worker {worker} is not live; reopening it to open beside");
+        // The ↗ is on the lead's Workers block: the lead is the open session.
+        let (lead, parent) = self
+            .active
+            .as_ref()
+            .map(|lead| (lead.read(cx).rt(cx).session_id.clone(), lead.read(cx).rt(cx).mode()))
+            .unwrap_or_default();
+        let key = worker.to_owned();
+        let worker = worker.to_owned();
+        cx.spawn(async move |this, cx| {
+            let task = cx
+                .background_spawn(async move {
+                    with_db(move |conn| crate::db::tasks::for_lead(conn, &lead).unwrap_or_default())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|task| task.worker_session.as_deref() == Some(key.as_str()))
+                })
+                .await;
+            let mode = task.map_or(parent, |task| core::child_mode(parent, task.role));
+            let _ = this.update(cx, |this, cx| {
+                this.run_on_main(cx, move |this, window, cx| {
+                    this.reopen_worker(&worker, mode, |this, reopened, cx| match reopened {
+                        Ok(id) => {
+                            if let Some(provider) = this.registry.parked(&id).map(|view| view.read(cx).rt(cx).provider_kind()) {
+                                // A provider that pages its history (Muse)
+                                // resumes without it: it pages in now.
+                                if provider.has(provider::ProviderTrait::PagesHistory) {
+                                    if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &id, cx) {
+                                        runtime.update(cx, |rt, cx| rt.backfill_lane(cx));
+                                    }
+                                }
+                            }
+                            this.show_worker_beside(&id, cx);
+                        }
+                        Err(why) => {
+                            crate::baaz_log!("orchestra: a finished worker did not reopen ({why})");
+                            this.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't open the worker", why, cx));
+                        }
+                    }, window, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// [`Self::open_worker_beside`] for a worker whose view is live.
+    fn show_worker_beside(&mut self, worker: &str, cx: &mut Context<Self>) {
+        let Some(view) = self.registry.parked(worker) else { return };
         // The task's title, from the lead's Workers block; else the row's.
         let from_block = self
             .active

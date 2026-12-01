@@ -921,3 +921,42 @@ fn pane_show_terminal_puts_the_terminal_in_the_right_pane(cx: &mut gpui::TestApp
     assert!(!dock, "the dock under the chat stays closed");
     cleanup(&root, state);
 }
+
+/// docs/90 5.17 (F-135): the Workers block's ↗ on a finished worker — its
+/// runtime released — reopens it from its record and opens it beside the
+/// lead, instead of logging "not live" and doing nothing; the lead stays
+/// the open session.
+#[gpui::test]
+fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-beside-finished");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Build habit packs", "provider": "codex", "criteria": ["the tests pass"]})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &task);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_stop", serde_json::json!({"task": task})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Stopped);
+    // Released, as the lead's wake releases an ended worker (5.5, 1.8).
+    let ended = status_of(&task);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.release_ended_workers(std::slice::from_ref(&ended), cx)));
+    settle(vc);
+    let live = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).registry.parked(&worker).is_some());
+    assert!(!live(vc), "setup: the finished worker's runtime was released");
+    let row = vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).workers.first().cloned()).expect("the Workers block");
+    assert_eq!(row.id.as_ref(), worker, "the row names the worker");
+
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_worker_beside(&worker, cx)));
+    settle(vc);
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        let beside = harness.right_pane.read(cx).worker.as_ref().map(|(view, title)| (view.read(cx).rt(cx).session_id.clone(), title.clone()));
+        assert_eq!(beside, Some((worker.clone(), "Build habit packs".to_owned())), "the finished worker opens beside the lead");
+        assert_eq!(harness.active.as_ref().unwrap().read(cx).rt(cx).session_id, lead, "the person stays on the lead");
+    });
+    assert!(live(vc), "its view is live again while it shows");
+    cleanup(&root, state);
+}
