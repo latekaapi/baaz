@@ -124,6 +124,55 @@ fn merge(wire: &str, folders: Vec<CatalogSkill>, switches: &provider::skill_swit
     base
 }
 
+/// How a message on `wire` names a skill so the provider runs it: Codex
+/// mentions a skill as `$name` (its own syntax; F-122, seen live at Gate 4b:
+/// `/walkthrough` never reached the skill, `$walkthrough` did); Claude Code
+/// runs `/name`, and Muse runs its own catalog's `/name`.
+fn mention_sigil(wire: &str) -> char {
+    if wire == "codex" { '$' } else { '/' }
+}
+
+/// What picking `skill` from the `/` menu on a `wire` session puts in the
+/// composer (docs/90 4.11): a paste row's body, capped (a provider that
+/// loads no folder, docs/85 16.2); otherwise the mention `wire` runs —
+/// `$name ` on Codex, `/name ` elsewhere. Enter and a click both use it.
+pub(crate) fn insertion(wire: &str, skill: &crate::skills::Skill) -> String {
+    if skill.scope.as_deref() == Some(PASTE_SCOPE) {
+        if let Some(paste) = paste_for(skill) {
+            return paste;
+        }
+    }
+    format!("{} ", mention(wire, skill))
+}
+
+/// A `/` menu skill row's name as `wire` mentions it (docs/90 4.11): what
+/// the row is labelled and what a pick inserts — `$name` on Codex, `/name`
+/// elsewhere and on a paste row (its body goes, not a mention).
+pub(crate) fn mention(wire: &str, skill: &crate::skills::Skill) -> String {
+    let sigil = if skill.scope.as_deref() == Some(PASTE_SCOPE) { '/' } else { mention_sigil(wire) };
+    format!("{sigil}{}", skill.name)
+}
+
+/// The model-visible form of a message the person typed on `wire`
+/// (docs/90 4.11): on a provider whose skill mention is not `/`, a message
+/// that opens with `/name` naming one of `skills` opens with that
+/// provider's mention instead (`$name` on Codex). Only the first token: a
+/// `/word` later in a message is a path as often as a skill. Anything else,
+/// and every message on a `/` provider, is returned as typed.
+/// `skills` (the session's `/` menu skills) is asked only for such a message.
+pub(crate) fn wire_text(wire: &str, text: &str, skills: impl FnOnce() -> Vec<crate::skills::Skill>) -> String {
+    let sigil = mention_sigil(wire);
+    if sigil == '/' {
+        return text.to_owned();
+    }
+    let Some(rest) = text.strip_prefix('/') else { return text.to_owned() };
+    let name = rest.split(char::is_whitespace).next().unwrap_or_default();
+    if name.is_empty() || !skills().iter().any(|s| s.name == name && s.scope.as_deref() != Some(PASTE_SCOPE)) {
+        return text.to_owned();
+    }
+    format!("{sigil}{rest}")
+}
+
 /// What a chosen paste row puts in the composer: the skill's body, capped.
 pub(crate) fn paste_for(skill: &crate::skills::Skill) -> Option<String> {
     let path = skill.path.as_deref()?;
@@ -199,6 +248,28 @@ mod tests {
             ("release-notes", Some("Draft release notes from the merged PRs"), None),
             ("imagegen", Some("Generate or edit images"), None),
         ]);
+    }
+
+    /// docs/90 4.11 (F-122): the pick's text per provider and the typed
+    /// rewrite — Codex mentions `$name`, the others `/name`; only a leading
+    /// `/name` naming a listed (not pasted) skill changes, only on Codex.
+    #[test]
+    fn a_skill_mention_is_the_one_each_provider_runs() {
+        let row = crate::skills::Skill { id: "review-pr".into(), name: "review-pr".into(), ..Default::default() };
+        assert_eq!(insertion("codex", &row), "$review-pr ");
+        assert_eq!(insertion("claude-code", &row), "/review-pr ");
+        assert_eq!(insertion("muse", &row), "/review-pr ");
+        assert_eq!(mention("codex", &row), "$review-pr", "the row reads what the pick inserts");
+        assert_eq!(mention("codex", &crate::skills::Skill { scope: Some(PASTE_SCOPE.into()), ..row.clone() }), "/review-pr");
+        let listed = || vec![row.clone()];
+        assert_eq!(wire_text("codex", "/review-pr #42 please", listed), "$review-pr #42 please");
+        assert_eq!(wire_text("codex", "/review-pr", listed), "$review-pr");
+        assert_eq!(wire_text("codex", "/review-prs", listed), "/review-prs", "a longer word is not the skill");
+        assert_eq!(wire_text("codex", "look at /review-pr", listed), "look at /review-pr", "only the first token");
+        assert_eq!(wire_text("claude-code", "/review-pr", listed), "/review-pr");
+        assert_eq!(wire_text("muse", "/review-pr", || panic!("a `/` provider never asks for the list")), "/review-pr");
+        let pasted = crate::skills::Skill { scope: Some(PASTE_SCOPE.into()), ..row.clone() };
+        assert_eq!(wire_text("codex", "/review-pr", || vec![pasted.clone()]), "/review-pr", "a paste row is no mention");
     }
 
     /// A skill folder that is itself a link switches on Codex by the real

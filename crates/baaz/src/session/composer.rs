@@ -261,12 +261,9 @@ impl SessionView {
                     self.run_command(command, window, cx);
                 } else if let Some(skill) = skill_rows.get(selected.saturating_sub(commands.len())) {
                     // docs/85 16.2: a provider that loads no skill folder
-                    // gets the skill itself, pasted (capped).
-                    let insertion = if skill.scope.as_deref() == Some(crate::skill_folders::PASTE_SCOPE) {
-                        crate::skill_folders::paste_for(skill).unwrap_or_else(|| format!("/{} ", skill.name))
-                    } else {
-                        format!("/{} ", skill.name)
-                    };
+                    // gets the skill itself, pasted (capped); docs/90 4.11:
+                    // otherwise the mention this provider runs.
+                    let insertion = crate::skill_folders::insertion(self.runtime.read(cx).provider_kind().as_str(), skill);
                     self.replace_token(&insertion, window, cx);
                 }
             }
@@ -299,9 +296,12 @@ impl SessionView {
             self.run_command(command, window, cx);
             return;
         }
-        let name = self.menu_skills(cx).iter().find(|s| s.id == id.as_ref()).map(|s| s.name.clone());
-        if let Some(name) = name {
-            self.replace_token(&format!("/{name} "), window, cx);
+        // The same insertion as Enter's (docs/90 4.11): a paste row pastes,
+        // a Codex row mentions `$name`.
+        let wire = self.runtime.read(cx).provider_kind().as_str();
+        let insertion = self.menu_skills(cx).iter().find(|s| s.id == id.as_ref()).map(|s| crate::skill_folders::insertion(wire, s));
+        if let Some(insertion) = insertion {
+            self.replace_token(&insertion, window, cx);
         }
     }
 

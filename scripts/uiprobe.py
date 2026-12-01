@@ -1121,6 +1121,8 @@ def _jump_entry(*extra, steps="wait:1500;wheel:300;wait:800"):
 #   composer-plan         the Plan toggle on (Muse's plan skill: the pill)
 #   composer-commands-codex  the `/` menu on Codex: no /plan, /compact, /fork,
 #                         /skills or /logout, and no Muse skills
+#   composer-skills-codex  the same menu filtered to `re`: the fixture skills
+#                         Codex sees read `$review-pr`, `$release-notes`
 ENTRIES.update({
     "approval-vocabulary":     {"shot": ["--no-connect", "--login", "signed-in",
                                          "--replay", "fixtures/msp/transcript-approve-stage1.jsonl",
@@ -1136,6 +1138,11 @@ ENTRIES.update({
     "composer-commands-codex": {"shot": ["--no-connect", "--login", "signed-in",
                                          "--steps", "new;setprovider:codex;command"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-commands-state-")}},
+    # docs/90 4.11 (F-122): Codex's `/` menu with the fixture skills — each
+    # skill row reads `$name`, the mention Codex runs and a pick inserts.
+    "composer-skills-codex":   {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--steps", "skills-folders-fixture;new;setprovider:codex;command:re"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-skills-codex-state-")}},
 })
 
 # docs/82 5.7 (provider #4): a hand-written ACP recording replayed into the

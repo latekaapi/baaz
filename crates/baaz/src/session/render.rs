@@ -2390,6 +2390,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                     ));
                 }
                 if !skill_rows.is_empty() {
+                    let wire = self.runtime.read(cx).provider_kind().as_str();
                     sections.push(CommandSection::new(
                         "Skills",
                         skill_rows
@@ -2405,7 +2406,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                                 } else {
                                     s.scope().to_owned()
                                 };
-                                CommandItem::new(s.id.clone(), format!("/{}", s.name), s.summary())
+                                // docs/90 4.11: the row reads as this provider
+                                // mentions the skill (`$name` on Codex).
+                                CommandItem::new(s.id.clone(), crate::skill_folders::mention(wire, s), s.summary())
                                     .source_tag(tag)
                             })
                             .collect(),

@@ -236,7 +236,14 @@ impl SessionRuntime {
         self.remember_command(&request_id, &text);
         // Plan mode prefixes the model-visible input, exactly as on the
         // muse lane; the display text stays the person's words.
-        let quoted = quoted_prompt(&self.quotes, &text);
+        // docs/90 4.11: a typed `/name` naming a skill this provider sees
+        // goes out as the mention it runs (`$name` on Codex); the bubble
+        // keeps what the person typed.
+        let wire = self.provider_kind().as_str();
+        let typed = crate::skill_folders::wire_text(wire, &text, || {
+            crate::skill_folders::menu_rows(wire, &self.workspace, self.provider_skills.clone())
+        });
+        let quoted = quoted_prompt(&self.quotes, &typed);
         // Only a plan skill is reached through the prompt; a native plan
         // mode is the provider's own state, and the words go as typed.
         let skill_plan = self.plan && self.plan_support() == provider::PlanMode::Skill;

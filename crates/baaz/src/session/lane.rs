@@ -2885,6 +2885,63 @@ mod tests {
         });
     }
 
+    /// docs/90 4.11 (F-122): a skill picked from the `/` menu — by Enter or
+    /// by a click — and a typed `/name` reach each provider as the mention
+    /// it runs: `$name` on Codex (seen live: `/name` never reached the
+    /// skill), `/name` on Claude Code and Muse. The bubble keeps what the
+    /// person typed; a `/word` naming no skill goes as typed.
+    #[gpui::test]
+    fn a_skill_from_the_slash_menu_goes_out_as_the_providers_own_mention(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let skill = || crate::skills::Skill { id: "walkthrough".into(), name: "walkthrough".into(), description: Some("Walk through an app".into()), ..Default::default() };
+        for (provider_id, mention) in [("codex", "$"), ("claude-code", "/"), ("muse", "/")] {
+            let vc = cx.add_empty_window();
+            let (adapter, handle) = RecordingProvider::new();
+            let (view, _tx) = open_recording_view(vc, "s-1", provider_id, adapter);
+            vc.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    // Muse's `/` menu reads the managed catalog; the others
+                    // what the provider itself listed.
+                    let workspace = view.rt(cx).workspace.clone();
+                    view.overlays.update(cx, |overlays, cx| overlays.set_skills(workspace, vec![skill()], cx));
+                    view.runtime().as_mut(cx).provider_skills = vec![skill()];
+                    // Enter on the row.
+                    view.set_draft("/walkth".to_owned(), window, cx);
+                    view.on_draft_changed(cx);
+                    view.confirm_menu(window, cx);
+                    assert_eq!(view.draft_text(cx), format!("{mention}walkthrough "), "{provider_id}: Enter on the skill row");
+                    // A click on the same row.
+                    view.set_draft("/walkth".to_owned(), window, cx);
+                    view.on_draft_changed(cx);
+                    view.select_command(&"walkthrough".into(), window, cx);
+                    assert_eq!(view.draft_text(cx), format!("{mention}walkthrough "), "{provider_id}: a click on the skill row");
+                    view.runtime().clone().update(cx, |rt, cx| rt.send_text("/walkthrough the app".to_owned(), cx));
+                });
+            });
+            vc.run_until_parked();
+            let submits = handle.commands_of("submit-input");
+            let Some(provider::Command::SubmitInput { parts, display_text, .. }) = submits.first() else {
+                panic!("{provider_id}: the typed skill travels as SubmitInput, drew {submits:?}");
+            };
+            assert_eq!(*parts, vec![provider::SubmissionPart::Text(format!("{mention}walkthrough the app"))], "{provider_id}: a typed /name");
+            assert_eq!(display_text.as_deref(), Some("/walkthrough the app"), "{provider_id}: the bubble keeps what was typed");
+        }
+        // A `/word` that names no skill on Codex goes as typed.
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        vc.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.runtime().as_mut(cx).provider_skills = vec![skill()];
+                view.runtime().clone().update(cx, |rt, cx| rt.send_text("/usr/bin is where it lives".to_owned(), cx));
+            });
+        });
+        vc.run_until_parked();
+        let submits = handle.commands_of("submit-input");
+        let Some(provider::Command::SubmitInput { parts, .. }) = submits.first() else { panic!("one submit") };
+        assert_eq!(*parts, vec![provider::SubmissionPart::Text("/usr/bin is where it lives".to_owned())]);
+    }
+
     #[gpui::test]
     fn steer_interject_reaches_the_provider_with_the_running_turn(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
