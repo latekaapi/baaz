@@ -247,17 +247,28 @@ pub enum Item {
         kind: String,
         /// The delegated agent's path, shown on the card.
         agent_path: String,
+        /// The thread the delegated agent runs on (`agentThreadId`): what
+        /// its own items arrive under, nested into its card (docs/90 7.2).
+        agent_thread: String,
     },
-    /// A `collabAgentToolCall`: agent-to-agent plumbing (the observed
-    /// `wait` tool). Carried for the transcript; the delegation itself is
-    /// the `subAgentActivity` card.
+    /// A `collabAgentToolCall`: agent-to-agent plumbing (`spawnAgent`,
+    /// `wait`, `sendInput`, …). A spawn that names its threads opens their
+    /// subagent cards, like a `started` `subAgentActivity`; the rest is a
+    /// one-line card in words (docs/90 7.2).
     CollabAgentToolCall {
         /// The wire item id (`call_…`).
         id: String,
-        /// The tool name (`wait`, …).
+        /// The tool name (`wait`, `spawnAgent`, `sendInput`, …).
         tool: String,
         /// Wire status (`inProgress`, `completed`, …).
         status: String,
+        /// The threads the call addresses (`receiverThreadIds`): a
+        /// `spawnAgent`'s new subagents (docs/90 7.2).
+        receivers: Vec<String>,
+        /// The task handed over (`prompt`), when the call carries one.
+        prompt: String,
+        /// The model asked for (`model`), when named.
+        model: String,
     },
     /// An `mcpToolCall`: one MCP tool invocation and its outcome, per
     /// `McpToolCallThreadItem` in the schema bundle. `arguments` is
@@ -647,11 +658,19 @@ fn decode_item(item: &Value) -> Item {
             id,
             kind: str_field(item, "kind"),
             agent_path: str_field(item, "agentPath"),
+            agent_thread: str_field(item, "agentThreadId"),
         },
         "collabAgentToolCall" => Item::CollabAgentToolCall {
             id,
             tool: str_field(item, "tool"),
             status: str_field(item, "status"),
+            receivers: item
+                .get("receiverThreadIds")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default(),
+            prompt: str_field(item, "prompt"),
+            model: str_field(item, "model"),
         },
         "mcpToolCall" => Item::McpToolCall {
             id,
@@ -1132,6 +1151,24 @@ impl Item {
         match self {
             Item::CollabAgentToolCall { tool, .. } => tool,
             _ => "",
+        }
+    }
+
+    /// The subagent threads this item names (docs/90 7.2): a `started`
+    /// activity's `agentThreadId`, a collab call's `receiverThreadIds`.
+    pub fn agent_threads(&self) -> Vec<&str> {
+        match self {
+            Item::SubAgentActivity { agent_thread, .. } if !agent_thread.is_empty() => vec![agent_thread.as_str()],
+            Item::CollabAgentToolCall { receivers, .. } => receivers.iter().map(String::as_str).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A collab call's task and model (`prompt`, `model`); empty otherwise.
+    pub fn collab_prompt(&self) -> (&str, &str) {
+        match self {
+            Item::CollabAgentToolCall { prompt, model, .. } => (prompt, model),
+            _ => ("", ""),
         }
     }
 }

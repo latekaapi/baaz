@@ -715,6 +715,74 @@ pub struct CodexFold {
     /// arrival clock for traces the wire never times. Bounded at 64;
     /// dropped when the item completes.
     reasoning_started: HashMap<String, Instant>,
+    /// docs/90 7.2 (F-111): native subagent thread → its card in the
+    /// lead's turn, with the fold its own items go through. Ordered so a
+    /// turn's end settles them in a fixed order. Bounded at 64.
+    subagents: std::collections::BTreeMap<String, Subagent>,
+}
+
+/// docs/90 7.2 (F-111): one native Codex subagent (a `spawn_agent` child
+/// thread), drawn as one `SubAgent` card in the lead's turn. Its own turn
+/// and items fold through a fold of their own — rooted at its thread — so
+/// the card carries what the lead's transcript would have drawn for them,
+/// nested and labelled as the subagent's, and the lead's own answer stays
+/// last in its turn.
+#[derive(Clone, Debug)]
+struct Subagent {
+    /// The card's block id (the spawn item's id, else `subagent-<thread>`).
+    id: String,
+    /// What the card names: the agent's path, its task's first line, or
+    /// [`SUBAGENT_TARGET`].
+    target: String,
+    status: ToolStatus,
+    /// The lead turn the card sits in.
+    turn_id: String,
+    /// The subagent thread's own fold.
+    fold: Box<CodexFold>,
+}
+
+/// What a subagent card names before anything says more.
+const SUBAGENT_TARGET: &str = "Subagent";
+
+/// The builder key of subagent `thread`'s card.
+fn subagent_key(thread: &str) -> String {
+    format!("subagent:{thread}")
+}
+
+/// A subagent's card: running until its own turn ends, carrying every
+/// assistant turn its thread folded.
+fn subagent_block(sub: &Subagent) -> Block {
+    let turns = sub.fold.builder.session().turns.iter().filter(|turn| matches!(turn, Turn::Assistant { .. })).cloned().collect();
+    ToolEvent::new(&sub.id, ToolKind::SubAgent, sub.target.clone(), sub.status)
+        .body(ToolBody::SubAgent { turns })
+        .block()
+}
+
+/// The first line of a subagent's task, cut to a card header's length.
+fn task_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    match line.char_indices().nth(80) {
+        Some((at, _)) => format!("{}\u{2026}", &line[..at]),
+        None => line.to_owned(),
+    }
+}
+
+/// A collab call that is not a spawn, in words (docs/90 7.2): the raw
+/// item type read as a label (F-111's addendum).
+fn collab_label(tool: &str) -> String {
+    match tool {
+        "wait" | "waitAgent" | "wait_agent" => "Waited for subagents".to_owned(),
+        "sendInput" | "send_input" | "sendMessage" | "send_message" => "Messaged a subagent".to_owned(),
+        "closeAgent" | "close_agent" => "Closed a subagent".to_owned(),
+        "resumeAgent" | "resume_agent" => "Resumed a subagent".to_owned(),
+        "" => "Subagent call".to_owned(),
+        other => format!("Subagent call · {other}"),
+    }
+}
+
+/// Whether a collab call starts subagents.
+fn is_spawn(tool: &str) -> bool {
+    matches!(tool, "spawnAgent" | "spawn_agent")
 }
 
 impl CodexFold {
@@ -946,6 +1014,9 @@ impl CodexFold {
     /// answerable record and the tap — through [`crate::child`]).
     /// Anything else contributes nothing here.
     pub fn apply(&mut self, frame: &Frame) -> Vec<Delta> {
+        if self.nest_subagent(frame) {
+            return self.builder.take();
+        }
         let Some(frame) = self.alias_subagent(frame) else { return self.builder.take() };
         match &frame {
             Frame::Notification(Notification::ServerRequestResolved { request_id, .. }) => self.request_resolved(request_id),
@@ -1071,6 +1142,187 @@ impl CodexFold {
     pub fn set_root_thread(&mut self, thread_id: &str) {
         if !thread_id.is_empty() {
             self.root_thread = Some(thread_id.to_owned());
+        }
+    }
+
+    /// docs/90 7.2 (F-111): a native subagent thread's own turn and items
+    /// go into its card in the lead's turn (opened here, in the lead's
+    /// running turn, when no spawn item named the thread first), never
+    /// into the lead's transcript: before, they drew as the lead's own
+    /// words — its final message under the lead's answer. The card is
+    /// redrawn only when its thread's fold changed (a whole item, or the
+    /// subagent's turn ending), never per streamed chunk. Its asks still
+    /// card in the lead's turn ([`Self::alias_subagent`]), and its items'
+    /// ends still settle them. The task the lead handed it is no bubble; it
+    /// names a card nothing else named. Returns whether the frame was taken.
+    fn nest_subagent(&mut self, frame: &Frame) -> bool {
+        let Frame::Notification(notification) = frame else { return false };
+        let (Some(thread), Some(root)) = (notification.thread_id(), self.root_thread.as_deref()) else { return false };
+        if thread == root {
+            return false;
+        }
+        let thread = thread.to_owned();
+        let known = self.subagents.contains_key(&thread);
+        match notification {
+            Notification::TurnStarted { turn_id, .. } => {
+                if !known {
+                    let Some(live) = self.live_turn.clone() else { return false };
+                    self.open_subagent(&thread, &live, &format!("subagent-{thread}"), "");
+                }
+                let Some(sub) = self.subagents.get_mut(&thread) else { return false };
+                sub.status = ToolStatus::Running;
+                let lead = sub.turn_id.clone();
+                if self.turn_alias.len() < 64 {
+                    self.turn_alias.insert(turn_id.clone(), lead);
+                }
+            }
+            Notification::TurnCompleted { turn_id, status, .. } if known => {
+                self.turn_alias.remove(turn_id);
+                if let Some(sub) = self.subagents.get_mut(&thread) {
+                    sub.status = match status.as_str() {
+                        "completed" => ToolStatus::Success,
+                        "interrupted" | "cancelled" => ToolStatus::Cancelled,
+                        _ => ToolStatus::Error,
+                    };
+                }
+            }
+            Notification::ItemStarted { item, .. } | Notification::ItemCompleted { item, .. } if known => {
+                if item.kind() == "userMessage" {
+                    if let Some(sub) = self.subagents.get_mut(&thread).filter(|sub| sub.target == SUBAGENT_TARGET) {
+                        let line = task_line(item.text());
+                        if !line.is_empty() {
+                            sub.target = line;
+                            self.draw_subagent(&thread);
+                        }
+                    }
+                    return true;
+                }
+                // The subagent telling its parent it is done: the card's
+                // own end says that.
+                if item.kind() == "subAgentActivity" && item.activity_kind() != "started" {
+                    return true;
+                }
+                let lead = self.subagents[&thread].turn_id.clone();
+                if matches!(notification, Notification::ItemStarted { .. }) {
+                    self.remember_gate(item);
+                } else {
+                    self.settle_item_gate(&lead, item);
+                }
+            }
+            Notification::AgentMessageDelta { .. } | Notification::PlanUpdated { .. } | Notification::TurnDiff { .. } if known => {}
+            _ => return false,
+        }
+        let Some(sub) = self.subagents.get_mut(&thread) else { return true };
+        let changed = !sub.fold.apply(frame).is_empty();
+        if changed || matches!(notification, Notification::TurnStarted { .. } | Notification::TurnCompleted { .. }) {
+            self.draw_subagent(&thread);
+        }
+        true
+    }
+
+    /// Open subagent `thread`'s card in `turn_id` — once: a spawn item
+    /// that names a thread already carded only renames its card.
+    fn open_subagent(&mut self, thread: &str, turn_id: &str, id: &str, target: &str) {
+        if let Some(sub) = self.subagents.get_mut(thread) {
+            if !target.is_empty() && sub.target != target {
+                sub.target = target.to_owned();
+                self.draw_subagent(thread);
+            }
+            return;
+        }
+        if self.subagents.len() >= 64 {
+            return;
+        }
+        let mut fold = CodexFold::new();
+        fold.set_root_thread(thread);
+        let target = if target.is_empty() { SUBAGENT_TARGET.to_owned() } else { target.to_owned() };
+        let sub = Subagent { id: id.to_owned(), target, status: ToolStatus::Running, turn_id: turn_id.to_owned(), fold: Box::new(fold) };
+        self.builder.open_turn(turn_id, None);
+        self.builder.add(turn_id, Some(&subagent_key(thread)), subagent_block(&sub));
+        self.subagents.insert(thread.to_owned(), sub);
+    }
+
+    fn draw_subagent(&mut self, thread: &str) {
+        let Some(sub) = self.subagents.get(thread) else { return };
+        let block = subagent_block(sub);
+        self.builder.update(&subagent_key(thread), block);
+    }
+
+    /// The lead's turn `turn_id` ended `status`: a subagent card in it
+    /// still running stops with it when the turn was stopped or failed —
+    /// nothing will end it otherwise — and its open commands settle.
+    fn settle_subagents(&mut self, turn_id: &str, status: &str) {
+        let end = match status {
+            "interrupted" | "cancelled" => ToolStatus::Cancelled,
+            "failed" => ToolStatus::Error,
+            _ => return,
+        };
+        let threads: Vec<String> = self
+            .subagents
+            .iter()
+            .filter(|(_, sub)| sub.turn_id == turn_id && sub.status == ToolStatus::Running)
+            .map(|(thread, _)| thread.clone())
+            .collect();
+        for thread in threads {
+            if let Some(sub) = self.subagents.get_mut(&thread) {
+                sub.status = end;
+                if let Some(own) = sub.fold.live_turn.clone() {
+                    sub.fold.settle_running_commands(&own, status);
+                    sub.fold.builder.take();
+                }
+            }
+            self.draw_subagent(&thread);
+        }
+    }
+
+    /// What an item's start tells the lead about an ask it may raise: a
+    /// file change's diff, which its approval card shows.
+    fn remember_gate(&mut self, item: &Item) {
+        let changes = item.changes();
+        if item.kind() == "fileChange" && !changes.is_empty() && self.file_changes.len() < 64 {
+            self.file_changes.insert(item.id().to_owned(), changes.to_owned());
+        }
+    }
+
+    /// An item's end settles the approval that gated it (in `turn_id`):
+    /// allowed when it ran (even when it then failed), denied or withdrawn
+    /// when it completed declined without running. A running item settles
+    /// nothing.
+    fn settle_item_gate(&mut self, turn_id: &str, item: &Item) {
+        match item.kind() {
+            "commandExecution" => {
+                let (_, status, exit_code) = command_execution_block(item);
+                if matches!(status, ToolStatus::Running) {
+                    return;
+                }
+                let state = match status {
+                    // Declined on the wire: the person's decline when
+                    // they pressed one, else an ask Codex dropped.
+                    ToolStatus::Cancelled => abandoned_state(&self.pressed, item.id(), CODEX_WITHDREW),
+                    // B12: the approved run's own duration when the
+                    // wire reported one — the card reads what the
+                    // command took, never a frozen zero beside it.
+                    _ => ApprovalState::AllowedOnce {
+                        exit_code: exit_code.unwrap_or(i32::from(matches!(status, ToolStatus::Error))),
+                        duration_ms: item.command_duration_ms().unwrap_or(0),
+                    },
+                };
+                self.resolve_approval(item.id(), state);
+            }
+            "fileChange" => {
+                let state = match item.status() {
+                    "inProgress" => return,
+                    "declined" => abandoned_state(&self.pressed, item.id(), CODEX_WITHDREW),
+                    _ => ApprovalState::AllowedOnce { exit_code: 0, duration_ms: 0 },
+                };
+                self.file_changes.remove(item.id());
+                self.resolve_approval(item.id(), state);
+            }
+            "mcpToolCall" if item.status() != "inProgress" => {
+                let (server, tool) = (item.mcp_server().to_owned(), item.mcp_tool().to_owned());
+                self.settle_mcp_elicitation(turn_id, &server, &tool, item);
+            }
+            _ => {}
         }
     }
 
@@ -1605,7 +1857,7 @@ impl CodexFold {
             }
             "commandExecution" => {
                 self.builder.open_turn(turn_id, None);
-                let (event, status, exit_code) = command_execution_block(item);
+                let (event, _, _) = command_execution_block(item);
                 // A completion for a card `item/started` already opened
                 // updates it in place — one card per command, running in
                 // between — while a completion with no start behind it
@@ -1613,25 +1865,9 @@ impl CodexFold {
                 // any later frame of the same item.
                 self.builder.tool_finished(turn_id, event);
                 // A terminal completion settles the approval that gated this
-                // item: allowed when it ran (even when it then failed), and
-                // denied when it completed declined without running. A
-                // failed run with no exit code still reads failed: the
-                // approval never reports a clean zero it never saw.
-                if !matches!(status, ToolStatus::Running) {
-                    let state = match status {
-                        // Declined on the wire: the person's decline when
-                        // they pressed one, else an ask Codex dropped.
-                        ToolStatus::Cancelled => abandoned_state(&self.pressed, item.id(), CODEX_WITHDREW),
-                        // B12: the approved run's own duration when the
-                        // wire reported one — the card reads what the
-                        // command took, never a frozen zero beside it.
-                        _ => ApprovalState::AllowedOnce {
-                            exit_code: exit_code.unwrap_or(i32::from(matches!(status, ToolStatus::Error))),
-                            duration_ms: item.command_duration_ms().unwrap_or(0),
-                        },
-                    };
-                    self.resolve_approval(item.id(), state);
-                }
+                // item (a failed run with no exit code still reads failed:
+                // the approval never reports a clean zero it never saw).
+                self.settle_item_gate(turn_id, item);
             }
             "fileChange" => {
                 self.builder.open_turn(turn_id, None);
@@ -1657,29 +1893,52 @@ impl CodexFold {
                 // A terminal completion settles the approval that gated this
                 // change, the way executions settle theirs, and drops the
                 // remembered `item/started` changes — the ask is answered.
-                if !matches!(status, ToolStatus::Running) {
-                    self.file_changes.remove(item.id());
-                    let state = match status {
-                        ToolStatus::Cancelled => abandoned_state(&self.pressed, item.id(), CODEX_WITHDREW),
-                        _ => ApprovalState::AllowedOnce { exit_code: 0, duration_ms: 0 },
-                    };
-                    self.resolve_approval(item.id(), state);
+                self.settle_item_gate(turn_id, item);
+            }
+            // docs/90 7.2 (F-111): a delegation that names its thread opens
+            // that subagent's card; the thread's own items fill it
+            // ([`Self::nest_subagent`]). A marker for a thread already
+            // carded adds nothing.
+            "subAgentActivity" if item.activity_kind() == "started" && !item.agent_threads().is_empty() => {
+                for thread in item.agent_threads() {
+                    let target = if item.agent_path().is_empty() { String::new() } else { item.agent_path().to_owned() };
+                    self.open_subagent(thread, turn_id, item.id(), &target);
                 }
             }
+            "subAgentActivity" if item.agent_threads().iter().any(|thread| self.subagents.contains_key(*thread)) => {}
             "subAgentActivity" => {
                 self.builder.open_turn(turn_id, None);
-                // One marker, one card: markers carry distinct item ids
-                // even for one delegation (`subagent.jsonl` shows a
-                // `started` and an `interacted` under different ids), so
-                // joining them by id would forge what the wire keeps
-                // apart. The nested transcript itself is never delivered
-                // on this turn's items, so the card carries the
-                // delegation — never a forged transcript.
+                // A marker that names no thread: one marker, one card —
+                // markers carry distinct item ids even for one delegation,
+                // so joining them by id would forge what the wire keeps
+                // apart; such a card carries the delegation, never a
+                // forged transcript.
                 let status =
                     if item.activity_kind() == "started" { ToolStatus::Running } else { ToolStatus::Success };
                 let card = ToolEvent::new(item.id(), ToolKind::SubAgent, item.agent_path(), status)
                     .body(ToolBody::SubAgent { turns: Vec::new() });
                 self.builder.add(turn_id, None, card.block());
+            }
+            // docs/90 7.2: a spawn opens one card per new subagent thread,
+            // named by its task; the rest of the plumbing (wait, messages,
+            // close) is one quiet line in words, never the raw item type.
+            "collabAgentToolCall" if is_spawn(item.tool()) && !item.agent_threads().is_empty() => {
+                let (prompt, model) = item.collab_prompt();
+                let mut target = task_line(prompt);
+                if !model.is_empty() {
+                    target = if target.is_empty() { model.to_owned() } else { format!("{target} · {model}") };
+                }
+                let threads: Vec<String> = item.agent_threads().into_iter().map(str::to_owned).collect();
+                for (n, thread) in threads.iter().enumerate() {
+                    let id = if n == 0 { item.id().to_owned() } else { format!("{}-{n}", item.id()) };
+                    self.open_subagent(thread, turn_id, &id, &target);
+                }
+            }
+            "collabAgentToolCall" => {
+                self.builder.open_turn(turn_id, None);
+                let (prompt, _) = item.collab_prompt();
+                let card = Block::Generic { kind: collab_label(item.tool()), status: item.status().to_owned(), text: prompt.to_owned() };
+                self.builder.add(turn_id, None, card);
             }
             "mcpToolCall" => self.apply_mcp_tool_call(turn_id, item),
             _ => {
@@ -1785,6 +2044,8 @@ impl CodexFold {
         // Close the turn's still-open executions first: their cards must
         // stop spinning even on a turn that carried no other content.
         self.settle_running_commands(turn_id, notification.completed_status().unwrap_or("completed"));
+        // docs/90 7.2: and its subagents, when the turn was stopped.
+        self.settle_subagents(turn_id, notification.completed_status().unwrap_or("completed"));
         // An allowed card whose item never started or ended reads Approving
         // (docs/90 2.11); the turn's end is the last word it will get, so it
         // settles like an approved run the turn stopped under: failed-marked,
@@ -2928,39 +3189,65 @@ mod tests {
         assert!(rendered.contains("DONE"), "the turn still answers");
     }
 
-    /// `subagent.jsonl`: both delegation markers card as `SubAgent`
-    /// (paths on the card), and the `wait` plumbing rides a Generic card
-    /// — carried, never dropped.
+    /// `subagent.jsonl` (docs/90 7.2, F-111): the delegation opens one
+    /// `SubAgent` card, named by its path; the subagent thread's own words
+    /// and command fill that card — never the lead's transcript — and the
+    /// card ends done with the subagent's turn. The subagent reporting back
+    /// to its parent adds no second card, and the `wait` plumbing reads in
+    /// words, not as the raw item type.
     #[test]
     fn subagent_delegations_card_with_paths() {
-        let (_, deltas) = replay("subagent.jsonl");
-        let agents: Vec<_> = deltas
+        let (fold, deltas) = replay("subagent.jsonl");
+        let added: Vec<_> = deltas
             .iter()
             .filter_map(|delta| match delta {
-                Delta::BlockAdded {
-                    block:
-                        Block::ToolCall {
-                            kind: ToolKind::SubAgent, target, status, ..
-                        },
-                    ..
-                } => Some((target.clone(), *status)),
+                Delta::BlockAdded { block: Block::ToolCall { kind: ToolKind::SubAgent, target, status, .. }, .. } => {
+                    Some((target.clone(), *status))
+                }
                 _ => None,
             })
             .collect();
-        assert_eq!(agents.len(), 2, "one card per marker: {agents:?}");
-        assert!(agents.iter().any(|(target, status)| target == "/root/read_notes"
-            && *status == ToolStatus::Running));
-        assert!(agents.iter().any(|(target, status)| target == "/root"
-            && *status == ToolStatus::Success));
-        let generics = deltas
+        assert_eq!(added, [("/root/read_notes".to_owned(), ToolStatus::Running)], "one card per subagent");
+        let session = fold.builder.session();
+        let lead: Vec<&Block> = session
+            .turns
             .iter()
-            .filter(|delta| matches!(
-                delta,
-                Delta::BlockAdded { block: Block::Generic { kind, .. }, .. }
-                if kind == "collabAgentToolCall"
-            ))
-            .count();
-        assert_eq!(generics, 1, "the wait call is carried generically");
+            .flat_map(|turn| match turn {
+                Turn::Assistant { blocks, .. } => blocks.iter().collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let card = lead
+            .iter()
+            .find_map(|block| match block {
+                Block::ToolCall { kind: ToolKind::SubAgent, status, body: ToolBody::SubAgent { turns }, .. } => Some((*status, turns)),
+                _ => None,
+            })
+            .expect("the subagent's card");
+        assert_eq!(card.0, ToolStatus::Success, "done with the subagent's own turn");
+        let nested: Vec<&Block> = card
+            .1
+            .iter()
+            .flat_map(|turn| match turn {
+                Turn::Assistant { blocks, .. } => blocks.iter().collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert!(nested.iter().any(|block| matches!(block, Block::Text { text, .. } if text == "hello\nworld")), "its answer is in its card: {nested:?}");
+        assert!(nested.iter().any(|block| matches!(block, Block::ToolCall { kind: ToolKind::Read, .. })), "its command (a read) is in its card");
+        assert!(
+            !lead.iter().any(|block| matches!(block, Block::Text { text, .. } if text.contains("hello"))),
+            "the subagent's words are not the lead's"
+        );
+        assert!(!lead.iter().any(|block| matches!(block, Block::ToolCall { kind: ToolKind::Read | ToolKind::Shell, .. })), "nor its command");
+        let generics: Vec<&str> = lead
+            .iter()
+            .filter_map(|block| match block {
+                Block::Generic { kind, .. } => Some(kind.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(generics, ["Waited for subagents"], "the wait call reads in words");
     }
 
     /// `approval-default.jsonl`: the default profile asks before writing
@@ -3930,6 +4217,99 @@ mod tests {
         sub.extend(fold.apply(&echo("S", "ST", "u-sub", "You are reviewing the src/ folder")));
         assert_eq!(bubbles(&sub), Vec::<String>::new(), "the subagent's task is not the person's bubble");
         assert_eq!(finishes(&sub), 0, "the lead's turn runs on");
+    }
+
+    /// docs/90 7.2 (F-111, U6 on Codex): "run 3 subagents in parallel …
+    /// then combine". The lead's `spawnAgent` call names three child
+    /// threads; each child's words and commands land in its own card under
+    /// the lead's turn (named by its task), not as answers of their own;
+    /// a child no spawn item named still gets a card (named by its task);
+    /// each card ends with its child; the lead's combined answer is the
+    /// turn's last block; a child's command ask still cards in the lead's
+    /// turn and its end settles it. Stopping the lead stops a card still
+    /// running.
+    #[test]
+    fn codex_subagents_nest_under_the_leads_turn_and_its_answer_comes_last() {
+        let f = |v: serde_json::Value| frame_of(v);
+        let started = |thread: &str, turn: &str| f(serde_json::json!({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}}));
+        let completed = |thread: &str, turn: &str, status: &str| f(serde_json::json!({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": turn, "status": status, "items": []}}}));
+        let item = |thread: &str, turn: &str, item: serde_json::Value| f(serde_json::json!({"method": "item/completed", "params": {"threadId": thread, "turnId": turn, "item": item}}));
+        let say = |id: &str, text: &str| serde_json::json!({"type": "agentMessage", "id": id, "text": text, "phase": "final_answer"});
+        let run = |id: &str| serde_json::json!({"type": "commandExecution", "id": id, "command": "ls", "status": "completed", "exitCode": 0, "aggregatedOutput": "", "durationMs": 3});
+        let task = |id: &str, text: &str| serde_json::json!({"type": "userMessage", "id": id, "clientId": null, "content": [{"type": "text", "text": text, "text_elements": []}]});
+        let mut fold = CodexFold::new();
+        fold.set_root_thread("L");
+        fold.apply(&started("L", "T"));
+        fold.apply(&item("L", "T", task("u-lead", "run 3 subagents in parallel to review src, tests and scripts")));
+        fold.apply(&item("L", "T", serde_json::json!({
+            "type": "collabAgentToolCall", "id": "call_spawn", "tool": "spawnAgent", "status": "completed",
+            "senderThreadId": "L", "receiverThreadIds": ["A", "B"], "prompt": "Review the src/ folder\nReport issues", "model": "gpt-mini",
+            "reasoningEffort": null, "agentsStates": {},
+        })));
+        for (thread, turn) in [("A", "TA"), ("B", "TB"), ("C", "TC")] {
+            fold.apply(&started(thread, turn));
+            fold.apply(&item(thread, turn, task(&format!("u-{thread}"), &format!("Review the {thread} folder"))));
+        }
+        // B's command asks: the card is in the lead's turn.
+        let ask = fold.apply(&f(serde_json::json!({"id": 7, "method": "item/commandExecution/requestApproval", "params": {"threadId": "B", "turnId": "TB", "itemId": "eB", "command": "ls", "cwd": "/w"}})));
+        assert!(ask.iter().any(|delta| matches!(delta, Delta::BlockAdded { turn_id, block: Block::Approval { id, .. }, .. } if turn_id == "T" && id == "eB")), "a child's ask cards in the lead's turn");
+        fold.record_decision("eB", "accept");
+        fold.decided("eB", "accept");
+        for (thread, turn) in [("A", "TA"), ("B", "TB"), ("C", "TC")] {
+            fold.apply(&item(thread, turn, run(&format!("e{thread}"))));
+            fold.apply(&item(thread, turn, say(&format!("m-{thread}"), &format!("{thread}: two issues"))));
+            fold.apply(&completed(thread, turn, "completed"));
+        }
+        fold.apply(&item("L", "T", serde_json::json!({"type": "collabAgentToolCall", "id": "call_wait", "tool": "wait", "status": "completed", "senderThreadId": "L", "receiverThreadIds": ["A", "B", "C"], "prompt": null, "model": null, "agentsStates": {}})));
+        fold.apply(&item("L", "T", say("m-lead", "Combined: six issues")));
+        fold.apply(&completed("L", "T", "completed"));
+        let session = fold.builder.session();
+        let turns: Vec<&Turn> = session.turns.iter().collect();
+        assert_eq!(turns.iter().filter(|turn| matches!(turn, Turn::Assistant { .. })).count(), 1, "one assistant turn: the lead's");
+        assert_eq!(turns.iter().filter(|turn| matches!(turn, Turn::User { .. })).count(), 1, "one bubble: the person's");
+        let Some(Turn::Assistant { blocks, .. }) = session.turn("T") else { panic!("the lead's turn") };
+        let cards: Vec<(String, ToolStatus, Vec<String>)> = blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::ToolCall { kind: ToolKind::SubAgent, target, status, body: ToolBody::SubAgent { turns }, .. } => {
+                    let inner = turns
+                        .iter()
+                        .flat_map(|turn| match turn {
+                            Turn::Assistant { blocks, .. } => blocks.clone(),
+                            _ => Vec::new(),
+                        })
+                        .map(|block| match block {
+                            Block::Text { text, .. } => text,
+                            Block::ToolCall { verb, .. } => format!("tool {verb}"),
+                            other => format!("{other:?}"),
+                        })
+                        .collect();
+                    Some((target.clone(), *status, inner))
+                }
+                _ => None,
+            })
+            .collect();
+        let work = |thread: &str| vec!["tool Ran".to_owned(), format!("{thread}: two issues")];
+        assert_eq!(
+            cards,
+            [
+                ("Review the src/ folder · gpt-mini".to_owned(), ToolStatus::Success, work("A")),
+                ("Review the src/ folder · gpt-mini".to_owned(), ToolStatus::Success, work("B")),
+                ("Review the C folder".to_owned(), ToolStatus::Success, work("C")),
+            ],
+            "a card per child, its command and words inside"
+        );
+        assert!(matches!(blocks.last(), Some(Block::Text { text, .. }) if text == "Combined: six issues"), "the lead's answer is last: {:?}", blocks.last());
+        assert!(!blocks.iter().any(|block| matches!(block, Block::Text { text, .. } if text.contains("two issues"))), "no child's words are the lead's");
+        assert!(blocks.iter().any(|block| matches!(block, Block::Approval { id, state: ApprovalState::AllowedOnce { .. }, .. } if id == "eB")), "the child's command settled its ask");
+        assert!(blocks.iter().any(|block| matches!(block, Block::Generic { kind, .. } if kind == "Waited for subagents")));
+        // A stopped lead stops a card still running.
+        let mut fold = CodexFold::new();
+        fold.set_root_thread("L");
+        fold.apply(&started("L", "T2"));
+        fold.apply(&started("D", "TD"));
+        let stop = fold.apply(&completed("L", "T2", "interrupted"));
+        assert!(stop.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::ToolCall { kind: ToolKind::SubAgent, status: ToolStatus::Cancelled, .. }, .. })), "the running card stops with the lead");
     }
 
     /// docs/90 2.11b: a held ask Codex withdraws before its turn comes is

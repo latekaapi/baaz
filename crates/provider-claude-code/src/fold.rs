@@ -450,10 +450,18 @@ fn todo_key(turn_id: &str) -> String {
 /// one at a time.
 const THINKING_KEY: &str = "thinking:pending";
 
+/// docs/90 7.2 (F-053 part 3): the least time between two live redraws of
+/// one running sub-agent's card. Nested messages arrive whole (a few a
+/// second at most, more with parallel agents); the card is rebuilt from
+/// its whole buffer each time, so a burst redraws it once.
+const AGENT_REFRESH: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// One sub-agent invocation: the blocks its own messages
-/// (`parent_tool_use_id` set) accumulate, flushed into the `Agent` card
+/// (`parent_tool_use_id` set) accumulate, drawn into the `Agent` card as
+/// they arrive on a live fold (throttled, [`AGENT_REFRESH`]), and always
 /// when the agent's result lands — or at turn end, when the agent is still
-/// running async and the turn finished first.
+/// running async and the turn finished first. A stored replay draws the
+/// card at the result only.
 #[derive(Clone, Debug)]
 struct AgentCard {
     /// The card's current status (Running until the agent answers).
@@ -464,8 +472,11 @@ struct AgentCard {
     /// their own cards.
     nested_tools: HashMap<String, NestedSite>,
     /// Whether the card already carries the current buffer (set when the
-    /// agent's own result lands; the turn-end flush covers the async rest).
+    /// agent's own result lands or a live redraw drew it; the turn-end
+    /// flush covers the async rest).
     flushed: bool,
+    /// When a live redraw last drew the card while it ran.
+    refreshed: Option<Instant>,
 }
 
 /// A text block being streamed.
@@ -632,6 +643,10 @@ pub struct ClaudeFold {
     /// unchanged; the adapter opts its stream fold in with
     /// [`ClaudeFold::set_live`].
     live: bool,
+    /// docs/90 7.2: the live sub-agent redraw throttle; `None` is
+    /// [`AGENT_REFRESH`]. Golden recordings set zero so a slow machine
+    /// cannot change which redraws they record.
+    agent_refresh: Option<std::time::Duration>,
     /// The session cwd from the `init` frame: what a pending approval card
     /// names as where the tool would run. Empty until `init` arrives.
     session_cwd: String,
@@ -733,6 +748,15 @@ impl ClaudeFold {
     /// readings. The adapter opts its stream fold in; replays stay out.
     pub fn set_live(&mut self, live: bool) {
         self.live = live;
+    }
+
+    /// docs/90 7.2: redraw a running sub-agent's card at most once per
+    /// `every` (default [`AGENT_REFRESH`]); zero redraws on every nested
+    /// frame — what golden recordings use, so wall time never decides
+    /// what they record.
+    #[doc(hidden)]
+    pub fn set_agent_refresh(&mut self, every: std::time::Duration) {
+        self.agent_refresh = Some(every);
     }
 
     /// Whether this fold takes live wall-clock readings.
@@ -1019,7 +1043,34 @@ impl ClaudeFold {
     /// Fold one decoded frame into render-ready deltas.
     pub fn apply(&mut self, frame: &Frame) -> Vec<Delta> {
         self.fold_frame(frame);
+        self.refresh_agents();
         self.builder.take()
+    }
+
+    /// docs/90 7.2 (F-053 part 3): on a live fold, draw each running
+    /// sub-agent's card from what it has done so far — its nested tool rows
+    /// and words grow in place while it works, never only when it ends. At
+    /// most once per [`AGENT_REFRESH`] per card; a buffer the throttle held
+    /// back is drawn by the next frame of any kind (a running agent streams
+    /// several a second), its result, or the turn's end.
+    fn refresh_agents(&mut self) {
+        if !self.live {
+            return;
+        }
+        let now = Instant::now();
+        let every = self.agent_refresh.unwrap_or(AGENT_REFRESH);
+        for (id, card) in self.agents.iter_mut() {
+            if card.flushed || card.blocks.is_empty() || card.status != ToolStatus::Running {
+                continue;
+            }
+            if card.refreshed.is_some_and(|at| now.duration_since(at) < every) {
+                continue;
+            }
+            let Some(site) = self.tools.get(id) else { continue };
+            card.refreshed = Some(now);
+            card.flushed = true;
+            self.builder.update(&tool_key(id), agent_block(id, site, card.status, &card.blocks));
+        }
     }
 
     fn fold_frame(&mut self, frame: &Frame) {
@@ -1506,7 +1557,13 @@ impl ClaudeFold {
         if card.kind == ToolKind::SubAgent {
             self.agents.insert(
                 id.to_owned(),
-                AgentCard { status: ToolStatus::Running, blocks: Vec::new(), nested_tools: HashMap::new(), flushed: false },
+                AgentCard {
+                    status: ToolStatus::Running,
+                    blocks: Vec::new(),
+                    nested_tools: HashMap::new(),
+                    flushed: false,
+                    refreshed: None,
+                },
             );
         }
         self.tools.insert(id.to_owned(), ToolSite {
@@ -1908,8 +1965,9 @@ impl ClaudeFold {
     }
 
     /// Buffer one sub-agent message's blocks into its `Agent` card: no
-    /// deltas yet — the card refreshes when the agent answers, or at turn
-    /// end when the agent is still running async.
+    /// deltas here — a live fold redraws the card after the frame
+    /// ([`Self::refresh_agents`]); a replay draws it when the agent answers,
+    /// or at turn end when the agent is still running async.
     fn apply_subagent_blocks(&mut self, agent_id: &str, blocks: &[ContentBlock]) {
         // Frames out of order (or a fixture starting mid-agent): a buffer
         // so the blocks land somewhere owned.
@@ -1918,6 +1976,7 @@ impl ClaudeFold {
             blocks: Vec::new(),
             nested_tools: HashMap::new(),
             flushed: false,
+            refreshed: None,
         });
         for block in blocks {
             match block {
@@ -3933,6 +3992,63 @@ mod tests {
             "parent_tool_use_id": tool,
         })
         .to_string()
+    }
+
+    /// docs/90 7.2 (F-053 part 3): a live sub-agent's card grows as its
+    /// work arrives — running, with what it has done so far — instead of
+    /// staying empty until it ends; redraws are throttled, and the agent's
+    /// result still draws everything, done.
+    #[test]
+    fn a_running_subagents_card_grows_live_and_throttled() {
+        fn agent_updates(deltas: &[Delta]) -> Vec<(ToolStatus, Vec<String>)> {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    Delta::BlockUpdated {
+                        block: Block::ToolCall { kind: ToolKind::SubAgent, status, body: ToolBody::SubAgent { turns }, .. },
+                        ..
+                    } => {
+                        let texts = turns
+                            .iter()
+                            .flat_map(|turn| match turn {
+                                Turn::Assistant { blocks, .. } => blocks.iter().filter_map(text_of).map(str::to_owned).collect(),
+                                _ => Vec::new(),
+                            })
+                            .collect();
+                        Some((*status, texts))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+        let mut fold = ClaudeFold::new();
+        fold.set_live(true);
+        let mut step = |line: String| fold.apply(&decode_line(&line).expect("decodes"));
+        assert!(agent_updates(&step(agent_tool_frame("msg-1", "toolu_a"))).is_empty(), "the call draws the card itself");
+        let first = agent_updates(&step(nested_text_frame("toolu_a", "reading src")));
+        assert_eq!(first, [(ToolStatus::Running, vec!["reading src".to_owned()])], "the first nested block shows at once, running");
+        let burst = agent_updates(&step(nested_text_frame("toolu_a", "reading tests")));
+        assert!(burst.is_empty(), "a second block inside the throttle window waits: {burst:?}");
+        std::thread::sleep(AGENT_REFRESH + std::time::Duration::from_millis(20));
+        let later = agent_updates(&step(nested_text_frame("toolu_a", "reading scripts")));
+        assert_eq!(
+            later,
+            [(ToolStatus::Running, vec!["reading src".to_owned(), "reading tests".to_owned(), "reading scripts".to_owned()])],
+            "after the window the card shows everything so far, still running"
+        );
+        let result = serde_json::json!({
+            "type": "user",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "found three things"}]},
+            "session_id": "s", "uuid": "u-res", "parent_tool_use_id": null,
+        })
+        .to_string();
+        let done = agent_updates(&step(result));
+        assert_eq!(done.len(), 1, "the result draws the card once: {done:?}");
+        assert_eq!(done[0].0, ToolStatus::Success);
+        assert_eq!(done[0].1.len(), 3);
+        // A replay draws nothing until the result: no live redraws.
+        let (_, replayed) = fold_lines(&[agent_tool_frame("msg-1", "toolu_a"), nested_text_frame("toolu_a", "reading src")]);
+        assert!(agent_updates(&replayed).is_empty(), "a stored replay keeps drawing at the result only");
     }
 
     /// Two (and three) concurrent subagents flush in tool-use id order,

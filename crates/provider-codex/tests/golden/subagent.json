@@ -22,59 +22,62 @@
               "tool_kind": {
                 "kind": "sub_agent"
               },
-              "verb": "Delegate",
-              "target": "/root/read_notes",
-              "status": "running",
-              "duration_ms": null,
-              "body": {
-                "kind": "sub_agent",
-                "turns": []
-              }
-            },
-            {
-              "kind": "text",
-              "text": "I’ll read the file without making changes and report the exact contents to the parent agent.",
-              "streaming": false
-            },
-            {
-              "kind": "tool_call",
-              "id": "exec-77f2d449-535c-4e10-8460-91bfa6f28837",
-              "tool_kind": {
-                "kind": "read"
-              },
-              "verb": "Read",
-              "target": "/tmp/w4b/work/notes.txt",
-              "status": "success",
-              "duration_ms": 0,
-              "body": {
-                "kind": "none"
-              }
-            },
-            {
-              "kind": "tool_call",
-              "id": "call_iz2kJ0xzybGKwcKBRc2vOrrv",
-              "tool_kind": {
-                "kind": "sub_agent"
-              },
               "verb": "Delegated",
-              "target": "/root",
+              "target": "/root/read_notes",
               "status": "success",
               "duration_ms": null,
               "body": {
                 "kind": "sub_agent",
-                "turns": []
+                "turns": [
+                  {
+                    "kind": "assistant",
+                    "id": "01a0de03-2cde-7bc1-af25-ee628ec665ae",
+                    "blocks": [
+                      {
+                        "kind": "text",
+                        "text": "I’ll read the file without making changes and report the exact contents to the parent agent.",
+                        "streaming": false
+                      },
+                      {
+                        "kind": "tool_call",
+                        "id": "exec-77f2d449-535c-4e10-8460-91bfa6f28837",
+                        "tool_kind": {
+                          "kind": "read"
+                        },
+                        "verb": "Read",
+                        "target": "/tmp/w4b/work/notes.txt",
+                        "status": "success",
+                        "duration_ms": 0,
+                        "body": {
+                          "kind": "none"
+                        }
+                      },
+                      {
+                        "kind": "text",
+                        "text": "hello\nworld",
+                        "streaming": false
+                      }
+                    ],
+                    "meta": {
+                      "model": "",
+                      "duration_ms": 9585,
+                      "tokens_in": 0,
+                      "tokens_out": 0,
+                      "reasoning_tokens": 0,
+                      "cost_usd": 0.0,
+                      "cache_read_tokens": null,
+                      "cache_write_tokens": null,
+                      "cached_tokens": 0
+                    }
+                  }
+                ]
               }
             },
             {
               "kind": "generic",
-              "item_kind": "collabAgentToolCall",
+              "item_kind": "Waited for subagents",
               "status": "completed",
               "text": ""
-            },
-            {
-              "kind": "text",
-              "text": "hello\nworld",
-              "streaming": false
             }
           ],
           "meta": {
@@ -105,12 +108,13 @@
     "22:5ad4f9bf4b4ecfb1",
     "27:d9b5917f5a523ec2",
     "31:1b69a746094699f1",
-    "66:bc9913c088562a1b",
-    "67:ca27fcbc1e4f7a2d",
-    "68:bc8bccde41c1f16e",
-    "73:530ded5ac972b099",
-    "74:7dd234ff27682020",
-    "84:e61bb2ff8ee614ad"
+    "38:3a7af4873cce8335",
+    "66:41bd9782db3a47f3",
+    "67:fb844f935b2bd981",
+    "68:6d4ed117fae0b3cc",
+    "74:bdc94b2da0ca0a60",
+    "84:c2eda95cdac3d289",
+    "88:958376fd9d2d828e"
   ],
   "abandon": [
     "1:c11f324e035c08d3",
@@ -143,65 +147,65 @@
     "28:df83c7d8231b46dc",
     "29:df83c7d8231b46dc",
     "30:df83c7d8231b46dc",
-    "31:bd71e6501cfb370b",
-    "32:bd71e6501cfb370b",
-    "33:bd71e6501cfb370b",
-    "34:bd71e6501cfb370b",
-    "35:91d7f214da09930c",
-    "36:91d7f214da09930c",
-    "37:91d7f214da09930c",
-    "38:91d7f214da09930c",
-    "39:91d7f214da09930c",
-    "40:91d7f214da09930c",
-    "41:91d7f214da09930c",
-    "42:91d7f214da09930c",
-    "43:91d7f214da09930c",
-    "44:91d7f214da09930c",
-    "45:91d7f214da09930c",
-    "46:91d7f214da09930c",
-    "47:91d7f214da09930c",
-    "48:204e445c5b32ebbe",
-    "49:7b8293e7d362e9a7",
-    "50:d41c21df36e0d583",
-    "51:ef8862cc379c759a",
-    "52:fe5e0d425aa38d0e",
-    "53:b7544588fb90bafa",
-    "54:40710250597f94e7",
-    "55:641cf99585f2981c",
-    "56:03b3ec559fcd6063",
-    "57:5c40b6621be9d0f5",
-    "58:0c1906fb2a5b4224",
-    "59:dcab1b22384b57f1",
-    "60:c6a7b3d15d21ac3b",
-    "61:8223ac9b672c2f60",
-    "62:ff5e0b8d041015c1",
-    "63:7c117fa7243eaf6d",
-    "64:bee00d2474b0cf72",
-    "65:3bec3791726889fe",
-    "66:a2f24f9bc840845a",
-    "67:faad1410700a882f",
-    "68:e55cb24ff26bac59",
-    "69:e55cb24ff26bac59",
-    "70:e55cb24ff26bac59",
-    "71:e55cb24ff26bac59",
-    "72:e55cb24ff26bac59",
-    "73:394efd750aa0f004",
-    "74:3fa538c0532b7edf",
-    "75:57517b38cf5a6d30",
-    "76:57517b38cf5a6d30",
-    "77:57517b38cf5a6d30",
-    "78:57517b38cf5a6d30",
-    "79:57517b38cf5a6d30",
-    "80:57517b38cf5a6d30",
-    "81:09e8bf7a3fd2f631",
-    "82:6e5d5722cdb203a3",
-    "83:2bedb3f9bee7f54d",
-    "84:3dc4aa62f3a56cb3",
-    "85:3dc4aa62f3a56cb3",
-    "86:3dc4aa62f3a56cb3",
-    "87:3dc4aa62f3a56cb3",
-    "88:3dc4aa62f3a56cb3",
-    "89:3dc4aa62f3a56cb3",
-    "90:3dc4aa62f3a56cb3"
+    "31:cf1a72b5ef1d24db",
+    "32:cf1a72b5ef1d24db",
+    "33:cf1a72b5ef1d24db",
+    "34:cf1a72b5ef1d24db",
+    "35:7b8a6731db00b15c",
+    "36:7b8a6731db00b15c",
+    "37:7b8a6731db00b15c",
+    "38:c4d337f13e980e70",
+    "39:c4d337f13e980e70",
+    "40:c4d337f13e980e70",
+    "41:c4d337f13e980e70",
+    "42:c4d337f13e980e70",
+    "43:c4d337f13e980e70",
+    "44:c4d337f13e980e70",
+    "45:c4d337f13e980e70",
+    "46:c4d337f13e980e70",
+    "47:c4d337f13e980e70",
+    "48:c4d337f13e980e70",
+    "49:c4d337f13e980e70",
+    "50:c4d337f13e980e70",
+    "51:c4d337f13e980e70",
+    "52:c4d337f13e980e70",
+    "53:c4d337f13e980e70",
+    "54:c4d337f13e980e70",
+    "55:c4d337f13e980e70",
+    "56:c4d337f13e980e70",
+    "57:c4d337f13e980e70",
+    "58:c4d337f13e980e70",
+    "59:c4d337f13e980e70",
+    "60:c4d337f13e980e70",
+    "61:c4d337f13e980e70",
+    "62:c4d337f13e980e70",
+    "63:c4d337f13e980e70",
+    "64:c4d337f13e980e70",
+    "65:c4d337f13e980e70",
+    "66:c8b116823d9a8172",
+    "67:0289867be7fc0d6d",
+    "68:3075083a5632834b",
+    "69:3075083a5632834b",
+    "70:3075083a5632834b",
+    "71:3075083a5632834b",
+    "72:3075083a5632834b",
+    "73:3075083a5632834b",
+    "74:04a969c96b86bd2f",
+    "75:d19d899f1979a080",
+    "76:d19d899f1979a080",
+    "77:d19d899f1979a080",
+    "78:d19d899f1979a080",
+    "79:d19d899f1979a080",
+    "80:d19d899f1979a080",
+    "81:d19d899f1979a080",
+    "82:d19d899f1979a080",
+    "83:d19d899f1979a080",
+    "84:daca66e05c6fa91f",
+    "85:daca66e05c6fa91f",
+    "86:daca66e05c6fa91f",
+    "87:daca66e05c6fa91f",
+    "88:d9d9a3e8c65b46c6",
+    "89:d9d9a3e8c65b46c6",
+    "90:d9d9a3e8c65b46c6"
   ]
 }

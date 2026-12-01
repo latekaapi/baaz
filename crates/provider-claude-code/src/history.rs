@@ -156,10 +156,16 @@ pub fn cut_uuid_for_turn(transcript: &str, turn_id: &str) -> Option<String> {
     cut
 }
 
-/// A `user` row the person typed: not meta, and its content is text
-/// rather than a tool result.
+/// A `user` row the person typed: not meta, not a sub-agent's (docs/90
+/// 7.2: an `Agent` call's prompt is a `user` text row with `isSidechain`
+/// or `parent_tool_use_id` set — it never ends the turn that called it),
+/// and its content is text rather than a tool result.
 fn is_typed_prompt(row: &serde_json::Value) -> bool {
-    if row.get("isMeta").and_then(serde_json::Value::as_bool) == Some(true) {
+    let flagged = |key: &str| row.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    if flagged("isMeta") || flagged("isSidechain") {
+        return false;
+    }
+    if row.get("parent_tool_use_id").and_then(serde_json::Value::as_str).is_some_and(|parent| !parent.is_empty()) {
         return false;
     }
     match row.pointer("/message/content") {
@@ -455,5 +461,17 @@ pub(crate) mod tests {
         ]
         .join("\n");
         assert_eq!(cut_uuid_for_turn(&tools, "m1").as_deref(), Some("a2"), "the tool result and the second message stay in the turn");
+        // docs/90 7.2: a sub-agent's prompt row is not the person's, so it
+        // never cuts the turn that called the agent short.
+        let agents = [
+            r#"{"type":"user","uuid":"u1","message":{"content":"review the folders"}}"#,
+            r#"{"type":"assistant","uuid":"a1","message":{"id":"m1","content":[{"type":"tool_use","name":"Agent"}]}}"#,
+            r#"{"type":"user","uuid":"s1","isSidechain":true,"message":{"content":"Review src/ and report"}}"#,
+            r#"{"type":"user","uuid":"s2","parent_tool_use_id":"toolu_1","message":{"content":[{"type":"text","text":"Review tests/"}]}}"#,
+            r#"{"type":"assistant","uuid":"a2","message":{"id":"m2","content":[{"type":"text","text":"combined"}]}}"#,
+            r#"{"type":"user","uuid":"u2","message":{"content":"next"}}"#,
+        ]
+        .join("\n");
+        assert_eq!(cut_uuid_for_turn(&agents, "m1").as_deref(), Some("a2"), "the sub-agent prompts stay inside the turn");
     }
 }

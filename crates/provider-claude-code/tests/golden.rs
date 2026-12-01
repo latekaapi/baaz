@@ -24,6 +24,8 @@ const SESSION: &str = "claude";
 fn record(path: &Path, live: bool) -> Recorder {
     let mut fold = ClaudeFold::new();
     fold.set_live(live);
+    // docs/90 7.2: every live sub-agent redraw, not the wall-clock throttle.
+    fold.set_agent_refresh(std::time::Duration::ZERO);
     let mut recorder = Recorder::new(Provider::Claude, if live { Mask::Live } else { Mask::Replay });
     let text = std::fs::read_to_string(path).expect("fixture reads");
     let mut last = 0;
