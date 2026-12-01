@@ -524,8 +524,26 @@ impl SessionRuntime {
         }
     }
 
-    /// Stop, with the retract intent paired: a turn interrupted before any
-    /// output committed is durably retracted and its prompt comes back.
+    /// docs/90 7.1: whether anything from the agent has arrived since the
+    /// newest ask — a block in any assistant turn after the last user turn.
+    /// Stop retracts only when nothing has; otherwise the partial answer
+    /// stays and the turn ends on its "Stopped" row.
+    pub(crate) fn agent_spoke_since_ask(&self) -> bool {
+        let Some(session) = self.session() else { return false };
+        for turn in session.turns.iter().rev() {
+            match turn {
+                Turn::User { .. } => return false,
+                Turn::Assistant { blocks, .. } if !blocks.is_empty() => return true,
+                Turn::Assistant { .. } => {}
+            }
+        }
+        false
+    }
+
+    /// Stop (docs/90 7.1, one result on every provider): a turn stopped
+    /// before anything from the agent arrived is retracted and its prompt
+    /// comes back; a turn that already said something keeps it and ends on
+    /// one "Stopped" row.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         if !self.busy() {
             return;
@@ -550,9 +568,10 @@ impl SessionRuntime {
             self.plain_banner(reason, cx);
             return;
         }
-        // The provider lane stops with `retract`, paired as on the muse
-        // lane: a turn interrupted before anything committed is durably
-        // retracted and its prompt comes back.
+        // The provider lane stops with `retract` only while nothing from
+        // the agent has arrived (docs/90 7.1, F-014): Muse retracts
+        // natively; the Claude Code and Codex folds retract or keep by the
+        // same rule themselves.
         // X1b: a stop before the provider's first event — reachable
         // from the moment of send, while `submitting` holds and no
         // running turn exists yet — carries no turn id, and a turn
@@ -564,7 +583,7 @@ impl SessionRuntime {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
             turn: self.running.as_ref().map(|r| r.turn_id.clone()),
-            retract: true,
+            retract: !self.agent_spoke_since_ask(),
         };
         self.provider_send(command, cx, move |this, result, cx| {
             if early {

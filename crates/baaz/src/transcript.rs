@@ -2835,7 +2835,10 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
             let head = text.strip_suffix(mode.label()).unwrap_or(text);
             row.glyph(IconName::Shield, Some(p.warning)).text(head.to_owned()).strong(mode.label())
         }
-        MarkerKind::TurnCancelled => row.glyph(IconName::X, None).text("Turn interrupted").strong(text.to_owned()),
+        // docs/90 7.1: the person's Stop reads "Stopped" on every provider
+        // (`provider::facts::STOPPED_TEXT`); another cancellation says its
+        // own sentence (a shutdown, a superseded turn).
+        MarkerKind::TurnCancelled => row.glyph(IconName::X, None).text(text.to_owned()),
         MarkerKind::TurnRetracted => row.glyph(IconName::X, None).text("Prompt retracted"),
         MarkerKind::RetryScheduled => row.glyph(IconName::Refresh, Some(p.warning)).text(text.to_owned()),
         // Two rows share this marker: the promise a `view/gap` makes, and the

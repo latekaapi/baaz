@@ -357,6 +357,15 @@ pub enum Frame {
         /// The echoed image parts, in order.
         images: Vec<UserImage>,
     },
+    /// docs/90 7.1 (F-012, F-127): the CLI's own note that the person
+    /// stopped the turn — a main-thread `user` line whose only text is
+    /// `[Request interrupted by user]` (`… for tool use]` when stopped
+    /// mid-tool). Never the person's words and never a turn boundary: the
+    /// fold ends the stopped turn on its one "Stopped" row.
+    UserInterrupted {
+        /// Session this belongs to.
+        session_id: String,
+    },
     /// A `stream_event` frame (only with `--include-partial-messages`). The
     /// fold streams the answer's **text** from it so a long answer shows as
     /// it is written (a message start opens the turn, text deltas grow a
@@ -626,6 +635,7 @@ impl Frame {
             Frame::Assistant { session_id, .. }
             | Frame::UserResult { session_id, .. }
             | Frame::UserText { session_id, .. }
+            | Frame::UserInterrupted { session_id }
             | Frame::Stream { session_id, .. }
             | Frame::CompactBoundary { session_id, .. }
             | Frame::TurnResult { session_id, .. } => Some(session_id),
@@ -891,6 +901,15 @@ fn parse_rfc3339_ms(text: &str) -> Option<u64> {
     u64::try_from(stamp * 1000 + millis).ok()
 }
 
+/// The CLI's interrupt note (`[Request interrupted by user]`, or `… by
+/// user for tool use]`): what it writes as a `user` line when a turn is
+/// stopped. Matched whole, so a person who types the phrase inside a
+/// longer message still gets their bubble.
+pub fn is_interrupt_note(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("[Request interrupted by user") && text.ends_with(']') && !text[1..].contains('[')
+}
+
 fn decode_user(value: &Value) -> Frame {
     let session_id = session_str(value);
     let uuid = value.get("uuid").and_then(Value::as_str).unwrap_or_default();
@@ -976,6 +995,9 @@ fn decode_user(value: &Value) -> Frame {
                 raw_detail,
                 parent_tool_use_id,
             };
+        }
+        if images.is_empty() && is_interrupt_note(&text) {
+            return Frame::UserInterrupted { session_id: session_id.to_owned() };
         }
         return Frame::UserText {
             session_id: session_id.to_owned(),

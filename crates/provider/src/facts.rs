@@ -217,6 +217,13 @@ impl Attention {
 /// history the provider no longer holds — carries its own words.)
 pub const BACKFILL_ABORTED_PREFIX: &str = "Backfill did not finish: ";
 
+/// docs/90 7.1: the text of the one row the person's Stop leaves on a turn
+/// that had already said something, on every provider (a
+/// `MarkerKind::TurnCancelled` marker). A turn stopped before anything
+/// from the agent arrived is retracted instead and leaves no row. Another
+/// cancellation (a shutdown, a superseded turn) carries its own sentence.
+pub const STOPPED_TEXT: &str = "Stopped";
+
 /// One skill a provider offers as a `/name` command in its sessions
 /// ([`crate::ProviderEvent::SkillsListed`]).
 #[derive(Clone, Debug, PartialEq, Eq)]

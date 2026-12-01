@@ -83,6 +83,14 @@ impl SessionRuntime {
     /// text is parked here and the next frame picks it up — the same trick the
     /// gallery's mock uses for deferred focus.
     pub(super) fn restore_prompt(&mut self, text: String, cx: &mut Context<Self>) {
+        // docs/90 7.1 (F-116): only the person's own words come back. A
+        // message Baaz, a lead or another session sent (a wake, a nudge, a
+        // brief) is ended by a retract, never put in the composer as if the
+        // person had typed it.
+        if baaz_core::origin::parse(&text).is_some() {
+            crate::baaz_log!("restore_prompt: a framed message is not the person's; not restored");
+            return;
+        }
         self.pending_prompt = Some(text);
         cx.emit(RuntimeEvent::ComposerChanged);
     }

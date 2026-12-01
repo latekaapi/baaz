@@ -20,6 +20,13 @@
               "kind": "text",
               "text": "1 — Starting gently.\n2 — One step onward.\n3 — Keeping steady.\n4 — No hurry.\n5 — Settling in.\n6 — Moving calmly.\n7 — Holding pace.\n8 — Still steady.\n9 — Nearly ten.\n10 — Ten reached.\n11 — Continuing softly.\n12 — One dozen.\n13 — Quiet progress.\n14 — Taking time.\n15 — Fifteen now.\n16 — Onward slowly.\n17 — Pace maintained.\n18 — Staying patient.\n19 — Almost twenty.\n20 — Twenty reached.\n21 — Beginning another set.\n22 — Moving along.\n23 — Calm and clear.\n24 — Step by step.\n25 — One quarter-century.\n26 — Continuing evenly.\n27 — No rushing.\n28 — Counting carefully.\n29 — Nearly thirty.\n30 — Thirty reached.\n31 — Steady again.\n32 — Keeping rhythm.\n33 — A third pair.\n34 — Moving forward.\n35 — Thirty-five now.\n36 — Calmly onward.\n37 — Still counting.\n38 — Pace remains slow.\n39 — Almost forty.\n40 — Forty reached.\n41 — Another gentle step.\n42 — A familiar answer.\n43 — Continuing patiently.\n44 — Double fours.\n45 — Forty-five now.\n46 — Keeping composed.\n47 — One more step.\n48 — Nearly fifty.\n49 — Seven squared.\n50 — Fifty reached.\n51 — Past halfway to one hundred.\n52 — A full deck.\n53 — Slowly onward.\n54 — Maintaining rhythm.\n55 — Double fives.\n56 — Counting carefully.\n57 — Steady progress.\n58 — No pause needed.\n59 — Almost sixty.\n60 — Sixty reached.\n61 — Moving gently.\n62 — Another calm count.\n63 — Nine times seven.\n64 — Eight squared.\n65 — Sixty-five now.\n66 — Double sixes.\n67 — Continuing steadily.\n68 — Nearing seventy.\n69 — One",
               "streaming": false
+            },
+            {
+              "kind": "marker",
+              "marker_kind": {
+                "kind": "turn_cancelled"
+              },
+              "text": "Stopped"
             }
           ],
           "meta": {
@@ -49,7 +56,7 @@
     "3:c11f324e035c08d3",
     "14:0aa527a0118b1b02",
     "19:0dd510207c90bcd1",
-    "403:b02b2c0c50175947"
+    "403:7fb57d261521ae6f"
   ],
   "abandon": [
     "1:c11f324e035c08d3",
@@ -454,6 +461,6 @@
     "400:e2e3eaa2609d80e0",
     "401:e2e3eaa2609d80e0",
     "402:e2e3eaa2609d80e0",
-    "403:b02b2c0c50175947"
+    "403:7fb57d261521ae6f"
   ]
 }

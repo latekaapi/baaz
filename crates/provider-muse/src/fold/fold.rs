@@ -977,7 +977,26 @@ impl Folded {
 
     fn turn_retracted(&mut self, params: &Value) {
         if let Some(turn_id) = params.get("turnId").and_then(Value::as_str) {
+            let was_running = self.running.iter().any(|running| running == turn_id);
             self.running.retain(|running| running != turn_id);
+            // docs/90 7.1 (F-014): Muse retracts the running turn while
+            // nothing has *committed*, and a reply still streaming has not.
+            // What already arrived is never thrown away: the turn keeps it
+            // and ends on the one "Stopped" row, and the prompt stays sent.
+            let spoke = matches!(self.header().turn(turn_id), Some(Turn::Assistant { blocks, .. }) if !blocks.is_empty());
+            if was_running && spoke {
+                let turn_id = turn_id.to_owned();
+                if let Some(command_id) = params.get("commandId").and_then(Value::as_str) {
+                    self.forget_command(command_id);
+                }
+                let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: provider::facts::STOPPED_TEXT.to_owned() };
+                self.builder.add(&turn_id, None, marker);
+                self.settle_open_blocks(&turn_id, "cancelled");
+                self.usage.remove(&turn_id);
+                let meta = TurnMeta { model: self.header().model.clone(), ..TurnMeta::default() };
+                self.builder.finish_turn(&turn_id, meta);
+                return;
+            }
         }
         self.restore_and_remove(params);
         self.marker_turn(MarkerKind::TurnRetracted, "Prompt retracted".to_owned());
@@ -1928,6 +1947,10 @@ const CANCEL_REASON_CAP: usize = 200;
 /// left off like a failure card's, and free text is truncated rather than
 /// shown unbounded.
 fn cancellation_text(reason: &str) -> String {
+    // docs/90 7.1: the person's own Stop reads the same on every provider.
+    if matches!(reason, "interrupt:user" | "cancel:user") {
+        return provider::facts::STOPPED_TEXT.to_owned();
+    }
     if let Some(sentence) = crate::fold::failure::reason_sentence(reason) {
         return sentence.to_owned();
     }
@@ -3167,7 +3190,10 @@ mod tests {
 
     #[test]
     fn a_known_cancel_reason_becomes_its_sentence() {
-        assert_eq!(cancellation_text("cancel:user"), "You cancelled the turn.");
+        assert_eq!(cancellation_text("cancel:superseded"), "A newer submission replaced this turn.");
+        // docs/90 7.1: the person's own Stop is the one row every provider draws.
+        assert_eq!(cancellation_text("cancel:user"), provider::facts::STOPPED_TEXT);
+        assert_eq!(cancellation_text("interrupt:user"), provider::facts::STOPPED_TEXT);
     }
 
     #[test]

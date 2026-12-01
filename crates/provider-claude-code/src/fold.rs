@@ -508,6 +508,10 @@ pub struct ClaudeFold {
     /// that ends the turn is the person's stop, settled `Interrupted` —
     /// never `Failed`. Cleared by that result.
     stopping: bool,
+    /// docs/90 7.1: the turn the person's Stop already ended on its one
+    /// "Stopped" row, so the CLI's interrupt note and the `result` that
+    /// follow it (either order) never draw a second. A new ask clears it.
+    stop_marked: Option<String>,
     /// The turn a `/compact` Baaz sent runs as (docs/85 10.4): opened by
     /// [`Self::begin_compaction`], marked by the `compact_boundary`, closed
     /// by the `result` that follows. `None` when no compaction is asked.
@@ -1102,6 +1106,25 @@ impl ClaudeFold {
                 self.note_echo(uuid);
                 self.apply_user_text(uuid, text, images);
             }
+            // docs/90 7.1 (F-012): the CLI's own "[Request interrupted by
+            // user]" line is the Stop's row on the turn it stopped, never a
+            // bubble. Live it may come before or after the `result` (which
+            // marks the same turn once); in a stored history it follows
+            // the stopped turn's last message. With no reply to end — a
+            // stored ask stopped before anything came back — the row
+            // stands on its own after the ask. Live, before the `result`
+            // and with nothing open, the `result` decides.
+            Frame::UserInterrupted { .. } => match self.assistant_turn.clone() {
+                Some(turn_id) => self.mark_stopped(&turn_id),
+                None if self.stop_marked.is_some() || self.stopping || self.live => {}
+                None => {
+                    let key = format!("stopped-{}", self.builder.session().turns.len());
+                    let turn_id = self.control_turn(&key);
+                    self.mark_stopped(&turn_id);
+                    self.open.retain(|open| open != &turn_id);
+                    self.builder.finish_turn(&turn_id, TurnMeta::default());
+                }
+            },
             Frame::TurnResult {
                 input_tokens,
                 output_tokens,
@@ -1201,6 +1224,10 @@ impl ClaudeFold {
                                     }
                                 }
                             }
+                            // F-127: a skipped question is said by its own
+                                // card ("Skipped"); the CLI's denial of the
+                                // question tool is not a second row.
+                            None if denial.tool_name == ASK_TOOL => {}
                             None => {
                                 let card = Block::Generic {
                                     kind: "permission-denial".into(),
@@ -1217,6 +1244,15 @@ impl ClaudeFold {
                 // offers Retry (docs/82 5.5). The person's own Stop is not a
                 // failure (docs/82 0.8). With no turn open (an error before
                 // any message) a control turn carries the card, never lost.
+                // docs/90 7.1: the person's Stop ends the turn that had
+                // already said something on its one "Stopped" row; what
+                // streamed stays. A Stop before anything opened a turn
+                // leaves nothing here (the app retracts that ask).
+                if self.stopping {
+                    if let Some(turn_id) = self.assistant_turn.clone().or_else(|| self.open.last().cloned()) {
+                        self.mark_stopped(&turn_id);
+                    }
+                }
                 if let Some(message) = failure.as_deref().filter(|_| !self.stopping) {
                     let turn_id = match self.assistant_turn.clone().or_else(|| self.open.last().cloned()) {
                         Some(open) => open,
@@ -1586,6 +1622,9 @@ impl ClaudeFold {
         self.resolve_open_thinking(None);
         self.flush_agents();
         self.abandon_asks("Stopped", None, "");
+        if let Some(turn_id) = self.assistant_turn.clone().or_else(|| self.open.last().cloned()) {
+            self.mark_stopped(&turn_id);
+        }
         let stopped = self.open.clone();
         self.finish_open_turns();
         (self.builder.take(), stopped)
@@ -1692,6 +1731,7 @@ impl ClaudeFold {
         if uuid.is_empty() || !self.user_echoes.insert(uuid.to_owned()) {
             return;
         }
+        self.stop_marked = None;
         // The echo carries the whole submitted input; a submit that
         // recorded `display_text` shows the short text instead. The uuid
         // join wins (it names the replayed message exactly); the full
@@ -2196,6 +2236,17 @@ impl ClaudeFold {
         // keep `None`.
         self.builder.open_turn(key, self.live.then(epoch_ms_now));
         key.to_owned()
+    }
+
+    /// docs/90 7.1: end `turn_id` on the person's Stop row, once.
+    fn mark_stopped(&mut self, turn_id: &str) {
+        if self.stop_marked.as_deref() == Some(turn_id) {
+            return;
+        }
+        self.settle_streaming();
+        self.stop_marked = Some(turn_id.to_owned());
+        let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: provider::facts::STOPPED_TEXT.to_owned() };
+        self.builder.add(turn_id, None, marker);
     }
 }
 
@@ -3023,6 +3074,124 @@ mod tests {
     use super::*;
     use aui_protocol::DiffKind;
     use crate::frame::decode_line;
+
+    /// docs/90 7.1: every "Stopped" row in the fold's transcript, and
+    /// every user bubble's text.
+    fn stopped_rows_and_bubbles(fold: &ClaudeFold) -> (Vec<String>, Vec<String>) {
+        let turns = &fold.builder.session().turns;
+        let rows = turns
+            .iter()
+            .flat_map(|turn| turn.blocks().to_vec())
+            .filter_map(|block| match block {
+                Block::Marker { kind: MarkerKind::TurnCancelled, text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        let bubbles = turns
+            .iter()
+            .filter_map(|turn| match turn {
+                Turn::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        (rows, bubbles)
+    }
+
+    /// docs/90 7.1 (F-012, F-127): the person's Stop on Claude Code. After
+    /// the reply began, the `result` ends the turn with what streamed kept
+    /// and one "Stopped" row; the CLI's `[Request interrupted by user]`
+    /// line — before or after that `result` — is never the person's bubble
+    /// and never a second row. Stop's fallback (the child ended) draws the
+    /// same row. A Stop before anything opened a turn draws nothing here:
+    /// the app's early stop retracts that ask (`settle_early_stop`).
+    #[test]
+    fn a_stop_keeps_what_streamed_on_one_stopped_row_and_the_interrupt_note_is_no_bubble() {
+        let note = r#"{"type":"user","session_id":"s","uuid":"note-1","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+        let lines = fixture_lines("interrupt.jsonl");
+        let result_at = lines.iter().position(|line| line.contains("\"type\":\"result\"")).expect("the stop's result");
+        // The result after the note, and the note after the result.
+        for note_first in [true, false] {
+            let (mut fold, _) = fold_lines(&lines[..result_at]);
+            fold.note_stopping();
+            let mut tail: Vec<String> = lines[result_at..].to_vec();
+            tail.insert(if note_first { 0 } else { 1 }, note.to_owned());
+            for line in &tail {
+                fold.apply(&decode_line(line).expect("decodes"));
+            }
+            let (rows, bubbles) = stopped_rows_and_bubbles(&fold);
+            assert_eq!(rows, vec!["Stopped".to_owned()], "one row (note first: {note_first})");
+            assert!(!bubbles.iter().any(|text| text.contains("interrupted")), "no bubble: {bubbles:?}");
+            assert!(
+                fold.builder.session().turns.iter().flat_map(|turn| turn.blocks().to_vec()).any(|block| matches!(block, Block::Text { text, .. } if text == "PROBE_OK")),
+                "what streamed stays"
+            );
+            assert!(!fold.has_live_turn(), "the turn ended");
+        }
+        // Stop's fallback, mid-reply: the same one row.
+        let (mut fold, _) = fold_lines(&lines[..result_at]);
+        let (_, stopped) = fold.interrupt_live_turns();
+        assert!(!stopped.is_empty());
+        assert_eq!(stopped_rows_and_bubbles(&fold).0, vec!["Stopped".to_owned()]);
+        // Before anything opened a turn: nothing to mark, nothing live.
+        let first_reply = lines.iter().position(|line| line.contains("\"type\":\"assistant\"")).expect("a reply");
+        let (mut fold, _) = fold_lines(&lines[..first_reply]);
+        assert!(!fold.has_live_turn(), "Stop finds nothing open; the app retracts the ask");
+        fold.set_live(true);
+        fold.apply(&decode_line(note).expect("decodes"));
+        assert!(stopped_rows_and_bubbles(&fold).0.is_empty(), "a live note with nothing open draws nothing");
+    }
+
+    /// docs/90 7.1: a stored history keeps its stops as the same row: a
+    /// turn that answered ends on "Stopped"; an ask stopped before any
+    /// answer gets the row on its own. The note is never a bubble, and the
+    /// next ask is still its own turn. A person's message that merely
+    /// mentions the phrase stays their bubble.
+    #[test]
+    fn a_stored_stop_reads_as_the_stopped_row() {
+        let user = |uuid: &str, text: &str| format!(r#"{{"type":"user","sessionId":"s","uuid":"{uuid}","message":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let reply = |id: &str, text: &str| format!(r#"{{"type":"assistant","sessionId":"s","uuid":"a-{id}","message":{{"id":"{id}","role":"assistant","model":"claude-haiku-4-5","content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let lines = vec![
+            user("u1", "write an essay"),
+            reply("m1", "The first paragraph"),
+            user("n1", "[Request interrupted by user]"),
+            user("u2", "never mind"),
+            user("n2", "[Request interrupted by user for tool use]"),
+            user("u3", "what does [Request interrupted by user] mean?"),
+            reply("m3", "It is the note Claude Code writes"),
+        ];
+        let (mut fold, _) = fold_lines(&lines);
+        fold.finish_stored_turns();
+        let (rows, bubbles) = stopped_rows_and_bubbles(&fold);
+        assert_eq!(rows, vec!["Stopped".to_owned(), "Stopped".to_owned()]);
+        assert_eq!(bubbles, vec!["write an essay", "never mind", "what does [Request interrupted by user] mean?"]);
+        let turns = &fold.builder.session().turns;
+        let first = turns.iter().find(|turn| turn.id() == "m1").expect("the stopped reply");
+        assert!(matches!(first.blocks().last(), Some(Block::Marker { kind: MarkerKind::TurnCancelled, .. })), "the row ends the reply it stopped");
+    }
+
+    /// F-127: Skip on a question card is said by the card; the turn's
+    /// `permission_denials` entry for the question tool adds no
+    /// "permission-denial" row. Another tool's bare denial still cards.
+    #[test]
+    fn a_skipped_question_draws_no_permission_denial_row() {
+        let result = |tool: &str| {
+            serde_json::json!({
+                "type": "result",
+                "session_id": "s",
+                "permission_denials": [{ "tool_name": tool, "tool_use_id": "toolu_1" }],
+            })
+            .to_string()
+        };
+        let generic = |deltas: &[Delta]| {
+            deltas.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::Generic { kind, .. }, .. } if kind == "permission-denial"))
+        };
+        let mut fold = ClaudeFold::new();
+        let deltas = fold.apply(&decode_line(&result(ASK_TOOL)).expect("decodes"));
+        assert!(!generic(&deltas), "{deltas:?}");
+        let mut fold = ClaudeFold::new();
+        let deltas = fold.apply(&decode_line(&result("Bash")).expect("decodes"));
+        assert!(generic(&deltas), "{deltas:?}");
+    }
 
     fn fixture_lines(name: &str) -> Vec<String> {
         let path = format!("{}/../../fixtures/claude-code/{name}", env!("CARGO_MANIFEST_DIR"));

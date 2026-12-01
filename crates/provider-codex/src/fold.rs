@@ -645,6 +645,14 @@ pub struct CodexFold {
     /// yet: what [`CodexFold::abandon_live_turn`] closes when the child
     /// dies under it.
     live_turn: Option<String>,
+    /// docs/90 7.1: the live turn's ask — its `userMessage` item id and
+    /// bubble text — while the turn runs, so a Stop before anything came
+    /// back can take the ask out and hand its words back. Cleared at the
+    /// turn's end.
+    live_ask: Option<(String, String, String)>,
+    /// docs/90 7.1: the words a retracted ask handed back, for the step to
+    /// report once ([`Self::take_restored_prompt`]).
+    restored_prompt: Option<String>,
     /// History turn ids already folded from a `thread/resume` response, so
     /// a second resume folds nothing twice. Live turns never land here —
     /// a resumed turn is completed, and the server never re-emits it.
@@ -742,11 +750,18 @@ impl CodexFold {
         self.live_turn.is_some()
     }
 
+    /// docs/90 7.1: the words a Stop before the first reply handed back,
+    /// once.
+    pub fn take_restored_prompt(&mut self) -> Option<String> {
+        self.restored_prompt.take()
+    }
+
     /// The child died (docs/71 §2): settle every approval card it raised as
     /// cancelled ("Not run — Codex stopped"; `Denied` only where the person
     /// pressed decline) — nothing will ever answer them — and close the turn
     /// it was running with a [`CHILD_EXITED_CARD`] naming `reason`, the way
-    /// an interrupted `turn/completed` would. Nothing open folds to nothing.
+    /// an interrupted `turn/completed` would (but with no "Stopped" row: a
+    /// lost child is not the person's Stop). Nothing open folds to nothing.
     pub fn abandon_live_turn(&mut self, reason: &str) -> Vec<Delta> {
         let turn_id = self.live_turn.take();
         if let Some(turn_id) = &turn_id {
@@ -762,13 +777,17 @@ impl CodexFold {
         self.elicitation_sites.clear();
         if let Some(turn_id) = turn_id {
             let thread_id = self.thread_id.clone().unwrap_or_default();
-            self.finish_turn(&Notification::TurnCompleted {
-                thread_id,
-                turn_id,
-                status: "interrupted".into(),
-                duration_ms: 0,
-                failure: None,
-            });
+            // A lost child is not the person's Stop: no "Stopped" row.
+            self.finish_turn(
+                &Notification::TurnCompleted {
+                    thread_id,
+                    turn_id,
+                    status: "interrupted".into(),
+                    duration_ms: 0,
+                    failure: None,
+                },
+                false,
+            );
         }
         self.builder.take()
     }
@@ -1397,7 +1416,7 @@ impl CodexFold {
             Notification::AgentMessageDelta { turn_id, item_id, delta, .. } => {
                 self.push_delta(turn_id, item_id, delta);
             }
-            Notification::TurnCompleted { .. } => self.finish_turn(notification),
+            Notification::TurnCompleted { .. } => self.finish_turn(notification, true),
             // Status, MCP, error, warning, resolved, and unknown kinds move
             // no transcript.
             _ => {}
@@ -1548,6 +1567,9 @@ impl CodexFold {
                         quote_of: None,
                     })
                     .collect();
+                if self.live_turn.as_deref() == Some(turn_id) && self.live_ask.is_none() {
+                    self.live_ask = Some((turn_id.to_owned(), item.id().to_owned(), text.clone()));
+                }
                 self.builder.push(Delta::TurnStarted {
                     turn: Turn::User {
                         id: item.id().to_owned(),
@@ -1747,11 +1769,16 @@ impl CodexFold {
         }
     }
 
-    fn finish_turn(&mut self, notification: &Notification) {
+    /// `from_wire`: the turn's own `turn/completed` (live or a resumed
+    /// history's), whose `interrupted` status is the person's Stop — never
+    /// a lost child's settle.
+    fn finish_turn(&mut self, notification: &Notification, from_wire: bool) {
         let Some(turn_id) = notification.turn_id() else { return };
-        if self.live_turn.as_deref() == Some(turn_id) {
+        let was_live = self.live_turn.as_deref() == Some(turn_id);
+        if was_live {
             self.live_turn = None;
         }
+        let ask = self.live_ask.take_if(|(turn, _, _)| turn == turn_id);
         // Asks held behind an unanswered one come up as they stand: the
         // turn's end settles them below like any open card.
         self.flush_held();
@@ -1800,6 +1827,23 @@ impl CodexFold {
                 let (kind, message) = failure_card_words(failure.as_ref());
                 self.builder.open_turn(turn_id, None);
                 self.builder.add(turn_id, None, transcript_core::failure::card(kind, &message));
+            }
+        }
+        // docs/90 7.1 (F-017): the person's Stop. A turn that already said
+        // something keeps it and ends on one "Stopped" row; a live turn
+        // stopped before anything came back is retracted — its ask leaves
+        // and the words go back to the composer.
+        let stopped = from_wire && matches!(notification.completed_status(), Some("interrupted" | "cancelled"));
+        if stopped {
+            let spoke = matches!(self.builder.session().turn(turn_id), Some(Turn::Assistant { blocks, .. }) if !blocks.is_empty());
+            if spoke {
+                let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: provider::facts::STOPPED_TEXT.to_owned() };
+                self.builder.add(turn_id, None, marker);
+            } else if let (true, Some((_, item_id, text))) = (was_live, ask) {
+                self.builder.remove_turn(&item_id);
+                self.builder.remove_turn(turn_id);
+                self.restored_prompt = Some(text);
+                return;
             }
         }
         if !self.builder.has_turn(turn_id) {
@@ -1893,6 +1937,10 @@ pub fn step_line(fold: &mut CodexFold, line: &str, emit: &mut impl FnMut(Provide
     let deltas = fold.apply(&frame);
     if !deltas.is_empty() {
         emit(ProviderEvent::Deltas { session_id: session_id.clone(), deltas });
+    }
+    // docs/90 7.1: a Stop before the first reply retracted its ask.
+    if let (Some(text), Some(session_id)) = (fold.take_restored_prompt(), session_id.clone()) {
+        emit(ProviderEvent::PromptRestored { session_id, turn_id: None, text });
     }
     // The context the next request carries: the latest request's tokens
     // against the model's window (docs/82 5.5). `last` covers one request,
@@ -2059,6 +2107,59 @@ mod tests {
             deltas.extend(fold.apply(&frame));
         }
         (fold, deltas)
+    }
+
+    /// docs/90 7.1 (F-017): the person's Stop on Codex. Before the first
+    /// reply the turn is retracted — the ask leaves the transcript and its
+    /// words come back (`PromptRestored`); after it, what streamed stays
+    /// and the turn ends on one "Stopped" row. A lost child's settle is
+    /// not a Stop and draws no row.
+    #[test]
+    fn a_stop_before_the_first_reply_retracts_and_after_it_keeps_the_partial_on_one_stopped_row() {
+        let lines = fixture_lines("interrupt.jsonl");
+        let stopped_rows = |fold: &CodexFold| -> usize {
+            fold.builder
+                .session()
+                .turns
+                .iter()
+                .flat_map(|turn| turn.blocks().to_vec())
+                .filter(|block| matches!(block, Block::Marker { kind: MarkerKind::TurnCancelled, text } if text == "Stopped"))
+                .count()
+        };
+        let asked = lines
+            .iter()
+            .position(|line| line.contains("\"item/completed\"") && line.contains("\"userMessage\""))
+            .expect("the ask's echo");
+        let completed: Value = serde_json::from_str(lines.last().expect("the stop")).expect("json");
+        let completed = completed["frame"].to_string();
+        let mut fold = CodexFold::new();
+        for line in &lines[..=asked] {
+            let (_, frame) = decode_envelope(line).expect("decodes");
+            fold.apply(&frame);
+        }
+        let mut events = Vec::new();
+        step_line(&mut fold, &completed, &mut |event| events.push(event));
+        assert!(
+            events.iter().any(|event| matches!(event, ProviderEvent::PromptRestored { text, .. } if text.starts_with("Count slowly"))),
+            "the words come back: {events:?}"
+        );
+        assert!(fold.builder.session().turns.is_empty(), "the ask and its empty reply left: {:?}", fold.builder.session().turns);
+        assert_eq!(stopped_rows(&fold), 0);
+
+        let (fold, deltas) = replay("interrupt.jsonl");
+        assert_eq!(stopped_rows(&fold), 1, "one Stopped row");
+        assert!(texts(&deltas).iter().any(|text| text.starts_with("1 — Starting gently.")), "what streamed stays");
+        assert!(fold.builder.session().turns.iter().any(|turn| matches!(turn, Turn::User { .. })), "the ask stays sent");
+
+        // A lost child mid-reply: its card, no Stopped row.
+        let streamed = lines.iter().rposition(|line| line.contains("agentMessage/delta")).expect("a delta");
+        let mut fold = CodexFold::new();
+        for line in &lines[..=streamed] {
+            let (_, frame) = decode_envelope(line).expect("decodes");
+            fold.apply(&frame);
+        }
+        fold.abandon_live_turn("gone");
+        assert_eq!(stopped_rows(&fold), 0, "a lost child is not a Stop");
     }
 
     fn texts(deltas: &[Delta]) -> Vec<&str> {

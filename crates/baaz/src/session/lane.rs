@@ -3104,7 +3104,7 @@ mod tests {
         assert_eq!(stops.len(), 1, "one turn-control command leaves the lane, drew {stops:?}");
         match &stops[0] {
             provider::Command::InterruptTurn { turn, retract, .. } => {
-                assert!(retract, "stop retracts an un-started turn");
+                assert!(retract, "stop retracts a turn nothing has come back on yet (docs/90 7.1)");
                 assert!(turn.is_some(), "stop names the running turn");
             }
             other => panic!("stop must travel as InterruptTurn, travelled as {other:?}"),
@@ -3191,6 +3191,49 @@ mod tests {
         let lane = vc.update(|_, cx| view.read(cx).rt(cx).test_provider());
         {
             let _held = lane.lock().expect("lane provider");
+    /// docs/90 7.1 (F-014, F-116): once anything from the agent has
+    /// arrived, Stop keeps it — the lane is asked to stop without a
+    /// retract. And a framed message (Baaz's wake, a lead's brief) handed
+    /// back by a retract never lands in the composer; the person's own
+    /// words do.
+    #[gpui::test]
+    fn stop_after_the_reply_began_does_not_retract_and_a_framed_prompt_is_not_restored(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("work".to_owned(), cx))));
+        vc.run_until_parked();
+        drain_recording(&view, &tx, vc);
+        let running = vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone())).expect("a running turn");
+        tx.unbounded_send(provider::ProviderEvent::Deltas {
+            session_id: Some("s-1".into()),
+            deltas: vec![
+                Delta::TurnStarted { turn: Turn::Assistant { id: running.clone(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+                Delta::BlockAdded { turn_id: running.clone(), block: Block::Text { text: "Six hundred words".into(), streaming: true } },
+            ],
+        })
+        .expect("the lane channel is open");
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            assert!(view.read(cx).rt(cx).agent_spoke_since_ask(), "the reply began");
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
+        });
+        vc.run_until_parked();
+        match handle.commands_of("interrupt-turn").as_slice() {
+            [provider::Command::InterruptTurn { retract, .. }] => assert!(!retract, "what streamed is kept"),
+            other => panic!("one stop, drew {other:?}"),
+        }
+        let restore = |text: &str| provider::ProviderEvent::PromptRestored { session_id: "s-1".into(), turn_id: None, text: text.into() };
+        tx.unbounded_send(restore(&baaz_core::origin::from_baaz("your delegated tasks settled"))).expect("open");
+        vc.run_until_parked();
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).pending_prompt, None, "Baaz's words are not the person's"));
+        tx.unbounded_send(restore("my own words")).expect("open");
+        vc.run_until_parked();
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).pending_prompt.as_deref(), Some("my own words")));
+    }
+
             tx.unbounded_send(finished_turn("a-1")).expect("the lane channel is open");
             vc.run_until_parked();
             assert!(

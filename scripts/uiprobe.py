@@ -1126,6 +1126,12 @@ ENTRIES.update({
                                          "--replay", "fixtures/msp/synthetic-origin-rows.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-origin-state-")}},
+    # docs/90 7.1: Stop after the reply began keeps the partial answer and
+    # ends the turn on one quiet "Stopped" row; the next ask runs as usual.
+    "transcript-stopped":      {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/msp/synthetic-stopped.jsonl",
+                                         "--steps", "wait:1500;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-stopped-state-")}},
 })
 
 

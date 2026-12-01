@@ -1047,3 +1047,72 @@ fn muse_approval_choices_read_in_the_one_vocabulary() {
         assert!(choices.iter().all(|choice| !choice.id.is_empty()), "each carries the server's own choice id");
     }
 }
+
+/// docs/90 7.1 (F-014): Stop on a Muse turn that has said nothing yet is
+/// retracted — the turn leaves and the prompt comes back. Stop after the
+/// reply began streaming keeps what streamed (even when Muse answers with a
+/// retract, since a still-streaming message has not committed) and ends the
+/// turn on one "Stopped" row, with nothing handed back to the composer. A
+/// cancelled turn the person stopped reads the same row.
+#[test]
+fn stop_before_the_first_token_retracts_and_after_it_keeps_the_partial_and_one_stopped_row() {
+    use aui_protocol::{Block, MarkerKind, Turn};
+    let session = r#"{"jsonrpc":"2.0","method":"session/started","params":{"viewCursor":"v:s:1","session":{"sessionId":"s","workspaceRoot":"/tmp/s","modelId":"muse-spark-1.3","status":"idle","createdAt":"2026-09-09T09:00:00Z","updatedAt":"2026-09-09T09:00:00Z","turnCount":0,"approvalMode":{"mode":"onRequest","source":"session"},"path":"/tmp/s/session.jsonl","activeTurnId":null}}}"#;
+    let started = |n: u32| format!(r#"{{"jsonrpc":"2.0","method":"turn/started","params":{{"viewCursor":"v:s:{n}0","sessionId":"s","turnId":"t-{n}","commandId":"c-{n}"}}}}"#);
+    let user = |n: u32| format!(r#"{{"jsonrpc":"2.0","method":"item/completed","params":{{"viewCursor":"v:s:{n}1","sessionId":"s","item":{{"itemId":"u-{n}","kind":"userMessage","turnId":"t-{n}","revision":1,"status":"completed","text":"ask {n}","commandId":"c-{n}"}}}}}}"#);
+    let streaming = |n: u32| format!(r#"{{"jsonrpc":"2.0","method":"item/started","params":{{"viewCursor":"v:s:{n}2","sessionId":"s","item":{{"itemId":"a-{n}","kind":"agentMessage","turnId":"t-{n}","revision":1,"status":"inProgress","text":"Six hundred words, the first few"}}}}}}"#);
+    let retracted = |n: u32| format!(r#"{{"jsonrpc":"2.0","method":"turn/retracted","params":{{"viewCursor":"v:s:{n}3","sessionId":"s","turnId":"t-{n}","commandId":"c-{n}"}}}}"#);
+    let cancelled = |n: u32| format!(r#"{{"jsonrpc":"2.0","method":"turn/completed","params":{{"viewCursor":"v:s:{n}3","sessionId":"s","turnId":"t-{n}","terminal":"cancelled","reason":"interrupt:user"}}}}"#);
+    let fold_lines = |lines: &[String]| {
+        let mut fold = MuseFold::new();
+        let mut restored = Vec::new();
+        for line in lines {
+            if line.contains("turn/started") {
+                let n = line.split("\"commandId\":\"c-").nth(1).and_then(|rest| rest.split('"').next()).expect("command id");
+                fold.record_command("s", &format!("c-{n}"), &format!("ask {n}"));
+            }
+            let frame = frame::parse_line(line).expect("parses").expect("a frame");
+            if let Some(event) = MuseEvent::from_frame(frame) {
+                fold.apply(event);
+            }
+            restored.extend(fold.take_restored_prompt("s"));
+        }
+        (fold, restored)
+    };
+    let stopped_rows = |fold: &MuseFold| -> Vec<String> {
+        fold.session("s")
+            .expect("session")
+            .turns
+            .iter()
+            .flat_map(|turn| turn.blocks().to_vec())
+            .filter_map(|block| match block {
+                Block::Marker { kind: MarkerKind::TurnCancelled, text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Before the first token: retracted, the words come back, no Stopped row.
+    let (fold, restored) = fold_lines(&[session.to_owned(), started(1), user(1), retracted(1)]);
+    let turns = &fold.session("s").expect("session").turns;
+    assert!(!turns.iter().any(|turn| matches!(turn, Turn::User { .. })), "the stopped ask left: {turns:?}");
+    assert_eq!(restored, vec!["ask 1".to_owned()], "the prompt comes back");
+    assert!(stopped_rows(&fold).is_empty());
+
+    // After the reply began: a retract keeps the partial and adds one row.
+    let (fold, restored) = fold_lines(&[session.to_owned(), started(2), user(2), streaming(2), retracted(2)]);
+    let session_now = fold.session("s").expect("session");
+    assert!(session_now.turns.iter().any(|turn| matches!(turn, Turn::User { text, .. } if text == "ask 2")), "the ask stays sent");
+    let agent = session_now.turn("t-2").expect("the stopped turn stays");
+    assert!(
+        agent.blocks().iter().any(|block| matches!(block, Block::Text { text, .. } if text.starts_with("Six hundred words"))),
+        "what streamed is kept: {:?}",
+        agent.blocks()
+    );
+    assert_eq!(stopped_rows(&fold), vec!["Stopped".to_owned()], "one Stopped row");
+    assert!(restored.is_empty(), "nothing goes back to the composer");
+
+    // The same Stop answered as a cancelled turn reads the same row.
+    let (fold, _) = fold_lines(&[session.to_owned(), started(3), user(3), streaming(3), cancelled(3)]);
+    assert_eq!(stopped_rows(&fold), vec!["Stopped".to_owned()]);
+}
