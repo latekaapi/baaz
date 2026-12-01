@@ -525,6 +525,17 @@ impl Harness {
         Some(if rt.working() { "working".into() } else { "idle".into() })
     }
 
+    /// docs/90 5.6: the sessions `leads` were archived; their ended tasks'
+    /// worktrees go (branches kept) — [`archive_lead_task_worktrees`], off
+    /// the UI thread.
+    pub(crate) fn archive_task_worktrees_of(&mut self, leads: Vec<String>, cx: &mut Context<Self>) {
+        cx.background_spawn(async move {
+            let tasks = with_db(move |conn| leads.iter().flat_map(|lead| crate::db::tasks::for_lead(conn, lead).unwrap_or_default()).collect::<Vec<_>>()).unwrap_or_default();
+            archive_lead_task_worktrees(&crate::store::support_dir(), &tasks);
+        })
+        .detach();
+    }
+
     /// `task_stop`: stop the worker's turn; the task is stopped.
     fn task_stop_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let Some(id) = text(&call.params, "task") else {
@@ -555,6 +566,11 @@ impl Harness {
                         }
                     });
                     call.answer(Ok(json!({"task": task.id, "status": "stopped"})));
+                    // docs/90 5.6: once the interrupt has landed, an unused
+                    // worktree goes (one with commits waits for the lead's
+                    // archive).
+                    cx.background_executor().timer(STOP_SETTLE).await;
+                    cx.background_spawn(async move { release_task_worktree(&crate::store::support_dir(), &task) }).await;
                 }
                 Err(refusal) => call.answer(Err(refuse(refusal))),
             }
@@ -752,6 +768,10 @@ impl Harness {
 
 /// How long a check may run before it fails (docs/85 14.5).
 const CHECK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long after `task_stop` an unused worktree is let go (docs/90 5.6):
+/// the worker's interrupt lands first, so nothing writes into a folder
+/// being removed.
+const STOP_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Harness {
     /// The caller's task, as a worker: from the bridge's session (rule 20).
@@ -915,6 +935,10 @@ impl Harness {
     pub(crate) fn task_settled(&mut self, task: Task, cx: &mut Context<Self>) {
         let lead = task.lead_session.clone();
         let urgent = matches!(task.status, Status::NeedsYou | Status::Failed) || stopped_without_reporting(&task);
+        if matches!(task.status, Status::Stopped | Status::Failed) {
+            let ended = task.clone();
+            cx.background_spawn(async move { release_task_worktree(&crate::store::support_dir(), &ended) }).detach();
+        }
         cx.spawn(async move |this, cx| {
             let (released, wake) = cx
                 .background_spawn(async move {
@@ -1006,6 +1030,35 @@ impl Harness {
                 self.terminal_service.set_worker_lead(worker, None);
                 self.registry.resubscribe(self.active.as_ref(), cx);
             }
+        }
+    }
+}
+
+/// docs/90 5.6 (F-086, D20): a task that ended Stopped or failed lets go of
+/// its worktree at once when nothing was committed on it
+/// ([`baaz_core::worktrees::release_ended_task`]); one with commits is kept
+/// until its lead is archived ([`archive_lead_task_worktrees`]). Blocking.
+pub(crate) fn release_task_worktree(state_dir: &std::path::Path, task: &Task) {
+    if !matches!(task.status, Status::Stopped | Status::Failed) {
+        return;
+    }
+    let Some(folder) = task.worktree.as_deref() else { return };
+    let Some(worktree) = baaz_core::worktrees::by_path(state_dir, std::path::Path::new(folder)) else { return };
+    match baaz_core::worktrees::one_at_a_time(|| baaz_core::worktrees::release_ended_task(state_dir, &worktree, &task.id)) {
+        Ok(released) => crate::baaz_log!("orchestra: {} ended ({}); its worktree {released:?}", task.id, task.status.as_str()),
+        Err(why) => crate::baaz_log!("orchestra: {} ended; its worktree stays ({why})", task.id),
+    }
+}
+
+/// docs/90 5.6: the lead sessions `leads` were archived: every settled task
+/// of theirs that still has a worktree has it archived (work saved to a
+/// ref, folder removed and unlocked, branch kept). Blocking.
+pub(crate) fn archive_lead_task_worktrees(state_dir: &std::path::Path, tasks: &[Task]) {
+    for task in tasks.iter().filter(|t| t.status.settled()) {
+        let Some(folder) = task.worktree.as_deref() else { continue };
+        let Some(worktree) = baaz_core::worktrees::by_path(state_dir, std::path::Path::new(folder)) else { continue };
+        if let Err(why) = baaz_core::worktrees::one_at_a_time(|| baaz_core::worktrees::archive(state_dir, &worktree, &task.id)) {
+            crate::baaz_log!("orchestra: {}'s worktree stays after its lead was archived ({why})", task.id);
         }
     }
 }
@@ -2011,6 +2064,45 @@ mod writer_base_tests {
         assert_eq!(carried["from"], json!(head));
         baaz_core::db::close(baaz_core::db::path_in(&state));
         let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &worktree.path.to_string_lossy()]).output();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 5.6 (F-086): a stopped task with nothing committed lets go
+    /// of its worktree at once; one with commits keeps it until its lead is
+    /// archived; afterwards `git worktree list` shows only main.
+    #[test]
+    fn a_stopped_tasks_worktree_goes_unless_it_holds_commits() {
+        let dir = std::env::temp_dir().join(format!("baaz-task-release-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lead")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (root, state) = (dir.join("lead"), dir.join("state"));
+        git(&root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"]);
+        let worktrees = || git(&root, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count();
+
+        let mut idle = Task { id: "task-idle0000".into(), ..queued_writer() };
+        let (made, _) = cut_writer_worktree(&mut idle, &state, &root, None, "baaz/").expect("cut");
+        idle.status = Status::Stopped;
+        release_task_worktree(&state, &idle);
+        assert!(!made.path.exists(), "nothing committed: removed at once");
+
+        let mut worked = Task { id: "task-work0000".into(), ..queued_writer() };
+        let (made, _) = cut_writer_worktree(&mut worked, &state, &root, None, "baaz/").expect("cut");
+        std::fs::write(made.path.join("b.txt"), "work\n").unwrap();
+        git(&made.path, &["add", "-A"]);
+        git(&made.path, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "work"]);
+        worked.status = Status::Stopped;
+        release_task_worktree(&state, &worked);
+        assert!(made.path.exists(), "commits: kept");
+        assert_eq!(worktrees(), 2);
+        archive_lead_task_worktrees(&state, &[worked]);
+        assert!(!made.path.exists(), "the lead's archive removes it");
+        assert_eq!(worktrees(), 1, "only main afterwards");
+        assert!(!git(&root, &["branch", "--list", &made.branch]).is_empty(), "its branch is kept");
+        baaz_core::db::close(baaz_core::db::path_in(&state));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

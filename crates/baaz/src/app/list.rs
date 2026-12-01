@@ -352,7 +352,8 @@ impl Harness {
     /// A member that runs in one of Baaz's worktrees has it archived too
     /// (docs/82 6.2: work preserved, folder removed, branch kept); while any
     /// such member has a turn running, nothing is archived and a toast says
-    /// why.
+    /// why. The ended tasks the archived sessions led let go of their
+    /// worktrees too (docs/90 5.6; branches kept).
     pub(crate) fn archive_session(&mut self, session_id: String, window: Option<&mut Window>, cx: &mut Context<Self>) {
         // The whole chain, head included: archiving names the head, the
         // expansion covers the members.
@@ -389,6 +390,8 @@ impl Harness {
             self.open_state.pending_id = None;
         }
         self.archive_worktrees(in_worktrees, cx);
+        // docs/90 5.6: a lead's ended tasks keep their worktrees until now.
+        self.archive_task_worktrees_of(members.clone(), cx);
         self.push_undo(
             UndoBatch::Archived(members),
             "Session archived".to_owned(),

@@ -676,3 +676,47 @@ fn a_writer_starts_from_the_dirty_lead_not_the_remote() {
     let clean = lead_state(&root).expect("lead state");
     assert_eq!((clean.commit.as_str(), clean.carried.len()), (clean.head.as_str(), 0));
 }
+
+/// The worktrees git lists for `root`, beside the main one, and whether
+/// any is locked.
+fn listed_worktrees(root: &Path) -> (usize, bool) {
+    let list = run(root, &["worktree", "list", "--porcelain"]);
+    (list.lines().filter(|l| l.starts_with("worktree ")).count(), list.lines().any(|l| l.starts_with("locked")))
+}
+
+/// docs/90 5.6 (F-086): an ended task's worktree with no commit beyond its
+/// base goes at once, unlocked (clean: branch and row too; with uncommitted
+/// work: saved to a ref, branch kept); one with commits is kept, locked,
+/// until its lead is archived, which removes it and keeps its branch.
+#[test]
+fn an_ended_tasks_worktree_goes_unless_it_holds_commits() {
+    let scratch = Scratch::new("ended");
+    let root = project(&scratch);
+    let state = scratch.state();
+    let make = |name: &str| create(&spec(&state, &root, Some(name))).expect("created");
+
+    let clean = make("task-clean");
+    assert_eq!(release_ended_task(&state, &clean, "task-clean").expect("released"), Released::Removed);
+    assert!(!clean.path.exists());
+    assert!(run(&root, &["branch", "--list", &clean.branch]).is_empty(), "nothing on it, so its branch goes");
+
+    let dirty = make("task-dirty");
+    std::fs::write(dirty.path.join("half.txt"), "half done\n").expect("uncommitted work");
+    assert_eq!(release_ended_task(&state, &dirty, "task-dirty").expect("released"), Released::Removed);
+    assert!(!dirty.path.exists());
+    assert!(run(&root, &["show", &format!("{PRESERVED_PREFIX}task-dirty:half.txt")]).contains("half done"), "its uncommitted work is kept in a ref");
+    assert_eq!(listed_worktrees(&root), (1, false), "only main, nothing locked");
+
+    let worked = make("task-worked");
+    std::fs::write(worked.path.join("done.txt"), "done\n").expect("work");
+    run(&worked.path, &["add", "-A"]);
+    run(&worked.path, &["commit", "-q", "-m", "work"]);
+    assert_eq!(release_ended_task(&state, &worked, "task-worked").expect("released"), Released::Kept);
+    assert!(worked.path.exists());
+    assert_eq!(listed_worktrees(&root), (2, true), "kept, still locked");
+    // Its lead is archived: the worktree goes, its branch stays.
+    archive(&state, &worked, "task-worked").expect("archived");
+    assert!(!worked.path.exists());
+    assert!(!run(&root, &["branch", "--list", &worked.branch]).is_empty(), "the branch stays");
+    assert_eq!(listed_worktrees(&root), (1, false), "only main afterwards");
+}

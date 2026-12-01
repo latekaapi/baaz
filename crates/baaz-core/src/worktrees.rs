@@ -913,7 +913,8 @@ pub fn link_session(state_dir: &Path, provider: &str, session_id: &str, folder: 
 
 // --------------------------------------------------------------- discard
 
-/// Remove a worktree nobody used: an unsent draft's, discarded. Only when
+/// Remove a worktree nobody used: an unsent draft's, discarded, or an
+/// ended task's with nothing committed ([`release_ended_task`]). Only when
 /// clean — `git worktree remove` without `--force` refuses a worktree with
 /// changes or untracked files, and so does this; such a worktree stays,
 /// locked. Its branch goes too when it still points at the base (nothing
@@ -946,6 +947,38 @@ pub fn discard_unused(state_dir: &Path, worktree: &Worktree) -> Result<bool, Str
     crate::db::call(db_path, move |db| crate::db::worktrees::delete(&db.conn, &id));
     crate::baaz_log!("worktree: removed unused {}", worktree.path.display());
     Ok(true)
+}
+
+/// What [`release_ended_task`] did with an ended task's worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Released {
+    /// Nothing was committed on it: the folder is gone and git's lock with
+    /// it (a clean one with its branch and row, [`discard_unused`]; one with
+    /// uncommitted work saved first, [`archive`], branch kept).
+    Removed,
+    /// It holds commits beyond its base: kept, locked, until its lead
+    /// session is archived ([`archive`] then).
+    Kept,
+}
+
+/// A task ended Stopped or failed (docs/90 5.6, D20): its worktree goes at
+/// once when its branch has no commit beyond its base — removed outright
+/// when clean, else archived under `key` so the uncommitted work is kept in
+/// a ref — and is kept while it holds commits. An archived worktree is
+/// already gone. Blocks.
+pub fn release_ended_task(state_dir: &Path, worktree: &Worktree, key: &str) -> Result<Released, String> {
+    if worktree.snapshot.is_some() {
+        return Ok(Released::Removed);
+    }
+    let tip = git_ok(&worktree.project_root, &["rev-parse", "--verify", &format!("refs/heads/{}^{{commit}}", worktree.branch)]).ok();
+    let committed = tip.is_some_and(|tip| tip != worktree.base);
+    if committed {
+        return Ok(Released::Kept);
+    }
+    if !discard_unused(state_dir, worktree)? {
+        archive(state_dir, worktree, key)?;
+    }
+    Ok(Released::Removed)
 }
 
 // ------------------------------------------------------------- lifecycle
