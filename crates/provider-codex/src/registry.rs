@@ -35,7 +35,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     // `account/logout` over its own app-server.
     sign_out_args: None,
     own_mcp_note: Some(
-        "Off: sessions see only Baaz's tools. On: your ~/.codex/config.toml \
+        "Off: sessions see Baaz's tools and the servers added above, nothing else. On: your ~/.codex/config.toml \
             servers and plugins load too. Applies to sessions started after this change.",
     ),
     mcp_listing: Some(crate::terminal::mcp_listing),
@@ -46,7 +46,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     // one: not reached blind, so the Plan toggle is absent.
     plan: provider::PlanMode::None,
     routes: &[],
-    traits: &[ProviderTrait::ModelsLimitModes, ProviderTrait::DeviceCodeSignIn, ProviderTrait::GoalCommand, ProviderTrait::ForkAtTurn, ProviderTrait::ForkIntoFolder, ProviderTrait::ModelAtThreadStart],
+    traits: &[ProviderTrait::ModelsLimitModes, ProviderTrait::DeviceCodeSignIn, ProviderTrait::GoalCommand, ProviderTrait::ForkAtTurn, ProviderTrait::ForkIntoFolder, ProviderTrait::ModelAtThreadStart, ProviderTrait::AddedMcp],
     capabilities: |_| crate::caps::capabilities(),
     command_env: None,
 };
@@ -113,6 +113,7 @@ impl ProviderFactory for CodexFactory {
             adapter.set_terminal_relay(TerminalRelay { bridge: server.command.clone(), socket: server.socket.clone() });
         }
         adapter.set_use_own_mcp(spawn.inherit_owner_mcp);
+        adapter.set_added_mcp(spawn.added_mcp.clone());
         // Every app-server this adapter spawns runs with
         // `CODEX_HOME=<state>/codex-home`; the rotating `auth.json` link is
         // re-checked before each spawn by the adapter itself. Best-effort.

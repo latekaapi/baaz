@@ -479,13 +479,17 @@ pub(crate) fn mcp_entry_state(id: ProviderId, layout: &crate::layout::Layout) ->
 /// The Settings provider pages' own rows: the MCP switch and the move
 /// row read only the layout and the facts the root pushes.
 impl SettingsPage {
-    /// Settings › MCP: one section per provider in the one provider order,
-    /// titled by its own name — its "Use my own MCP servers" switch (when
-    /// it has one), Baaz's `baaz` server (every session carries it), then
-    /// each server and plugin its config files name, read-only, with
-    /// whether a new session loads it. The note says which files were read
-    /// and what loads that no file names. Nothing here adds, edits or
-    /// removes a server.
+    /// Settings › MCP: first the servers the person added in Baaz, with
+    /// "Add an MCP server" and each one's Edit and Remove (docs/90 4.6,
+    /// [`crate::settings_mcp`]); then one section per provider in the one
+    /// provider order, titled by its own name — its "Use my own MCP
+    /// servers" switch (when it has one), Baaz's `baaz` server (every
+    /// session carries it), whether its sessions get the added servers
+    /// (rule 13, while any are added), then each server and plugin its
+    /// config files name, read-only, with whether a new session loads it.
+    /// The note says which files were read and what loads that no file
+    /// names. Those per-provider rows are read-only: Baaz never adds, edits
+    /// or removes a server in a CLI's own files.
     pub(crate) fn settings_mcp_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
         let state_word = |key: String, word: &'static str, label: String| {
@@ -498,7 +502,8 @@ impl SettingsPage {
                 .aria_label(label)
                 .child(word)
         };
-        let mut page = v_flex().w_full().gap(px(crate::settings::SETTINGS_SECTION_GAP));
+        let mut page = v_flex().w_full().gap(px(crate::settings::SETTINGS_SECTION_GAP)).child(self.added_mcp_section(cx));
+        let any_added = !self.mcp_added.servers.is_empty();
         for (id, listing) in self.mcp.clone() {
             let mut rows = Vec::new();
             if own_mcp_providers().contains(&id) {
@@ -510,6 +515,19 @@ impl SettingsPage {
                     .control(state_word(format!("{}-baaz", id.as_str()), "Always on", format!("baaz server, {}: always on", id.label())))
                     .into_any_element(),
             );
+            if any_added {
+                let (word, detail) = if crate::settings_mcp::takes_added(id) {
+                    ("Loads", "The servers above reach each new session.")
+                } else {
+                    ("Not passed", "These sessions cannot take servers added in Baaz.")
+                };
+                rows.push(
+                    settings_row("Added in Baaz")
+                        .description(detail)
+                        .control(state_word(format!("{}-added", id.as_str()), word, format!("Servers added in Baaz, {}: {}", id.label(), word.to_lowercase())))
+                        .into_any_element(),
+                );
+            }
             let entry_state = mcp_entry_state(id, crate::layout::Layout::get(cx));
             let mut note = None;
             if let Some(listing) = listing {
@@ -1216,7 +1234,7 @@ mod tests {
         ] {
             let detail = use_own_mcp_detail(id);
             assert!(
-                detail.contains("Off: sessions see only Baaz's tools."),
+                detail.contains("Off: sessions see Baaz's tools and the servers added above, nothing else."),
                 "{id:?}: off names the default"
             );
             assert!(detail.contains(owned), "{id:?}: on names the owner's servers");

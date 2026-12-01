@@ -44,7 +44,7 @@ const ADAPTER_CRATES: [&str; 6] =
 /// written, why it is not a store Baaz keeps by session)`. A new one is a
 /// new store until it is listed here with its reason — and one keyed by
 /// session id belongs in `baaz.db` instead.
-const ADAPTER_JSON: [(&str, &str, &str); 14] = [
+const ADAPTER_JSON: [(&str, &str, &str); 15] = [
     (
         "provider-claude-code/src/hook.rs",
         "{safe}.json",
@@ -84,6 +84,11 @@ const ADAPTER_JSON: [(&str, &str, &str); 14] = [
         "the CLI's own --mcp-config input carrying the person's servers (docs/82 8.9), rewritten at every opted-in spawn and never read back",
     ),
     ("provider-claude-code/src/lib.rs", "-own.json", "recognises that --mcp-config file in a launch's argv, so a relaunch carries it once"),
+    (
+        "provider-claude-code/src/terminal.rs",
+        "-added.json",
+        "the CLI's own --mcp-config input carrying the servers the person added in Baaz (docs/90 4.6), `${VAR}` references only, rewritten at every spawn and never read back",
+    ),
     (
         "provider-claude-code/src/registry.rs",
         ".claude.json",

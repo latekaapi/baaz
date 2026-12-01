@@ -41,6 +41,7 @@
 #![deny(rustdoc::broken_intra_doc_links)]
 
 mod ack;
+pub mod added_mcp;
 mod approval;
 pub mod billing;
 pub mod bridge_token;

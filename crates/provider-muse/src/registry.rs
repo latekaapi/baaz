@@ -64,6 +64,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         ProviderTrait::SideSessionCompletions,
         ProviderTrait::CatalogEfforts,
         ProviderTrait::ManagedSkills,
+        ProviderTrait::AddedMcp,
         ProviderTrait::ForkAtTurn,
         ProviderTrait::PagesHistory,
         ProviderTrait::AccountOnConnection,
@@ -203,7 +204,7 @@ impl ProviderFactory for MuseFactory {
     /// A connected lane on the hub, waiting up to [`MUSE_START_WAIT`] while
     /// it starts. Blocking: the open path runs it on the background
     /// executor.
-    fn open(&self, _spawn: &SessionSpawn) -> Result<Provider, ProviderError> {
+    fn open(&self, spawn: &SessionSpawn) -> Result<Provider, ProviderError> {
         let (lock, ready) = &*self.state;
         let slot = lock.lock().expect("muse slot");
         let (slot, _) = ready
@@ -213,6 +214,10 @@ impl ProviderFactory for MuseFactory {
             (HubState::Ready, Some(hub)) => {
                 let hub = hub.clone();
                 drop(slot);
+                // docs/90 4.6: the list as this open read it; the hub is
+                // shared, so the latest open's list is the one its next
+                // `session/start` or `session/resume` carries.
+                hub.set_added_mcp(spawn.added_mcp.clone());
                 self.connected_lane(&hub)
             }
             (HubState::Down(reason), _) => Err(ProviderError::Unavailable { reason: reason.clone() }),

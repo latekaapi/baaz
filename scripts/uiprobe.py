@@ -530,6 +530,16 @@ ENTRIES = {
     # never the person's files and never a CLI. Offline, idempotent.
     "settings-mcp":         {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "settings:mcp"]},
+    # docs/90 4.6: Settings › MCP with two servers added in Baaz (a command
+    # with one variable, a URL with one header; values in the capture's
+    # memory, never the Keychain): the "Added in Baaz" rows with Edit and
+    # Remove, and each provider's "Added in Baaz" row. Offline, idempotent.
+    "settings-mcp-added":   {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "settings:mcp;mcp:added"]},
+    # docs/90 4.6: the "Add an MCP server" sheet over that list, filled as a
+    # person would (name, command, two KEY=value lines; sample values).
+    "settings-mcp-add":     {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "settings:mcp;mcp:added;mcp:add"]},
     # Task 8.8: Settings › Data — the folder (the real run's path, never the
     # capture's throwaway one) with Reveal, Export…, and Clear… for browsing
     # and prompt history. Nothing is clicked: a capture opens no panel and

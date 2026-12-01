@@ -129,6 +129,11 @@ pub struct CodexAdapter {
     /// the disables are skipped while the bridge still rides when a relay
     /// is set. Applies to sessions started after the change.
     use_own_mcp: Mutex<bool>,
+    /// The servers the person added in Baaz (docs/90 4.6), set by the
+    /// host before the session commands run: every spawn carries them as
+    /// `-c mcp_servers.<name>={…}` ([`crate::terminal::added_overrides`])
+    /// and their values as child variables ([`Self::child_env`]).
+    added_mcp: Mutex<provider::added_mcp::AddedMcp>,
     /// The state dir the Baaz-owned Codex home lives under, pinned by the
     /// host after ensuring it. `None` resolves through
     /// [`provider::child_env::state_dir`] (which honours
@@ -202,6 +207,7 @@ impl CodexAdapter {
             version: Mutex::new(None),
             terminal: Mutex::new(None),
             use_own_mcp: Mutex::new(false),
+            added_mcp: Mutex::new(provider::added_mcp::AddedMcp::default()),
             state_override: Mutex::new(None),
             session_env: Mutex::new(Vec::new()),
             home_override: None,
@@ -235,6 +241,12 @@ impl CodexAdapter {
     /// suggestions stay off. Off by default.
     pub fn set_use_own_mcp(&self, use_own: bool) {
         *self.use_own_mcp.lock().expect("use-own-mcp mutex") = use_own;
+    }
+
+    /// The servers the person added in Baaz (docs/90 4.6): every spawn
+    /// after this carries them.
+    pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
+        *self.added_mcp.lock().expect("added-mcp mutex") = added;
     }
 
     /// Pin the state dir the Baaz-owned Codex home lives under: the host
@@ -286,7 +298,14 @@ impl CodexAdapter {
     fn child_env(&self) -> Vec<(String, String)> {
         let mut env = self.session_env.lock().expect("session env mutex").clone();
         env.extend(crate::home::child_env(&self.resolved_home()));
+        env.extend(self.added_mcp_env());
         env
+    }
+
+    /// The added servers' values as the child variables
+    /// [`crate::terminal::added_overrides`] names (docs/90 4.6).
+    fn added_mcp_env(&self) -> Vec<(String, String)> {
+        self.added_mcp.lock().expect("added-mcp mutex").child_env()
     }
 
     /// The env for one resume spawn: while `session_id`'s legacy pin
@@ -306,6 +325,7 @@ impl CodexAdapter {
                     .map(|owner| crate::home::child_env(&crate::home::owner_home_dir(&owner)))
                     .unwrap_or_default(),
             );
+            env.extend(self.added_mcp_env());
             env
         } else {
             self.child_env()
@@ -341,7 +361,10 @@ impl CodexAdapter {
     /// every inherited server (bundled floor plus file-configured) and
     /// every plugin off (`features.plugins=false`), so the session sees
     /// Baaz's tools and nothing else; install suggestions are off either
-    /// way (`features.tool_suggest=false`). The disables ride EVERY session,
+    /// way (`features.tool_suggest=false`). Last, either way, the servers
+    /// the person added in Baaz (docs/90 4.6,
+    /// [`crate::terminal::added_overrides`]), which a disable never
+    /// silences. The disables ride EVERY session,
     /// relay or not: the Z5 probe (docs/19-codex.md) listed a bare
     /// `app-server` at 5 servers and 104 owner tools — a session without
     /// a relay spawns no bridge but still spawns silenced. No spawn — see
@@ -370,14 +393,22 @@ impl CodexAdapter {
         }
         // docs/88 C.4: Baaz cannot act on an install suggestion.
         args.extend(crate::terminal::tool_suggest_off());
+        let added = self.added_mcp.lock().expect("added-mcp mutex").clone();
         if !use_own {
+            // An added server of the same name replaces it below instead.
             args.extend(crate::terminal::disable_overrides(
-                crate::terminal::inherited_servers().iter().map(String::as_str),
+                crate::terminal::inherited_servers()
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| !added.servers.iter().any(|server| server.name == *name)),
             ));
             // docs/88 C.3: one key for every plugin, config-named or
             // installed remotely (see `plugins_off`).
             args.extend(crate::terminal::plugins_off());
         }
+        // docs/90 4.6: the servers the person added in Baaz, last, so they
+        // win over a same-named server from the person's own config.
+        args.extend(crate::terminal::added_overrides(&added));
         args
     }
 
@@ -1618,6 +1649,71 @@ impl Drop for CodexAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 4.6: the servers the person added ride as one full-table
+    /// `-c mcp_servers.<name>={…}` each, last; every value only as a child
+    /// variable the table names (`env_vars`, `env_http_headers`), never on
+    /// the argv. The stdio server's shell line hands the fixture server
+    /// (no network) its value under its own name: run here exactly as Codex
+    /// would run it, from the table's own command and args.
+    #[test]
+    fn added_servers_ride_as_overrides_and_their_values_only_as_child_variables() {
+        use provider::added_mcp::{server, AddedMcp, StoredTransport};
+        let root = std::env::temp_dir().join(format!("codex-added-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        let echo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mcp/echo_server.py");
+        let dump = root.join("dump.ndjson");
+        let echo_args = vec![echo.to_string_lossy().into_owned(), dump.to_string_lossy().into_owned()];
+        let plain_args = vec!["-y".to_owned(), "pkg".to_owned()];
+        let added = AddedMcp {
+            servers: vec![
+                server(0, "echo", StoredTransport::Stdio { command: "python3", args: &echo_args }, vec![("PROBE_TOKEN".into(), "codex-stdio-s3cret".into())]),
+                server(1, "plain", StoredTransport::Stdio { command: "npx", args: &plain_args }, vec![]),
+                server(2, "web", StoredTransport::Http { url: "https://mcp.example.test/v1" }, vec![("Authorization".into(), "Bearer codex-http-s3cret".into())]),
+            ],
+        };
+        let adapter = CodexAdapter::new("codex-must-never-spawn");
+        adapter.set_added_mcp(added);
+        let script = r#"export PROBE_TOKEN="$BAAZ_MCP_0_E0"; exec "$0" "$@""#;
+        for use_own in [false, true] {
+            adapter.set_use_own_mcp(use_own);
+            let args = adapter.spawn_args_for("s-1");
+            assert!(!args.iter().any(|arg| arg.contains("s3cret")), "no value on the argv: {args:?}");
+            let tables: Vec<&String> = args.iter().filter(|arg| arg.starts_with("mcp_servers.echo=") || arg.starts_with("mcp_servers.plain=") || arg.starts_with("mcp_servers.web=")).collect();
+            assert_eq!(
+                tables,
+                [
+                    &format!(
+                        "mcp_servers.echo={{command=\"/bin/sh\",args=[\"-c\",{},\"python3\",{},{}],env_vars=[\"BAAZ_MCP_0_E0\"]}}",
+                        crate::terminal::toml_string(script),
+                        crate::terminal::toml_string(&echo_args[0]),
+                        crate::terminal::toml_string(&echo_args[1])
+                    ),
+                    &"mcp_servers.plain={command=\"npx\",args=[\"-y\",\"pkg\"]}".to_owned(),
+                    &"mcp_servers.web={url=\"https://mcp.example.test/v1\",env_http_headers={\"Authorization\"=\"BAAZ_MCP_2_H0\"}}".to_owned(),
+                ],
+                "use_own={use_own}"
+            );
+            assert_eq!(args.iter().rev().take(6).filter(|arg| arg.starts_with("mcp_servers.")).count(), 3, "the added tables come last: {args:?}");
+        }
+        let env = adapter.child_env();
+        assert!(env.contains(&("BAAZ_MCP_0_E0".to_owned(), "codex-stdio-s3cret".to_owned())), "{env:?}");
+        assert!(env.contains(&("BAAZ_MCP_2_H0".to_owned(), "Bearer codex-http-s3cret".to_owned())), "{env:?}");
+        // The shell line, run as the table says, with only the child's
+        // variable set: the server sees the value under its own name.
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", script, "python3"])
+            .args(&echo_args)
+            .env("BAAZ_MCP_0_E0", "codex-stdio-s3cret")
+            .stdin(std::process::Stdio::null())
+            .status()
+            .expect("sh runs");
+        assert!(status.success());
+        let seen = std::fs::read_to_string(&dump).expect("the fixture wrote its dump");
+        assert!(seen.contains(r#""PROBE_TOKEN": "codex-stdio-s3cret""#), "{seen}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// docs/85 10.2: every Codex child gets the CLAUDE.md fallback exactly
     /// once, on the argv (rule 26), bridge or not.

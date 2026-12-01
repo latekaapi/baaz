@@ -638,6 +638,15 @@ impl Registry {
             owner_home: std::env::var_os("HOME").map(PathBuf::from),
             mcp_servers: vec![terminal_relay(&self.socket)],
             inherit_owner_mcp: use_own.inherits(id),
+            // docs/90 4.6: the servers the person added in Baaz, read at
+            // each open (an add or edit applies to sessions opened after
+            // it); a worker opens through here too, so it gets its lead's
+            // list. Only a provider that takes them (rule 13).
+            added_mcp: if id.has(provider::ProviderTrait::AddedMcp) {
+                crate::mcp_servers::launch_list(&crate::store::support_dir(), crate::mcp_servers::secret_store())
+            } else {
+                provider::added_mcp::AddedMcp::default()
+            },
             bills_by_key: crate::provider_status::live_statuses()
                 .iter()
                 .find(|status| status.provider == id)

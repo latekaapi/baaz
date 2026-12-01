@@ -555,6 +555,8 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "account", run: |this, _, _, cx| { this.open_menu(MenuKind::Account, cx); Ok(()) } },
     WindowVerb { verb: "settings", run: |this, rest, _, cx| this.step_settings(rest, cx) },
     WindowVerb { verb: "settings-set", run: |this, rest, _, cx| this.step_settings_set(rest, cx) },
+    // docs/90 4.6: Settings › MCP's added servers and their sheet.
+    WindowVerb { verb: "mcp", run: |this, rest, window, cx| this.step_mcp(rest, window, cx) },
     WindowVerb { verb: "stall", run: |_, rest, _, _| step_stall(rest) },
     WindowVerb { verb: "pin", run: |this, rest, _, cx| this.step_pin(rest, cx) },
     WindowVerb { verb: "archive", run: |this, _, _, cx| this.step_archive(cx) },

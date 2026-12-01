@@ -146,6 +146,8 @@ fn redact_secrets(line: &str) -> String {
                 for (key, inner) in map.iter_mut() {
                     if SECRET_KEYS.contains(&key.as_str()) && !inner.is_null() {
                         *inner = serde_json::Value::String("[redacted]".into());
+                    } else if key == "mcpServers" {
+                        scrub_added_servers(inner);
                     } else {
                         scrub(inner);
                     }
@@ -153,6 +155,19 @@ fn redact_secrets(line: &str) -> String {
             }
             serde_json::Value::Array(items) => items.iter_mut().for_each(scrub),
             _ => {}
+        }
+    }
+    // docs/90 4.6: an added server's `env` and `headers` values are the
+    // person's secrets (Baaz's own `baaz` bridge keeps its per-session
+    // token, which the recorded fixtures carry).
+    fn scrub_added_servers(servers: &mut serde_json::Value) {
+        let serde_json::Value::Object(servers) = servers else { return };
+        for (_, server) in servers.iter_mut().filter(|(name, _)| name.as_str() != "baaz") {
+            for field in ["env", "headers"] {
+                if let Some(serde_json::Value::Object(values)) = server.get_mut(field) {
+                    values.values_mut().for_each(|value| *value = serde_json::Value::String("[redacted]".into()));
+                }
+            }
         }
     }
     match serde_json::from_str::<serde_json::Value>(line) {
@@ -179,6 +194,16 @@ mod capture_tests {
         assert!(out.contains("account/loginStart"), "the rest stays: {out}");
         assert_eq!(redact_secrets("not json apiKey=sk"), "[redacted line]");
         assert_eq!(redact_secrets(r#"{"method":"turn/start"}"#), r#"{"method":"turn/start"}"#);
+    }
+
+    /// docs/90 4.6: the values of a server the person added never land in
+    /// a capture file; the bridge's own entry is left as recorded.
+    #[test]
+    fn an_added_servers_values_are_redacted_in_captures() {
+        let line = r#"{"method":"session/start","params":{"config":{"mcpServers":{"baaz":{"transport":"stdio","command":"b","env":{"BAAZ_BRIDGE_TOKEN":"keep"}},"docs":{"transport":"stdio","command":"x","env":{"API":"s3cret"}},"web":{"transport":"streamableHttp","url":"u","headers":{"Authorization":"Bearer h1dden"}}}}}}"#;
+        let out = redact_secrets(line);
+        assert!(!out.contains("s3cret") && !out.contains("h1dden"), "{out}");
+        assert!(out.contains("keep") && out.contains("\"API\"") && out.contains("Authorization"), "names and the bridge stay: {out}");
     }
 }
 

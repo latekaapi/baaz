@@ -5,8 +5,10 @@
 //! terminal route: the `mcp-bridge` relay as a stdio server named `baaz`,
 //! pointed at the socket service for exactly one session. `--strict-mcp-config`
 //! stays on every launch that carries the file, so a Baaz session sees
-//! Baaz's tools and nothing else (docs/18-claude-code.md §4) — in
-//! particular never the operator's own connectors.
+//! Baaz's tools and the servers the person added in Baaz (a third file,
+//! `<session>-added.json`, docs/90 4.6: [`added_mcp_value`]) and nothing
+//! else (docs/18-claude-code.md §4) — in particular never the operator's
+//! own connectors.
 //!
 //! With Settings › MCP's "Use my own MCP servers" on, the strict flag goes
 //! and a second file rides beside the bridge's: the person's own servers
@@ -97,6 +99,53 @@ pub fn write_own_mcp_config(dir: &Path, session_id: &str, servers: &serde_json::
 /// Where [`write_own_mcp_config`] puts `session_id`'s file in `dir`.
 pub fn own_mcp_config_path(dir: &Path, session_id: &str) -> PathBuf {
     dir.join(format!("{session_id}-own.json"))
+}
+
+/// The file-name ending of the added servers' `--mcp-config` file.
+pub const ADDED_SUFFIX: &str = "-added.json";
+
+/// The added servers' `--mcp-config` content (docs/90 4.6):
+/// `{"mcpServers": {<name>: …}}`, a stdio server as `type: stdio` with its
+/// command, arguments and `env`, an HTTP one as `type: http` with its URL
+/// and `headers` — every value a `${BAAZ_MCP_…}` reference the CLI expands
+/// from the child's environment (probed, docs/90-evidence/4.6). No value is
+/// in it.
+pub fn added_mcp_value(added: &provider::added_mcp::AddedMcp) -> serde_json::Value {
+    use provider::added_mcp::AddedTransport;
+    let refs = |values: &[provider::added_mcp::AddedValue]| -> serde_json::Map<String, serde_json::Value> {
+        values.iter().map(|value| (value.key.clone(), serde_json::Value::String(format!("${{{}}}", value.var)))).collect()
+    };
+    let servers: serde_json::Map<String, serde_json::Value> = added
+        .servers
+        .iter()
+        .map(|server| {
+            let entry = match &server.transport {
+                AddedTransport::Stdio { command, args, env } => serde_json::json!({ "type": "stdio", "command": command, "args": args, "env": refs(env) }),
+                AddedTransport::Http { url, headers } => serde_json::json!({ "type": "http", "url": url, "headers": refs(headers) }),
+            };
+            (server.name.clone(), entry)
+        })
+        .collect();
+    serde_json::json!({ "mcpServers": servers })
+}
+
+/// Write [`added_mcp_value`] for `session_id` into `dir` as
+/// `<session>-added.json` and return its path. Atomic like
+/// [`write_mcp_config`]; rewritten at every spawn.
+pub fn write_added_mcp_config(dir: &Path, session_id: &str, added: &provider::added_mcp::AddedMcp) -> io::Result<PathBuf> {
+    if session_id.is_empty() || session_id.contains('/') || session_id.contains('\\') || session_id.contains('\0') {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "refusing a session id that is a path"));
+    }
+    std::fs::create_dir_all(dir)?;
+    let path = added_mcp_config_path(dir, session_id);
+    let text = serde_json::to_string_pretty(&added_mcp_value(added)).map_err(io::Error::other)?;
+    provider::child_env::write_private_atomic(&path, text.as_bytes())?;
+    Ok(path)
+}
+
+/// Where [`write_added_mcp_config`] puts `session_id`'s file in `dir`.
+pub fn added_mcp_config_path(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(format!("{session_id}{ADDED_SUFFIX}"))
 }
 
 /// What Claude Code's sessions connect besides Baaz's own server, for

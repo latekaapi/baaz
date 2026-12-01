@@ -357,6 +357,11 @@ pub enum ProviderTrait {
     /// turn restarts the still-empty session on the pick rather than
     /// switching it.
     ModelAtThreadStart,
+    /// Its sessions take the MCP servers the person added in Baaz
+    /// ([`SessionSpawn::added_mcp`], docs/90 4.6), each launch, the CLI's
+    /// own way. A provider without it gets none, and Settings › MCP says
+    /// so (rule 13).
+    AddedMcp,
 }
 
 /// A stdio MCP server every session of a window gets: the terminal relay's
@@ -388,6 +393,10 @@ pub struct SessionSpawn {
     pub mcp_servers: Vec<McpServer>,
     /// Whether the person opted in to the CLI's own configured MCP servers.
     pub inherit_owner_mcp: bool,
+    /// The servers the person added in Baaz (docs/90 4.6), with their
+    /// values, for a provider that declares [`ProviderTrait::AddedMcp`];
+    /// empty otherwise.
+    pub added_mcp: crate::added_mcp::AddedMcp,
     /// The account bills by API key, as the last sign-in probe read it
     /// (docs/85 10.6): such an account's prompt cache defaults to five
     /// minutes, so an adapter may ask for longer. `false` when unknown.
@@ -397,7 +406,7 @@ pub struct SessionSpawn {
 impl SessionSpawn {
     /// A spawn as `client` under `state_dir`, with nothing else set.
     pub fn new(client: ConnectInfo, state_dir: PathBuf) -> Self {
-        Self { client, program: None, state_dir, owner_home: None, mcp_servers: Vec::new(), inherit_owner_mcp: false, bills_by_key: false }
+        Self { client, program: None, state_dir, owner_home: None, mcp_servers: Vec::new(), inherit_owner_mcp: false, added_mcp: Default::default(), bills_by_key: false }
     }
 }
 

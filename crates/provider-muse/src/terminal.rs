@@ -88,6 +88,44 @@ fn token_env(session_id: &str) -> std::collections::BTreeMap<String, String> {
     [(provider::bridge_token::ENV.to_owned(), provider::bridge_token::token_for(session_id))].into_iter().collect()
 }
 
+/// The servers the person added in Baaz (docs/90 4.6) in muse's
+/// `config.mcpServers` spelling, by name: a stdio server with its command,
+/// arguments and `env`, an HTTP one as `streamableHttp` with its `headers`,
+/// each `optional` (a server that will not start never fails the open).
+/// Muse takes literal values and expands no `${VAR}`, and its stdio servers
+/// do not inherit `muse serve`'s environment, so the values ride here, over
+/// the JSON-RPC pipe — never an argv or a file; muse does not write them to
+/// its journal (probed, docs/90-evidence/4.6). Baaz's own `baaz` never
+/// comes from here.
+pub fn added_servers(added: &provider::added_mcp::AddedMcp) -> std::collections::BTreeMap<String, SessionMcpServerConfig> {
+    use provider::added_mcp::AddedTransport;
+    let values = |values: &[provider::added_mcp::AddedValue]| -> Option<std::collections::BTreeMap<String, String>> {
+        (!values.is_empty()).then(|| values.iter().map(|value| (value.key.clone(), value.value.clone())).collect())
+    };
+    added
+        .servers
+        .iter()
+        .filter(|server| server.name != SERVER_NAME)
+        .map(|server| {
+            let config = match &server.transport {
+                AddedTransport::Stdio { command, args, env } => SessionMcpServerConfig::Stdio {
+                    args: Some(args.clone()),
+                    command: command.clone(),
+                    env: values(env),
+                    framing: None,
+                    mode: Some(SessionMcpServerMode::Optional),
+                },
+                AddedTransport::Http { url, headers } => SessionMcpServerConfig::StreamableHttp {
+                    headers: values(headers),
+                    mode: Some(SessionMcpServerMode::Optional),
+                    url: url.clone(),
+                },
+            };
+            (server.name.clone(), config)
+        })
+        .collect()
+}
+
 /// The id after `--session` in a bridge argv tail.
 fn session_in(args: &[String]) -> Option<&str> {
     args.iter().position(|arg| arg == "--session").and_then(|at| args.get(at + 1)).map(String::as_str)

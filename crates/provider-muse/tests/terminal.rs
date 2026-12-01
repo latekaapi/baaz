@@ -47,6 +47,12 @@ fn read_records(path: &PathBuf) -> Vec<Record> {
 /// command. `grant_mcp` behaves like muse ≥ 1.3; `relay` sets the terminal
 /// relay (bridge + socket under `/tmp`) before any session command runs.
 fn connect(grant_mcp: bool, relay: bool) -> (Provider, PathBuf) {
+    connect_with(grant_mcp, relay, None)
+}
+
+/// [`connect`], with `added` set on the adapter before the handshake (as
+/// the factory sets it on the shared hub at each lane open).
+fn connect_with(grant_mcp: bool, relay: bool, added: Option<provider::added_mcp::AddedMcp>) -> (Provider, PathBuf) {
     let seq = SEQ.fetch_add(1, Ordering::SeqCst);
     let records = std::env::temp_dir().join(format!(
         "provider-muse-terminal-{seq}-{}-{}.jsonl",
@@ -70,6 +76,9 @@ fn connect(grant_mcp: bool, relay: bool) -> (Provider, PathBuf) {
             PathBuf::from("/tmp/baaz/bin/mcp-bridge"),
             PathBuf::from("/tmp/baaz/run/terminal-9.sock"),
         );
+    }
+    if let Some(added) = added {
+        adapter.set_added_mcp(added);
     }
     let mut provider = Provider::new(adapter);
     provider.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("handshake");
@@ -164,6 +173,49 @@ fn granted_open_and_resume_carry_the_bridge() {
     assert_eq!(server["command"], "/tmp/baaz/bin/mcp-bridge", "the resume carries the bridge");
     let args: Vec<String> = serde_json::from_value(server["args"].clone()).expect("args array");
     assert!(args.contains(&"s-1".to_owned()), "the bridge answers for the resumed session");
+}
+
+/// The fixture stdio server (no network) and an HTTP endpoint, as the
+/// person added them, with one secret each.
+fn added() -> provider::added_mcp::AddedMcp {
+    use provider::added_mcp::{server, StoredTransport};
+    let echo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mcp/echo_server.py");
+    let args = vec![echo.to_string_lossy().into_owned()];
+    provider::added_mcp::AddedMcp {
+        servers: vec![
+            server(0, "echo", StoredTransport::Stdio { command: "python3", args: &args }, vec![("ECHO_TOKEN".into(), "muse-stdio-s3cret".into())]),
+            server(1, "web", StoredTransport::Http { url: "http://127.0.0.1:9/mcp" }, vec![("Authorization".into(), "Bearer muse-http-s3cret".into())]),
+        ],
+    }
+}
+
+/// docs/90 4.6: the servers the person added ride `session/start` and
+/// `session/resume` beside the bridge, optional, with their values over the
+/// pipe (Muse expands no `${VAR}`; probed) — and a server named `baaz`
+/// never replaces the bridge.
+#[test]
+fn granted_open_and_resume_carry_the_added_servers() {
+    let mut list = added();
+    list.servers.push(provider::added_mcp::server(2, "baaz", provider::added_mcp::StoredTransport::Http { url: "http://x/" }, vec![]));
+    let (provider, records) = connect_with(true, true, Some(list));
+    open_session(&provider);
+    for method in ["session/start", "session/resume"] {
+        if method == "session/resume" {
+            resume_session(&provider);
+        }
+        let params = last_params(&records, method);
+        let servers = &params["config"]["mcpServers"];
+        assert_eq!(servers["baaz"]["command"], "/tmp/baaz/bin/mcp-bridge", "the bridge stays Baaz's: {params}");
+        let echo = &servers["echo"];
+        assert_eq!(echo["transport"], "stdio");
+        assert_eq!(echo["command"], "python3");
+        assert!(echo["args"][0].as_str().expect("arg").ends_with("fixtures/mcp/echo_server.py"), "{params}");
+        assert_eq!(echo["env"]["ECHO_TOKEN"], "muse-stdio-s3cret", "the value itself, over the pipe: {params}");
+        assert_eq!(echo["mode"], "optional", "an added server never fails the open: {params}");
+        let web = &servers["web"];
+        assert_eq!(web["transport"], "streamableHttp");
+        assert_eq!(web["headers"]["Authorization"], "Bearer muse-http-s3cret");
+    }
 }
 
 #[test]

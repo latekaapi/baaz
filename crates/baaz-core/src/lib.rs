@@ -52,6 +52,7 @@ pub mod layout;
 pub mod lifecycle;
 pub mod list_cache;
 pub mod log;
+pub mod mcp_servers;
 pub mod memory;
 pub mod memory_lint;
 pub mod pane_tools;

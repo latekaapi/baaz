@@ -76,6 +76,48 @@ pub fn server_overrides(
     ]
 }
 
+/// The added servers' `-c` overrides (docs/90 4.6), one full table each
+/// (`mcp_servers.<name>={…}`, so an owner's server of the same name is
+/// replaced, never half-merged — see [`disable_override`]): a stdio server
+/// as its `command` and `args`; an HTTP one as its `url` and
+/// `env_http_headers` (header → child variable). Values ride only as child
+/// variables the entry names, never on this argv (probed,
+/// docs/90-evidence/4.6). Codex forwards a stdio server only the variables
+/// `env_vars` names, by those names, so a server with environment runs
+/// through `/bin/sh -c 'export KEY="$BAAZ_MCP_…"; …; exec "$0" "$@"'
+/// <command> <args…>`: it gets each value under its own name, and the
+/// shell line holds only variable names. A name [`disable_override`] would
+/// refuse is skipped.
+pub fn added_overrides(added: &provider::added_mcp::AddedMcp) -> Vec<String> {
+    use provider::added_mcp::AddedTransport;
+    let list = |items: Vec<String>| format!("[{}]", items.iter().map(|item| toml_string(item)).collect::<Vec<_>>().join(","));
+    let mut out = Vec::new();
+    for server in &added.servers {
+        if disable_override(&server.name).is_none() {
+            continue;
+        }
+        let table = match &server.transport {
+            AddedTransport::Stdio { command, args, env } if env.is_empty() => {
+                format!("{{command={},args={}}}", toml_string(command), list(args.clone()))
+            }
+            AddedTransport::Stdio { command, args, env } => {
+                let exports: String = env.iter().map(|value| format!("export {}=\"${}\"; ", value.key, value.var)).collect();
+                let script = format!("{exports}exec \"$0\" \"$@\"");
+                let argv: Vec<String> = ["-c".to_owned(), script, command.clone()].into_iter().chain(args.iter().cloned()).collect();
+                let vars: Vec<String> = env.iter().map(|value| value.var.clone()).collect();
+                format!("{{command={},args={},env_vars={}}}", toml_string("/bin/sh"), list(argv), list(vars))
+            }
+            AddedTransport::Http { url, headers } => {
+                let headers: Vec<String> = headers.iter().map(|value| format!("{}={}", toml_string(&value.key), toml_string(&value.var))).collect();
+                format!("{{url={},env_http_headers={{{}}}}}", toml_string(url), headers.join(","))
+            }
+        };
+        out.push("-c".to_owned());
+        out.push(format!("mcp_servers.{}={table}", server.name));
+    }
+    out
+}
+
 /// Silence inherited MCP servers for this child only: one full-table
 /// `-c 'mcp_servers.<name>={enabled=false,command="/bin/true"}'` per name.
 /// Full-table, because a single-key `-c mcp_servers.<name>.enabled=false`

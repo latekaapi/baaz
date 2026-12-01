@@ -98,6 +98,10 @@ struct Core {
     routed: Mutex<Routed>,
     connection: (Sender<ProviderEvent>, Receiver<ProviderEvent>),
     terminal: Mutex<Option<TerminalRelay>>,
+    /// The servers the person added in Baaz (docs/90 4.6), as the last
+    /// lane open read them: every `session/start` and `session/resume`
+    /// after carries them beside the bridge ([`Self::terminal_config`]).
+    added_mcp: Mutex<provider::added_mcp::AddedMcp>,
     /// Bumped per child: a reader of an older child stops quietly.
     generation: AtomicU64,
     /// muse refused the terminal bridge on a resume once; later resumes go
@@ -150,6 +154,7 @@ impl MuseHub {
                 }),
                 connection: unbounded(),
                 terminal: Mutex::new(None),
+                added_mcp: Mutex::new(provider::added_mcp::AddedMcp::default()),
                 generation: AtomicU64::new(0),
                 refuses_resume_bridge: AtomicBool::new(false),
                 catalog: Mutex::new(HashMap::new()),
@@ -313,6 +318,13 @@ impl MuseHub {
     /// What the child last said on stderr, for the log after it died.
     pub fn stderr_tail(&self) -> String {
         self.transport().map(|client| client.stderr_tail()).unwrap_or_default()
+    }
+
+    /// The servers the person added in Baaz (docs/90 4.6), for the
+    /// session opens and resumes after this. They ride only on the
+    /// `sessionMcp` grant, like the bridge.
+    pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
+        *self.core.added_mcp.lock().expect("added-mcp mutex") = added;
     }
 
     /// Point the terminal relay at the bridge and socket. It rides only on
@@ -708,13 +720,26 @@ impl Core {
         route(&mut routed, &self.connection.0, session_id, out, false);
     }
 
-    /// The terminal bridge config for `session_id`, when there is a route.
+    /// The session MCP config for `session_id`, when there is a route:
+    /// the terminal bridge, then the servers the person added in Baaz
+    /// (docs/90 4.6, [`crate::terminal::added_servers`]). `None` when
+    /// `sessionMcp` was not granted or there is nothing to carry.
     fn terminal_config(&self, session_id: &str) -> Option<crate::client::schema::SessionConfig> {
         let granted = self.link.lock().expect("link mutex").as_ref().is_some_and(|link| link.session_mcp);
         if !granted {
             return None;
         }
-        self.terminal.lock().expect("terminal mutex").as_ref().map(|relay| relay.session_config(session_id))
+        let bridge = self.terminal.lock().expect("terminal mutex").as_ref().map(|relay| relay.session_config(session_id));
+        let added = crate::terminal::added_servers(&self.added_mcp.lock().expect("added-mcp mutex"));
+        if added.is_empty() {
+            return bridge;
+        }
+        let mut config = bridge.unwrap_or_default();
+        let servers = config.mcp_servers.get_or_insert_with(Default::default);
+        for (name, server) in added {
+            servers.entry(name).or_insert(server);
+        }
+        Some(config)
     }
 
     /// `session/resume` without items (history pages separately), with the

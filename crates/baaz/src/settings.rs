@@ -186,7 +186,7 @@ pub(crate) fn settings_blurb(section: &str) -> &'static str {
         "browser" => "How Baaz browses: the assistant, tabs, search, downloads.",
         "providers" => "Turn providers on or off and manage their accounts.",
         "usage" => aui::screens::USAGE_BLURB,
-        "mcp" => "The MCP servers each provider's sessions can reach. Read from each provider's own files.",
+        "mcp" => "The MCP servers your sessions can reach: the ones you add here, then what each provider's own files name.",
         "shortcuts" => "Click a keycap to rebind it, or edit the keymap file. Changes apply live.",
         "memory" => "What your agents remember, per project. Every provider reads the same notes.",
         "data" => "Where Baaz keeps your data, a copy of it, and the histories you can clear.",
@@ -535,6 +535,9 @@ impl SettingsPageState {
 /// search → sub-page up → close+restore.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsEscape {
+    /// Close Settings › MCP's Add / Edit sheet (docs/90 4.6), before
+    /// anything else on the page.
+    CloseSheet,
     /// Cancel the in-flight shortcut recording.
     CancelRecording,
     /// Clear the Shortcuts search field.
@@ -747,12 +750,15 @@ pub(crate) struct SettingsPage {
     /// files when the page opens ([`crate::settings_providers::read_mcp_listings`]),
     /// never per frame.
     pub(crate) mcp: Vec<(ProviderId, Option<provider::McpListing>)>,
+    /// Settings › MCP's servers added in Baaz, their Add / Edit sheet and
+    /// an armed Remove (docs/90 4.6; read on open and after each change).
+    pub(crate) mcp_added: crate::settings_mcp::McpAdded,
     /// The provider cards whose Details are open (closed by default).
     pub(crate) details_open: HashSet<ProviderId>,
     /// The window's overlay stack: the page's two menus (Browser ›
     /// Assistant's model menu, the "New sessions start in" menu) are
     /// entries on it.
-    overlays: Entity<crate::overlays::Overlays>,
+    pub(crate) overlays: Entity<crate::overlays::Overlays>,
     /// Whether the move row shows its dry-run path list (B4M): view
     /// state, never persisted, shut by default.
     pub(crate) migration_paths_expanded: bool,
@@ -806,6 +812,7 @@ impl SettingsPage {
             shortcut_errors: HashMap::new(),
             details_open: HashSet::new(),
             mcp: Vec::new(),
+            mcp_added: Default::default(),
             overlays,
             migration_paths_expanded: false,
             facts: SettingsFacts::default(),
@@ -831,6 +838,9 @@ impl SettingsPage {
         self.state.open(target, active);
         if self.state.section == "mcp" {
             self.mcp = crate::settings_providers::read_mcp_listings();
+            self.mcp_added.reload();
+        } else {
+            self.mcp_added.sheet = None;
         }
         self.focus_armed = true;
         self.set_default_menu(false, cx);
@@ -891,12 +901,17 @@ impl SettingsPage {
     /// layer but [`SettingsEscape::Close`] is the page's own; closing is
     /// the root's ([`Harness::settings_escape`]).
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> SettingsEscape {
+        if self.mcp_sheet_open() {
+            self.close_mcp_sheet(cx);
+            return SettingsEscape::CloseSheet;
+        }
         let step = settings_escape(
             self.recording.is_some(),
             !self.state.shortcut_search.trim().is_empty(),
             &self.state.section,
         );
         match step {
+            SettingsEscape::CloseSheet => {}
             SettingsEscape::CancelRecording => self.recording = None,
             SettingsEscape::ClearSearch => self.state.shortcut_search.clear(),
             SettingsEscape::UpToProviders => {
@@ -1387,8 +1402,10 @@ impl SettingsPage {
         // it matches Cancel first, which disarms through `settings_escape`.
         let capture = self.recording.clone();
         let page = cx.entity().downgrade();
+        let sheet = self.render_mcp_sheet(window, cx);
         h_flex()
             .id("settings-surface")
+            .relative()
             .size_full()
             .justify_center()
             .track_focus(&self.focus)
@@ -1447,6 +1464,7 @@ impl SettingsPage {
                     )
                     .child(body),
             )
+            .children(sheet)
             .into_any_element()
     }
 
@@ -2830,7 +2848,7 @@ impl Harness {
             SettingsEscape::Close => self.close_settings(cx),
             // Up from a sub-page moves the nav's selection and the crumbs,
             // which the root's frame draws: the page's own notify redraws it.
-            SettingsEscape::UpToProviders | SettingsEscape::CancelRecording | SettingsEscape::ClearSearch => {}
+            SettingsEscape::UpToProviders | SettingsEscape::CancelRecording | SettingsEscape::ClearSearch | SettingsEscape::CloseSheet => {}
         }
         true
     }

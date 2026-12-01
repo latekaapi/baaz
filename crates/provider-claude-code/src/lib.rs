@@ -176,6 +176,12 @@ pub struct ClaudeCodeAdapter {
     /// second `--mcp-config` (docs/82 8.9). `None` (tests, and any adapter
     /// the factory did not set up) reads nothing.
     owner_mcp_source: Mutex<Option<PathBuf>>,
+    /// The servers the person added in Baaz (docs/90 4.6), set by the
+    /// host before the session commands run: every Baaz-homed spawn
+    /// carries them as one more `--mcp-config` file whose values are
+    /// `${VAR}` references, the values in the child's environment
+    /// ([`Self::with_added_mcp`]). Empty adds nothing.
+    added_mcp: Mutex<provider::added_mcp::AddedMcp>,
     /// How long Stop waits for the child to close the turn after the
     /// `interrupt` control request before ending the child instead
     /// ([`INTERRUPT_GRACE`]; tests shorten it).
@@ -394,6 +400,7 @@ impl ClaudeCodeAdapter {
             use_own_mcp: Mutex::new(false),
             bills_by_key: Mutex::new(false),
             owner_mcp_source: Mutex::new(None),
+            added_mcp: Mutex::new(provider::added_mcp::AddedMcp::default()),
             interrupt_grace: INTERRUPT_GRACE,
         }
     }
@@ -428,6 +435,52 @@ impl ClaudeCodeAdapter {
     /// written). `None` reads nothing.
     pub fn set_owner_mcp_source(&self, path: Option<PathBuf>) {
         *self.owner_mcp_source.lock().expect("owner-mcp mutex") = path;
+    }
+
+    /// The servers the person added in Baaz (docs/90 4.6): every spawn
+    /// after this carries them ([`Self::with_added_mcp`]).
+    pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
+        *self.added_mcp.lock().expect("added-mcp mutex") = added;
+    }
+
+    /// Carry the added servers onto `launch` (docs/90 4.6): their file,
+    /// `<session>-added.json` beside the bridge's (the relay's directory,
+    /// else `mcp/` in Baaz's Claude home), as one more `--mcp-config` —
+    /// it loads under `--strict-mcp-config` too (probed,
+    /// docs/90-evidence/4.6) — and each value as the child variable the
+    /// file names. The file holds `${VAR}` references only: no value is
+    /// written to it or put on the argv. Nothing added, or nowhere to
+    /// write, leaves the launch as it is; a launch already carrying the
+    /// file keeps it once (its variables are set again, the values being
+    /// this spawn's).
+    fn with_added_mcp(&self, mut launch: SessionLaunch) -> SessionLaunch {
+        let added = self.added_mcp.lock().expect("added-mcp mutex").clone();
+        if added.is_empty() {
+            return launch;
+        }
+        let dir = match self.terminal.lock().expect("terminal mutex").as_ref() {
+            Some(relay) => relay.config_dir.clone(),
+            None => self.resolved_config_dir().join("mcp"),
+        };
+        let path = terminal::added_mcp_config_path(&dir, &launch.session_id);
+        let path_text = path.to_string_lossy().into_owned();
+        if !launch.argv.contains(&path_text) {
+            match terminal::write_added_mcp_config(&dir, &launch.session_id, &added) {
+                Ok(_) => {
+                    launch.argv.push("--mcp-config".into());
+                    launch.argv.push(path_text);
+                }
+                Err(error) => {
+                    eprintln!("baaz: could not pass the MCP servers added in Baaz to Claude Code: {error}");
+                    return launch;
+                }
+            }
+        }
+        for (var, value) in added.child_env() {
+            launch.env.retain(|(name, _)| *name != var);
+            launch.env.push((var, value));
+        }
+        launch
     }
 
     /// Apply the opt-in to a built launch: when the switch is on, strip
@@ -551,7 +604,9 @@ impl ClaudeCodeAdapter {
     /// bridge's: a launch carrying only it still gains the bridge.
     fn with_mcp_config(&self, mut launch: SessionLaunch) -> Result<SessionLaunch, ProviderError> {
         let use_own = *self.use_own_mcp.lock().expect("use-own-mcp mutex");
-        let has_bridge = launch.argv.windows(2).any(|pair| pair[0] == "--mcp-config" && !pair[1].ends_with("-own.json"));
+        let has_bridge = launch.argv.windows(2).any(|pair| {
+            pair[0] == "--mcp-config" && !pair[1].ends_with("-own.json") && !pair[1].ends_with(terminal::ADDED_SUFFIX)
+        });
         if !has_bridge {
             if let Some(path) = self.mcp_config_for(&launch.session_id.clone())? {
                 launch.argv.push("--mcp-config".into());
@@ -1216,6 +1271,8 @@ impl ClaudeCodeAdapter {
             launch.env.retain(|(key, _)| key != argv::PROMPT_CACHE_TTL_ENV);
             launch.env.push((argv::PROMPT_CACHE_TTL_ENV.to_owned(), "1h".to_owned()));
         }
+        // docs/90 4.6: the servers the person added in Baaz.
+        let launch = self.with_added_mcp(launch);
         let note = self.note_for(&launch.session_id, cwd.as_deref().filter(|_| !reads_agents_md));
         argv::with_appended_note(launch, &note)
     }
@@ -5796,6 +5853,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         dir.canonicalize().expect("canonical scratch dir")
+    }
+
+    /// docs/90 4.6: every spawn — strict or opted in, open or relaunch —
+    /// carries the servers the person added as one more `--mcp-config`
+    /// beside the bridge's, once; the file names each value only as a
+    /// `${BAAZ_MCP_…}` reference (the fixture stdio server, no network, and
+    /// an HTTP endpoint), the values ride only in the child's environment,
+    /// and no file under the config dir nor any argv holds a value.
+    #[test]
+    fn added_servers_ride_every_spawn_with_their_values_only_in_the_childs_env() {
+        use provider::added_mcp::{server, AddedMcp, StoredTransport};
+        let root = scratch_dir("added-mcp");
+        let mcp_dir = root.join("support").join("mcp");
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(root.join("home"));
+        adapter.set_terminal_relay(TerminalRelay {
+            bridge: PathBuf::from("/tmp/baaz/bin/mcp-bridge"),
+            socket: PathBuf::from("/tmp/baaz/run/terminal-9.sock"),
+            config_dir: mcp_dir.clone(),
+        });
+        let echo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mcp/echo_server.py");
+        let echo_args = vec![echo.to_string_lossy().into_owned()];
+        adapter.set_added_mcp(AddedMcp {
+            servers: vec![
+                server(0, "echo", StoredTransport::Stdio { command: "python3", args: &echo_args }, vec![("ECHO_TOKEN".into(), "claude-stdio-s3cret".into())]),
+                server(1, "web", StoredTransport::Http { url: "https://mcp.example.test/v1" }, vec![("Authorization".into(), "Bearer claude-http-s3cret".into())]),
+            ],
+        });
+        let configs = |argv: &[String]| -> Vec<String> { argv.windows(2).filter(|pair| pair[0] == "--mcp-config").map(|pair| pair[1].clone()).collect() };
+        for use_own in [false, true] {
+            adapter.set_use_own_mcp(use_own);
+            let open = adapter.launch_for_open("req-added", Some("/work"), None).expect("open");
+            for spawned in [adapter.with_session_settings(open.clone()), adapter.with_session_settings(adapter.with_session_settings(open))] {
+                let files = configs(&spawned.argv);
+                assert_eq!(files.len(), 2, "the bridge's and the added file, once each: {:?}", spawned.argv);
+                assert!(files[1].ends_with("req-added-added.json"), "{files:?}");
+                assert_eq!(spawned.argv.contains(&"--strict-mcp-config".to_owned()), !use_own, "strict stays as the switch says");
+                assert!(!spawned.argv.iter().any(|arg| arg.contains("s3cret")), "no value on the argv: {:?}", spawned.argv);
+                let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&files[1]).expect("added file")).expect("json");
+                assert_eq!(file["mcpServers"]["echo"]["type"], "stdio");
+                assert_eq!(file["mcpServers"]["echo"]["command"], "python3");
+                assert_eq!(file["mcpServers"]["echo"]["args"][0], echo_args[0].as_str());
+                assert_eq!(file["mcpServers"]["echo"]["env"]["ECHO_TOKEN"], "${BAAZ_MCP_0_E0}");
+                assert_eq!(file["mcpServers"]["web"]["type"], "http");
+                assert_eq!(file["mcpServers"]["web"]["headers"]["Authorization"], "${BAAZ_MCP_1_H0}");
+                let vars: Vec<&(String, String)> = spawned.env.iter().filter(|(key, _)| key.starts_with("BAAZ_MCP_")).collect();
+                assert_eq!(
+                    vars,
+                    [&("BAAZ_MCP_0_E0".to_owned(), "claude-stdio-s3cret".to_owned()), &("BAAZ_MCP_1_H0".to_owned(), "Bearer claude-http-s3cret".to_owned())],
+                    "each value once, in the child's env"
+                );
+            }
+        }
+        // An effort-swap relaunch of a launch that carries only the added
+        // file still gains the bridge.
+        adapter.set_use_own_mcp(false);
+        adapter.attach_session_for_tests("req-added");
+        let carried = adapter.with_session_settings(argv::argv_for_resume("req-added", None, None, None));
+        let (relaunch, _) = adapter.relaunch_launch(&carried).expect("built");
+        let files = configs(&relaunch.argv);
+        assert!(files.iter().any(|file| file.ends_with("req-added.json")), "the bridge rides the relaunch: {files:?}");
+        // Nothing under <support>/mcp holds a value.
+        for entry in std::fs::read_dir(&mcp_dir).expect("mcp dir").flatten() {
+            let text = std::fs::read_to_string(entry.path()).expect("readable");
+            assert!(!text.contains("s3cret"), "{} holds a value: {text}", entry.path().display());
+        }
+        // Nothing added: no file, no variable.
+        adapter.set_added_mcp(AddedMcp::default());
+        let bare = adapter.with_session_settings(adapter.launch_for_open("req-none", None, None).expect("open"));
+        assert_eq!(configs(&bare.argv).len(), 1, "{:?}", bare.argv);
+        assert!(!bare.env.iter().any(|(key, _)| key.starts_with("BAAZ_MCP_")));
     }
 
     /// docs/82 8.9: with "Use my own MCP servers" on, every launch — the

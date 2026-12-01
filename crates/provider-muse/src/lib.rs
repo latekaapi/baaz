@@ -92,6 +92,12 @@ impl MuseAdapter {
         self.hub().set_terminal_relay(bridge, socket);
     }
 
+    /// The servers the person added in Baaz (see
+    /// [`MuseHub::set_added_mcp`], docs/90 4.6).
+    pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
+        self.hub().set_added_mcp(added);
+    }
+
     /// The schema-fingerprint warning from `initialize`.
     pub fn schema_warning(&self) -> Option<String> {
         self.hub().schema_warning()

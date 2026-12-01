@@ -32,7 +32,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     sign_out_note: "This runs `claude auth logout` — Claude Code will be signed out on this Mac, not just in Baaz.",
     sign_out_args: Some(&["auth", "logout"]),
     own_mcp_note: Some(
-        "Off: sessions see only Baaz's tools. On: your Claude Code MCP \
+        "Off: sessions see Baaz's tools and the servers added above, nothing else. On: your Claude Code MCP \
             servers and connectors load too. Applies to sessions started after this change.",
     ),
     mcp_listing: Some(crate::terminal::mcp_listing),
@@ -45,7 +45,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     // switched live over `set_permission_mode`.
     plan: provider::PlanMode::Native,
     routes: &[],
-    traits: &[ProviderTrait::ModelsLimitModes, ProviderTrait::GoalSlashCommand, ProviderTrait::ForkAtTurn, ProviderTrait::ForkIntoFolder],
+    traits: &[ProviderTrait::ModelsLimitModes, ProviderTrait::GoalSlashCommand, ProviderTrait::ForkAtTurn, ProviderTrait::ForkIntoFolder, ProviderTrait::AddedMcp],
     capabilities: |_| crate::caps::capabilities(),
     command_env: None,
 };
@@ -82,6 +82,7 @@ impl ProviderFactory for ClaudeCodeFactory {
             });
         }
         adapter.set_use_own_mcp(spawn.inherit_owner_mcp);
+        adapter.set_added_mcp(spawn.added_mcp.clone());
         adapter.set_bills_by_key(spawn.bills_by_key);
         // The person's own servers live in their `~/.claude.json`, which
         // Baaz's Claude home does not read: read (never written) at each
