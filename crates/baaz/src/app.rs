@@ -4396,25 +4396,22 @@ impl Harness {
     pub(crate) fn shutdown_provider_views(&mut self, cx: &mut Context<Self>) {
         self.open_state.provider_opens_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
         self.cancel_pending_switch(cx);
-        self.registry.shutdown_all(self.active.as_ref(), cx);
-        if let Some(shared) = self.providers.shared() {
-            shared.shutdown();
         // docs/90 7.10 (F-048): every running turn ends in its view with
         // what streamed and an "Interrupted — Baaz quit" row, and is kept
         // in Baaz's transcript store once its child is gone (so the
         // fingerprint is the file's last word): a reopen shows it.
         let kept = self.settle_running_turns_for_quit(cx);
-        }
+        self.registry.shutdown_all(self.active.as_ref(), cx);
         let state = crate::store::support_dir();
         for (provider, session_id, muse_stamp, turns) in kept {
             crate::transcripts::record_settled(&state, &provider, &session_id, muse_stamp, 0, &turns);
         }
+        if let Some(shared) = self.providers.shared() {
+            shared.shutdown();
+        }
         self.terminal_dock.read(cx).host().read(cx).end_all_tasks(cx);
     }
 
-    /// The inline state for a provider that could not start (Z4, typed in
-    /// docs/71 §3) of a session that never opened: the title, one sentence
-    /// from the failure's kind, the failure's own words only when they add
     /// docs/90 7.10: settle every runtime with a turn in flight for the quit
     /// (rule 10: enumerated by `registry.iter_running`, the same list
     /// `maybe_confirm_quit` asks about and `shutdown_all` hangs up): each
@@ -4436,6 +4433,9 @@ impl Harness {
         kept
     }
 
+    /// The inline state for a provider that could not start (Z4, typed in
+    /// docs/71 §3) of a session that never opened: the title, one sentence
+    /// from the failure's kind, the failure's own words only when they add
     /// to it ([`crate::provider_status::failure_detail`]), the child's last
     /// stderr lines in a mono well, then
     /// Retry, the action the kind implies (Install / Sign in / Update, each
