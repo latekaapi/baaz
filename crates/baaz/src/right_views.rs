@@ -152,7 +152,17 @@ impl Harness {
     }
 
     /// An image file or attachment in the image view.
+    ///
+    /// docs/90 7.9 (F-067): never under the Page. The image view is pushed
+    /// on the screen the pane shows; on the Page screen the native page
+    /// draws above it (likely why an agent's screenshot clicked while the
+    /// pane showed the session's Page "did nothing", the F-082 pattern), so
+    /// the pane moves to Files first and the picture shows on its own.
     pub(crate) fn show_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let layout = crate::layout::Layout::get(cx);
+        if layout.right_open && crate::layout::right_kind(layout) == crate::layout::RightKind::Browser {
+            self.open_right_on(crate::layout::RightKind::Files, cx);
+        }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let facts = std::fs::metadata(&path).ok().and_then(|meta| {
             let (w, h) = image_size(&path)?;

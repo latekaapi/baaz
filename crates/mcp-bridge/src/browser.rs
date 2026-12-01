@@ -200,6 +200,24 @@ pub fn register_browser_tools(registry: &mut ToolRegistry, target: &TerminalTarg
     }
 }
 
+/// How a `browser_screenshot` result names its kept file: this prefix, the
+/// path, then a full stop (docs/90 7.9).
+pub const SCREENSHOT_SAVED: &str = "Saved as ";
+
+/// What the result tells the model after the path: the person already sees
+/// the picture, so it need not link it.
+pub const SCREENSHOT_SHOWN: &str = "The person sees this screenshot in the chat.";
+
+/// The kept screenshot a `browser_screenshot` result's text names, for the
+/// transcript's Browser card (docs/90 7.9): the path after
+/// [`SCREENSHOT_SAVED`], up to the full stop that ends it.
+pub fn screenshot_path(text: &str) -> Option<&str> {
+    let rest = &text[text.find(SCREENSHOT_SAVED)? + SCREENSHOT_SAVED.len()..];
+    let end = rest.find(". ").or_else(|| rest.strip_suffix('.').map(str::len)).unwrap_or(rest.len());
+    let path = rest[..end].trim();
+    (!path.is_empty()).then_some(path)
+}
+
 /// Forward one call over the terminal socket and render the reply.
 ///
 /// Routing and absence behave exactly like
@@ -220,13 +238,12 @@ pub fn forward_browser_call(
             if let Ok(result) = serde_json::from_str::<Value>(text) {
                 if let Some(png) = result.get("image_base64").and_then(Value::as_str) {
                     let mut content = vec![crate::ContentBlock::image(png, "image/png")];
-                    // The kept file: the transcript shows this line, and an
-                    // image path there opens Baaz's image view.
+                    // The kept file (docs/90 7.9, F-067): Baaz draws the
+                    // shot in the transcript from this line itself
+                    // ([`screenshot_path`]), so the model is no longer asked
+                    // to write the path as a link.
                     if let Some(path) = result.get("path").and_then(Value::as_str) {
-                        let link = result.get("url").and_then(Value::as_str).unwrap_or(path);
-                        content.push(crate::ContentBlock::text(format!(
-                            "Saved as {path}. To show the person, write the link `{link}` (in backticks): it opens the picture."
-                        )));
+                        content.push(crate::ContentBlock::text(format!("{SCREENSHOT_SAVED}{path}. {SCREENSHOT_SHOWN}")));
                     }
                     return Ok(ToolOutcome { content, is_error: false });
                 }
@@ -234,4 +251,21 @@ pub fn forward_browser_call(
         }
     }
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// docs/90 7.9: the transcript reads the kept file off the result's own
+    /// line, a path with dots and spaces included; a line without it names
+    /// none.
+    #[test]
+    fn a_screenshot_result_names_its_kept_file() {
+        let line = format!("{SCREENSHOT_SAVED}/tmp/agent shots/s.1/shot-01.png. {SCREENSHOT_SHOWN}");
+        assert_eq!(screenshot_path(&line), Some("/tmp/agent shots/s.1/shot-01.png"));
+        assert_eq!(screenshot_path("Saved as /a/b.png."), Some("/a/b.png"));
+        assert_eq!(screenshot_path("unchanged"), None);
+        assert!(!line.contains('`'), "no link to write");
+    }
 }

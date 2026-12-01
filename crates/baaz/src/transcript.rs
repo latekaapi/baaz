@@ -812,6 +812,12 @@ fn call_failed(call: &ToolCall) -> bool {
     matches!(call.status, ToolStatus::Error | ToolStatus::Cancelled)
 }
 
+/// docs/90 7.9 (F-067): an agent's screenshot is something to look at, not
+/// work to count: its card (the picture in it) stays out of the fold.
+fn shows_screenshot(call: &ToolCall) -> bool {
+    matches!(&call.body, ToolBody::Browser { screenshot: Some(_), .. })
+}
+
 /// docs/85 12.3: a memory note saved or removed, or past sessions found,
 /// is an outcome the person should see: its row stays out of the fold.
 fn memory_outcome(call: &ToolCall) -> bool {
@@ -936,7 +942,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
                 if covered.contains(&index) {
                     continue;
                 }
-                if (call_failed(&call) && !recovered_failure(blocks, index, &call)) || memory_outcome(&call) {
+                if (call_failed(&call) && !recovered_failure(blocks, index, &call)) || memory_outcome(&call) || shows_screenshot(&call) {
                     plan.visible.push(index);
                 } else {
                     plan.folded.push(index);
@@ -2714,8 +2720,13 @@ fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, fold
         .open(folds.open(key, default_open(call)))
         .unfolded(folds.open(&unfold, false));
     // A web result's title is the link (D4): it opens like a link in prose.
+    // docs/90 7.9: a Browser card's kept screenshot hands its file's path,
+    // which opens in the image view.
     if let Some(on_link) = folds.link.clone() {
-        card = card.on_link(move |url, window, cx| on_link(LinkTarget::Url(url), window, cx));
+        card = card.on_link(move |url, window, cx| {
+            let target = if url.starts_with('/') { LinkTarget::Path(url) } else { LinkTarget::Url(url) };
+            on_link(target, window, cx)
+        });
     }
     // The output selects as one code cell (D6 follow-up; docs/43 §0): a
     // drag over a shell's output, or a read's, quotes as code.

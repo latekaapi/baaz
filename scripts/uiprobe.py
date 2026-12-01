@@ -1181,6 +1181,17 @@ ENTRIES.update({
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-plan-card-state-")}},
 })
 
+# docs/90 7.9 (F-067): an agent's screenshot in the transcript — Baaz's own
+# browser_screenshot folds into a Browser card with the kept picture in it
+# (not a collapsed "baaz · browser_screenshot" row). A hand-written Claude
+# recording; its picture is fixtures/claude-code/synthetic-browser-shot.png.
+ENTRIES.update({
+    "transcript-browser-shot": {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/claude-code/synthetic-browser-shot.jsonl",
+                                         "--steps", "wait:1500;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-browser-shot-state-")}},
+})
+
 # docs/82 5.7 (provider #4): a hand-written ACP recording replayed into the
 # app through the registry (`--replay` asks every registered provider; ACP's
 # own `replay` reads it), offline, with no agent configured or run. The

@@ -282,6 +282,13 @@ fn finish_tool_block(
         // how many tools it loaded when the detail counts them.
         ToolKind::Search => ToolEvent { target: tool_search_target(name, target, result), ..card },
         ToolKind::Web => card,
+        // docs/90 7.9 (F-067): the screenshot the bridge kept, shown in the
+        // card; the header names its file.
+        ToolKind::Browser => {
+            let shot = mcp_bridge::browser::screenshot_path(&result.text).map(str::to_owned);
+            let file = shot.as_deref().and_then(|path| path.rsplit('/').next()).unwrap_or_default().to_owned();
+            ToolEvent { target: file, ..card }.body(ToolBody::Browser { action: String::new(), screenshot: shot, caption: None })
+        }
         // B12: the generic dump becomes one line — the full text opens in
         // the pane on demand, never inline.
         _ => return generic(one_line(&result.text)),
@@ -3155,6 +3162,12 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
         // B12: a notebook edit is an edit: the header names the file, and
         // the result's detail (when structured) completes the diff.
         "NotebookEdit" => (ToolKind::Edit, Verbs::of(&ToolKind::Edit), field(&["file_path"]), ToolBody::None),
+        // docs/90 7.9 (F-067): Baaz's own screenshot is a Browser card with
+        // the picture in it, not an MCP row.
+        _ if is_screenshot_tool(name) => {
+            let body = ToolBody::Browser { action: String::new(), screenshot: None, caption: None };
+            (ToolKind::Browser, Verbs::SCREENSHOT, String::new(), body)
+        }
         _ => {
             if let Some((server, tool)) = mcp_split(name) {
                 let kind = ToolKind::Mcp { server: server.clone(), tool: tool.clone() };
@@ -3226,6 +3239,11 @@ fn gated_tool_block(tool_use_id: &str, site: &ToolSite, status: ToolStatus) -> O
     };
     let card = ToolEvent::new(tool_use_id, site.kind.clone(), site.target.clone(), status).verbs(site.verbs);
     Some(card.body(body).block())
+}
+
+/// Whether `name` is Baaz's own `browser_screenshot` (docs/90 7.9).
+fn is_screenshot_tool(name: &str) -> bool {
+    mcp_split(name).is_some_and(|(server, tool)| server == crate::terminal::SERVER_NAME && tool == "browser_screenshot")
 }
 
 /// Split `mcp__<server>__<tool>`; anything else is not an MCP name.
@@ -4827,6 +4845,46 @@ mod tests {
         assert_eq!(open, Some(("content".to_owned(), "one\ntw".to_owned())));
         assert_eq!(partial_input("").0.len(), 0);
         assert_eq!(partial_input("{\"comm").0.len(), 0);
+    }
+
+    /// docs/90 7.9 (F-067): Baaz's own `browser_screenshot` folds into a
+    /// Browser card — running "Take a screenshot", then "Took a screenshot"
+    /// with the kept picture in it, named by its file — never a collapsed
+    /// "baaz · browser_screenshot" row.
+    #[test]
+    fn a_baaz_screenshot_is_a_browser_card_with_the_picture() {
+        let call = serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "msg-shot", "content": [{"type": "tool_use", "id": "toolu_shot", "name": "mcp__baaz__browser_screenshot", "input": {}}]},
+            "session_id": "s", "uuid": "u-shot", "parent_tool_use_id": null,
+        })
+        .to_string();
+        let text = format!("{}/state/agent-shots/s/shot-01.png. {}", mcp_bridge::browser::SCREENSHOT_SAVED, mcp_bridge::browser::SCREENSHOT_SHOWN);
+        let result = serde_json::json!({
+            "type": "user",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_shot", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}},
+                {"type": "text", "text": text},
+            ]}]},
+            "session_id": "s", "uuid": "u-res", "parent_tool_use_id": null,
+        })
+        .to_string();
+        let (_, deltas) = fold_lines(&[call, result]);
+        let cards: Vec<(String, String, ToolStatus, ToolBody)> = deltas
+            .iter()
+            .filter_map(|delta| match delta {
+                Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => match block {
+                    Block::ToolCall { kind: ToolKind::Browser, verb, target, status, body, .. } => Some((verb.clone(), target.clone(), *status, body.clone())),
+                    Block::ToolCall { kind, .. } => panic!("a Browser card, not {kind:?}"),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards.first().map(|card| (card.0.as_str(), card.2)), Some(("Take a screenshot", ToolStatus::Running)));
+        let (verb, target, status, body) = cards.last().expect("settled");
+        assert_eq!((verb.as_str(), target.as_str(), *status), ("Took a screenshot", "shot-01.png", ToolStatus::Success));
+        assert_eq!(body, &ToolBody::Browser { action: String::new(), screenshot: Some("/state/agent-shots/s/shot-01.png".to_owned()), caption: None });
     }
 
     #[test]

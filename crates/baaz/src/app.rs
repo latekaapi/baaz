@@ -8016,6 +8016,31 @@ mod tests {
         restore_state(state);
     }
 
+    /// docs/90 7.9 (F-067): an agent's screenshot clicked while the pane
+    /// shows the Page opens on its own screen: the pane leaves the Page for
+    /// Files and the image view is pushed there, never under the page.
+    #[gpui::test]
+    fn a_screenshot_opens_off_the_page(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("shot");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        let shot = state.2.join("shot-01.png");
+        image::RgbaImage::new(4, 3).save(&shot).expect("a picture");
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.select_right(crate::layout::RightKind::Browser, cx)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_image(shot.clone(), cx)));
+        assert_eq!(vc.update(|_, cx| crate::layout::Layout::get(cx).right_kind), Some(crate::layout::RightKind::Files), "off the Page");
+        let files = crate::right::screen_index(crate::layout::RightKind::Files);
+        let pushed = vc.update(|_, cx| {
+            let pane = baaz.read(cx).right_pane.read(cx);
+            (matches!(pane.cache.pushed.get(&files), Some(crate::right_views::Pushed::Image(image)) if image.path == shot), pane.cache.pushed.contains_key(&crate::right::screen_index(crate::layout::RightKind::Browser)))
+        });
+        assert_eq!(pushed, (true, false), "the image view on Files, nothing pushed under the Page");
+        restore_state(state);
+    }
+
     /// docs/83 §6: the tab row carries Changes · Files · Page · Terminal
     /// (docs/82 8.1), each id
     /// parsing back to its kind and sitting at its strip index, the active

@@ -215,7 +215,10 @@ fn the_screenshot_answer_renders_as_an_mcp_image_block() {
         "the service's PNG bytes travel untouched: {block}"
     );
     let saved = result_of(&replies[0]).pointer("/content/1/text").and_then(Value::as_str).unwrap_or_default();
-    assert!(saved.contains("`file:///shots/shot-1.png`"), "the kept file's link follows the image: {saved:?}");
+    // docs/90 7.9: the kept file follows the image as a line the transcript
+    // reads for its Browser card; the model is no longer asked to link it.
+    assert_eq!(mcp_bridge::browser::screenshot_path(saved), Some("/shots/shot-1.png"), "the kept file follows the image: {saved:?}");
+    assert!(!saved.contains('`'), "no link for the model to write: {saved:?}");
     script.shutdown.store(true, Ordering::Release);
     worker.join().expect("server stops");
 }

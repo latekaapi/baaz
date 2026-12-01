@@ -817,6 +817,9 @@ fn item_card(item: &Item, running: bool) -> Option<Block> {
             if server == crate::terminal::SERVER_NAME && is_terminal_tool(tool) {
                 return Some(terminal_mcp_card(item).1);
             }
+            if let Some((_, card)) = screenshot_card(item, true) {
+                return Some(card);
+            }
             Some(Block::Generic { kind: mcp_card_kind(server, tool), status: "inProgress".into(), text: String::new() })
         }
         "" => None,
@@ -829,6 +832,39 @@ fn item_card(item: &Item, running: bool) -> Option<Block> {
             Some(Block::Generic { kind: kind.to_owned(), status: status.to_owned(), text: item.text().to_owned() })
         }
     }
+}
+
+/// docs/90 7.9 (F-067): Baaz's own `browser_screenshot` call as a Browser
+/// card with the kept picture in it (named by the result's own line,
+/// [`mcp_bridge::browser::screenshot_path`]), not an MCP row; `None` for
+/// any other call. A refused or failed call reads so, with no picture.
+fn screenshot_card(item: &Item, running: bool) -> Option<(ToolStatus, Block)> {
+    if item.mcp_server() != crate::terminal::SERVER_NAME || item.mcp_tool() != "browser_screenshot" {
+        return None;
+    }
+    let status = match item.status() {
+        _ if running => ToolStatus::Running,
+        "inProgress" => ToolStatus::Running,
+        "completed" if item.mcp_error().is_none() => ToolStatus::Success,
+        _ => ToolStatus::Error,
+    };
+    let text: String = item
+        .mcp_result()
+        .and_then(|result| result.get("content"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let shot = mcp_bridge::browser::screenshot_path(&text).map(str::to_owned);
+    let file = shot.as_deref().and_then(|path| path.rsplit('/').next()).unwrap_or_default().to_owned();
+    let card = ToolEvent::new(item.id(), ToolKind::Browser, file, status)
+        .verbs(Verbs::SCREENSHOT)
+        .body(ToolBody::Browser { action: String::new(), screenshot: shot, caption: None })
+        .duration(item.mcp_duration_ms())
+        .block();
+    Some((status, card))
 }
 
 /// Whether a collab call starts subagents.
@@ -2030,6 +2066,8 @@ impl CodexFold {
         let (server, tool) = (item.mcp_server(), item.mcp_tool());
         let (status, card) = if server == crate::terminal::SERVER_NAME && is_terminal_tool(tool) {
             terminal_mcp_card(item)
+        } else if let Some(card) = screenshot_card(item, false) {
+            card
         } else {
             // Not a baaz terminal call (no other server reaches a strict
             // session, but the fold must not forge one): carried with its
@@ -4425,6 +4463,41 @@ mod tests {
             end.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::ToolCall { id, status, .. }, .. } if id == "ws_2" && *status != ToolStatus::Running)),
             "a search the turn's end leaves open stops spinning"
         );
+    }
+
+    /// docs/90 7.9 (F-067): Baaz's own `browser_screenshot` on Codex folds
+    /// into the same Browser card — running from `item/started`, then the
+    /// kept picture in it, named by its file — never an MCP row.
+    #[test]
+    fn a_baaz_screenshot_is_a_browser_card_with_the_picture() {
+        let item = |method: &str, status: &str, result: serde_json::Value| {
+            frame_of(serde_json::json!({"method": method, "params": {"threadId": "th", "turnId": "t-1", "item": {
+                "type": "mcpToolCall", "id": "call_shot", "server": "baaz", "tool": "browser_screenshot", "status": status,
+                "arguments": {}, "result": result, "error": null, "durationMs": 420,
+            }}}))
+        };
+        let text = format!("{}/state/agent-shots/s/shot-02.png. {}", mcp_bridge::browser::SCREENSHOT_SAVED, mcp_bridge::browser::SCREENSHOT_SHOWN);
+        let mut fold = CodexFold::new();
+        fold.apply(&frame_of(serde_json::json!({"method": "turn/started", "params": {"threadId": "th", "turn": {"id": "t-1", "status": "inProgress", "items": []}}})));
+        let mut deltas = fold.apply(&item("item/started", "inProgress", serde_json::Value::Null));
+        deltas.extend(fold.apply(&item("item/completed", "completed", serde_json::json!({"content": [
+            {"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"},
+            {"type": "text", "text": text},
+        ]}))));
+        let cards: Vec<(bool, String, String, ToolStatus, ToolBody)> = deltas
+            .iter()
+            .filter_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::ToolCall { kind: ToolKind::Browser, verb, target, status, body, .. }, .. } => Some((true, verb.clone(), target.clone(), *status, body.clone())),
+                Delta::BlockUpdated { block: Block::ToolCall { kind: ToolKind::Browser, verb, target, status, body, .. }, .. } => Some((false, verb.clone(), target.clone(), *status, body.clone())),
+                Delta::BlockAdded { block: Block::Generic { kind, .. }, .. } => panic!("a Browser card, not a {kind} row"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards.iter().filter(|card| card.0).count(), 1, "one card: {cards:?}");
+        assert_eq!((cards[0].1.as_str(), cards[0].3), ("Take a screenshot", ToolStatus::Running));
+        let last = cards.last().expect("settled");
+        assert_eq!((last.1.as_str(), last.2.as_str(), last.3), ("Took a screenshot", "shot-02.png", ToolStatus::Success));
+        assert_eq!(last.4, ToolBody::Browser { action: String::new(), screenshot: Some("/state/agent-shots/s/shot-02.png".to_owned()), caption: None });
     }
 
     /// docs/90 2.11b: a held ask Codex withdraws before its turn comes is

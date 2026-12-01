@@ -1,0 +1,72 @@
+{
+  "final": {
+    "claude": {
+      "id": "claude",
+      "agent": "claude",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "assistant",
+          "id": "msg_synthetic_shot_1",
+          "blocks": [
+            {
+              "kind": "tool_call",
+              "id": "toolu_synthetic_shot",
+              "tool_kind": {
+                "kind": "browser"
+              },
+              "verb": "Took a screenshot",
+              "target": "synthetic-browser-shot.png",
+              "status": "success",
+              "duration_ms": "set",
+              "body": {
+                "kind": "browser",
+                "action": "",
+                "screenshot": "fixtures/claude-code/synthetic-browser-shot.png"
+              }
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          },
+          "timestamp": "set"
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:ffdc458af9e37b66",
+    "3:a669c47db39b4b27",
+    "4:dd65605a72f92491"
+  ],
+  "abandon": [
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "3:5cd509ac1cfbdf40",
+    "3:202aa6288e0d06e0",
+    "3:a669c47db39b4b27",
+    "4:df47886c91d161de",
+    "4:ba85fb8338b13b62",
+    "4:dd65605a72f92491",
+    "4:2ac87c616d90724a"
+  ]
+}

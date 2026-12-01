@@ -77,6 +77,9 @@ impl Verbs {
     /// Input written to a running process (an interactive shell).
     pub const SEND_INPUT: Self = Self { present: "Send input", past: "Sent input" };
 
+    /// An agent's browser screenshot (docs/90 7.9): a Browser card.
+    pub const SCREENSHOT: Self = Self { present: "Take a screenshot", past: "Took a screenshot" };
+
     /// A verb that reads the same in every tense ("Loaded skill").
     pub const fn fixed(verb: &'static str) -> Self {
         Self { present: verb, past: verb }
@@ -95,7 +98,7 @@ impl Verbs {
     /// by its own result). A verb no pair knows ("Loaded skill", "$") keeps
     /// its words.
     pub fn retense(kind: &ToolKind, verb: &str, status: ToolStatus) -> String {
-        [Self::of(kind), Self::TERMINAL, Self::WEB_SEARCH, Self::SEND_INPUT]
+        [Self::of(kind), Self::TERMINAL, Self::WEB_SEARCH, Self::SEND_INPUT, Self::SCREENSHOT]
             .into_iter()
             .find(|verbs| verbs.present == verb || verbs.past == verb || verb == DENIED_VERB && verbs == &Self::of(kind))
             .map_or(verb, |verbs| verbs.verb(status))
