@@ -48,6 +48,63 @@ pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
 pub(crate) struct Orchestra {
     /// Worker session id → task id.
     pub workers: HashMap<String, String>,
+    /// docs/90 6.2: what sessions sent each other and their receivers have
+    /// not settled yet (the throttle).
+    pub inbox: Inbox,
+}
+
+/// docs/90 6.2 (research Gap 11): the messages one session sent another
+/// that the receiver has not finished a turn on yet, by receiver — the loop
+/// guard Claude Code's own cross-session messaging keeps: the same text from
+/// the same sender while it still waits there is dropped, and at most
+/// [`Inbox::MOST`] wait. Drained when the receiver's turn settles
+/// ([`Inbox::settled`]); a session that leaves the list takes its queue,
+/// and its own messages in others', with it ([`Inbox::forget`]).
+#[derive(Default)]
+pub(crate) struct Inbox {
+    /// Receiver session id → (sender session id, text), oldest first.
+    pending: HashMap<String, Vec<(String, String)>>,
+}
+
+impl Inbox {
+    /// How many messages may wait on one receiver.
+    pub const MOST: usize = 50;
+
+    /// Take one message from `from` to `to`, or say why not: the same text
+    /// from the same sender already waits there, or [`Self::MOST`] do.
+    pub fn admit(&mut self, from: &str, to: &str, words: &str) -> Result<(), Refusal> {
+        let queue = self.pending.entry(to.to_owned()).or_default();
+        if queue.iter().any(|(sender, text)| sender == from && text.trim() == words.trim()) {
+            return Err(Refusal::new(Code::WrongState, "that session already has this exact message from you and has not finished with it; it was not sent again"));
+        }
+        if queue.len() >= Self::MOST {
+            return Err(Refusal::new(Code::WrongState, format!("{} messages already wait on that session; it was not sent (wait for it to finish a turn)", Self::MOST)));
+        }
+        queue.push((from.to_owned(), words.to_owned()));
+        Ok(())
+    }
+
+    /// `to` finished a turn: what waited on it has been read.
+    pub fn settled(&mut self, to: &str) {
+        self.pending.remove(to);
+    }
+
+    /// `sessions` left the list: their queues go, and so do the messages
+    /// they sent that still wait elsewhere.
+    pub fn forget(&mut self, sessions: &[String]) {
+        for session in sessions {
+            self.pending.remove(session);
+        }
+        for queue in self.pending.values_mut() {
+            queue.retain(|(sender, _)| !sessions.contains(sender));
+        }
+        self.pending.retain(|_, queue| !queue.is_empty());
+    }
+
+    /// How many messages wait on `to`.
+    pub fn waiting(&self, to: &str) -> usize {
+        self.pending.get(to).map_or(0, Vec::len)
+    }
 }
 
 /// docs/90 5.7: `word` as an effort `provider` (its label) takes, in its
@@ -770,12 +827,21 @@ impl Harness {
             .ok_or_else(|| refuse(Refusal::new(Code::NotFound, format!("session {to} is not open in Baaz; open it first"))))?;
         let list = self.session_list.read(cx);
         let own_worker = self.registry.orchestra.workers.contains_key(to) && list.worker_leads.get(to).map(String::as_str) == Some(from);
+        let title = list.sessions.iter().find(|row| row.id == from).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());
         let message = if own_worker {
             baaz_core::origin::from_lead(from, words)
         } else {
-            let title = list.sessions.iter().find(|row| row.id == from).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());
             baaz_core::origin::from_session(&title, from, words)
         };
+        // docs/90 6.2: the loop guard — an identical repeat, or a 51st
+        // message waiting, is refused rather than sent.
+        self.registry.orchestra.inbox.admit(from, to, words).map_err(refuse)?;
+        // The receiving row's mark, unless the person is reading it now:
+        // the transcript draws 5.4's row there either way.
+        if !own_worker && !self.reading_at_end(to, cx) {
+            let mark = format!("Message from {title} · {}", baaz_core::origin::first_line(words));
+            self.session_list.update(cx, |list, cx| list.set_message_mark(to, Some(mark), cx));
+        }
         let (running, busy, steers) = {
             let rt = runtime.read(cx);
             (rt.turn_running(), rt.is_sending(), baaz_core::providers::capability_state(rt.provider_kind(), provider::Capability::SteerTurn).allows_attempt())
@@ -790,6 +856,23 @@ impl Harness {
         };
         runtime.update(cx, |rt, cx| if steer { rt.steer_text(message, cx) } else { rt.send_or_queue(message, cx) });
         Ok(json!({"delivered": how, "session": to}))
+    }
+
+    /// docs/90 6.2: `session` finished a turn — the messages that waited on
+    /// it have been read, so the throttle lets the same words through again.
+    pub(crate) fn session_turn_settled(&mut self, session: &str, _cx: &mut Context<Self>) {
+        self.registry.orchestra.inbox.settled(session);
+    }
+
+    /// docs/90 6.2: `sessions` left the list (archive, delete, hide): their
+    /// message marks and their waiting messages go with them.
+    pub(crate) fn forget_session_messages(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+        self.registry.orchestra.inbox.forget(sessions);
+        self.session_list.update(cx, |list, cx| {
+            for session in sessions {
+                list.set_message_mark(session, None, cx);
+            }
+        });
     }
 
     /// `task_send`: a message to one of the caller's tasks' worker, from
@@ -2600,6 +2683,29 @@ impl Harness {
 #[cfg(test)]
 mod needs_you_tests {
     use super::*;
+
+    /// docs/90 6.2: the loop guard — an identical repeat from the same
+    /// sender is dropped while it waits, another sender's or other words
+    /// go, at most fifty wait, and a settled turn or a forgotten session
+    /// lets them through again.
+    #[test]
+    fn the_inbox_drops_identical_repeats_and_caps_what_waits() {
+        let mut inbox = Inbox::default();
+        assert!(inbox.admit("a", "r", "deploy is green").is_ok());
+        assert_eq!(inbox.admit("a", "r", " deploy is green ").unwrap_err().code, Code::WrongState, "an identical repeat waits already");
+        assert!(inbox.admit("b", "r", "deploy is green").is_ok(), "another sender's is its own");
+        inbox.settled("r");
+        assert_eq!(inbox.waiting("r"), 0);
+        assert!(inbox.admit("a", "r", "deploy is green").is_ok(), "read, so it may come again");
+        for n in 1..Inbox::MOST {
+            inbox.admit("a", "r", &format!("note {n}")).unwrap();
+        }
+        assert_eq!(inbox.waiting("r"), Inbox::MOST);
+        assert!(inbox.admit("c", "r", "one more").is_err(), "at most fifty wait");
+        inbox.admit("a", "other", "hi").unwrap();
+        inbox.forget(&["a".to_owned()]);
+        assert_eq!((inbox.waiting("r"), inbox.waiting("other")), (0, 0), "a forgotten sender's messages go too");
+    }
 
     fn running(worker: &str) -> Task {
         Task {

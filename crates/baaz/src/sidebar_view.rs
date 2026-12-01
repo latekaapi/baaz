@@ -1523,6 +1523,7 @@ mod tests {
                     tasks_running: 0,
                     pages: 0,
                     pull_request: None,
+                    message: None,
                 })
             })
             .collect();
@@ -1670,6 +1671,7 @@ mod tests {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         }
     }
 
@@ -2698,6 +2700,7 @@ mod tests {
                 tasks_running: 0,
                 pages: 0,
                 pull_request: None,
+                message: None,
             }
         }
         // The open session, with no turns yet: the muse 1.3.0 shape, where
@@ -2928,6 +2931,7 @@ mod tests {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         }
     }
 

@@ -218,6 +218,12 @@ pub(crate) struct SessionList {
     /// missing (sends held behind the Locate… banner). Re-measured after
     /// every turn and at every reopen, so it lives in memory only.
     pub(crate) folder_marks: HashMap<String, FolderMark>,
+    /// docs/90 6.2 (F-090): the receiving row's mark — session id → "Message
+    /// from <session> · <first line>" — set when another session's message
+    /// lands while the person is not reading it, cleared when they read the
+    /// session to its end and when it leaves the list (archive, delete,
+    /// hide). In memory only; [`Self::visible`] stamps it onto the rows.
+    pub(crate) message_marks: HashMap<String, String>,
 }
 
 /// What a session's folder was found to be ([`SessionList::folder_marks`]).
@@ -263,6 +269,7 @@ impl SessionList {
             undo_stack: Vec::new(),
             pull_requests: crate::right_pr::PrBook::default(),
             folder_marks: HashMap::new(),
+            message_marks: HashMap::new(),
         }
     }
 
@@ -346,6 +353,7 @@ impl SessionList {
                 row.tasks_running = visible[at].tasks_running;
                 row.pages = visible[at].pages;
                 row.pull_request = visible[at].pull_request;
+                row.message = visible[at].message.clone();
                 if row.updated == visible[at].updated {
                     visible[at] = row;
                 } else {
@@ -359,6 +367,19 @@ impl SessionList {
             }
         }
         Self::say(SessionListEvent::RowChanged(id), cx);
+    }
+
+    /// docs/90 6.2: set (`Some`) or clear (`None`) `session`'s message mark;
+    /// the rows rebuild only when it changed. Answers whether it did.
+    pub(crate) fn set_message_mark(&mut self, session: &str, mark: Option<String>, cx: &mut Context<Self>) -> bool {
+        let changed = match mark {
+            Some(mark) => self.message_marks.insert(session.to_owned(), mark.clone()).as_ref() != Some(&mark),
+            None => self.message_marks.remove(session).is_some(),
+        };
+        if changed {
+            self.invalidate(cx);
+        }
+        changed
     }
 
     /// Which grouping the sidebar draws: the person's explicit choice, else
@@ -488,6 +509,13 @@ impl SessionList {
         if !self.pull_requests.is_empty() {
             for row in &mut rows {
                 row.pull_request = self.pull_requests.lookup(row.workspace.as_deref(), sidebar::shown_branch(row).as_deref());
+            }
+        }
+        // Another session's unread message (docs/90 6.2): a mark change
+        // invalidates the list ([`Self::set_message_mark`]).
+        if !self.message_marks.is_empty() {
+            for row in &mut rows {
+                row.message = self.message_marks.get(&row.id).cloned();
             }
         }
         cache.key = Some((self.epoch, active, pending, group_by, closed, expanded, tasks, pages));
@@ -1170,6 +1198,7 @@ impl SessionList {
                         tasks_running: 0,
                         pages: 0,
                         pull_request: None,
+                        message: None,
                     });
                     changed = true;
                 }

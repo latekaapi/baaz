@@ -502,6 +502,7 @@ pub(super) fn chain_muse_entry(id: &str, label: &str, turns: u64) -> crate::side
         tasks_running: 0,
         pages: 0,
         pull_request: None,
+        message: None,
     }
 }
 

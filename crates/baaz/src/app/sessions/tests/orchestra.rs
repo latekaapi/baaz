@@ -995,3 +995,66 @@ fn session_list_names_sessions_as_the_sidebar_does_and_a_rename_shows_next_call(
     assert!(!out["result"]["sessions"].as_array().unwrap().iter().any(|row| row["session"] == other), "archived is left out: {out}");
     cleanup(&root, state);
 }
+
+/// docs/90 6.2 (F-090): a message from another session marks the receiving
+/// row ("Message from <session> · first line") until the person reads it or
+/// the session leaves the list; an identical repeat while the first still
+/// waits is refused, and a settled turn lets it through again.
+#[gpui::test]
+fn a_message_between_sessions_marks_the_receivers_row_and_repeats_are_throttled(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("session-message");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Deploy the tally app", "title": "deploy"})));
+    let deploy = out["result"]["session"].as_str().unwrap().to_owned();
+    vc.run_until_parked();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.set_override(&lead, |meta| meta.name = Some("tally-f1".into()), cx)));
+    vc.run_until_parked();
+    let mark_of = |vc: &mut gpui::VisualTestContext, id: &str| vc.update(|_, cx| baaz.read(cx).session_list.read(cx).message_marks.get(id).cloned());
+
+    let send = |vc: &mut gpui::VisualTestContext, text: &str| reply(&pane_call(&baaz, vc, &lead, &root, "session_send", serde_json::json!({"session": deploy, "text": text})));
+    let out = send(vc, "Committed afdd16e; go ahead and deploy.\nIt is local only.");
+    assert_eq!(out["ok"], true, "{out}");
+    vc.run_until_parked();
+    assert_eq!(mark_of(vc, &deploy).as_deref(), Some("Message from tally-f1 · Committed afdd16e; go ahead and deploy."), "the receiving row is marked");
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.starts_with("From session \"tally-f1\"")), "delivered framed as another session's");
+    // The row draws it as its context line, ahead of the byline.
+    let line = vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        let list = h.session_list.read(cx);
+        let mut row = list.sessions.iter().find(|r| r.id == deploy).cloned().expect("a row");
+        row.message = list.message_marks.get(&deploy).cloned();
+        let now = baaz_core::clock::now_local();
+        let card = crate::sidebar::SessionRow::detail_data(&row, now).ask.map(|s| s.to_string());
+        (crate::sidebar::SessionRow::summary(&row, now).attention.map(|s| s.to_string()), card)
+    });
+    assert_eq!(line.0.as_deref(), Some("Message from tally-f1 · Committed afdd16e; go ahead and deploy."), "the row's line");
+    assert_eq!(line.1, line.0, "and its hover card");
+
+    // The same words again, while the first waits: refused, not sent.
+    let before = sent.lock().unwrap().len();
+    let out = send(vc, "Committed afdd16e; go ahead and deploy.\nIt is local only.");
+    assert!(error_text(&out).starts_with("[wrong_state]"), "{out}");
+    assert_eq!(sent.lock().unwrap().len(), before, "nothing sent");
+    // Its turn settles: the same words may come again.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.session_turn_settled(&deploy, cx)));
+    assert_eq!(send(vc, "Committed afdd16e; go ahead and deploy.\nIt is local only.")["ok"], true);
+
+    // The person reads it: the mark goes.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.mark_read(&deploy, cx)));
+    assert_eq!(mark_of(vc, &deploy), None, "read");
+    // Archived: mark and waiting messages go with it.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.session_turn_settled(&deploy, cx)));
+    assert_eq!(send(vc, "One more thing.")["ok"], true);
+    vc.run_until_parked();
+    assert!(mark_of(vc, &deploy).is_some());
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.archive_session(deploy.clone(), Some(window), cx)));
+    vc.run_until_parked();
+    let (mark, waiting) = vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        (h.session_list.read(cx).message_marks.get(&deploy).cloned(), h.registry.orchestra.inbox.waiting(&deploy))
+    });
+    assert_eq!((mark, waiting), (None, 0), "archive clears the mark and the queue");
+    cleanup(&root, state);
+}

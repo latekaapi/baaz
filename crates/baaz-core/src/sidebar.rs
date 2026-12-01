@@ -178,6 +178,12 @@ pub struct SessionEntry {
     /// — never stored, never on the wire — and read by the app's
     /// `SessionEntry::summary`, where it rides the branch.
     pub pull_request: Option<crate::git_ops::RowPr>,
+    /// The latest message another session sent this one that the person has
+    /// not read yet, as its row's context line says it ("Message from
+    /// <session> · <first line>", docs/90 6.2). Stamped by the window from
+    /// the session list's marks on every list build — never stored, never
+    /// on the wire — and read by the app's `SessionEntry::summary`.
+    pub message: Option<String>,
     /// Placed locally at `session/start`: the wire lists a session only
     /// after its log flushes on `turn/completed`, so the window holds this
     /// row meanwhile. [`merge_session_list`] keeps it until the wire lists
@@ -476,6 +482,7 @@ impl SessionEntry {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         }
     }
 
@@ -575,6 +582,7 @@ impl SessionEntry {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         })
     }
 
@@ -663,6 +671,7 @@ impl SessionEntry {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         })
     }
 
@@ -720,6 +729,7 @@ impl SessionEntry {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         }
     }
 
@@ -916,6 +926,7 @@ pub fn local_started_row(
         tasks_running: 0,
         pages: 0,
         pull_request: None,
+        message: None,
     }
 }
 
@@ -2168,6 +2179,7 @@ pub mod tests {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         }
     }
 

@@ -432,6 +432,20 @@ pub fn merge_settings(layer: &mut serde_json::Map<String, serde_json::Value>, ex
     }
 }
 
+/// docs/90 6.2 (F-090, research Gap 11): Claude Code's own cross-session
+/// inbox refuses, so a Claude session in Baaz is reached only through Baaz's
+/// `session_send` — drawn as the "Message from <session>" row — never by a
+/// peer's `SendMessage`, which arrives as an `isSynthetic` line that starts a
+/// turn and draws nothing. Probed on claude 2.1.276 (docs/90-evidence/6.2):
+/// the key is honoured from the `--settings` layer (`flagSettings`), and a
+/// peer's message is refused with a notice to its sender. `SendMessage`
+/// itself stays: subagents and teammates use it.
+pub fn inbound_refuse_settings() -> serde_json::Map<String, serde_json::Value> {
+    let mut settings = serde_json::Map::new();
+    settings.insert("crossSessionInbound".into(), serde_json::Value::String("refuse".into()));
+    settings
+}
+
 /// The `SessionStart` hook that puts Baaz's PATH order back after the
 /// owner's own hooks (docs/90 4.9, F-064): it appends
 /// `export PATH='<path>':"$PATH"` to `$CLAUDE_ENV_FILE`, so the Bash tool

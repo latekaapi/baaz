@@ -9022,6 +9022,7 @@ mod tests {
                 tasks_running: 0,
                 pages: 0,
                 pull_request: None,
+                message: None,
                 local: false,
                 provisional: false,
                 turns_unknown: false,

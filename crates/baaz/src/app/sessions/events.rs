@@ -159,6 +159,7 @@ impl Harness {
             SessionEvent::DigestDue { session_id } => self.run_digest(session_id.clone(), runtime.clone(), cx),
             SessionEvent::ProviderTurnFinished { session_id, turn_id, meta } => {
                 self.note_memory_uses(runtime.clone(), cx);
+                self.session_turn_settled(session_id, cx);
                 self.settle_turns(runtime, session_id, &[(turn_id.clone(), meta.clone())], cx);
             }
             // A reopen's replayed history: the same settle, once for the

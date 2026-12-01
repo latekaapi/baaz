@@ -119,9 +119,9 @@ impl SessionRow for SessionEntry {
     }
 
     /// The hover detail's content: the whole picture the row truncates —
-    /// full title (capped at [`hover_title`]'s 160-char budget), ask and
-    /// latest reply, the status with its detail (the
-    /// pending question, the approval command, the terminal error),
+    /// full title (capped at [`hover_title`]'s 160-char budget), ask (or
+    /// another session's unread message, docs/90 6.2) and latest reply,
+    /// the status with its detail (the pending question, the approval command, the terminal error),
     /// project, branch, turn count, last change, workspace path and the
     /// open session's pending words. Only what the app knows: empty words
     /// stay unset and never draw. The `Failed` status carries the terminal
@@ -142,7 +142,9 @@ impl SessionRow for SessionEntry {
         let elapsed = elapsed_at(self.updated, now);
         aui::nav::SessionDetailData {
             title: Some(hover_title(&self.label).into()),
-            ask: self.last_ask.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_owned().into()),
+            // Another session's unread message is the last thing this one
+            // was asked (docs/90 6.2): the card says it in place of the ask.
+            ask: self.message.as_deref().or(self.last_ask.as_deref()).map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_owned().into()),
             reply: (!self.description.trim().is_empty()).then(|| self.description.clone().into()),
             status: Some(status),
             project: self.project_name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_owned().into()),
@@ -169,6 +171,10 @@ impl SessionRow for SessionEntry {
             row = row.attention(command.to_owned());
         } else if let Some(question) = self.question_text() {
             row = row.attention(question.to_owned());
+        } else if let Some(message) = self.message.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            // docs/90 6.2: another session's message the person has not
+            // read yet, ahead of the byline.
+            row = row.attention(message.to_owned());
         } else {
             match self.second_line() {
                 Some(Byline::Placeholder(text)) => {
@@ -1150,6 +1156,7 @@ pub(crate) mod tests {
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         }
     }
 

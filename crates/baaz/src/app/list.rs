@@ -271,9 +271,12 @@ impl Harness {
     /// their agents started in the terminal are stopped (docs/90 5.16,
     /// [`Self::stop_agent_jobs`]), their finished terminal tasks go from the
     /// Tasks view, and what still runs (a stopped job winding down, the
-    /// person's own) stays listed until it ends (docs/82 6.5).
+    /// person's own) stays listed until it ends (docs/82 6.5). Their message
+    /// marks and the messages waiting on them go too (docs/90 6.2,
+    /// [`Self::forget_session_messages`]).
     pub(crate) fn forget_terminal_tasks(&mut self, sessions: &[String], cx: &mut Context<Self>) {
         self.stop_agent_jobs(sessions, "it left the list", cx);
+        self.forget_session_messages(sessions, cx);
         let host = self.terminal_host(cx);
         host.update(cx, |host, cx| host.forget_tasks(sessions, cx));
     }
@@ -643,9 +646,12 @@ impl Harness {
     }
 
     /// The person read `session_id` to its end: its `DoneUnread` clears
-    /// (task 3.1). A no-op for a row that is not unread, so the store is
-    /// not rewritten on every arrival at the end.
+    /// (task 3.1), and so does another session's message mark (docs/90
+    /// 6.2). A no-op for a row that is neither, so the store is not
+    /// rewritten on every arrival at the end.
     pub(crate) fn mark_read(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        // docs/90 6.2: another session's message on its row is read too.
+        self.session_list.update(cx, |list, cx| list.set_message_mark(session_id, None, cx));
         if self.session_list.read(cx).overrides.get(session_id).is_some_and(|m| m.unread) {
             self.set_override(session_id, |meta| meta.unread = false, cx);
         }

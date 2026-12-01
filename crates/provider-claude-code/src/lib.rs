@@ -1200,7 +1200,8 @@ impl ClaudeCodeAdapter {
     /// [`hook`]); the refusal of CLI plugin and MCP installs (docs/90 1.0,
     /// [`argv::owner_config_guard_settings`]); a `SessionStart` hook that
     /// puts the login PATH order back after the user's hooks (docs/90 4.9,
-    /// [`argv::path_order_settings`]); the owner's plugin folder
+    /// [`argv::path_order_settings`]); Claude's own cross-session inbox set
+    /// to refuse (docs/90 6.2, [`argv::inbound_refuse_settings`]); the owner's plugin folder
     /// as the CLI's read-only plugin seed (docs/90 4.1,
     /// [`crate::home::plugin_seed_env`]); and
     /// `--append-system-prompt` with the session's stored note (docs/85
@@ -1240,6 +1241,8 @@ impl ClaudeCodeAdapter {
         // every mode (Read-only's deny still wins for the consent ones);
         // the mode-bound allows ride the live layer instead.
         argv::merge_settings(&mut extra, argv::bridge_allow_settings());
+        // docs/90 6.2: one drawn route between sessions — Baaz's.
+        extra.extend(argv::inbound_refuse_settings());
         extra.extend(argv::token_settings());
         // docs/85 16.2: the skills the person switched off on the Skills
         // page, as Claude's own `skillOverrides` on the settings layer
@@ -2502,16 +2505,20 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 let (text, images) = Self::split_parts(&parts);
                 self.submit_parts(&session_id, &text, &images, request_id, display_text.as_deref())
             }
-            // Unverified, so attempted: a second stdin frame mid-turn is the
-            // only lane the process shape offers, unprobed as it is.
+            // A second stdin frame mid-turn is the only lane the process
+            // shape offers (probed: docs/90-evidence/6.2).
             Command::SteerInput { request_id, session_id, parts, .. } => {
                 let _ = request_id;
                 let (text, images) = Self::split_parts(&parts);
                 self.check_session(&session_id)?;
-                // The CLI answers a mid-turn line with a turn and a
-                // `result` of its own (probed live 2026-10-16): noted as a
-                // steer under its own uuid, so that turn and that result
-                // close the steer and never a queued submission.
+                // The CLI answered a mid-turn line with a turn and a
+                // `result` of its own (probed live 2026-10-16); 2.1.276
+                // holds it to the next tool result, echoes it as a plain
+                // `user` line under this uuid (`isReplay`, no `isMeta`)
+                // and folds it into the running turn — one `result`
+                // (docs/90-evidence/6.2). Noted as a steer under its own
+                // uuid, so either shape closes the steer and never a queued
+                // submission.
                 let uuid = argv::line_uuid();
                 let line = argv::user_content_line(&text, &images, Some(&uuid));
                 self.fold.lock().expect("fold mutex").note_steer(&uuid);
@@ -3651,6 +3658,23 @@ mod tests {
             spawned.env
         );
         assert_eq!(spawned.argv.iter().filter(|arg| *arg == "--disallowedTools").count(), 1, "once, however often built");
+    }
+
+    /// docs/90 6.2: every spawn refuses Claude's own cross-session inbox, so
+    /// a peer reaches a Baaz Claude session only through Baaz's drawn route;
+    /// Read-only's layer keeps the key beside its deny rules.
+    #[test]
+    fn every_spawn_refuses_claudes_own_cross_session_inbox() {
+        let root = scratch_dir("inbound-refuse");
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(root.join("home"));
+        let launch = || argv::argv_for_resume("sess-inbound", None, None, None);
+        for spawned in [
+            adapter.with_session_settings(launch()),
+            adapter.with_session_settings(argv::with_permission_mode(launch(), Some(PermissionMode::DenyUnmatched))),
+        ] {
+            let settings = argv::settings_on(&spawned).expect("a settings layer");
+            assert_eq!(settings["crossSessionInbound"], "refuse", "{settings}");
+        }
     }
 
     /// docs/90 4.9: every spawn's settings layer carries the SessionStart

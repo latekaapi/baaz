@@ -121,6 +121,7 @@ pub(crate) fn sidebar_fixture() -> (Vec<SessionEntry>, HashMap<String, IndexEntr
             tasks_running: 0,
             pages: 0,
             pull_request: None,
+            message: None,
         });
         index.insert(
             id,
