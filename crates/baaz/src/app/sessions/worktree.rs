@@ -512,6 +512,9 @@ impl Harness {
                 self.persist_provider_sessions(cx);
                 self.merge_provider_rows(cx);
                 crate::baaz_log!("worktree: session {session_id}'s worktree was removed after landing; re-homed to {root}");
+                // docs/90 5.16 (F-134): what its agent left running there
+                // (a dev server) goes with the worktree.
+                self.stop_agent_jobs(&[session_id.to_owned()], "its worktree was removed", cx);
                 if let Some(runtime) = runtime {
                     runtime.update(cx, |rt, cx| {
                         rt.clear_folder_missing(cx);
@@ -523,6 +526,20 @@ impl Harness {
             worktrees::FolderState::Missing => {
                 if before != Some(crate::session_list::FolderMark::Missing) {
                     crate::baaz_log!("session {session_id}: its folder is gone; sends held");
+                    // docs/90 5.16: a worktree removed without landing (the
+                    // agent's own `git worktree remove`) takes its agent's
+                    // jobs with it too. A plain folder that went is left: it
+                    // may come back (Locate…).
+                    let in_worktree = self
+                        .session_list
+                        .read(cx)
+                        .provider_sessions
+                        .get(session_id)
+                        .and_then(|record| record.workspace.clone())
+                        .is_some_and(|folder| Self::in_worktree(&folder));
+                    if in_worktree {
+                        self.stop_agent_jobs(&[session_id.to_owned()], "its worktree was removed", cx);
+                    }
                     self.session_list.update(cx, |list, _| {
                         list.folder_marks.insert(session_id.to_owned(), crate::session_list::FolderMark::Missing);
                     });

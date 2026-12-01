@@ -21,8 +21,9 @@
 //! `[120px, 70% of the centre column]`. In the pane the screen's own size
 //! is the terminal's: no spring, no height, no maximise.
 //!
-//! What only the root knows reaches the dock as [`DockFacts`] (the current
-//! project, the active session, the root's provider records for the tabs'
+//! What only the root knows reaches the dock as [`DockFacts`] (the folder
+//! whose tabs it shows — the active session's terminal root, else the
+//! current project's —, the active session, the root's provider records for the tabs'
 //! origins), pushed every frame before the root composes the dock and before
 //! every root call into it (`Harness::with_terminal_dock`). What the dock
 //! cannot do itself goes out as a [`TerminalDockEvent`]: a link for the
@@ -71,8 +72,9 @@ pub fn clamp_dock_height(want: f32, centre_height: f32) -> f32 {
 /// root call into the dock (see the module doc). Never persists.
 #[derive(Clone, Default)]
 pub(crate) struct DockFacts {
-    /// The current project's root: the tabs the dock shows. `None` draws
-    /// no dock at all.
+    /// The folder whose tabs the dock shows: the active session's terminal
+    /// root (its worktree, for a worktree session: docs/90 5.16), else the
+    /// current project's root. `None` draws no dock at all.
     pub project: Option<PathBuf>,
     /// The active session's id: the origin a tab opened now records.
     pub origin: Option<String>,
@@ -109,7 +111,8 @@ struct TerminalBody {
 
 /// The terminal dock: per-project tabs over the library's pty backend.
 pub(crate) struct TerminalDock {
-    /// The terminal tabs behind the dock, keyed by project root (D43).
+    /// The terminal tabs behind the dock, keyed by folder (D43): a
+    /// project's root, or a worktree session's own (docs/90 5.16).
     host: Entity<TerminalHost>,
     /// The dock's own focus: ⌃` focuses it on open, so keys reach the pty
     /// through the wrapper until a click hands the keyboard to the grid.
@@ -200,8 +203,9 @@ impl TerminalDock {
 
     /// ⌃` opened the dock: the first open creates the project's tab (later
     /// opens keep it), and the dock takes the keyboard so keys reach the
-    /// pty. Tabs belong to the project, not the session, so the tab is
-    /// created once per project in a window's life (D43).
+    /// pty. Tabs belong to the folder, not the session — the project's, or
+    /// a worktree session's own (docs/90 5.16) — so the tab is created once
+    /// per folder in a window's life (D43).
     ///
     /// No notify here or in the other opens below: each writes the layout
     /// (`terminal_open`), whose observer redraws the window, and the root

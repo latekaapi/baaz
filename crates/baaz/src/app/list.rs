@@ -267,12 +267,25 @@ impl Harness {
         );
     }
 
-    /// The sessions left the list (hidden, archived, removed): their
-    /// finished terminal tasks go from the Tasks view; what still runs stays
-    /// listed until it ends (docs/82 6.5).
+    /// The sessions left the list (hidden, archived, removed): the jobs
+    /// their agents started in the terminal are stopped (docs/90 5.16,
+    /// [`Self::stop_agent_jobs`]), their finished terminal tasks go from the
+    /// Tasks view, and what still runs (a stopped job winding down, the
+    /// person's own) stays listed until it ends (docs/82 6.5).
     pub(crate) fn forget_terminal_tasks(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+        self.stop_agent_jobs(sessions, "it left the list", cx);
         let host = self.terminal_host(cx);
         host.update(cx, |host, cx| host.forget_tasks(sessions, cx));
+    }
+
+    /// docs/90 5.16 (F-134): stop the jobs the agents of `sessions` started
+    /// in the terminal (the tab owner map, 5.9), saying `why` in the log.
+    pub(crate) fn stop_agent_jobs(&mut self, sessions: &[String], why: &str, cx: &mut Context<Self>) {
+        let host = self.terminal_host(cx);
+        let stopped = host.update(cx, |host, cx| host.stop_agent_jobs(sessions, cx));
+        if !stopped.is_empty() {
+            crate::baaz_log!("terminal: stopped the agent's jobs in {} for {} ({why})", stopped.join(", "), sessions.join(", "));
+        }
     }
 
     /// One toast with one Undo for one undoable batch, and a timer that takes

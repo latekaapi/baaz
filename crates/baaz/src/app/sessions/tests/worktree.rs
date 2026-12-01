@@ -841,3 +841,106 @@ fn the_toggle_while_the_draft_opens_moves_it_once_it_lands(cx: &mut gpui::TestAp
     let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", "--force"]).arg(&folder).output();
     cleanup(&root, state);
 }
+
+/// A real shell in `folder` on `baaz`'s terminal host, opened by `owner`
+/// for `origin`, running `sleep 60`; returns the tab and the sleep's
+/// process group once it holds the foreground.
+fn running_tab(
+    baaz: &gpui::Entity<Harness>,
+    vc: &mut gpui::VisualTestContext,
+    folder: &std::path::Path,
+    owner: crate::terminal::TabOwner,
+    origin: Option<String>,
+) -> (String, i32) {
+    let config = aui_terminal::PtyConfig::new("/bin/zsh", folder.to_path_buf()).without_user_rc();
+    let folder = folder.to_path_buf();
+    let tab = vc.update(|_, cx| {
+        let host = baaz.read(cx).terminal_host(cx);
+        host.update(cx, |host, cx| host.open_config(&folder, &config, owner, origin, cx))
+    });
+    vc.update(|_, cx| {
+        let host = baaz.read(cx).terminal_host(cx);
+        let session = host.read(cx).get(&tab).expect("the tab").session.clone();
+        session.update(cx, |session, _| session.write(b"sleep 60\r"));
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let shell = vc.update(|_, cx| baaz.read(cx).terminal_host(cx).read(cx).get(&tab).and_then(|tab| tab.shell_pid)).expect("a real shell");
+        if let Some(group) = provider::runtime::foreground_group(shell as i32) {
+            return (tab, group);
+        }
+        assert!(std::time::Instant::now() < deadline, "the job never took the foreground");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether process group `group` still has a process, waiting up to 10 s
+/// for it to go when `gone` is wanted.
+fn group_alive(vc: &mut gpui::VisualTestContext, group: i32, wait_for_gone: bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        vc.run_until_parked();
+        // SAFETY: signal 0 only asks.
+        let alive = unsafe { libc::kill(-group, 0) } == 0;
+        if !alive || !wait_for_gone || std::time::Instant::now() > deadline {
+            return alive;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// docs/90 5.16 (F-134): a worktree session's terminal dock shows the tabs
+/// its agent opened (they live under the worktree, not the project root);
+/// when its worktree is removed after landing, the jobs its agent started
+/// there are stopped, while the person's own job and another session's
+/// survive; archiving a session stops its agent's jobs too.
+#[gpui::test]
+fn a_worktree_sessions_agent_jobs_show_in_its_dock_and_end_with_its_worktree(cx: &mut gpui::TestAppContext) {
+    use crate::terminal::TabOwner;
+    if !std::path::Path::new("/bin/zsh").exists() {
+        return;
+    }
+    let state = lane_state("worktree-jobs");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    let (id, folder) = worktree_session(&baaz, vc, &project);
+    send(&baaz, vc, "start the dev server");
+    let (agent_tab, agent_group) = running_tab(&baaz, vc, &folder, TabOwner::Agent, Some(id.clone()));
+    let (person_tab, person_group) = running_tab(&baaz, vc, &folder, TabOwner::User, None);
+    let (other_tab, other_group) = running_tab(&baaz, vc, &root, TabOwner::Agent, Some("s-someone-else".into()));
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        let facts = harness.dock_facts(cx);
+        assert_eq!(facts.project.as_deref(), Some(folder.as_path()), "the dock shows the session's own folder's tabs");
+        let shown: Vec<String> = harness.terminal_host(cx).read(cx).tabs_for(&folder).iter().map(|tab| tab.id.clone()).collect();
+        assert!(shown.contains(&agent_tab), "its agent's tab is listed: {shown:?}");
+    });
+
+    // What the agent did in G2: merge, remove the worktree, delete the branch.
+    let branch = git(&folder, &["branch", "--show-current"]);
+    git(&root, &["merge", "-q", "--no-edit", &branch]);
+    git(&root, &["worktree", "unlock", &folder.to_string_lossy()]);
+    git(&root, &["worktree", "remove", "--force", &folder.to_string_lossy()]);
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.check_session_folder(&id, cx)));
+    vc.run_until_parked();
+    assert_eq!(mark_of(&baaz, vc, &id), Some(crate::session_list::FolderMark::Landed));
+    assert!(!group_alive(vc, agent_group, true), "the agent's job went with its worktree");
+    assert!(group_alive(vc, person_group, false), "the person's own job is theirs");
+    assert!(group_alive(vc, other_group, false), "another session's job is its own");
+    vc.update(|_, cx| {
+        let host = baaz.read(cx).terminal_host(cx);
+        assert!(host.read(cx).get(&agent_tab).is_some() && host.read(cx).get(&person_tab).is_some(), "the tabs stay");
+    });
+
+    // Archive: the session, now in the project root, started another job.
+    let (_, later_group) = running_tab(&baaz, vc, &root, TabOwner::Agent, Some(id.clone()));
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.archive_session(id.clone(), Some(window), cx)));
+    vc.run_until_parked();
+    assert!(!group_alive(vc, later_group, true), "an archived session takes its agent's jobs");
+    assert!(group_alive(vc, person_group, false), "the person's survives the archive");
+    assert!(group_alive(vc, other_group, false), "and so does another session's");
+    let _ = other_tab;
+    provider::runtime::end_groups(&[person_group, other_group], std::time::Duration::from_millis(300));
+    cleanup(&root, state);
+}

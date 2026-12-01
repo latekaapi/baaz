@@ -615,6 +615,23 @@ impl TerminalHost {
         self.ensure_task_poll(cx);
     }
 
+    /// docs/90 5.16 (F-134): stop what runs in every tab an agent of
+    /// `sessions` opened ([`TabOwner::Agent`], its
+    /// [`TerminalTab::origin_session`] one of them): [`Self::stop_tab`]'s
+    /// SIGINT, then SIGTERM, to each one's foreground group. Tabs the
+    /// person opened, and idle ones, are left. Returns the tabs signalled.
+    /// What a session's worktree going away, its archive and its delete
+    /// run, so a dev server its agent started never outlives it.
+    pub fn stop_agent_jobs(&mut self, sessions: &[String], cx: &mut Context<Self>) -> Vec<String> {
+        let owned: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.owner == TabOwner::Agent && tab.origin_session.as_ref().is_some_and(|origin| sessions.contains(origin)))
+            .map(|tab| tab.id.clone())
+            .collect();
+        owned.into_iter().filter(|tab| self.stop_tab(tab, cx).is_ok()).collect()
+    }
+
     /// A session answers as `to` now: its tasks follow, and so do the tabs
     /// it opened (docs/90 5.9).
     pub fn rekey_tasks(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {

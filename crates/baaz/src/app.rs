@@ -2272,11 +2272,21 @@ impl Harness {
     }
 
     /// What the dock needs from the root now (see [`terminal::DockFacts`]):
-    /// the current project, the active session, and the durable provider
-    /// records for the origins of the project's tabs.
+    /// the folder whose tabs it shows, the active session, and the durable
+    /// provider records for the origins of those tabs.
+    ///
+    /// The folder is the active session's terminal root — where its agent's
+    /// tabs open ([`crate::terminal::TerminalService::session_root`]) — and
+    /// the current project's root only when no session names one. docs/90
+    /// 5.16 (F-134): a session in its own worktree has its agent's tabs
+    /// under the worktree, so a dock keyed by the project root drew "No
+    /// terminal yet" beside "Ran in terminal" and a row reading "2 running".
     pub(crate) fn dock_facts(&self, cx: &App) -> terminal::DockFacts {
-        let project = self.current_project(cx).map(|project| project.root.clone());
         let origin = self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone());
+        let project = origin
+            .as_deref()
+            .and_then(|id| self.terminal_service.session_root(id))
+            .or_else(|| self.current_project(cx).map(|project| project.root.clone()));
         let mut records = HashMap::new();
         if let Some(root) = &project {
             for tab in self.terminal_dock.read(cx).host().read(cx).tabs_for(root) {
