@@ -455,33 +455,41 @@ pub fn path_order_settings(path: &std::ffi::OsStr) -> serde_json::Map<String, se
 
 /// The CLI commands that install a plugin or add an MCP server into a
 /// CLI's own config (docs/90 1.0, F-052, F-088): Claude Code's and
-/// Codex's, bare or by path. A Baaz session never runs them: since docs/90
-/// 4.1–4.3 an install would land in Baaz's own homes rather than the
-/// owner's, but it would still change what every Baaz session loads, and a
-/// plugin or server is the person's to add.
-pub const OWNER_CONFIG_COMMANDS: &[&str] = &[
-    "claude plugin*",
-    "*/claude plugin*",
-    "claude mcp add*",
-    "*/claude mcp add*",
-    "codex plugin*",
-    "*/codex plugin*",
-    "codex mcp add*",
-    "*/codex mcp add*",
-];
+/// Codex's, bare or by path, as `Bash(…)` globs — one bare and one `*/`
+/// glob per entry of the one list every provider and Baaz's terminal tools
+/// refuse ([`provider::child_env::OWNER_CONFIG_PREFIXES`], docs/90 4.10):
+/// `claude plugin*`, `*/claude plugin*`, `claude mcp add*` …. A Baaz
+/// session never runs them: since docs/90 4.1–4.3 an install would land in
+/// Baaz's own homes rather than the owner's, but it would still change what
+/// every Baaz session loads, and a plugin or server is the person's to add.
+pub fn owner_config_commands() -> Vec<String> {
+    let common = |choices: &[&str]| -> String {
+        let first = choices[0];
+        let len = choices.iter().map(|choice| first.chars().zip(choice.chars()).take_while(|(a, b)| a == b).count()).min().unwrap_or(0);
+        first[..len].to_owned()
+    };
+    let mut commands = Vec::new();
+    for prefix in provider::child_env::OWNER_CONFIG_PREFIXES {
+        let words: Vec<String> = prefix.iter().map(|choices| common(choices)).collect();
+        let glob = format!("{}*", words.join(" "));
+        commands.push(glob.clone());
+        commands.push(format!("*/{glob}"));
+    }
+    commands
+}
 
-/// What the agent is told when one of [`OWNER_CONFIG_COMMANDS`] is refused.
+/// What the agent is told when one of [`owner_config_commands`] is refused.
 pub const OWNER_CONFIG_REFUSAL: &str = provider::child_env::OWNER_CONFIG_REFUSAL;
 
 /// What the guard hook looks for in the call it is handed (its stdin, the
-/// CLI's JSON): one of [`OWNER_CONFIG_COMMANDS`]' words where a command
+/// CLI's JSON): one of [`owner_config_commands`]' words where a command
 /// starts — the start of the command string (`"`), a path (`/`), or after
 /// `;`, `&`, `|` or `(` — never in prose a command carries (a heredoc's
 /// "use claude plugin install …"). POSIX ERE, no single quote (it rides a
 /// single-quoted shell word).
 pub const OWNER_CONFIG_PATTERN: &str = "(^|[\"/;&|(])[[:space:]]*(claude|codex)[[:space:]]+(plugins?|mcp[[:space:]]+add)";
 
-/// The settings layer that refuses [`OWNER_CONFIG_COMMANDS`] (docs/90 1.0,
+/// The settings layer that refuses [`owner_config_commands`] (docs/90 1.0,
 /// rule 32), probed on claude 2.1.276 (`docs/90-evidence/1.0/`) under
 /// `--dangerously-skip-permissions` too: a `permissions.deny` rule per
 /// command, which refuses it inside a `&&` chain and by absolute path as
@@ -493,7 +501,7 @@ pub const OWNER_CONFIG_PATTERN: &str = "(^|[\"/;&|(])[[:space:]]*(claude|codex)[
 /// `cd …/Application\ Support/… && cat …` was refused — and the deny
 /// rules alone decide those.
 pub fn owner_config_guard_settings() -> serde_json::Map<String, serde_json::Value> {
-    let deny: Vec<String> = OWNER_CONFIG_COMMANDS.iter().map(|command| format!("Bash({command})")).collect();
+    let deny: Vec<String> = owner_config_commands().iter().map(|command| format!("Bash({command})")).collect();
     let answer = serde_json::json!({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",

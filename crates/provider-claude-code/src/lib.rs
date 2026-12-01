@@ -3659,7 +3659,7 @@ mod tests {
         for spawned in [adapter.with_session_settings(read_only()), adapter.with_session_settings(adapter.with_session_settings(read_only()))] {
             let settings = argv::settings_on(&spawned).expect("a settings layer");
             let deny: Vec<&str> = settings["permissions"]["deny"].as_array().expect("deny").iter().filter_map(|rule| rule.as_str()).collect();
-            for rule in ["Bash(claude plugin*)", "Bash(*/claude plugin*)", "Bash(claude mcp add*)", "Bash(codex plugin*)", "Bash(codex mcp add*)", "Bash(*/codex mcp add*)"] {
+            for rule in ["Bash(claude plugin*)", "Bash(*/claude plugin*)", "Bash(claude mcp add*)", "Bash(*/claude mcp add*)", "Bash(codex plugin*)", "Bash(*/codex plugin*)", "Bash(codex mcp add*)", "Bash(*/codex mcp add*)"] {
                 assert_eq!(deny.iter().filter(|held| **held == rule).count(), 1, "{rule} once in {deny:?}");
             }
             assert!(deny.contains(&"Bash"), "the Read-only denies still stand: {deny:?}");
@@ -3671,7 +3671,7 @@ mod tests {
             }
             assert!(!allow.contains(&"mcp__baaz__terminal_run"), "{allow:?}");
             let pre = settings["hooks"]["PreToolUse"][0]["hooks"].as_array().expect("pre hooks");
-            assert_eq!(pre.len(), argv::OWNER_CONFIG_COMMANDS.len(), "one hook per command, not doubled");
+            assert_eq!(pre.len(), argv::owner_config_commands().len(), "one hook per command, not doubled");
             for hook in pre {
                 assert!(hook["if"].as_str().expect("if").starts_with("Bash("));
                 let command = hook["command"].as_str().expect("command");

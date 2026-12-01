@@ -201,9 +201,79 @@ pub fn ensure_linked_dir(dir: &PathBuf, owner_root: &std::path::Path, names: &[&
 }
 
 /// What an agent is told when Baaz refuses a CLI plugin install or an MCP
-/// server add (docs/90 1.0 on Claude Code, 4.3 on Codex): one wording on
-/// every provider.
+/// server add (docs/90 1.0 on Claude Code, 4.3 on Codex, 4.10 in Baaz's
+/// terminal): one wording on every provider.
 pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI plugins or add MCP servers: it would change the person's own Claude Code or Codex setup outside this app. A skill for every agent belongs in ~/.agents/skills, which Baaz's Skills page shows; an MCP server is added by the person. Say what you wanted to install and why, and let the person add it.";
+
+/// The one list of commands Baaz refuses an agent (docs/90 1.0, 4.3, 4.10):
+/// the CLI commands that install a plugin or add an MCP server into a CLI's
+/// own config (F-052, F-088, F-120), as token prefixes. Each entry is one
+/// command; an inner list is a set of alternatives for that token
+/// (`claude mcp add-json` is an add too). Only an entry's last token has
+/// alternatives, so each entry is also one glob (`claude mcp add*`).
+///
+/// Read by Claude Code's deny rules and guard hook (`argv::owner_config_commands`),
+/// Codex's execpolicy rules (`home::guard_rules`) and Baaz's own terminal
+/// tools ([`refuses_owner_config`]).
+pub const OWNER_CONFIG_PREFIXES: &[&[&[&str]]] = &[
+    &[&["codex"], &["plugin", "plugins"]],
+    &[&["codex"], &["mcp"], &["add"]],
+    &[&["claude"], &["plugin", "plugins"]],
+    &[&["claude"], &["mcp"], &["add", "add-json", "add-from-claude-desktop"]],
+];
+
+/// Words that run the command after them (`env X=1 codex …`, `sudo codex
+/// …`) or open a shell clause (`then codex …`): skipped to find the
+/// program a segment runs.
+const COMMAND_PREFIX_WORDS: &[&str] =
+    &["env", "command", "exec", "builtin", "sudo", "nohup", "time", "xargs", "then", "do", "else", "elif", "if", "while", "until", "!"];
+
+/// Whether a command line an agent would type into a shell runs one of
+/// [`OWNER_CONFIG_PREFIXES`] (docs/90 4.10, F-120): anywhere in a chain
+/// (`cd … && …`, `;`, `|`, `||`, `&`, a new line, `$( … )`, `{ …; }`), by
+/// absolute or relative path (`/opt/homebrew/bin/codex plugin …`), behind
+/// variable assignments or a wrapper (`env`, `sudo`, `nohup` …), quoted
+/// (`"codex" plugin …`), or as the script of `sh`/`bash`/`zsh -c`. Prose
+/// that only mentions a command (`echo claude plugin`, a heredoc line that
+/// starts with another word) is not one. Leans to refusing: a separator
+/// inside quotes still splits.
+pub fn refuses_owner_config(script: &str) -> bool {
+    script
+        .split(['\n', '\r', ';', '&', '|', '(', ')', '`', '{', '}'])
+        .any(|segment| {
+            let words: Vec<&str> = segment
+                .split_whitespace()
+                .map(|word| word.trim_matches(['"', '\'']))
+                .filter(|word| !word.is_empty())
+                .collect();
+            let mut at = 0;
+            while at < words.len() {
+                let word = words[at];
+                let assignment = word.split_once('=').is_some_and(|(name, _)| {
+                    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                });
+                if assignment || COMMAND_PREFIX_WORDS.contains(&word) || (at > 0 && word.starts_with('-') && COMMAND_PREFIX_WORDS.contains(&words[at - 1])) {
+                    at += 1;
+                } else {
+                    break;
+                }
+            }
+            let words: Vec<&str> = words[at..]
+                .iter()
+                .enumerate()
+                .map(|(index, word)| if index == 0 { word.rsplit('/').next().unwrap_or(word) } else { word })
+                .collect();
+            if let [shell, flag, script @ ..] = words.as_slice() {
+                let shell_script = matches!(*shell, "sh" | "bash" | "zsh" | "dash") && flag.starts_with('-') && flag.contains('c');
+                if shell_script && refuses_owner_config(&script.join(" ")) {
+                    return true;
+                }
+            }
+            OWNER_CONFIG_PREFIXES.iter().any(|prefix| {
+                prefix.len() <= words.len() && prefix.iter().zip(&words).all(|(choices, word)| choices.contains(word))
+            })
+        })
+}
 
 /// A provider home's `skills/` (docs/85 16.2, docs/90 4.2): a real folder
 /// of one link per skill found in `sources` (a folder holding `SKILL.md`),
@@ -643,5 +713,52 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(&home).expect("home").filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().contains(".tmp")).collect();
         assert!(leftovers.is_empty(), "no temporary left behind");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// docs/90 4.10 (F-120): the one refusal list, matched the way an agent
+    /// types a command into Baaz's terminal — inside chains, by path,
+    /// behind wrappers and `sh -c` — while reads and prose pass.
+    #[test]
+    fn the_refusal_list_matches_install_commands_wherever_a_shell_runs_them() {
+        for command in [
+            "codex plugin add github",
+            "codex plugins list",
+            "codex plugin marketplace add a/b",
+            "codex mcp add docs -- npx docs-mcp",
+            "claude plugin install x@y",
+            "claude plugins update",
+            "claude mcp add s node",
+            "claude mcp add-json s {}",
+            "claude mcp add-from-claude-desktop",
+            "cd /tmp && codex plugin add x@y",
+            "cd /tmp&&codex plugin add x@y",
+            "true; claude plugin install x",
+            "false || codex mcp add a -- b",
+            "echo y | claude plugin install x",
+            "/opt/homebrew/bin/codex plugin add x@y",
+            "cd ~ && ~/.local/bin/claude mcp add s node",
+            "\"codex\" plugin add x",
+            "CODEX_HOME=/tmp env -i codex plugin add x",
+            "sudo claude plugin install x",
+            "echo $(codex plugin list)",
+            "zsh -lc 'codex mcp add a -- b'",
+            "if true; then claude plugin install x; fi",
+            "echo ok\ncodex plugin add x",
+        ] {
+            assert!(refuses_owner_config(command), "refused: {command}");
+        }
+        for command in [
+            "codex mcp list",
+            "claude mcp list",
+            "echo claude plugin install",
+            "codex exec hi",
+            "npm --version",
+            "ls ~/.claude/plugins",
+            "git log --oneline -3",
+            "cat > notes.md <<'EOF'\nAgents should not use claude plugin install here.\nEOF",
+            "grep -r 'codex mcp' .",
+        ] {
+            assert!(!refuses_owner_config(command), "allowed: {command}");
+        }
     }
 }

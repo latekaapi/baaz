@@ -49,16 +49,12 @@ pub const PLUGINS_DIR: &str = "plugins";
 /// beside the `default.rules` Codex writes an accepted amendment to.
 pub const GUARD_RULES: &str = "rules/baaz.rules";
 
-/// The command prefixes Baaz refuses a Codex agent (docs/90 4.3): the Codex
-/// half of Claude Code's deny (docs/90 1.0), as execpolicy token prefixes.
-/// Each is one `prefix_rule`; an inner list is a set of alternatives for
-/// that token (`claude mcp add-json` is an add too).
-pub const GUARD_PREFIXES: &[&[&[&str]]] = &[
-    &[&["codex"], &["plugin", "plugins"]],
-    &[&["codex"], &["mcp"], &["add"]],
-    &[&["claude"], &["plugin", "plugins"]],
-    &[&["claude"], &["mcp"], &["add", "add-json", "add-from-claude-desktop"]],
-];
+/// The command prefixes Baaz refuses a Codex agent (docs/90 4.3): the one
+/// list every provider and Baaz's terminal tools refuse
+/// ([`provider::child_env::OWNER_CONFIG_PREFIXES`], docs/90 4.10), as
+/// execpolicy token prefixes. Each is one `prefix_rule`; an inner list is a
+/// set of alternatives for that token.
+pub const GUARD_PREFIXES: &[&[&[&str]]] = provider::child_env::OWNER_CONFIG_PREFIXES;
 
 /// The text of [`GUARD_RULES`]: one `forbidden` `prefix_rule` per
 /// [`GUARD_PREFIXES`] entry, justified with the refusal every provider

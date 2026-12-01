@@ -1183,6 +1183,14 @@ impl TerminalService {
             fail("command is empty: there is nothing to run".to_owned());
             return;
         }
+        // docs/90 4.10 (F-120): the dock's shell is not a provider's, so
+        // neither Claude Code's guard nor Codex's execpolicy sees this
+        // command; it gets the same refusal from the same list, before a
+        // tab is picked or anything typed.
+        if provider::child_env::refuses_owner_config(&command) {
+            fail(provider::child_env::OWNER_CONFIG_REFUSAL.to_owned());
+            return;
+        }
         let tab_arg = params.get("tab").and_then(Value::as_str).unwrap_or("auto");
         let wait = params.get("wait").and_then(Value::as_str).unwrap_or("exit");
         if wait != "exit" && wait != "none" {
@@ -1506,6 +1514,12 @@ impl TerminalService {
         };
         if text.is_empty() && keys.is_empty() {
             return Err("terminal_send needs text or keys".to_owned());
+        }
+        // docs/90 4.10: typed text is checked like a `terminal_run` command,
+        // Enter or not (the Enter may come in a later call), before
+        // anything reaches the tab.
+        if provider::child_env::refuses_owner_config(text) {
+            return Err(provider::child_env::OWNER_CONFIG_REFUSAL.to_owned());
         }
         let mut key_bytes: Vec<Vec<u8>> = Vec::with_capacity(keys.len());
         for key in &keys {
@@ -3758,6 +3772,107 @@ mod tests {
         let busy = open_recording(cx, &fx, "busy", TabOwner::Agent, running_script("busy-nonce", "read name"), "busy-nonce");
         result(&call(cx, &fx, "terminal_send", json!({"tab": busy, "text": "ada", "keys": ["enter"]})));
         assert_eq!(polled_rows(cx, &fx, "s1").len(), 1, "an answer is not a task");
+    }
+
+    /// A backend that keeps every byte written to it in a log the test
+    /// holds, and never answers: what reached the tab, and nothing else.
+    struct LoggedBackend {
+        log: Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    impl TerminalBackend for LoggedBackend {
+        fn spawn(&mut self, _shell: &str, _cwd: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn write(&mut self, bytes: &[u8]) {
+            self.log.lock().expect("log").extend_from_slice(bytes);
+        }
+
+        fn resize(&mut self, _cols: u16, _rows: u16) {}
+
+        fn poll(&mut self) -> Vec<TermEvent> {
+            Vec::new()
+        }
+    }
+
+    /// docs/90 4.10 (F-120): a CLI plugin install or MCP add an agent sends
+    /// through `terminal_run` or `terminal_send` — bare, chained, by path,
+    /// under `sh -c` — is refused with the one refusal every provider gives,
+    /// before a tab is opened or a byte typed; an allowed command still runs
+    /// and allowed text is still typed.
+    #[gpui::test]
+    fn an_agents_install_command_is_refused_before_anything_is_typed(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "s1");
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let root = fx.root.clone();
+        let origin = Some(fx.session.clone());
+        let backend = LoggedBackend { log: log.clone() };
+        let tab = cx.update(|cx| {
+            fx.host.update(cx, |host, cx| {
+                let session = TerminalSession::new(Box::new(backend), 100, 32).with_nonce("guard-nonce");
+                host.open_session(&root, "agent".into(), TabOwner::Agent, origin, session, cx)
+            })
+        });
+        let typed = || String::from_utf8_lossy(&log.lock().expect("log")).into_owned();
+        let before = typed();
+        for command in [
+            "codex plugin add github@openai",
+            "cd /tmp && codex plugin marketplace add a/b",
+            "/opt/homebrew/bin/claude plugin install x@y",
+            "true; claude mcp add-json s {}",
+            "zsh -lc 'codex mcp add docs -- npx docs-mcp'",
+        ] {
+            for tab_arg in [tab.as_str(), "auto", "new"] {
+                let refused = call(cx, &fx, "terminal_run", json!({"command": command, "tab": tab_arg, "wait": "none"}));
+                assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "{command} in {tab_arg}: {refused}");
+            }
+            let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "text": command, "keys": ["enter"]}));
+            assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "send {command}: {refused}");
+            let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "text": format!("{command}\n")}));
+            assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "send {command} with a newline: {refused}");
+        }
+        assert_eq!(typed(), before, "nothing was typed");
+        let tabs = result(&call(cx, &fx, "terminal_list", json!({})));
+        assert_eq!(tabs["tabs"].as_array().map(Vec::len), Some(1), "no tab opened for a refused run: {tabs}");
+        assert!(polled_rows(cx, &fx, "s1").is_empty(), "a refused command is no task");
+        // Reads and the person's business still pass.
+        let ran = result(&call(cx, &fx, "terminal_run", json!({"command": "codex mcp list", "tab": tab, "wait": "none"})));
+        assert_eq!(ran["status"], json!("running"), "{ran}");
+        assert!(typed().contains("codex mcp list"), "an allowed command is typed: {:?}", typed());
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "echo claude plugin"})));
+        assert!(typed().contains("echo claude plugin"), "allowed text is typed: {:?}", typed());
+    }
+
+    /// docs/90 4.10: the check is the agent's socket path only — the two
+    /// tools that type for an agent. Nothing the person types in the dock
+    /// (the grid's own keys, a block rerun, Run, the setup sheet) passes
+    /// through it.
+    #[test]
+    fn only_the_agents_terminal_tools_check_the_refusal_list() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut callers = Vec::new();
+        let mut stack = vec![src.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("src reads").filter_map(Result::ok) {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("source reads");
+                    let code = text.split("mod tests {").next().unwrap_or(&text);
+                    for _ in code.matches("refuses_owner_config(") {
+                        callers.push(path.strip_prefix(&src).expect("under src").to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        assert_eq!(callers, vec!["terminal/service.rs", "terminal/service.rs"], "terminal_run and terminal_send, nothing else");
+        let service = std::fs::read_to_string(src.join("terminal/service.rs")).expect("service reads");
+        for (from, to) in [("    fn run(\n", "    fn poll_runs("), ("    fn send(&self", "    fn close(&self")] {
+            let body = &service[service.find(from).expect(from)..service.find(to).expect(to)];
+            assert!(body.contains("refuses_owner_config("), "{from} checks the list");
+        }
     }
 
     /// The real thing: a shell in a pty, a command that ignores SIGTERM and
