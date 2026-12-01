@@ -421,6 +421,8 @@ impl Harness {
             SessionEvent::EscalationAnswered { task_id, card_id, answer } => {
                 self.escalation_answered(task_id, card_id, answer, cx);
             }
+            // docs/90 5.5: a person's Stop in a worker stops its task.
+            SessionEvent::PersonStopped { session_id } => self.worker_stopped_by_person(session_id, cx),
             // docs/85 15.1: Baaz judges the goal turn; 15.5: keep-awake
             // follows every goal change.
             SessionEvent::GoalTurnEnded => self.goal_turn_ended(runtime.clone(), cx),

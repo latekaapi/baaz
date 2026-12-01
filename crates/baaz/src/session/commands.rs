@@ -504,6 +504,19 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::ComposerChanged);
     }
 
+    /// The person's Stop (the composer's button, ⌃C, Escape on an empty
+    /// composer, a task folder's Stop in the browser sidebar): [`Self::interrupt`],
+    /// and — when a turn was running — the window hears it was the person's
+    /// (docs/90 5.5: a worker's task stops with it). Baaz's own interrupts
+    /// (a stall step, `task_stop`) call `interrupt` and say nothing.
+    pub fn person_interrupt(&mut self, cx: &mut Context<Self>) {
+        let was_busy = self.busy();
+        self.interrupt(cx);
+        if was_busy {
+            cx.emit(SessionEvent::PersonStopped { session_id: self.session_id.clone() });
+        }
+    }
+
     /// Stop, with the retract intent paired: a turn interrupted before any
     /// output committed is durably retracted and its prompt comes back.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {

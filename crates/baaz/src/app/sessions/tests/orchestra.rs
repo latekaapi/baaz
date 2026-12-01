@@ -45,7 +45,9 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
 
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_status", serde_json::json!({})));
     let row = &out["result"]["tasks"][0];
-    assert_eq!((row["status"].as_str(), row["session"].as_str()), (Some("running"), Some(worker.as_str())), "{out}");
+    // docs/90 5.5 (F-112): no output yet reads starting, never stalled.
+    assert_eq!((row["status"].as_str(), row["session"].as_str()), (Some("starting"), Some(worker.as_str())), "{out}");
+    assert!(row["now"].as_str().unwrap_or_default().contains("task_wait"), "{out}");
 
     // Typed refusals.
     let code = |out: serde_json::Value| error_text(&out);
@@ -246,6 +248,13 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     let importer = worker_of(&baaz, vc, &import);
     let i = status_of(&import);
     commit_in(i.worktree.as_deref().expect("its own worktree"), "import.log", "14 imported\n");
+    // docs/90 5.5 (F-107): its row still spins (a released worker sends
+    // no turn end) until the release itself stops it.
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| list.sessions.iter_mut().filter(|row| row.id == importer).for_each(|row| row.running = true))
+        })
+    });
     let out = reply(&pane_call(&baaz, vc, &importer, &root, "report", serde_json::json!({"result": "14 imported"})));
     assert_eq!(out["ok"], true, "{out}");
     settle(vc);
@@ -262,6 +271,8 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
             assert!(!harness.registry.orchestra.workers.contains_key(worker.as_str()), "{worker} is no longer a live worker");
         }
         assert!(harness.registry.find_runtime(harness.active.as_ref(), &lead, cx).is_some(), "the lead stays");
+        let spinning = harness.session_list.read(cx).sessions.iter().any(|row| row.id == importer && row.running);
+        assert!(!spinning, "a released worker's row stops spinning");
     });
     // A stale worker of a retried task is refused by generation.
     let id = write.clone();
@@ -395,6 +406,87 @@ fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAp
     let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
     assert!(seen.iter().any(|t| t == "effort:high") && seen.iter().any(|t| t.starts_with("Summarise the README")), "{seen:#?}");
     cleanup(&root, state);
+}
+
+/// docs/90 5.5 (F-084, F-086 residue, P2-11): the person's Stop in a
+/// worker stops its task the way task_stop does — Stopped, its escalation
+/// card withdrawn from the lead and the worker, its parked approval gone
+/// (the worker's row and its lead's Workers row no longer read Needs you),
+/// the lead woken once every task settled — and the lead's Workers row
+/// reads Stopped. Stop on a session that is no worker does nothing.
+/// `task_stop` clears a worker's parked approval the same way.
+#[gpui::test]
+fn the_persons_stop_in_a_worker_stops_its_task_and_settles_the_lead(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-person-stop");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Build habit packs", "provider": "codex", "criteria": ["the tests pass"]})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &task);
+    let out = reply(&pane_call(&baaz, vc, &worker, &root, "escalate", serde_json::json!({"question": "Keep JSON?", "options": ["Yes", "No"]})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    let runtime_of = |vc: &mut gpui::VisualTestContext, id: &str| vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), id, cx).unwrap());
+    let lead_rt = runtime_of(vc, &lead);
+    assert!(vc.update(|_, cx| lead_rt.read(cx).escalation_of_any()).is_some(), "the lead shows the question");
+    let worker_rt = runtime_of(vc, &worker);
+    park_approval(vc, &worker_rt, "ap-stop");
+    settle(vc);
+    assert!(vc.update(|_, cx| worker_rt.read(cx).row_pending().0).is_some(), "setup: the worker waits on an approval");
+
+    // A session that is no worker: nothing happens.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.worker_stopped_by_person(&lead, cx)));
+    settle(vc);
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::NeedsYou);
+    // The person stops the worker.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.on_session_event(worker_rt.clone(), &crate::session::SessionEvent::PersonStopped { session_id: worker.clone() }, cx)));
+    settle(vc);
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Stopped, "the person's Stop is task_stop's");
+    assert!(vc.update(|_, cx| lead_rt.read(cx).escalation_of_any()).is_none(), "the stopped worker's card is withdrawn from the lead");
+    assert_eq!(vc.update(|_, cx| worker_rt.read(cx).row_pending().0), None, "the stopped worker's approval is gone");
+    let row = vc.update(|_, cx| lead_rt.read(cx).workers.first().cloned()).expect("the Workers block");
+    assert_eq!(row.state, aui::transcript::WorkerState::Stopped, "{row:?}");
+    let wakes = sent.lock().unwrap().iter().filter(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).count();
+    assert_eq!(wakes, 1, "the lead is settled once its only task stopped");
+
+    // task_stop: a running worker waiting on an approval reads Needs you on
+    // its lead's row; stopped, the approval goes and the row reads Stopped.
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Write the docs", "provider": "codex", "criteria": ["the docs build"]})));
+    let second = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let other = worker_of(&baaz, vc, &second);
+    let other_rt = runtime_of(vc, &other);
+    park_approval(vc, &other_rt, "ap-task-stop");
+    settle(vc);
+    let row_of = |vc: &mut gpui::VisualTestContext, id: &str| vc.update(|_, cx| lead_rt.read(cx).workers.iter().find(|row| row.id.as_ref() == id).cloned()).expect("its row");
+    assert_eq!(row_of(vc, &other).state, aui::transcript::WorkerState::NeedsYou, "setup: the lead's row reads Needs you");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_stop", serde_json::json!({"task": second})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert_eq!(vc.update(|_, cx| other_rt.read(cx).row_pending().0), None, "task_stop takes the worker's approval");
+    assert_eq!(row_of(vc, &other).state, aui::transcript::WorkerState::Stopped);
+    cleanup(&root, state);
+}
+
+/// Park a provider approval on `runtime`, as its lane does when one lands.
+fn park_approval(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate::session::SessionRuntime>, id: &str) {
+    vc.update(|_, cx| {
+        runtime.update(cx, |rt, cx| {
+            let approval = crate::providers::ExternalApproval {
+                id: id.into(),
+                session_id: rt.session_id.clone(),
+                provider: crate::providers::ProviderId::Codex,
+                options: provider::ApprovalOption::of_choices(&provider_codex::fold::codex_choices(false)),
+                headline: "Run cargo test?".into(),
+                reason: "Run cargo test?".into(),
+                stage_token: None,
+                decision_sent: None,
+            };
+            rt.inject_external_approval(approval, cx);
+        })
+    });
 }
 
 /// docs/85 14.1: a restart mid-task resumes. The worker's session is gone
@@ -544,7 +636,7 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     assert!(w.report.is_none(), "never read as Reported");
     assert!(crate::orchestra::stopped_without_reporting(&w));
     assert_eq!(wakes(&sent).len(), 2, "the lead is woken for it");
-    let (rows, _) = crate::orchestra::workers_view(&[w], 0, &std::collections::HashMap::new());
+    let (rows, _) = crate::orchestra::workers_view(&[w], 0, &std::collections::HashMap::new(), &std::collections::HashMap::new());
     assert_eq!((rows[0].state, rows[0].elapsed.as_ref()), (aui::transcript::WorkerState::Stopped, "without reporting"));
 
     // A writer that committed: its reply is its report and its check runs.

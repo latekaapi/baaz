@@ -2594,7 +2594,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let blocked = self.runtime.read(cx).context().is_some_and(|meter| meter.pressure == ContextPressure::Blocked);
         let intent = cx.listener(|this: &mut Self, intent: &ComposerIntent, window, cx| match intent {
             ComposerIntent::Send => this.send(window, cx),
-            ComposerIntent::Stop => this.runtime.update(cx, |rt, cx| rt.interrupt(cx)),
+            ComposerIntent::Stop => this.runtime.update(cx, |rt, cx| rt.person_interrupt(cx)),
             ComposerIntent::Steer => this.steer(window, cx),
             ComposerIntent::Compact => this.runtime.update(cx, |rt, cx| rt.compact(cx)),
             ComposerIntent::ExitPlan => this.runtime.update(cx, |rt, cx| rt.set_plan(false, cx)),

@@ -12,7 +12,7 @@ use crate::ToolRegistry;
 pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Sonnet, review with Codex\", \"have \
     another agent do X\", \"run these in parallel\" — use delegate (agents_available says who can take a task); \
     give each task 2-5 acceptance criteria drawn from the person's words and show them in your message. You are \
-    woken when your tasks settle; task_status shows them meanwhile. If you were given a task, finish by \
+    woken when your tasks settle; task_status shows them meanwhile, and task_wait waits for one (never poll in a loop, and never replace a worker that is still starting). If you were given a task, finish by \
     calling report, or escalate when blocked. To open a session that works on its own, nested under yours \
     (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent).";
 
@@ -62,7 +62,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "task_status",
-            "Your tasks (or one): state, worker, minutes, what it is doing now, its report and Baaz's verdict. Read-only.",
+            "Your tasks (or one): state, worker, minutes, what it is doing now, its report and Baaz's verdict. A worker reads \"starting\" until its first output (a lane can take a minute to open): that is not a stall. To wait for a task, call task_wait (or end your turn: you are woken when your tasks settle); never poll task_status in a loop. Read-only.",
             json!({"type": "object", "properties": {"task": {"type": "string"}}}),
         ),
         def(

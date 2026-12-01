@@ -563,9 +563,30 @@ impl SessionRuntime {
         }
     }
 
+    /// docs/90 5.5 (P2-11, F-086 residue): this worker's task was stopped
+    /// (the person's Stop or `task_stop`), so nothing it parked waits for
+    /// the person any more: every tap leaves at once — not when the
+    /// provider's turn end arrives, which a released worker never hears —
+    /// and its lead's Workers row and its own row stop reading Needs you.
+    /// How many there were.
+    pub(crate) fn withdraw_taps_of_stopped_task(&mut self, cx: &mut Context<Self>) -> usize {
+        let ids = self.external_approvals.ids();
+        for id in &ids {
+            crate::baaz_log!("provider approval {id}: its task was stopped; withdrawing it");
+            self.withdraw_approval_as(id, "Not needed: the task was stopped.".to_owned(), cx);
+        }
+        ids.len()
+    }
+
     /// Take `approval_id` off the surface: the tap goes, and its card, if
     /// still pending, settles as withdrawn — `Cancelled`, never `Denied`.
     fn withdraw_approval(&mut self, approval_id: &str, cx: &mut Context<Self>) {
+        let reason = format!("{} withdrew it", self.provider_kind().label());
+        self.withdraw_approval_as(approval_id, reason, cx);
+    }
+
+    /// [`Self::withdraw_approval`], its card settled with `reason`.
+    fn withdraw_approval_as(&mut self, approval_id: &str, reason: String, cx: &mut Context<Self>) {
         use aui_protocol::{ApprovalState, Block, Delta};
         self.external_approvals.resolve(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
@@ -579,7 +600,7 @@ impl SessionRuntime {
         });
         if let Some((turn_id, block_index, mut block)) = pending {
             if let Block::Approval { state, .. } = &mut block {
-                *state = ApprovalState::Cancelled { reason: Some(format!("{} withdrew it", self.provider_kind().label())) };
+                *state = ApprovalState::Cancelled { reason: Some(reason) };
             }
             let landed = self.store.apply_deltas(vec![Delta::BlockUpdated { turn_id, block_index, block }]);
             self.announce_landed(&landed, cx);

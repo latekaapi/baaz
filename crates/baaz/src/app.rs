@@ -1200,6 +1200,8 @@ impl Harness {
                 let now = baaz_core::clock::now_ms() as i64;
                 if this.update(cx, |this, cx| {
                     this.stall_tick(now, cx);
+                    // docs/90 5.5 (rule 36): every Workers block's minutes.
+                    this.refresh_live_workers(cx);
                     // docs/85 15.4: goal waits, stalls and keep-awake.
                     this.goal_tick(now, cx);
                 }).is_err() {
@@ -5313,7 +5315,7 @@ impl Harness {
             return;
         }
         if let Some(view) = self.active.clone() {
-            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx)));
         }
     }
 

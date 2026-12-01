@@ -446,6 +446,9 @@ pub enum SessionEvent {
     /// docs/85 14.2: the person answered an escalation card (Baaz's own
     /// question, put up for a worker's `escalate`).
     EscalationAnswered { task_id: String, card_id: String, answer: String },
+    /// docs/90 5.5 (F-084): the person pressed Stop (or ⌃C / Escape) on a
+    /// turn this session was running — never Baaz's own interrupts.
+    PersonStopped { session_id: String },
     /// docs/85 16.3: a branch of this session landed — `branch` holds the
     /// conversation through the answer to the user message `message`.
     Branched { branch: String, source: String, message: String },

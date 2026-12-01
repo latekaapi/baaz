@@ -191,7 +191,11 @@ pub fn turn_text(turn: &aui_protocol::Turn) -> String {
 /// case-blind), [`READ_CONTEXT`] each side; the last turns when `query`
 /// finds nothing or is empty. Scrubbed, capped at [`READ_CHARS`].
 pub fn read(turns: &[aui_protocol::Turn], query: Option<&str>) -> String {
-    let texts: Vec<String> = turns.iter().map(turn_text).collect();
+    // docs/90 5.5 (F-112): an assistant turn with nothing in it yet (a
+    // lane that opened its turn before echoing the prompt) is not shown: a
+    // fresh worker read as "Assistant: (nothing)" before its own prompt and
+    // was judged stalled.
+    let texts: Vec<String> = turns.iter().map(turn_text).filter(|text| text.trim() != "Assistant:").collect();
     let words: Vec<String> = query.unwrap_or("").split_whitespace().map(str::to_lowercase).collect();
     let mut keep = vec![false; texts.len()];
     if !words.is_empty() {
@@ -318,6 +322,14 @@ mod tests {
         let text = read(&sessions["old"].1, Some("regex"));
         assert!(text.contains("We decided: GB postcodes use the official regex"), "{text}");
         assert!(text.contains("[turn 1] User: How should GB postcodes be checked?"), "the question around it");
+        // docs/90 5.5 (F-112): an assistant turn with nothing in it yet is
+        // not read as one before the prompt.
+        let fresh = [
+            aui_protocol::Turn::Assistant { id: "a-0".into(), blocks: Vec::new(), meta: Default::default(), timestamp: None },
+            aui_protocol::Turn::User { id: "u-1".into(), text: "Answer this question".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None },
+        ];
+        let text = read(&fresh, None);
+        assert_eq!(text.trim(), "[turn 1] User: Answer this question", "{text}");
         assert!(search(&[String::new()], "me", None, &run, &facts).is_err(), "phrasings are required");
     }
 

@@ -5842,6 +5842,45 @@ mod tests {
         });
     }
 
+    /// docs/90 5.5 (F-084): the person's Stop on a running turn tells the
+    /// window it was theirs (a worker's task stops with it); Stop with no
+    /// turn running, and Baaz's own interrupt, say nothing.
+    #[gpui::test]
+    fn the_persons_stop_is_heard_and_baazs_own_interrupt_is_not(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Delta, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let sink = heard.clone();
+        let _subscription = vc.update(|_, cx| {
+            cx.subscribe(&runtime, move |_, event: &crate::session::SessionEvent, _| {
+                if let crate::session::SessionEvent::PersonStopped { session_id } = event {
+                    sink.borrow_mut().push(session_id.clone());
+                }
+            })
+        });
+        let run = |id: &str| {
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: vec![Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }] }).expect("lane open");
+        };
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.person_interrupt(cx)));
+        vc.run_until_parked();
+        assert!(heard.borrow().is_empty(), "nothing ran: no stop to hear");
+        run("t-1");
+        vc.run_until_parked();
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.interrupt(cx)));
+        vc.run_until_parked();
+        assert!(heard.borrow().is_empty(), "Baaz's own interrupt is not the person's");
+        run("t-2");
+        vc.run_until_parked();
+        assert!(vc.update(|_, cx| runtime.read(cx).busy()), "a turn runs");
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.person_interrupt(cx)));
+        vc.run_until_parked();
+        assert_eq!(*heard.borrow(), vec!["s-1".to_owned()]);
+    }
+
     /// docs/90 5.4 (rule 35): a message Baaz delivers (a lead's steer, a
     /// fix message) is sent framed; the optimistic row and the provider's
     /// echo of it are one turn — never a second bubble — on Codex and on

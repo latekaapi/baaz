@@ -671,8 +671,9 @@ impl Harness {
     }
 
     /// The shared-folder warning (docs/82 6.2): when `view`'s session
-    /// lands in a folder where another session has a turn running, it
-    /// shows one banner, once per session. "Run in a worktree" is offered
+    /// lands in a folder where another session that can edit (not a
+    /// Read-only one, docs/90 5.5) has a turn running, it shows one
+    /// banner, once per session. "Run in a worktree" is offered
     /// only where it works: an unsent draft that can move (rule 13).
     pub(super) fn warn_if_folder_busy(&mut self, view: &Entity<SessionView>, cx: &mut Context<Self>) {
         let runtime = view.read(cx).runtime().clone();
@@ -683,9 +684,11 @@ impl Harness {
         if folder.is_empty() {
             return;
         }
+        // docs/90 5.5 (F-055, F-107): a Read-only session (a reviewer)
+        // edits nothing, so it mixes nothing.
         let busy = self.registry.iter_running(self.active.as_ref(), cx).into_iter().any(|other| {
             let other = other.read(cx);
-            other.session_id != id && other.workspace_path() == folder
+            other.session_id != id && other.workspace_path() == folder && other.mode() != aui_protocol::PermissionMode::DenyUnmatched
         });
         if !busy {
             return;

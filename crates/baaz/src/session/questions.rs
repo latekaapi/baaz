@@ -273,6 +273,20 @@ impl SessionRuntime {
         cx.emit(SessionEvent::EscalationAnswered { task_id, card_id: card_id.to_owned(), answer: words });
     }
 
+    /// docs/90 5.5 (F-086 residue): the task `task_id` stopped, so its
+    /// escalation cards here wait for nothing: each settles as not needed.
+    /// How many there were.
+    pub(crate) fn withdraw_escalations_of(&mut self, task_id: &str, cx: &mut Context<Self>) -> usize {
+        let cards: Vec<String> = self.escalations.iter().filter(|(_, (task, _))| task == task_id).map(|(card, _)| card.clone()).collect();
+        for card in &cards {
+            self.settle_escalation_card(card, aui_protocol::Answer { selected: Vec::new(), other: Some("Not needed: the task was stopped.".to_owned()) });
+        }
+        if !cards.is_empty() {
+            cx.emit(RuntimeEvent::QuestionsChanged);
+        }
+        cards.len()
+    }
+
     /// Show the escalation card `card_id` answered (here, or in the other
     /// transcript that carries the same card).
     pub(crate) fn settle_escalation_card(&mut self, card_id: &str, answer: aui_protocol::Answer) {
