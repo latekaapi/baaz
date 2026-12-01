@@ -1418,10 +1418,10 @@ impl SessionView {
             };
             let (approval, note) = (id.to_owned(), note.map(str::to_owned));
             self.runtime.update(cx, |rt, cx| rt.decide_provider_approval(approval, choice.to_owned(), note, cx));
+            // The provider's answer redraws the card; nothing here to draw.
             if action == PlanAction::Refine {
                 self.focus_composer(window, cx);
             }
-            cx.notify();
             return;
         }
         let state = match action {
