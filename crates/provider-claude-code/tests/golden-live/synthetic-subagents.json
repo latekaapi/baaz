@@ -1,0 +1,339 @@
+{
+  "final": {
+    "claude": {
+      "id": "claude",
+      "agent": "claude",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "user",
+          "id": "00000000-0000-4000-8000-000000000002",
+          "text": "run 3 subagents in parallel to review these three folders (src, tests, scripts), use a cheap model for it, then combine what they found",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "msg_main_1",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "Launching three Haiku reviewers in parallel, one per folder.",
+              "streaming": false
+            },
+            {
+              "kind": "tool_call",
+              "id": "toolu_f131_agent_src",
+              "tool_kind": {
+                "kind": "sub_agent"
+              },
+              "verb": "Delegated",
+              "target": "general-purpose: Review src folder",
+              "status": "success",
+              "duration_ms": null,
+              "body": {
+                "kind": "sub_agent",
+                "turns": [
+                  {
+                    "kind": "assistant",
+                    "id": "toolu_f131_agent_src/subagent",
+                    "blocks": [
+                      {
+                        "kind": "tool_call",
+                        "id": "toolu_f131_bash_src",
+                        "tool_kind": {
+                          "kind": "shell"
+                        },
+                        "verb": "Ran",
+                        "target": "ls src",
+                        "status": "success",
+                        "duration_ms": null,
+                        "body": {
+                          "kind": "shell",
+                          "output_lines": [
+                            "main.ts",
+                            "store.ts"
+                          ],
+                          "exit_code": null,
+                          "live": false
+                        }
+                      },
+                      {
+                        "kind": "text",
+                        "text": "## src review\n- src/main.ts:12 reads storage without a guard.",
+                        "streaming": false
+                      }
+                    ],
+                    "meta": {
+                      "model": "",
+                      "duration_ms": "set",
+                      "tokens_in": 0,
+                      "tokens_out": 0,
+                      "reasoning_tokens": 0,
+                      "cost_usd": 0.0,
+                      "cache_read_tokens": null,
+                      "cache_write_tokens": null,
+                      "cached_tokens": 0
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "tool_call",
+              "id": "toolu_f131_agent_tests",
+              "tool_kind": {
+                "kind": "sub_agent"
+              },
+              "verb": "Delegated",
+              "target": "general-purpose: Review tests folder",
+              "status": "success",
+              "duration_ms": null,
+              "body": {
+                "kind": "sub_agent",
+                "turns": [
+                  {
+                    "kind": "assistant",
+                    "id": "toolu_f131_agent_tests/subagent",
+                    "blocks": [
+                      {
+                        "kind": "tool_call",
+                        "id": "toolu_f131_bash_tests",
+                        "tool_kind": {
+                          "kind": "shell"
+                        },
+                        "verb": "Ran",
+                        "target": "ls tests",
+                        "status": "success",
+                        "duration_ms": null,
+                        "body": {
+                          "kind": "shell",
+                          "output_lines": [
+                            "main.ts",
+                            "store.ts"
+                          ],
+                          "exit_code": null,
+                          "live": false
+                        }
+                      },
+                      {
+                        "kind": "text",
+                        "text": "## tests review\n- tests/main.ts:12 reads storage without a guard.",
+                        "streaming": false
+                      }
+                    ],
+                    "meta": {
+                      "model": "",
+                      "duration_ms": "set",
+                      "tokens_in": 0,
+                      "tokens_out": 0,
+                      "reasoning_tokens": 0,
+                      "cost_usd": 0.0,
+                      "cache_read_tokens": null,
+                      "cache_write_tokens": null,
+                      "cached_tokens": 0
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "tool_call",
+              "id": "toolu_f131_agent_scripts",
+              "tool_kind": {
+                "kind": "sub_agent"
+              },
+              "verb": "Delegated",
+              "target": "general-purpose: Review scripts folder",
+              "status": "success",
+              "duration_ms": null,
+              "body": {
+                "kind": "sub_agent",
+                "turns": [
+                  {
+                    "kind": "assistant",
+                    "id": "toolu_f131_agent_scripts/subagent",
+                    "blocks": [
+                      {
+                        "kind": "tool_call",
+                        "id": "toolu_f131_bash_scripts",
+                        "tool_kind": {
+                          "kind": "shell"
+                        },
+                        "verb": "Ran",
+                        "target": "ls scripts",
+                        "status": "success",
+                        "duration_ms": null,
+                        "body": {
+                          "kind": "shell",
+                          "output_lines": [
+                            "main.ts",
+                            "store.ts"
+                          ],
+                          "exit_code": null,
+                          "live": false
+                        }
+                      },
+                      {
+                        "kind": "text",
+                        "text": "## scripts review\n- scripts/main.ts:12 reads storage without a guard.",
+                        "streaming": false
+                      }
+                    ],
+                    "meta": {
+                      "model": "",
+                      "duration_ms": "set",
+                      "tokens_in": 0,
+                      "tokens_out": 0,
+                      "reasoning_tokens": 0,
+                      "cost_usd": 0.0,
+                      "cache_read_tokens": null,
+                      "cache_write_tokens": null,
+                      "cached_tokens": 0
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "All three reviewers finished. Combined: each folder reads storage without a guard at main.ts:12.",
+              "streaming": false
+            }
+          ],
+          "meta": {
+            "model": "claude-opus-5",
+            "duration_ms": "set",
+            "tokens_in": 40,
+            "tokens_out": 600,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.21,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "cached_tokens": 0
+          },
+          "timestamp": "set"
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:ffdc458af9e37b66",
+    "2:c12620011323362d",
+    "3:43c646facaadcf6f",
+    "4:6110d50080d38241",
+    "5:f69c9a382f29ace3",
+    "6:98d002c5b8b62881",
+    "28:e0f1384a409535ad",
+    "29:b2b96a53abbac1ce",
+    "30:f19b29bff3c1d676",
+    "31:8451f12af9e77abc",
+    "32:f0fb50d7460c3ee1"
+  ],
+  "abandon": [
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "2:c12620011323362d",
+    "2:c12620011323362d",
+    "2:c12620011323362d",
+    "3:d9b3c78f3bd732d9",
+    "3:b9020a1660c91ed1",
+    "3:43c646facaadcf6f",
+    "4:dc39c229dccf740f",
+    "4:04fba4ea52dd82f3",
+    "4:6110d50080d38241",
+    "5:d19591714f39e8e5",
+    "5:d53d9dcbb4804d75",
+    "5:f69c9a382f29ace3",
+    "6:67cc185ab0bf46cf",
+    "6:652e75beaeff6733",
+    "6:98d002c5b8b62881",
+    "7:67cc185ab0bf46cf",
+    "7:652e75beaeff6733",
+    "7:98d002c5b8b62881",
+    "8:67cc185ab0bf46cf",
+    "8:652e75beaeff6733",
+    "8:98d002c5b8b62881",
+    "9:67cc185ab0bf46cf",
+    "9:652e75beaeff6733",
+    "9:98d002c5b8b62881",
+    "10:67cc185ab0bf46cf",
+    "10:652e75beaeff6733",
+    "10:98d002c5b8b62881",
+    "11:67cc185ab0bf46cf",
+    "11:652e75beaeff6733",
+    "11:98d002c5b8b62881",
+    "12:67cc185ab0bf46cf",
+    "12:652e75beaeff6733",
+    "12:98d002c5b8b62881",
+    "13:67cc185ab0bf46cf",
+    "13:652e75beaeff6733",
+    "13:98d002c5b8b62881",
+    "14:67cc185ab0bf46cf",
+    "14:652e75beaeff6733",
+    "14:98d002c5b8b62881",
+    "15:67cc185ab0bf46cf",
+    "15:652e75beaeff6733",
+    "15:98d002c5b8b62881",
+    "16:aa8c2141a5f7a8f0",
+    "16:2277c160022422ac",
+    "16:98d002c5b8b62881",
+    "17:aa8c2141a5f7a8f0",
+    "17:2277c160022422ac",
+    "17:98d002c5b8b62881",
+    "18:b444b9425d19c223",
+    "18:6a12fa267ea0a1af",
+    "18:98d002c5b8b62881",
+    "19:52dfbe0e5bb928fd",
+    "19:9507cc76378522cd",
+    "19:98d002c5b8b62881",
+    "20:5adffc7f92d74edf",
+    "20:d8aadfaedf7d9cc3",
+    "20:98d002c5b8b62881",
+    "21:5adffc7f92d74edf",
+    "21:d8aadfaedf7d9cc3",
+    "21:98d002c5b8b62881",
+    "22:b694e5efb216a3b0",
+    "22:9e5c2864d17c81ec",
+    "22:98d002c5b8b62881",
+    "23:8d7b01b4985a5816",
+    "23:4cbf20aee127dc4e",
+    "23:98d002c5b8b62881",
+    "24:f4facfdef7afd1dd",
+    "24:53e9449c7553706d",
+    "24:98d002c5b8b62881",
+    "25:f4facfdef7afd1dd",
+    "25:53e9449c7553706d",
+    "25:98d002c5b8b62881",
+    "26:92e8483313a6da5c",
+    "26:cd8983658ad57b70",
+    "26:98d002c5b8b62881",
+    "27:bd70c72efad2c72a",
+    "27:5b33859d6ab68cda",
+    "27:98d002c5b8b62881",
+    "28:23f524a5b466ef10",
+    "28:7278ef4e9288960c",
+    "28:e0f1384a409535ad",
+    "29:5f6e39ffc4097574",
+    "29:93ac99c4ca3e26c8",
+    "29:b2b96a53abbac1ce",
+    "30:d64a07e149828b64",
+    "30:3f8a69141943ec78",
+    "30:f19b29bff3c1d676",
+    "31:3bc89ac9572ca506",
+    "31:ae71d8f8b065e1fe",
+    "31:8451f12af9e77abc",
+    "32:f0fb50d7460c3ee1",
+    "32:f0fb50d7460c3ee1",
+    "32:f0fb50d7460c3ee1",
+    "32:f0fb50d7460c3ee1"
+  ]
+}

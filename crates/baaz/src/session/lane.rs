@@ -5632,6 +5632,46 @@ mod tests {
         });
     }
 
+    /// docs/90 5.14 (F-131): Claude's own sub-agents, through the real
+    /// Claude fold into a Claude lane. While the three sub-agents run the
+    /// session stays running (Stop, the Working line) and the person's
+    /// message is the only bubble; the parent's `result` stands it down.
+    #[gpui::test]
+    fn claude_subagents_keep_the_turn_running_and_draw_no_bubble(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+        let prompt = "run 3 subagents in parallel to review these three folders (src, tests, scripts), use a cheap model for it, then combine what they found";
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text(prompt.to_owned(), cx))));
+        vc.run_until_parked();
+        let path = format!("{}/../../fixtures/claude-code/synthetic-subagents.jsonl", env!("CARGO_MANIFEST_DIR"));
+        let lines: Vec<String> = std::fs::read_to_string(path).expect("fixture reads").lines().map(str::to_owned).collect();
+        let result_at = lines.iter().position(|line| line.contains(r#""type":"result""#)).expect("a result line");
+        let mut fold = provider_claude_code::fold::ClaudeFold::new();
+        fold.set_live(true);
+        let mut deliver = |lines: &[String], vc: &mut gpui::VisualTestContext| {
+            let mut deltas = Vec::new();
+            for line in lines {
+                provider_claude_code::fold::step_line(&mut fold, line, &mut |event| {
+                    if let provider::ProviderEvent::Deltas { deltas: more, .. } = event {
+                        deltas.extend(more);
+                    }
+                });
+            }
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas })
+                .expect("the lane channel is open");
+            vc.run_until_parked();
+        };
+        deliver(&lines[..result_at], vc);
+        let users = user_turns(&view, vc);
+        assert_eq!(users.len(), 1, "only the person's message is a bubble, drew {users:?}");
+        assert_eq!(users[0].1, prompt);
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).running.is_some(), "the session reads working while its sub-agents run"));
+        deliver(&lines[result_at..], vc);
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).running.is_none(), "the parent's result stands the turn down"));
+    }
+
     /// A user echo with no optimistic bubble pending (a handoff pack) still
     /// lands above the empty assistant turn Codex opened first, so the
     /// pack's acknowledgement follows the pack and can be hidden with it.

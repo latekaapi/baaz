@@ -342,7 +342,7 @@ pub enum Frame {
         /// sub-agent: the parent `tool_use` id. Empty on the main thread.
         parent_tool_use_id: String,
     },
-    /// A `user` frame echoing the submitted prompt
+    /// A main-thread `user` frame echoing the submitted prompt
     /// (`--replay-user-messages`): the person's own text, which the
     /// transcript renders as their bubble. The pre-replay CLI never sends
     /// this — no echo, no bubble — which is exactly the defect that hid
@@ -949,7 +949,16 @@ fn decode_user(value: &Value) -> Frame {
     // (`isSynthetic` live, `isCompactSummary` in the stored transcript):
     // the model's input, never the person's words (docs/85 10.4).
     let flagged = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
-    if (flagged("isMeta") || flagged("isSynthetic") || flagged("isCompactSummary")) && results.is_empty() {
+    // docs/90 5.14 (F-131, F-053): a text line inside a sub-agent
+    // (`parent_tool_use_id` set: the `Agent`/`Task` call's prompt, its
+    // reminders) is the sub-agent's input, never the person's words. As a
+    // `UserText` it drew a person bubble and, being a turn boundary, ended
+    // the running parent turn (Send, no Working line, while the sub-agent
+    // ran on). It folds to an empty nested result: no bubble, no split; the
+    // prompt is the `Agent` card's own input.
+    if (flagged("isMeta") || flagged("isSynthetic") || flagged("isCompactSummary") || !parent_tool_use_id.is_empty())
+        && results.is_empty()
+    {
         return Frame::UserResult {
             session_id: session_id.clone(),
             results: Vec::new(),
@@ -1990,6 +1999,35 @@ mod tests {
                 if parent_tool_use_id.is_empty() && !results.is_empty()
             )).count();
         assert_eq!(main_results, 1, "the agent's own answer stays main-thread");
+    }
+
+    /// docs/90 5.14 (F-131): a text line inside a sub-agent (its prompt, a
+    /// reminder: `parent_tool_use_id` set) is never `UserText`, so never
+    /// the person's bubble; it decodes as an empty nested result. The
+    /// main thread's echo is still `UserText`.
+    #[test]
+    fn subagent_text_lines_are_not_the_persons() {
+        let frames: Vec<Frame> = fixture("synthetic-subagents.jsonl")
+            .iter()
+            .filter_map(|line| decode_line(line).ok())
+            .collect();
+        let texts: Vec<&str> = frames
+            .iter()
+            .filter_map(|frame| match frame {
+                Frame::UserText { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1, "only the person's echo: {texts:?}");
+        assert!(texts[0].starts_with("run 3 subagents"));
+        let nested_empty = frames
+            .iter()
+            .filter(|frame| matches!(
+                frame, Frame::UserResult { parent_tool_use_id, results, .. }
+                if !parent_tool_use_id.is_empty() && results.is_empty()
+            ))
+            .count();
+        assert_eq!(nested_empty, 6, "three prompts and three reminders fold to nothing");
     }
 
     #[test]

@@ -3803,6 +3803,34 @@ mod tests {
         assert_eq!(card_state(&fold.apply(&resolved("L", 5)), "e5"), None);
     }
 
+    /// docs/90 5.14 (F-131's Codex side): the task a lead hands its native
+    /// `spawn_agent` subagent echoes as that subagent thread's
+    /// `userMessage`. It is not the person's words: no bubble, and the
+    /// lead's turn neither finishes nor restarts around it. The lead
+    /// thread's own echo still bubbles.
+    #[test]
+    fn a_subagents_task_echo_is_no_bubble_and_no_turn_boundary() {
+        let f = |v: serde_json::Value| frame_of(v);
+        let started = |thread: &str, turn: &str| f(serde_json::json!({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}}));
+        let echo = |thread: &str, turn: &str, item: &str, text: &str| f(serde_json::json!({"method": "item/completed", "params": {"threadId": thread, "turnId": turn, "item": {"type": "userMessage", "id": item, "clientId": null, "content": [{"type": "text", "text": text, "text_elements": []}]}}}));
+        let bubbles = |deltas: &[Delta]| -> Vec<String> {
+            deltas.iter().filter_map(|delta| match delta {
+                Delta::TurnStarted { turn: Turn::User { text, .. } } => Some(text.clone()),
+                _ => None,
+            }).collect()
+        };
+        let finishes = |deltas: &[Delta]| deltas.iter().filter(|delta| matches!(delta, Delta::TurnFinished { .. })).count();
+        let mut fold = CodexFold::new();
+        fold.set_root_thread("L");
+        let mut lead = fold.apply(&started("L", "T"));
+        lead.extend(fold.apply(&echo("L", "T", "u-lead", "review src, tests and scripts with subagents")));
+        assert_eq!(bubbles(&lead), ["review src, tests and scripts with subagents"], "the person's own echo bubbles");
+        let mut sub = fold.apply(&started("S", "ST"));
+        sub.extend(fold.apply(&echo("S", "ST", "u-sub", "You are reviewing the src/ folder")));
+        assert_eq!(bubbles(&sub), Vec::<String>::new(), "the subagent's task is not the person's bubble");
+        assert_eq!(finishes(&sub), 0, "the lead's turn runs on");
+    }
+
     /// docs/90 2.11b: a held ask Codex withdraws before its turn comes is
     /// carded settled ("Not run — Codex withdrew it"), and the ask behind
     /// it comes up; one Codex withdraws while it is up stops holding the

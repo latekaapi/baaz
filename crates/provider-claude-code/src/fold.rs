@@ -3632,6 +3632,65 @@ mod tests {
         assert!(agent_update_at < finish_at, "nested work renders before the finish");
     }
 
+    /// docs/90 5.14 (F-131, F-053): `synthetic-subagents.jsonl`, hand-written
+    /// in the shape of the live session (three foreground `Agent` calls in
+    /// parallel), with what the CLI streams inside each sub-agent: its
+    /// prompt and a reminder as `user` text lines carrying
+    /// `parent_tool_use_id`. Those were drawn as the person's bubbles, and
+    /// each one ended the running turn (Send, no Working line) while the
+    /// sub-agents ran. Now: the person's own echo is the only bubble; the
+    /// parent turn opens once and finishes once, at its `result`; each
+    /// sub-agent's work is in its own `Agent` card, completed.
+    #[test]
+    fn subagent_prompts_are_no_bubble_and_no_turn_boundary() {
+        let lines = fixture_lines("synthetic-subagents.jsonl");
+        let result_at = lines.iter().position(|line| line.contains(r#""type":"result""#)).expect("a result line");
+        let (_, before_result) = fold_lines(&lines[..result_at]);
+        let (_, deltas) = fold_lines(&lines);
+        assert_eq!(
+            user_texts(&deltas),
+            ["run 3 subagents in parallel to review these three folders (src, tests, scripts), use a cheap model for it, then combine what they found"],
+            "only the person's own words bubble"
+        );
+        let finished = |deltas: &[Delta]| {
+            deltas.iter().filter(|delta| matches!(delta, Delta::TurnFinished { .. })).count()
+        };
+        assert_eq!(finished(&before_result), 0, "nothing finishes the turn while the sub-agents run");
+        assert_eq!(finished(&deltas), 1, "the parent's result finishes it, once");
+        let assistant_turns = deltas
+            .iter()
+            .filter(|delta| matches!(delta, Delta::TurnStarted { turn: Turn::Assistant { .. } }))
+            .count();
+        assert_eq!(assistant_turns, 1, "one assistant turn: the answer after the sub-agents is the same turn");
+        for folder in ["src", "tests", "scripts"] {
+            let id = format!("toolu_f131_agent_{folder}");
+            let card = deltas.iter().rev().find_map(|delta| match delta {
+                Delta::BlockUpdated { block: card @ Block::ToolCall { kind: ToolKind::SubAgent, id: card_id, .. }, .. }
+                    if *card_id == id => Some(card.clone()),
+                _ => None,
+            });
+            match card {
+                Some(Block::ToolCall { status, body: ToolBody::SubAgent { turns }, .. }) => {
+                    assert_eq!(status, ToolStatus::Success, "{folder}: the card completes");
+                    assert!(
+                        turns.iter().all(|turn| matches!(turn, Turn::Assistant { .. })),
+                        "{folder}: no person turn nests in the card"
+                    );
+                    let blocks: Vec<&Block> = turns.iter().flat_map(|turn| turn.blocks()).collect();
+                    assert!(
+                        blocks.iter().any(|block| matches!(block, Block::ToolCall { kind: ToolKind::Shell, status: ToolStatus::Success, .. })),
+                        "{folder}: the sub-agent's command nests, completed"
+                    );
+                    assert!(
+                        blocks.iter().any(|block| matches!(block, Block::Text { text, .. } if text.contains(&format!("{folder} review")))),
+                        "{folder}: the sub-agent's report nests"
+                    );
+                }
+                other => panic!("{folder}: a completed SubAgent card, got {other:?}"),
+            }
+        }
+    }
+
     fn agent_tool_frame(message: &str, tool: &str) -> String {
         serde_json::json!({
             "type": "assistant",
