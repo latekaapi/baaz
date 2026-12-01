@@ -699,6 +699,59 @@ fn task_land_merges_passed_work_and_stops_at_a_conflict(cx: &mut gpui::TestAppCo
     cleanup(&root, state);
 }
 
+/// docs/90 5.12 (F-129) through the tool: a passed writer that changed a
+/// file the person is editing stops with that file and the two choices to
+/// put to the person; `skip_paths` naming another file is refused; naming
+/// exactly that file lands the rest, leaves the person's file as it was and
+/// lists what stayed on the branch.
+#[gpui::test]
+fn task_land_stops_on_the_persons_files_and_can_land_without_them(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-land-skip");
+    let root = folder(&state.2, true);
+    std::fs::create_dir_all(root.join(".baaz")).unwrap();
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    std::fs::write(root.join("style.css"), "base\n").unwrap();
+    super::checkpoints::git(&root, &["add", "-A"]);
+    super::checkpoints::git(&root, &["commit", "-qm", "check"]);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "notes", "provider": "codex"})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &task);
+    let folder = status_of(&task).worktree.clone().unwrap();
+    std::fs::write(std::path::Path::new(&folder).join("style.css"), "base\nnotes\n").unwrap();
+    commit_in(&folder, "notes.txt", "notes\n");
+    assert_eq!(reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})))["ok"], true);
+    settle(vc);
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Passed, "{:?}", status_of(&task).verdict);
+    // The person is editing style.css meanwhile.
+    std::fs::write(root.join("style.css"), "base\nmy perf work\n").unwrap();
+    let head = super::checkpoints::git(&root, &["rev-parse", "HEAD"]);
+
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    let step = &out["result"]["steps"][0];
+    assert_eq!(step["overlapping"], serde_json::json!(["style.css"]), "{out}");
+    assert!(step["next"].as_str().unwrap().contains("never copy, apply or merge"), "{out}");
+    let choices = step["choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 2, "{out}");
+    assert_eq!(choices[1]["then"]["skip_paths"], serde_json::json!(["style.css"]), "{out}");
+    assert_eq!(super::checkpoints::git(&root, &["rev-parse", "HEAD"]), head, "nothing moved");
+
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task], "skip_paths": ["notes.txt"]})));
+    assert!(out["result"]["steps"][0]["refused"].as_str().is_some_and(|why| why.contains("notes.txt")), "{out}");
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Passed);
+
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task], "skip_paths": ["style.css"]})));
+    let step = &out["result"]["steps"][0];
+    assert_eq!(step["left_on_branch"], serde_json::json!(["style.css"]), "{out}");
+    assert_eq!(std::fs::read_to_string(root.join("style.css")).unwrap(), "base\nmy perf work\n", "the person's file untouched");
+    assert!(root.join("notes.txt").exists(), "the rest landed");
+    assert_eq!(super::checkpoints::git(&root, &["show", "--name-only", "--format=", "HEAD"]), "notes.txt");
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
+    cleanup(&root, state);
+}
+
 /// Gate 14's second example on the scripted provider: three sessions the
 /// person started in their own worktrees, then "land them and push". The
 /// lead watches them (session_watch), Baaz checks each, task_land merges

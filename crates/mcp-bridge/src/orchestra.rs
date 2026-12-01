@@ -13,7 +13,10 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     another agent do X\", \"run these in parallel\" — use delegate (agents_available says who can take a task); \
     give each task 2-5 acceptance criteria drawn from the person's words and show them in your message. You are \
     woken when your tasks settle; task_status shows them meanwhile, and task_wait waits for one (never poll in a loop, and never replace a worker that is still starting). If you were given a task, finish by \
-    calling report, or escalate when blocked. To open a session that works on its own, nested under yours \
+    calling report, or escalate when blocked. A worker's change reaches this folder only through task_land: never \
+    copy, apply or merge it by hand. When task_land stops on the person's uncommitted files, ask the person with the \
+    choices it returns; a reviewer's findings go back to the writer with task_send (or a fix-up task), never into \
+    this folder by you. To open a session that works on its own, nested under yours \
     (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent).";
 
 /// The tools, in contract order.
@@ -85,8 +88,11 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "task_land",
-            "Land passed tasks into this folder's branch one at a time, one commit each holding only that task's own change, running the check after each. Your uncommitted work stays as it is; a task that changed one of those files is refused with the files named, and a conflict stops with the files named (never resolved). Each worktree is saved to a ref before it is removed.",
-            json!({"type": "object", "required": ["tasks"], "properties": {"tasks": {"type": "array", "items": {"type": "string"}}}}),
+            "The only way a worker's change reaches this folder: never copy, apply or merge it by hand. Lands passed tasks into this folder's branch one at a time, one commit each holding only that task's own change, running the check after each. Uncommitted work here stays as it is; a task that changed one of those files stops with the files and two choices to put to the person: they commit or stash their edits and you land again, or you land again with skip_paths (the rest lands, the worker's change to those files stays on its branch). A conflict stops with the files named (never resolved). Each worktree is saved to a ref before it is removed.",
+            json!({"type": "object", "required": ["tasks"], "properties": {
+                "tasks": {"type": "array", "items": {"type": "string"}},
+                "skip_paths": {"type": "array", "items": {"type": "string"}, "description": "Only files a land stopped on because the person has uncommitted edits there, when the person chose to land without them; any other path is refused."},
+            }}),
         ),
         def(
             "session_send",
@@ -150,5 +156,18 @@ mod tests {
         assert_eq!(names, ORCHESTRA_TOOL_NAMES);
         assert!(defs[1].1.contains("have Codex review it") && defs[1].1.contains("in parallel"));
         assert_eq!(defs[1].2["properties"]["criteria"]["maxItems"], 5);
+    }
+
+    /// docs/90 5.12 (F-129): the lead lands only with task_land, never by
+    /// hand, and can land without the person's files when they choose so.
+    #[test]
+    fn task_land_is_the_only_way_and_can_skip_the_persons_files() {
+        let defs = tool_defs();
+        let (_, description, schema) = defs.iter().find(|(name, _, _)| name == "task_land").expect("task_land");
+        assert_eq!(schema["properties"]["skip_paths"]["type"], "array");
+        assert!(description.contains("never copy, apply or merge it by hand"), "{description}");
+        assert!(description.contains("skip_paths"));
+        assert!(INSTRUCTIONS.contains("only through task_land: never copy, apply or merge it by hand"), "{INSTRUCTIONS}");
+        assert!(INSTRUCTIONS.contains("go back to the writer with task_send"));
     }
 }

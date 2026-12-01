@@ -1527,6 +1527,21 @@ fn touches_check(check: &baaz_core::checks::Check, file: &str) -> bool {
         || first.trim_start_matches("./") == file
 }
 
+/// `task_land`'s stop on the person's uncommitted files (docs/90 5.12,
+/// F-129): the files, and the two ways on the lead offers the person.
+pub(crate) fn land_overlap(task: &str, paths: &[String]) -> Value {
+    json!({
+        "task": task,
+        "refused": format!("the person has uncommitted edits in files this task also changed: {}", paths.join(", ")),
+        "overlapping": paths,
+        "next": "Ask the person which they want (in your reply); never copy, apply or merge the change by hand.",
+        "choices": [
+            {"choice": "commit_or_stash_first", "say": format!("Commit or stash your own edits to {}, then I land the whole change.", paths.join(", ")), "then": "task_land again with the same tasks"},
+            {"choice": "land_without", "say": format!("Land the rest now and leave the worker's change to {} on its branch; your edits stay as they are.", paths.join(", ")), "then": {"tool": "task_land", "tasks": [task], "skip_paths": paths}},
+        ],
+    })
+}
+
 /// The lead's wake-up: its tasks, each with its state and criteria.
 pub(crate) fn wake_text(tasks: &[Task]) -> String {
     let mut out = String::from("From Baaz (not the user): your delegated tasks settled.\n");
@@ -1549,7 +1564,7 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             out.push_str("\n    it did not call report: its last reply was taken as its report");
         }
     }
-    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it.");
+    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). A reviewer's findings go back to the writer with task_send, not into this folder.");
     out
 }
 
@@ -1823,10 +1838,13 @@ enum Tick {
 
 impl Harness {
     /// `task_land` (docs/85 14.8): the caller's passed tasks (watched
-    /// sessions included) merge into the caller's own folder one at a time,
-    /// with its check after each ([`baaz_core::land`]).
+    /// sessions included) land in the caller's own folder one at a time,
+    /// with its check after each ([`baaz_core::land`]). A land that would
+    /// touch the person's uncommitted files stops with them and the two
+    /// ways on; `skip_paths` takes the second (docs/90 5.12, F-129).
     fn task_land_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let ids = texts(&call.params, "tasks");
+        let skip = texts(&call.params, "skip_paths");
         if ids.is_empty() {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the tasks to land"))));
         }
@@ -1859,8 +1877,8 @@ impl Harness {
             }
             let root_path = std::path::Path::new(&root);
             let check = baaz_core::checks::detect(root_path);
-            let steps = baaz_core::land::land(&crate::store::support_dir(), root_path, &items, &check, CHECK_DEADLINE);
-            let landed: Vec<String> = steps.iter().filter_map(|s| match s { baaz_core::land::Step::Landed { task_id, .. } => Some(task_id.clone()), _ => None }).collect();
+            let steps = baaz_core::land::land_skipping(&crate::store::support_dir(), root_path, &items, &skip, &check, CHECK_DEADLINE);
+            let landed: Vec<String> = steps.iter().filter_map(|s| match s { baaz_core::land::Step::Landed { task_id, .. } | baaz_core::land::Step::LandedWithout { task_id, .. } => Some(task_id.clone()), _ => None }).collect();
             let at = now();
             with_db(move |conn| {
                 for mut task in found.into_iter().filter(|t| landed.contains(&t.id)) {
@@ -1875,7 +1893,9 @@ impl Harness {
                 .iter()
                 .map(|step| match step {
                     baaz_core::land::Step::Landed { task_id, branch, saved } => json!({"task": task_id, "landed": branch, "saved_as": saved}),
-                    baaz_core::land::Step::Conflict { task_id, files } => json!({"task": task_id, "conflict": files, "note": "stopped; nothing was resolved — the person (or you, by hand) decides"}),
+                    baaz_core::land::Step::LandedWithout { task_id, branch, saved, skipped } => json!({"task": task_id, "landed": branch, "saved_as": saved, "left_on_branch": skipped, "note": format!("landed without {}: the worker's change to those files stays on {branch}; the person's edits there are untouched", skipped.join(", "))}),
+                    baaz_core::land::Step::Overlap { task_id, paths } => land_overlap(task_id, paths),
+                    baaz_core::land::Step::Conflict { task_id, files } => json!({"task": task_id, "conflict": files, "note": "stopped; nothing was resolved and the change stays on the task's branch. Ask the person how to go on; never apply it by hand"}),
                     baaz_core::land::Step::CheckFailed { task_id, tail } => json!({"task": task_id, "check_failed": check.describe(), "tail": tail}),
                     baaz_core::land::Step::Refused { task_id, why } => json!({"task": task_id, "refused": why}),
                 })
@@ -2532,6 +2552,7 @@ mod needs_you_tests {
         assert_eq!((rows[0].title.as_ref(), rows[0].provider.as_ref(), rows[0].state, rows[0].elapsed.as_ref()), ("Write it → Review it", "Codex · Muse", WorkerState::Passed, "9m"));
         assert_eq!(rows[1].title.as_ref(), "Other", "an unlinked task keeps its own row");
     }
+
 }
 
 #[cfg(test)]

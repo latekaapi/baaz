@@ -9,9 +9,14 @@
 //!   (`git diff --binary base branch | git apply --3way --index`) and only
 //!   the replayed paths are committed (`git commit --only`).
 //! * **The lead may have uncommitted work** (the case 5.1 exists for): a land
-//!   is refused, naming the paths, only when the replay touches one of them.
-//!   The person's other edits stay uncommitted and their untracked files stay
-//!   untracked.
+//!   stops with [`Step::Overlap`], naming the paths, only when the replay
+//!   touches one of them. The person's other edits stay uncommitted and their
+//!   untracked files stay untracked.
+//! * **Landing without the overlapping paths** (docs/90 5.12, F-129): given
+//!   `skip` — only paths a land stopped on — the rest of `base..branch` lands
+//!   ([`Step::LandedWithout`]); the worker's change to the skipped files stays
+//!   on its branch (kept), named in the commit body, and the person's
+//!   uncommitted files are never touched.
 //! * Each branch's worktree is saved first ([`crate::worktrees::archive`]:
 //!   its uncommitted work, when it has any, to `refs/baaz/preserved/<task id>`
 //!   — a clean one, ignored files aside, leaves no ref (docs/90 5.10) —
@@ -24,7 +29,7 @@
 //!   (history is never rewritten) and stops, naming the conflicted files or
 //!   the check's tail. Never resolved here.
 //! * After a clean land the branch is deleted (`-D`: it is never merged as
-//!   such); the saved ref stays.
+//!   such), unless paths were skipped; the saved ref stays.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -51,6 +56,13 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     Landed { task_id: String, branch: String, saved: Option<String> },
+    /// Landed without `skipped` (docs/90 5.12): the worker's change to those
+    /// files is left on `branch`, which is kept.
+    LandedWithout { task_id: String, branch: String, saved: Option<String>, skipped: Vec<String> },
+    /// The change touches files the person holds uncommitted edits in
+    /// (docs/90 5.12): nothing moved. The person commits or stashes theirs
+    /// and the land runs again, or it runs again skipping `paths`.
+    Overlap { task_id: String, paths: Vec<String> },
     Conflict { task_id: String, files: Vec<String> },
     CheckFailed { task_id: String, tail: String },
     Refused { task_id: String, why: String },
@@ -106,33 +118,67 @@ fn put_back(root: &Path, paths: &[String], existed: &[bool]) {
     }
 }
 
+/// An item's change: its branch tip, its base and the paths `base..tip`
+/// touches, or why it cannot be read.
+fn change_of(root: &Path, item: &Item) -> Result<(String, String, Vec<String>), String> {
+    let tip = git(root, &["rev-parse", "--verify", &format!("{}^{{commit}}", item.branch)]).map_err(|_| format!("its branch {} is gone", item.branch))?;
+    let base = match item.base.clone().filter(|b| !b.is_empty()) {
+        Some(base) => base,
+        None => git(root, &["merge-base", "HEAD", &tip]).map_err(|why| format!("its branch shares no history with this folder: {why}"))?,
+    };
+    let paths = git(root, &["diff", "--name-only", "--no-renames", "-z", &base, &tip]).map(|s| nul_list(&s)).unwrap_or_default();
+    if paths.is_empty() {
+        return Err("its branch changes nothing since it started".into());
+    }
+    Ok((tip, base, paths))
+}
+
+/// Which of `paths` hold the person's uncommitted work (`dirty`).
+fn overlap(paths: &[String], dirty: &[String]) -> Vec<String> {
+    paths.iter().filter(|p| dirty.iter().any(|d| d == *p || d.strip_suffix('/').is_some_and(|dir| p.starts_with(&format!("{dir}/"))))).cloned().collect()
+}
+
 /// Land `items` into `root`'s checked-out branch (blocking).
 pub fn land(state_dir: &Path, root: &Path, items: &[Item], check: &Check, deadline: Duration) -> Vec<Step> {
+    land_skipping(state_dir, root, items, &[], check, deadline)
+}
+
+/// [`land`], leaving out `skip` (docs/90 5.12): only paths a land stops on
+/// with [`Step::Overlap`] — a path in `skip` that is not one of this run's
+/// overlapping paths refuses the whole run before anything moves.
+pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[String], check: &Check, deadline: Duration) -> Vec<Step> {
     let mut out = Vec::new();
     let root: PathBuf = git(root, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).unwrap_or_else(|_| root.to_path_buf());
     let root = root.as_path();
+    if !skip.is_empty() {
+        let first = items.first().map(|i| i.task_id.clone()).unwrap_or_default();
+        let dirty = match dirty_paths(root) {
+            Ok(dirty) => dirty,
+            Err(why) => return vec![Step::Refused { task_id: first, why: format!("git could not read the folder's state: {why}") }],
+        };
+        let overlapping: Vec<String> = items.iter().filter_map(|item| change_of(root, item).ok()).flat_map(|(_, _, paths)| overlap(&paths, &dirty)).collect();
+        let stray: Vec<&String> = skip.iter().filter(|p| !overlapping.contains(p)).collect();
+        if !stray.is_empty() {
+            let stray: Vec<&str> = stray.iter().map(|p| p.as_str()).collect();
+            return vec![Step::Refused { task_id: first, why: format!("skip_paths takes only files a land stopped on because you have uncommitted edits there; not one: {}", stray.join(", ")) }];
+        }
+    }
     for item in items {
         let refused = |why: String| Step::Refused { task_id: item.task_id.clone(), why };
-        let Ok(tip) = git(root, &["rev-parse", "--verify", &format!("{}^{{commit}}", item.branch)]) else {
-            out.push(refused(format!("its branch {} is gone", item.branch)));
-            return out;
+        let (tip, base, all) = match change_of(root, item) {
+            Ok(change) => change,
+            Err(why) => {
+                out.push(refused(why));
+                return out;
+            }
         };
-        let base = match item.base.clone().filter(|b| !b.is_empty()) {
-            Some(base) => base,
-            None => match git(root, &["merge-base", "HEAD", &tip]) {
-                Ok(base) => base,
-                Err(why) => {
-                    out.push(refused(format!("its branch shares no history with this folder: {why}")));
-                    return out;
-                }
-            },
-        };
-        let paths = git(root, &["diff", "--name-only", "--no-renames", "-z", &base, &tip]).map(|s| nul_list(&s)).unwrap_or_default();
+        let skipped: Vec<String> = all.iter().filter(|p| skip.contains(p)).cloned().collect();
+        let paths: Vec<String> = all.iter().filter(|p| !skip.contains(p)).cloned().collect();
         if paths.is_empty() {
-            out.push(refused("its branch changes nothing since it started".into()));
+            out.push(refused(format!("everything it changed is skipped ({}); nothing to land", skipped.join(", "))));
             return out;
         }
-        // The person's uncommitted work stays theirs: refuse only when the
+        // The person's uncommitted work stays theirs: stop only when the
         // replay would touch it.
         let dirty = match dirty_paths(root) {
             Ok(dirty) => dirty,
@@ -141,9 +187,9 @@ pub fn land(state_dir: &Path, root: &Path, items: &[Item], check: &Check, deadli
                 return out;
             }
         };
-        let clash: Vec<String> = paths.iter().filter(|p| dirty.iter().any(|d| d == *p || d.strip_suffix('/').is_some_and(|dir| p.starts_with(&format!("{dir}/"))))).cloned().collect();
+        let clash = overlap(&paths, &dirty);
         if !clash.is_empty() {
-            out.push(refused(format!("the project has uncommitted changes in files this task also changed: {}; commit or stash them first", clash.join(", "))));
+            out.push(Step::Overlap { task_id: item.task_id.clone(), paths: clash });
             return out;
         }
         // Save the work before anything moves.
@@ -157,7 +203,13 @@ pub fn land(state_dir: &Path, root: &Path, items: &[Item], check: &Check, deadli
             },
             None => None,
         };
-        let patch = match Command::new("git").current_dir(root).args(["diff", "--binary", "--no-renames", "--full-index", &base, &tip]).output() {
+        let excluded: Vec<String> = skipped.iter().map(|p| format!(":(top,literal,exclude){p}")).collect();
+        let mut diff = vec!["diff", "--binary", "--no-renames", "--full-index", base.as_str(), tip.as_str()];
+        if !excluded.is_empty() {
+            diff.extend(["--", ":/"]);
+            diff.extend(excluded.iter().map(String::as_str));
+        }
+        let patch = match Command::new("git").current_dir(root).args(&diff).output() {
             Ok(o) if o.status.success() => o.stdout,
             Ok(o) => {
                 out.push(refused(format!("git could not read its change: {}", String::from_utf8_lossy(&o.stderr).trim())));
@@ -194,7 +246,10 @@ pub fn land(state_dir: &Path, root: &Path, items: &[Item], check: &Check, deadli
             out.push(Step::CheckFailed { task_id: item.task_id.clone(), tail });
             return out;
         }
-        let message = format!("Land {} (task {})", item.branch, item.task_id);
+        let mut message = format!("Land {} (task {})", item.branch, item.task_id);
+        if !skipped.is_empty() {
+            message.push_str(&format!("\n\nLeft on {} (the person had uncommitted edits there): {}", item.branch, skipped.join(", ")));
+        }
         let mut args = vec!["-c", "user.name=Baaz", "-c", "user.email=baaz@localhost", "commit", "-q", "--no-edit", "-m", &message, "--only", "--"];
         args.extend(paths.iter().map(String::as_str));
         if let Err(why) = git(root, &args) {
@@ -202,8 +257,12 @@ pub fn land(state_dir: &Path, root: &Path, items: &[Item], check: &Check, deadli
             out.push(refused(format!("the change could not be committed: {why}")));
             return out;
         }
-        let _ = git(root, &["branch", "-D", &item.branch]);
-        out.push(Step::Landed { task_id: item.task_id.clone(), branch: item.branch.clone(), saved });
+        if skipped.is_empty() {
+            let _ = git(root, &["branch", "-D", &item.branch]);
+            out.push(Step::Landed { task_id: item.task_id.clone(), branch: item.branch.clone(), saved });
+        } else {
+            out.push(Step::LandedWithout { task_id: item.task_id.clone(), branch: item.branch.clone(), saved, skipped });
+        }
     }
     out
 }
@@ -271,7 +330,7 @@ mod tests {
         // would touch it, and says which file.
         std::fs::write(dir.join("a.txt"), "dirty\n").unwrap();
         let steps = land(&state, &dir, &[item("t4", "baaz/t4")], &Check::Parse, Duration::from_secs(30));
-        assert!(matches!(&steps[0], Step::Refused { why, .. } if why.contains("a.txt")), "{steps:?}");
+        assert!(matches!(&steps[0], Step::Overlap { paths, .. } if paths == &["a.txt".to_owned()]), "{steps:?}");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "dirty\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -323,9 +382,54 @@ mod tests {
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         let w2 = Item { task_id: "w2".into(), branch: "baaz/w2".into(), base: Some(lead.commit), worktree: None };
         let steps = land(&state, &dir, &[w2], &Check::Parse, Duration::from_secs(30));
-        assert!(matches!(&steps[0], Step::Refused { why, .. } if why.contains("a.txt")), "{steps:?}");
+        assert!(matches!(&steps[0], Step::Overlap { paths, .. } if paths == &["a.txt".to_owned()]), "{steps:?}");
         assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), head, "nothing committed");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "lead edit\n", "the lead's edit untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 5.12 (F-129): a worker that changed a file the person holds
+    /// uncommitted edits in stops with the paths; landing again skipping
+    /// exactly those lands the rest in one commit, names the skipped file,
+    /// keeps the branch and never touches the person's file; a skip path
+    /// that was not one of them is refused before anything moves.
+    #[test]
+    fn a_land_can_leave_out_the_files_the_person_is_editing() {
+        let dir = repo();
+        let state = dir.join(".git").join("baaz-state");
+        std::fs::write(dir.join("style.css"), "base\n").unwrap();
+        git(&dir, &["add", "-A"]).unwrap();
+        git(&dir, &["commit", "-qm", "style"]).unwrap();
+        std::fs::write(dir.join("style.css"), "base\nperson's perf work\n").unwrap();
+        let lead = crate::worktrees::lead_state(&dir).unwrap();
+        let before = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+
+        let wt = dir.with_extension("wt-skip");
+        git(&dir, &["worktree", "add", "-q", "-b", "baaz/s1", wt.to_str().unwrap(), &lead.commit]).unwrap();
+        std::fs::write(wt.join("style.css"), "base\nperson's perf work\nworker's notes style\n").unwrap();
+        std::fs::write(wt.join("notes.ts"), "notes\n").unwrap();
+        git(&wt, &["add", "-A"]).unwrap();
+        git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qm", "worker"]).unwrap();
+        git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
+        let s1 = || Item { task_id: "s1".into(), branch: "baaz/s1".into(), base: Some(lead.commit.clone()), worktree: None };
+        let person = std::fs::read(dir.join("style.css")).unwrap();
+
+        let steps = land(&state, &dir, &[s1()], &Check::Parse, Duration::from_secs(30));
+        assert_eq!(steps, vec![Step::Overlap { task_id: "s1".into(), paths: vec!["style.css".into()] }]);
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "nothing moved");
+
+        let steps = land_skipping(&state, &dir, &[s1()], &["notes.ts".into()], &Check::Parse, Duration::from_secs(30));
+        assert!(matches!(&steps[..], [Step::Refused { why, .. }] if why.contains("notes.ts")), "a path that was not refused: {steps:?}");
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "nothing moved");
+
+        let steps = land_skipping(&state, &dir, &[s1()], &["style.css".into()], &Check::Parse, Duration::from_secs(30));
+        assert_eq!(steps, vec![Step::LandedWithout { task_id: "s1".into(), branch: "baaz/s1".into(), saved: None, skipped: vec!["style.css".into()] }]);
+        assert_eq!(git(&dir, &["rev-parse", "HEAD~1"]).unwrap(), before, "one commit");
+        assert_eq!(git(&dir, &["show", "--name-only", "--format=", "HEAD"]).unwrap(), "notes.ts", "the rest landed");
+        assert!(git(&dir, &["log", "-1", "--format=%b"]).unwrap().contains("style.css"), "the skipped file is named in the commit body");
+        assert_eq!(std::fs::read(dir.join("style.css")).unwrap(), person, "the person's file byte-identical");
+        assert_eq!(status(&dir), vec![" M style.css".to_owned()], "and still only theirs, uncommitted");
+        assert!(git(&dir, &["rev-parse", "--verify", "baaz/s1"]).is_ok(), "the branch keeps the skipped change");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
