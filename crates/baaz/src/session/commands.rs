@@ -46,10 +46,7 @@ impl SessionView {
             }
             self.composer.update(cx, |state, cx| state.set_value("", window, cx));
             self.note_draft(cx);
-            if let Some(queue) = self.runtime.as_mut(cx).start_queue() {
-                queue.sends.push(text);
-            }
-            self.runtime.as_mut(cx).submitting = true;
+            self.runtime.update(cx, |rt, cx| rt.queue_start_send(text, cx));
             return;
         }
         if text.trim().is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() {
@@ -113,10 +110,8 @@ impl SessionRuntime {
     /// Enter does. A browser chat sends its first ask before its provider
     /// has answered (R3; seen live: the ask was dropped).
     pub(crate) fn send_or_queue(&mut self, text: String, cx: &mut Context<Self>) {
-        if let Some(queue) = self.start_queue() {
-            queue.sends.push(text);
-            self.submitting = true;
-            cx.emit(RuntimeEvent::TurnChanged);
+        if self.start_queue().is_some() {
+            self.queue_start_send(text, cx);
             return;
         }
         self.submit(text, cx);
@@ -617,6 +612,8 @@ impl SessionRuntime {
         // composer and the view stops reading busy.
         if let Some(queue) = self.start_queue() {
             let sends = std::mem::take(&mut queue.sends);
+            let bubbles = std::mem::take(&mut queue.bubbles);
+            self.remove_start_bubbles(&bubbles, cx);
             if !sends.is_empty() {
                 self.submitting = false;
                 self.restore_prompt(sends.join("\n\n"), cx);

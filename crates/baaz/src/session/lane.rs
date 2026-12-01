@@ -3137,6 +3137,60 @@ mod tests {
         vc.update(|_, cx| assert!(view.read(cx).rt(cx).held.is_empty()));
     }
 
+    /// docs/90 7.8 (F-009): a message sent while the session is still
+    /// starting shows at once — its bubble, with "Starting…" under it — and
+    /// goes when the start lands (the send folds its own bubble then). A
+    /// failed start or Stop takes the bubble down and hands the words back.
+    #[gpui::test]
+    fn the_first_message_shows_at_enter_while_the_session_starts(cx: &mut gpui::TestAppContext) {
+        let user_texts = |rt: &SessionRuntime| -> Vec<String> {
+            rt.session()
+                .map(|session| {
+                    session.turns.iter().filter_map(|turn| match turn {
+                        aui_protocol::Turn::User { text, .. } => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect()
+                })
+                .unwrap_or_default()
+        };
+        let opening = |cx: &mut gpui::TestAppContext| {
+            cx.new(|_| SessionRuntime::opening("s-start".into(), aui_protocol::PermissionMode::PromptUnmatched, "muse".into(), "/tmp/w-start".into()))
+        };
+        // Lands: the bubble shows at Enter; the start takes it down and
+        // hands the send on.
+        let rt = opening(cx);
+        rt.update(cx, |rt, cx| rt.send_or_queue("hello there".into(), cx));
+        rt.read_with(cx, |rt, _| {
+            assert_eq!(user_texts(rt), vec!["hello there".to_owned()], "shown at Enter");
+            assert!(rt.start_pending() && rt.busy(), "Starting… under it");
+        });
+        let sends = rt.update(cx, |rt, cx| rt.take_start(cx)).expect("a start was pending");
+        assert_eq!(sends, vec!["hello there".to_owned()]);
+        rt.read_with(cx, |rt, _| {
+            assert!(user_texts(rt).is_empty(), "the send folds its own bubble from here");
+            assert!(!rt.start_pending());
+        });
+        // Fails: the bubble goes and the words come back.
+        let rt = opening(cx);
+        rt.update(cx, |rt, cx| rt.send_or_queue("hello again".into(), cx));
+        rt.update(cx, |rt, cx| rt.start_failed("no muse".into(), cx));
+        rt.read_with(cx, |rt, _| {
+            assert!(user_texts(rt).is_empty());
+            assert_eq!(rt.pending_prompt.as_deref(), Some("hello again"));
+            assert!(!rt.busy());
+        });
+        // Stopped while starting: the same.
+        let rt = opening(cx);
+        rt.update(cx, |rt, cx| rt.send_or_queue("third".into(), cx));
+        rt.update(cx, |rt, cx| rt.interrupt(cx));
+        rt.read_with(cx, |rt, _| {
+            assert!(user_texts(rt).is_empty());
+            assert_eq!(rt.pending_prompt.as_deref(), Some("third"));
+            assert!(!rt.busy());
+        });
+    }
+
     #[gpui::test]
     fn steer_interject_reaches_the_provider_with_the_running_turn(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));

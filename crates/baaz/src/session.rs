@@ -912,6 +912,10 @@ struct StartQueue {
     plan: Option<bool>,
     models: bool,
     sends: Vec<String>,
+    /// docs/90 7.8 (F-009): the bubbles those sends show while the start is
+    /// on the wire, by turn id — taken down when the start lands (the send
+    /// folds its own), fails, or is stopped.
+    bubbles: Vec<String>,
 }
 
 /// The centre pane over one session: the transcript list, the composer and
@@ -2817,6 +2821,48 @@ impl SessionRuntime {
         }
     }
 
+    /// docs/90 7.8 (F-009): a send made while the session is still
+    /// starting waits for the start — and shows at once: its bubble folds
+    /// now (a typed `/command` or `!` escape has none; it is not a message),
+    /// with "Starting…" under it ([`Self::start_pending`]). The runtime holds
+    /// the bubble with the turn list it sits in (rule 9).
+    pub(crate) fn queue_start_send(&mut self, text: String, cx: &mut Context<Self>) {
+        let bubble = (!text.starts_with('/') && !text.starts_with('!')).then(|| format!("starting-{}", provider::new_request_id()));
+        let Some(queue) = self.start_queue() else { return };
+        queue.sends.push(text.clone());
+        if let Some(id) = &bubble {
+            queue.bubbles.push(id.clone());
+        }
+        self.submitting = true;
+        if let Some(id) = bubble {
+            // Nothing has spoken for the session yet: the bubble is the
+            // first thing its transcript holds (the provider's header
+            // replaces these facts when it lands).
+            let (agent, cwd) = (baaz_core::handoff::wire_provider(self.provider_kind()), self.workspace.clone());
+            self.store.ensure_live(agent, String::new(), cwd);
+            let landed = self.store.apply_deltas(vec![Delta::TurnStarted {
+                turn: Turn::User { id, text, attachments: Vec::new(), mentions: Vec::new(), timestamp: None },
+            }]);
+            self.announce_landed(&landed, cx);
+        }
+        cx.emit(RuntimeEvent::TurnChanged);
+    }
+
+    /// docs/90 7.8: whether a send waits on the session's start (the status
+    /// row reads "Starting…" under its bubble).
+    pub(crate) fn start_pending(&self) -> bool {
+        matches!(&self.start, StartState::Starting(queue) if !queue.sends.is_empty())
+    }
+
+    /// docs/90 7.8: take the waiting sends' bubbles down.
+    fn remove_start_bubbles(&mut self, bubbles: &[String], cx: &mut Context<Self>) {
+        if bubbles.is_empty() {
+            return;
+        }
+        let landed = self.store.apply_deltas(bubbles.iter().map(|id| Delta::TurnRemoved { turn_id: id.clone() }).collect());
+        self.announce_landed(&landed, cx);
+    }
+
     /// The start's queue, while it is on the wire.
     fn start_queue(&mut self) -> Option<&mut StartQueue> {
         match &mut self.start {
@@ -2859,6 +2905,8 @@ impl SessionRuntime {
         if !queue.sends.is_empty() {
             self.submitting = false;
         }
+        // docs/90 7.8: each send folds its own bubble as it goes now.
+        self.remove_start_bubbles(&queue.bubbles, cx);
         Some(queue.sends)
     }
 }
@@ -2882,6 +2930,7 @@ impl SessionRuntime {
     /// and the sends that waited go back into it.
     pub(crate) fn start_failed(&mut self, message: String, cx: &mut Context<Self>) {
         if let StartState::Starting(queue) = std::mem::replace(&mut self.start, StartState::Failed) {
+            self.remove_start_bubbles(&queue.bubbles, cx);
             if !queue.sends.is_empty() {
                 self.submitting = false;
                 self.restore_prompt(queue.sends.join("\n\n"), cx);

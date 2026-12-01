@@ -1983,6 +1983,10 @@ impl SessionView {
         }
         let row = if self.runtime.read(cx).loading_history {
             status_row("status", "Loading history\u{2026}").lead(StatusLead::Spinner).shimmer(true)
+        } else if self.runtime.read(cx).start_pending() {
+            // docs/90 7.8: the first message shows at Enter; this says it
+            // waits on the session's start (rule 14: no provider name).
+            status_row("status", "Starting\u{2026}").lead(StatusLead::Spinner).shimmer(true)
         } else if self.runtime.read(cx).saving_memories() {
             // The reply is done and the provider is saving memories before
             // it closes the turn (owner 2026-10-30): one quiet line by the
