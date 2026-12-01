@@ -630,3 +630,49 @@ fn a_held_port_is_not_free() {
     assert!(!port_free(port));
     drop(listener);
 }
+
+/// docs/90 5.1 (F-071, F-113): a writer's worktree starts from the lead's
+/// own state — its tracked edit, its untracked file and its unpushed commit,
+/// never the remote's newer commit — and an ignored or oversize file is not
+/// carried but listed. The snapshot is the worktree's base; the lead's
+/// files, index and status are untouched.
+#[test]
+fn a_writer_starts_from_the_dirty_lead_not_the_remote() {
+    let scratch = Scratch::new("lead");
+    let (root, remote_ahead) = project_with_origin(&scratch);
+    std::fs::write(root.join(".gitignore"), "secret.env\n").expect(".gitignore");
+    std::fs::write(root.join("c.txt"), "unpushed\n").expect("c.txt");
+    run(&root, &["add", "-A"]);
+    run(&root, &["commit", "-q", "-m", "unpushed"]);
+    let head = run(&root, &["rev-parse", "HEAD"]);
+    std::fs::write(root.join("a.txt"), "lead edit\n").expect("tracked edit");
+    std::fs::write(root.join("u.txt"), "untracked\n").expect("untracked");
+    std::fs::write(root.join("secret.env"), "KEY=1\n").expect("ignored");
+    std::fs::write(root.join("big.bin"), vec![b'x'; (CARRY_FILE_LIMIT + 1) as usize]).expect("oversize");
+    let status_before = run(&root, &["status", "--porcelain"]);
+
+    let lead = lead_state(&root).expect("lead state");
+    assert_eq!(lead.head, head);
+    assert_ne!(lead.commit, head, "uncommitted work makes a snapshot");
+    assert_eq!(run(&root, &["rev-parse", &format!("{}^", lead.commit)]), head, "the snapshot sits on the lead's HEAD");
+    assert_eq!(lead.carried, vec!["a.txt".to_owned(), "u.txt".to_owned()]);
+    assert!(lead.skipped.contains(&("big.bin".to_owned(), "over 1 MB".to_owned())), "{:?}", lead.skipped);
+    assert!(lead.skipped.contains(&("secret.env".to_owned(), "ignored".to_owned())), "{:?}", lead.skipped);
+    assert_eq!(run(&root, &["status", "--porcelain"]), status_before, "the lead's index and files are untouched");
+
+    let worktree = create(&CreateSpec { base: Some(&lead.commit), ..spec(&scratch.state(), &root, Some("task-1")) }).expect("created");
+    assert_eq!(worktree.base, lead.commit, "the snapshot is the base");
+    let read = |rel: &str| std::fs::read_to_string(worktree.path.join(rel)).ok();
+    assert_eq!(read("a.txt").as_deref(), Some("lead edit\n"), "the tracked edit");
+    assert_eq!(read("u.txt").as_deref(), Some("untracked\n"), "the untracked file");
+    assert_eq!(read("c.txt").as_deref(), Some("unpushed\n"), "the unpushed commit");
+    assert!(read("b.txt").is_none(), "never the remote's newer commit ({remote_ahead})");
+    assert!(read("secret.env").is_none() && read("big.bin").is_none(), "ignored and oversize files stay out");
+    assert_eq!(run(&worktree.path, &["status", "--porcelain"]), "", "the worker starts clean on its base");
+
+    // A clean lead takes no snapshot: the base is its HEAD.
+    let scratch = Scratch::new("lead-clean");
+    let root = project(&scratch);
+    let clean = lead_state(&root).expect("lead state");
+    assert_eq!((clean.commit.as_str(), clean.carried.len()), (clean.head.as_str(), 0));
+}

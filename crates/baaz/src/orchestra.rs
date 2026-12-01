@@ -370,9 +370,12 @@ impl Harness {
             };
             let answer = json!({"task": task.id, "status": task.status.as_str(), "role": task.role.as_str(), "provider": task.provider,
                 "note": if task.status == Status::Waiting { "waits for its after tasks; starts by itself" } else { "starting; task_status shows it, and you are woken when your tasks settle" }});
-            call.answer(Ok(answer));
             if task.status == Status::Queued {
-                let _ = this.update(cx, |this, cx| this.start_worker(task, mode, root, cx));
+                // Answered once the worker is placed, so the answer says what
+                // of this folder's uncommitted work it carries (docs/90 5.1).
+                let _ = this.update(cx, |this, cx| this.start_worker_answering(task, mode, root, Some((call, answer)), cx));
+            } else {
+                call.answer(Ok(answer));
             }
         })
         .detach();
@@ -383,7 +386,19 @@ impl Harness {
     /// in the writer's — then open it in the background, send it the task,
     /// mark it running.
     pub(crate) fn start_worker(&mut self, task: Task, mode: aui_protocol::PermissionMode, root: String, cx: &mut Context<Self>) {
-        let Some(provider_id) = crate::providers::ProviderId::parse_known(&task.provider) else { return };
+        self.start_worker_answering(task, mode, root, None, cx);
+    }
+
+    /// [`Self::start_worker`], answering `delegate`'s call (with its prepared
+    /// answer) once the worker is placed: a writer's worktree adds what of
+    /// the lead's uncommitted work it carries and what it left out.
+    fn start_worker_answering(&mut self, task: Task, mode: aui_protocol::PermissionMode, root: String, pending: Option<(PaneCall, Value)>, cx: &mut Context<Self>) {
+        let Some(provider_id) = crate::providers::ProviderId::parse_known(&task.provider) else {
+            if let Some((call, answer)) = pending {
+                call.answer(Ok(answer));
+            }
+            return;
+        };
         let project = self.session_list.read(cx).projects.resolve(Some(&root), None).map(|p| p.id.clone());
         let prefix = crate::layout::Layout::get(cx).worktree_branch_prefix();
         let isolated = crate::runtime::state_isolated();
@@ -395,42 +410,35 @@ impl Harness {
                     let all = with_db(|conn| crate::db::tasks::load_all(conn).unwrap_or_default()).unwrap_or_default();
                     let mut task = task;
                     match core::place_for(&task, &all, &root_bg) {
-                        core::Place::Folder(folder) => (task, folder, None),
+                        core::Place::Folder(folder) => (task, folder, None, None),
                         core::Place::NewWorktree if isolated || !baaz_core::worktrees::in_git_repository(std::path::Path::new(&root_bg)) => {
                             // No git (or a capture): the writer shares the
                             // root, and its verdict will say so.
                             crate::baaz_log!("orchestra: {} works in the root (no worktree here)", task.id);
-                            (task, root_bg, None)
+                            (task, root_bg, None, None)
                         }
-                        core::Place::NewWorktree => {
-                            let short: String = task.id.trim_start_matches("task-").chars().take(8).collect();
-                            let made = baaz_core::worktrees::create(&baaz_core::worktrees::CreateSpec {
-                                state_dir: &crate::store::support_dir(),
-                                project_root: std::path::Path::new(&root_bg),
-                                project_id: project_bg.as_deref(),
-                                branch_prefix: &prefix,
-                                name: Some(&format!("task-{short}")),
-                                base: None,
-                            });
-                            match made {
-                                Ok(worktree) => {
-                                    let folder = worktree.path.to_string_lossy().into_owned();
-                                    task.worktree = Some(folder.clone());
-                                    task.base = Some(worktree.base.clone());
-                                    let saved = task.clone();
-                                    with_db(move |conn| crate::db::tasks::save(conn, &saved));
-                                    (task, folder, Some(worktree))
-                                }
-                                Err(why) => {
-                                    crate::baaz_log!("orchestra: no worktree for {} ({why}); it works in the root", task.id);
-                                    (task, root_bg, None)
-                                }
+                        core::Place::NewWorktree => match cut_writer_worktree(&mut task, &crate::store::support_dir(), std::path::Path::new(&root_bg), project_bg.as_deref(), &prefix) {
+                            Ok((worktree, carried)) => {
+                                let saved = task.clone();
+                                with_db(move |conn| crate::db::tasks::save(conn, &saved));
+                                let folder = worktree.path.to_string_lossy().into_owned();
+                                (task, folder, Some(worktree), Some(carried))
                             }
-                        }
+                            Err(why) => {
+                                crate::baaz_log!("orchestra: no worktree for {} ({why}); it works in the root", task.id);
+                                (task, root_bg, None, None)
+                            }
+                        },
                     }
                 })
                 .await;
-            let (task, workspace, worktree) = placed;
+            let (task, workspace, worktree, carried) = placed;
+            if let Some((call, mut answer)) = pending {
+                if let (Some(carried), Some(object)) = (carried, answer.as_object_mut()) {
+                    object.insert("worktree".into(), carried);
+                }
+                call.answer(Ok(answer));
+            }
             let _ = this.update(cx, move |this, cx| {
                 if let Some(worktree) = worktree {
                     this.run_worktree_setup_for(worktree, cx);
@@ -1001,6 +1009,39 @@ impl Harness {
     }
 }
 
+/// Cut a writer's worktree from its lead's current state (docs/90 5.1,
+/// D18): the lead folder's `HEAD` plus a snapshot of its uncommitted work
+/// ([`baaz_core::worktrees::lead_state`]), never `origin`. Sets the task's
+/// `worktree` and `base` (the snapshot: what the done-check and `task_land`
+/// measure from) and returns the worktree with the tool result's account of
+/// what was carried and what was left out. Blocking.
+pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, root: &std::path::Path, project: Option<&str>, prefix: &str) -> Result<(baaz_core::worktrees::Worktree, Value), String> {
+    let lead = baaz_core::worktrees::lead_state(root)?;
+    let short: String = task.id.trim_start_matches("task-").chars().take(8).collect();
+    let worktree = baaz_core::worktrees::create(&baaz_core::worktrees::CreateSpec {
+        state_dir,
+        project_root: root,
+        project_id: project,
+        branch_prefix: prefix,
+        name: Some(&format!("task-{short}")),
+        base: Some(&lead.commit),
+    })?;
+    task.worktree = Some(worktree.path.to_string_lossy().into_owned());
+    task.base = Some(worktree.base.clone());
+    let skipped: Vec<Value> = lead.skipped.iter().map(|(path, why)| json!({"path": path, "why": why})).collect();
+    let mut carried = json!({
+        "branch": worktree.branch,
+        "from": lead.head,
+        "carried": lead.carried,
+        "skipped": skipped,
+        "note": if lead.carried.is_empty() { "cut from this folder's HEAD; there was no uncommitted work to carry" } else { "cut from this folder's HEAD plus its uncommitted work (carried); the worker is judged and landed only on what it changes after that" },
+    });
+    if lead.skipped_more > 0 {
+        carried["skipped_more"] = json!(lead.skipped_more);
+    }
+    Ok((worktree, carried))
+}
+
 /// The verdict on `task` (blocking): the task with its new status and
 /// verdict, and — for the one automatic fix-up — the message to its worker.
 pub(crate) fn judge(mut task: Task) -> (Task, Option<String>) {
@@ -1448,7 +1489,7 @@ impl Harness {
                 };
                 let worktree = baaz_core::worktrees::by_path(&crate::store::support_dir(), std::path::Path::new(&folder));
                 let branch = worktree.as_ref().map(|w| w.branch.clone()).or_else(|| baaz_core::git_ops::read_tree(std::path::Path::new(&folder)).map(|g| g.branch)).unwrap_or_default();
-                items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, worktree });
+                items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base: task.base.clone(), worktree });
                 found.push(task);
             }
             let root_path = std::path::Path::new(&root);
@@ -1872,5 +1913,93 @@ mod needs_you_tests {
         passed.status = Status::Passed;
         let (rows, _) = workers_view(&[passed], 0, &waiting);
         assert_eq!(rows[0].state, aui::transcript::WorkerState::Passed, "only a running task asks");
+    }
+}
+
+#[cfg(test)]
+mod writer_base_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git").current_dir(dir).args(args).output().expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// docs/90 5.1 (F-071): a writer is cut from its dirty lead's snapshot;
+    /// `task.base` is that snapshot (what the done-check and `task_land`
+    /// measure from), and the delegate answer lists what was carried and
+    /// what was left out.
+    #[test]
+    fn a_writers_base_is_the_snapshot_of_its_dirty_lead() {
+        let dir = std::env::temp_dir().join(format!("baaz-writer-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lead")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (root, state) = (dir.join("lead"), dir.join("state"));
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "user.email", "t@example.invalid"]);
+        git(&root, &["config", "user.name", "T"]);
+        std::fs::write(root.join(".gitignore"), "dist/\n").unwrap();
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "first"]);
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        std::fs::write(root.join("plan.md"), "the approved plan\n").unwrap();
+        std::fs::create_dir_all(root.join("dist")).unwrap();
+        std::fs::write(root.join("dist/out.js"), "built\n").unwrap();
+
+        let mut task = queued_writer();
+        let (worktree, carried) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
+        let base = task.base.clone().expect("a base");
+        assert_ne!(base, head, "the base is a snapshot, not HEAD");
+        assert_eq!(git(&root, &["rev-parse", &format!("{base}^")]), head);
+        assert_eq!(worktree.base, base);
+        assert_eq!(task.worktree.as_deref(), Some(worktree.path.to_string_lossy().as_ref()));
+        assert_eq!(std::fs::read_to_string(worktree.path.join("plan.md")).unwrap(), "the approved plan\n", "the worker sees the approved plan");
+        assert_eq!(carried["carried"], json!(["plan.md"]));
+        assert_eq!(carried["skipped"], json!([{"path": "dist/", "why": "ignored"}]));
+        assert_eq!(carried["from"], json!(head));
+        baaz_core::db::close(baaz_core::db::path_in(&state));
+        let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &worktree.path.to_string_lossy()]).output();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn queued_writer() -> Task {
+        Task {
+            id: "task-0123456789".into(),
+            lead_session: "lead".into(),
+            lead_provider: "claude-code".into(),
+            worker_session: None,
+            provider: "codex".into(),
+            model: None,
+            parent: None,
+            depth: 1,
+            role: Role::Writer,
+            worktree: None,
+            status: Status::Queued,
+            title: "Build packs".into(),
+            prompt: String::new(),
+            inputs: Vec::new(),
+            criteria: Vec::new(),
+            check: None,
+            scope: Vec::new(),
+            verdict: None,
+            report: None,
+            budget: Budget::default(),
+            used_tokens: 0,
+            generation: 0,
+            after: Vec::new(),
+            watched: false,
+            past_workers: Vec::new(),
+            base: None,
+            fixups: 0,
+            stall: None,
+            prodded: None,
+            created_at: 0,
+            updated_at: 0,
+            started_at: None,
+        }
     }
 }

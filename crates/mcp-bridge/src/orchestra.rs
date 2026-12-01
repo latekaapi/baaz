@@ -44,7 +44,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "delegate",
-            "Hand a task to another agent, which works in its own session the person can watch: \"write this with Sonnet\", \"have Codex review it\", \"use Muse to import them\", \"do these in parallel\". A writer gets its own worktree; a reviewer reads, changing nothing and writing no file: its findings come back in its report, which a task chained after it receives. Give 2-5 acceptance criteria from the person's words; Baaz checks the work before it counts as done. Use after to chain tasks (the next starts when the previous passes, with its report and branch). You are woken once when your tasks settle.",
+            "Hand a task to another agent, which works in its own session the person can watch: \"write this with Sonnet\", \"have Codex review it\", \"use Muse to import them\", \"do these in parallel\". A writer gets its own worktree, cut from this folder as it is now (your uncommitted work included); a reviewer reads, changing nothing and writing no file: its findings come back in its report, which a task chained after it receives. Give 2-5 acceptance criteria from the person's words; Baaz checks the work before it counts as done. Use after to chain tasks (the next starts when the previous passes, with its report and branch). You are woken once when your tasks settle.",
             json!({"type": "object", "required": ["task", "provider"], "properties": {
                 "task": {"type": "string", "description": "What the worker should do, complete enough to act on alone."},
                 "title": {"type": "string", "description": "A few words for the sidebar."},
@@ -77,7 +77,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "task_land",
-            "Merge passed tasks' branches into this branch one at a time, running the check after each; stops at a conflict with the files named (never resolves it). Each worktree is saved to a ref before it is removed.",
+            "Land passed tasks into this folder's branch one at a time, one commit each holding only that task's own change, running the check after each. Your uncommitted work stays as it is; a task that changed one of those files is refused with the files named, and a conflict stops with the files named (never resolved). Each worktree is saved to a ref before it is removed.",
             json!({"type": "object", "required": ["tasks"], "properties": {"tasks": {"type": "array", "items": {"type": "string"}}}}),
         ),
         def(

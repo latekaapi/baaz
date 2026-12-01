@@ -8,6 +8,9 @@
 //! commit it was cut from and its block of ten ports; the session row's
 //! `worktree_id` ties the two once the session has an id.
 //!
+//! * **A writer's worktree** (docs/90 5.1) is cut instead from its lead's
+//!   [`lead_state`]: the lead folder's `HEAD` plus a snapshot commit of its
+//!   uncommitted work, never `origin`.
 //! * **Made with `git worktree add -b`**, never `-B`: an existing branch of
 //!   that name is an error, not a reset. Then locked, so `git worktree
 //!   prune` never drops it while its folder is away.
@@ -238,6 +241,101 @@ pub fn resolve_base(root: &Path) -> Result<Base, String> {
     let commit = git_ok(root, &["rev-parse", "--verify", "HEAD^{commit}"])
         .map_err(|_| "The project has no commit to start a worktree from.".to_owned())?;
     Ok(Base { commit, label: "HEAD".to_owned() })
+}
+
+// ------------------------------------------------------ the lead's state
+
+/// An untracked file larger than this is not carried into a writer's
+/// worktree (docs/90 5.1).
+pub const CARRY_FILE_LIMIT: u64 = 1024 * 1024;
+/// The untracked files carried into a writer's worktree, in all.
+pub const CARRY_TOTAL_LIMIT: u64 = 20 * 1024 * 1024;
+/// How many skipped paths a [`LeadState`] names; the rest are counted.
+const SKIPPED_LISTED: usize = 50;
+
+/// The lead folder's state as a writer's worktree starts from it (docs/90
+/// 5.1, D18): its `HEAD` (unpushed commits included, never `origin`) and,
+/// when it has uncommitted work, a snapshot commit on that `HEAD` holding
+/// it. The snapshot is the worker's base and what it is judged and landed
+/// against; it never lands itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeadState {
+    /// The lead's `HEAD`.
+    pub head: String,
+    /// The snapshot commit (parent [`Self::head`]), or `head` itself when
+    /// nothing was carried.
+    pub commit: String,
+    /// Repository-relative paths carried: tracked changes, then untracked
+    /// files.
+    pub carried: Vec<String>,
+    /// Paths left out, each with why (`ignored`, `over 1 MB`, `over the
+    /// 20 MB total`), at most [`SKIPPED_LISTED`] of them.
+    pub skipped: Vec<(String, String)>,
+    /// How many more were left out than [`Self::skipped`] names.
+    pub skipped_more: usize,
+}
+
+/// Capture the lead folder's state ([`LeadState`]) without touching its
+/// files, its index or its stash: a temporary index copied from the real
+/// one takes the tracked changes (`add -u`) and the untracked files git
+/// does not ignore, each under [`CARRY_FILE_LIMIT`] and
+/// [`CARRY_TOTAL_LIMIT`] in all (`git stash create` would leave untracked
+/// files out); `write-tree`, then a commit of it on `HEAD` written as Baaz.
+/// Ignored files are listed as skipped (a folder git ignores whole is one
+/// entry). Blocks.
+pub fn lead_state(folder: &Path) -> Result<LeadState, String> {
+    let top = PathBuf::from(git_ok(folder, &["rev-parse", "--show-toplevel"]).map_err(|_| format!("{} is not a git repository.", folder.display()))?);
+    let head = git_ok(&top, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(|_| "The project has no commit to start a worktree from.".to_owned())?;
+    let mut skipped: Vec<(String, String)> = Vec::new();
+    let mut carried_untracked: Vec<String> = Vec::new();
+    let untracked = git(&top, &["ls-files", "-z", "--others", "--exclude-standard"], GIT_TIMEOUT).filter(|done| done.ok).ok_or("git ls-files failed")?;
+    let mut total = 0u64;
+    for rel in untracked.text.split('\0').filter(|path| !path.is_empty()) {
+        let Ok(meta) = std::fs::symlink_metadata(top.join(rel)) else { continue };
+        let size = if meta.file_type().is_symlink() { 0 } else { meta.len() };
+        if size > CARRY_FILE_LIMIT {
+            skipped.push((rel.to_owned(), "over 1 MB".to_owned()));
+        } else if total + size > CARRY_TOTAL_LIMIT {
+            skipped.push((rel.to_owned(), "over the 20 MB total".to_owned()));
+        } else {
+            total += size;
+            carried_untracked.push(rel.to_owned());
+        }
+    }
+    if let Some(ignored) = git(&top, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], GIT_TIMEOUT).filter(|done| done.ok) {
+        skipped.extend(ignored.text.split('\0').filter(|path| !path.is_empty()).map(|rel| (rel.to_owned(), "ignored".to_owned())));
+    }
+    let index = PathBuf::from(git_ok(&top, &["rev-parse", "--git-path", "index"])?);
+    let index = if index.is_absolute() { index } else { top.join(index) };
+    let temp = index.with_file_name(format!("baaz-lead-{}.index", uuid::Uuid::new_v4().simple()));
+    if index.is_file() {
+        std::fs::copy(&index, &temp).map_err(|error| format!("{}: {error}", temp.display()))?;
+    }
+    // Literal: a file called `*.txt` is that file, never a glob.
+    let env = [("GIT_INDEX_FILE", temp.as_os_str()), ("GIT_LITERAL_PATHSPECS", std::ffi::OsStr::new("1"))];
+    let timeout = GIT_TIMEOUT;
+    let tree = crate::checkpoints::git_in(&top, &["add", "-u"], &env, None, timeout)
+        .and_then(|_| {
+            if carried_untracked.is_empty() {
+                return Ok(String::new());
+            }
+            let list = carried_untracked.join("\0");
+            crate::checkpoints::git_in(&top, &["add", "--pathspec-from-file=-", "--pathspec-file-nul", "--"], &env, Some(&list), timeout)
+        })
+        .and_then(|_| crate::checkpoints::git_in(&top, &["write-tree"], &env, None, timeout));
+    let _ = std::fs::remove_file(&temp);
+    let tree = tree?;
+    let head_tree = git_ok(&top, &["rev-parse", &format!("{head}^{{tree}}")])?;
+    let skipped_more = skipped.len().saturating_sub(SKIPPED_LISTED);
+    skipped.truncate(SKIPPED_LISTED);
+    if tree == head_tree {
+        return Ok(LeadState { commit: head.clone(), head, carried: Vec::new(), skipped, skipped_more });
+    }
+    let commit = crate::checkpoints::commit_tree(&top, &tree, Some(&head), "baaz: the lead's working tree, as a worker's base")?;
+    let changed = git_ok(&top, &["diff-tree", "-r", "--no-renames", "--name-only", "-z", &head, &commit])?;
+    let mut carried: Vec<String> = changed.split('\0').filter(|path| !path.is_empty() && !carried_untracked.iter().any(|u| u == path)).map(str::to_owned).collect();
+    carried.extend(carried_untracked);
+    Ok(LeadState { head, commit, carried, skipped, skipped_more })
 }
 
 // ---------------------------------------------------------------- create
