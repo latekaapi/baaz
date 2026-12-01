@@ -328,6 +328,13 @@ pub enum ProviderTrait {
     /// ([`crate::Command::SetGoal`]): it keeps working toward it and
     /// reports its own progress (docs/85 15.1).
     GoalCommand,
+    /// With [`Self::GoalCommand`]: setting its goal wakes a goal turn of its
+    /// own, a message sent while that turn runs waits in its queue rather
+    /// than joining it, and pausing the goal ends the running goal turn by
+    /// itself (Muse, probed in docs/90-evidence/3.8). So a goal set by the
+    /// person's message is set once that message's turn has finished, and
+    /// a Pause sends the pause alone (docs/90 3.9, F-118).
+    GoalQueuesMessages,
     /// It takes a goal as its own `/goal <condition>` message and keeps
     /// working until it judges it met; nothing on its stream says so, so
     /// the app checks after each turn (docs/85 15.1).

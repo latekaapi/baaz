@@ -70,6 +70,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         // Its own goal, set / paused / resumed / cleared by `goal/*`
         // (docs/90 3.8).
         ProviderTrait::GoalCommand,
+        ProviderTrait::GoalQueuesMessages,
     ],
     capabilities: |version| crate::capabilities_for_version(version.unwrap_or(crate::MUSE_MCP_VERSION_FLOOR)),
     command_env: None,

@@ -752,3 +752,169 @@ fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut g
     assert_eq!(crate::overlays::Command::parse_line("/goal pause"), Some((crate::overlays::Command::Goal, "pause")));
     cleanup(&root, state);
 }
+
+/// A Muse turn `id` of `session`: its start (`turn/started`), or its reply
+/// and end (`item/completed`, `turn/completed`), as wire frames.
+fn muse_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext, session: &str, id: &str, end: Option<&str>) {
+    let frames = match end {
+        None => vec![crate::session::wire_note("turn/started", session, serde_json::json!({"turnId": id, "commandId": id}))],
+        Some(text) => vec![
+            crate::session::wire_note("item/completed", session, serde_json::json!({"item": {"itemId": format!("{id}-reply"), "kind": "agentMessage", "turnId": id, "revision": 1, "status": "completed", "text": text}})),
+            crate::session::wire_note("turn/completed", session, serde_json::json!({"turnId": id, "terminal": "completed"})),
+        ],
+    };
+    for frame in frames {
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.apply(frame, cx)));
+    }
+    vc.run_until_parked();
+}
+
+/// The 3.8 probe's goal turn (docs/90-evidence/3.8/frames.ndjson, step A:
+/// what Muse sent after `goal/set` woke its turn), as frames of `session`:
+/// everything up to its end, and the end itself.
+fn muse_goal_turn_frames(session: &str) -> (Vec<serde_json::Value>, serde_json::Value) {
+    const PROBE_SESSION: &str = "01a22e51-eb6d-7593-971e-9d2024cf2064";
+    const GOAL_TURN: &str = "01a22e51-ee4d-7632-852e-d61cd9e732b8";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/90-evidence/3.8/frames.ndjson");
+    let text = std::fs::read_to_string(path).expect("the 3.8 probe frames");
+    let frames: Vec<serde_json::Value> = text
+        .lines()
+        .filter(|line| line.starts_with('{') && line.contains(GOAL_TURN))
+        .filter(|line| !line.contains("\"result\":"))
+        .map(|line| serde_json::from_str(&line.replace(PROBE_SESSION, session)).expect("a frame"))
+        .collect();
+    let end = frames.iter().position(|f| f["method"] == "turn/completed").expect("the turn ends");
+    assert!(frames[0]["method"] == "turn/started", "{}", frames[0]);
+    (frames[..end].to_vec(), frames[end].clone())
+}
+
+/// docs/90 3.9 (F-118): on Muse a goal set by the person's message is sent
+/// once — the message as its own turn, and Muse's goal set only once that
+/// turn has finished, so nothing waits queued behind Muse's goal turn.
+/// Pause is `goal/pause` and nothing else (no stop, no retract, no send)
+/// and keeps what was spent; so do Resume and a relaunch. Stop on the pill
+/// likewise sends only the clear, and nothing when Muse never had it. The
+/// goal turn is the 3.8 probe's own frames.
+#[gpui::test]
+fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-muse-once");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+    let rt = runtime_of(&baaz, vc);
+    let message = "Add the headers and keep going until every .ts file under src/ starts with a one-line comment";
+    let condition = "every .ts file under src/ starts with a one-line comment";
+    let submitted = |sent: &super::undo::Sent| sent_texts(sent).iter().filter(|s| s.as_str() == message).count();
+    let goal_lines = |sent: &super::undo::Sent| sent_texts(sent).into_iter().filter(|s| s.starts_with("goal") || s.starts_with("interrupt:")).collect::<Vec<_>>();
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal(message.into(), cx)));
+    vc.run_until_parked();
+    assert_eq!(submitted(&sent), 1, "the person's message goes once, as its own turn");
+    assert!(goal_lines(&sent).is_empty(), "Muse's goal waits for that turn: set now, it would run first and queue the message");
+    muse_turn(&rt, vc, &session, "t-msg-1", None);
+    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "the message's turn runs");
+    muse_turn(&rt, vc, &session, "t-msg-1", Some("Two files have their header."));
+    assert_eq!(goal_lines(&sent), vec![format!("goal:{condition}")], "set once the message finished");
+    // Muse's goal turn, as the probe saw it.
+    let (frames, end) = muse_goal_turn_frames(&session);
+    for frame in frames {
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.apply(frame, cx)));
+    }
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "Muse's goal turn runs");
+    assert_eq!(submitted(&sent), 1, "no second copy of the message");
+    // 20 minutes into the goal.
+    vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal.as_mut().unwrap().started_at -= 20 * 60_000));
+    let pill = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            let rt = rt.read(cx);
+            let goal = rt.goal.clone().expect("a goal");
+            let model = crate::session::goals::pill_model(&goal, baaz_core::clock::now_ms() as i64, rt.store_totals()).expect("a pill");
+            (model.turns, model.tokens.to_string(), model.elapsed.to_string())
+        })
+    };
+    let working = pill(vc);
+    // 143,923: the probe turn's last cumulative `session/tokenUsage`.
+    assert_eq!(working, (1, "143k".to_owned(), "20m".to_owned()), "the message's turn counted, the goal turn's tokens so far");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.pause_goal(Some("Paused by you.".into()), cx)));
+    vc.run_until_parked();
+    assert_eq!(goal_lines(&sent), vec![format!("goal:{condition}"), format!("goal-paused:{condition}")], "the pause alone: no stop, no retract");
+    assert_eq!(submitted(&sent), 1, "nothing sent by the pause");
+    let paused = pill(vc);
+    assert_eq!((paused.0, paused.1.as_str()), (2, "143k"), "the goal turn counted at the pause, its tokens kept (F-118: 0)");
+    assert_eq!(paused.2, "20m");
+    // Muse ends its goal turn itself (probed); the numbers stay.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.apply(end, cx)));
+    vc.run_until_parked();
+    assert_eq!(pill(vc), paused, "the turn's end after the pause changes nothing");
+    assert_eq!(submitted(&sent), 1);
+    // A relaunch: the row the runtime opens over has the same numbers.
+    let workspace = vc.update(|_, cx| baaz.read(cx).session_workspace(&session, cx));
+    let reopened = vc.update(|_, cx| cx.new(|_| SessionRuntime::new(session.clone(), "muse".into(), workspace.clone())));
+    let restored = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal came back");
+    let model = crate::session::goals::pill_model(&restored, baaz_core::clock::now_ms() as i64, 0).expect("its pill");
+    assert_eq!((model.turns, model.tokens.to_string(), model.elapsed.to_string()), paused, "a relaunch keeps what was spent");
+    // Resume: Muse's goal again; the ceilings start over, the pill does not.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.resume_goal(cx)));
+    vc.run_until_parked();
+    assert_eq!(goal_lines(&sent).last().map(String::as_str), Some(format!("goal:{condition}").as_str()));
+    assert_eq!(pill(vc), paused, "Resume keeps the turns, tokens and time");
+    let goal = goal_of(&rt, vc);
+    assert_eq!(goal.over_limit(goal.started_at), None, "the ceilings count the new run only");
+    // Stop on the pill: the clear alone.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    vc.run_until_parked();
+    assert_eq!(goal_lines(&sent).last().map(String::as_str), Some("goal:clear"));
+    assert!(!goal_lines(&sent).iter().any(|s| s.starts_with("interrupt:")), "{:#?}", goal_lines(&sent));
+    assert_eq!(submitted(&sent), 1);
+    // A Pause, then a Stop, while the message's own turn runs: Muse never
+    // had the goal, so nothing at all is sent and the turn runs on.
+    let before = goal_lines(&sent).len();
+    let again = "Tidy it and keep going until the README lists every script";
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal(again.into(), cx)));
+    vc.run_until_parked();
+    muse_turn(&rt, vc, &session, "t-msg-3", None);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.pause_goal(Some("Paused by you.".into()), cx)));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    vc.run_until_parked();
+    assert_eq!(goal_lines(&sent).len(), before, "nothing for a goal Muse never had: {:#?}", goal_lines(&sent));
+    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "the person's turn runs on");
+    muse_turn(&rt, vc, &session, "t-msg-3", Some("Listed."));
+    assert_eq!(goal_lines(&sent).len(), before, "a stopped goal is never set");
+    cleanup(&root, state);
+}
+
+/// docs/90 3.9: Muse's held goal waits for the check named in the
+/// condition. Passing already, the goal is met without ever waking a goal
+/// turn (nothing to clear); failing, Muse's goal is set (no message of
+/// Baaz's: Muse works on by itself).
+#[gpui::test]
+fn a_muse_goal_held_for_its_check_is_set_only_when_the_check_fails(cx: &mut gpui::TestAppContext) {
+    for (check, expect) in [("true", GoalState::Met), ("false", GoalState::Running)] {
+        let state = lane_state(&format!("goal-muse-check-{check}"));
+        let root = folder(&state.2, true);
+        let (factory, sent) = recording_factory_numbered(true);
+        let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
+        let rt = runtime_of(&baaz, vc);
+        let message = format!("Write it and keep going until `{check}` passes");
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal(message.clone(), cx)));
+        vc.run_until_parked();
+        muse_turn(&rt, vc, &session, "t-msg-1", None);
+        muse_turn(&rt, vc, &session, "t-msg-1", Some("Done."));
+        for _ in 0..50 {
+            if goal_of(&rt, vc).last_check.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            vc.run_until_parked();
+        }
+        let seen = sent_texts(&sent);
+        let goal_lines: Vec<&String> = seen.iter().filter(|s| s.starts_with("goal")).collect();
+        assert_eq!(goal_of(&rt, vc).state, expect, "{check}");
+        match expect {
+            GoalState::Met => assert!(goal_lines.is_empty(), "met before Muse had it: nothing set, nothing cleared: {seen:#?}"),
+            _ => assert_eq!(goal_lines, vec![&format!("goal:`{check}` passes")], "{seen:#?}"),
+        }
+        assert!(!seen.iter().any(|s| s.starts_with("Baaz ran") || s.starts_with("Keep going")), "{seen:#?}");
+        cleanup(&root, state);
+    }
+}

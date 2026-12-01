@@ -118,7 +118,9 @@ impl Harness {
             // word, never on a turn's end (F-062): Codex says `complete`
             // (`SessionRuntime::provider_goal_status`) and works on by itself
             // until then.
-            None if provider.has(provider::ProviderTrait::GoalCommand) => {}
+            // On Muse its goal, held for this judgement, goes now (docs/90
+            // 3.9).
+            None if provider.has(provider::ProviderTrait::GoalCommand) => runtime.update(cx, |rt, cx| rt.send_native_pending(cx)),
             // Claude Code's word is in its own session file.
             None if provider.has(provider::ProviderTrait::GoalSlashCommand) => self.read_native_goal_verdict(runtime, goal, cx),
             None => self.run_goal_evaluator(runtime, goal, reply, cx),

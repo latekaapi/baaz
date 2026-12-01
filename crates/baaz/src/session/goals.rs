@@ -6,7 +6,11 @@
 //! How a goal reaches the provider:
 //! * [`provider::ProviderTrait::GoalCommand`] (Codex, Muse since docs/90
 //!   3.8): `SetGoal` with the goal's words; the provider keeps working
-//!   toward it and wakes its own turns.
+//!   toward it and wakes its own turns. On Muse
+//!   ([`provider::ProviderTrait::GoalQueuesMessages`], docs/90 3.9) a goal
+//!   set by the person's message is set once that message's turn has
+//!   finished (held here until then, like Claude Code's `/goal`): set
+//!   first, its goal turn ran and the message waited queued behind it.
 //! * [`provider::ProviderTrait::GoalSlashCommand`] (Claude Code): its own
 //!   `/goal <words>` message, sent once the person's message that set it
 //!   has finished (held here until then, so a Stop can still drop it: the
@@ -135,7 +139,12 @@ impl SessionRuntime {
         self.goal = Some(goal);
         self.goal_offer = None;
         self.save_goal(cx);
-        if provider.has(provider::ProviderTrait::GoalCommand) {
+        // docs/90 3.9 (F-118): on Muse the person's message goes first, as
+        // its own turn, and the goal is set when it has finished: Muse's
+        // goal turn then starts on an idle session (the probed case) and
+        // nothing waits queued behind it.
+        let held_command = provider.has(provider::ProviderTrait::GoalQueuesMessages) && first.is_some();
+        if provider.has(provider::ProviderTrait::GoalCommand) && !held_command {
             self.send_goal_command(Some(native_text.clone()), false, cx);
         }
         // A provider whose own goal wakes its turn (Codex, Muse: probed in
@@ -144,6 +153,7 @@ impl SessionRuntime {
         let wakes_itself = provider.has(provider::ProviderTrait::GoalCommand) || provider.has(provider::ProviderTrait::GoalSlashCommand);
         let opening = first.unwrap_or_else(|| if wakes_itself { String::new() } else { work_toward_text(&condition) });
         let slash = provider.has(provider::ProviderTrait::GoalSlashCommand).then(|| format!("/goal {native_text}"));
+        let held = if held_command { Some(native_text) } else { slash.clone() };
         if opening.is_empty() {
             // Typed: the provider's own goal is the first message, and it
             // works on until it judges the goal met (probed: "Goal set: …",
@@ -156,7 +166,7 @@ impl SessionRuntime {
             // After the person's message, held here until it finishes
             // ([`Self::goal_turn_ended`]), so Stop can drop it.
             if let Some(goal) = self.goal.as_mut() {
-                goal.native_pending = slash;
+                goal.native_pending = held;
             }
         }
         cx.emit(RuntimeEvent::BannerChanged);
@@ -183,14 +193,22 @@ impl SessionRuntime {
     pub(super) fn goal_turn_ended(&mut self, turn_id: &str, meta: &aui_protocol::TurnMeta, cx: &mut Context<Self>) {
         // A goal waiting for the person is judged again by the turn that
         // follows their answer to a card (docs/90 3.3).
+        let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
         let Some(goal) = self.goal.as_mut().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
         if goal.last_turn.as_deref() == Some(turn_id) {
+            // Counted already (a Pause banked it), and resumed before it
+            // ended: Muse's goal goes now, unjudged.
+            if goal_command {
+                self.send_native_pending(cx);
+            }
             return;
         }
         // The person's message that set the goal finished: the provider's
-        // own goal goes now.
-        if let Some(slash) = goal.native_pending.take() {
-            self.send_or_queue(slash, cx);
+        // own goal goes now. Muse's waits for the judgement
+        // ([`Self::settle_goal`]): a check that already passes meets the
+        // goal without waking a goal turn.
+        if !goal_command {
+            self.send_native_pending(cx);
         }
         let session_total = self.store.side().totals.total_tokens;
         let Some(goal) = self.goal.as_mut() else { return };
@@ -203,45 +221,71 @@ impl SessionRuntime {
         cx.emit(SessionEvent::GoalTurnEnded);
     }
 
-    /// Pause: the turn stops and nothing more is sent until Resume.
+    /// Pause: nothing more is sent until Resume, and the person's own
+    /// words are never taken back (docs/90 3.9, F-118). What the running
+    /// turn spent so far stays the goal's.
+    ///
+    /// On Muse ([`provider::ProviderTrait::GoalQueuesMessages`]) the pause
+    /// is `goal/pause` alone: it ends Muse's goal turn itself (probed), and
+    /// a stop beside it once retracted that turn and released the
+    /// person's queued message. A goal not set on Muse yet (its message's
+    /// turn still runs) sends nothing. Elsewhere the running turn ends
+    /// without a retract.
     pub(crate) fn pause_goal(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
+        let running_turn = self.running.as_ref().map(|r| r.turn_id.clone());
+        let session_total = self.store.side().totals.total_tokens;
         let Some(goal) = self.goal.as_mut().filter(|g| g.state.active() || g.state == GoalState::WaitingForYou) else { return };
+        if goal.state == GoalState::Running {
+            goal.bank_run(session_total, running_turn.as_deref());
+        }
         goal.state = GoalState::Paused;
         goal.reason = reason;
         let native = goal.native_text();
+        let held = goal.native_pending.is_some();
         self.save_goal(cx);
-        if self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
+        let provider = self.provider_kind();
+        if provider.has(provider::ProviderTrait::GoalCommand) && !held {
             self.send_goal_command(Some(native), true, cx);
         }
-        if self.turn_running() {
-            self.interrupt(cx);
+        if self.turn_running() && !provider.has(provider::ProviderTrait::GoalQueuesMessages) {
+            self.stop_turn_without_retract(cx);
         }
         cx.emit(RuntimeEvent::BannerChanged);
         cx.emit(SessionEvent::GoalChanged);
     }
 
     /// Resume a paused (or budget-reached, or blocked) goal: the ceiling
-    /// starts over from now, and the next turn goes.
+    /// starts over from now, and the next turn goes. The pill's turns,
+    /// tokens and time carry on (docs/90 3.9).
     pub(crate) fn resume_goal(&mut self, cx: &mut Context<Self>) {
+        let session_total = self.store.side().totals.total_tokens;
+        let turn_running = self.turn_running();
         let Some(goal) = self.goal.as_mut().filter(|g| GoalState::resumable(g)) else { return };
+        goal.start_run(now());
         goal.state = GoalState::Running;
         goal.reason = None;
         goal.resume_at = None;
-        goal.started_at = now();
-        goal.tokens = 0;
-        goal.provider_tokens = None;
         goal.same_failures = 0;
-        goal.totals_mark = Some(self.store.side().totals.total_tokens);
+        goal.totals_mark = Some(session_total);
         let (native, text) = (goal.native_text(), goal.continue_text(None));
         // Paused before the message that set it finished: the provider's
         // own goal was never sent, so it goes now, as the next turn.
         let pending = goal.native_pending.take();
-        self.save_goal(cx);
-        if self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
+        let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
+        if goal_command && pending.is_some() && turn_running {
+            // Muse: the message's turn still runs; its end sets the goal
+            // (never a `goal/set` on a busy session, which nothing probed).
+            if let Some(goal) = self.goal.as_mut() {
+                goal.native_pending = pending;
+            }
+            self.save_goal(cx);
+        } else if goal_command {
+            self.save_goal(cx);
             // The provider's own goal, active again, wakes its turn (Codex,
             // Muse: probed in docs/90 2.11 and 3.8): no words of Baaz's.
             self.send_goal_command(Some(native), false, cx);
         } else {
+            self.save_goal(cx);
             self.send_or_queue(pending.unwrap_or(text), cx);
         }
         cx.emit(RuntimeEvent::BannerChanged);
@@ -271,7 +315,7 @@ impl SessionRuntime {
         self.save_goal(cx);
         self.drop_held_goal_sends();
         let provider = self.provider_kind();
-        if !settled && provider.has(provider::ProviderTrait::GoalCommand) {
+        if !settled && !unsent && provider.has(provider::ProviderTrait::GoalCommand) {
             self.send_goal_command(None, false, cx);
         }
         if !settled && !unsent && provider.has(provider::ProviderTrait::GoalSlashCommand) {
@@ -283,6 +327,17 @@ impl SessionRuntime {
         self.note_goal_stopped(&condition, cx);
         cx.emit(RuntimeEvent::BannerChanged);
         cx.emit(SessionEvent::GoalChanged);
+    }
+
+    /// The provider's own goal, held until the person's message that set
+    /// it finished, goes now: Muse's `goal/set`, Claude Code's `/goal`.
+    pub(crate) fn send_native_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.goal.as_mut().and_then(|g| g.native_pending.take()) else { return };
+        if self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
+            self.send_goal_command(Some(pending), false, cx);
+        } else {
+            self.send_or_queue(pending, cx);
+        }
     }
 
     /// Goal messages still waiting for the session to start are dropped
@@ -410,16 +465,24 @@ impl SessionRuntime {
     /// The app's verdict on the goal: its new state (met, still running
     /// with the next message, paused at a limit) and the check's line.
     pub(crate) fn settle_goal(&mut self, state: GoalState, check_line: Option<String>, reason: Option<String>, next: Option<String>, cx: &mut Context<Self>) {
+        let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
         let Some(goal) = self.goal.as_mut() else { return };
         goal.state = state;
         if check_line.is_some() {
             goal.last_check = check_line;
         }
         goal.reason = reason;
-        let clear_native = state == GoalState::Met && self.provider_kind().has(provider::ProviderTrait::GoalCommand);
+        // Muse's goal held for this judgement (docs/90 3.9): met, it was
+        // never needed (nothing to clear); still running, it goes now.
+        let held = goal_command && matches!(state, GoalState::Met | GoalState::Running) && goal.native_pending.is_some();
+        let pending = if held { goal.native_pending.take() } else { None };
+        let clear_native = state == GoalState::Met && goal_command && !held;
         self.save_goal(cx);
         if clear_native {
             self.send_goal_command(None, false, cx);
+        }
+        if state == GoalState::Running && pending.is_some() {
+            self.send_goal_command(pending, false, cx);
         }
         if let Some(text) = next {
             self.send_or_queue(text, cx);

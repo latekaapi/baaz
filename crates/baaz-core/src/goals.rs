@@ -291,7 +291,8 @@ pub struct Goal {
     pub project_check: bool,
     /// The provider's own count of the goal's tokens, from its live ticks
     /// (Codex `thread/goal/updated` `tokensUsed`, docs/90 3.6): what the
-    /// pill shows when the provider gives one.
+    /// pill shows when the provider gives one, for the current run (on
+    /// top of `run_base_tokens`).
     #[serde(default)]
     pub provider_tokens: Option<u64>,
     /// The session's running token total when the goal last counted a turn
@@ -323,6 +324,15 @@ pub struct Goal {
     /// person's next message (docs/90 3.2, F-078).
     #[serde(default)]
     pub stop_told: bool,
+    /// What the goal spent before its current run (docs/90 3.9, F-118): a
+    /// Resume starts the ceilings over from here, never the pill's
+    /// numbers. `turns` and `tokens` count the goal's whole life.
+    #[serde(default)]
+    pub run_base_tokens: u64,
+    /// Time pursued before the current run, ms (`started_at` is the
+    /// current run's start, which the time ceiling counts from).
+    #[serde(default)]
+    pub run_base_ms: i64,
 }
 
 impl Goal {
@@ -354,6 +364,8 @@ impl Goal {
             updated_at: now,
             native_pending: None,
             stop_told: false,
+            run_base_tokens: 0,
+            run_base_ms: 0,
         }
     }
 
@@ -411,27 +423,59 @@ impl Goal {
     /// total (`session_total`) past [`Goal::totals_mark`].
     pub fn shown_tokens(&self, session_total: u64) -> u64 {
         if let Some(tokens) = self.provider_tokens {
-            return tokens;
+            // The provider counts the current run only.
+            return self.run_base_tokens + tokens;
         }
         let live = if self.state == GoalState::Running { self.totals_mark.map_or(0, |mark| session_total.saturating_sub(mark)) } else { 0 };
         self.tokens + live
     }
 
-    /// The ceiling reached at `now`, if any, in one line.
+    /// The ceiling reached at `now`, if any, in one line: the current
+    /// run's time and tokens (a Resume starts them over).
     pub fn over_limit(&self, now: i64) -> Option<String> {
         let minutes = ((now - self.started_at).max(0) / 60_000) as u32;
         if minutes >= self.limits.minutes {
             return Some(format!("{minutes} minutes of the goal's {}", self.limits.minutes));
         }
-        (self.tokens >= self.limits.tokens).then(|| format!("{} tokens of the goal's {}", self.tokens, self.limits.tokens))
+        let tokens = self.tokens.saturating_sub(self.run_base_tokens);
+        (tokens >= self.limits.tokens).then(|| format!("{tokens} tokens of the goal's {}", self.limits.tokens))
     }
 
-    /// Time on the goal as the pill shows it: `12m`, `1h 4m` — up to now
-    /// while it is pursued, up to its last change once it settled.
-    pub fn elapsed(&self, now: i64) -> String {
+    /// The current run's time so far, ms: up to now while it is pursued,
+    /// up to its last change once it settled.
+    fn run_ms(&self, now: i64) -> i64 {
         let end = if self.state.active() { now } else { self.updated_at };
-        let m = (end - self.started_at).max(0) / 60_000;
+        (end - self.started_at).max(0)
+    }
+
+    /// Time on the goal as the pill shows it: `12m`, `1h 4m` — every run
+    /// so far (docs/90 3.9: a Pause, Resume or relaunch keeps it).
+    pub fn elapsed(&self, now: i64) -> String {
+        let m = (self.run_base_ms + self.run_ms(now)) / 60_000;
         if m < 60 { format!("{m}m") } else { format!("{}h {}m", m / 60, m % 60) }
+    }
+
+    /// The goal stops being pursued mid-turn (a Pause): what the running
+    /// turn spent so far is the goal's, and the turn counts once
+    /// (`running_turn`, unless already counted). Call while still running.
+    pub fn bank_run(&mut self, session_total: u64, running_turn: Option<&str>) {
+        let shown = self.shown_tokens(session_total);
+        if let Some(turn) = running_turn.filter(|turn| self.last_turn.as_deref() != Some(*turn)) {
+            self.turns += 1;
+            self.turns_since_note += 1;
+            self.last_turn = Some(turn.to_owned());
+        }
+        self.tokens = self.tokens.max(shown);
+        self.totals_mark = Some(session_total);
+    }
+
+    /// A new run starts at `now` (Resume): the ceilings start over, the
+    /// pill's numbers carry on.
+    pub fn start_run(&mut self, now: i64) {
+        self.run_base_ms += self.run_ms(now);
+        self.run_base_tokens = self.tokens;
+        self.provider_tokens = None;
+        self.started_at = now;
     }
 
     /// Whether a progress note is due (every 10 turns, and on a pause).
