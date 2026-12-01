@@ -1018,6 +1018,10 @@ impl Harness {
         let mut woken = this.terminal_service.take_wake();
         this.tasks.push(cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
+            // The print the last pass drew from: a change made between passes
+            // (a turn's end settling its asks, docs/90 6.11) redraws on the
+            // next pass too, not only one a drain makes.
+            let mut seen: Option<u64> = None;
             loop {
                 let busy = match this.update(cx, |this, _| this.terminal_service.busy()) {
                     Ok(busy) => busy,
@@ -1038,13 +1042,15 @@ impl Harness {
                     _ => cx.background_executor().timer(std::time::Duration::from_millis(15)).await,
                 }
                 let alive = this.update(cx, |this, cx| {
-                    let before = this.terminal_service.activity_print();
+                    let before = seen.unwrap_or_else(|| this.terminal_service.activity_print());
                     this.terminal_service.drain(cx);
                     // The line and the task folders follow the agent's page work:
                     // a window at rest draws nothing until told.
-                    if this.terminal_service.activity_print() != before {
+                    let now = this.terminal_service.activity_print();
+                    if now != before {
                         cx.notify();
                     }
+                    seen = Some(now);
                 });
                 if alive.is_err() {
                     return;

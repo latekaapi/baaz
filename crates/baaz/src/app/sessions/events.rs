@@ -164,10 +164,9 @@ impl Harness {
                 self.note_memory_uses(runtime.clone(), cx);
                 self.session_turn_settled(session_id, cx);
                 // docs/90 6.11 (F-143): a browser hand-over the turn asked for
-                // ends with it.
-                if self.terminal_service.end_asks_of(session_id) {
-                    cx.notify();
-                }
+                // ends with it; the terminal pump's next pass sees the changed
+                // activity print and redraws the line.
+                self.terminal_service.end_asks_of(session_id);
                 self.settle_turns(runtime, session_id, &[(turn_id.clone(), meta.clone())], cx);
             }
             // A reopen's replayed history: the same settle, once for the
