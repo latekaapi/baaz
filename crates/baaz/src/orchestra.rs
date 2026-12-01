@@ -1527,6 +1527,28 @@ fn touches_check(check: &baaz_core::checks::Check, file: &str) -> bool {
         || first.trim_start_matches("./") == file
 }
 
+/// A folded chain's title (docs/90 5.13): its steps in order of their
+/// depth in the chain, tasks at the same depth (after the same step) named
+/// once each, "A → B, C".
+fn steps_title(members: &[&Task], depth_of: &dyn Fn(&Task) -> usize) -> String {
+    let mut levels: Vec<(usize, Vec<&str>)> = Vec::new();
+    for t in members {
+        let depth = depth_of(t);
+        let at = match levels.iter().position(|(d, _)| *d == depth) {
+            Some(at) => at,
+            None => {
+                levels.push((depth, Vec::new()));
+                levels.len() - 1
+            }
+        };
+        if !levels[at].1.contains(&t.title.as_str()) {
+            levels[at].1.push(t.title.as_str());
+        }
+    }
+    levels.sort_by_key(|(depth, _)| *depth);
+    levels.iter().map(|(_, titles)| titles.join(", ")).collect::<Vec<_>>().join(" → ")
+}
+
 /// `task_land`'s stop on the person's uncommitted files (docs/90 5.12,
 /// F-129): the files, and the two ways on the lead offers the person.
 pub(crate) fn land_overlap(task: &str, paths: &[String]) -> Value {
@@ -2112,7 +2134,9 @@ fn minutes_words(start: i64, now: i64) -> String {
 /// (rule 36); a settled task's (ended, or needing the person) stop at its
 /// `updated_at`. A chain (tasks
 /// linked by `after`) whose every task ended — passed, failed, stopped or
-/// landed — folds to one row, "A → B → C" (D32).
+/// landed — folds to one row, "A → B → C" (D32). A step stopped before it
+/// started (one the lead replaced) is not part of that row, and tasks after
+/// the same step are siblings, named once: "A → B, C" (docs/90 5.13).
 pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, String>, live: &HashMap<String, WorkerLive>) -> (Vec<aui::transcript::WorkerRow>, Vec<aui::transcript::CriteriaTask>) {
     use aui::transcript::{CriteriaTask, CriterionLine, CriterionState, WorkerRow, WorkerState};
     let label = |provider: &str| crate::providers::ProviderId::parse_known(provider).map(|p| p.label().to_owned()).unwrap_or_else(|| provider.to_owned());
@@ -2159,6 +2183,18 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
         }
         at.id.clone()
     };
+    // How many `after` links back to its chain's head (siblings share it).
+    let depth_of = |t: &Task| -> usize {
+        let mut at = t;
+        let mut depth = 0;
+        for _ in 0..tasks.len() {
+            match at.after.first().and_then(|id| tasks.iter().find(|p| &p.id == id)) {
+                Some(prev) => (at, depth) = (prev, depth + 1),
+                None => break,
+            }
+        }
+        depth
+    };
     let mut chains: Vec<(String, Vec<&Task>)> = Vec::new();
     for t in tasks {
         let head = head_of(t);
@@ -2177,7 +2213,11 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             continue;
         }
         // One line for the finished chain: its steps, its providers, the
-        // state that matters most, and its whole time.
+        // state that matters most, and its whole time. A step stopped
+        // before it ever started was replaced, not run (docs/90 5.13,
+        // F-130): it is none of these.
+        let ran: Vec<&Task> = members.iter().copied().filter(|t| !(t.status == Status::Stopped && t.started_at.is_none())).collect();
+        let members = if ran.is_empty() { members } else { ran };
         let last = members.last().expect("a chain has a task");
         let worst = [Status::Failed, Status::Stopped].into_iter().find(|s| members.iter().any(|t| t.status == *s));
         let state = worst.map_or_else(|| state_of(last), |s| state_of(&Task { status: s, ..(*last).clone() }));
@@ -2192,7 +2232,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
         let end = members.iter().map(|t| t.updated_at).max().unwrap_or(now);
         rows.push(WorkerRow {
             id: last.worker_session.clone().unwrap_or_default().into(),
-            title: members.iter().map(|t| t.title.as_str()).collect::<Vec<_>>().join(" → ").into(),
+            title: steps_title(&members, &depth_of).into(),
             provider: providers.join(" · ").into(),
             state,
             elapsed: start.map(|at| minutes_words(at, end)).unwrap_or_default().into(),
@@ -2553,6 +2593,48 @@ mod needs_you_tests {
         assert_eq!(rows[1].title.as_ref(), "Other", "an unlinked task keeps its own row");
     }
 
+    /// docs/90 5.13 (F-130): the lead stopped a queued reviewer before it
+    /// started and sent a successor after the same writer. Finished, the
+    /// chain reads what ran: one row, each step once, Passed, timed from
+    /// the writer's start to the last end.
+    #[test]
+    fn a_finished_chain_with_a_replaced_step_reads_what_ran() {
+        use aui::transcript::WorkerState;
+        let none: HashMap<String, String> = HashMap::new();
+        let still: HashMap<String, WorkerLive> = HashMap::new();
+        let mut write = running("w-write");
+        write.title = "Day notes".into();
+        write.status = Status::Passed;
+        write.started_at = Some(60_000);
+        write.updated_at = 7 * 60_000;
+        let mut replaced = running("w-review-1");
+        replaced.id = "task-review-1".into();
+        replaced.title = "Review day notes".into();
+        replaced.provider = "muse".into();
+        replaced.after = vec![write.id.clone()];
+        replaced.worker_session = None;
+        replaced.started_at = None;
+        replaced.status = Status::Stopped;
+        replaced.updated_at = 3 * 60_000;
+        let mut review = running("w-review-2");
+        review.id = "task-review-2".into();
+        review.title = "Review day notes".into();
+        review.provider = "muse".into();
+        review.after = vec![write.id.clone()];
+        review.started_at = Some(7 * 60_000);
+        review.status = Status::Passed;
+        review.updated_at = 14 * 60_000;
+        let rows = workers_view(&[write.clone(), replaced.clone(), review.clone()], 20 * 60_000, &none, &still).0;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!((rows[0].title.as_ref(), rows[0].state, rows[0].elapsed.as_ref()), ("Day notes → Review day notes", WorkerState::Passed, "13m"));
+        assert_eq!(rows[0].id.as_ref(), "w-review-2");
+        // Had the first reviewer run before it was stopped, its stop is the
+        // chain's; the two reviewers are still siblings, named once.
+        replaced.started_at = Some(2 * 60_000);
+        replaced.worker_session = Some("w-review-1".into());
+        let rows = workers_view(&[write, replaced, review], 20 * 60_000, &none, &still).0;
+        assert_eq!((rows[0].title.as_ref(), rows[0].state), ("Day notes → Review day notes", WorkerState::Stopped));
+    }
 }
 
 #[cfg(test)]
