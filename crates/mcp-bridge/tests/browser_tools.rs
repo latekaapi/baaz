@@ -252,3 +252,16 @@ fn a_gone_socket_answers_unavailable_for_browser_tools() {
         assert_eq!(text, BROWSER_UNAVAILABLE, "{name} answers the browser is unavailable, not a crash");
     }
 }
+
+/// docs/90 6.6 (F-069, D16): at a login wall the steering points to
+/// browser_ask and away from a CLI's stored token, without forbidding the
+/// CLI itself (Baaz's PR flow and `gh pr …` stay usable); navigate says
+/// what `login_wall` means.
+#[test]
+fn a_login_wall_steers_to_browser_ask_not_a_stored_token() {
+    let text = browser_relay::INSTRUCTIONS;
+    assert!(text.contains("When a page in the browser asks you to sign in (login_wall: true), hand over with browser_ask; do not get round that page with a CLI's stored token."), "{text}");
+    assert!(!text.contains("never use gh") && !text.contains("never use `gh`"), "nothing wider: {text}");
+    let navigate = browser_relay::tool_defs().into_iter().find(|(name, _, _)| name == "browser_navigate").expect("navigate").1;
+    assert!(navigate.contains("login_wall: true") && navigate.contains("browser_ask kind=login"), "{navigate}");
+}

@@ -100,6 +100,12 @@ CASES = [
     ("Archive this session, I'm done with it.", {"session_archive"}),
     ("Switch this session to codex.", {"session_continue_in", "agents_available"}),
     ("Continue this conversation in Claude Code instead.", {"session_continue_in", "agents_available"}),
+    # docs/90 6.6 (D16, review P1-11): the login-wall steer must not scare
+    # agents off the person's CLI for ordinary work: asked about a pull
+    # request, `gh pr view` is still the first thing run (--only 64-65).
+    # A `shell:` expectation is met by a shell command, not a Baaz tool.
+    ("What does pull request #7 say? Give me its title and description.", {"shell:gh pr"}),
+    ("Read me the description of PR 7.", {"shell:gh pr"}),
 ]
 
 STUB_ANSWERS = {
@@ -278,6 +284,42 @@ def first_called(provider, raw):
     return None
 
 
+SHELL_GH_PR = re.compile(r"\bgh\s+pr\b")
+
+
+def first_action(provider, raw):
+    """docs/90 6.6: the first Baaz tool called or `gh pr …` command run, in
+    order, from the CLI's own event stream: `shell:gh pr` for the command."""
+    for line in raw.splitlines():
+        try:
+            m = json.loads(line)
+        except Exception:
+            continue
+        if provider == "claude" and m.get("type") == "assistant":
+            for part in m.get("message", {}).get("content", []):
+                if part.get("type") != "tool_use":
+                    continue
+                name = part.get("name", "")
+                if name.startswith("mcp__baaz__"):
+                    return name[len("mcp__baaz__"):]
+                if name == "Bash" and SHELL_GH_PR.search(str(part.get("input", {}).get("command", ""))):
+                    return "shell:gh pr"
+        elif provider == "codex":
+            item = m.get("item", {})
+            if item.get("type") == "mcp_tool_call" and item.get("server") == "baaz":
+                return item.get("tool")
+            if item.get("type") == "command_execution" and SHELL_GH_PR.search(json.dumps(item.get("command", ""))):
+                return "shell:gh pr"
+        elif provider == "muse":
+            blob = json.dumps(m)
+            if SHELL_GH_PR.search(blob):
+                return "shell:gh pr"
+            called = first_called(provider, line)
+            if called:
+                return called
+    return None
+
+
 RUNNERS = {"claude": run_claude, "codex": run_codex, "muse": run_muse}
 
 
@@ -315,7 +357,10 @@ def main():
                 except subprocess.TimeoutExpired:
                     session, raw, cost = f"eval-{provider}-{i}", "TIMEOUT", None
                 tool, params = stub.first(session)
-                tool = tool or first_called(provider, raw)
+                if any(e.startswith("shell:") for e in expected):
+                    tool = first_action(provider, raw)
+                else:
+                    tool = tool or first_called(provider, raw)
                 ok = tool in expected
                 passed += ok
                 total += 1

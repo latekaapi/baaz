@@ -119,7 +119,25 @@ pub async fn snapshot(ctx: Ctx, params: Value) -> Result<Value, String> {
     if let Some(cursor) = shot.next_cursor.filter(|_| !delta) {
         out["next_cursor"] = json!(cursor);
     }
+    // docs/90 6.6: a page that wants the person to sign in says so.
+    if let Ok(page) = evaluate(&ctx, PAGE_FACTS).await {
+        mark_login_wall(&mut out, &page);
+    }
     Ok(out)
+}
+
+/// The landed page's address, title and whether it has a password field.
+const PAGE_FACTS: &str = "return {url: location.href, title: document.title, password: !!document.querySelector('input[type=password]')}";
+
+/// docs/90 6.6 (F-069): add `login_wall: true` and the hand-over to `out`
+/// when `page` (the [`PAGE_FACTS`]) is a login wall.
+fn mark_login_wall(out: &mut Value, page: &Value) {
+    let text = |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
+    let password = page.get("password").and_then(Value::as_bool).unwrap_or(false);
+    if policy::is_login_wall(text("url"), text("title"), password) {
+        out["login_wall"] = json!(true);
+        out["next"] = json!(policy::LOGIN_WALL_NEXT);
+    }
 }
 
 /// `browser_navigate`, after the service has checked the URL.
@@ -143,7 +161,9 @@ pub async fn navigate(ctx: Ctx, url: String) -> Result<Value, String> {
         }
         ctx.sleep(POLL).await;
     }
-    let info = evaluate(&ctx, "return {url: location.href, title: document.title}").await?;
+    let page = evaluate(&ctx, PAGE_FACTS).await?;
+    let mut info = json!({"url": page.get("url").cloned().unwrap_or(Value::Null), "title": page.get("title").cloned().unwrap_or(Value::Null)});
+    mark_login_wall(&mut info, &page);
     Ok(info)
 }
 
@@ -1120,6 +1140,41 @@ mod tests {
         });
         assert_eq!(result.unwrap()["url"], "http://localhost/");
         assert!(calls.iter().any(|(method, params)| method == "Page.navigate" && params["url"] == "http://localhost:5173/"));
+    }
+
+    /// docs/90 6.6 (F-069): landing on a sign-in page, navigate and
+    /// snapshot say `login_wall` and how to hand over; a normal page says
+    /// nothing of it.
+    #[test]
+    fn a_login_wall_is_reported_by_navigate_and_snapshot() {
+        let landed = |url: &'static str, title: &'static str, password: bool| {
+            let agent = tab();
+            let log_owner = agent.clone();
+            let answer = move |method: &str, params: &Value| {
+                if method == "Page.navigate" {
+                    log_owner.borrow_mut().log.absorb("Page.loadEventFired", &json!({}));
+                    return Ok(json!({"loaderId": "l1"}));
+                }
+                if method == "Runtime.evaluate" {
+                    return Ok(json!({"result": {"value": {"url": url, "title": title, "password": password}}}));
+                }
+                page(method, params)
+            };
+            let (_, navigated) = run_job(Job::new(agent.clone(), |ctx| navigate(ctx, url.into())), answer.clone());
+            let (_, read) = run_job(Job::new(agent, |ctx| snapshot(ctx, json!({}))), answer);
+            (navigated.unwrap(), read.unwrap())
+        };
+        let (navigated, read) = landed("https://github.com/login?return_to=%2Fsettings", "Sign in to GitHub · GitHub", true);
+        for out in [&navigated, &read] {
+            assert_eq!(out["login_wall"], true, "{out}");
+            assert_eq!(out["next"], "call browser_ask kind=login; the person signs in here");
+        }
+        assert_eq!(navigated["title"], "Sign in to GitHub · GitHub");
+        assert!(navigated.get("password").is_none(), "only the url, the title and the wall");
+        let (navigated, read) = landed("https://github.com/latekaapi/baaz/pull/7", "Fix the export · Pull Request #7", false);
+        for out in [&navigated, &read] {
+            assert!(out.get("login_wall").is_none() && out.get("next").is_none(), "{out}");
+        }
     }
 
     #[test]

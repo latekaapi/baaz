@@ -45,6 +45,31 @@ const UPLOAD: &[&str] = &["upload", "subir", "téléverser", "hochladen", "carre
 const SIGN_IN: &[&str] = &["login", "signin", "acceder", "connexion", "anmelden", "entrar", "accedi", "लॉगिन"];
 const SIGN_IN_PHRASES: &[&str] = &["sign in", "log in", "iniciar sesión", "se connecter", "einloggen", "fazer login", "साइन इन"];
 
+/// docs/90 6.6 (F-069): what `browser_navigate` and `browser_snapshot` add
+/// when the page is a login wall, so the hand-over is the obvious path.
+pub const LOGIN_WALL_NEXT: &str = "call browser_ask kind=login; the person signs in here";
+
+/// docs/90 6.6 (F-069): whether a landed page is a login wall — it has a
+/// password field, or sign-in words in its URL or title ("Sign in to
+/// GitHub", `/login`, `accounts.example/signin`). The same words the
+/// action gate's [`classify`] stops on.
+pub fn is_login_wall(url: &str, title: &str, has_password_field: bool) -> bool {
+    if has_password_field {
+        return true;
+    }
+    // The address without its query: `?return_to=/login` is not a wall.
+    let address = url.split(['?', '#']).next().unwrap_or(url).to_lowercase();
+    let spaced = |text: &str| text.replace(['-', '_', '/', '.'], " ");
+    let title = title.to_lowercase();
+    for text in [&address, &title] {
+        let spaced = spaced(text);
+        if has_word(text, SIGN_IN) || SIGN_IN_PHRASES.iter().any(|phrase| spaced.contains(phrase)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether `url` is this machine's: scripts there are the person's own dev work.
 pub fn is_local(url: &str) -> bool {
     let host = url.split("://").nth(1).unwrap_or("").split(['/', ':', '?', '#']).next().unwrap_or("");
@@ -214,6 +239,24 @@ pub fn stopped_answer(reason: Reason, target: &Target) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 6.6 (F-069): fixture pages — GitHub's sign-in and its
+    /// look-alikes are walls; a pull request, a page whose query names a
+    /// login return, and a page that merely links "Sign in" in its body are
+    /// not (the title and address are what is read).
+    #[test]
+    fn a_login_wall_is_told_by_its_password_field_url_or_title() {
+        assert!(is_login_wall("https://github.com/login?return_to=%2Fsettings", "Sign in to GitHub · GitHub", true));
+        assert!(is_login_wall("https://github.com/login", "GitHub", false), "the address");
+        assert!(is_login_wall("https://example.com/account", "Sign in to Example", false), "the title");
+        assert!(is_login_wall("https://accounts.example.com/sign-in", "Example", false), "sign-in in the path");
+        assert!(is_login_wall("https://example.com/x", "Welcome", true), "a password field");
+        assert!(is_login_wall("https://example.com/u/log_in", "Example", false));
+        assert!(!is_login_wall("https://github.com/latekaapi/baaz/pull/7", "Fix the export · Pull Request #7 · latekaapi/baaz", false));
+        assert!(!is_login_wall("https://news.ycombinator.com/item?id=1&goto=login", "Hacker News", false), "the query is not read");
+        assert!(!is_login_wall("https://example.com/blog/signing-off", "Signing off", false));
+        assert!(!is_login_wall("about:blank", "", false));
+    }
 
     fn named(name: &str) -> Target {
         Target { name: name.into(), ..Target::default() }
