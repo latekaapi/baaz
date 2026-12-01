@@ -4566,9 +4566,13 @@ mod tests {
             }).collect()
         };
         for (provider, gets_it) in [("codex", true), ("claude-code", false)] {
+            // docs/90 6.5: the memory mark is per session id, and `s-1` is
+            // every lane test's (in this same folder): an id of its own.
+            let id = format!("s-memory-index-{provider}");
+            baaz_core::memory::forget_marks(&crate::store::support_dir(), std::slice::from_ref(&id));
             let vc = cx.add_empty_window();
             let (adapter, handle) = RecordingProvider::new();
-            let (view, tx) = open_recording_view(vc, "s-1", provider, adapter);
+            let (view, tx) = open_recording_view(vc, &id, provider, adapter);
             for text in ["first", "second"] {
                 vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text(text.to_owned(), cx))));
                 vc.run_until_parked();

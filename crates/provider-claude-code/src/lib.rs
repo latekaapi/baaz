@@ -1211,9 +1211,11 @@ impl ClaudeCodeAdapter {
         let cwd = launch.cwd.as_ref().map(PathBuf::from).or(known);
         let reads_agents_md = self.reads_agents_md();
         let mut extra = serde_json::Map::new();
-        if let Some(cwd) = &cwd {
+        let memory = cwd.as_ref().map(|cwd| {
             let redirected = provider::child_env::state_dir_override();
-            let memory = crate::home::memory_dir(cwd, &self.owner_config_dir(), redirected.as_deref());
+            crate::home::memory_dir(cwd, &self.owner_config_dir(), redirected.as_deref())
+        });
+        if let Some(memory) = &memory {
             extra.insert("autoMemoryDirectory".into(), serde_json::Value::String(memory.to_string_lossy().into_owned()));
         }
         if reads_agents_md {
@@ -1226,9 +1228,11 @@ impl ClaudeCodeAdapter {
             extra.extend(argv::idle_compaction_settings());
         }
         // docs/85 12.2: Baaz's own binary is the PostToolUse hook that trims
-        // long Bash output (and, from 2.1.317, stubs a repeated read).
+        // long Bash output (and, from 2.1.317, stubs a repeated read); with
+        // the memory folder it also turns a Write or Edit there into a
+        // memory event (docs/90 6.5).
         if let Ok(exe) = std::env::current_exe() {
-            argv::merge_settings(&mut extra, hook::hook_settings(&exe, hook::wants_read_stub(version.as_deref())));
+            argv::merge_settings(&mut extra, hook::hook_settings(&exe, hook::wants_read_stub(version.as_deref()), memory.as_deref()));
         }
         // docs/90 1.0: no agent here installs a CLI plugin or MCP server
         // into the person's own Claude Code or Codex config.
@@ -3560,9 +3564,10 @@ mod tests {
             // docs/85 12.2: the output hook is this binary, on Bash, in the
             // same one layer.
             let hook = &settings["hooks"]["PostToolUse"][0];
-            assert_eq!(hook["matcher"], "Bash", "{settings}");
+            // docs/90 6.5: and on Write and Edit, told the memory folder.
+            assert_eq!(hook["matcher"], "Bash|Write|Edit|MultiEdit", "{settings}");
             let command = hook["hooks"][0]["command"].as_str().expect("hook command");
-            assert!(command.ends_with(" --tool-output-hook"), "{command}");
+            assert!(command.ends_with(&format!(" --tool-output-hook --memory-dir '{}'", expected.to_string_lossy())), "{command}");
             assert!(command.contains(&*std::env::current_exe().unwrap().to_string_lossy()), "the running binary: {command}");
         }
     }

@@ -362,7 +362,17 @@ pub fn loads_memory_index_itself(id: ProviderId) -> bool {
 /// `baaz --tool-output-hook`: Claude Code's `PostToolUse` hook (docs/85
 /// 12.2), stdin to stdout, before anything else in the process starts.
 pub fn run_tool_output_hook(args: &[String]) {
-    provider_claude_code::hook::run(args);
+    use std::io::Read as _;
+    let mut input = String::new();
+    if std::io::stdin().read_to_string(&mut input).is_err() {
+        return;
+    }
+    // docs/90 6.5 (F-075): a note Claude wrote in the session's memory
+    // folder gets its log entry and index line, as memory_save's would.
+    if let Some(dir) = provider_claude_code::hook::memory_dir_arg(args) {
+        crate::memory::record_native_write(&dir, &input);
+    }
+    provider_claude_code::hook::run(args, &input);
 }
 
 /// Whether `id`'s installed CLI compacts idle sessions itself, so Baaz's

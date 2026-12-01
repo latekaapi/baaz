@@ -125,6 +125,9 @@ impl Harness {
             // never disturbed.
             SessionEvent::ForkedOnProvider { session_id, provider, workspace } => {
                 let (session_id, provider, folder) = (session_id.clone(), *provider, workspace.clone());
+                // docs/90 6.5: the fork has seen what its source saw of the
+                // project's memory index.
+                baaz_core::memory::copy_mark(&crate::store::support_dir(), &runtime.read(cx).session_id, &session_id);
                 self.tasks.push(cx.spawn(async move |this, cx| {
                     let _ = this.update_in(cx, |this, window, cx| {
                         let workspace = folder.unwrap_or_else(|| this.workspace(cx));

@@ -97,6 +97,17 @@ impl SessionRuntime {
                     call("c1", "session_search", found),
                     call("c2", "memory_save", serde_json::json!({"saved": "GB postcode rule", "scope": "project memory", "path": "/tmp/claude-memory/shop/gb-postcode-rule.md"})),
                     call("c3", "memory_edit", serde_json::json!({"removed": "Strip postcode spaces", "scope": "project memory", "path": "/tmp/claude-memory/shop/strip-postcode-spaces.md"})),
+                    // docs/90 6.5: Claude's own Write into the shared folder.
+                    Block::ToolCall {
+                        id: "c4".into(),
+                        kind: ToolKind::Write,
+                        verb: "Write".into(),
+                        target: "/tmp/claude-memory/shop/postcode-spacing.md".into(),
+                        status: ToolStatus::Success,
+                        duration_ms: Some(12),
+                        body: ToolBody::None,
+                        diff_stat: None,
+                    },
                     Block::Text { text: "GB postcodes are checked with the official regex and spaces are never stripped — the payments API rejects them. I saved that as a project note and removed the old one.".into(), streaming: false },
                 ],
                 meta: TurnMeta::default(),

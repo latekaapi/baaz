@@ -20,6 +20,10 @@
 //!   until 2.1.317 ([`READ_STUB_FROM_VERSION`]), so before then the hook
 //!   never adds a second one.
 //!
+//! * Write and Edit — only with `--memory-dir` (docs/90 6.5): never
+//!   answered; Baaz notes a note written in the session's memory folder
+//!   (`baaz_core::memory::record_native_write`) before this runs.
+//!
 //! The hook never fails a tool: anything it cannot read, it leaves alone
 //! (no output, exit 0).
 
@@ -44,12 +48,28 @@ pub fn wants_read_stub(version: Option<&str>) -> bool {
 pub const READ_STUB_TEXT: &str =
     "File unchanged since your last Read of it in this session; the content from that Read is still current.";
 
+/// docs/90 6.5: the flag that names the session's memory folder (its
+/// `autoMemoryDirectory`), so a Write or Edit there becomes a memory event.
+pub const MEMORY_DIR_FLAG: &str = "--memory-dir";
+
+/// The memory folder a hook run was given ([`MEMORY_DIR_FLAG`]).
+pub fn memory_dir_arg(args: &[String]) -> Option<std::path::PathBuf> {
+    let at = args.iter().position(|arg| arg == MEMORY_DIR_FLAG)?;
+    args.get(at + 1).filter(|dir| !dir.is_empty()).map(std::path::PathBuf::from)
+}
+
 /// The `hooks` settings entry that runs `exe` as the hook for Bash (and
-/// Read with the stub).
-pub fn hook_settings(exe: &std::path::Path, read_stub: bool) -> serde_json::Map<String, Value> {
-    let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''"));
-    let command = if read_stub { format!("{quoted} {HOOK_MODE} {READ_STUB_FLAG}") } else { format!("{quoted} {HOOK_MODE}") };
-    let matcher = if read_stub { "Bash|Read" } else { "Bash" };
+/// Read with the stub; and Write and Edit with a memory folder, docs/90
+/// 6.5).
+pub fn hook_settings(exe: &std::path::Path, read_stub: bool, memory_dir: Option<&std::path::Path>) -> serde_json::Map<String, Value> {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let quoted = quote(&exe.to_string_lossy());
+    let mut command = if read_stub { format!("{quoted} {HOOK_MODE} {READ_STUB_FLAG}") } else { format!("{quoted} {HOOK_MODE}") };
+    let mut matcher = if read_stub { "Bash|Read".to_owned() } else { "Bash".to_owned() };
+    if let Some(dir) = memory_dir {
+        command.push_str(&format!(" {MEMORY_DIR_FLAG} {}", quote(&dir.to_string_lossy())));
+        matcher.push_str("|Write|Edit|MultiEdit");
+    }
     let mut settings = serde_json::Map::new();
     settings.insert(
         "hooks".into(),
@@ -147,15 +167,13 @@ impl ReadMemory for TempReadMemory {
     }
 }
 
-/// The hook run: stdin in, an answer (or nothing) out, always exit 0.
-pub fn run(args: &[String]) {
-    use std::io::{Read as _, Write as _};
+/// The hook run on one call's stdin `input`: an answer (or nothing) out,
+/// always exit 0. The caller reads stdin (docs/90 6.5: Baaz also notes a
+/// memory write from the same input).
+pub fn run(args: &[String], input: &str) {
+    use std::io::Write as _;
     let read_stub = args.iter().any(|arg| arg == READ_STUB_FLAG);
-    let mut input = String::new();
-    if std::io::stdin().read_to_string(&mut input).is_err() {
-        return;
-    }
-    if let Some(answer) = answer(&input, read_stub, &mut TempReadMemory) {
+    if let Some(answer) = answer(input, read_stub, &mut TempReadMemory) {
         let _ = std::io::stdout().write_all(answer.as_bytes());
     }
 }
@@ -239,16 +257,26 @@ mod tests {
 
     #[test]
     fn the_settings_name_the_hook_and_the_version_switch() {
-        let settings = hook_settings(std::path::Path::new("/Applications/Baaz.app/Contents/MacOS/Baaz"), false);
+        let settings = hook_settings(std::path::Path::new("/Applications/Baaz.app/Contents/MacOS/Baaz"), false, None);
         assert_eq!(
             settings["hooks"]["PostToolUse"][0],
             json!({"matcher": "Bash", "hooks": [{"type": "command", "command": "'/Applications/Baaz.app/Contents/MacOS/Baaz' --tool-output-hook"}]})
         );
-        let with_read = hook_settings(std::path::Path::new("/x/Baaz"), true);
+        let with_read = hook_settings(std::path::Path::new("/x/Baaz"), true, None);
         assert_eq!(with_read["hooks"]["PostToolUse"][0]["matcher"], "Bash|Read");
         assert!(with_read["hooks"]["PostToolUse"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("--tool-output-hook --read-stub"));
         assert!(!wants_read_stub(Some("2.1.276 (Claude Code)")));
         assert!(wants_read_stub(Some("2.1.317")));
         assert!(!wants_read_stub(None));
+        // docs/90 6.5: with a memory folder, Write and Edit run the hook,
+        // which is told the folder (quoted).
+        let with_memory = hook_settings(std::path::Path::new("/x/Baaz"), false, Some(std::path::Path::new("/h/.claude/projects/-w-it's/memory")));
+        let entry = &with_memory["hooks"]["PostToolUse"][0];
+        assert_eq!(entry["matcher"], "Bash|Write|Edit|MultiEdit");
+        let command = entry["hooks"][0]["command"].as_str().unwrap();
+        assert!(command.ends_with(r"--tool-output-hook --memory-dir '/h/.claude/projects/-w-it'\''s/memory'"), "{command}");
+        let args: Vec<String> = ["--memory-dir", "/h/m"].map(str::to_owned).to_vec();
+        assert_eq!(memory_dir_arg(&args), Some(std::path::PathBuf::from("/h/m")));
+        assert_eq!(memory_dir_arg(&["--read-stub".to_owned()]), None);
     }
 }

@@ -273,10 +273,12 @@ impl Harness {
     /// Tasks view, and what still runs (a stopped job winding down, the
     /// person's own) stays listed until it ends (docs/82 6.5). Their message
     /// marks and the messages waiting on them go too (docs/90 6.2,
-    /// [`Self::forget_session_messages`]).
+    /// [`Self::forget_session_messages`]), and their memory marks (6.5:
+    /// back in the list, a session is told the project's notes again).
     pub(crate) fn forget_terminal_tasks(&mut self, sessions: &[String], cx: &mut Context<Self>) {
         self.stop_agent_jobs(sessions, "it left the list", cx);
         self.forget_session_messages(sessions, cx);
+        baaz_core::memory::forget_marks(&crate::store::support_dir(), sessions);
         let host = self.terminal_host(cx);
         host.update(cx, |host, cx| host.forget_tasks(sessions, cx));
     }

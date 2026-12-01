@@ -207,22 +207,29 @@ impl SessionRuntime {
     /// onto `turn/start`'s `effort`, and Claude Code onto its `--effort`
     /// launch flag (relaunching with `--resume` when the pick changed).
     /// `None` is Default: the field is omitted and the provider decides.
-    /// The project's memory index as a notice for this session's first
-    /// message (docs/85 12.3): only on a provider that does not load
-    /// `MEMORY.md` itself, only before the session has any turn, and only
-    /// when the project has notes.
+    /// The project's memory index as a notice after this session's message
+    /// (docs/85 12.3, rule 17): only on a provider that does not load
+    /// `MEMORY.md` itself, and only when the project has notes — on the
+    /// first message, and again whenever the index changed since this
+    /// session's last notice (docs/90 6.5: a note another session saved,
+    /// or Claude wrote itself, reaches a session already open). The mark
+    /// is [`baaz_core::memory::index_notice`]'s, one per session id; an id
+    /// that cannot hold one gets the index on its first message only.
     fn memory_index_notice(&self) -> Option<String> {
         if baaz_core::providers::loads_memory_index_itself(self.provider_kind()) {
             return None;
         }
-        if self.store.session().is_some_and(|session| !session.turns.is_empty()) {
-            return None;
-        }
+        let first = !self.store.session().is_some_and(|session| !session.turns.is_empty());
         let workspace = self.workspace_path();
         if workspace.is_empty() {
             return None;
         }
-        baaz_core::memory::index_for_prompt(&baaz_core::memory::project_dir(std::path::Path::new(workspace)))
+        let dir = baaz_core::memory::project_dir(std::path::Path::new(workspace));
+        let state = crate::store::support_dir();
+        if !baaz_core::memory::can_mark(&self.session_id) {
+            return first.then(|| baaz_core::memory::index_for_prompt(&dir)).flatten();
+        }
+        baaz_core::memory::index_notice(&dir, &state, &self.session_id, first)
     }
 
     pub(super) fn submit_on_provider(&mut self, text: String, cx: &mut Context<Self>) {

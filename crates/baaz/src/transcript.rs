@@ -814,9 +814,21 @@ fn call_failed(call: &ToolCall) -> bool {
 /// docs/85 12.3: a memory note saved or removed, or past sessions found,
 /// is an outcome the person should see: its row stays out of the fold.
 fn memory_outcome(call: &ToolCall) -> bool {
+    if native_memory_note(call) {
+        return true;
+    }
     let ToolKind::Mcp { tool, .. } = &call.kind else { return false };
     let tool = tool.rsplit("__").next().unwrap_or(tool);
     call.status == ToolStatus::Success && matches!(tool, "memory_save" | "memory_edit" | "session_search")
+}
+
+/// docs/90 6.5: a successful Write or Edit of a note in a project's
+/// shared memory folder (Claude's own auto-memory, which every agent in
+/// the project shares), told by the path's shape.
+fn native_memory_note(call: &ToolCall) -> bool {
+    call.status == ToolStatus::Success
+        && matches!(call.kind, ToolKind::Write | ToolKind::Edit)
+        && baaz_core::memory::is_shared_note_path(std::path::Path::new(&call.target))
 }
 
 /// B12fix: an empty Thinking block takes no row at all — live or
@@ -2545,6 +2557,19 @@ fn output_range(span: &MessageSelection) -> Option<std::ops::Range<usize>> {
 /// session whose Open shows a read-only copy in the right pane. Any other
 /// call, a failed one, or an answer that does not parse stays a card.
 fn memory_tool_row(id: &ElementId, call: &ToolCall, folds: &Folds) -> Option<AnyElement> {
+    // docs/90 6.5 (F-075): a note Claude wrote or edited itself in the
+    // project's shared memory folder is the same outcome as memory_save's.
+    if native_memory_note(call) {
+        let path = call.target.clone();
+        let name = std::path::Path::new(&path).file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_owned();
+        let link = folds.link.clone();
+        let open = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(link) = &link {
+                link(LinkTarget::Path(path.clone()), window, cx);
+            }
+        };
+        return Some(marker_row(id.clone()).glyph(IconName::File, None).text("Remembered for every agent in this project \u{b7} ").link(name, open).into_any_element());
+    }
     let (ToolKind::Mcp { tool, .. }, ToolBody::Mcp { result_json, .. }) = (&call.kind, &call.body) else { return None };
     let tool = tool.rsplit("__").next().unwrap_or(tool);
     if call.status != ToolStatus::Success || !matches!(tool, "memory_save" | "memory_edit" | "session_search") {
@@ -3682,6 +3707,38 @@ mod tests {
         assert_eq!(plan.visible, vec![1, 2, 3, 4]);
         assert_eq!(plan.answer, Some(5));
         assert_eq!(turn_mapped_rows(&turn, true, &empty_toggled(), true), 6);
+    }
+
+    /// docs/90 6.5 (F-075): Claude's own Write of a note in the project's
+    /// shared memory folder is a memory outcome, kept out of the fold like
+    /// memory_save's row; a Write anywhere else folds.
+    #[test]
+    fn a_native_memory_write_stays_out_of_the_fold() {
+        let write = |target: &str| Block::ToolCall {
+            id: format!("write:{target}"),
+            kind: ToolKind::Write,
+            verb: "Write".to_owned(),
+            target: target.to_owned(),
+            status: aui_protocol::ToolStatus::Success,
+            duration_ms: Some(12),
+            body: ToolBody::None,
+            diff_stat: None,
+        };
+        let turn = Turn::Assistant {
+            id: "turn-memory".to_owned(),
+            blocks: vec![
+                read_call("a.rs"),
+                write("/Users/x/.claude/projects/-Users-x-notes/memory/writing-conventions.md"),
+                write("/Users/x/notes/docs/writing-conventions.md"),
+                write("/Users/x/.claude/projects/-Users-x-notes/memory/MEMORY.md"),
+                Block::Text { text: "Saved.".to_owned(), streaming: false },
+            ],
+            meta: TurnMeta::default(),
+            timestamp: None,
+        };
+        let plan = fold_plan(&turn).expect("tool activity folds");
+        assert_eq!(plan.visible, vec![1], "the note write is the outcome");
+        assert_eq!(plan.folded, vec![0, 2, 3], "the index and other files fold");
     }
 
     /// B12: a turn with no tool activity gets no fold row — a fold must

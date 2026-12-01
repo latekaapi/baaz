@@ -23,5 +23,6 @@ mod goals;
 mod usage;
 mod orchestra;
 mod own_session;
+mod memory_notice;
 mod one_ask;
 mod page_moves;

@@ -16,8 +16,14 @@
 //! step; Baaz never edits `AGENTS.md` or `CLAUDE.md` (rule 21).
 //!
 //! **The index in the prompt.** Claude loads `MEMORY.md` itself. Codex,
-//! Muse and ACP get it through Baaz's appended note at session open
-//! ([`index_for_prompt`]), capped at [`INDEX_LINES`] lines.
+//! Muse and ACP get it as a notice after a session's first message, and
+//! again after a later one when the index changed since (docs/90 6.5,
+//! [`index_notice`]), capped at [`INDEX_LINES`] lines.
+//!
+//! **Claude's own writes.** Claude's auto-memory writes the same folder.
+//! Baaz's PostToolUse hook hands each Write or Edit there to
+//! [`record_native_write`], so the note gets the log entry and index line
+//! [`save`] gives (docs/90 6.5).
 
 use std::path::{Path, PathBuf};
 
@@ -288,6 +294,178 @@ pub fn index_for_prompt(dir: &Path) -> Option<String> {
     Some(out)
 }
 
+/// docs/90 6.5 (F-075): whether `path` is a note in a project's shared
+/// memory folder, by its shape alone (no disk read, so a transcript can ask
+/// on every draw): a `.md` file other than the index or the log, directly
+/// in `<…>/.claude/projects/<slug>/memory` (the owner's folder) or
+/// `<…>/claude-memory/<slug>` (a redirected or test state dir) — the two
+/// shapes [`project_dir`] gives.
+pub fn is_shared_note_path(path: &Path) -> bool {
+    let Some(file) = path.file_name().and_then(|f| f.to_str()) else { return false };
+    if !file.ends_with(".md") || file == INDEX || file == LOG {
+        return false;
+    }
+    let names: Vec<&str> = path.parent().map(|dir| dir.iter().filter_map(|c| c.to_str()).collect()).unwrap_or_default();
+    match names.as_slice() {
+        [.., config, "projects", _slug, "memory"] => config.ends_with(".claude") || *config == "claude-home",
+        [.., "claude-memory", _slug] => true,
+        _ => false,
+    }
+}
+
+/// The title a note in `dir` goes by: its index line's, else its
+/// frontmatter `name`, else its file name.
+fn note_title(dir: &Path, file: &str, text: &str) -> String {
+    if let Some((title, _, _)) = list(dir).into_iter().find(|(_, listed, _)| listed == file) {
+        return title;
+    }
+    let named = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split("\n---\n").next())
+        .and_then(|front| front.lines().find_map(|line| line.strip_prefix("name:")))
+        .map(|name| name.trim().trim_matches('"').to_owned())
+        .filter(|name| !name.is_empty());
+    named.unwrap_or_else(|| file.strip_suffix(".md").unwrap_or(file).to_owned())
+}
+
+/// docs/90 6.5 (F-075): a Claude `Write` or `Edit` the PostToolUse hook saw
+/// (its stdin, `hook_input`), in the session's memory folder `dir` (its
+/// `autoMemoryDirectory`): a note written there gets the log entry
+/// [`save`] would have written and, when Claude has not indexed it yet,
+/// its index line; a write of the index itself drops a second line for the
+/// same note (Claude's own line wins). Returns the note's title, `None`
+/// for anything else. Never fails the tool: what it cannot read it leaves.
+pub fn record_native_write(dir: &Path, hook_input: &str) -> Option<String> {
+    let call: serde_json::Value = serde_json::from_str(hook_input).ok()?;
+    let tool = call.get("tool_name")?.as_str()?;
+    let action = match tool {
+        "Write" => "saved",
+        "Edit" | "MultiEdit" => "changed",
+        _ => return None,
+    };
+    let path = PathBuf::from(call.pointer("/tool_input/file_path")?.as_str()?);
+    let parent = path.parent()?;
+    let same = |a: &Path, b: &Path| a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b);
+    if !same(parent, dir) {
+        return None;
+    }
+    let file = path.file_name()?.to_str()?.to_owned();
+    if file == INDEX {
+        let _ = dedupe_index(dir);
+        return None;
+    }
+    if !file.ends_with(".md") || file == LOG {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    let title = note_title(dir, &file, &text);
+    if !list(dir).iter().any(|(_, listed, _)| *listed == file) {
+        let note = parse(&text, &file);
+        let _ = set_index_line(dir, &file, Some(&index_line(&Note { title: title.clone(), ..note }, &file)));
+    }
+    append_log(dir, action, &title, None);
+    Some(title)
+}
+
+/// Keep one index line per note: the last one (Claude's, when it added its
+/// own after Baaz's).
+fn dedupe_index(dir: &Path) -> Result<(), String> {
+    let path = dir.join(INDEX);
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let lines: Vec<&str> = text.lines().collect();
+    let target = |line: &str| line.split_once("](").and_then(|(_, rest)| rest.split_once(')')).map(|(file, _)| file.to_owned());
+    let kept: Vec<&str> = lines
+        .iter()
+        .enumerate()
+        .filter(|(at, line)| match target(line) {
+            Some(file) => !lines[at + 1..].iter().any(|later| target(later).as_deref() == Some(file.as_str())),
+            None => true,
+        })
+        .map(|(_, line)| *line)
+        .collect();
+    if kept.len() == lines.len() {
+        return Ok(());
+    }
+    let mut out = kept.join("\n");
+    out.push('\n');
+    std::fs::write(&path, out).map_err(|e| e.to_string())
+}
+
+/// docs/90 6.5: what a session last saw of the project's index, so an open
+/// session on a provider that does not load `MEMORY.md` itself is told
+/// when it changed (rule 17: a notice after its next message). The mark is
+/// a hash of the index text, one small file per session under
+/// `<state>/memory-marks`; rule 10: cleared when the session leaves the
+/// list ([`forget_marks`]), copied to a fork ([`copy_mark`]).
+pub const MARKS: &str = "memory-marks";
+
+/// The index's stamp: a hash of its text; `None` with no notes.
+pub fn index_stamp(dir: &Path) -> Option<String> {
+    use std::hash::{Hash as _, Hasher as _};
+    let text = std::fs::read_to_string(dir.join(INDEX)).ok()?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    Some(format!("{:016x}", hasher.finish()))
+}
+
+fn mark_path(state_dir: &Path, session: &str) -> Option<PathBuf> {
+    let safe = !session.is_empty() && session.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) && session != "." && session != "..";
+    safe.then(|| state_dir.join(MARKS).join(session))
+}
+
+/// Whether `session` is an id a mark can be kept for.
+pub fn can_mark(session: &str) -> bool {
+    mark_path(Path::new(""), session).is_some()
+}
+
+/// `session`'s mark, if it has one.
+pub fn mark(state_dir: &Path, session: &str) -> Option<String> {
+    std::fs::read_to_string(mark_path(state_dir, session)?).ok().map(|text| text.trim().to_owned())
+}
+
+/// Set `session`'s mark. `false` for an id that cannot hold one.
+pub fn set_mark(state_dir: &Path, session: &str, stamp: &str) -> bool {
+    let Some(path) = mark_path(state_dir, session) else { return false };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(path, stamp).is_ok()
+}
+
+/// Clear the marks of `sessions` (they left the list).
+pub fn forget_marks(state_dir: &Path, sessions: &[String]) {
+    for session in sessions {
+        if let Some(path) = mark_path(state_dir, session) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// A fork starts from what its source saw.
+pub fn copy_mark(state_dir: &Path, from: &str, to: &str) {
+    if let Some(stamp) = mark(state_dir, from) {
+        set_mark(state_dir, to, &stamp);
+    }
+}
+
+/// The notice for `session`'s next message (docs/85 12.3, docs/90 6.5):
+/// the index when it changed since the session's mark (or there is none:
+/// a first message, or a session from before marks), and the mark moved to
+/// it. `None` when the project has no notes or nothing changed.
+pub fn index_notice(dir: &Path, state_dir: &Path, session: &str, first: bool) -> Option<String> {
+    let stamp = index_stamp(dir)?;
+    let seen = mark(state_dir, session);
+    if seen.as_deref() == Some(stamp.as_str()) {
+        return None;
+    }
+    let index = index_for_prompt(dir)?;
+    set_mark(state_dir, session, &stamp);
+    Some(if first || seen.is_none() { index } else { format!("Project memory changed since you last saw it. {index}") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,6 +514,77 @@ mod tests {
         assert!(prompt.ends_with("15 more: use the memory tools.\n"), "{prompt}");
         assert_eq!(index_for_prompt(&temp("none")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 6.5 (F-075): Claude's own Write of a note in the session's
+    /// memory folder (the PostToolUse hook's stdin) gets memory_save's log
+    /// entry and index line; an Edit logs a change; Claude's own index line
+    /// afterwards replaces Baaz's rather than doubling it; anything else is
+    /// left alone.
+    #[test]
+    fn a_native_write_in_the_memory_folder_is_logged_and_indexed() {
+        let dir = temp("native");
+        std::fs::create_dir_all(&dir).unwrap();
+        let note = dir.join("notes-writing-conventions.md");
+        std::fs::write(&note, "---\nname: Writing conventions\ndescription: \"Dates as YYYY-MM-DD; never 'utilize'\"\nmetadata:\n  type: feedback\n---\n\nDates as YYYY-MM-DD.\n").unwrap();
+        let hook = |tool: &str, path: &Path| serde_json::json!({"session_id": "s", "tool_name": tool, "tool_input": {"file_path": path.to_string_lossy()}, "tool_response": {}}).to_string();
+        assert_eq!(record_native_write(&dir, &hook("Write", &note)).as_deref(), Some("Writing conventions"));
+        assert_eq!(list(&dir), [("Writing conventions".to_owned(), "notes-writing-conventions.md".to_owned(), "Dates as YYYY-MM-DD; never 'utilize'".to_owned())]);
+        let log = std::fs::read_to_string(dir.join(LOG)).unwrap();
+        assert!(log.contains("· saved · Writing conventions"), "{log}");
+        // Claude then indexes it itself: one line, Claude's.
+        let index = std::fs::read_to_string(dir.join(INDEX)).unwrap();
+        std::fs::write(dir.join(INDEX), format!("{index}- [Conventions](notes-writing-conventions.md) — how we write\n")).unwrap();
+        assert_eq!(record_native_write(&dir, &hook("Edit", &dir.join(INDEX))), None, "the index is no note");
+        assert_eq!(list(&dir), [("Conventions".to_owned(), "notes-writing-conventions.md".to_owned(), "how we write".to_owned())]);
+        assert_eq!(record_native_write(&dir, &hook("Edit", &note)).as_deref(), Some("Conventions"), "the index's title");
+        assert!(std::fs::read_to_string(dir.join(LOG)).unwrap().contains("· changed · Conventions"));
+        assert_eq!(list(&dir).len(), 1, "an edit adds no second line");
+        // Elsewhere, another tool, the log itself: nothing.
+        let outside = temp("native-outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("x.md"), "x").unwrap();
+        assert_eq!(record_native_write(&dir, &hook("Write", &outside.join("x.md"))), None);
+        assert_eq!(record_native_write(&dir, &hook("Read", &note)), None);
+        assert_eq!(record_native_write(&dir, &hook("Write", &dir.join(LOG))), None);
+        assert_eq!(record_native_write(&dir, "not json"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_shared_note_is_told_by_its_paths_shape() {
+        assert!(is_shared_note_path(Path::new("/Users/x/.claude/projects/-Users-x-notes/memory/conventions.md")));
+        assert!(is_shared_note_path(Path::new("/state/claude-memory/-Users-x-notes/conventions.md")));
+        assert!(!is_shared_note_path(Path::new("/Users/x/.claude/projects/-Users-x-notes/memory/MEMORY.md")));
+        assert!(!is_shared_note_path(Path::new("/state/claude-memory/-Users-x-notes/log.md")));
+        assert!(!is_shared_note_path(Path::new("/Users/x/notes/memory/conventions.md")), "a project's own memory folder");
+        assert!(!is_shared_note_path(Path::new("/Users/x/.claude/projects/-Users-x-notes/memory/sub/a.md")));
+        assert!(!is_shared_note_path(Path::new("/state/claude-memory/-Users-x-notes/a.txt")));
+    }
+
+    /// docs/90 6.5: the index rides a session's first message, then only
+    /// when it changed since that session's mark; a mark is cleared when
+    /// the session leaves the list and a fork starts from its source's.
+    #[test]
+    fn the_index_notice_follows_each_sessions_mark() {
+        let (dir, state) = (temp("marks-notes"), temp("marks-state"));
+        assert_eq!(index_notice(&dir, &state, "s-1", true), None, "no notes, no notice");
+        save(&dir, &note("Postcode rules")).unwrap();
+        let first = index_notice(&dir, &state, "s-1", true).expect("the first message");
+        assert!(first.starts_with("Project memory notes") && first.contains("Postcode rules"), "{first}");
+        assert_eq!(index_notice(&dir, &state, "s-1", false), None, "unchanged: nothing");
+        save(&dir, &note("Release day")).unwrap();
+        let changed = index_notice(&dir, &state, "s-1", false).expect("changed");
+        assert!(changed.starts_with("Project memory changed since you last saw it.") && changed.contains("Release day"), "{changed}");
+        copy_mark(&state, "s-1", "s-fork");
+        assert_eq!(index_notice(&dir, &state, "s-fork", false), None, "a fork saw what its source saw");
+        forget_marks(&state, &["s-1".to_owned()]);
+        assert_eq!(mark(&state, "s-1"), None);
+        assert!(index_notice(&dir, &state, "s-1", false).is_some(), "back in the list: told again");
+        assert!(!can_mark("../x") && can_mark("s-1"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]
