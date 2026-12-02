@@ -2569,7 +2569,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
                 _ => (state, elapsed),
             },
         };
-        WorkerRow { id: t.worker_session.clone().unwrap_or_default().into(), title: t.title.clone().into(), provider: label(&t.provider).into(), state, elapsed: elapsed.into() }
+        WorkerRow { id: t.worker_session.clone().unwrap_or_default().into(), title: t.title.clone().into(), provider: label(&t.provider).into(), state, elapsed: elapsed.into(), tasks: Vec::new() }
     };
     // Chains: each task's chain is its first `after` link's, back to a task
     // with none; a chain is drawn where its last task stands.
@@ -2636,6 +2636,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             provider: providers.join(" · ").into(),
             state,
             elapsed: start.map(|at| minutes_words(at, end)).unwrap_or_default().into(),
+            tasks: members.iter().map(|t| state_of(t)).collect(),
         });
     }
     let summary = tasks
@@ -3095,6 +3096,8 @@ mod needs_you_tests {
         let rows = workers_view(&[write.clone(), replaced.clone(), review.clone()], 20 * 60_000, &none, &still).0;
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!((rows[0].title.as_ref(), rows[0].state, rows[0].elapsed.as_ref()), ("Day notes → Review day notes", WorkerState::Passed, "13m"));
+        // The header counts the two steps that ran, not the one row.
+        assert_eq!(aui::transcript::workers_headline(&rows), "2 passed");
         assert_eq!(rows[0].id.as_ref(), "w-review-2");
         // Had the first reviewer run before it was stopped, its stop is the
         // chain's; the two reviewers are still siblings, named once.

@@ -224,6 +224,12 @@ pub const BACKFILL_ABORTED_PREFIX: &str = "Backfill did not finish: ";
 /// cancellation (a shutdown, a superseded turn) carries its own sentence.
 pub const STOPPED_TEXT: &str = "Stopped";
 
+/// docs/90 11.9 (F-146): the free text of the answer a question card settles
+/// with when its turn ended under it — the person pressed Stop, the agent's
+/// process went — so nobody can answer it any more. An answer with neither a
+/// pick nor text is the person's own Skip.
+pub const QUESTION_STOPPED_TEXT: &str = "Not answered \u{2014} stopped";
+
 /// docs/90 7.10 (F-048): the row a turn that was running when Baaz quit
 /// ends on — kept with what had streamed — and the row a reopened history
 /// gets when it ends on an ask nothing answered.

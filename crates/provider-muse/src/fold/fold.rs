@@ -123,6 +123,12 @@ struct Folded {
     /// oldest first: what a child that dies leaves running
     /// ([`MuseFold::running_turns`]).
     running: Vec<String>,
+    /// Tool items whose call is over for the agent although the server still
+    /// says `inProgress`, with how each ended: Muse keeps a finished `bash` as
+    /// a live session (`background_running`) until some later command closes
+    /// it (docs/90 11.4, F-015). A later revision that is still `inProgress`
+    /// keeps the card settled; a terminal one speaks for itself.
+    returned: HashMap<String, msp::ItemStatus>,
 }
 
 /// How many of a session's most recent submissions keep their composer text.
@@ -575,6 +581,7 @@ impl Folded {
             group_gen: 0,
             open_groups: HashMap::new(),
             running: Vec::new(),
+            returned: HashMap::new(),
             marker_seq: 0,
             mode_seen: false,
         }
@@ -885,11 +892,15 @@ impl Folded {
             let retryable =
                 error.and_then(|e| e.get("retryable")).and_then(Value::as_bool).unwrap_or(false);
             self.builder.open_turn(&turn_id, None);
+            // The row a turn ends on goes last whatever the log says: a reply
+            // that only ever streamed has no log order (docs/90 11.9, F-146).
+            self.builder.set_order(None);
             self.builder.add(&turn_id, None, Block::Error { title, detail, retryable });
         } else if terminal == "cancelled" {
             let reason = params.get("reason").and_then(Value::as_str).unwrap_or("Turn cancelled");
             self.builder.open_turn(&turn_id, None);
             let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: cancellation_text(reason) };
+            self.builder.set_order(None);
             self.builder.add(&turn_id, None, marker);
         }
 
@@ -932,8 +943,10 @@ impl Folded {
     /// cancelled on a cancelled or failed one, and an approval still
     /// "approving" settles allowed on a completed turn and failed-marked
     /// (nonzero exit) on any other terminal — never `Approving` forever
-    /// when the turn fails or is cancelled.
+    /// when the turn fails or is cancelled. A question nobody answered
+    /// settles as not answered (docs/90 11.9, F-146).
     fn settle_open_blocks(&mut self, turn_id: &str, terminal: &str) {
+        self.settle_open_questions(Some(turn_id));
         let settled_status = if terminal == "completed" { ToolStatus::Success } else { ToolStatus::Cancelled };
         let blocks: Vec<Block> = match self.header().turn(turn_id) {
             Some(Turn::Assistant { blocks, .. }) => blocks.clone(),
@@ -942,9 +955,11 @@ impl Folded {
         let open = |status: &ToolStatus| matches!(status, ToolStatus::Pending | ToolStatus::Running);
         for (index, mut block) in blocks.into_iter().enumerate() {
             let changed = match &mut block {
-                Block::ToolCall { status, verb, kind, .. } if open(status) => {
+                Block::ToolCall { id, status, verb, kind, body, .. } if open(status) => {
                     *status = settled_status;
                     *verb = Verbs::retense(kind, verb, settled_status);
+                    self.note_returned(id, settled_status);
+                    settle_body(body);
                     true
                 }
                 Block::ToolGroup { calls, state, .. }
@@ -953,6 +968,8 @@ impl Folded {
                     for call in calls.iter_mut().filter(|call| open(&call.status)) {
                         call.status = settled_status;
                         call.verb = Verbs::retense(&call.kind, &call.verb, settled_status);
+                        self.note_returned(&call.id, settled_status);
+                        settle_body(&mut call.body);
                     }
                     *state = if terminal == "completed" { ActivityState::Done } else { ActivityState::Failed };
                     true
@@ -981,8 +998,90 @@ impl Folded {
         }
     }
 
+    fn note_returned(&mut self, item_id: &str, status: ToolStatus) {
+        let status = if status == ToolStatus::Success { msp::ItemStatus::Completed } else { msp::ItemStatus::Cancelled };
+        self.returned.insert(item_id.to_owned(), status);
+    }
+
+    /// docs/90 11.4 (F-015, F-108): the agent spoke again — a new thinking
+    /// trace or message filed under `key` — so every command above it has
+    /// given it its result: one the server still holds open is done, and an
+    /// allowed card still "Approving…" was allowed. Other calls keep their
+    /// own word (a sub-agent really can work on beside its parent).
+    fn settle_returned_calls(&mut self, turn_id: &str, key: &str) {
+        let open = |call: &ToolCall| {
+            call.kind == ToolKind::Shell && matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
+        };
+        let Some(turn) = self.header().turn(turn_id) else { return };
+        let at = match self.builder.block(key) {
+            Some(spoken) => turn.blocks().iter().position(|block| std::ptr::eq(block, spoken)),
+            None => None,
+        };
+        let Some(at) = at else { return };
+        let settled: Vec<(usize, Block)> = turn.blocks()[..at]
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| match block {
+                Block::ToolCall { .. } => block.as_tool_call().is_some_and(|call| open(&call)),
+                Block::ToolGroup { calls, .. } => calls.iter().any(open),
+                Block::Approval { state, .. } => *state == ApprovalState::Approving,
+                _ => false,
+            })
+            .map(|(index, block)| (index, block.clone()))
+            .collect();
+        for (index, block) in settled {
+            let settle = |this: &mut Self, call: &mut ToolCall| {
+                call.status = ToolStatus::Success;
+                call.verb = Verbs::retense(&call.kind, &call.verb, ToolStatus::Success);
+                settle_body(&mut call.body);
+                this.note_returned(&call.id, ToolStatus::Success);
+            };
+            let block = match block {
+                Block::ToolGroup { mut calls, .. } => {
+                    for call in calls.iter_mut().filter(|call| open(call)) {
+                        settle(self, call);
+                    }
+                    group_block(calls)
+                }
+                mut card @ Block::Approval { .. } => {
+                    if let Block::Approval { state, .. } = &mut card {
+                        *state = ApprovalState::AllowedOnce { exit_code: 0, duration_ms: 0 };
+                    }
+                    card
+                }
+                other => match other.as_tool_call() {
+                    Some(mut call) => {
+                        settle(self, &mut call);
+                        Block::tool_call(call)
+                    }
+                    None => other,
+                },
+            };
+            self.update_at(turn_id, index, block);
+        }
+    }
+
+    /// Every question still waiting — of `turn_id`, or of the whole session —
+    /// settles as not answered: its turn is over.
+    fn settle_open_questions(&mut self, turn_id: Option<&str>) {
+        let waiting: Vec<String> = self
+            .side
+            .pending_inputs
+            .iter()
+            .filter(|(_, request)| turn_id.is_none_or(|turn| request.turn_id == turn))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in waiting {
+            let Some(request) = self.side.pending_inputs.remove(&id) else { continue };
+            for (index, question) in request.questions.iter().enumerate() {
+                self.builder.question_answered(&input_id(&id, index), question_block(&request, question, Some(not_answered())));
+            }
+        }
+    }
+
     /// See [`MuseFold::cancel_pending_approvals`].
     fn cancel_pending_approvals(&mut self) -> Vec<Delta> {
+        self.settle_open_questions(None);
         self.builder.abandon(None, "", "", |_| ApprovalState::Cancelled { reason: Some(TURN_STOPPED.to_owned()) });
         self.builder.take()
     }
@@ -1002,6 +1101,7 @@ impl Folded {
                     self.forget_command(command_id);
                 }
                 let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: provider::facts::STOPPED_TEXT.to_owned() };
+                self.builder.set_order(None);
                 self.builder.add(&turn_id, None, marker);
                 self.settle_open_blocks(&turn_id, "cancelled");
                 self.usage.remove(&turn_id);
@@ -1274,7 +1374,17 @@ impl Folded {
         if matches!(item.kind, msp::ItemKind::Reasoning) {
             self.note_reasoning_first(item);
         }
-        let Some(block) = self.block_for(item, terminal) else { return };
+        // docs/90 11.4: Muse hands a command's result back with the process
+        // still listed as running behind it; for the turn that call is over.
+        if !terminal && left_running(item) {
+            self.returned.entry(item.item_id.clone()).or_insert(msp::ItemStatus::Completed);
+        }
+        let held = (!terminal).then(|| self.returned.get(&item.item_id).cloned()).flatten();
+        let block = match held {
+            Some(status) => self.block_for(&msp::Item { status, ..item.clone() }, true),
+            None => self.block_for(item, terminal),
+        };
+        let Some(block) = block else { return };
         // Decision points and failures end the open run: they never join a
         // group, and nothing after them joins the run from before (D10/D11).
         let groupable = is_groupable(&block) && item.approval_id.is_none();
@@ -1289,7 +1399,12 @@ impl Folded {
                 self.stamp_item(&turn, item);
                 self.update_call(item, block, groupable);
             }
-            None => self.add_call(item, block, groupable),
+            None => {
+                self.add_call(item, block, groupable);
+                if matches!(item.kind, msp::ItemKind::AgentMessage | msp::ItemKind::Reasoning) {
+                    self.settle_returned_calls(&host_turn_id(item), &item_key(&item.item_id));
+                }
+            }
         }
     }
 
@@ -1875,6 +1990,30 @@ impl Folded {
     }
 }
 
+/// The answer a question settles with when its turn ended under it.
+fn not_answered() -> Answer {
+    Answer { selected: Vec::new(), other: Some(provider::facts::QUESTION_STOPPED_TEXT.to_owned()) }
+}
+
+/// A settled call's body takes no more output.
+fn settle_body(body: &mut ToolBody) {
+    if let ToolBody::Shell { live, .. } = body {
+        *live = false;
+    }
+}
+
+/// Whether a tool item has handed its result to the agent with the process
+/// left running in the background (`execution_state: "background_running"`).
+fn left_running(item: &msp::Item) -> bool {
+    matches!(item.kind, msp::ItemKind::ToolCall)
+        && item
+            .visible_output
+            .as_deref()
+            .filter(|visible| visible.contains("background_running"))
+            .and_then(shell_envelope)
+            .is_some_and(|envelope| envelope.execution_state.as_deref() == Some("background_running"))
+}
+
 /// The key an item's block is filed under (several on one group card).
 fn item_key(item_id: &str) -> String {
     format!("item:{item_id}")
@@ -1960,7 +2099,9 @@ const CANCEL_REASON_CAP: usize = 200;
 /// shown unbounded.
 fn cancellation_text(reason: &str) -> String {
     // docs/90 7.1: the person's own Stop reads the same on every provider.
-    if matches!(reason, "interrupt:user" | "cancel:user") {
+    // Live, Muse words it by where the turn was: "cancelled during model
+    // step" (seen 2 Dec, 1.4.x session log; F-146).
+    if matches!(reason, "interrupt:user" | "cancel:user") || reason.starts_with("cancelled during ") {
         return provider::facts::STOPPED_TEXT.to_owned();
     }
     if let Some(sentence) = crate::fold::failure::reason_sentence(reason) {
@@ -2928,6 +3069,9 @@ fn question_block(
 /// Turn a settlement into the answer the card renders. Answers key on the option
 /// **label**, not an index, so the labels are resolved back to indices here.
 fn answer_for(question: &msp::UserInputQuestion, settled: &msp::UserInputSettledParams) -> Answer {
+    if matches!(settled.outcome, msp::UserInputOutcome::Interrupted | msp::UserInputOutcome::Aborted) {
+        return not_answered();
+    }
     let index_of = |label: &str| question.options.iter().position(|o| o.label == label);
     let mut answer = Answer::default();
     for given in &settled.answers {
@@ -3206,6 +3350,7 @@ mod tests {
         // docs/90 7.1: the person's own Stop is the one row every provider draws.
         assert_eq!(cancellation_text("cancel:user"), provider::facts::STOPPED_TEXT);
         assert_eq!(cancellation_text("interrupt:user"), provider::facts::STOPPED_TEXT);
+        assert_eq!(cancellation_text("cancelled during model step"), provider::facts::STOPPED_TEXT);
     }
 
     #[test]
@@ -3215,7 +3360,7 @@ mod tests {
 
     #[test]
     fn an_unknown_short_reason_is_kept_verbatim() {
-        assert_eq!(cancellation_text("cancelled during model step"), "cancelled during model step");
+        assert_eq!(cancellation_text("the host is going down"), "the host is going down");
     }
 
     #[test]
@@ -4137,6 +4282,126 @@ mod tests {
         );
         assert!(fold.running_turns("s").is_empty(), "a completed turn no longer runs");
         assert!(fold.running_turns("never-seen").is_empty());
+    }
+
+    fn item_event(kind: &str, id: &str, extra: Value, sequence: u64) -> Value {
+        let mut item = serde_json::json!({ "itemId": id, "turnId": "t-1", "kind": kind, "status": "inProgress", "revision": 1 });
+        for (key, value) in extra.as_object().expect("an object") {
+            item[key] = value.clone();
+        }
+        let at = serde_json::json!({ "id": format!("rec-{sequence}"), "sequence": sequence });
+        serde_json::json!({
+            "sessionId": "s", "item": item,
+            "sourceRange": { "stream": { "kind": "session", "id": "s" }, "first": at, "last": at },
+        })
+    }
+
+    fn turn_blocks(fold: &MuseFold) -> Vec<Block> {
+        fold.session("s").and_then(|session| session.turn("t-1")).map(|turn| turn.blocks().to_vec()).unwrap_or_default()
+    }
+
+    /// The `(status, verb, live)` of the one shell call in the turn.
+    fn shell_face(fold: &MuseFold) -> (ToolStatus, String, bool) {
+        turn_blocks(fold)
+            .iter()
+            .find_map(|block| match block {
+                Block::ToolCall { status, verb, body: ToolBody::Shell { live, .. }, .. } => Some((*status, verb.clone(), *live)),
+                _ => None,
+            })
+            .expect("a shell card")
+    }
+
+    /// docs/90 11.4 (F-015): Muse keeps a finished command's process listed
+    /// as running. Its card is done the moment the result says so, or once
+    /// the agent speaks again — and no later `inProgress` revision brings
+    /// the spinner back.
+    #[test]
+    fn a_command_whose_result_came_back_reads_finished() {
+        let ran = (ToolStatus::Success, "Ran".to_owned(), false);
+        let args = r#"{"command":"ls -la"}"#;
+        // The result says the process was left running.
+        let left = serde_json::json!({ "command": "ls -la", "execution_state": "background_running", "session_id": 1, "output": "brief.md\n" }).to_string();
+        let mut fold = MuseFold::new();
+        notify(&mut fold, "turn/started", serde_json::json!({ "sessionId": "s", "turnId": "t-1" }));
+        notify(&mut fold, "item/started", item_event("toolCall", "i-1", serde_json::json!({ "tool": "bash", "args": args }), 3));
+        assert_eq!(shell_face(&fold).0, ToolStatus::Running, "still running before its result");
+        notify(&mut fold, "item/updated", item_event("toolCall", "i-1", serde_json::json!({ "tool": "bash", "args": args, "revision": 2, "visibleOutput": left }), 3));
+        assert_eq!(shell_face(&fold), ran);
+        // A plain output says nothing about it: the agent's next words do.
+        let mut fold = MuseFold::new();
+        notify(&mut fold, "turn/started", serde_json::json!({ "sessionId": "s", "turnId": "t-1" }));
+        let output = |revision: u32| serde_json::json!({ "tool": "bash", "args": args, "revision": revision, "visibleOutput": "brief.md\n", "durationMs": 18_100 });
+        notify(&mut fold, "item/started", item_event("toolCall", "i-1", output(1), 3));
+        assert_eq!(shell_face(&fold).0, ToolStatus::Running);
+        notify(&mut fold, "item/started", item_event("reasoning", "i-2", serde_json::json!({ "text": "Next step" }), 5));
+        assert_eq!(shell_face(&fold), ran);
+        notify(&mut fold, "item/updated", item_event("toolCall", "i-1", output(2), 3));
+        assert_eq!(shell_face(&fold), ran, "a later open revision brings nothing back");
+        // A thinking trace older than the call says nothing about it.
+        let mut fold = MuseFold::new();
+        notify(&mut fold, "turn/started", serde_json::json!({ "sessionId": "s", "turnId": "t-1" }));
+        notify(&mut fold, "item/started", item_event("toolCall", "i-1", output(1), 3));
+        notify(&mut fold, "item/completed", item_event("reasoning", "i-0", serde_json::json!({ "text": "Before", "status": "completed" }), 2));
+        assert_eq!(shell_face(&fold).0, ToolStatus::Running, "the call below an earlier trace still runs");
+        notify(&mut fold, "turn/completed", serde_json::json!({ "sessionId": "s", "turnId": "t-1", "terminal": "completed" }));
+        assert_eq!(shell_face(&fold), ran, "the turn's end settles the body too");
+    }
+
+    /// docs/90 11.9 (F-108 addendum): an allowed card whose command's answer
+    /// the agent is already talking about never keeps "Approving…".
+    #[test]
+    fn an_approving_card_settles_when_the_agent_speaks_again() {
+        let mut fold = MuseFold::new();
+        notify(&mut fold, "turn/started", serde_json::json!({ "sessionId": "s", "turnId": "t-1" }));
+        approve_shell(&mut fold);
+        let state = |fold: &MuseFold| {
+            turn_blocks(fold).into_iter().find_map(|block| match block {
+                Block::Approval { state, .. } => Some(state),
+                _ => None,
+            })
+        };
+        assert_eq!(state(&fold), Some(ApprovalState::Approving));
+        notify(&mut fold, "item/started", serde_json::json!({ "sessionId": "s", "item": { "itemId": "i-9", "turnId": "t-1", "kind": "agentMessage", "status": "inProgress", "revision": 1, "text": "Node 22" } }));
+        assert!(matches!(state(&fold), Some(ApprovalState::AllowedOnce { .. })), "{:?}", state(&fold));
+    }
+
+    /// docs/90 11.9 (F-146): a reply stopped while it only ever streamed has
+    /// no log order; the row the turn ends on still goes under it, and reads
+    /// "Stopped" in Muse's live wording too. Its open question settles.
+    #[test]
+    fn a_stopped_streaming_reply_ends_on_the_stopped_row_and_settles_its_question() {
+        let mut fold = MuseFold::new();
+        notify(&mut fold, "turn/started", serde_json::json!({ "sessionId": "s", "turnId": "t-1" }));
+        notify(&mut fold, "item/started", serde_json::json!({ "sessionId": "s", "item": { "itemId": "i-1", "turnId": "t-1", "kind": "agentMessage", "status": "inProgress", "revision": 1, "text": "The press" } }));
+        notify(
+            &mut fold,
+            "userInput/requested",
+            serde_json::json!({
+                "sessionId": "s", "turnId": "t-1", "itemId": "i-2", "userInputId": "q-1", "toolCallId": "c-1", "toolName": "request_user_input", "viewCursor": "c1",
+                "questions": [{ "id": "a", "header": "File", "question": "Keep it?", "selection": { "mode": "single" }, "options": [{ "label": "Keep", "description": "" }] }],
+                "sourceRange": approval_cursor(),
+            }),
+        );
+        let ended = serde_json::json!({ "id": "rec-471", "sequence": 471 });
+        notify(
+            &mut fold,
+            "turn/completed",
+            serde_json::json!({
+                "sessionId": "s", "turnId": "t-1", "terminal": "cancelled", "reason": "cancelled during model step", "durationMs": 34116,
+                "sourceRange": { "stream": { "kind": "session", "id": "s" }, "first": ended, "last": ended },
+            }),
+        );
+        let blocks = turn_blocks(&fold);
+        assert!(blocks.iter().any(|block| matches!(block, Block::Text { .. })), "what streamed stays: {blocks:#?}");
+        assert!(
+            matches!(blocks.last(), Some(Block::Marker { kind: MarkerKind::TurnCancelled, text }) if text == provider::facts::STOPPED_TEXT),
+            "{blocks:#?}"
+        );
+        let answer = blocks.iter().find_map(|block| match block {
+            Block::Question { answer, .. } => Some(answer.clone()),
+            _ => None,
+        });
+        assert_eq!(answer.expect("its question card").and_then(|answer| answer.other).as_deref(), Some(provider::facts::QUESTION_STOPPED_TEXT));
     }
 
     fn gated_tool_item(status: &str, revision: u32) -> Value {
