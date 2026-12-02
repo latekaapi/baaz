@@ -403,3 +403,33 @@ fn the_rows_show_only_where_they_work(cx: &mut gpui::TestAppContext) {
     assert!(field_command_offered(FieldAction::ForgetSite, offers), "the other commands stay");
     lane_restore(state);
 }
+
+/// F-173: a session whose agent waits for the person on its page reads as
+/// needing them in the sidebar, in the agent's own words, until they answer.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use baaz_core::sidebar::{NeedKind, SessionState};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("page-asks-row");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
+    let row = |vc: &mut gpui::VisualTestContext| {
+        vc.executor().advance_clock(std::time::Duration::from_secs(3));
+        vc.run_until_parked();
+        vc.update(|_, cx| baaz.read(cx).session_list.read(cx).sessions.iter().find(|row| row.id == "s-1").expect("its row").clone())
+    };
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        let page = h.browser.read(cx).states.get(&tab).cloned().expect("the tab's page");
+        h.terminal_service.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
+        h.terminal_service.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
+    });
+    let asked = row(vc);
+    assert_eq!(asked.session_state(), SessionState::NeedsYou(NeedKind::Question));
+    assert_eq!(asked.question_text(), Some("Sign in to GitHub"));
+    vc.update(|_, cx| baaz.read(cx).terminal_service.answer_person("s-1", true));
+    assert_eq!(row(vc).question_text(), None, "answered, it no longer waits");
+    lane_restore(state);
+}

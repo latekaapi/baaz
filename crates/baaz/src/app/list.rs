@@ -542,10 +542,14 @@ impl Harness {
         // The live runtime applies its lane's events before the row syncs:
         // a parked (or view-less) runtime's fold is as current as the
         // open one's, so its row re-reads it the same way (B3b).
+        // What it waits for on a page is no card in its transcript, so the
+        // row reads it here (F-173).
+        let on_page = self.terminal_service.agent_activity(session_id).and_then(|work| work.asking);
+        let on_page = on_page.map(|ask| if ask.approval { "Needs your OK on its page".to_owned() } else { ask.detail });
         let view_truth = self.registry.find_runtime(self.active.as_ref(), session_id, cx).map(|runtime| {
             let runtime = runtime.read(cx);
             let (approval, question) = runtime.row_pending();
-            (approval, question, runtime.working())
+            (approval, question.or(on_page), runtime.working())
         });
         let changed = self.session_list.update(cx, |list, _| {
             let Some(entry) = list.sessions.iter_mut().find(|entry| entry.id == session_id) else {

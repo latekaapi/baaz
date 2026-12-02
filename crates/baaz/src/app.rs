@@ -1036,6 +1036,9 @@ impl Harness {
             // (a turn's end settling its asks, docs/90 6.11) redraws on the
             // next pass too, not only one a drain makes.
             let mut seen: Option<u64> = None;
+            // Who waited on the person at a page then: a session that starts
+            // or stops waiting updates its row (F-173).
+            let mut waiting: Vec<String> = Vec::new();
             loop {
                 let busy = match this.update(cx, |this, _| this.terminal_service.busy()) {
                     Ok(busy) => busy,
@@ -1065,6 +1068,13 @@ impl Harness {
                         cx.notify();
                     }
                     seen = Some(now);
+                    let asking = this.terminal_service.sessions_asking();
+                    if asking != waiting {
+                        for session in waiting.iter().chain(&asking) {
+                            this.sync_row_live(session, false, cx);
+                        }
+                        waiting = asking;
+                    }
                 });
                 if alive.is_err() {
                     return;

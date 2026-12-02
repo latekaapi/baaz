@@ -2038,6 +2038,21 @@ impl TerminalService {
         self.jobs.borrow().iter().find(|job| job.asking.is_some()).map(|job| job.session.clone())
     }
 
+    /// Every session waiting on the person at a page, in order.
+    pub fn sessions_asking(&self) -> Vec<String> {
+        let mut asking: Vec<String> = self.jobs.borrow().iter().filter(|job| job.asking.is_some()).map(|job| job.session.clone()).collect();
+        asking.sort();
+        asking.dedup();
+        asking
+    }
+
+    /// Make `session`'s running page tool wait on the person.
+    #[cfg(test)]
+    pub fn test_ask(&self, session: &str, ask: PersonAsk) {
+        let mut jobs = self.jobs.borrow_mut();
+        jobs.iter_mut().find(|job| job.session == session).expect("a page tool runs").asking = Some(ask);
+    }
+
     /// The person's answer to what `session` is asking.
     pub fn answer_person(&self, session: &str, allowed: bool) {
         let session = self.resolve_session(session);
