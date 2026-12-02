@@ -2861,7 +2861,7 @@ impl Harness {
             // manages, whatever the remembered provider.
             SkillsPageEvent::AskMuseToWrite => {
                 let Some(id) = crate::providers::ProviderId::with(provider::ProviderTrait::ManagedSkills) else { return };
-                self.provider_model.update(cx, |model, _| model.point_new_provider(id));
+                self.provider_model.update(cx, |model, _| model.aim_next_start(id));
                 self.new_session(window, cx);
             }
         }

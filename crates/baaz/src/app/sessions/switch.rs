@@ -61,14 +61,14 @@ impl Harness {
         self.restore_replaced(replaced, cx);
     }
 
-    /// The window half of an aborted replace: the replaced view (`old_id`,
-    /// from [`OpenState::abort_replace`]), when still active, gets its
-    /// composer unlocked and its provider back as the new-session pick.
+    /// The window half of an aborted replace: the switch's aim is given up
+    /// (the default stands again, docs/90 9.4) and the replaced view
+    /// (`old_id`, from [`OpenState::abort_replace`]), when still active,
+    /// gets its composer unlocked.
     fn restore_replaced(&mut self, old_id: Option<String>, cx: &mut Context<Self>) {
+        self.provider_model.update(cx, |model, _| model.start_issued());
         let Some(old_id) = old_id else { return };
         if let Some(old) = self.active.clone().filter(|v| v.read(cx).rt(cx).session_id == old_id) {
-            let provider = old.read(cx).rt(cx).provider_kind();
-            self.provider_model.update(cx, |model, _| model.choose_new_provider(provider));
             old.update(cx, |v, cx| {
                 v.runtime().clone().update(cx, |rt, cx| rt.set_input_locked(false, cx));
                 v.runtime().clone().update(cx, |rt, cx| rt.set_switching_to(None, cx));

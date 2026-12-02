@@ -4291,27 +4291,36 @@ impl Harness {
         }
     }
 
-    /// The switcher's pick as a registry entry. `None` only for a value no
-    /// registered provider answers to — which boot refuses (`--provider`)
-    /// and nothing else writes — so a caller refuses rather than guessing.
+    /// The provider the next start opens on (a draft switch's aim, else
+    /// the default). `None` only for a value no registered provider answers
+    /// to — which boot refuses (`--provider`) and nothing else writes — so a
+    /// caller refuses rather than guessing.
     pub(crate) fn new_provider_id(&self, cx: &App) -> Option<ProviderId> {
         self.provider_model.read(cx).new_provider_id()
     }
 
-    /// The switcher's pick as its key (see [`Self::new_provider_id`]).
+    /// The person's default provider ("New sessions start in").
+    pub(crate) fn default_provider_id(&self, cx: &App) -> Option<ProviderId> {
+        self.provider_model.read(cx).default_provider_id()
+    }
+
+    /// The next start's provider as its key (see [`Self::new_provider_id`]).
     pub(crate) fn new_provider<'a>(&self, cx: &'a App) -> &'a str {
         self.provider_model.read(cx).new_provider()
     }
 
+    /// A draft's provider switch: its replacement opens on `id`, and only
+    /// it — the person's default ("New sessions start in") is not touched,
+    /// so ⌘N still opens on it (docs/90 9.4, F-013).
     pub(crate) fn select_new_provider(&mut self, id: ProviderId, cx: &mut Context<Self>) {
-        // A disabled provider is never the default for new sessions: fall
-        // back to the first enabled one (the one order's first when none is).
+        // A disabled provider never opens a session: fall back to the
+        // first enabled one (the one order's first when none is).
         let id = if crate::settings_providers::live_visible_provider_ids().contains(&id) {
             id
         } else {
             crate::settings_providers::live_default_new_provider()
         };
-        self.provider_model.update(cx, |model, _| model.choose_new_provider(id));
+        self.provider_model.update(cx, |model, _| model.aim_next_start(id));
         self.ensure_provider_started(id, cx);
         cx.notify();
     }

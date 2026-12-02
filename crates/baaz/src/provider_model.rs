@@ -45,8 +45,10 @@ pub(crate) enum ProviderModelEvent {
     Changed,
 }
 
-/// The provider new sessions start on (the composer's switcher, the
-/// footer's "New sessions start in"), and whose choice it is.
+/// The person's default provider — "New sessions start in" (onboarding,
+/// Settings › Providers, the footer menu) — and whose choice it is. A
+/// draft's own provider switch never writes it (docs/90 9.4, F-013): that
+/// is [`ProviderStatusModel::aim_next_start`], for one start.
 pub(crate) struct NewProvider {
     /// Its registry key. `--provider` may name a key no registration
     /// answers to; a new session then refuses rather than guessing.
@@ -130,8 +132,13 @@ pub(crate) struct ProviderStatusModel {
     codex_generation: u64,
     /// The window's floating layer, for the settled-press toasts.
     overlays: Entity<Overlays>,
-    /// Where new sessions start ([`NewProvider`]).
+    /// Where new sessions start ([`NewProvider`]): the person's default.
     new_provider: NewProvider,
+    /// The provider the next start opens on instead of the default, for
+    /// that one start: a draft's provider switch, the Skills page's "write
+    /// one" (docs/90 9.4). Never stored; cleared once the start is issued
+    /// ([`Self::start_issued`]) or the switch is given up.
+    next_start: Option<ProviderId>,
 }
 
 impl EventEmitter<ProviderModelEvent> for ProviderStatusModel {}
@@ -154,33 +161,60 @@ impl ProviderStatusModel {
             codex_generation: 0,
             overlays,
             new_provider,
+            next_start: None,
         }
     }
 
-    /// The new-session provider's key, as the switcher holds it.
+    /// The key of the provider the next start opens on: the one aimed at
+    /// for it ([`Self::aim_next_start`]), else the default.
     pub(crate) fn new_provider(&self) -> &str {
-        &self.new_provider.key
+        match self.next_start {
+            Some(id) => id.as_str(),
+            None => &self.new_provider.key,
+        }
     }
 
-    /// The new-session provider as a registry entry; `None` only for a
+    /// [`Self::new_provider`] as a registry entry; `None` only for a
     /// `--provider` key no registration answers to.
     pub(crate) fn new_provider_id(&self) -> Option<ProviderId> {
+        ProviderId::resolve(self.new_provider()).ok()
+    }
+
+    /// The person's default ("New sessions start in"): what ⌘N opens on,
+    /// what onboarding, Settings and the footer menu show checked.
+    pub(crate) fn default_provider_id(&self) -> Option<ProviderId> {
         ProviderId::resolve(&self.new_provider.key).ok()
     }
 
-    /// The person picked `id` (the switcher, the footer's or Settings'
-    /// default, a fallback they caused): it holds for this run and is
-    /// stored for the next. The statuses never re-pick it.
+    /// The person set their default (onboarding, Settings › Providers, the
+    /// footer's "New sessions start in", a fallback a provider switched off
+    /// caused): it holds for this run and is stored for the next. The
+    /// statuses never re-pick it. Nothing else calls this — a draft's
+    /// switch aims one start instead (docs/90 9.4).
     pub(crate) fn choose_new_provider(&mut self, id: ProviderId) {
         self.new_provider.choose(id);
+        self.next_start = None;
         crate::providers::write_last_provider(id);
     }
 
-    /// Point new sessions at `id` for the next start without making it the
-    /// person's pick (the Skills page's "write one" runs on the provider
-    /// that manages skills, whatever the switcher said).
+    /// Open the next start on `id` without touching the default: a draft's
+    /// provider switch (its replacement opens on `id`), the Skills page's
+    /// "write one" (on the provider that manages skills).
+    pub(crate) fn aim_next_start(&mut self, id: ProviderId) {
+        self.next_start = Some(id);
+    }
+
+    /// The start the aim was for has been issued, or given up: the next one
+    /// opens on the default again.
+    pub(crate) fn start_issued(&mut self) {
+        self.next_start = None;
+    }
+
+    #[cfg(test)]
+    /// Tests: make `id` the default for this run without storing it.
     pub(crate) fn point_new_provider(&mut self, id: ProviderId) {
         self.new_provider.key = id.as_str().to_owned();
+        self.next_start = None;
     }
 
 

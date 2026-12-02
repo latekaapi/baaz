@@ -165,6 +165,20 @@ impl Harness {
         cx: &mut Context<Self>,
         switch: Option<u64>,
     ) {
+        self.new_session_open_on(project, window, cx, switch);
+        // docs/90 9.4: a provider aimed for this start (a draft's switch,
+        // Skills' "write one") served it; the next start opens on the
+        // person's default again.
+        self.provider_model.update(cx, |model, _| model.start_issued());
+    }
+
+    fn new_session_open_on(
+        &mut self,
+        project: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        switch: Option<u64>,
+    ) {
         if let Some(id) = project.as_deref().filter(|id| self.session_list.read(cx).projects.find_available(id).is_some()) {
             self.session_list.update(cx, |list, _| list.projects.touch(id));
             self.session_list.update(cx, |list, _| list.projects.current = Some(id.to_owned()));

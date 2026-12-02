@@ -951,7 +951,7 @@ impl Harness {
             crate::layout::tilde_path(&crate::projects::default_workspace())
         };
         ConnectFacts {
-            new_provider: self.new_provider_id(cx),
+            new_provider: self.default_provider_id(cx),
             import_assist: self.import_connect_assist(cx),
             skip_line: crate::onboarding::skip_line(current.as_deref(), &default_workspace),
         }
@@ -1068,7 +1068,7 @@ impl Harness {
         // New sessions start where the footer said: the stored pick while it
         // is Connected, else the first Connected in the one provider order.
         let statuses = crate::provider_status::live_statuses();
-        let current = self.new_provider_id(cx);
+        let current = self.default_provider_id(cx);
         if let Some(id) = current.and_then(|current| connect_default(&statuses, current)) {
             if Some(id) != current {
                 self.provider_model.update(cx, |model, _| model.choose_new_provider(id));

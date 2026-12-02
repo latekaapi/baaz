@@ -3104,7 +3104,7 @@ impl Harness {
         }
         let section = page.state.section.as_str();
         let mut facts = SettingsFacts {
-            new_provider: self.new_provider_id(cx),
+            new_provider: self.default_provider_id(cx),
             ..SettingsFacts::default()
         };
         match section {

@@ -1428,7 +1428,9 @@ fn y2b2_second_switch_supersedes_the_first(cx: &mut gpui::TestAppContext) {
         let harness = baaz.read(cx);
         let view = harness.active.clone().expect("the replacement opened");
         assert_eq!(view.read(cx).rt(cx).provider_kind(), ProviderId::Codex, "the last pick wins");
-        assert_eq!(harness.new_provider(cx), ProviderId::Codex.as_str(), "the chip matches the lane");
+        // docs/90 9.4: the switches aimed only their own starts; the next
+        // start is on the person's default again.
+        assert_eq!(harness.new_provider_id(cx), harness.default_provider_id(cx), "the default is untouched");
         assert_eq!(
             view.read(cx).draft_text(cx),
             "hello unsent",
@@ -1710,3 +1712,73 @@ fn closing_a_provider_view_hangs_up_its_child(cx: &mut gpui::TestAppContext) {
     // down); here the close path above called it outright.
     lane_restore(state);
 }
+
+/// docs/90 9.4 (F-013, F-011): a draft's provider switch changes only that
+/// draft — the person's default ("New sessions start in") stays, ⌘N opens
+/// on it — and the account footer names the open session's provider, the
+/// default with none open.
+#[gpui::test]
+fn a_draft_switch_leaves_the_default_and_cmd_n_and_the_footer_follow_it(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("default-provider");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.providers = harness.providers.with_opens_of(&scripted_factory());
+            mark_muse_up(harness);
+            harness.provider_model.update(cx, |model, _| model.point_new_provider(ProviderId::Muse));
+        });
+    });
+    let open_kind = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| baaz.read(cx).active.clone().expect("a session is open").read(cx).rt(cx).provider_kind())
+    };
+    vc.update(|_, cx| assert_eq!(baaz.read(cx).account_provider(cx), Some(ProviderId::Muse), "none open: the default"));
+    // A Claude Code session open on a Muse default: the footer is Claude's.
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            let workspace = harness.workspace(cx);
+            harness.open_on_provider(ProviderId::ClaudeCode, None, workspace, window, cx);
+        })
+    });
+    vc.run_until_parked();
+    assert_eq!(open_kind(vc), ProviderId::ClaudeCode);
+    vc.update(|_, cx| assert_eq!(baaz.read(cx).account_provider(cx), Some(ProviderId::ClaudeCode), "the open session's account"));
+    // ⌘N: a draft on the default; switched to Codex, only it moves.
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+    vc.run_until_parked();
+    assert_eq!(open_kind(vc), ProviderId::Muse, "⌘N opens on the default");
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            let runtime = harness.active.clone().expect("draft").read(cx).runtime().clone();
+            harness.on_switch_provider(runtime, &ProviderId::Codex, cx);
+        })
+    });
+    vc.run_until_parked();
+    assert_eq!(open_kind(vc), ProviderId::Codex, "the draft switched");
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        assert_eq!(harness.default_provider_id(cx), Some(ProviderId::Muse), "the default is untouched");
+        assert_eq!(harness.new_provider_id(cx), Some(ProviderId::Muse), "the switch's aim was spent on its start");
+        assert_eq!(harness.account_provider(cx), Some(ProviderId::Codex));
+    });
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+    vc.run_until_parked();
+    assert_eq!(open_kind(vc), ProviderId::Muse, "⌘N after a switch still opens on the default");
+    lane_restore(state);
+}
+
+/// docs/90 9.4 (F-041's `/status` note): a session's `/status` names its
+/// own provider's sign-in, never another provider's plan.
+#[test]
+fn status_names_the_sessions_own_account() {
+    use crate::provider_status::{Auth, ProviderStatus};
+    let mut claude = ProviderStatus::checking(ProviderId::ClaudeCode);
+    claude.auth = Auth::SignedIn { email: Some("me@example.com".into()), plan: Some("Claude Max".into()), method: None, source: None };
+    let mut muse = ProviderStatus::checking(ProviderId::Muse);
+    muse.auth = Auth::SignedIn { email: Some("other@example.com".into()), plan: Some("High Usage".into()), method: None, source: None };
+    let statuses = vec![muse, claude, ProviderStatus::checking(ProviderId::Codex)];
+    assert_eq!(super::super::events::account_line(&statuses, ProviderId::ClaudeCode), "Account: me@example.com · Claude Max");
+    assert_eq!(super::super::events::account_line(&statuses, ProviderId::Codex), "Account: not signed in");
+}
+

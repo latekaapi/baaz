@@ -200,7 +200,15 @@ impl Harness {
                 // What the login is entitled to belongs at the top of
                 // `/status` and `/usage`: it is the first thing that decides
                 // what the next turn costs.
-                let plan = self.tier.as_ref().map(Tier::status_lines).unwrap_or_else(|| "Plan: probing\u{2026}".to_owned());
+                // The session's own provider (docs/90 9.4, F-041): the
+                // billing tier is the Muse login's; every other provider
+                // names its own sign-in.
+                let provider = runtime.read(cx).provider_kind();
+                let plan = if provider.has(provider::ProviderTrait::BillingTier) {
+                    self.tier.as_ref().map(Tier::status_lines).unwrap_or_else(|| "Plan: probing\u{2026}".to_owned())
+                } else {
+                    account_line(self.provider_statuses(cx), provider)
+                };
                 self.set_dialog(cx, Dialog {
                     title: "Session status".into(),
                     detail: format!("{plan}\n\n{detail}"),
@@ -794,4 +802,24 @@ thread_local! {
     /// How many times [`Harness::settle_turns`] ran on this thread: what
     /// the F14 test counts (a reopen of N turns settles once).
     pub(crate) static SETTLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `/status`'s first line for a provider without a billing tier: its own
+/// sign-in, as its card on Settings › Providers names it (docs/90 9.4).
+pub(crate) fn account_line(statuses: &[crate::provider_status::ProviderStatus], provider: ProviderId) -> String {
+    use crate::provider_status::Auth;
+    let signed_in = statuses.iter().find(|status| status.provider == provider).and_then(|status| match &status.auth {
+        Auth::SignedIn { email, plan, .. } => Some((email.clone(), plan.clone())),
+        _ => None,
+    });
+    match signed_in {
+        Some((email, plan)) => {
+            let who = email.unwrap_or_else(|| "signed in".to_owned());
+            match plan.filter(|p| !p.trim().is_empty()) {
+                Some(plan) => format!("Account: {who} · {plan}"),
+                None => format!("Account: {who}"),
+            }
+        }
+        None => "Account: not signed in".to_owned(),
+    }
 }

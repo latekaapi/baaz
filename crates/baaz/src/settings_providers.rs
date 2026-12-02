@@ -672,7 +672,7 @@ impl Harness {
             crate::provider_status::recheck_provider(id);
         }
         // A disabled pick is never the default for new sessions again.
-        if !on && self.new_provider(cx) == id.as_str() {
+        if !on && self.default_provider_id(cx) == Some(id) {
             let fallback = live_default_new_provider();
             self.provider_model.update(cx, |model, _| model.choose_new_provider(fallback));
         }

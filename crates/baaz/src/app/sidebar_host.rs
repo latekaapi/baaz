@@ -241,17 +241,29 @@ impl Harness {
             .into_any_element()
     }
 
+    /// Whose account the footer and `/status` name (docs/90 9.4): the open
+    /// session's provider, else the person's default.
+    pub(crate) fn account_provider(&self, cx: &gpui::App) -> Option<ProviderId> {
+        self.active
+            .as_ref()
+            .map(|view| view.read(cx).rt(cx).provider_kind())
+            .or_else(|| self.default_provider_id(cx))
+    }
+
     /// The footer and its menu: the signed-in person (or the signed-out
     /// placeholder), the tier's plan label, and — only while the menu is
     /// open — one usage card per enabled provider from `usage_rows`.
     fn sidebar_account(&self, menu_open: bool, cx: &gpui::App) -> Account {
         // Every provider alike (owner, 2026-10-29: the footer read Muse's
-        // sign-in as the app's): the account of the provider new sessions
-        // start on when it is connected, else the first connected one in
+        // sign-in as the app's): the account of the open session's
+        // provider, and with none open the person's default (docs/90 9.4,
+        // F-011) — when it is connected, else the first connected one in
         // the one provider order. A billing-tier provider's plan label
         // comes from its tier probe.
         let tier_plan = || tier_plan_label(self.tier.as_ref()).unwrap_or_default();
-        let (name, email, initial, plan, status) = footer_identity(self.provider_statuses(cx), self.new_provider(cx), tier_plan);
+        let shown = self.account_provider(cx);
+        let (name, email, initial, plan, status) =
+            footer_identity(self.provider_statuses(cx), shown.map_or("", |id| id.as_str()), tier_plan);
         let usage = if menu_open { self.sidebar_usage() } else { Vec::new() };
         Account {
             name: name.into(),
