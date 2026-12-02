@@ -1,0 +1,237 @@
+//! "Track changes" on a plain folder (docs/90 8.7, F-051, concept 6): the
+//! Changes screen's "Not a git repository" state offers a local git
+//! repository with a first commit, behind a sheet that shows what will be
+//! committed first. Why a button and not automatic: Baaz never writes into a
+//! folder unasked (docs/85 rule 21). The plan and the repository are
+//! [`baaz_core::track`]'s; this is the pane's half.
+//!
+//! State lives on the Changes screen's own [`crate::right_changes::ChangesUi`]
+//! (`track`), reset with it when the root changes.
+
+use std::path::Path;
+
+use aui::util::{h_flex, v_flex};
+use aui::workbench::{commit_foot, primary_action, pushed_row, state_block, text_action};
+use aui_icons::IconName;
+use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
+use baaz_core::track::{size_words, LeftOut, TrackPlan};
+use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+
+use crate::right_pane::RightPane;
+
+/// The sheet's state.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum TrackSheet {
+    /// Reading the folder.
+    Planning,
+    /// What the first commit will take, waiting on the person.
+    Ready(TrackPlan),
+    /// Making the repository.
+    Making(TrackPlan),
+    /// The plan or the repository failed, in git's words.
+    Failed(String),
+}
+
+/// The plan a capture's sheet shows: a capture reads no real folder.
+#[cfg(feature = "probe")]
+pub(crate) fn fixture_plan() -> TrackPlan {
+    let files = [("index.html", 2_140), ("src/app.ts", 18_420), ("src/store.ts", 6_310), ("src/styles.css", 4_096), ("assets/logo.svg", 1_210), ("README.md", 880)];
+    let files: Vec<(String, u64)> = files.iter().map(|(p, s)| ((*p).to_owned(), *s)).collect();
+    let total = files.iter().map(|(_, s)| s).sum();
+    TrackPlan { files, total, left_out: vec![("assets/demo.mov".into(), 48 * 1024 * 1024, LeftOut::TooLarge)] }
+}
+
+impl RightPane {
+    /// "Track changes": read what a first commit of `root` would take, off
+    /// the UI thread, and show it on the sheet. Writes nothing.
+    pub(crate) fn open_track_sheet(&mut self, root: &Path, cx: &mut Context<Self>) {
+        #[cfg(feature = "probe")]
+        if crate::runtime::captures() {
+            self.changes_ui(root).track = Some(TrackSheet::Ready(fixture_plan()));
+            cx.notify();
+            return;
+        }
+        self.changes_ui(root).track = Some(TrackSheet::Planning);
+        cx.notify();
+        let root = root.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let r = root.clone();
+            let plan = cx.background_executor().spawn(async move { baaz_core::track::plan(&r) }).await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                // Only if the sheet still waits for it.
+                if this.changes_ui(&root).track == Some(TrackSheet::Planning) {
+                    this.changes_ui(&root).track = Some(match plan {
+                        Ok(plan) => TrackSheet::Ready(plan),
+                        Err(reason) => TrackSheet::Failed(reason),
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The sheet's Cancel / back: nothing was written.
+    pub(crate) fn close_track_sheet(&mut self, root: &Path, cx: &mut Context<Self>) {
+        self.changes_ui(root).track = None;
+        cx.notify();
+    }
+
+    /// The sheet's "Make the repository": `git init`, the `.gitignore` and
+    /// the first commit of the plan, then the tree is read again and the
+    /// screen becomes Changes. Never in a capture.
+    pub(crate) fn make_track_repo(&mut self, root: &Path, cx: &mut Context<Self>) {
+        let Some(TrackSheet::Ready(plan)) = self.changes_ui(root).track.clone() else { return };
+        if crate::runtime::captures() {
+            crate::baaz_log!("changes: a capture makes no repository");
+            return;
+        }
+        self.changes_ui(root).track = Some(TrackSheet::Making(plan.clone()));
+        cx.notify();
+        let root = root.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let r = root.clone();
+            let made = cx.background_executor().spawn(async move { baaz_core::track::apply(&r, &plan) }).await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                match made {
+                    Ok(()) => {
+                        crate::baaz_log!("changes: tracking {} (a local repository, first commit)", root.display());
+                        this.changes_ui(&root).track = None;
+                    }
+                    Err(reason) => this.changes_ui(&root).track = Some(TrackSheet::Failed(reason)),
+                }
+                this.refresh_now(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// The "Not a git repository" state with its offer (rule 13: git runs the
+/// same for every provider, so the control works on all of them).
+pub(crate) fn not_git_state(root: &Path, cx: &mut Context<RightPane>) -> AnyElement {
+    let open = root.to_path_buf();
+    state_block("right-changes-norepo", IconName::Git, "Not a git repository")
+        .line("Track changes makes a local git repository here with a first commit of these files, so Changes and Undo work. Nothing is pushed.")
+        .action(primary_action("right-track-changes", "Track changes", Some(IconName::Git), false, false, cx).on_click(cx.listener(move |this, _, _, cx| this.open_track_sheet(&open, cx))))
+        .into_any_element()
+}
+
+/// The sheet: what the first commit takes (count, total size, the largest
+/// files), what is left out and why, the `.gitignore`'s rules; Cancel and
+/// "Make the repository". Drawn as the Changes screen with a back row, like
+/// the PR form.
+pub(crate) fn track_screen(sheet: &TrackSheet, root: &Path, cx: &mut Context<RightPane>) -> (Option<AnyElement>, AnyElement) {
+    let p = cx.aui().colors;
+    let back = root.to_path_buf();
+    let row = pushed_row("right-track-row", "Track changes")
+        .back_label("Back to changes")
+        .on_back(cx.listener(move |this, _, _, cx| this.close_track_sheet(&back, cx)))
+        .into_any_element();
+    let line = |text: String| div().ui(TextRole::Body).text_color(p.fg).child(text);
+    let muted = |text: String| div().ui(TextRole::Body).text_color(p.fg_muted).child(text);
+    let heading = |text: &str| div().ui(TextRole::Caption).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.fg_muted).child(text.to_owned());
+    let file_row = |path: &str, size: u64| {
+        h_flex()
+            .gap(px(scale::SP_3))
+            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().font_family(scale::FONT_MONO).ui(TextRole::Caption).text_color(p.fg).child(path.to_owned()))
+            .child(div().flex_none().ui(TextRole::Caption).text_color(p.fg_muted).child(size_words(size)))
+    };
+    let mut body = v_flex().id("right-track-sheet").size_full().overflow_y_scroll().p(px(scale::SP_4)).pb(px(96.0)).gap(px(scale::SP_4));
+    let (plan, making) = match sheet {
+        TrackSheet::Planning => (None, false),
+        TrackSheet::Ready(plan) => (Some(plan), false),
+        TrackSheet::Making(plan) => (Some(plan), true),
+        TrackSheet::Failed(_) => (None, false),
+    };
+    match sheet {
+        TrackSheet::Planning => body = body.child(muted("Reading the folder…".into())),
+        TrackSheet::Failed(reason) => body = body.child(line(format!("Could not track changes: {reason}"))),
+        _ => {}
+    }
+    if let Some(plan) = plan {
+        let count = plan.files.len();
+        let noun = if count == 1 { "file" } else { "files" };
+        body = body
+            .child(line(format!("The first commit takes {count} {noun}, {} in all. It stays on this Mac: nothing is pushed.", size_words(plan.total))))
+            .child(v_flex().gap(px(scale::SP_2)).child(heading("Largest files")).children(plan.largest().iter().map(|(path, size)| file_row(path, *size))));
+        if !plan.left_out.is_empty() {
+            body = body.child(
+                v_flex().gap(px(scale::SP_2)).child(heading("Left out (over 10 MB, or past 100 MB in all)")).children(plan.left_out.iter().map(|(path, size, why)| {
+                    let _ = why;
+                    file_row(path, *size)
+                })),
+            );
+        }
+        body = body.child(
+            v_flex()
+                .gap(px(scale::SP_2))
+                .child(heading("Never committed (.gitignore)"))
+                .child(muted(baaz_core::track::GITIGNORE_RULES.join("  "))),
+        );
+    }
+    let cancel = root.to_path_buf();
+    let make = root.to_path_buf();
+    let ready = matches!(sheet, TrackSheet::Ready(_));
+    let foot = h_flex()
+        .justify_end()
+        .gap(px(scale::SP_2))
+        .px(px(scale::SP_2))
+        .child(text_action("right-track-cancel", "Cancel", None, 28.0, cx).on_click(cx.listener(move |this, _, _, cx| this.close_track_sheet(&cancel, cx))))
+        .child(
+            primary_action("right-track-make", "Make the repository", Some(IconName::Git), making, !ready, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.make_track_repo(&make, cx))),
+        );
+    let _: SharedString = SharedString::default();
+    let screen = div().relative().size_full().child(body).child(commit_foot(foot, cx));
+    (Some(row), screen.into_any_element())
+}
+
+#[cfg(feature = "probe")]
+impl crate::app::Harness {
+    /// `changes-norepo` (capture aid): the Changes screen reads the
+    /// project as a plain folder, so it draws "Not a git repository" and
+    /// its offer.
+    pub(crate) fn step_changes_norepo(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        if !crate::runtime::captures() {
+            return Err("only a capture's fixture tree can read as a plain folder".into());
+        }
+        let (root, _) = self.right_project(cx).ok_or("no project for the right pane")?;
+        self.select_right(crate::layout::RightKind::Changes, cx);
+        self.with_right_pane(cx, |pane, cx| {
+            pane.changes_ui(&root).fixture_norepo = true;
+            pane.apply_fixture_norepo(&root);
+            cx.notify();
+        });
+        Ok(())
+    }
+
+    /// `track-changes`: "Track changes" pressed on the plain-folder state —
+    /// the sheet opens (in a capture on a fixture plan). Fails unless the
+    /// screen reads the project as a plain folder.
+    pub(crate) fn step_track_changes(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let (root, _) = self.right_project(cx).ok_or("no project for the right pane")?;
+        self.select_right(crate::layout::RightKind::Changes, cx);
+        self.with_right_pane(cx, |pane, cx| {
+            if pane.cache.git_for(&root) != Some(None) {
+                return Err("the project is a git repository: Track changes is not offered".to_owned());
+            }
+            pane.open_track_sheet(&root, cx);
+            Ok(())
+        })
+    }
+}
+
+#[cfg(feature = "probe")]
+impl RightPane {
+    /// `changes-norepo`'s pane half: the fixture tree reads as no tree.
+    pub(crate) fn apply_fixture_norepo(&mut self, root: &Path) {
+        if !self.changes_ui(root).fixture_norepo {
+            return;
+        }
+        if let Some(slot) = self.cache.git.as_mut().filter(|slot| slot.root == root) {
+            slot.value = None;
+        }
+    }
+}

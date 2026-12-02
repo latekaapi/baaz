@@ -461,6 +461,14 @@ ENTRIES = {
                                       "--steps", "mode:browse;tab-new:https://example.com;toast:Saved · 3 files|/tmp/baaz-downloads"]},
     "right-changes":        {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "right-width:400;right:changes"]},
+    # docs/90 8.7: a plain folder's Changes — "Not a git repository" with
+    # its Track changes offer, and the sheet that shows what the first
+    # commit takes (a fixture plan: a capture reads no real folder and
+    # makes no repository).
+    "right-changes-not-git": {"shot": ["--no-connect", "--login", "signed-in",
+                                       "--steps", "right-width:400;right:changes;changes-norepo"]},
+    "right-changes-track-sheet": {"shot": ["--no-connect", "--login", "signed-in",
+                                           "--steps", "right-width:400;right:changes;changes-norepo;track-changes"]},
     # Task 7.2: a row unticked — its box empty, its section's tick-all
     # mixed, the button "Commit 4 files"; New branch…'s field open on the
     # default branch (`changes-branch:main` puts the fixture tree there,

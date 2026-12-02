@@ -76,6 +76,7 @@ pub mod skill_catalog;
 pub mod skills;
 pub mod store;
 pub mod tasks;
+pub mod track;
 pub mod system_open;
 pub mod terminal_relay;
 pub mod transcripts;

@@ -129,6 +129,13 @@ pub(crate) struct ChangesUi {
     /// reads clean so the foot is the card (`pr-fixture:`).
     #[cfg(feature = "probe")]
     pub fixture_pr: Option<PullRequest>,
+    /// A probe step made the capture's project read as a plain folder
+    /// (`changes-norepo`, docs/90 8.7).
+    #[cfg(feature = "probe")]
+    pub fixture_norepo: bool,
+    /// "Track changes" on a plain folder: its sheet, while it stands
+    /// ([`crate::right_track`], docs/90 8.7).
+    pub track: Option<crate::right_track::TrackSheet>,
     /// Each open row's top inside the scroll content, for the sticky row.
     pub row_tops: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>>>,
 }
@@ -278,6 +285,8 @@ impl RightPane {
     pub(crate) fn changes_after_snapshot(&mut self, root: &Path, cx: &mut Context<Self>) {
         #[cfg(feature = "probe")]
         self.apply_fixture_branch(root);
+        #[cfg(feature = "probe")]
+        self.apply_fixture_norepo(root);
         let Some(Some(tree)) = self.cache.git_for(root) else { return };
         let root_buf = root.to_path_buf();
         let ui = self.changes_ui(root);
@@ -1370,10 +1379,12 @@ pub(crate) fn changes_screen(
         return (None, loading_body(cx).into_any_element());
     };
     let Some(tree) = tree else {
-        return (
-            None,
-            state_block("right-changes-norepo", IconName::Git, "Not a git repository").line("Changes needs git. Files still shows the project.").into_any_element(),
-        );
+        // A plain folder: the offer to track changes, and its sheet once
+        // pressed (docs/90 8.7, F-051).
+        if let Some(sheet) = cache.changes.track.as_ref().filter(|_| cache.changes.root.as_deref() == Some(root)) {
+            return crate::right_track::track_screen(sheet, root, cx);
+        }
+        return (None, crate::right_track::not_git_state(root, cx));
     };
     let root_buf = root.to_path_buf();
     let ui = &cache.changes;

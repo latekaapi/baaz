@@ -154,6 +154,8 @@
 //! | `revert-file:<path>` | the confirm for that changed file in All changes, back to `HEAD` (docs/82 6.4), through the row's path; a capture puts it up from fixture data and its button cannot apply; no session or project, or no such changed row, fails the step, free |
 //! | `tick:<path>` | tick that changed file for the commit in All changes (docs/82 7.2; a setter, never a toggle); no tree read or no such changed row fails the step, free |
 //! | `untick:<path>` | untick it (the same setter, off); the same failures, free |
+//! | `changes-norepo` | capture aid: the Changes screen reads the capture's project as a plain folder, so it shows "Not a git repository" and its Track changes offer (docs/90 8.7); outside a capture fails the step, free |
+//! | `track-changes` | "Track changes" pressed: its sheet opens on what the first commit would take (a capture shows a fixture plan); a project that is a git repository fails the step, free |
 //! | `changes-branch:<name>` | capture aid: the capture's fixture tree on that branch, tracking `origin/<name>` and level with it (so `main` is the default branch); outside a capture, or empty, fails the step, free |
 //! | `pr-fixture:<name>` | capture aid (docs/82 7.3): a recorded `gh` answer (`passing`, `failing`, `merged`, `closed`, `draft`; fixtures/gh) as the PR of the pane's root — the fixture tree clean on the PR's branch, the card at the Changes foot, and the rows' book on that root and branch. Never runs `gh`; outside a capture, with no root, or an unknown name fails the step, free |
 //! | `pr-details:<name>` | capture aid: `pr-fixture:<name>` with Details open over Changes (the checks and review comments), free |
@@ -511,6 +513,8 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "tick", run: |this, rest, _, cx| this.step_changes_tick(rest, true, cx) },
     WindowVerb { verb: "untick", run: |this, rest, _, cx| this.step_changes_tick(rest, false, cx) },
     WindowVerb { verb: "changes-branch", run: |this, rest, _, cx| this.step_changes_branch(rest, cx) },
+    WindowVerb { verb: "changes-norepo", run: |this, _, _, cx| this.step_changes_norepo(cx) },
+    WindowVerb { verb: "track-changes", run: |this, _, _, cx| this.step_track_changes(cx) },
     WindowVerb { verb: "pr-fixture", run: |this, rest, _, cx| this.step_pr_fixture(rest, false, cx) },
     WindowVerb { verb: "pr-details", run: |this, rest, _, cx| this.step_pr_fixture(rest, true, cx) },
     WindowVerb { verb: "new-branch", run: |this, _, window, cx| this.step_new_branch(window, cx) },

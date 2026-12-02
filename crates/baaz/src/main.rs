@@ -125,6 +125,7 @@ mod right_pane;
 mod right_quote;
 mod right_scopes;
 mod right_tasks;
+mod right_track;
 mod right_views;
 use baaz_core::right_watch;
 use baaz_core::runtime;
