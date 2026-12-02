@@ -1151,6 +1151,13 @@ ENTRIES.update({
                                          "--replay", "fixtures/msp/synthetic-origin-rows.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-origin-state-")}},
+    # docs/90 1.4 (12.8): a steer lands mid-turn and the turn goes on below
+    # it, its permission card in sight. Over a replay, so the capture does
+    # not wait for the turn it leaves running.
+    "steer-mid-turn":          {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/msp/synthetic-stopped.jsonl",
+                                         "--steps", "wait:1500;steer-mid-turn;wait:300;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-steer-state-")}},
     # docs/90 7.1: Stop after the reply began keeps the partial answer and
     # ends the turn on one quiet "Stopped" row; the next ask runs as usual.
     "transcript-stopped":      {"shot": ["--no-connect", "--login", "signed-in",

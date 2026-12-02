@@ -375,6 +375,36 @@ fn stop_on_the_pill_ends_the_goal_and_never_the_turn(cx: &mut gpui::TestAppConte
     cleanup(&root, state);
 }
 
+/// docs/90 3.2, 12.8 on Claude Code, whose own goal loop Stop does end: with
+/// the goal already held by the provider and the person's own message being
+/// answered, Stop ends the goal and that turn runs on.
+#[gpui::test]
+fn stopping_a_claude_goal_never_stops_the_persons_own_turn(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-stop-claude-own");
+    let root = folder(&state.2, true);
+    with_check(&root, "false");
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, ProviderId::ClaudeCode);
+    let rt = runtime_of(&baaz, vc);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Write the notes and keep going until the tests pass".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 1, "Wrote three.");
+    assert!(sent_texts(&sent).iter().any(|s| s.starts_with("/goal the tests pass")), "the provider holds the goal");
+    finish_turn(&rt, vc, 2, "Still failing.");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("What does the second note say?".into(), cx)));
+    vc.run_until_parked();
+    start_turn(&rt, vc, 3);
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Running);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    vc.run_until_parked();
+    let seen = sent_texts(&sent);
+    assert!(!seen.iter().any(|s| s.starts_with("interrupt:")), "the person's turn runs on: {seen:#?}");
+    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "still running");
+    assert_eq!(seen.iter().filter(|s| *s == "/goal clear").count(), 1, "and the provider's goal is cleared: {seen:#?}");
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
+    cleanup(&root, state);
+}
+
 /// docs/90 3.2 on Claude Code: the provider's `/goal` waits for the
 /// person's message, so a Stop during it drops the `/goal` (nothing to
 /// clear, no interrupt). A goal whose `/goal` turn runs — Claude's own

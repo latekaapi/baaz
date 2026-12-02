@@ -118,6 +118,60 @@ impl SessionRuntime {
         Ok(())
     }
 
+    /// `steer-mid-turn`: a running turn the person steers, folded live as the
+    /// provider sends it — work, the echoed steer, more work and a permission
+    /// card (docs/90 1.4: the card stays in sight, below the steer). No turn
+    /// is sent. `Err` when the turn did not split at the steer.
+    pub(crate) fn step_steer_mid_turn(&mut self, cx: &mut Context<Self>) -> StepResult {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        if self.turn_running() {
+            return Err("steer-mid-turn: a turn runs already".into());
+        }
+        let (session, turn, steer) = (self.session_id.clone(), "steer-fixture-turn", "steer-fixture-echo");
+        let text = |words: &str| Delta::BlockAdded { turn_id: turn.into(), block: Block::Text { text: words.into(), streaming: false } };
+        let user = |id: &str, words: &str| Delta::TurnStarted { turn: Turn::User { id: id.into(), text: words.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } };
+        let batches = vec![
+            vec![user("steer-fixture-ask", "Add a validator for the habit packs"), Delta::TurnStarted { turn: Turn::Assistant { id: turn.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }],
+            vec![text("I'll read the plan, then run the tests that are there."), text("All 37 tests pass. The validator now uses the shared normaliser.")],
+            vec![user(steer, "Also refuse a pack with no habits")],
+            vec![
+                text("I'll add that rule and look at how earlier packs were checked."),
+                Delta::BlockAdded {
+                    turn_id: turn.into(),
+                    block: Block::Approval {
+                        id: "steer-fixture-card".into(),
+                        tool: "shell".into(),
+                        command: "npm test -- packs".into(),
+                        reason: "Run the pack tests".into(),
+                        cwd: String::new(),
+                        capabilities: Vec::new(),
+                        scope: aui_protocol::ApprovalScope::ThisCommand,
+                        body_kind: aui_protocol::ApprovalBodyKind::Command,
+                        state: aui_protocol::ApprovalState::Pending,
+                        rule: None,
+                        choices: Vec::new(),
+                        stages: Vec::new(),
+                        current_stage: None,
+                        badges: aui_protocol::ApprovalBadges::default(),
+                        feedback: None,
+                        resolved_by: None,
+                    },
+                },
+            ],
+        ];
+        // A provider that says so itself when a turn runs (the replay's).
+        self.fold_provider_events(vec![provider::ProviderEvent::TurnRunning { session_id: session.clone(), turn_id: turn.into() }], cx);
+        for deltas in batches {
+            self.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(session.clone()), deltas }], cx);
+        }
+        let part = Self::steer_part_id(turn, 1);
+        let last: Vec<String> = self.session().map(|s| s.turns.iter().rev().take(3).rev().map(|t| t.id().to_owned()).collect()).unwrap_or_default();
+        if last != [turn, steer, part.as_str()] || self.live_turn_id().as_deref() != Some(part.as_str()) {
+            return Err(format!("steer-mid-turn: the turn did not go on below the steer: {last:?}"));
+        }
+        Ok(())
+    }
+
     /// `send-held:<text>`: a send the billing rule must hold (docs/85
     /// 11.6). `Err` when it left, or was held for anything else.
     pub(crate) fn step_send_held(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
