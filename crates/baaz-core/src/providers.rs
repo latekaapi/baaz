@@ -375,6 +375,15 @@ pub fn run_tool_output_hook(args: &[String]) {
     provider_claude_code::hook::run(args, &input);
 }
 
+/// The early mode [`run_before_command_hook`] answers.
+pub const BEFORE_COMMAND_HOOK: &str = provider_claude_code::hook::PRE_HOOK_MODE;
+
+/// `baaz --before-command-hook`: Claude Code's `PreToolUse` hook (docs/90
+/// 11.8), stdin to stdout, before anything else in the process starts.
+pub fn run_before_command_hook() {
+    provider_claude_code::hook::run_before_command();
+}
+
 /// Whether `id`'s installed CLI compacts idle sessions itself, so Baaz's
 /// automatic compaction (docs/85 12.1) leaves it alone: claude from
 /// 2.1.290 (`idleCompaction`, which its adapter turns on).

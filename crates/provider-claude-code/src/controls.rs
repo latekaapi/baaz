@@ -626,11 +626,19 @@ impl ControlHub {
             let _fold = self.fold.lock().expect("fold mutex");
             panic!("a test fold panic");
         }
-        {
+        let answers = {
             let mut fold = self.fold.lock().expect("fold mutex");
             step_line(&mut fold, line, &mut |event| {
                 let _ = self.tx.send(event);
             });
+            fold.take_answers()
+        };
+        for answer in answers {
+            // A child that cannot be written to is gone, and its end of
+            // stream says so.
+            if let Some(stdin) = self.current_writer() {
+                let _ = stdin.enqueue(answer, None);
+            }
         }
         self.drain_confirmations();
     }

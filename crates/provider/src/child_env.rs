@@ -212,7 +212,8 @@ pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI p
 /// (`claude mcp add-json` is an add too). Only an entry's last token has
 /// alternatives, so each entry is also one glob (`claude mcp add*`).
 ///
-/// Read by Claude Code's deny rules and guard hook (`argv::owner_config_commands`),
+/// Read by Claude Code's deny rules (`argv::owner_config_commands`) and its
+/// `PreToolUse` hook (`hook::before_command`, docs/90 11.8),
 /// Codex's execpolicy rules (`home::guard_rules`) and Baaz's own terminal
 /// tools ([`refuses_owner_config`]).
 pub const OWNER_CONFIG_PREFIXES: &[&[&[&str]]] = &[
@@ -226,26 +227,102 @@ pub const OWNER_CONFIG_PREFIXES: &[&[&[&str]]] = &[
 /// …`) or open a shell clause (`then codex …`): skipped to find the
 /// program a segment runs.
 const COMMAND_PREFIX_WORDS: &[&str] =
-    &["env", "command", "exec", "builtin", "sudo", "nohup", "time", "xargs", "then", "do", "else", "elif", "if", "while", "until", "!"];
+    &["env", "command", "exec", "eval", "builtin", "sudo", "nohup", "time", "xargs", "then", "do", "else", "elif", "if", "while", "until", "!"];
 
 /// Whether a command line an agent would type into a shell runs one of
-/// [`OWNER_CONFIG_PREFIXES`] (docs/90 4.10, F-120): anywhere in a chain
-/// (`cd … && …`, `;`, `|`, `||`, `&`, a new line, `$( … )`, `{ …; }`), by
-/// absolute or relative path (`/opt/homebrew/bin/codex plugin …`), behind
-/// variable assignments or a wrapper (`env`, `sudo`, `nohup` …), quoted
-/// (`"codex" plugin …`), or as the script of `sh`/`bash`/`zsh -c`. Prose
-/// that only mentions a command (`echo claude plugin`, a heredoc line that
-/// starts with another word) is not one. Leans to refusing: a separator
-/// inside quotes still splits.
+/// [`OWNER_CONFIG_PREFIXES`] (docs/90 4.10, F-120), wherever
+/// [`runs_command`] finds it.
 pub fn refuses_owner_config(script: &str) -> bool {
+    runs_command(script, &|words| {
+        OWNER_CONFIG_PREFIXES
+            .iter()
+            .any(|prefix| prefix.len() <= words.len() && prefix.iter().zip(words).all(|(choices, word)| choices.contains(word)))
+    })
+}
+
+/// Why a push asks, on the card and to the agent (docs/90 11.8, F-125).
+pub const PUSH_ASK: &str = "This sends work to a remote, where others can see it.";
+
+/// Whether a command line sends work to a remote (docs/90 11.8, F-125):
+/// what asks the person in Auto on every provider, and only Full access
+/// runs unasked. `git push` behind any of git's own options (`git -C … -c
+/// … push`), `git subtree push`, `jj git push`, and the GitHub and GitLab
+/// CLIs' commands that push or merge (`gh pr create` / `merge`, `gh release
+/// create`, `gh repo create` / `sync`, `glab mr create` / `merge`), wherever
+/// [`runs_command`] finds them. A `--dry-run` sends nothing.
+pub fn pushes_to_remote(script: &str) -> bool {
+    /// The command's words after its own options; `valued` options take
+    /// the next word with them.
+    fn past_options<'a, 'b>(mut words: &'b [&'a str], valued: &[&str]) -> &'b [&'a str] {
+        while let Some(word) = words.first().filter(|word| word.starts_with('-')) {
+            words = &words[if valued.contains(word) { 2.min(words.len()) } else { 1 }..];
+        }
+        words
+    }
+    runs_command(script, &|words| {
+        let Some((program, rest)) = words.split_first() else { return false };
+        match *program {
+            "git" => {
+                let rest = past_options(rest, &["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+                match rest {
+                    ["push", args @ ..] => !args.iter().any(|arg| matches!(*arg, "--dry-run" | "-n")),
+                    ["subtree", args @ ..] => args.contains(&"push"),
+                    _ => false,
+                }
+            }
+            "jj" => matches!(past_options(rest, &["-R", "--repository"]), ["git", "push", ..]),
+            "gh" | "glab" => {
+                let rest = past_options(rest, &["-R", "--repo"]);
+                matches!(rest, ["pr" | "mr", "create" | "merge", ..] | ["release", "create", ..] | ["repo", "create" | "sync", ..])
+            }
+            _ => false,
+        }
+    })
+}
+
+/// A segment's words, quotes taken off: a quoted part keeps its spaces, and
+/// a quote the segment only closes (its opening was in the one before) ends
+/// the word it is on.
+fn shell_words(segment: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote) = (Vec::new(), String::new(), None);
+    let mut chars = segment.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => word.push(c),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '\\' => word.extend(chars.next()),
+            None if c.is_whitespace() => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            None => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Whether any command `script` runs, as its words from the program's bare
+/// name on, is one `wanted` takes: anywhere in a chain (`cd … && …`, `;`,
+/// `|`, `||`, `&`, a new line, `$( … )`, `{ …; }`), by absolute or relative
+/// path (`/opt/homebrew/bin/codex plugin …`), behind variable assignments
+/// or a wrapper (`env`, `sudo`, `nohup`, `timeout 60` …), quoted (`"codex"
+/// plugin …`), or as the script of `sh`/`bash`/`zsh -c`. Prose that only
+/// mentions a command (`echo claude plugin`, a heredoc line that starts
+/// with another word) is not one. Leans to finding one: a separator inside
+/// quotes still splits.
+fn runs_command(script: &str, wanted: &dyn Fn(&[&str]) -> bool) -> bool {
+    // A line the shell joins is one line.
+    let script = script.replace("\\\n", " ");
     script
         .split(['\n', '\r', ';', '&', '|', '(', ')', '`', '{', '}'])
         .any(|segment| {
-            let words: Vec<&str> = segment
-                .split_whitespace()
-                .map(|word| word.trim_matches(['"', '\'']))
-                .filter(|word| !word.is_empty())
-                .collect();
+            let owned = shell_words(segment);
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
             let mut at = 0;
             while at < words.len() {
                 let word = words[at];
@@ -254,24 +331,31 @@ pub fn refuses_owner_config(script: &str) -> bool {
                 });
                 if assignment || COMMAND_PREFIX_WORDS.contains(&word) || (at > 0 && word.starts_with('-') && COMMAND_PREFIX_WORDS.contains(&words[at - 1])) {
                     at += 1;
+                } else if matches!(word, "timeout" | "gtimeout") {
+                    // `timeout [options] <duration> <command>`.
+                    at += 1;
+                    while words.get(at).is_some_and(|word| word.starts_with('-')) {
+                        at += 1;
+                    }
+                    at += 1;
                 } else {
                     break;
                 }
             }
-            let words: Vec<&str> = words[at..]
+            let words: Vec<&str> = words
+                .get(at..)
+                .unwrap_or_default()
                 .iter()
                 .enumerate()
                 .map(|(index, word)| if index == 0 { word.rsplit('/').next().unwrap_or(word) } else { word })
                 .collect();
             if let [shell, flag, script @ ..] = words.as_slice() {
                 let shell_script = matches!(*shell, "sh" | "bash" | "zsh" | "dash") && flag.starts_with('-') && flag.contains('c');
-                if shell_script && refuses_owner_config(&script.join(" ")) {
+                if shell_script && runs_command(&script.join(" "), wanted) {
                     return true;
                 }
             }
-            OWNER_CONFIG_PREFIXES.iter().any(|prefix| {
-                prefix.len() <= words.len() && prefix.iter().zip(&words).all(|(choices, word)| choices.contains(word))
-            })
+            wanted(&words)
         })
 }
 
@@ -759,6 +843,49 @@ mod tests {
             "grep -r 'codex mcp' .",
         ] {
             assert!(!refuses_owner_config(command), "allowed: {command}");
+        }
+    }
+
+    /// docs/90 11.8 (F-125): what sends work to a remote, in the spellings
+    /// agents use; everything else git does passes.
+    #[test]
+    fn a_push_is_found_wherever_a_shell_runs_it() {
+        for command in [
+            "git push",
+            "git push -u origin main",
+            "git -C /work/repo push origin main",
+            "git -c user.name=x --no-pager push",
+            "git --git-dir=/r/.git --work-tree /r push --force",
+            "git merge feat && git push origin main && git worktree remove ../wt",
+            "cd /r; git status; git push",
+            "/usr/bin/git push",
+            "GIT_SSH_COMMAND='ssh -i k' git push",
+            "timeout 60 git push",
+            "git commit -m done \\\n  && git \\\n  push",
+            "bash -lc 'git pull --rebase && git push'",
+            "echo $(git push 2>&1)",
+            "git subtree push --prefix=dist origin gh-pages",
+            "gh pr create --fill",
+            "gh -R me/repo pr merge 12 --squash",
+            "gh release create v1",
+            "glab mr merge 3",
+            "jj git push",
+        ] {
+            assert!(pushes_to_remote(command), "asks: {command}");
+        }
+        for command in [
+            "git status",
+            "git pull --rebase",
+            "git stash push -m wip",
+            "git push --dry-run origin main",
+            "git log --grep push",
+            "echo git push",
+            "gh pr view 12",
+            "gh pr list",
+            "grep -rn 'git push' docs",
+            "npm run push",
+        ] {
+            assert!(!pushes_to_remote(command), "passes: {command}");
         }
     }
 }

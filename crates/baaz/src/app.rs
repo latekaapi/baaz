@@ -982,6 +982,20 @@ impl Harness {
                 harness.update(cx, |harness, cx| harness.pane_tool_call(call, cx));
             });
         });
+        // docs/90 11.8: a push through the terminal tools, judged by the
+        // calling session's mode.
+        let push_harness = cx.entity();
+        this.terminal_service.set_push_hook(move |cx: &mut App, ask| {
+            let harness = push_harness.clone();
+            cx.defer(move |cx| {
+                harness.update(cx, |harness, cx| {
+                    match harness.registry.find_runtime(harness.active.as_ref(), &ask.session, cx) {
+                        Some(runtime) => runtime.update(cx, |rt, cx| rt.ask_push(&ask.command, ask.reply, cx)),
+                        None => (ask.reply)(Err("this session is not open in Baaz, so nobody can be asked about the push".to_owned())),
+                    }
+                });
+            });
+        });
         // docs/90 2.4: session_read reads a session's live runtime too.
         let turns_harness = cx.entity();
         this.terminal_service.set_live_turns_hook(move |cx: &mut App, session: String, reply| {

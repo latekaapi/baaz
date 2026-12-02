@@ -252,6 +252,10 @@ pub struct TerminalService {
     tab_agents: std::cell::RefCell<HashMap<gpui::EntityId, TabHandle>>,
     /// Sessions the person took the wheel from: their jobs wait.
     held: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// docs/90 11.8: what agents typed on each tab's line since its last
+    /// Enter, by tab id ([`Self::lines_after`]). Dropped with the Enter; a
+    /// closed tab's entry is never read again (ids are not reused).
+    typed: std::cell::RefCell<HashMap<String, String>>,
     socket_path: PathBuf,
     shutdown: Arc<AtomicBool>,
     /// Whether this window bound the socket (false when another window kept
@@ -292,6 +296,8 @@ struct Shared {
     /// docs/90 2.4: the turns of a session's live runtime, for
     /// `session_read`.
     live_turns: Mutex<Option<LiveTurnsHook>>,
+    /// docs/90 11.8: who is asked before a push is typed.
+    push: Mutex<Option<PushHook>>,
     /// docs/90 2.8: each live worker's lead (worker session → lead
     /// session), set by the harness as it starts a worker and cleared as it
     /// lets one go: a worker with no page of its own reads its lead's.
@@ -343,7 +349,27 @@ struct Job {
     tool: String,
     params: Value,
     reply: mpsc::Sender<String>,
+    /// The push in it was allowed ([`TerminalService::ask_before_push`]):
+    /// it is not asked about twice.
+    push_allowed: bool,
 }
+
+/// docs/90 11.8 (F-125): an agent's terminal command that sends work to a
+/// remote, held back until the harness replies.
+pub struct PushAsk {
+    /// The calling session (resolved to the lane's current id).
+    pub session: String,
+    /// The command line, as the terminal would run it.
+    pub command: String,
+    pub reply: PushReply,
+}
+
+/// The answer to a [`PushAsk`]: type it — told the command's exit code
+/// when someone wants to hear — or tell the agent why not.
+pub type PushReply = Box<dyn FnOnce(Result<Option<futures::channel::oneshot::Sender<i32>>, String>) + Send>;
+
+/// What the harness does for a [`PushAsk`] (deferred, like [`BrowserOpenHook`]).
+type PushHook = Box<dyn Fn(&mut App, PushAsk) + Send + Sync>;
 
 /// A `terminal_run` with `wait: exit` still in flight: the command is
 /// pasted, `before` counts the blocks that predate it, and each drain pumps
@@ -510,6 +536,7 @@ impl TerminalService {
             browser_tabs: Mutex::new(None),
             pane: Mutex::new(None),
             live_turns: Mutex::new(None),
+            push: Mutex::new(None),
             worker_leads: Mutex::new(HashMap::new()),
             session_aliases: Mutex::new(HashMap::new()),
         });
@@ -535,7 +562,7 @@ impl TerminalService {
                         primary.display(),
                         socket_path_len(&primary)
                     ));
-                    return Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), shared, socket_path: primary, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) };
+                    return Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), typed: Default::default(), shared, socket_path: primary, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) };
                 }
             }
         } else {
@@ -548,7 +575,7 @@ impl TerminalService {
         // A leftover file from a crashed run binds fine once removed; a
         // live socket means another window owns the name, so keep hands off.
         if path.exists() && UnixStream::connect(&path).is_ok() {
-            return Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), shared, socket_path: path, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) };
+            return Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), typed: Default::default(), shared, socket_path: path, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) };
         }
         let _ = std::fs::remove_file(&path);
         match UnixListener::bind(&path) {
@@ -568,6 +595,7 @@ impl TerminalService {
                     jobs: Default::default(),
                     tab_agents: Default::default(),
                     held: Default::default(),
+                    typed: Default::default(),
                     accept: Mutex::new(Some(accept)),
                     woken: Mutex::new(Some(woken)),
                 }
@@ -583,7 +611,7 @@ impl TerminalService {
                     path.display(),
                     socket_path_len(&path)
                 ));
-                Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), shared, socket_path: path, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) }
+                Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), typed: Default::default(), shared, socket_path: path, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) }
             }
         }
     }
@@ -684,6 +712,13 @@ impl TerminalService {
     /// `drain`. Without one, a read is the store's alone.
     pub fn set_live_turns_hook(&self, hook: impl Fn(&mut App, String, LiveTurnsReply) + Send + Sync + 'static) {
         *self.shared.live_turns.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    /// docs/90 11.8: who is asked before a push is typed. Same re-entrancy
+    /// rule as [`Self::set_activity_hook`]. Without one, a push is refused:
+    /// nobody could be asked.
+    pub fn set_push_hook(&self, hook: impl Fn(&mut App, PushAsk) + Send + Sync + 'static) {
+        *self.shared.push.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     /// What the harness does for a pane tool. Same re-entrancy rule as
@@ -847,6 +882,14 @@ impl TerminalService {
                 return;
             }
         };
+        // docs/90 11.8 (F-125): a push waits for the person in Auto,
+        // whatever provider the session is on.
+        if !job.push_allowed && matches!(job.tool.as_str(), "terminal_run" | "terminal_send") {
+            if let Some(command) = self.push_in(&job, &root, cx) {
+                self.ask_before_push(session, command, job, cx);
+                return;
+            }
+        }
         // `terminal_run` sends its own replies: refusals and `wait: none`
         // answer at once, while `wait: exit` queues and answers later from
         // `poll_runs` — its reply channel rides the pending run, not this.
@@ -1097,7 +1140,7 @@ fn serve_conn(stream: UnixStream, shared: Arc<Shared>) {
             }
         };
         let (tx, rx) = mpsc::channel();
-        shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(Job { id: id.clone(), session, tool, params, reply: tx });
+        shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(Job { id: id.clone(), session, tool, params, reply: tx, push_allowed: false });
         let _ = shared.wake.unbounded_send(());
         // The socket thread waits; the UI thread answers in `drain`. A
         // dead UI (quit mid-request) drops the sender and unblocks this.
@@ -1248,7 +1291,9 @@ impl TerminalService {
         // neither Claude Code's guard nor Codex's execpolicy sees this
         // command; it gets the same refusal from the same list, before a
         // tab is picked or anything typed.
-        if provider::child_env::refuses_owner_config(&command) {
+        // It lands after whatever is half typed on the tab it runs in.
+        let refused = self.lines_before_run(root, params, cx).iter().any(|before| provider::child_env::refuses_owner_config(&format!("{before}{command}")));
+        if refused || provider::child_env::refuses_owner_config(&command) {
             fail(provider::child_env::OWNER_CONFIG_REFUSAL.to_owned());
             return;
         }
@@ -1326,6 +1371,7 @@ impl TerminalService {
                 session.paste(&command);
                 session.write(b"\r");
             });
+            self.typed.borrow_mut().remove(&id);
         }
         // The session's Tasks view lists it from now on (docs/82 6.5).
         if let Some(session) = origin.as_deref() {
@@ -1576,11 +1622,17 @@ impl TerminalService {
         if text.is_empty() && keys.is_empty() {
             return Err("terminal_send needs text or keys".to_owned());
         }
-        // docs/90 4.10: typed text is checked like a `terminal_run` command,
-        // Enter or not (the Enter may come in a later call), before
-        // anything reaches the tab.
-        if provider::child_env::refuses_owner_config(text) {
+        // docs/90 4.10, 11.8: typed text is checked like a `terminal_run`
+        // command, Enter or not, as the line the terminal would run — with
+        // what earlier calls left on it — before anything reaches the tab.
+        if self.lines_after(&tab, text, cx).iter().any(|line| provider::child_env::refuses_owner_config(line)) {
             return Err(provider::child_env::OWNER_CONFIG_REFUSAL.to_owned());
+        }
+        // A recalled or completed line is only known once the shell has
+        // drawn it, so its Enter comes in a call of its own.
+        let busy = self.host().read(cx).busy(cx, &tab);
+        if !busy && keys.iter().any(|key| key == "enter") && keys.iter().any(|key| matches!(key.as_str(), "up" | "down" | "tab")) {
+            return Err("send enter in its own call after up, down or tab at a shell prompt: Baaz checks the line the shell will run, which it has not drawn yet".to_owned());
         }
         let mut key_bytes: Vec<Vec<u8>> = Vec::with_capacity(keys.len());
         for key in &keys {
@@ -1603,10 +1655,135 @@ impl TerminalService {
                 session.write(bytes);
             }
         });
+        self.note_typed(&tab, text, &keys);
         if let (true, true, Some(command)) = (entered, at_prompt, command) {
             self.host().update(cx, |host, cx| host.record_task(origin, &command, &tab, block, cx));
         }
         Ok(json!({"ok": true}))
+    }
+
+    /// docs/90 11.8 (F-120): the command lines `text` may complete on
+    /// `tab`: with what agents typed there since the last Enter, and — at a
+    /// shell prompt — with what the shell has drawn after its prompt
+    /// (history, completion, the person's own typing). Where the prompt ends
+    /// on the drawn line is not known, so every word may start the command.
+    fn lines_after(&self, tab: &str, text: &str, cx: &App) -> Vec<String> {
+        let typed = self.typed.borrow().get(tab).cloned().unwrap_or_default();
+        let mut lines = vec![format!("{typed}{text}")];
+        let host = self.host().read(cx);
+        let Some(state) = host.get(tab).filter(|_| !host.busy(cx, tab)) else { return lines };
+        let session = state.session.read(cx);
+        session.pump();
+        let drawn = match session.marks().last() {
+            Some(mark) if matches!(mark.kind, aui_terminal::MarkKind::PromptStart | aui_terminal::MarkKind::PromptEnd) => {
+                session.range_text(TextCursor { line: mark.line.saturating_sub(1) })
+            }
+            _ => return lines,
+        };
+        // A long line wraps where it likes: at a space, or inside a word.
+        for join in ["", " "] {
+            let line = drawn.lines().collect::<Vec<_>>().join(join);
+            let mut rest = line.trim_start();
+            while !rest.is_empty() {
+                lines.push(format!("{rest}{text}"));
+                rest = rest.split_once(char::is_whitespace).map_or("", |(_, after)| after.trim_start());
+            }
+        }
+        lines
+    }
+
+    /// The unfinished lines a `terminal_run` may land after: the named
+    /// tab's, or any of the project's for `auto`; none in a new tab.
+    fn lines_before_run(&self, root: &Path, params: &Value, cx: &App) -> Vec<String> {
+        let tabs: Vec<String> = match params.get("tab").and_then(Value::as_str).unwrap_or("auto") {
+            "new" => return Vec::new(),
+            "auto" => self.host().read(cx).tabs_for(root).into_iter().map(|tab| tab.id.clone()).collect(),
+            named => vec![named.to_owned()],
+        };
+        tabs.iter().flat_map(|tab| self.lines_after(tab, "", cx)).filter(|line| !line.trim().is_empty()).collect()
+    }
+
+    /// Keep what `text` and `keys` left on `tab`'s line.
+    fn note_typed(&self, tab: &str, text: &str, keys: &[String]) {
+        let mut typed = self.typed.borrow_mut();
+        let line = typed.entry(tab.to_owned()).or_default();
+        line.push_str(text);
+        if text.ends_with(['\n', '\r']) {
+            line.clear();
+        }
+        for key in keys {
+            match key.as_str() {
+                "enter" | "ctrl-c" | "ctrl-d" => line.clear(),
+                "backspace" => {
+                    line.pop();
+                }
+                _ => {}
+            }
+        }
+        if line.is_empty() {
+            typed.remove(tab);
+        }
+    }
+
+    /// The command line `job` would run, when it pushes to a remote.
+    fn push_in(&self, job: &Job, root: &Path, cx: &App) -> Option<String> {
+        let text = |key: &str| job.params.get(key).and_then(Value::as_str).unwrap_or_default();
+        let lines = if job.tool == "terminal_run" {
+            let command = text("command");
+            let mut lines = vec![command.to_owned()];
+            lines.extend(self.lines_before_run(root, &job.params, cx).into_iter().map(|before| format!("{before}{command}")));
+            lines
+        } else {
+            let entered = match job.params.get("keys") {
+                Some(Value::Array(keys)) => keys.iter().any(|key| key == "enter"),
+                Some(key) => key == "enter",
+                None => false,
+            };
+            if !entered && !text("text").contains(['\n', '\r']) {
+                return None;
+            }
+            let tab = self.tab_in_project(root, text("tab"), cx).ok()?;
+            self.lines_after(&tab, text("text"), cx)
+        };
+        // What the agent typed, else the shortest drawn line (the longer
+        // ones start with the prompt).
+        let pushes = |line: &&String| provider::child_env::pushes_to_remote(line);
+        let line = lines.first().filter(pushes).or_else(|| lines.iter().skip(1).filter(pushes).min_by_key(|line| line.len()))?;
+        Some(line.trim().to_owned())
+    }
+
+    /// Hold `job` until the harness replies: queued again when allowed
+    /// (its exit code goes back to whoever asked to hear), refused
+    /// otherwise.
+    fn ask_before_push(&self, session: String, command: String, mut job: Job, cx: &mut App) {
+        let hook = self.shared.push.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(hook) = hook.as_ref() else {
+            send(&job.reply, &job.id, false, json!({"error": "this pushes to a remote and nobody can be asked about it here: nothing was typed"}));
+            return;
+        };
+        let shared = self.shared.clone();
+        let reply: PushReply = Box::new(move |answer| {
+            match answer {
+                Err(why) => return send(&job.reply, &job.id, false, json!({"error": why})),
+                Ok(None) => {}
+                Ok(Some(done)) => {
+                    let (tx, rx) = mpsc::channel::<String>();
+                    let agent = std::mem::replace(&mut job.reply, tx);
+                    std::thread::spawn(move || {
+                        let Ok(line) = rx.recv() else { return };
+                        let answer: Value = serde_json::from_str(&line).unwrap_or_default();
+                        let ok = answer["ok"] == json!(true);
+                        let exit = answer["result"]["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok());
+                        let _ = done.send(exit.unwrap_or(i32::from(!ok)));
+                        let _ = agent.send(line);
+                    });
+                }
+            }
+            job.push_allowed = true;
+            shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
+            let _ = shared.wake.unbounded_send(());
+        });
+        hook(cx, PushAsk { session, command, reply });
     }
 
     fn close(&self, root: &Path, params: &Value, cx: &mut App) -> Result<Value, String> {
@@ -1625,7 +1802,7 @@ impl TerminalService {
     }
 
     /// `tab_arg` names a tab of this project, else a refusal.
-    fn tab_in_project(&self, root: &Path, tab_arg: &str, cx: &mut App) -> Result<String, String> {
+    fn tab_in_project(&self, root: &Path, tab_arg: &str, cx: &App) -> Result<String, String> {
         let known = self.host().read(cx).get(tab_arg).is_some();
         if !known {
             return Err(format!("unknown tab: {tab_arg}"));
@@ -3741,11 +3918,16 @@ mod tests {
 
     /// Drains until `check` passes.
     fn drain_until(cx: &mut gpui::TestAppContext, fx: &Fixture, mut check: impl FnMut() -> bool) {
-        for _ in 0..4000 {
+        // The call arrives on the service's real socket thread: wait by the
+        // clock. A fixed count of passes could all run before that thread
+        // was scheduled, and failed by chance.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
             cx.update(|cx| fx.service.drain(cx));
             if check() {
                 return;
             }
+            std::thread::sleep(Duration::from_millis(1));
         }
         panic!("the condition never came true");
     }
@@ -3943,6 +4125,81 @@ mod tests {
         assert!(typed().contains("echo claude plugin"), "allowed text is typed: {:?}", typed());
     }
 
+    /// docs/90 11.8 (F-125): a push through the terminal tools waits for the
+    /// harness before anything is typed — run whole, or typed in pieces —
+    /// and is typed on a yes, refused on a no. (F-120 addendum) An install
+    /// split across calls is refused at the piece that completes it, and a
+    /// recalled line's Enter comes in a call of its own.
+    #[gpui::test]
+    fn a_push_waits_for_an_answer_and_a_line_is_checked_whole(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "s1");
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (root, origin, backend) = (fx.root.clone(), Some(fx.session.clone()), LoggedBackend { log: log.clone() });
+        let tab = cx.update(|cx| {
+            fx.host.update(cx, |host, cx| {
+                host.open_session(&root, "agent".into(), TabOwner::Agent, origin, TerminalSession::new(Box::new(backend), 100, 32).with_nonce("push-nonce"), cx)
+            })
+        });
+        let typed = || String::from_utf8_lossy(&log.lock().expect("log")).into_owned();
+        // Nobody to ask: refused, nothing typed.
+        let refused = call(cx, &fx, "terminal_run", json!({"command": "git push", "tab": tab, "wait": "none"}));
+        assert!(err_text(&refused).contains("nobody can be asked"), "{refused}");
+        let asks: Arc<std::sync::Mutex<Vec<PushAsk>>> = Default::default();
+        let held = asks.clone();
+        fx.service.set_push_hook(move |_, ask| held.lock().expect("asks").push(ask));
+        let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
+            drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+            let ask = asks.lock().expect("asks").pop().expect("an ask");
+            assert_eq!((ask.session.as_str(), ask.command.as_str()), ("s1", command));
+            ask
+        };
+        let (mut reader, id) = bsend(&fx, "s1", "terminal_run", json!({"command": "git merge x && git push origin main", "tab": tab, "wait": "none"}));
+        let ask = wait_ask(cx, "git merge x && git push origin main");
+        assert_eq!(typed(), "", "nothing is typed while the person decides");
+        (ask.reply)(Err("the person said no".into()));
+        assert_eq!(err_text(&breceive(cx, &fx, &mut reader, id)), "the person said no");
+        assert_eq!(typed(), "");
+        let (mut reader, id) = bsend(&fx, "s1", "terminal_run", json!({"command": "git push", "tab": tab, "wait": "none"}));
+        let (done, mut exit) = futures::channel::oneshot::channel();
+        (wait_ask(cx, "git push").reply)(Ok(Some(done)));
+        assert_eq!(result(&breceive(cx, &fx, &mut reader, id))["status"], json!("running"));
+        assert!(typed().contains("git push"), "{:?}", typed());
+        drain_until(cx, &fx, || exit.try_recv().ok().flatten() == Some(0));
+        // In pieces: the Enter asks, about the whole line.
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "git pu"})));
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "shh", "keys": ["backspace"]})));
+        let (mut reader, id) = bsend(&fx, "s1", "terminal_send", json!({"tab": tab, "keys": ["enter"]}));
+        (wait_ask(cx, "git push").reply)(Ok(None));
+        result(&breceive(cx, &fx, &mut reader, id));
+        // The Enter cleared the line: the next one starts afresh.
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "git status", "keys": ["enter"]})));
+        // F-120: an install in pieces, by send or by a run after a send.
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "codex plu"})));
+        let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "gin add x", "keys": ["enter"]}));
+        assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL);
+        for tab_arg in [tab.as_str(), "auto"] {
+            let refused = call(cx, &fx, "terminal_run", json!({"command": "gin add x", "tab": tab_arg, "wait": "none"}));
+            assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "{tab_arg}");
+        }
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "keys": ["ctrl-c"]})));
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "gin add x"})));
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "keys": ["ctrl-c"]})));
+        let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "keys": ["up", "enter"]}));
+        assert!(err_text(&refused).contains("its own call"), "{refused}");
+        assert!(asks.lock().expect("asks").is_empty());
+    }
+
+    /// docs/90 11.8 (F-120 addendum): a line the shell recalled or completed
+    /// is read off the prompt, so its bare Enter is checked too.
+    #[gpui::test]
+    fn a_recalled_line_is_checked_as_the_shell_drew_it(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "s1");
+        let bytes = b"\x1b]133;A;k=draw-nonce\x07~/repo main % \x1b]133;B;k=draw-nonce\x07claude plugin install x@y".to_vec();
+        let tab = open_recording(cx, &fx, "drawn", TabOwner::Agent, bytes, "draw-nonce");
+        let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "keys": ["enter"]}));
+        assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL);
+    }
+
     /// docs/90 4.10: the check is the agent's socket path only — the two
     /// tools that type for an agent. Nothing the person types in the dock
     /// (the grid's own keys, a block rerun, Run, the setup sheet) passes
@@ -3966,7 +4223,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(callers, vec!["terminal/service.rs", "terminal/service.rs"], "terminal_run and terminal_send, nothing else");
+        assert_eq!(callers, vec!["terminal/service.rs"; 3], "terminal_run (the command, and after a half-typed line) and terminal_send, nothing else");
         let service = std::fs::read_to_string(src.join("terminal/service.rs")).expect("service reads");
         for (from, to) in [("    fn run(\n", "    fn poll_runs("), ("    fn send(&self", "    fn close(&self")] {
             let body = &service[service.find(from).expect(from)..service.find(to).expect(to)];

@@ -1198,7 +1198,8 @@ impl ClaudeCodeAdapter {
     /// `idleCompaction` on a claude that has it (docs/85 12.1); the
     /// output-trimming `PostToolUse` hook, Baaz's own binary (12.2,
     /// [`hook`]); the refusal of CLI plugin and MCP installs (docs/90 1.0,
-    /// [`argv::owner_config_guard_settings`]); a `SessionStart` hook that
+    /// [`argv::owner_config_guard_settings`]) and the ask before a push
+    /// (docs/90 11.8, [`hook::before_command`]); a `SessionStart` hook that
     /// puts the login PATH order back after the user's hooks (docs/90 4.9,
     /// [`argv::path_order_settings`]); Claude's own cross-session inbox set
     /// to refuse (docs/90 6.2, [`argv::inbound_refuse_settings`]); the owner's plugin folder
@@ -1233,6 +1234,9 @@ impl ClaudeCodeAdapter {
         // memory event (docs/90 6.5).
         if let Ok(exe) = std::env::current_exe() {
             argv::merge_settings(&mut extra, hook::hook_settings(&exe, hook::wants_read_stub(version.as_deref()), memory.as_deref()));
+            // docs/90 11.8: and the PreToolUse hook, which refuses an
+            // install with the reason and puts a push to the person.
+            argv::merge_settings(&mut extra, hook::before_command_settings(&exe));
         }
         // docs/90 1.0: no agent here installs a CLI plugin or MCP server
         // into the person's own Claude Code or Codex config.
@@ -1663,7 +1667,11 @@ impl ClaudeCodeAdapter {
         if !known && !unknown {
             return Err(ProviderError::unknown_approval(approval, "no pending request carries that id"));
         }
-        if choice != "allow" && choice != "deny" {
+        // "This session" is offered on a push's card only, and refused for
+        // anything else by `fold::decide_approval` before the claim.
+        let for_session = choice == fold::ALLOW_FOR_SESSION
+            && fold.pending_approvals().iter().any(|queued| queued.request_id == approval && fold::is_push(queued));
+        if choice != "allow" && choice != "deny" && !for_session {
             return Err(ProviderError::Rejected {
                 reason: format!(
                     "unknown approval choice {choice:?} for {approval}: offer \"allow\" or \"deny\""
@@ -1674,6 +1682,9 @@ impl ClaudeCodeAdapter {
             let request = fold.take_approval(approval).expect("presence checked above");
             if choice == "deny" {
                 fold.note_denied(approval);
+            }
+            if for_session {
+                fold.note_allowed_for_session(approval);
             }
             let line = fold::decide_approval(&request, choice, feedback)?;
             Ok(ClaimedApproval::Known(request, line))
@@ -3759,7 +3770,7 @@ mod tests {
     }
 
     /// docs/90 1.0: every spawn refuses CLI plugin and MCP installs — a deny
-    /// rule and a reason-giving `PreToolUse` hook per command — beside the
+    /// rule per command and the reason-giving `PreToolUse` hook — beside the
     /// Read-only denies and Baaz's `PostToolUse` hook, none dropping another,
     /// and building twice adds nothing.
     #[test]
@@ -3781,52 +3792,19 @@ mod tests {
                 assert_eq!(allow.iter().filter(|held| **held == rule).count(), 1, "{rule} once in {allow:?}");
             }
             assert!(!allow.contains(&"mcp__baaz__terminal_run"), "{allow:?}");
-            let pre = settings["hooks"]["PreToolUse"][0]["hooks"].as_array().expect("pre hooks");
-            assert_eq!(pre.len(), argv::owner_config_commands().len(), "one hook per command, not doubled");
-            for hook in pre {
-                assert!(hook["if"].as_str().expect("if").starts_with("Bash("));
-                let command = hook["command"].as_str().expect("command");
-                assert!(command.contains("permissionDecision") && command.contains("~/.agents/skills"), "{command}");
+            // One handler per filter, all the one hook (docs/90 11.8): the
+            // shared lists decide, so the filters only choose when to look.
+            let pre = settings["hooks"]["PreToolUse"].as_array().expect("pre hooks");
+            assert_eq!(pre.len(), 1, "one matcher, not doubled");
+            assert_eq!(pre[0]["matcher"], "Bash|Monitor");
+            let filters: Vec<&str> = pre[0]["hooks"].as_array().expect("handlers").iter().map(|hook| {
+                assert!(hook["command"].as_str().expect("command").ends_with("' --before-command-hook"), "{hook}");
+                hook["if"].as_str().expect("if")
+            }).collect();
+            for command in argv::owner_config_commands().iter().map(String::as_str).chain(["*push*", "*gh *"]) {
+                assert!(filters.contains(&format!("Bash({command})").as_str()), "{command} in {filters:?}");
             }
             assert!(settings["hooks"]["PostToolUse"].is_array(), "Baaz's output hook still rides");
-        }
-        // The hook's shell line reads the call on stdin: a real install
-        // gets the JSON the CLI reads, apostrophes and all; anything else —
-        // the call the CLI could not parse and ran the hook for anyway
-        // (Gate 1 live) — gets nothing, and exit 0.
-        let settings = argv::owner_config_guard_settings();
-        let command = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().expect("command").to_owned();
-        let run = |call: &str| {
-            use std::io::Write as _;
-            let mut child = std::process::Command::new("/bin/sh")
-                .arg("-c")
-                .arg(&command)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-                .expect("sh");
-            child.stdin.take().expect("stdin").write_all(call.as_bytes()).expect("write");
-            let out = child.wait_with_output().expect("sh");
-            assert!(out.status.success());
-            String::from_utf8(out.stdout).expect("utf8")
-        };
-        for refused in [
-            r#"{"tool_input":{"command":"claude plugin install example-skills@m"}}"#,
-            r#"{"tool_input":{"command":"cd /tmp && /Users/me/.local/bin/claude plugin marketplace add x/y"}}"#,
-            r#"{"tool_input":{"command":"codex mcp add docs -- npx docs-mcp"}}"#,
-            r#"{"tool_input":{"command":"git pull && claude plugins update"}}"#,
-        ] {
-            let answer: serde_json::Value = serde_json::from_str(&run(refused)).expect("the hook prints JSON");
-            assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
-            assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], argv::OWNER_CONFIG_REFUSAL);
-        }
-        for allowed in [
-            r#"{"tool_input":{"command":"cd /Users/me/Library/Application\\ Support/baaz/session-previews/ && cat a.md"}}"#,
-            r#"{"tool_input":{"command":"ls ~/.claude/plugins"}}"#,
-            r#"{"tool_input":{"command":"git log --oneline -3"}}"#,
-            r#"{"tool_input":{"command":"cat > notes.md <<'EOF'\nAgents should not use claude plugin install or codex mcp add here.\nEOF"}}"#,
-        ] {
-            assert_eq!(run(allowed), "", "nothing said for {allowed}");
         }
     }
 
@@ -4102,6 +4080,41 @@ mod tests {
         assert_eq!(first["response"]["request_id"], "req-a");
         assert_eq!(first["response"]["response"]["behavior"], "allow");
         assert!(adapter.fold.lock().expect("fold mutex").pending_approvals().is_empty(), "nothing left waiting");
+    }
+
+    /// docs/90 11.8 (F-125): a push's card offers Once, This session and
+    /// Deny (any other command's has no This session); after This session
+    /// the next push is answered with an allow and raises nothing, while
+    /// another command still asks; the first card settles saying so.
+    #[test]
+    fn a_push_can_be_allowed_for_the_session() {
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
+        let ask = |request: &str, tool: &str, command: &str| {
+            serde_json::json!({
+                "type": "control_request", "request_id": request,
+                "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": tool, "input": {"command": command}},
+            })
+            .to_string()
+        };
+        let step = |line: &str| {
+            let mut asked = Vec::new();
+            fold::step_line(&mut adapter.fold.lock().expect("fold mutex"), line, &mut |event| {
+                if let ProviderEvent::ApprovalRequested { options, .. } = event {
+                    asked.push(options.iter().map(|option| option.answer.label()).collect::<Vec<_>>());
+                }
+            });
+            asked
+        };
+        assert_eq!(step(&ask("req-ls", "toolu_0", "npm publish")), [vec!["Once", "Deny"]]);
+        assert!(adapter.claim_approval("req-ls", fold::ALLOW_FOR_SESSION, None).is_err(), "only a push takes it");
+        assert_eq!(step(&ask("req-1", "toolu_1", "git merge x && git push origin main")), [vec!["Once", "This session", "Deny"]]);
+        let claimed = adapter.claim_approval("req-1", fold::ALLOW_FOR_SESSION, None).expect("offered");
+        assert!(claimed.line().contains("\"behavior\":\"allow\""), "{}", claimed.line());
+        assert!(step(&ask("req-2", "toolu_2", "git push")).is_empty(), "no second ask");
+        let answers = adapter.fold.lock().expect("fold mutex").take_answers();
+        assert_eq!(answers.len(), 1);
+        assert!(answers[0].contains("req-2") && answers[0].contains("\"behavior\":\"allow\""), "{answers:?}");
+        assert_eq!(step(&ask("req-3", "toolu_3", "npm publish")).len(), 1, "another command still asks");
     }
 
     /// THE SINGLE-DECISION TEST. Eight threads decide one id: the claim is

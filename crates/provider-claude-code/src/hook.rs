@@ -24,6 +24,8 @@
 //!   answered; Baaz notes a note written in the session's memory folder
 //!   (`baaz_core::memory::record_native_write`) before this runs.
 //!
+//! The same binary is also the `PreToolUse` hook ([`before_command`]).
+//!
 //! The hook never fails a tool: anything it cannot read, it leaves alone
 //! (no output, exit 0).
 
@@ -38,6 +40,67 @@ pub const READ_STUB_FLAG: &str = "--read-stub";
 
 /// The early binary mode the hook runs as.
 pub const HOOK_MODE: &str = "--tool-output-hook";
+
+/// The early binary mode the `PreToolUse` hook runs as (docs/90 11.8).
+pub const PRE_HOOK_MODE: &str = "--before-command-hook";
+
+/// The tools that hand a shell a command line.
+const COMMAND_TOOLS: &str = "Bash|Monitor";
+
+/// The `PreToolUse` settings entry that runs `exe` before a command the
+/// shared lists may have a word on ([`before_command`]): one handler per
+/// filter, each in the CLI's permission-rule form, so a call that matches
+/// none starts no process (probed for docs/90 1.0: an `if` holds inside
+/// `&&` chains and by path, and the CLI also runs the hook for a command it
+/// cannot parse). The filters only choose when to look; the lists decide.
+pub fn before_command_settings(exe: &std::path::Path) -> serde_json::Map<String, Value> {
+    let command = format!("'{}' {PRE_HOOK_MODE}", exe.to_string_lossy().replace('\'', r"'\''"));
+    let filters = crate::argv::owner_config_commands().into_iter().chain(["*push*", "*gh *", "*glab *"].map(str::to_owned));
+    let hooks: Vec<Value> = filters
+        .flat_map(|glob| COMMAND_TOOLS.split('|').map(move |tool| format!("{tool}({glob})")))
+        .map(|rule| json!({"type": "command", "if": rule, "command": command}))
+        .collect();
+    let mut settings = serde_json::Map::new();
+    settings.insert("hooks".into(), json!({"PreToolUse": [{"matcher": COMMAND_TOOLS, "hooks": hooks}]}));
+    settings
+}
+
+/// The `PreToolUse` hook's answer to one call (its stdin), or `None` to say
+/// nothing and leave the call to the CLI's own rules:
+///
+/// * a CLI plugin install or MCP server add is denied with the refusal every
+///   provider gives ([`provider::child_env::refuses_owner_config`], docs/90
+///   1.0), in every mode;
+/// * a push to a remote asks ([`provider::child_env::pushes_to_remote`],
+///   docs/90 11.8, F-125) unless the session is in Full access. In 2.1.276 a
+///   hook's `ask` goes to the host as a `can_use_tool` request without the
+///   auto mode's classifier or an allow rule deciding it first, and a deny
+///   rule still wins over it, so Read-only stays refused.
+pub fn before_command(input: &str) -> Option<String> {
+    let call: Value = serde_json::from_str(input).ok()?;
+    let command = call.pointer("/tool_input/command")?.as_str()?;
+    let full_access = call.get("permission_mode").and_then(Value::as_str) == Some(crate::argv::claude_permission_mode(aui_protocol::PermissionMode::AllowAll));
+    let (decision, reason) = if provider::child_env::refuses_owner_config(command) {
+        ("deny", provider::child_env::OWNER_CONFIG_REFUSAL)
+    } else if !full_access && provider::child_env::pushes_to_remote(command) {
+        ("ask", provider::child_env::PUSH_ASK)
+    } else {
+        return None;
+    };
+    Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}}).to_string())
+}
+
+/// `baaz --before-command-hook`: one call on stdin, its answer (or
+/// nothing) on stdout, always exit 0.
+pub fn run_before_command() {
+    use std::io::{Read as _, Write as _};
+    let mut input = String::new();
+    if std::io::stdin().read_to_string(&mut input).is_ok() {
+        if let Some(answer) = before_command(&input) {
+            let _ = std::io::stdout().write_all(answer.as_bytes());
+        }
+    }
+}
 
 /// Whether claude `version` needs Baaz's Read stub.
 pub fn wants_read_stub(version: Option<&str>) -> bool {
@@ -278,5 +341,34 @@ mod tests {
         let args: Vec<String> = ["--memory-dir", "/h/m"].map(str::to_owned).to_vec();
         assert_eq!(memory_dir_arg(&args), Some(std::path::PathBuf::from("/h/m")));
         assert_eq!(memory_dir_arg(&["--read-stub".to_owned()]), None);
+    }
+
+    fn decision(mode: &str, command: &str) -> Option<String> {
+        let call = json!({"hook_event_name": "PreToolUse", "permission_mode": mode, "tool_name": "Bash", "tool_input": {"command": command}});
+        let answer: Value = serde_json::from_str(&before_command(&call.to_string())?).expect("json");
+        assert_eq!(answer["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        Some(answer["hookSpecificOutput"]["permissionDecision"].as_str().expect("decision").to_owned())
+    }
+
+    /// docs/90 11.8 (F-125): a push asks in Auto (and Ask), never in Full
+    /// access; the shared refusal list denies in every mode (F-120); any
+    /// other command, and a call the hook cannot read, is left alone.
+    #[test]
+    fn a_push_asks_unless_full_access_and_an_install_is_always_denied() {
+        for mode in ["auto", "manual", "default", "acceptEdits", "plan"] {
+            assert_eq!(decision(mode, "git -C ../main push origin main").as_deref(), Some("ask"), "{mode}");
+        }
+        assert_eq!(decision("bypassPermissions", "git push"), None, "Full access pushes unasked");
+        for mode in ["auto", "bypassPermissions"] {
+            assert_eq!(decision(mode, "cd /tmp && /Users/me/.local/bin/claude plugin marketplace add x/y").as_deref(), Some("deny"), "{mode}");
+            assert_eq!(decision(mode, "codex mcp add docs -- npx docs-mcp").as_deref(), Some("deny"), "{mode}");
+        }
+        for command in ["git status", "ls ~/.claude/plugins", "cat > notes.md <<'EOF'\nAgents should not use claude plugin install or codex mcp add here.\nEOF"] {
+            assert_eq!(decision("auto", command), None, "{command}");
+        }
+        assert_eq!(before_command("not json"), None);
+        assert_eq!(before_command(r#"{"tool_name":"Read","tool_input":{"file_path":"/x"}}"#), None);
+        let refusal = before_command(r#"{"tool_input":{"command":"claude plugin install x"}}"#).expect("denied");
+        assert!(refusal.contains("Skills page"), "{refusal}");
     }
 }

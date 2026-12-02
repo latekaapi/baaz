@@ -463,6 +463,9 @@ impl SessionRuntime {
         feedback: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.decide_push(&approval_id, choice, cx) {
+            return;
+        }
         let headline =
             self.external_approvals.get(&approval_id).map(|a| a.headline.clone()).unwrap_or_default();
         let Some((choice_id, stage_token)) = self.external_approvals.decide(&approval_id, choice) else {
@@ -522,6 +525,9 @@ impl SessionRuntime {
         feedback: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.decide_push(&approval_id, &choice_id, cx) {
+            return;
+        }
         let stage_token =
             self.external_approvals.get(&approval_id).and_then(|tap| tap.stage_token.clone());
         crate::baaz_log!("provider approval {approval_id}: deciding {choice_id} on the inline card");
@@ -648,6 +654,7 @@ impl SessionRuntime {
     fn withdraw_approval_as(&mut self, approval_id: &str, reason: String, cx: &mut Context<Self>) {
         use aui_protocol::{ApprovalState, Block, Delta};
         self.external_approvals.resolve(approval_id);
+        self.drop_push(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
         let pending = self.store.session().and_then(|session| {
             session.turns.iter().find_map(|turn| {

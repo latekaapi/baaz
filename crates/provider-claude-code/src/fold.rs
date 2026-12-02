@@ -643,6 +643,15 @@ pub struct ClaudeFold {
     /// `permission_denials` would correct the card, so without this the
     /// card read "Allowed once · exit 1" for the rest of the live turn.
     denied: HashSet<String>,
+    /// docs/90 11.8 (F-125): the person allowed pushes for this session on
+    /// a push's card, so a later one is answered without asking
+    /// ([`Self::take_answers`]).
+    pushes_allowed: bool,
+    /// Requests allowed "This session": their cards settle saying so.
+    for_session: HashSet<String>,
+    /// `control_response` lines the fold answered itself, for the pump to
+    /// write to the child.
+    answers: Vec<String>,
     /// `tool_use` id → `request_id`, the join a result needs to settle the
     /// approval whose tool just answered (the tool's result settles it
     /// allowed, the turn's `permission_denials` denied). Same lifetime as
@@ -1040,6 +1049,18 @@ impl ClaudeFold {
     /// settles the card as Denied at once.
     pub fn note_denied(&mut self, request_id: &str) {
         self.denied.insert(request_id.to_owned());
+    }
+
+    /// The person allowed `request_id`, a push, for the whole session.
+    pub fn note_allowed_for_session(&mut self, request_id: &str) {
+        self.for_session.insert(request_id.to_owned());
+        self.pushes_allowed = true;
+    }
+
+    /// The lines the fold answered by itself since the last take: a push
+    /// after "This session" ([`Self::note_allowed_for_session`]).
+    pub fn take_answers(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.answers)
     }
 
     /// Unknown-subtype control requests waiting on a human decision, oldest
@@ -2017,7 +2038,11 @@ impl ClaudeFold {
                 ToolKind::Shell => parse_exit_code(&result.text).unwrap_or(i32::from(result.is_error)),
                 _ => i32::from(result.is_error),
             };
-            let state = ApprovalState::AllowedOnce { exit_code, duration_ms: self.approval_duration_ms(&request_id) };
+            let duration_ms = self.approval_duration_ms(&request_id);
+            let state = match self.for_session.contains(&request_id) {
+                true => ApprovalState::AllowedForSession { exit_code, duration_ms },
+                false => ApprovalState::AllowedOnce { exit_code, duration_ms },
+            };
             if result.is_error && self.denied.contains(&request_id) {
                 self.resolve_approval_card(&request_id, ApprovalState::Denied);
             } else if result.is_error {
@@ -2636,6 +2661,7 @@ pub fn decide_approval(
 ) -> Result<String, ProviderError> {
     match choice {
         "allow" => Ok(crate::frame::encode_control_allow(&request.request_id)),
+        ALLOW_FOR_SESSION if is_push(request) => Ok(crate::frame::encode_control_allow(&request.request_id)),
         "deny" => Ok(crate::frame::encode_control_deny(
             &request.request_id,
             feedback.unwrap_or("denied by the operator"),
@@ -2918,12 +2944,32 @@ fn approval_body_kind(tool_name: &str) -> ApprovalBodyKind {
     }
 }
 
+/// The choice id of "This session" on a push's card.
+pub const ALLOW_FOR_SESSION: &str = "allow-for-session";
+
+/// Whether `request` is a command that sends work to a remote
+/// ([`provider::child_env::pushes_to_remote`]).
+pub fn is_push(request: &ApprovalRequest) -> bool {
+    matches!(request.tool_name.as_str(), "Bash" | "Monitor") && provider::child_env::pushes_to_remote(&approval_field(request, "command"))
+}
+
+/// What `request`'s card offers: [`approval_choices`], and for a push
+/// "This session" too (docs/90 11.8): Baaz itself put that ask up and keeps
+/// the answer in the fold, so it needs nothing from the wire.
+fn choices_for(request: &ApprovalRequest) -> Vec<aui_protocol::ApprovalChoice> {
+    let mut choices = approval_choices();
+    if is_push(request) {
+        choices.insert(1, provider::ApprovalAnswer::ThisSession.choice(ALLOW_FOR_SESSION));
+    }
+    choices
+}
+
 /// A `can_use_tool` answer in the one vocabulary (docs/82 5.5): Once
 /// (`"allow"`) and Deny (`"deny"`, with a note for the model). This
 /// session and Always here are absent: the CLI's `permission_suggestions`
 /// would carry them back as `updatedPermissions`, but no answer of that
 /// shape was ever probed, and a card never offers what the wire was not
-/// seen to carry.
+/// seen to carry (a push's card is the exception: [`choices_for`]).
 pub fn approval_choices() -> Vec<aui_protocol::ApprovalChoice> {
     let mut deny = provider::ApprovalAnswer::Deny.choice("deny");
     deny.accepts_feedback = true;
@@ -2952,7 +2998,7 @@ fn approval_card(request: &ApprovalRequest, session_cwd: &str) -> Block {
             capabilities.push(name.clone());
         }
     }
-    let choices = approval_choices();
+    let choices = choices_for(request);
     let body_kind = approval_body_kind(&request.tool_name);
     let mut card = approval::card(&request.request_id, &request.tool_name, command, reason, cwd, body_kind, choices);
     if let Block::Approval { capabilities: slot, rule, .. } = &mut card {
@@ -3305,6 +3351,14 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
         return;
     }
     let Ok(frame) = crate::frame::decode_line(line) else { return };
+    // docs/90 11.8: pushes were allowed for this session, so this one is
+    // answered here: no card, no tap.
+    if let Frame::ControlRequest(request) = &frame {
+        if fold.pushes_allowed && is_push(request) {
+            fold.answers.push(crate::frame::encode_control_allow(&request.request_id));
+            return;
+        }
+    }
     let session_id =
         frame.session_id().map(str::to_owned).or_else(|| fold.session_id().map(str::to_owned));
     // A permission request the child waits on: the transcript card arrives
@@ -3323,7 +3377,7 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
             session_id: session_id.clone().unwrap_or_default(),
             approval_id: request.request_id.clone(),
             headline: approval_headline(request),
-            options: provider::ApprovalOption::of_choices(&approval_choices()),
+            options: provider::ApprovalOption::of_choices(&choices_for(request)),
         }),
         // An unknown subtype waits on a decision too: the row must say so,
         // not only the card (docs/81 B PM-15).

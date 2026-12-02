@@ -2444,6 +2444,71 @@ mod tests {
         });
     }
 
+    /// docs/90 11.8 (F-125): in Auto a push through Baaz's terminal tools
+    /// puts a card up on every provider — Once, This session, Deny — that
+    /// answers the held call; This session covers the next push; in every
+    /// other mode the call is let through (the provider asks or not); an ask
+    /// whose turn ends is refused, not left hanging.
+    #[gpui::test]
+    fn a_terminal_push_asks_in_auto_on_every_provider(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{ApprovalState, Block, PermissionMode};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        for provider in ["muse", "codex", "claude-code"] {
+            let (view, _tx) = open_lane_view_as(vc, "s-1", provider);
+            let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+            type Answer = Result<Option<futures::channel::oneshot::Sender<i32>>, String>;
+            let ask = |vc: &mut gpui::VisualTestContext, mode: PermissionMode| {
+                let (tx, rx) = std::sync::mpsc::channel::<Answer>();
+                vc.update(|_, cx| {
+                    runtime.update(cx, |rt, cx| {
+                        rt.store.set_mode(mode);
+                        rt.ask_push("git push origin main", Box::new(move |answer| drop(tx.send(answer))), cx);
+                    })
+                });
+                rx
+            };
+            let card = |vc: &mut gpui::VisualTestContext| {
+                vc.update(|_, cx| {
+                    let rt = runtime.read(cx);
+                    let block = rt.session().and_then(|s| s.turns.iter().rev().find_map(|t| t.blocks().first().cloned()));
+                    let Some(Block::Approval { id, state, choices, command, .. }) = block else { panic!("no card: {block:?}") };
+                    (id, state, choices, command)
+                })
+            };
+            for mode in [PermissionMode::AllowAll, PermissionMode::PromptUnmatched, PermissionMode::DenyUnmatched] {
+                assert!(matches!(ask(vc, mode).try_recv(), Ok(Ok(None))), "{provider} {mode:?}: not Baaz's to ask");
+            }
+            let denied = ask(vc, PermissionMode::OnRequest);
+            assert!(denied.try_recv().is_err(), "{provider}: waits for the person");
+            let (id, state, choices, command) = card(vc);
+            assert!(matches!(state, ApprovalState::Pending), "{state:?}");
+            assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Once", "This session", "Deny"]);
+            assert!(command.contains("git push origin main"), "{command}");
+            assert_eq!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().len()), 1, "the row needs you");
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "deny".into(), None, cx)));
+            assert!(matches!(denied.try_recv(), Ok(Err(why)) if why.contains("said no")));
+            assert!(matches!(card(vc).1, ApprovalState::Denied));
+            // Its turn ends first: the agent hears so.
+            let dropped = ask(vc, PermissionMode::OnRequest);
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.withdraw_turn_taps(cx)));
+            assert!(matches!(dropped.try_recv(), Ok(Err(_))));
+            assert!(matches!(card(vc).1, ApprovalState::Cancelled { .. }));
+            // This session: allowed, settled with what the command did, and
+            // the next one is not asked about.
+            let allowed = ask(vc, PermissionMode::OnRequest);
+            let id = card(vc).0;
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
+            let Ok(Ok(Some(done))) = allowed.try_recv() else { panic!("allowed") };
+            assert!(matches!(card(vc).1, ApprovalState::Approving));
+            done.send(1).expect("the card waits for it");
+            vc.run_until_parked();
+            assert!(matches!(card(vc).1, ApprovalState::AllowedForSession { exit_code: 1, .. }), "{:?}", card(vc).1);
+            assert!(matches!(ask(vc, PermissionMode::OnRequest).try_recv(), Ok(Ok(None))), "{provider}: allowed for the session");
+            assert!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().is_empty()));
+        }
+    }
+
     // ------------------------------------------------- W3: actions on the lane
 
     /// W3's recording double: `Native` on every W3 capability (submit,

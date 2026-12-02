@@ -911,6 +911,12 @@ fn main() {
             baaz_core::providers::run_tool_output_hook(&args[1..]);
             return;
         }
+        // docs/90 11.8: and its PreToolUse hook, before a command that may
+        // push or install.
+        if args.first().map(String::as_str) == Some(baaz_core::providers::BEFORE_COMMAND_HOOK) {
+            baaz_core::providers::run_before_command_hook();
+            return;
+        }
     }
     crate::log::boot_init();
     crate::log::boot_mark("process-start");

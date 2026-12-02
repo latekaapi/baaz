@@ -109,6 +109,9 @@ pub struct SessionRuntime {
     /// runtime only — dropped with it (delete, archive), never copied to a
     /// fork or a hand-off.
     pub(super) shell_notes: Vec<String>,
+    /// docs/90 11.8: pushes through Baaz's terminal tools waiting on the
+    /// person ([`super::push_ask`]).
+    pub(super) push_asks: super::push_ask::PushAsks,
     /// The running turn whose last model call ended on a whole reply: a
     /// token-usage reading landed while its reply stood complete. What
     /// [`Self::on_reminder_tail`] stands on, so a reply that completes
@@ -539,6 +542,7 @@ impl SessionRuntime {
             pending_optimistic: Vec::new(),
             held: Vec::new(),
             shell_notes: Vec::new(),
+            push_asks: Default::default(),
             reply_done: None,
             models_fixture: false,
             tail_queued: HashMap::new(),
