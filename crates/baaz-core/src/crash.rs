@@ -6,8 +6,11 @@
 //!   version and the OS.
 //! * A native crash (a signal, an abort in the engine) leaves macOS's own
 //!   report in `~/Library/Logs/DiagnosticReports/Baaz-*.ips`; the next launch
-//!   copies the newest one that is newer than anything kept
-//!   ([`collect_system_reports`]).
+//!   copies the newest one that is newer than anything kept and than the
+//!   previous launch on this state, and at most [`MAX_AGE_DAYS`] old
+//!   ([`collect_at_launch`], docs/90 9.2). The first launch on a state
+//!   (no `.last-launch` marker: a fresh install, a wiped state) copies
+//!   nothing — another install's crash is never this one's to tell of.
 //! * The last [`KEEP`] reports are kept; older ones go.
 //! * The next launch says once that Baaz quit unexpectedly ([`unseen`] /
 //!   [`mark_seen`]); Settings › Data keeps the last report, with Reveal and
@@ -21,6 +24,12 @@ pub const DIR: &str = "crashes";
 pub const KEEP: usize = 5;
 /// The file that holds the newest report's name the person has been told of.
 const SEEN: &str = ".seen";
+/// The file that holds when the last launch on this state ran its crash
+/// check, in Unix milliseconds (docs/90 9.2).
+const LAST_LAUNCH: &str = ".last-launch";
+/// A system report older than this is never copied, whatever the marker
+/// says (a lost or damaged marker).
+pub const MAX_AGE_DAYS: u64 = 7;
 
 /// `<state>/crashes`.
 pub fn dir(state: &Path) -> PathBuf {
@@ -97,11 +106,36 @@ fn report_bundle_id(path: &Path) -> Option<String> {
     value.get("bundleID")?.as_str().map(str::to_owned)
 }
 
+/// The launch's crash check (docs/90 9.2, F-001): copy a system report
+/// only when this state has launched before ([`LAST_LAUNCH`]), and only one
+/// newer than that launch and at most [`MAX_AGE_DAYS`] old
+/// ([`collect_system_reports`]); then stamp this launch. With no marker —
+/// the first launch on this state — nothing is copied: the stamp alone
+/// seeds the baseline, so a fresh install never reports an old crash.
+pub fn collect_at_launch(state: &Path, system_dir: &Path, bundle_id: Option<&str>, now: std::time::SystemTime) -> Option<PathBuf> {
+    let marker = dir(state).join(LAST_LAUNCH);
+    let previous = std::fs::read_to_string(&marker)
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .map(|ms| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms));
+    let max_age = std::time::Duration::from_secs(MAX_AGE_DAYS * 24 * 3600);
+    let copied = previous.and_then(|previous| {
+        let since = previous.max(now.checked_sub(max_age).unwrap_or(std::time::UNIX_EPOCH));
+        collect_system_reports(state, system_dir, bundle_id, since)
+    });
+    if std::fs::create_dir_all(dir(state)).is_ok() {
+        let ms = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let _ = std::fs::write(&marker, ms.to_string());
+    }
+    copied
+}
+
 /// Copy macOS's newest report for this Baaz (`Baaz-*.ips` in `system_dir`
 /// whose header names `bundle_id`) into the crashes folder when it is newer
-/// than every report kept. Returns the copy's path. Another build's crash
-/// (the check build's, `sh.baaz.check`) is never this one's to tell of.
-pub fn collect_system_reports(state: &Path, system_dir: &Path, bundle_id: Option<&str>) -> Option<PathBuf> {
+/// than every report kept and than `since`. Returns the copy's path.
+/// Another build's crash (the check build's, `sh.baaz.check`) is never this
+/// one's to tell of.
+pub fn collect_system_reports(state: &Path, system_dir: &Path, bundle_id: Option<&str>, since: std::time::SystemTime) -> Option<PathBuf> {
     let newest_kept = kept(state).first().and_then(|path| modified(path));
     let newest = std::fs::read_dir(system_dir)
         .ok()?
@@ -112,6 +146,7 @@ pub fn collect_system_reports(state: &Path, system_dir: &Path, bundle_id: Option
         })
         .filter(|path| report_bundle_id(path).as_deref() == bundle_id)
         .filter_map(|path| modified(&path).map(|at| (at, path)))
+        .filter(|(at, _)| *at > since)
         .max_by_key(|(at, _)| *at)?;
     if newest_kept.is_some_and(|kept| kept >= newest.0) {
         return None;
@@ -207,9 +242,9 @@ mod tests {
         let ours = "{\"app_name\":\"Baaz\",\"bundleID\":\"sh.baaz\"}\n{ native crash }";
         std::fs::write(system.join("Baaz-2026-11-25-010101.ips"), ours).expect("ips");
         std::fs::write(system.join("Other-2026-11-25-010101.ips"), "not ours").expect("other");
-        let copy = collect_system_reports(&state, &system, Some("sh.baaz")).expect("copied");
+        let copy = collect_system_reports(&state, &system, Some("sh.baaz"), std::time::UNIX_EPOCH).expect("copied");
         assert_eq!(std::fs::read_to_string(&copy).expect("reads"), ours);
-        assert_eq!(collect_system_reports(&state, &system, Some("sh.baaz")), None, "not twice");
+        assert_eq!(collect_system_reports(&state, &system, Some("sh.baaz"), std::time::UNIX_EPOCH), None, "not twice");
         let _ = std::fs::remove_dir_all(&state);
         let _ = std::fs::remove_dir_all(&system);
     }
@@ -221,9 +256,62 @@ mod tests {
         let state = temp("other-build-state");
         let system = temp("other-build-reports");
         std::fs::write(system.join("Baaz-2026-11-25-050502.ips"), "{\"app_name\":\"Baaz\",\"bundleID\":\"sh.baaz.check\"}\n{}").expect("ips");
-        assert_eq!(collect_system_reports(&state, &system, Some("sh.baaz")), None);
-        assert!(collect_system_reports(&state, &system, Some("sh.baaz.check")).is_some(), "the check build's own");
+        assert_eq!(collect_system_reports(&state, &system, Some("sh.baaz"), std::time::UNIX_EPOCH), None);
+        assert!(collect_system_reports(&state, &system, Some("sh.baaz.check"), std::time::UNIX_EPOCH).is_some(), "the check build's own");
         let _ = std::fs::remove_dir_all(&state);
         let _ = std::fs::remove_dir_all(&system);
+    }
+
+    fn report_at(system: &Path, name: &str, at: std::time::SystemTime) -> PathBuf {
+        let path = system.join(name);
+        std::fs::write(&path, "{\"app_name\":\"Baaz\",\"bundleID\":\"sh.baaz\"}\n{ native crash }").expect("ips");
+        std::fs::File::options().write(true).open(&path).expect("opens").set_modified(at).expect("dated");
+        path
+    }
+
+    /// docs/90 9.2 (F-001): an empty state — a fresh install, a wiped
+    /// state — never reports a crash from before it existed: the first
+    /// launch copies nothing and only stamps itself, and nothing is unseen.
+    #[test]
+    fn a_fresh_state_never_reports_an_old_crash() {
+        let state = temp("fresh-state");
+        let system = temp("fresh-reports");
+        let now = std::time::SystemTime::now();
+        report_at(&system, "Baaz-2026-11-29-100603.ips", now - std::time::Duration::from_secs(3 * 24 * 3600));
+        report_at(&system, "Baaz-2026-12-02-080000.ips", now - std::time::Duration::from_secs(60));
+        assert_eq!(collect_at_launch(&state, &system, Some("sh.baaz"), now), None, "the first launch copies nothing");
+        assert_eq!(unseen(&state), None, "and tells of nothing");
+        assert!(dir(&state).join(LAST_LAUNCH).exists(), "the launch is stamped");
+        // The next launch: those reports predate the stamp.
+        let later = now + std::time::Duration::from_secs(5);
+        assert_eq!(collect_at_launch(&state, &system, Some("sh.baaz"), later), None, "nor does the second");
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&system);
+    }
+
+    /// docs/90 9.2: a crash after the last launch is copied and told of
+    /// once; a report older than seven days is ignored even when the
+    /// marker is older still (a lost launch stamp).
+    #[test]
+    fn a_crash_after_the_last_launch_is_told_of() {
+        let state = temp("after-state");
+        let system = temp("after-reports");
+        let start = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        collect_at_launch(&state, &system, Some("sh.baaz"), start);
+        let crash = report_at(&system, "Baaz-2026-12-02-090000.ips", start + std::time::Duration::from_secs(300));
+        let relaunch = start + std::time::Duration::from_secs(320);
+        let copy = collect_at_launch(&state, &system, Some("sh.baaz"), relaunch).expect("the crash after the launch is copied");
+        assert_eq!(copy.file_name(), crash.file_name());
+        assert_eq!(unseen(&state), Some(copy), "the notice opens");
+        // A stale marker (a month old) and a ten-day-old report.
+        let old_state = temp("stale-state");
+        let old_system = temp("stale-reports");
+        let now = std::time::SystemTime::now();
+        collect_at_launch(&old_state, &old_system, Some("sh.baaz"), now - std::time::Duration::from_secs(30 * 24 * 3600));
+        report_at(&old_system, "Baaz-2026-11-22-090000.ips", now - std::time::Duration::from_secs(10 * 24 * 3600));
+        assert_eq!(collect_at_launch(&old_state, &old_system, Some("sh.baaz"), now), None, "older than seven days");
+        for dir in [state, system, old_state, old_system] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }

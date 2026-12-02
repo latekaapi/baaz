@@ -1147,13 +1147,17 @@ impl Harness {
         let state = crate::store::support_dir();
         crate::baaz_log!("crash: looking for a report Baaz has not told of");
         let work = move || {
-            if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
-                baaz_core::crash::collect_system_reports(
-                    &state,
-                    &home.join("Library/Logs/DiagnosticReports"),
-                    baaz_core::crash::own_bundle_id().as_deref(),
-                );
-            }
+            // Only crashes since the previous launch on this state; the
+            // first launch on it copies none and stamps itself (docs/90 9.2).
+            let system = std::env::var_os("HOME")
+                .map(|home| std::path::PathBuf::from(home).join("Library/Logs/DiagnosticReports"))
+                .unwrap_or_default();
+            baaz_core::crash::collect_at_launch(
+                &state,
+                &system,
+                baaz_core::crash::own_bundle_id().as_deref(),
+                std::time::SystemTime::now(),
+            );
             let unseen = baaz_core::crash::unseen(&state);
             if let Some(report) = &unseen {
                 baaz_core::crash::mark_seen(&state, report);
