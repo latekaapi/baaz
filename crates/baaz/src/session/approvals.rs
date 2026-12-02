@@ -611,7 +611,7 @@ impl SessionRuntime {
     /// leaves, and a card still pending says the provider withdrew it. A
     /// later plain wait then reads Working, not "Waiting for approval…", and
     /// no longer counts as Needs you.
-    pub(super) fn withdraw_turn_taps(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn withdraw_turn_taps(&mut self, cx: &mut Context<Self>) {
         for id in self.external_approvals.ids() {
             crate::baaz_log!("provider approval {id}: its turn ended unanswered; withdrawing it");
             self.withdraw_approval(&id, cx);

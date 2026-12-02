@@ -121,13 +121,21 @@ impl Harness {
                             sources.into_iter().map(|s| { let c = baaz_core::db::branches::counts(&opened.conn, &s).unwrap_or_default(); (s, c) }).collect()
                         };
                         let opened_rows = baaz_core::db::opened::all(&opened.conn).unwrap_or_default();
-                        (all, counts, opened_rows)
+                        // docs/90 12.3: the workers of every task, ended too.
+                        let workers: Vec<String> = crate::db::tasks::load_all(&opened.conn)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|task| !task.watched)
+                            .filter_map(|task| task.worker_session)
+                            .collect();
+                        (all, counts, opened_rows, workers)
                     })
                     .unwrap_or_default()
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (all, counts, opened_rows) = rows;
+                let (all, counts, opened_rows, workers) = rows;
+                this.registry.orchestra.agent_opened.extend(opened_rows.iter().map(|(session, _)| session.clone()).chain(workers));
                 this.session_list.update(cx, |list, cx| {
                     for (source, per) in counts {
                         list.branch_counts.insert(source, per.into_iter().collect());

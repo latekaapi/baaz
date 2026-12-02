@@ -174,6 +174,15 @@ pub struct Budget {
     pub minutes: u32,
 }
 
+impl Budget {
+    /// This, at most what a goal of its own may use on the same billing
+    /// (docs/90 12.3): an agent names its worker's budget, the person did
+    /// not.
+    pub fn within(self, most: crate::goals::Limits) -> Self {
+        Self { tokens: self.tokens.min(most.tokens), minutes: self.minutes.min(most.minutes) }
+    }
+}
+
 impl Default for Budget {
     fn default() -> Self {
         Self { tokens: 2_000_000, minutes: 60 }
@@ -323,7 +332,7 @@ pub fn room_for(role: Role, tasks: &[Task]) -> Result<(), Refusal> {
 }
 
 /// How permitted a mode is: Full access above Auto above Ask above Read-only.
-fn permission_rank(mode: aui_protocol::PermissionMode) -> u8 {
+pub fn permission_rank(mode: aui_protocol::PermissionMode) -> u8 {
     use aui_protocol::PermissionMode::*;
     match mode {
         AllowAll => 3,

@@ -59,6 +59,81 @@ pub(crate) struct Orchestra {
     /// messages (or the person's own click) arrive meanwhile. An entry goes
     /// when its open lands or fails.
     opening: HashMap<String, Vec<Opened>>,
+    /// docs/90 12.3 (A-03): the sessions an agent opened (`session_new`,
+    /// `delegate`), which open none of their own. Rule 10: by session id,
+    /// for the launch; filled at boot from the `opened` and `tasks` tables
+    /// ([`Harness::load_branches`]). Never shortened: an archived session
+    /// can come back.
+    pub agent_opened: std::collections::HashSet<String>,
+    /// docs/90 12.3: when each session last opened others, by the opener's
+    /// id. Goes with it ([`Harness::forget_session_messages`]).
+    pub opens: Hourly<String>,
+    /// docs/90 12.3: when one session's agent last woke another, by (from,
+    /// to): its messages, and Baaz's notices that it finished. An entry goes
+    /// when either leaves the list.
+    pub wakes: Hourly<(String, String)>,
+}
+
+/// docs/90 12.3: how many sessions one session's agent may open in an hour.
+pub(crate) const OPENS_AN_HOUR: usize = 5;
+
+/// docs/90 12.3: how many messages an hour one session's agent may send
+/// another.
+pub(crate) const MESSAGES_AN_HOUR: usize = 10;
+
+/// When something happened in the last hour, by what it is counted for:
+/// what bounds agents that start or wake each other (docs/90 12.3). Counts
+/// agents' calls only; nothing the person does passes here. Kept for the
+/// launch.
+pub(crate) struct Hourly<K>(HashMap<K, Vec<i64>>);
+
+impl<K> Default for Hourly<K> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<K: std::hash::Hash + Eq> Hourly<K> {
+    const HOUR_MS: i64 = 60 * 60 * 1000;
+
+    /// `Err` with the minutes until there is room again when `key` already
+    /// has `most` in the hour before `now`.
+    pub fn room(&self, key: &K, most: usize, now: i64) -> Result<(), i64> {
+        let recent: Vec<i64> = self.0.get(key).into_iter().flatten().copied().filter(|at| now - at < Self::HOUR_MS).collect();
+        match recent.len().checked_sub(most) {
+            None => Ok(()),
+            Some(over) => Err((recent[over] + Self::HOUR_MS - now + 59_999) / 60_000),
+        }
+    }
+
+    pub fn note(&mut self, key: K, now: i64) {
+        let times = self.0.entry(key).or_default();
+        times.retain(|at| now - at < Self::HOUR_MS);
+        times.push(now);
+    }
+
+    /// The one noted at `at` did not happen after all.
+    pub fn take_back(&mut self, key: &K, at: i64) {
+        if let Some(times) = self.0.get_mut(key) {
+            if let Some(index) = times.iter().rposition(|noted| *noted == at) {
+                times.remove(index);
+            }
+        }
+    }
+
+    pub fn forget(&mut self, gone: impl Fn(&K) -> bool) {
+        self.0.retain(|key, _| !gone(key));
+    }
+}
+
+/// How a mode reads in a sentence for the person or an agent.
+fn mode_word(mode: aui_protocol::PermissionMode) -> &'static str {
+    match mode {
+        aui_protocol::PermissionMode::DenyUnmatched => "Read-only",
+        aui_protocol::PermissionMode::AllowAll => "Full access",
+        aui_protocol::PermissionMode::PromptUnmatched => "Ask",
+        aui_protocol::PermissionMode::OnRequest => "Auto",
+    }
 }
 
 /// What runs when a background open ends: the session's live id, or why
@@ -394,6 +469,9 @@ impl Harness {
     /// caller's provider unless another is named, in the caller's
     /// permission mode. With `draft` the prompt instead waits in its
     /// composer, unsent (a parcel keyed to its id). A toast offers Open.
+    ///
+    /// docs/90 12.3 (A-03): a session an agent opened opens none of its own,
+    /// and one session opens at most [`OPENS_AN_HOUR`].
     fn session_new_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let Some(prompt) = text(&call.params, "prompt").filter(|p| !p.trim().is_empty()) else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "give the prompt the new session should start from"))));
@@ -412,6 +490,12 @@ impl Harness {
             },
             None => caller_provider,
         };
+        if self.registry.orchestra.agent_opened.contains(&call.session) || self.registry.orchestra.workers.contains_key(&call.session) {
+            return call.answer(Err(refuse(Refusal::new(
+                Code::TooDeep,
+                "an agent opened this session, so it cannot open another: do the work here, or say in your reply what should be started and the person can start it",
+            ))));
+        }
         let root = call.root.to_string_lossy().into_owned();
         let project = self.session_list.read(cx).projects.resolve(Some(&root), None).map(|p| p.id.clone());
         let title = text(&call.params, "title").filter(|t| !t.trim().is_empty());
@@ -429,12 +513,21 @@ impl Harness {
         // for waits unsent in its composer.
         let draft = call.params.get("draft").and_then(Value::as_bool).unwrap_or(false);
         let opener = call.session.clone();
+        let asked_at = now();
+        if let Err(minutes) = self.registry.orchestra.opens.room(&opener, OPENS_AN_HOUR, asked_at) {
+            return call.answer(Err(refuse(Refusal::new(
+                Code::WrongState,
+                format!("you opened {OPENS_AN_HOUR} sessions in the last hour, the most an agent may: do this one here, or ask the person to open it (there is room again in {minutes} min)"),
+            ))));
+        }
+        self.registry.orchestra.opens.note(opener.clone(), asked_at);
         self.run_on_main(cx, move |this, window, cx| {
             this.open_worker(provider_id, model, mode, project, root, move |this, opened, cx| match opened {
                 Ok(id) => {
                     if let Some(title) = title.clone() {
                         this.set_override(&id, |meta| meta.name = Some(title), cx);
                     }
+                    this.registry.orchestra.agent_opened.insert(id.clone());
                     this.session_list.update(cx, |list, cx| list.set_worker_lead(&id, &opener, cx));
                     let (row, by, at) = (id.clone(), opener.clone(), baaz_core::clock::now_ms() as i64);
                     cx.background_spawn(async move {
@@ -471,7 +564,10 @@ impl Harness {
                     // docs/90 6.10 (F-141): the link the transcript opens.
                     call.answer(Ok(json!({"session": id, "link": baaz_core::origin::session_link(&id), "state": state})));
                 }
-                Err(why) => call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("the new session did not open: {why}"))))),
+                Err(why) => {
+                    this.registry.orchestra.opens.take_back(&opener, asked_at);
+                    call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("the new session did not open: {why}")))))
+                }
             }, window, cx);
         });
     }
@@ -557,7 +653,7 @@ impl Harness {
                 })
             })
             .collect();
-        json!({"agents": agents, "limits": {"depth": core::MAX_DEPTH, "writers": core::MAX_WRITERS, "budget": {"tokens": Budget::default().tokens, "minutes": Budget::default().minutes}}})
+        json!({"agents": agents, "limits": {"depth": core::MAX_DEPTH, "writers": core::MAX_WRITERS, "sessions_an_hour": OPENS_AN_HOUR, "messages_an_hour": MESSAGES_AN_HOUR, "budget": {"tokens": Budget::default().tokens, "minutes": Budget::default().minutes}}})
     }
 
     /// `delegate`: make the task, then start its worker (or leave it
@@ -624,10 +720,13 @@ impl Harness {
             (rt.provider_kind().as_str().to_owned(), rt.mode())
         };
         let criteria: Vec<Criterion> = texts(&params, "criteria").into_iter().map(|text| Criterion { proof: proof_for(&text), text }).collect();
-        let budget = Budget {
+        let asked = Budget {
             tokens: params.pointer("/budget/tokens").and_then(Value::as_u64).unwrap_or(Budget::default().tokens),
-            minutes: params.pointer("/budget/minutes").and_then(Value::as_u64).map(|m| m as u32).unwrap_or(Budget::default().minutes),
+            minutes: params.pointer("/budget/minutes").and_then(Value::as_u64).map(|m| u32::try_from(m).unwrap_or(u32::MAX)).unwrap_or(Budget::default().minutes),
         };
+        // docs/90 12.3: at most a goal's own ceiling on that billing.
+        let billing = self.provider_statuses(cx).iter().find(|status| status.provider == provider_id).map(|status| status.auth.billing_mode()).unwrap_or_default();
+        let budget = asked.within(baaz_core::goals::limits_for(billing));
         let caller = call.session.clone();
         let root = call.root.to_string_lossy().into_owned();
         let task = Task {
@@ -699,6 +798,9 @@ impl Harness {
                 "note": if task.status == Status::Waiting { "waits for its after tasks; starts by itself" } else { "starting; task_status shows it, and you are woken when your tasks settle" }});
             if let Some(effort) = &task.effort {
                 answer["effort"] = json!(effort);
+            }
+            if params.get("budget").is_some() && task.budget != asked {
+                answer["budget"] = json!({"tokens": task.budget.tokens, "minutes": task.budget.minutes, "note": "the most a task may use here; less than you asked for"});
             }
             if task.status == Status::Queued {
                 // Answered once the worker is placed, so the answer says what
@@ -797,6 +899,7 @@ impl Harness {
             }
         };
         self.registry.orchestra.workers.insert(session.clone(), task.id.clone());
+        self.registry.orchestra.agent_opened.insert(session.clone());
         let lead = task.lead_session.clone();
         self.session_list.update(cx, |list, cx| list.set_worker_lead(&session, &lead, cx));
         // docs/90 2.8: its browser readers fall back to its lead's page.
@@ -928,27 +1031,118 @@ impl Harness {
     /// the background when it is in the sidebar but has not been opened
     /// since Baaz started (docs/90 11.8, F-144): what the person's own send
     /// to it would do. Nothing on screen changes.
+    ///
+    /// docs/90 12.3 (A-03): at most [`MESSAGES_AN_HOUR`] from one session to
+    /// another, so two agents answering each other stop; and one the caller
+    /// may not wake by itself ([`Self::why_ask_to_wake`]) waits on the
+    /// person's card in the caller's session.
     fn session_send_call(&mut self, call: PaneCall, to: String, words: String, cx: &mut Context<Self>) {
-        if self.registry.find_runtime(self.active.as_ref(), &to, cx).is_some() {
-            let outcome = self.deliver_from(&call.session, &to, &words, cx);
-            return call.answer(outcome);
+        if call.session == to {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "that is this session"))));
         }
         let list = self.session_list.read(cx);
         let listed = list.sessions.iter().any(|row| row.id == to) || list.provider_sessions.contains_key(&to);
-        if !listed || list.kept_out(&to) {
+        let open = self.registry.find_runtime(self.active.as_ref(), &to, cx).is_some();
+        if !open && (!listed || list.kept_out(&to)) {
             return call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("session {to} is not in Baaz's sidebar (session_list says which are)")))));
         }
-        let from = call.session.clone();
-        self.open_in_background(
-            &to,
-            move |this, opened, cx| {
-                call.answer(match opened {
-                    Ok(id) => this.deliver_from(&from, &id, &words, cx),
-                    Err(why) => Err(refuse(Refusal::new(Code::WrongState, format!("that session could not be opened, so nothing was delivered: {why}")))),
-                });
-            },
-            cx,
-        );
+        if let Err(full) = self.room_to_wake(&call.session, &to) {
+            return call.answer(Err(full));
+        }
+        let Some((mode, why)) = self.why_ask_to_wake(&call.session, &call.root, &to, cx) else {
+            return self.send_between(call, to, words, None, cx);
+        };
+        let Some(caller) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
+            return call.answer(Err(refuse(Refusal::new(Code::NotFound, "your session is not open in Baaz"))));
+        };
+        let title = self.shown_title(&to, cx);
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let reply: crate::terminal::service::AskReply = Box::new(move |answer| drop(tx.send(answer)));
+        let allows = crate::session::own_ask::Allowed::Message { to: to.clone(), mode };
+        caller.update(cx, |rt, cx| rt.ask_message(allows, &title, why, &words, reply, cx));
+        cx.spawn(async move |this, cx| {
+            match rx.await.unwrap_or_else(|_| Err("your session closed before the person answered: nothing was sent".to_owned())) {
+                Err(why) => call.answer(Err(refuse(Refusal::new(Code::MorePermitted, why)))),
+                Ok(done) => drop(this.update(cx, |this, cx| this.send_between(call, to, words, done, cx))),
+            }
+        })
+        .detach();
+    }
+
+    /// Deliver a `session_send`, opening the receiver first where it is not
+    /// open, and count it. `done`: the person's card, which settles with
+    /// what came of it.
+    fn send_between(&mut self, call: PaneCall, to: String, words: String, done: Option<futures::channel::oneshot::Sender<i32>>, cx: &mut Context<Self>) {
+        let deliver = move |this: &mut Self, opened: Result<String, String>, cx: &mut Context<Self>| {
+            let outcome = match opened {
+                // Others may have come while it opened, or the card waited.
+                Ok(id) => this.room_to_wake(&call.session, &id).and_then(|()| this.deliver_from(&call.session, &id, &words, cx)).inspect(|_| {
+                    this.registry.orchestra.wakes.note((call.session.clone(), id.clone()), now());
+                }),
+                Err(why) => Err(refuse(Refusal::new(Code::WrongState, format!("that session could not be opened, so nothing was delivered: {why}")))),
+            };
+            if let Some(done) = done {
+                let _ = done.send(i32::from(outcome.is_err()));
+            }
+            call.answer(outcome);
+        };
+        if self.registry.find_runtime(self.active.as_ref(), &to, cx).is_some() {
+            return deliver(self, Ok(to), cx);
+        }
+        self.open_in_background(&to, deliver, cx);
+    }
+
+    /// docs/90 12.3: whether `from`'s agent may still wake `to` this hour.
+    fn room_to_wake(&self, from: &str, to: &str) -> Result<(), String> {
+        self.registry.orchestra.wakes.room(&(from.to_owned(), to.to_owned()), MESSAGES_AN_HOUR, now()).map_err(|minutes| {
+            refuse(Refusal::new(
+                Code::WrongState,
+                format!("that session has been woken from yours {MESSAGES_AN_HOUR} times in the last hour, the most one agent may wake another: end your turn and tell the person where this stands (there is room again in {minutes} min)"),
+            ))
+        })
+    }
+
+    /// docs/90 12.3: why the person decides before `from`'s agent wakes
+    /// `to`, for the card, with `to`'s mode: it may do more than `from` may,
+    /// or it is another project's. `None` when neither, and for a sender in
+    /// Full access, which asks nothing anywhere.
+    fn why_ask_to_wake(&self, from: &str, root: &std::path::Path, to: &str, cx: &gpui::App) -> Option<(aui_protocol::PermissionMode, String)> {
+        let list = self.session_list.read(cx);
+        let own_mode = self.registry.find_runtime(self.active.as_ref(), from, cx).map_or(aui_protocol::PermissionMode::DenyUnmatched, |rt| rt.read(cx).mode());
+        if own_mode == aui_protocol::PermissionMode::AllowAll {
+            return None;
+        }
+        let meta_project = |id: &str| list.overrides.get(id).and_then(|meta| meta.project.clone());
+        let record = list.provider_sessions.get(to);
+        let (folder, mode) = match self.registry.find_runtime(self.active.as_ref(), to, cx) {
+            Some(runtime) => {
+                let rt = runtime.read(cx);
+                (Some(rt.workspace_path().to_owned()), rt.mode())
+            }
+            // The mode a background open would give it.
+            None => {
+                let folder = record.and_then(|record| record.workspace.clone());
+                let provider = record.and_then(|record| ProviderId::parse_known(&record.provider));
+                let mode = provider.map(|provider| self.provider_open_mode(provider, folder.as_deref(), meta_project(to).as_deref(), cx));
+                (folder, mode.unwrap_or(aui_protocol::PermissionMode::AllowAll))
+            }
+        };
+        if core::permission_rank(mode) > core::permission_rank(own_mode) {
+            return Some((mode, format!("That session is in {}, this one in {}: it can do things this one would have to ask you about.", mode_word(mode), mode_word(own_mode))));
+        }
+        let project = |id: &str, folder: Option<&str>| {
+            let row = list.sessions.iter().find(|row| row.id == id).and_then(|row| row.project.clone());
+            row.or_else(|| {
+                // A worktree is its project's.
+                let home = folder.filter(|folder| Self::in_worktree(folder)).and_then(|folder| baaz_core::worktrees::by_path(&crate::store::support_dir(), std::path::Path::new(folder)));
+                let home = home.map(|worktree| worktree.project_root.to_string_lossy().into_owned());
+                list.projects.resolve(home.as_deref().or(folder), meta_project(id).as_deref()).map(|project| project.id.clone())
+            })
+        };
+        let root = root.to_string_lossy();
+        let (ours, theirs) = (project(from, Some(&root)), project(to, folder.as_deref()));
+        let same = if ours.is_none() && theirs.is_none() { folder.as_deref() == Some(&*root) } else { ours == theirs };
+        (!same).then(|| (mode, "That session is in another project: the message starts work there.".to_owned()))
     }
 
     /// Open a listed session without showing it; `then` hears its live id.
@@ -1073,6 +1267,9 @@ impl Harness {
             let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), session, cx) else {
                 return Err(refuse(Refusal::new(Code::NotFound, format!("session {session} is not open in Baaz, so it cannot finish a turn (session_list says which are open)"))));
             };
+            // docs/90 12.3: a notice wakes the watcher, so two sessions
+            // watching each other stop too.
+            self.room_to_wake(session, caller)?;
             let working = runtime.read(cx).working();
             rows.push((session.clone(), self.shown_title(session, cx), working));
         }
@@ -1118,7 +1315,10 @@ impl Harness {
         notice.push_str(&format!(" (session {session}; session_read reads it)"));
         for watcher in watchers {
             match self.registry.find_runtime(self.active.as_ref(), &watcher, cx) {
-                Some(runtime) => runtime.update(cx, |rt, cx| rt.send_or_queue(baaz_core::origin::from_baaz(&notice), cx)),
+                Some(runtime) => {
+                    self.registry.orchestra.wakes.note((session.to_owned(), watcher.clone()), now());
+                    runtime.update(cx, |rt, cx| rt.send_or_queue(baaz_core::origin::from_baaz(&notice), cx))
+                }
                 None => crate::baaz_log!("orchestra: {watcher} is not open; {title} {ended} unsaid"),
             }
         }
@@ -1134,6 +1334,8 @@ impl Harness {
         }
         self.registry.orchestra.watches.forget_watchers(sessions);
         self.registry.orchestra.inbox.forget(sessions);
+        self.registry.orchestra.opens.forget(|opener| sessions.contains(opener));
+        self.registry.orchestra.wakes.forget(|(from, to)| sessions.contains(from) || sessions.contains(to));
         self.session_list.update(cx, |list, cx| {
             for session in sessions {
                 list.set_message_mark(session, None, cx);
@@ -1168,6 +1370,7 @@ impl Harness {
             }
         };
         let lead = call.session.clone();
+        let root = call.root.clone();
         let amended = amendment.is_some();
         cx.spawn(async move |this, cx| {
             let found = cx
@@ -1195,7 +1398,17 @@ impl Harness {
                 Err(refusal) => Err(refuse(refusal)),
                 Ok((task, words)) => {
                     let worker = task.worker_session.clone().unwrap_or_default();
-                    let delivered = this.update(cx, |this, cx| this.deliver_from(&task.lead_session, &worker, &words, cx)).unwrap_or_else(|_| Err("the window closed".into()));
+                    let delivered = this
+                        .update(cx, |this, cx| {
+                            // docs/90 12.3: a watched session that was given
+                            // more than its lead has is the person's again.
+                            let root = std::path::Path::new(&root);
+                            if let Some((_, why)) = task.watched.then(|| this.why_ask_to_wake(&task.lead_session, root, &worker, cx)).flatten() {
+                                return Err(refuse(Refusal::new(Code::MorePermitted, format!("{why} Use session_send, which asks the person"))));
+                            }
+                            this.deliver_from(&task.lead_session, &worker, &words, cx)
+                        })
+                        .unwrap_or_else(|_| Err("the window closed".into()));
                     delivered.map(|mut v| {
                         if amended {
                             v["criteria"] = json!(task.criteria.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
@@ -1229,6 +1442,11 @@ impl Harness {
             let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), session, cx) else {
                 return call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("session {session} is not open in Baaz")))));
             };
+            // docs/90 12.3: a lead steers its tasks as their lead, so a
+            // session it may not wake by itself does not become one.
+            if let Some((_, why)) = self.why_ask_to_wake(&call.session, &call.root, session, cx) {
+                return call.answer(Err(refuse(Refusal::new(Code::MorePermitted, format!("{why} It cannot become your task: watch it with notify, or send it a message with session_send, which asks the person")))));
+            }
             let rt = runtime.read(cx);
             let workspace = rt.workspace_path().to_owned();
             let title = self.session_list.read(cx).sessions.iter().find(|row| &row.id == session).map(|row| row.label.clone()).unwrap_or_else(|| session.clone());

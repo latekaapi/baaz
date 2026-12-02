@@ -149,13 +149,13 @@ fn worker_of(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, tas
     vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.iter().find(|(_, t)| t.as_str() == task).map(|(w, _)| w.clone()).expect("a worker"))
 }
 
-fn status_of(task: &str) -> baaz_core::tasks::Task {
+pub(super) fn status_of(task: &str) -> baaz_core::tasks::Task {
     let id = task.to_owned();
     crate::db::call(crate::db::path(), move |db| crate::db::tasks::load(&db.conn, &id).unwrap().unwrap()).unwrap()
 }
 
 /// Wait for the background verdict and its follow-ups to land.
-fn settle(vc: &mut gpui::VisualTestContext) {
+pub(super) fn settle(vc: &mut gpui::VisualTestContext) {
     for _ in 0..40 {
         vc.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -317,6 +317,8 @@ fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
     // The lead's steer reads as its lead's; a peer's as another session's.
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": build, "text": "Keep the pack format as JSON."})));
     assert_eq!(out["ok"], true, "{out}");
+    // (A Read-only helper cannot call it; one the person gave Auto can.)
+    super::agent_limits::set_mode(&baaz, vc, &helper, aui_protocol::PermissionMode::OnRequest);
     let out = reply(&pane_call(&baaz, vc, &helper, &root, "session_send", serde_json::json!({"session": builder, "text": "I read the README."})));
     assert_eq!(out["ok"], true, "{out}");
     vc.run_until_parked();

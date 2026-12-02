@@ -107,7 +107,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "session_send",
-            "Send another Baaz session a message (by session id from session_list, session_search or task_status): steered where its provider allows, else queued; an idle session starts a turn. It reads as from your session (an agent), not the person; to your own task's worker use task_send.",
+            "Send another Baaz session a message (by session id from session_list, session_search or task_status): steered where its provider allows, else queued; an idle session starts a turn. It reads as from your session (an agent), not the person; to your own task's worker use task_send. At most 10 an hour to one session; the person is asked first when it is another project's or may do more than this one.",
             json!({"type": "object", "required": ["session", "text"], "properties": {"session": {"type": "string"}, "text": {"type": "string"}}}),
         ),
         def(
@@ -121,7 +121,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "session_new",
-            "Open a new session that runs your prompt now, nested under this one in the sidebar: \"open a new session with Codex and have it…\", \"start a session that…\", \"spin up a session to do X\". The person watches it there; you stay here. Its result does not come back to you (for work you need back, checked, use delegate). Set draft only when the person wants to review the prompt first (\"draft\", \"let me check it\"): it then waits in its composer, unsent. Answers the new session's id and link; to point the person at it, write the link as a markdown link, [its title](baaz://session/<id>): a click opens it in Baaz.",
+            "Open a new session that runs your prompt now, nested under this one in the sidebar: \"open a new session with Codex and have it…\", \"start a session that…\", \"spin up a session to do X\". The person watches it there; you stay here. Its result does not come back to you (for work you need back, checked, use delegate). At most 5 an hour; a session an agent opened cannot open more. Set draft only when the person wants to review the prompt first (\"draft\", \"let me check it\"): it then waits in its composer, unsent. Answers the new session's id and link; to point the person at it, write the link as a markdown link, [its title](baaz://session/<id>): a click opens it in Baaz.",
             json!({"type": "object", "required": ["prompt"], "properties": {
                 "prompt": {"type": "string", "description": "The prompt, complete enough for the new session to act on alone."},
                 "title": {"type": "string", "description": "A few words for the sidebar."},

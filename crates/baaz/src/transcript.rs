@@ -63,6 +63,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         "WebSearch" => "Search the web".to_owned(),
         "Permissions" => "Change permissions".to_owned(),
         tool if is_terminal_tool_name(tool) => "Run this command in the terminal".to_owned(),
+        "session_send" | "mcp__baaz__session_send" => "Message another session".to_owned(),
         other => match kind {
             aui_protocol::ApprovalBodyKind::Command => "Run this command".to_owned(),
             aui_protocol::ApprovalBodyKind::FileWrite => "Write this file".to_owned(),
@@ -2333,10 +2334,12 @@ pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, works
     let what = match kind {
         aui_protocol::ApprovalBodyKind::Command => "run a shell command".to_owned(),
         aui_protocol::ApprovalBodyKind::FileWrite => "write a file".to_owned(),
+        aui_protocol::ApprovalBodyKind::Other if tool.ends_with("session_send") => "send a message to another session".to_owned(),
         aui_protocol::ApprovalBodyKind::Other => format!("use {tool}"),
     };
     let project = std::path::Path::new(workspace_root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if project.is_empty() {
+    // Which session it is for stands on the card, not this one's folder.
+    if project.is_empty() || tool.ends_with("session_send") {
         format!("{who} wants to {what}")
     } else {
         format!("{who} wants to {what} in {project}")
@@ -3482,6 +3485,8 @@ mod tests {
         assert_eq!(approval_title(K::Other, "mcp__server__tool"), "Use mcp__server__tool?");
         assert_eq!(approval_title(K::Command, "mcp__baaz__terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Command, "terminal_run"), "Run this command in the terminal?");
+        assert_eq!(approval_title(K::Other, "session_send"), "Message another session?");
+        assert_eq!(approval_subtitle(K::Other, "session_send", "/ws/acme"), "The agent wants to send a message to another session");
         for id in crate::providers::ProviderId::all() {
             assert!(!approval_title(K::Command, "Bash").contains(id.label()), "no provider asks by name");
             assert!(!approval_subtitle(K::Command, "Bash", "/ws/acme").contains(id.label()));
