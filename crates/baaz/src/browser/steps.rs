@@ -556,13 +556,17 @@ impl Harness {
         Ok(())
     }
 
-    /// `page-expand`: the Page's "Open in Browse" — the session's tab full
-    /// width in Browse, the same page (no reload). No session tab on the
-    /// Page fails the step. Free.
+    /// `page-expand`: the Page's tab full width in Browse, as its row in
+    /// Browse's list shows it — still the session's, the same page (no
+    /// reload). No session tab on the Page fails the step. Free.
     pub(crate) fn step_page_expand(&mut self, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        self.carry_session_tab_to_browse(window, cx);
+        let tab = matches!(self.shown_tab_owner(cx), Owner::Session(_)).then(|| self.pane_tab(cx)).flatten();
+        let tab = tab.ok_or("no session tab on the Page to show in Browse")?;
+        self.set_mode(crate::layout::Mode::Browse, window, cx);
+        self.browse_sidebar_tab(tab, false, window, cx);
+        self.leave_browse_address(window, cx);
         if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse || self.browser.read(cx).browse_session_tab.is_none() {
-            return Err("no session tab on the Page to open in Browse".into());
+            return Err("Browse does not show the session's tab".into());
         }
         Ok(())
     }
@@ -622,8 +626,7 @@ impl Harness {
         self.ensure_tab_page(&id, tab_id, window, cx);
         self.set_mode(crate::layout::Mode::Browse, window, cx);
         self.browser.update(cx, |browser, cx| browser.set_session_tab(Some(tab_id), cx));
-        // As "Open in Browse" does: the Field the entering ensure opened
-        // goes, since the session's page is the one shown.
+        // The Field the entering ensure opened goes, since the session's page is the one shown.
         self.leave_browse_address(window, cx);
         Ok(())
     }

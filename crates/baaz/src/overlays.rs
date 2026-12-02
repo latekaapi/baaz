@@ -78,6 +78,9 @@ pub enum DialogAction {
     DeleteSpace,
     /// Clear all browsing history (R4): confirmed, it cannot be undone.
     ClearHistory,
+    /// Clear the sessions' sign-ins (Settings › Browser › Agents, docs/90
+    /// 12.7): confirmed, it cannot be undone; Browse keeps its own.
+    ClearSessionSignIns,
     /// Clear every project's prompt history (Settings › Data, docs/82
     /// 8.8): confirmed, it cannot be undone; sessions stay.
     ClearPromptHistory,

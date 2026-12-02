@@ -215,6 +215,9 @@ fn a_hand_off_stays_on_the_page_and_its_toasts_open_takes_you_there(cx: &mut gpu
         baaz.update(cx, |h, cx| {
             let chat = view_for(h, "chat-1", &state.2, window, cx);
             h.set_browser_chat(chat, cx);
+            // A page the chat opened itself, in Browse's sign-ins.
+            h.set_override("chat-1", |meta| meta.browser_chat = true, cx);
+            h.ensure_agent_page("chat-1", window, cx);
         })
     });
     // "s-2" has no view yet: the draft waits for it, keyed by its id.
@@ -225,6 +228,12 @@ fn a_hand_off_stays_on_the_page_and_its_toasts_open_takes_you_there(cx: &mut gpu
         assert_eq!(h.active.as_ref().expect("open").read(cx).draft_text(cx), "", "the open session gets nothing");
         let waiting: Vec<_> = h.browser.read(cx).parcels.iter().map(|p| p.target.clone()).collect();
         assert_eq!(waiting, vec![Some("s-2".to_owned())], "the draft waits for its own session");
+        // Its page went with it, to load again with the sessions' sign-ins
+        // (docs/90 12.7).
+        let browser = h.browser.read(cx);
+        let moved = browser.tabs.active_of(&crate::browser::Owner::Session("s-2".into()), None).expect("the chat's tab is s-2's");
+        assert!(!browser.states.contains_key(&moved), "the page in Browse's sign-ins is dropped");
+        assert_eq!(h.tab_signins(moved, cx), baaz_browser_core::signins::SignIns::Sessions);
     });
     let (title, action) = newest_toast(&baaz, vc);
     assert_eq!(title, "Continued in Refund page");

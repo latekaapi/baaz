@@ -24,6 +24,7 @@ impl Harness {
         self.ensure_tabs_loaded(cx);
         let owner = self.browser.read(cx).tab_owner_for_key(key);
         let id = self.ensure_owner_tab(&owner, cx);
+        self.settle_page_signins(id, cx);
         if let Some(state) = self.browser.read(cx).states.get(&id).cloned() {
             self.register_tab_page(key, id, &state, cx);
             return state;
@@ -41,7 +42,7 @@ impl Harness {
         // and tests run the scripted page, the app runs WKWebView.
         self.browser.update(cx, |browser, _| browser.browser_builds += 1);
         let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
-        let profile = self.browser.read(cx).tab_profile(id);
+        let (signins, profile) = self.page_profile(id, cx);
         let state = cx.new(|cx| {
             if fake {
                 let mut backend = FakeWebBackend::new();
@@ -84,7 +85,7 @@ impl Harness {
             let focus = state.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         }
-        self.browser.update(cx, |browser, cx| browser.adopt_page(id, state.clone(), cx));
+        self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, state.clone(), signins, cx));
         // The agent's `browser_*` tools act on this same state through the
         // socket service, keyed by session id: always the session's active
         // tab's page.
@@ -162,6 +163,7 @@ impl Harness {
         self.ensure_tabs_loaded(cx);
         let owner = self.shown_tab_owner(cx);
         let id = self.ensure_owner_tab(&owner, cx);
+        self.settle_page_signins(id, cx);
         if self.browser.read(cx).states.contains_key(&id) {
             return;
         }
@@ -174,6 +176,7 @@ impl Harness {
             .unwrap_or_else(|| BLANK.to_owned());
         let initial = if url.is_empty() { BLANK } else { url.as_str() };
         self.browser.update(cx, |browser, _| browser.browser_builds += 1);
+        let signins = self.tab_signins(id, cx);
         let state = cx.new(|cx| {
             let mut backend = FakeWebBackend::new();
             if backend.url().as_ref() != initial {
@@ -181,7 +184,7 @@ impl Harness {
             }
             WebviewState::new(Box::new(backend), cx)
         });
-        self.browser.update(cx, |browser, cx| browser.adopt_page(id, state.clone(), cx));
+        self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, state.clone(), signins, cx));
         let key = self.browser_key(cx);
         self.register_tab_page(&key, id, &state, cx);
     }
@@ -309,6 +312,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<WebviewState> {
+        self.settle_page_signins(id, cx);
         if let Some(state) = self.browser.read(cx).states.get(&id).cloned() {
             self.register_tab_page(key, id, &state, cx);
             return state;
@@ -327,7 +331,7 @@ impl Harness {
         // scripted backend before it is boxed, then drain through the real
         // poll path. Production never queues, so this takes nothing.
         let scripts = self.browser.update(cx, |browser, _| std::mem::take(&mut browser.fake_scripts));
-        let profile = self.browser.read(cx).tab_profile(id);
+        let (signins, profile) = self.page_profile(id, cx);
         let state = cx.new(|cx| {
             if fake {
                 let mut backend = FakeWebBackend::new();
@@ -367,7 +371,7 @@ impl Harness {
                 }
             }
         });
-        self.browser.update(cx, |browser, cx| browser.adopt_page(id, state.clone(), cx));
+        self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, state.clone(), signins, cx));
         self.register_tab_page(key, id, &state, cx);
         state
     }
@@ -425,9 +429,9 @@ impl Harness {
                     }
                 }
             }
-            // D6 (docs/43 §2.7): the nav row's "open in Browse" carries the
-            // session's page into Browse, full width.
-            WebviewIntent::OpenInBrowse => self.carry_session_tab_to_browse(window, cx),
+            // The nav row's "Open in Browse": the address, as the person's
+            // own tab (docs/90 12.7).
+            WebviewIntent::OpenInBrowse => self.open_page_in_browse(window, cx),
             WebviewIntent::SendAnnotations {
                 annotations,
                 screenshot,
@@ -513,7 +517,11 @@ impl BrowserView {
                 let foreground = chrome::popup_foreground(foreground, opener, shown);
                 let Some(id) = chrome::place_popup_tab(&mut self.tabs, opener, &url, foreground) else { continue };
                 let page = cx.new(|cx| WebviewState::new(backend, cx));
-                self.adopt_page(id, page, cx);
+                // The engine opened it in its opener's profile.
+                match self.page_signins.get(&opener).cloned() {
+                    Some(signins) => self.adopt_page_in(id, page, signins, cx),
+                    None => self.adopt_page(id, page, cx),
+                }
                 self.find_strips.remove(id);
                 self.tabs_changed(cx);
                 placed_any = true;

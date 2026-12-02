@@ -74,7 +74,7 @@ on a concept; they are listed under it.
 | 16 | Tasks | Processes the agent or Run started. | The Tasks view, shown while there are any. |
 | 17 | Pull request | The session's PR on GitHub. | Create PR in Changes; then a PR card in the session with checks and comments, each with Send to agent. |
 | 18 | Browse | Your own browser. | The Sessions \| Browse switch (⌥⌘B). Its footer keeps the Needs you count and the way back to your last session. |
-| 19 | Tab | One open page: yours, or a session's (under that session, "N pages"). | A row in Browse's sidebar. Keep this tab makes a session's tab yours; Send page to session goes the other way. |
+| 19 | Tab | One open page: yours, or a session's (under that session, "N pages"). | A row in Browse's sidebar. Sessions' tabs have their own sign-ins, one set for all of them, apart from Browse's. Keep this tab makes a session's tab yours and loads it with yours; Send page to session goes the other way. |
 | 20 | Space | A set of your tabs, optionally with its own sign-ins. | The Space strip in Browse's footer. |
 | 21 | Field | The one place to type in Browse: an address, a search, a command. | ⌘L. |
 | 22 | Ask | Ask an agent about this page, in place. | ⌘J, the ✦ button and the Field's Ask all open the same agent window (a line that can grow to a card or a column); Continue in… moves it into a session. |

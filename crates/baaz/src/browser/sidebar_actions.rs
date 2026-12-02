@@ -388,7 +388,7 @@ impl Harness {
                 } else {
                     (
                         format!("Give \"{}\" its own sign-ins?", found.name),
-                        "Its tabs reload signed out of every site: sign in here with a second account. Cookies and site data stay apart from your other spaces; saved passwords stay shared.".to_owned(),
+                        "Its tabs reload signed out of every site: sign in here with a second account. Cookies, site data and saved passwords stay apart from your other spaces.".to_owned(),
                         "Use its own sign-ins",
                     )
                 };

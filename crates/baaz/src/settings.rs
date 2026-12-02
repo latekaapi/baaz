@@ -715,6 +715,8 @@ pub(crate) enum SettingsEvent {
     MakeDefaultBrowser,
     /// Browser › Chromium: open `chrome://settings` in Browse.
     OpenChromiumSettings,
+    /// Browser › Agents: clear the sessions' sign-ins; a confirm asks first.
+    ClearSessionSignIns,
 }
 
 /// The Settings page (task 4.4): a region entity that owns its route
@@ -1873,6 +1875,19 @@ impl SettingsPage {
                 tabs.into_any_element(),
             ),
         ];
+        // Chromium keeps the two apart; without it there is nothing to say.
+        if cfg!(feature = "cef") {
+            let clear = cx.listener(|_: &mut Self, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::ClearSessionSignIns));
+            rows.push(row(
+                "settings-agents-signins-row",
+                "Sessions’ sign-ins",
+                "Pages in your sessions don’t use Browse’s sign-ins. Sign in once on a session’s page and every session has it.",
+                button("settings-agents-signins-clear", "Clear…")
+                    .accessibility_label("Clear your sessions’ sign-ins")
+                    .on_click(clear)
+                    .into_any_element(),
+            ));
+        }
         let sites = settings_row("Sites").description(if agents.sites.is_empty() {
             agents.sites_summary()
         } else {
@@ -2152,7 +2167,7 @@ impl SettingsPage {
         });
         let row = div().debug_selector(|| "settings-browser-chromium".into()).child(
             settings_row("Chromium settings")
-                .description("Passwords, cookies, site settings and everything else Chromium owns.")
+                .description("Browse’s passwords, cookies, site settings and everything else Chromium owns.")
                 .control(
                     button("settings-browser-chromium", "Open chrome://settings")
                         .trailing(aui_icons::icon(IconName::External).size(px(scale::ICON_SM)))
@@ -3284,6 +3299,7 @@ impl Harness {
             SettingsEvent::OpenImportSheet => self.open_import_sheet(cx),
             SettingsEvent::Unarchive(id) => self.unarchive_session(id.clone(), cx),
             SettingsEvent::ClearHistory => self.ask_clear_history(cx),
+            SettingsEvent::ClearSessionSignIns => self.ask_clear_session_signins(cx),
             SettingsEvent::ClearPromptHistory => self.ask_clear_prompt_history(cx),
             SettingsEvent::OpenNote(path) => {
                 if !self.show_text_file(path, cx) {

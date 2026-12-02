@@ -283,6 +283,12 @@ impl BrowserView {
         self.tabs.active_of(&Owner::Person, space.as_deref())
     }
 
+    /// [`Self::adopt_page`] for a page built in `signins`.
+    pub(crate) fn adopt_page_in(&mut self, id: TabId, state: Entity<WebviewState>, signins: baaz_browser_core::signins::SignIns, cx: &mut Context<Self>) {
+        self.page_signins.insert(id, signins);
+        self.adopt_page(id, state, cx);
+    }
+
     /// Take `state` as tab `id`'s live page and follow it: every change the
     /// page reports runs [`Self::reconcile_pages`], frame or no frame. The
     /// one way a page joins [`Self::states`], and redrawn here: the centre
@@ -329,6 +335,7 @@ impl BrowserView {
         }
         let states = &self.states;
         self.page_watch.retain(|id, _| states.contains_key(id));
+        self.page_signins.retain(|id, _| states.contains_key(id));
         // Live pages report into their tabs — debounced to actual changes,
         // never one write per poll.
         let live: Vec<(TabId, String, String, Option<String>)> = self
@@ -620,6 +627,7 @@ impl BrowserView {
         for id in &dropped {
             self.states.remove(id);
             self.page_watch.remove(id);
+            self.page_signins.remove(id);
         }
         // A discarded page can never stay registered with the agent tools:
         // agent tabs are spared above, so this fires only if that ever

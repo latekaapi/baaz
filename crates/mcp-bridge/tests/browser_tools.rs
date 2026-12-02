@@ -263,6 +263,8 @@ fn a_gone_socket_answers_unavailable_for_browser_tools() {
 #[test]
 fn a_login_wall_steers_to_browser_ask_not_a_stored_token() {
     let text = browser_relay::INSTRUCTIONS;
+    // docs/90 12.7: a session's pages are not signed in as the person is.
+    assert!(text.contains("have their own sign-ins") && text.contains("browser_ask kind=login"), "{text}");
     assert!(text.contains("When a page in the browser asks you to sign in (login_wall: true), hand over with browser_ask; do not get round that page with a CLI's stored token."), "{text}");
     assert!(!text.contains("never use gh") && !text.contains("never use `gh`"), "nothing wider: {text}");
     let navigate = browser_relay::tool_defs().into_iter().find(|(name, _, _)| name == "browser_navigate").expect("navigate").1;

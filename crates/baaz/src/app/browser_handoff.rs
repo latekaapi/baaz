@@ -390,6 +390,8 @@ impl Harness {
             for (tab, _, _) in &tabs {
                 self.browser.update(cx, |browser, _| browser.tabs.move_to(*tab, Owner::Session(target_id.clone()), None));
             }
+            // They load again with the sessions' sign-ins.
+            self.settle_moved_tabs(tabs.iter().map(|(tab, _, _)| *tab), cx);
             self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         }
         self.terminal_service.revoke_grants(&chat_id);

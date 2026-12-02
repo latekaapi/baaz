@@ -966,7 +966,8 @@ impl Harness {
         // The session by its title, never its provider (rule 14).
         let name = self.session_title(&session, cx);
         let host = self.terminal_service.page_host(&session, cx).unwrap_or_default();
-        Some((Self::agent_line_state(&activity, &name, &host), session))
+        let note = activity.asking.as_ref().and_then(|ask| self.sign_in_note(ask, &session, cx));
+        Some((Self::agent_line_state(&activity, &name, &host, note), session))
     }
 
     /// The line's window over `rect`, a page's rect: centred on its foot, as wide as
@@ -1011,14 +1012,14 @@ impl Harness {
     }
 
     /// What the line says for `session`'s `activity`.
-    fn agent_line_state(activity: &crate::terminal::service::AgentActivity, name: &str, page_host: &str) -> aui::browse::agent_window::LineState {
+    fn agent_line_state(activity: &crate::terminal::service::AgentActivity, name: &str, page_host: &str, note: Option<gpui::SharedString>) -> aui::browse::agent_window::LineState {
         use aui::browse::agent_window::{ApprovalData, LineState};
         if activity.held {
             return LineState::YouDrive;
         }
         if let Some(ask) = &activity.asking {
             if !ask.approval {
-                return LineState::NeedsYou { text: ask.detail.clone().into() };
+                return LineState::NeedsYou { text: ask.detail.clone().into(), note };
             }
             let title = match (ask.kind.as_str(), ask.detail.trim()) {
                 // Ask mode (Settings › Browser › Agents): any action asks, so
@@ -1591,6 +1592,10 @@ impl Harness {
                             .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(detail)),
                     ),
             );
+        // docs/90 12.7: whose sign-ins this page has.
+        if let Some(line) = self.shown_signins_line(cx) {
+            panel = panel.child(div().px(metrics.item_px).pb(gpui::px(scale::SP_2)).role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(line));
+        }
         if let Some(cert) = cert {
             let date = |secs: i64| {
                 chrono::DateTime::from_timestamp(secs, 0).map(|d| d.with_timezone(&chrono::Local).format("%-d %b %Y").to_string()).unwrap_or_default()

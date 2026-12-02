@@ -82,6 +82,7 @@ pub(crate) use parcels::{NotesParcel, Parcel};
 #[cfg(test)]
 pub(crate) use parcels::PendingParcel;
 mod permissions;
+mod signins;
 pub(crate) use permissions::PermissionAnswer;
 #[cfg(feature = "probe")]
 mod steps;

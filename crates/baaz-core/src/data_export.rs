@@ -13,8 +13,8 @@
 //! * `README.txt`: what the folder holds and what it leaves out.
 //!
 //! What never goes: the provider homes (`claude-home`, `codex-home`, which
-//! hold or link sign-ins), the browser engine's profile (`Browser/Chromium`:
-//! cookies and site sign-ins), the search index (`search.db`, rebuilt from
+//! hold or link sign-ins), the browser engine's profiles (`Browser/Chromium`:
+//! cookies and site sign-ins, Browse's, each space's own and the sessions'), the search index (`search.db`, rebuilt from
 //! the sessions), caches and logs. Baaz keeps no API key in its folder; a
 //! key lives in the Keychain or with the provider's own CLI.
 //!
@@ -132,7 +132,7 @@ mod tests {
         std::fs::write(support.join("layout.json"), "{}").expect("layout");
         std::fs::write(support.join("projects.json"), "{}").expect("projects");
         std::fs::write(support.join("search.db"), "index").expect("index");
-        for secret in ["claude-home/.claude.json", "codex-home/auth.json", "Browser/Chromium/Cookies"] {
+        for secret in ["claude-home/.claude.json", "codex-home/auth.json", "Browser/Chromium/Cookies", "Browser/Chromium/Agents-1/Cookies"] {
             let path = support.join(secret);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
             std::fs::write(path, "secret").expect("secret");

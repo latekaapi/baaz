@@ -135,7 +135,7 @@ impl Harness {
         let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
         let _ = window;
         #[cfg_attr(not(feature = "cef"), allow(unused_variables))]
-        let profile = self.browser.read(cx).tab_profile(opener);
+        let (_, profile) = self.page_profile(opener, cx);
         cx.new(|cx| {
             if !fake {
                 #[cfg(feature = "cef")]
@@ -231,7 +231,9 @@ impl Harness {
         let url = if url.is_empty() { peek.url.clone() } else { url };
         if let Some(id) = self.browser.update(cx, |browser, _| super::chrome::place_popup_tab(&mut browser.tabs, peek.opener, &url, true)) {
             peek.state.update(cx, |state, _| state.set_corner_radius(0.0));
-            self.browser.update(cx, |browser, cx| browser.adopt_page(id, peek.state, cx));
+            // Built in its opener's sign-ins; its tab joins the opener's space.
+            let signins = self.tab_signins(id, cx);
+            self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, peek.state, signins, cx));
             self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         }
         cx.notify();

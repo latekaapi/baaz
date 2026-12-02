@@ -1,12 +1,15 @@
-//! Pages and sessions, both ways (docs/82 8.3): a session's Page opened in
+//! Pages and sessions, both ways (docs/82 8.3): a session's tab shown in
 //! Browse and brought back keeps its one page (no rebuild, no navigation);
-//! Keep this tab hands a session's tab to the person, same page; Send page /
+//! Keep this tab hands a session's tab to the person, loaded again with
+//! Browse's sign-ins; which sign-ins each page is built in, and clearing the
+//! sessions' (docs/90 12.7); Send page /
 //! selection drafts the page's title, address and quoted selection; and
 //! every menu offers these rows only where they work (rule 13).
 
 use super::*;
 use crate::browser::{Owner, TabId};
 use crate::overlay_stack::LayerKind;
+use baaz_browser_core::signins::SignIns;
 
 fn view_for(harness: &mut Harness, id: &str, dir: &std::path::Path, window: &mut Window, cx: &mut Context<Harness>) -> Entity<SessionView> {
     let host = crate::session::SessionHost {
@@ -47,15 +50,15 @@ fn page_of(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, tab: TabId)
 }
 
 #[gpui::test]
-fn the_page_opens_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestAppContext) {
+fn the_page_shows_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let state = lane_state("page-two-sizes");
     let vc = cx.add_empty_window();
     let baaz = lane_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let (page, url) = page_of(&baaz, vc, tab);
-    // Expand: Browse shows that tab, its one page.
-    vc.update(|window, cx| baaz.update(cx, |h, cx| h.carry_session_tab_to_browse(window, cx)));
+    // Its row in Browse's list: that tab, its one page, still the session's.
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_page_expand(window, cx))).expect("the tab shows in Browse");
     // (Entering Browse may build the person's own blank tab; none after.)
     let builds = vc.update(|_, cx| baaz.read(cx).browser.read(cx).browser_builds);
     vc.update(|_, cx| {
@@ -89,32 +92,217 @@ fn the_page_opens_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestA
     lane_restore(state);
 }
 
+/// Which sign-ins `tab`'s live page was built in.
+fn built_in(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, tab: TabId) -> Option<SignIns> {
+    vc.update(|_, cx| baaz.read(cx).browser.read(cx).page_signins.get(&tab).cloned())
+}
+
 #[gpui::test]
-fn keep_this_tab_hands_the_session_tab_to_the_person_with_its_page(cx: &mut gpui::TestAppContext) {
+fn keep_this_tab_hands_the_session_tab_to_the_person_and_loads_it_again(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let state = lane_state("keep-tab");
     let vc = cx.add_empty_window();
     let baaz = lane_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let (page, url) = page_of(&baaz, vc, tab);
+    assert_eq!(built_in(&baaz, vc, tab), Some(SignIns::Sessions));
     assert!(vc.update(|_, cx| baaz.read(cx).tab_offers(tab, cx).keep), "a session's tab offers Keep");
     // Browse shows it as the session's tab; Keep there.
-    vc.update(|window, cx| baaz.update(cx, |h, cx| h.carry_session_tab_to_browse(window, cx)));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_page_expand(window, cx))).expect("shown in Browse");
     assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.keep_tab(tab, cx))));
-    vc.update(|_, cx| {
-        let h = baaz.read(cx);
-        let browser = h.browser.read(cx);
-        let found = browser.tabs.get(tab).expect("the same tab");
-        assert_eq!(found.owner, Owner::Person, "the person's now");
-        assert_eq!(found.url, url);
-        assert!(browser.tabs.tabs_of(&Owner::Session("s-1".into())).is_empty(), "the task folder no longer lists it");
-        assert_eq!(browser.browse_session_tab, None, "Browse shows it as the person's");
-        assert_eq!(browser.browse_centre_shown(cx), Some(tab), "still on screen");
-        assert!(!h.tab_offers(tab, cx).keep, "a person's tab offers no Keep");
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            {
+                let browser = h.browser.read(cx);
+                let found = browser.tabs.get(tab).expect("the same tab");
+                assert_eq!(found.owner, Owner::Person, "the person's now");
+                assert_eq!(found.url, url);
+                assert!(browser.tabs.tabs_of(&Owner::Session("s-1".into())).is_empty(), "the task folder no longer lists it");
+                assert_eq!(browser.browse_session_tab, None, "Browse shows it as the person's");
+                assert_eq!(browser.browse_centre_shown(cx), Some(tab), "still on screen");
+                assert!(h.terminal_service.test_browser_state("s-1").is_none(), "the session's agent has no hold on it");
+            }
+            assert!(!h.tab_offers(tab, cx).keep, "a person's tab offers no Keep");
+            // The centre's next frame builds its page.
+            h.browse_centre_page(window, cx);
+        })
     });
-    assert_eq!(page_of(&baaz, vc, tab), (page, url), "the same live page: nothing reloaded");
+    let (after, after_url) = page_of(&baaz, vc, tab);
+    assert_ne!(after, page, "a new page: the old one had the sessions' sign-ins");
+    assert_eq!(after_url, url, "at the same address");
+    assert_eq!(built_in(&baaz, vc, tab), Some(SignIns::Browse));
     // A person's tab cannot be kept again.
     assert!(!vc.update(|_, cx| baaz.update(cx, |h, cx| h.keep_tab(tab, cx))));
+    lane_restore(state);
+}
+
+/// docs/90 12.7: every way a page is built, and whose sign-ins it gets. A
+/// project session's are the sessions', in whatever space it opened; the
+/// person's tabs and a browser chat's keep Browse's, or their space's own.
+#[gpui::test]
+fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("page-signins");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let page = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
+    let built = |vc: &mut gpui::VisualTestContext, tab| built_in(&baaz, vc, tab);
+    assert_eq!(built(vc, page), Some(SignIns::Sessions), "the session's Page");
+    let (nav, popup, person, peeked, chat_own, chat_tab) = vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            // What `browser_navigate` (and so `browser_fetch`, which runs in
+            // the page) opens for a session that is not on screen.
+            h.ensure_agent_page("s-2", window, cx);
+            let nav = h.browser.read(cx).tabs.active_of(&Owner::Session("s-2".into()), None).expect("its tab");
+            assert_eq!(
+                h.terminal_service.test_browser_state("s-2").map(|s| s.entity_id()),
+                h.browser.read(cx).states.get(&nav).map(|s| s.entity_id()),
+                "the tools act on that page"
+            );
+            // A link's new tab joins its opener's session.
+            let popup = h.browser.update(cx, |b, _| crate::browser::chrome::place_popup_tab(&mut b.tabs, page, "https://pop.example/", false)).expect("popup");
+            h.ensure_tab_page("s-1", popup, window, cx);
+            let space = h.browser.read(cx).browse_space();
+            let person = h.browser.update(cx, |b, _| b.tabs.open(space.clone(), Owner::Person, "https://mail.example/", None));
+            h.ensure_tab_page(crate::browser::HOME_KEY, person, window, cx);
+            h.open_peek(person, "https://peek.example/", window, cx);
+            h.peek_to_tab(cx);
+            let peeked = h.browser.read(cx).tabs.active_of(&Owner::Person, space.as_deref()).expect("the peeked tab");
+            // A browser chat: the tab it works in is the person's; one it
+            // owns itself (an older chat) is Browse's too.
+            h.set_override("chat-1", |meta| meta.browser_chat = true, cx);
+            let chat_tab = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Person, "https://shop.example/", None));
+            h.ensure_tab_page(crate::browser::HOME_KEY, chat_tab, window, cx);
+            h.bind_chat_tab("chat-1", chat_tab, true, cx);
+            h.ensure_agent_page("chat-1", window, cx);
+            let chat_own = h.browser.read(cx).tabs.active_of(&Owner::Session("chat-1".into()), None).expect("its tab");
+            (nav, popup, person, peeked, chat_own, chat_tab)
+        })
+    });
+    for (tab, want, what) in [
+        (nav, SignIns::Sessions, "a background session's page"),
+        (popup, SignIns::Sessions, "a session's new tab"),
+        (person, SignIns::Browse, "a person's tab"),
+        (peeked, SignIns::Browse, "a peek kept as a tab"),
+        (chat_tab, SignIns::Browse, "the tab a browser chat is given"),
+        (chat_own, SignIns::Browse, "a browser chat's own tab"),
+    ] {
+        assert_eq!(built(vc, tab), Some(want), "{what}");
+    }
+    // The folders: one for every session, none of them Browse's.
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        let folder = |tab| h.page_profile(tab, cx).1;
+        assert!(folder(page).is_some() && folder(page) == folder(nav) && folder(page) == folder(popup));
+        assert_eq!(folder(person), None);
+        assert_eq!(folder(chat_own), None);
+        assert!(baaz_browser_core::signins::root().starts_with(crate::store::support_dir()), "inside Baaz's own state");
+    });
+    // A space with its own sign-ins moves its person's and chats' tabs only.
+    let space = vc.update(|_, cx| baaz.read(cx).browser.read(cx).browse_space()).expect("a space");
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            h.toggle_space_signins(&space, cx);
+            assert!(!h.browser.read(cx).states.contains_key(&person), "the person's page is dropped");
+            assert!(h.browser.read(cx).states.contains_key(&page), "the session's is not touched");
+            h.ensure_tab_page(crate::browser::HOME_KEY, person, window, cx);
+        })
+    });
+    assert_eq!(built(vc, person), Some(SignIns::Space(space)));
+    assert_eq!(built(vc, page), Some(SignIns::Sessions));
+    lane_restore(state);
+}
+
+/// docs/90 12.7: "Open in Browse" is the address as the person's own tab,
+/// loaded new with Browse's sign-ins; the session keeps its page.
+#[gpui::test]
+fn open_in_browse_loads_the_address_as_the_persons_tab(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("open-in-browse");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
+    let before = page_of(&baaz, vc, tab);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.handle_browser_intent(aui_webview::WebviewIntent::OpenInBrowse, window, cx)));
+    let shown = vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        let browser = h.browser.read(cx);
+        assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse);
+        let shown = browser.browse_centre_shown(cx).expect("a tab shows");
+        let found = browser.tabs.get(shown).expect("tab");
+        assert_eq!((&found.owner, found.url.as_str()), (&Owner::Person, "https://example.com/"));
+        assert_eq!(browser.tabs.tabs_of(&Owner::Person).len(), 1, "no blank tab beside it");
+        assert_eq!(h.shown_signins_line(cx).as_deref(), Some("Uses Browse\u{2019}s sign-ins."));
+        shown
+    });
+    assert_ne!(shown, tab, "another tab");
+    assert_eq!(built_in(&baaz, vc, shown), Some(SignIns::Browse));
+    assert_eq!(page_of(&baaz, vc, tab), before, "the session's page is as it was");
+    // The session's own tab in Browse says whose sign-ins it has.
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            h.browse_sidebar_tab(tab, false, window, cx);
+            assert_eq!(h.shown_signins_line(cx).as_deref(), Some("Uses your sessions\u{2019} sign-ins, not Browse\u{2019}s."));
+        })
+    });
+    lane_restore(state);
+}
+
+/// docs/90 12.7: clearing the sessions' sign-ins asks, then closes their
+/// pages and moves them on to an empty profile; Browse's page stays live.
+#[gpui::test]
+fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("clear-signins");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
+    let root = baaz_browser_core::signins::root();
+    let old = baaz_browser_core::signins::sessions_folder(&root);
+    std::fs::create_dir_all(root.join(&old)).unwrap();
+    std::fs::write(root.join(&old).join("Cookies"), b"x").unwrap();
+    let person = vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            let space = h.browser.read(cx).browse_space();
+            let person = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Person, "https://mail.example/", None));
+            h.ensure_tab_page(crate::browser::HOME_KEY, person, window, cx);
+            h.ask_clear_session_signins(cx);
+            assert_eq!(baaz_browser_core::signins::sessions_folder(&root), old, "asking clears nothing");
+            h.clear_session_signins_now(cx);
+            let browser = h.browser.read(cx);
+            assert!(!browser.states.contains_key(&tab), "the session's page closed");
+            assert!(browser.tabs.get(tab).is_some(), "its tab stays");
+            assert!(browser.states.contains_key(&person), "the person's page is live");
+            assert!(h.terminal_service.test_browser_state("s-1").is_none(), "the agent's hold went with the page");
+            person
+        })
+    });
+    let new = vc.update(|_, cx| baaz.read(cx).page_profile(tab, cx).1).expect("a folder");
+    assert_ne!(new, old, "the next page opens in an empty profile");
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).page_profile(person, cx).1), None);
+    vc.executor().advance_clock(std::time::Duration::from_secs(3));
+    vc.run_until_parked();
+    assert!(!root.join(&old).exists(), "the old sign-ins are deleted");
+    lane_restore(state);
+}
+
+/// docs/90 12.7: the hand-over says whose sign-in it is on a session's page,
+/// and nothing for a browser chat or for another kind of ask.
+#[gpui::test]
+fn the_sign_in_hand_over_says_it_is_for_sessions(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("signin-note");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let ask = |kind: &str| crate::browser::automation::PersonAsk { kind: kind.into(), detail: "Sign in to GitHub".into(), approval: false };
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.set_override("chat-1", |meta| meta.browser_chat = true, cx);
+            assert_eq!(h.sign_in_note(&ask("login"), "s-1", cx).as_deref(), Some("For your sessions, not Browse"));
+            assert_eq!(h.sign_in_note(&ask("login"), "chat-1", cx), None);
+            assert_eq!(h.sign_in_note(&ask("captcha"), "s-1", cx), None);
+        })
+    });
     lane_restore(state);
 }
 

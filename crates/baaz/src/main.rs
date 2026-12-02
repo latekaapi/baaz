@@ -1033,6 +1033,9 @@ fn main() {
             mock_keychain: std::env::var_os("BAAZ_CEF_KEYCHAIN").is_none(),
             log_file: Some(dir.join("cef.log")),
         });
+        // What clearing the sessions' sign-ins left behind, before Chromium
+        // starts (docs/90 12.7).
+        std::thread::spawn(|| baaz_browser_core::signins::sweep_sessions(&baaz_browser_core::signins::root()));
         // B2a-H6: downloads land in the Settings → Browser folder
         // (`~/Downloads` until the person chooses one).
         aui_cef::CefBackend::set_download_dir(crate::layout::browser_download_dir(&crate::layout::read()));

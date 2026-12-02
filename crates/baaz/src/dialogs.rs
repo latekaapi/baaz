@@ -242,6 +242,7 @@ impl Render for DialogView {
                 | DialogAction::ProviderSignOut
                 | DialogAction::DeleteSpace
                 | DialogAction::ClearHistory
+                | DialogAction::ClearSessionSignIns
                 | DialogAction::ClearPromptHistory
                 | DialogAction::TrashTranscript
                 | DialogAction::DeleteSession
@@ -1003,6 +1004,11 @@ impl Harness {
             self.clear_history_now(cx);
             return;
         }
+        if action == DialogAction::ClearSessionSignIns {
+            self.close_dialog(cx);
+            self.clear_session_signins_now(cx);
+            return;
+        }
         if action == DialogAction::ClearPromptHistory {
             self.close_dialog(cx);
             self.clear_prompt_history_now(cx);
@@ -1095,6 +1101,7 @@ impl Harness {
             | DialogAction::MigrateSessions
             | DialogAction::DeleteSpace
             | DialogAction::ClearHistory
+            | DialogAction::ClearSessionSignIns
             | DialogAction::ClearPromptHistory
             | DialogAction::RevealCrash
             | DialogAction::SpaceSignIns

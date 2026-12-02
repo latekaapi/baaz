@@ -97,7 +97,7 @@ pub struct Space {
     /// The chip's label.
     pub name: String,
     /// R4: the space keeps its own sign-ins (cookies, storage, cache) in
-    /// `Browser/Chromium/Spaces/<id>`; shared (the default) uses the one
+    /// `Browser/Chromium/Space-<id>` ([`crate::signins`]); shared (the default) uses the one
     /// profile every space shares.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_signins: bool,

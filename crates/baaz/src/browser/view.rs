@@ -301,8 +301,7 @@ pub(crate) struct BrowserView {
     pub(crate) page_float: Option<crate::overlay::Overlay>,
     /// docs/82 8.6: the agent cursor's float over the centre's native page.
     pub(crate) cursor_float: Option<crate::overlay::Overlay>,
-    /// A session-owned tab the Browse centre shows: a task-folder row, or
-    /// the session's page carried over from the pane. It stays owned by its
+    /// A session-owned tab the Browse centre shows (a task-folder row). It stays owned by its
     /// session and survives a mode switch. Cleared by any person-tab select,
     /// a new session and a project or space change. Part of the sidebar key
     /// (and read by the centre every frame).
@@ -317,6 +316,10 @@ pub(crate) struct BrowserView {
     /// One observation per live page ([`Self::adopt_page`]): a page's change
     /// runs the page reconcile. Pruned with the pages.
     pub(super) page_watch: HashMap<TabId, Subscription>,
+    /// The sign-ins each live page was built in ([`super::signins`]): a page
+    /// cannot leave its profile, so one whose tab changed side is dropped.
+    /// Pruned with the pages.
+    pub(crate) page_signins: HashMap<TabId, baaz_browser_core::signins::SignIns>,
     /// The open Peek's page, observed like a tab's ([`Self::adopt_peek`]):
     /// a link gesture inside it drains on its change.
     pub(super) peek_watch: Option<Subscription>,
@@ -416,6 +419,7 @@ impl BrowserView {
             agent_window: crate::app::agent_window::AgentWindowState::default(),
             occlusion: NativeOcclusion::default(),
             page_watch: HashMap::new(),
+            page_signins: HashMap::new(),
             peek_watch: None,
             _data_watch: data_watch,
             reconcile_timer: None,

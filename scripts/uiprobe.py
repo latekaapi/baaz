@@ -420,8 +420,8 @@ ENTRIES = {
     # not the menu (the gallery's `screens/sidebar-browse-tab-offers` does).
     "browse-tab-menu-session": {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "fixture-session:Fix ledger chart;tab-menu:shown"]},
-    # docs/82 8.3: the Page at two sizes — the session's Page opened in
-    # Browse and brought back: the Page still shows the same URL.
+    # docs/82 8.3: the Page at two sizes — the session's tab shown in Browse
+    # (its row there) and brought back: the Page still shows the same URL.
     "right-page-expand":    {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "new;right-width:400;right:browser;browse:https://example.com;page-expand;page-collapse"]},
     # docs/82 8.2, one Ask: the Field's Ask (`browse-ask:`, the ✦ path

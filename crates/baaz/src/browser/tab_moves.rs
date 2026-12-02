@@ -6,12 +6,15 @@
 //!   ([`Harness::send_parcel`]) — the composer on screen, else "Add to which
 //!   session?" and a toast with Open.
 //! - **Keep this tab**: a session's tab becomes the person's through the one
-//!   ownership move ([`tabs::Tabs::move_to`]), the same tab and live page.
-//! - **One view at two sizes**: the Page's "Open in Browse" shows the
-//!   session's tab full width ([`Harness::carry_session_tab_to_browse`]);
-//!   "Back to the session's Page" returns it to the session's Page
+//!   ownership move ([`tabs::Tabs::move_to`]): the same tab, its address
+//!   loaded again with Browse's sign-ins ([`super::signins`]).
+//! - **One view at two sizes**: a session's tab picked in Browse's list shows
+//!   full width ([`Harness::select_session_tab`]); "Back to the session's
+//!   Page" returns it to the session's Page
 //!   ([`Harness::collapse_to_session_page`]). The tab's one `WebviewState`
-//!   moves between them, so the page never reloads.
+//!   moves between them, so the page never reloads. The Page's "Open in
+//!   Browse" is another thing: the address, as the person's own tab
+//!   ([`Harness::open_page_in_browse`]).
 //!
 //! The selection is read from the page when a menu or the Field opens
 //! ([`BrowserView::ask_selection`]); its answer lands on a later reconcile,
@@ -163,8 +166,9 @@ impl Harness {
     }
 
     /// Keep this tab: a session's tab becomes the person's, in the current
-    /// space and out of the task folder — the same tab id and live page, so
-    /// nothing reloads, and the move persists. The session's agent no longer
+    /// space and out of the task folder — the same tab, and the move
+    /// persists. A project session's page loads again, with Browse's
+    /// sign-ins; a browser chat's had them and stays as it is. The session's agent no longer
     /// reaches it; the session's Page falls back to its next tab (or, with
     /// none, a fresh blank one when it next shows). Browse showing it as the
     /// session's tab goes on showing it, as the person's. False for a tab
@@ -178,6 +182,7 @@ impl Harness {
         if !self.browser.update(cx, |browser, _| browser.tabs.move_to(tab, Owner::Person, space.as_deref())) {
             return false;
         }
+        self.settle_page_signins(tab, cx);
         // The page is the person's now: the agent's routes to it go.
         if let Some(state) = self.browser.read(cx).states.get(&tab).cloned() {
             self.terminal_service.register_tab_page(HOME_KEY, tab.0, state);

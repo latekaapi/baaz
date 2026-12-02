@@ -516,31 +516,6 @@ impl Harness {
     }
 
 
-
-    /// The pane's "Open in Browse": the session's active tab shows
-    /// full-width in Browse mode. The tab stays session-owned; the same
-    /// `WebviewState` moves — no reload, the state stays keyed by tab id and
-    /// the centre renders it through `browse_centre_page`.
-    pub(crate) fn carry_session_tab_to_browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ensure_tabs_loaded(cx);
-        let owner = self.shown_tab_owner(cx);
-        if !matches!(owner, Owner::Session(_)) {
-            return;
-        }
-        let space = self.browser.read(cx).owner_space(&owner);
-        let Some(id) = self.browser.read(cx).tabs.active_of(&owner, space.as_deref()) else {
-            return;
-        };
-        self.set_mode(crate::layout::Mode::Browse, window, cx);
-        self.browser.update(cx, |browser, cx| browser.set_session_tab(Some(id), cx));
-        // Entering Browse with no tab of the person's own opens a blank one
-        // with the Field up (`ensure_browse_tab`, the ⌘T path); the page
-        // shown is the session's, so the Field goes (Gate 8: it stood over
-        // the session's page).
-        self.leave_browse_address(window, cx);
-    }
-
-
     /// A session's name for the downloads credit: the
     /// collapsed head label the Sessions header wears.
     pub(crate) fn session_display_name(&self, session: &str, cx: &gpui::App) -> String {
@@ -551,9 +526,9 @@ impl Harness {
             .unwrap_or_else(|| String::from("New session"))
     }
 
-    /// Flip a space's own sign-ins (confirmed): every page in it is dropped
-    /// and rebuilds in the other profile when shown (a page cannot move
-    /// between profiles). The own profile's data stays on disk.
+    /// Flip a space's own sign-ins (confirmed): every page of the person's in
+    /// it is dropped and rebuilds in the other profile when shown (a page
+    /// cannot move between profiles). The own profile's data stays on disk.
     pub(crate) fn toggle_space_signins(&mut self, space: &str, cx: &mut Context<Self>) {
         let Some((own, name)) = self.browser.update(cx, |browser, _| {
             let found = browser.tabs.spaces.iter_mut().find(|s| s.id == space)?;
@@ -565,12 +540,7 @@ impl Harness {
         if self.browser.read(cx).split.is_some_and(|p| in_space.contains(&p.left) || in_space.contains(&p.right)) {
             self.browser.update(cx, |browser, _| browser.split = None);
         }
-        for id in &in_space {
-            if self.browser.update(cx, |browser, _| browser.states.remove(id).is_some()) {
-                self.terminal_service.unregister_tab_page(id.0);
-            }
-        }
-        self.browser.update(cx, |browser, _| browser.agent_tabs.retain(|_, id| !in_space.contains(id)));
+        self.settle_moved_tabs(in_space, cx);
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         crate::baaz_log!("browse: space {space} sign-ins → {}", if own { "its own" } else { "shared" });
         self.overlays.update(cx, |o, cx| {
@@ -658,14 +628,5 @@ impl BrowserView {
     pub(crate) fn flush_at_quit(&mut self, cx: &gpui::App) {
         self.flush_tabs_save();
         self.data.read(cx).drain_at_quit(super::data::BrowserData::QUIT_DRAIN);
-    }
-
-    /// The Chromium profile folder a tab's page lives in: its space's own
-    /// (`Spaces/<id>`) when that space keeps its own sign-ins, else the
-    /// shared profile (`None`).
-    pub(crate) fn tab_profile(&self, id: TabId) -> Option<String> {
-        let space = self.tabs.get(id)?.space.clone()?;
-        let own = self.tabs.spaces.iter().any(|s| s.id == space && s.own_signins);
-        own.then(|| format!("Spaces/{}", space.replace(['/', '.'], "_")))
     }
 }
