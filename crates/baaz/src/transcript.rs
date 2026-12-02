@@ -1672,9 +1672,14 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             // keeps the pictures' paths), else what the wire echoed.
             let sent = folds.sent.get(id);
             let shown: Vec<aui_protocol::Attachment> = sent.map(|item| item.attachments.clone()).unwrap_or_else(|| attachments.clone());
-            let mut turn = user_turn(SharedString::from(id.clone()), text.clone())
+            // An annotation turn draws its batch, then only the words the
+            // person added to it (docs/90 10.2, F-049); selecting in them
+            // reads those words.
+            let batch = sent.and_then(|item| item.annotations.as_ref());
+            let words: String = batch.map_or_else(|| text.clone(), |batch| crate::browser::annotation_words(text, batch));
+            let mut turn = user_turn(SharedString::from(id.clone()), words.clone())
                 .attachments(shown.clone())
-                .annotations(sent.and_then(|item| item.annotations.as_ref()).map(annotation_batch));
+                .annotations(batch.map(annotation_batch));
             if let Some(open) = &folds.open_attachment {
                 let open = open.clone();
                 turn = turn.on_attachment(move |index, window, cx| {
@@ -1722,7 +1727,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             turn = turn.find_marks(folds.find_marks.get(id).cloned());
             if let Some(on_event) = &folds.span_event {
                 let on_event = on_event.clone();
-                let (turn_id, source) = (id.clone(), text.clone());
+                let (turn_id, source) = (id.clone(), words.clone());
                 turn = turn.on_span_event(move |event, window, cx| {
                     on_event(turn_id.clone(), source.clone(), event, window, cx);
                 });
@@ -3559,6 +3564,43 @@ mod tests {
         assert_eq!(skill_load_name(&load), Some("bundled:plan"));
         let read = ToolCall { verb: "Read".into(), target: "notes.md".into(), ..load.clone() };
         assert_eq!(skill_load_name(&read), None);
+    /// docs/90 10.2 (F-049): a Page note sent with words typed in the
+    /// composer draws both on its card — the batch, then the words; a batch
+    /// sent alone draws no words row.
+    #[gpui::test]
+    fn a_pinned_note_sent_with_composer_text_shows_both_on_its_card(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let mut vc = cx.add_empty_window();
+        let batch = crate::sent::SentAnnotations {
+            screenshot: None,
+            size: (800.0, 600.0),
+            address: "localhost/index.html".into(),
+            notes: vec![crate::sent::SentNote { index: 1, at: (10.0, 10.0), selector: "svg".into(), note: "wider".into() }],
+        };
+        let block = "Browser annotations — file:///tmp/index.html\n1. svg — wider";
+        struct RowProbe {
+            turn: Turn,
+            folds: Folds,
+        }
+        impl gpui::Render for RowProbe {
+            fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                v_flex().w(px(720.)).child(turn_row(&self.turn, 0, true, &self.folds, window, cx))
+            }
+        }
+        let mut draw = |text: String| -> (bool, bool) {
+            let mut folds = quiet_folds();
+            let item = crate::sent::SentItem { text: text.clone(), annotations: Some(batch.clone()), turn_id: Some("u-0".into()), ..Default::default() };
+            folds.sent = Rc::new(HashMap::from([("u-0".to_owned(), item)]));
+            let turn = Turn::User { id: "u-0".into(), text, attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+            let probe = RowProbe { turn, folds };
+            vc.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(600.)), move |_, cx| cx.new(|_| probe).into_any_element());
+            vc.run_until_parked();
+            (vc.debug_bounds("user-annotation-batch").is_some(), vc.debug_bounds("user-annotation-words").is_some())
+        };
+        assert_eq!(draw(format!("{block}\n\nAlso raise the footer's contrast.")), (true, true), "the batch and the person's words");
+        assert_eq!(draw(block.to_owned()), (true, false), "a batch alone draws no words row");
+    }
+
         let blank = ToolCall { target: "  ".into(), ..load.clone() };
         assert_eq!(skill_load_name(&blank), None);
     }

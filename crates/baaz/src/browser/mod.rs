@@ -275,6 +275,38 @@ pub(crate) fn annotations_draft_block(annotations: &[Annotation], url: &str) -> 
     out
 }
 
+/// The words the person sent with an annotation batch: the turn's text
+/// without the batch's own block ([`annotations_draft_block`]), which the
+/// card draws as the batch (docs/90 10.2, F-049: words typed in the
+/// composer with a pinned note reached the agent but never the card). A
+/// note line the person edited in the draft is still the note's line (it
+/// starts with its pin's number); a text with no block is all words.
+pub(crate) fn annotation_words(text: &str, batch: &crate::sent::SentAnnotations) -> String {
+    const HEAD: &str = "Browser annotations — ";
+    let start = if text.starts_with(HEAD) { Some(0) } else { text.find(&format!("\n{HEAD}")).map(|i| i + 1) };
+    let Some(start) = start else {
+        return text.trim().to_owned();
+    };
+    let before = &text[..start];
+    let mut rest = text[start..].split_once('\n').map_or("", |(_, after)| after);
+    for note in &batch.notes {
+        let line = format!("{}. {} — {}", note.index, note.selector, note.note);
+        let numbered = format!("{}. ", note.index);
+        if rest == line {
+            rest = "";
+        } else if let Some(after) = rest.strip_prefix(&format!("{line}\n")) {
+            rest = after;
+        } else if rest.starts_with(&numbered) {
+            rest = rest.split_once('\n').map_or("", |(_, after)| after);
+        }
+    }
+    match (before.trim(), rest.trim()) {
+        ("", after) => after.to_owned(),
+        (before, "") => before.to_owned(),
+        (before, after) => format!("{before}\n\n{after}"),
+    }
+}
+
 pub(crate) use baaz_browser_core::tabs::should_remember;
 
 /// The URL a fresh webview for a session opens on: its last URL, else blank.
@@ -868,6 +900,23 @@ mod tests {
             annotations_draft_block(&pins, "https://example.com"),
             "Browser annotations — https://example.com\n1. div.card.starter — Price is wrong\n2. p.lede — Trim this",
         );
+    }
+
+    /// docs/90 10.2 (F-049): the words typed around a batch are the
+    /// card's words; the batch's own lines are not repeated under it.
+    #[test]
+    fn the_words_sent_with_a_batch_are_the_text_without_its_block() {
+        let pins = vec![Annotation::new(1, "div.card", "Price is wrong"), Annotation::new(2, "p.lede", "Trim\nthis")];
+        let batch = super::annotation_batch(&pins, "https://example.com", &[None, None], (800.0, 600.0), None);
+        let block = annotations_draft_block(&pins, "https://example.com");
+        assert_eq!(super::annotation_words(&block, &batch), "");
+        assert_eq!(super::annotation_words(&format!("{block}\n\nAlso the footer."), &batch), "Also the footer.");
+        assert_eq!(super::annotation_words(&format!("Look at this:\n\n{block}\n\nThanks"), &batch), "Look at this:\n\nThanks");
+        // A note edited in the draft is still the note's line.
+        let edited = block.replace("Price is wrong", "Price is wrong, use $12");
+        assert_eq!(super::annotation_words(&format!("{edited}\n\nmore"), &batch), "more");
+        // The block deleted from the draft: every word is the person's.
+        assert_eq!(super::annotation_words("just words", &batch), "just words");
     }
 
     #[test]
