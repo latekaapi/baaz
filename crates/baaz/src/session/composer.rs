@@ -741,6 +741,18 @@ impl SessionView {
 }
 
 impl SessionRuntime {
+    /// The mode someone chose for the session, for what outlives it here
+    /// (its next open, its branches, the project's next draft): under plan
+    /// mode the one it stood in before, and `None` for an Ask its model fell
+    /// back to for want of Auto.
+    pub(crate) fn chosen_mode(&self) -> Option<PermissionMode> {
+        if let Some(before) = self.plan_previous_mode {
+            return Some(before);
+        }
+        let fell_back = self.mode() == PermissionMode::PromptUnmatched && self.mode_unavailable(PermissionMode::OnRequest).is_some();
+        (!fell_back).then(|| self.mode())
+    }
+
     /// Why `mode` cannot be picked on the chip's model — "Not available
     /// for Haiku" — when the catalog says that model cannot run it; `None`
     /// when it can, or when nothing says otherwise.

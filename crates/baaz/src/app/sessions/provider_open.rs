@@ -180,6 +180,12 @@ fn thread_start_model(provider_id: ProviderId, model: Option<String>) -> Option<
     model.filter(|model| !model.is_empty() && provider_id.has(provider::ProviderTrait::ModelAtThreadStart))
 }
 
+/// A branch's name: its source's and "(branch)", numbered from the second
+/// on, so two branches of one session are told apart in the list.
+pub(super) fn branch_name(source: &str, taken: impl Fn(&str) -> bool) -> String {
+    (1..).map(|n| if n == 1 { format!("{source} (branch)") } else { format!("{source} (branch {n})") }).find(|name| !taken(name)).unwrap_or_default()
+}
+
 impl Harness {
     /// The approval mode a provider session opens (or reopens) in: the
     /// command line's `--approval-mode` first, then the project's last
@@ -245,6 +251,31 @@ impl Harness {
                 list.projects.picks(list.projects.resolve(workspace, project)).mode_for(provider_id.as_str())
             })
             .unwrap_or_default()
+    }
+
+    /// The mode an existing session opens in again: the flag, else the one
+    /// it last stood in (F-227) — never what another session in its project
+    /// was put in since. One with none kept takes [`Self::provider_open_mode`].
+    pub(crate) fn kept_mode(
+        &self,
+        session_id: &str,
+        provider_id: ProviderId,
+        workspace: Option<&str>,
+        project: Option<&str>,
+        cx: &gpui::App,
+    ) -> aui_protocol::PermissionMode {
+        let kept = || self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_mode(meta.mode.as_deref()?));
+        self.args.approval_mode.or_else(kept).unwrap_or_else(|| self.provider_open_mode(provider_id, workspace, project, cx))
+    }
+
+    /// Put an opened session's runtime on the effort it last stood on
+    /// (F-227). A provider that reports its thread's own level (Codex)
+    /// still says it after this.
+    fn restore_effort(&self, view: &Entity<SessionView>, session_id: &str, cx: &mut Context<Self>) {
+        let kept = self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_effort(meta.effort.as_deref()?));
+        if let Some(effort) = kept {
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_initial_effort(Some(effort), cx)));
+        }
     }
 
     /// Open a new Claude Code / Codex session: connect and `OpenSession` on
@@ -448,6 +479,7 @@ impl Harness {
             terminal_host: Some(self.terminal_host(cx)),
         };
         let view = cx.new(|cx| SessionView::new_on_provider(session_id.clone(), provider, events, host, window, cx));
+        self.restore_effort(&view, &session_id, cx);
         crate::baaz_log!("worker lane open provider={} session={session_id} workspace={workspace}", provider_id.as_str());
         // A writer's worktree is tied to its worker here too (the record
         // links it, as for any session).
@@ -542,6 +574,7 @@ impl Harness {
         let view = cx.new(|cx| {
             SessionView::new_on_provider(session_id.clone(), provider, events, host, window, cx)
         });
+        self.restore_effort(&view, &session_id, cx);
         if let Some(started_on) = fresh_thread_model {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.note_fresh_thread(started_on)));
         }
@@ -1264,7 +1297,7 @@ impl Harness {
         // for the same reason.
         let registry = self.session_list.read(cx).provider_sessions.clone();
         let muse_stamp = self.session_list.read(cx).index.get(&record.session_id).and_then(|entry| entry.updated_at_us);
-        let mode = self.provider_open_mode(provider_id, Some(&workspace), stored_project.as_deref(), cx);
+        let mode = self.kept_mode(&record.session_id, provider_id, Some(&workspace), stored_project.as_deref(), cx);
         let work = move || -> (Result<ProviderOpen, crate::app::OpenFailed>, usize) {
             // The consent gate, on the background executor: before the
             // person's Move click an old session resumes from its
@@ -1551,7 +1584,11 @@ impl Harness {
         self.load_menu_sources(std::path::PathBuf::from(workspace.clone()), cx);
         // A fork is an ask like any other: it joins the last-wins epoch.
         let epoch = self.open_state.begin_open();
-        let mode = self.provider_open_mode(provider_id, Some(&workspace), None, cx);
+        // A branch opens in its source's mode.
+        let live = self.registry.find_runtime(self.active.as_ref(), &origin.source, cx).and_then(|source| source.read(cx).chosen_mode());
+        let mode = live
+            .filter(|_| self.args.approval_mode.is_none())
+            .unwrap_or_else(|| self.kept_mode(&origin.source, provider_id, Some(&workspace), None, cx));
         // On the scripted stand-in (`--no-connect` / `--replay`) the
         // stand-in answers `OpenSession` but no resume — the fork still
         // goes through `ResumeSession`, the same work as a live one, so the
@@ -1625,11 +1662,16 @@ impl Harness {
                     this.branched(&branch, &origin.source, message, cx);
                 }
                 if let Some(title) = &source_title {
-                    let name = format!("{title} (branch)");
+                    let name = {
+                        let list = this.session_list.read(cx);
+                        branch_name(title, |name| list.overrides.values().any(|meta| meta.name.as_deref() == Some(name)))
+                    };
                     this.set_override(&branch, |meta| meta.name = Some(name.clone()), cx);
                 }
                 if let Some(view) = this.active.clone().filter(|view| view.read(cx).rt(cx).session_id == branch) {
                     view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.carry_branch_picks(&origin, cx)));
+                    let runtime = view.read(cx).runtime().clone();
+                    this.keep_picks(&runtime, Some(mode), cx);
                 }
             }
             Err(error) => {

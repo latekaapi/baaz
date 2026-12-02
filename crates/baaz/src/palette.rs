@@ -151,7 +151,7 @@ impl PaletteDelegate {
             }
             PaletteRows::Projects(rows) => {
                 let row = rows.get(at)?;
-                (row.id.clone(), row.name.clone().into(), row.context.clone().into(), Some(row.count.to_string().into()), glyph(IconName::Folder))
+                (row.id.clone(), row.name.clone().into(), row.context.clone().into(), (row.count > 0).then(|| row.count.to_string().into()), glyph(IconName::Folder))
             }
         })
     }
@@ -334,7 +334,7 @@ impl PickerDelegate for PaletteDelegate {
                     }
                 }
                 let sections = vec![PaletteSection::new("Commands", commands), PaletteSection::new("Sessions", sessions), PaletteSection::new("Search", search)];
-                ("Every command in this build".into(), sections)
+                ("Search commands".into(), sections)
             }
             PaletteKind::Resume => ("Resume a session in this workspace".into(), vec![PaletteSection::new("Sessions", rows)]),
             PaletteKind::Fork => ("Pick a completed turn to branch from".into(), vec![PaletteSection::new("Fork from", rows)]),
@@ -445,7 +445,7 @@ impl Harness {
             // Commands and Projects type in a field of their own; the search
             // palette's field is the root's, because the search reads it.
             PaletteKind::Commands | PaletteKind::Projects => {
-                let placeholder = if kind == PaletteKind::Commands { "Every command in this build" } else { "Add or switch project" };
+                let placeholder = if kind == PaletteKind::Commands { "Search commands" } else { "Add or switch project" };
                 cx.new(|cx| Picker::with_own_field(delegate, placeholder, cx))
             }
             PaletteKind::Search => {

@@ -62,6 +62,8 @@
 //!   and `usage_daily.estimate_usd`, a subscription's cost at API prices.
 //! * Version 12 (docs/90 F-207): `session.draft`, what the composer held
 //!   unsent when Baaz quit.
+//! * Version 13 (docs/90 F-227): `session.mode` and `session.effort`, what
+//!   the session last stood in and reopens in.
 //!
 //! Not here: `projects.json` (projects are not keyed by session, and the
 //! plan row moves only the session stores), the regenerable caches and
@@ -71,7 +73,7 @@
 use rusqlite::{params, Connection, Transaction};
 
 /// The schema this build writes.
-pub const VERSION: i32 = 12;
+pub const VERSION: i32 = 13;
 
 /// Step 1: every table.
 const V1: &str = "
@@ -246,6 +248,9 @@ const V11: &[(&str, &str, &str)] = &[("turn", "billing", "TEXT"), ("usage_daily"
 /// Version 12's column.
 const V12: &[(&str, &str, &str)] = &[("session", "draft", "TEXT")];
 
+/// Version 13's columns.
+const V13: &[(&str, &str, &str)] = &[("session", "mode", "TEXT"), ("session", "effort", "TEXT")];
+
 /// Add each `(table, column, kind)` the table lacks.
 fn add_missing_columns(tx: &Transaction, columns: &[(&str, &str, &str)]) -> rusqlite::Result<()> {
     for (table, column, kind) in columns {
@@ -382,6 +387,12 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         let tx = conn.transaction()?;
         add_missing_columns(&tx, V12)?;
         tx.pragma_update(None, "user_version", 12)?;
+        tx.commit()?;
+    }
+    if version < 13 {
+        let tx = conn.transaction()?;
+        add_missing_columns(&tx, V13)?;
+        tx.pragma_update(None, "user_version", 13)?;
         tx.commit()?;
     }
     Ok(())

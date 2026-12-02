@@ -293,10 +293,10 @@ pub(crate) fn annotation_words(text: &str, batch: &crate::sent::SentAnnotations)
     for note in &batch.notes {
         let line = format!("{}. {} — {}", note.index, note.selector, note.note);
         let numbered = format!("{}. ", note.index);
-        if rest == line {
-            rest = "";
-        } else if let Some(after) = rest.strip_prefix(&format!("{line}\n")) {
-            rest = after;
+        // The draft ends on the last note's line, so words typed at its end
+        // follow the note on that line (F-228).
+        if let Some(after) = rest.strip_prefix(&line) {
+            rest = after.strip_prefix('\n').unwrap_or(after);
         } else if rest.starts_with(&numbered) {
             rest = rest.split_once('\n').map_or("", |(_, after)| after);
         }
@@ -913,8 +913,10 @@ mod tests {
         assert_eq!(super::annotation_words(&block, &batch), "");
         assert_eq!(super::annotation_words(&format!("{block}\n\nAlso the footer."), &batch), "Also the footer.");
         assert_eq!(super::annotation_words(&format!("Look at this:\n\n{block}\n\nThanks"), &batch), "Look at this:\n\nThanks");
-        // A note edited in the draft is still the note's line.
-        let edited = block.replace("Price is wrong", "Price is wrong, use $12");
+        // Words typed at a note's end are the message's (F-228); a note
+        // rewritten in the draft is still the note's line.
+        assert_eq!(super::annotation_words(&format!("{block} And the footer."), &batch), "And the footer.");
+        let edited = block.replace("Price is wrong", "Use $12");
         assert_eq!(super::annotation_words(&format!("{edited}\n\nmore"), &batch), "more");
         // The block deleted from the draft: every word is the person's.
         assert_eq!(super::annotation_words("just words", &batch), "just words");

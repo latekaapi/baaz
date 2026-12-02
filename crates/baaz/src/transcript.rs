@@ -3702,6 +3702,7 @@ mod tests {
             (vc.debug_bounds("user-annotation-batch").is_some(), vc.debug_bounds("user-annotation-words").is_some())
         };
         assert_eq!(draw(format!("{block}\n\nAlso raise the footer's contrast.")), (true, true), "the batch and the person's words");
+        assert_eq!(draw(format!("{block} And the footer.")), (true, true), "words typed at the note's end (F-228)");
         assert_eq!(draw(block.to_owned()), (true, false), "a batch alone draws no words row");
     }
 

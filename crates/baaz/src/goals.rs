@@ -428,8 +428,9 @@ impl Harness {
             self.update_keep_awake(cx);
             return;
         }
-        // Its mode is not recorded with the goal: the default, which asks.
-        let mode = aui_protocol::PermissionMode::default();
+        // The mode the session last stood in (F-227); with none kept, the
+        // default, which asks.
+        let mode = self.session_list.read(cx).overrides.get(&session).and_then(|meta| crate::projects::parse_mode(meta.mode.as_deref()?)).unwrap_or_default();
         self.run_on_main(cx, move |this, window, cx| {
             let wanted = session.clone();
             this.reopen_worker(&wanted, mode, move |this, resumed, cx| match resumed {

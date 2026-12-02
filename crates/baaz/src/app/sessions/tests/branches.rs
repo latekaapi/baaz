@@ -180,6 +180,7 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     vc.update(|_, cx| rt.update(cx, |rt, cx| {
         rt.set_model("picked-model", cx);
         rt.set_initial_effort(Some(ReasoningEffort::High), cx);
+        rt.test_provider_event(provider::ProviderEvent::ApprovalModeChanged { session_id: rt.session_id.clone(), mode: aui_protocol::PermissionMode::DenyUnmatched }, cx);
     }));
     vc.run_until_parked();
     sent.lock().unwrap().clear();
@@ -211,6 +212,7 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     let branch_rt = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap().read(cx).runtime().clone());
     let effort = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| branch_rt.read(cx).draft_settings().1);
     assert_eq!(effort(vc), Some(ReasoningEffort::High), "the source's effort");
+    assert_eq!((meta.mode.as_deref(), meta.effort.as_deref()), (Some("denyUnmatched"), Some("high")), "its source's mode, kept for its next open (F-227)");
     let report = provider::ProviderEvent::EffortInForce { session_id: branch.clone(), effort: Some("low".into()) };
     vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.test_provider_event(report.clone(), cx)));
     assert_eq!(effort(vc), Some(ReasoningEffort::High), "the fork's own level is nobody's pick");
@@ -228,4 +230,11 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
         other => panic!("no first row: {other:?}"),
     }
     cleanup(&root, state);
+}
+
+#[test]
+fn a_second_branch_of_a_session_is_numbered() {
+    use crate::app::sessions::provider_open::branch_name;
+    assert_eq!(branch_name("Tally", |_| false), "Tally (branch)");
+    assert_eq!(branch_name("Tally", |name| name == "Tally (branch)" || name == "Tally (branch 2)"), "Tally (branch 3)");
 }

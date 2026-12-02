@@ -777,6 +777,59 @@ fn a_reopen_with_a_fresh_stored_transcript_pages_nothing(cx: &mut gpui::TestAppC
     lane_restore(state);
 }
 
+/// F-227: a session reopens in the mode and effort it was left in, not in
+/// what its project's last pick became since; a first reopen of a session
+/// with none kept takes the project's pick.
+#[gpui::test]
+fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{PermissionMode, ReasoningEffort};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("own-mode-reopen");
+    let vc = cx.add_empty_window();
+    let (baaz, commands) = p4b_harness(vc, &state.2, MuseResume::Ok);
+    let workspace = state.2.to_string_lossy().into_owned();
+    let last_pick = |vc: &mut gpui::VisualTestContext, mode: PermissionMode| {
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.session_list.update(cx, |list, _| list.projects.note_mode(Some(&workspace), "muse", mode))))
+    };
+    let reopen = |vc: &mut gpui::VisualTestContext| {
+        let mut forgotten = Vec::new();
+        vc.update(|_, cx| baaz.update(cx, |harness, _| {
+            forgotten.extend(harness.active.take());
+            forgotten.extend(harness.registry.drain_parked());
+        }));
+        drop(forgotten);
+        commands.lock().expect("commands").clear();
+        vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.resume_quiet("s-muse-old".into(), window, cx)));
+        vc.run_until_parked();
+        let asked = commands.lock().expect("commands").iter().find_map(|command| match command {
+            provider::Command::ResumeSession { mode, .. } => *mode,
+            _ => None,
+        });
+        let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("opened").read(cx).runtime().clone());
+        (asked, runtime)
+    };
+    last_pick(vc, PermissionMode::AllowAll);
+    let (asked, runtime) = reopen(vc);
+    assert_eq!(asked, Some(PermissionMode::AllowAll), "none kept: the project's last pick");
+    // The person puts it in Ask, at High.
+    vc.update(|_, cx| {
+        runtime.update(cx, |rt, cx| {
+            rt.set_mode(PermissionMode::PromptUnmatched, cx);
+            rt.set_initial_effort(Some(ReasoningEffort::High), cx);
+        });
+        baaz.update(cx, |harness, cx| {
+            harness.on_session_event(runtime.clone(), &SessionEvent::ModeSelected { mode: PermissionMode::PromptUnmatched }, cx);
+        });
+    });
+    vc.run_until_parked();
+    drop(runtime);
+    last_pick(vc, PermissionMode::AllowAll);
+    let (asked, runtime) = reopen(vc);
+    assert_eq!(asked, Some(PermissionMode::PromptUnmatched), "its own mode, not another session's Full access");
+    assert_eq!(vc.update(|_, cx| runtime.read(cx).draft_settings().1), Some(ReasoningEffort::High), "and its own effort");
+    lane_restore(state);
+}
+
 /// A Muse session another window holds still opens through the one
 /// reopen landing: the lane attaches, read-only under the lease notice,
 /// no inline failure, no dialog — and its history pages in.

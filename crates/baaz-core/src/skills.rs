@@ -328,6 +328,12 @@ pub struct SkillsCatalog {
     pub errors: Vec<String>,
 }
 
+/// Whether a search finds a skill, by its name or its description.
+pub fn matches(name: &str, description: Option<&str>, query: &str) -> bool {
+    let needle = query.trim().to_lowercase();
+    needle.is_empty() || name.to_lowercase().contains(&needle) || description.unwrap_or_default().to_lowercase().contains(&needle)
+}
+
 impl SkillsCatalog {
     /// An empty catalog for `root`: what the page holds before the first
     /// list lands, and what a failed re-list keeps showing behind.
@@ -364,12 +370,7 @@ impl SkillsCatalog {
 
     /// Whether `row` matches the search box: name and description (D56).
     pub fn matches_query(row: &Skill, query: &str) -> bool {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
-            return true;
-        }
-        row.name.to_lowercase().contains(&needle)
-            || row.description.as_deref().unwrap_or_default().to_lowercase().contains(&needle)
+        matches(&row.name, row.description.as_deref(), query)
     }
 
     /// Find a live row by skill id or name.

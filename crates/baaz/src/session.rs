@@ -3788,7 +3788,8 @@ fn fork_label(prompt: &str, blocks: &[Block]) -> String {
 /// The `/fork` picker's row detail: the turn's wall-clock time, in the same
 /// words as the per-turn footer.
 fn fork_time(meta: &aui_protocol::TurnMeta) -> String {
-    aui::transcript::format_duration(meta.duration_ms).to_string()
+    // A turn read back without a time (a steered one) says none.
+    if meta.duration_ms == 0 { String::new() } else { aui::transcript::format_duration(meta.duration_ms).to_string() }
 }
 
 /// Models a provider answered "does not exist or you lack access" for, this

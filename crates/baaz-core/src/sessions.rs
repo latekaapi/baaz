@@ -188,6 +188,14 @@ pub struct SessionMeta {
     /// app's own JSON. Taken out when the session opens again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
+    /// The approval mode the session last stood in
+    /// ([`crate::projects::mode_name`]): what it reopens in (F-227).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// The effort it last stood on ([`crate::projects::effort_string`]);
+    /// `None` is the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 impl SessionMeta {

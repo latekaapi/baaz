@@ -213,6 +213,28 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
     lane_restore(state);
 }
 
+/// F-219: a click on the Page's address opens the field with the keyboard in
+/// it, and what the window makes of that click leaves it there.
+#[gpui::test]
+fn a_click_on_the_address_keeps_the_keyboard_in_its_field(cx: &mut gpui::TestAppContext) {
+    use gpui::Focusable as _;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("address-click");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
+    let page = vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.get(&tab).cloned().expect("built"));
+    vc.update(|window, cx| {
+        page.update(cx, |page, cx| page.begin_editing(window, cx));
+        baaz.update(cx, |h, cx| h.handle_browser_intent(aui_webview::WebviewIntent::FocusUrl, window, cx));
+    });
+    vc.update(|window, cx| {
+        let input = page.read(cx).address_input().expect("the field");
+        assert!(input.focus_handle(cx).is_focused(window), "typing goes into the address");
+    });
+    lane_restore(state);
+}
+
 /// docs/90 12.7: "Open in Browse" is the address as the person's own tab,
 /// loaded new with Browse's sign-ins; the session keeps its page.
 #[gpui::test]

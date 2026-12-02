@@ -1590,7 +1590,7 @@ impl SkillsPage {
             match skills::move_to_trash_dir(&dir, &skills::trash_dir()) {
                 Ok(_) => {
                     self.overlays.update(cx, |overlays, cx| {
-                        overlays.toast("Skill removed", format!("`{name}` moved to the Trash."), cx);
+                        overlays.toast("Skill removed", format!("{name} moved to the Trash."), cx);
                     });
                     self.relist_skills(cx);
                 }
@@ -2006,14 +2006,6 @@ impl SkillsPage {
             .into_any_element()
     }
 
-    /// docs/90 4.5 (docs/85 16.2): the page's main list, skills ×
-    /// providers — one row per skill in the person's and the project's
-    /// skill folders and Codex's built-ins, every provider on every row
-    /// ([`crate::skill_folders::reach`]): its own switch, "pasted", "built
-    /// in", or "not seen" with the reason. Sharing is automatic through the
-    /// private homes' links, so there is no Share control. A switch writes
-    /// the provider's switch file; it applies to sessions that start after
-    /// it. With no skill anywhere, where to put one.
     /// F-196: the row of the CLI's own list that is this very folder skill:
     /// that CLI loads the person's folders itself (Muse 1.4.25), so its cell
     /// is its own switch, the same one its list below draws.
@@ -2023,6 +2015,14 @@ impl SkillsPage {
         self.catalog.rows.iter().find(|row| row.name == skill.name && row.path.as_deref().is_some_and(|path| listed_path(path, &home, &root) == skill.path))
     }
 
+    /// docs/90 4.5 (docs/85 16.2): the page's main list, skills ×
+    /// providers — one row per skill in the person's and the project's
+    /// skill folders and Codex's built-ins, every provider on every row
+    /// ([`crate::skill_folders::reach`]): its own switch, "pasted", "built
+    /// in", or "not seen" with the reason. Sharing is automatic through the
+    /// private homes' links, so there is no Share control. A switch writes
+    /// the provider's switch file; it applies to sessions that start after
+    /// it. With no skill anywhere, where to put one.
     fn render_folder_skills(&self, cx: &mut Context<Self>) -> AnyElement {
         let folders = crate::skill_folders::catalog(&self.root());
         let p = cx.aui().colors;
@@ -2031,9 +2031,12 @@ impl SkillsPage {
         // The two folders Baaz itself puts skills in.
         let ours = [baaz_core::skill_packs::skills_dir(&home), std::path::Path::new(&self.root()).join(".agents/skills")];
         let mut list = v_flex().w_full();
-        for (i, skill) in folders.iter().enumerate() {
+        let query = self.query.read(cx).value().trim().to_owned();
+        let found: Vec<_> = folders.iter().filter(|skill| skills::matches(&skill.name, skill.description.as_deref(), &query)).collect();
+        for (i, skill) in found.iter().copied().enumerate() {
             let providers: Vec<aui::skills::CatalogProvider> = crate::providers::ProviderId::all()
                 .into_iter()
+                .filter(|id| crate::provider_status::provider_enabled(*id))
                 .map(|id| {
                     let wire = id.as_str();
                     let own = if lists_its_own(id) { self.own_switch(skill) } else { None };
@@ -2080,7 +2083,12 @@ impl SkillsPage {
             };
             list = list.child(div().w_full().px(px(SKILLS_ROW_INSET)).when(i > 0, |d| d.border_t_1().border_color(p.line)).child(row));
         }
-        if folders.is_empty() {
+        if found.is_empty() {
+            let none = if folders.is_empty() {
+                "No skills in your skill folders yet. A skill in ~/.agents/skills, or this project's .agents/skills, reaches every agent.".to_owned()
+            } else {
+                format!("No skills match “{query}”.")
+            };
             list = list.child(
                 div()
                     .w_full()
@@ -2088,7 +2096,7 @@ impl SkillsPage {
                     .py(px(scale::SP_3))
                     .role_in(TextRole::Body, cx)
                     .text_color(p.fg_muted)
-                    .child("No skills in your skill folders yet. A skill in ~/.agents/skills, or this project's .agents/skills, reaches every agent."),
+                    .child(none),
             );
         }
         v_flex()

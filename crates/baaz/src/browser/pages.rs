@@ -395,12 +395,10 @@ impl Harness {
         cx: &mut Context<Self>,
     ) {
         match intent {
-            WebviewIntent::FocusUrl => {
-                let key = self.browser_key(cx);
-                let state = self.browser_for(&key, false, window, cx);
-                let focus = state.read(cx).focus_handle().clone();
-                window.focus(&focus, cx);
-            }
+            // The page's own address field took the keyboard as it opened;
+            // moving it to the pane here left a typed address going nowhere
+            // (F-219).
+            WebviewIntent::FocusUrl => {}
             WebviewIntent::Screenshot => {
                 let key = self.browser_key(cx);
                 let state = self.browser_for(&key, false, window, cx);

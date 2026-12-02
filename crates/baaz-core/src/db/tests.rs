@@ -307,7 +307,7 @@ fn the_windows_snapshots_write_one_row_per_session() {
     let mut conn = super::open_memory();
     let mut front = FrontState::default();
     let mut facts = Overrides::new();
-    facts.insert("d-1".into(), SessionMeta { project: Some("p".into()), ..SessionMeta::default() });
+    facts.insert("d-1".into(), SessionMeta { project: Some("p".into()), draft: Some("{}".into()), mode: Some("onRequest".into()), effort: Some("high".into()), ..SessionMeta::default() });
     rows::save_meta(&mut conn, &mut front, facts.clone()).unwrap();
     assert!(uuid_of(&conn, "", "d-1").is_some(), "facts before a record: unattributed");
     let mut records = ProviderSessionStore::new();

@@ -194,7 +194,7 @@ pub(crate) fn write_meta(conn: &Connection, uuid: &str, meta: Option<&SessionMet
                 provider_title = NULL, first_prompt = NULL, derived_title = NULL, title_attempted = 0, pinned = 0,
                 archived = 0, hidden = 0, side_session = 0, browser_chat = 0, unread = 0, handoff_to = NULL,
                 handoff_from = NULL, handoff_from_provider = NULL, last_summary = NULL, last_ask = NULL,
-                last_error = NULL, right_state = NULL, project_id = NULL, draft = NULL
+                last_error = NULL, right_state = NULL, project_id = NULL, draft = NULL, mode = NULL, effort = NULL
              WHERE id = ?1",
             params![uuid],
         )?;
@@ -206,7 +206,7 @@ pub(crate) fn write_meta(conn: &Connection, uuid: &str, meta: Option<&SessionMet
             first_prompt = ?6, derived_title = ?7, title_attempted = ?8, pinned = ?9, archived = ?10, hidden = ?11,
             side_session = ?12, browser_chat = ?13, unread = ?14, handoff_to = ?15, handoff_from = ?16,
             handoff_from_provider = ?17, last_summary = ?18, last_ask = ?19, last_error = ?20, right_state = ?21,
-            project_id = ?22, draft = ?23
+            project_id = ?22, draft = ?23, mode = ?24, effort = ?25
          WHERE id = ?1",
         params![
             uuid,
@@ -232,6 +232,8 @@ pub(crate) fn write_meta(conn: &Connection, uuid: &str, meta: Option<&SessionMet
             right,
             m.project,
             m.draft,
+            m.mode,
+            m.effort,
         ],
     )?;
     Ok(())
@@ -261,7 +263,7 @@ pub(crate) fn write_record(conn: &Connection, uuid: &str, record: Option<&Provid
 
 const META_COLUMNS: &str = "name, handoff_title, generated_title, provider_title, first_prompt, derived_title,
     title_attempted, pinned, archived, hidden, side_session, browser_chat, unread, handoff_to, handoff_from,
-    handoff_from_provider, last_summary, last_ask, last_error, right_state, project_id, draft";
+    handoff_from_provider, last_summary, last_ask, last_error, right_state, project_id, draft, mode, effort";
 
 fn meta_from(row: &rusqlite::Row, at: usize) -> rusqlite::Result<SessionMeta> {
     let right: Option<String> = row.get(at + 19)?;
@@ -288,6 +290,8 @@ fn meta_from(row: &rusqlite::Row, at: usize) -> rusqlite::Result<SessionMeta> {
         right: right.and_then(|text| serde_json::from_str(&text).ok()),
         project: row.get(at + 20)?,
         draft: row.get(at + 21)?,
+        mode: row.get(at + 22)?,
+        effort: row.get(at + 23)?,
     })
 }
 

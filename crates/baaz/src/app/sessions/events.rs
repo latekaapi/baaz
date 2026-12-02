@@ -282,6 +282,7 @@ impl Harness {
                 self.note_pick(|defaults| {
                     defaults.note_effort(provider.as_str(), effort.clone());
                 }, cx);
+                self.keep_picks(&runtime, None, cx);
             }
             SessionEvent::ModeSelected { mode } => {
                 let (provider, workspace) = {
@@ -291,6 +292,7 @@ impl Harness {
                 let mode = *mode;
                 self.session_list.update(cx, |list, _| list.projects.note_mode(Some(&workspace), provider.as_str(), mode));
                 crate::projects::write(&self.session_list.read(cx).projects);
+                self.keep_picks(&runtime, Some(mode), cx);
             }
             // A fresh session's composer chip picked another provider:
             // nothing was ever sent, so the pick becomes the default and a
@@ -497,20 +499,44 @@ impl Harness {
     /// session's, and not the Ask a model without Auto fell back to.
     fn note_mode_used(&mut self, runtime: &Entity<SessionRuntime>, cx: &mut Context<Self>) {
         let drawn = self.active.as_ref().is_some_and(|view| view.read(cx).runtime() == runtime);
-        let (provider, workspace, mode, fell_back) = {
+        let (provider, workspace, mode) = {
             let rt = runtime.read(cx);
-            let fell_back = rt.mode() == aui_protocol::PermissionMode::PromptUnmatched && rt.mode_unavailable(aui_protocol::PermissionMode::OnRequest).is_some();
-            (rt.provider_kind(), rt.workspace_path().to_owned(), rt.mode(), fell_back)
+            (rt.provider_kind(), rt.workspace_path().to_owned(), rt.chosen_mode())
         };
-        if !drawn || fell_back || self.args.approval_mode.is_some() {
-            return;
-        }
+        let Some(mode) = mode.filter(|_| drawn && self.args.approval_mode.is_none()) else { return };
         let projects = &self.session_list.read(cx).projects;
         if projects.picks(projects.resolve(Some(&workspace), None)).mode_for(provider.as_str()).unwrap_or_default() == mode {
             return;
         }
         self.session_list.update(cx, |list, _| list.projects.note_mode(Some(&workspace), provider.as_str(), mode));
         crate::projects::write(&self.session_list.read(cx).projects);
+    }
+
+    /// F-227: the mode and effort the session stands in, kept on its own row:
+    /// what it reopens in, whatever its project's other sessions are put in
+    /// meanwhile. Nothing for an unsent draft: its first turn keeps them.
+    /// `picked` is a mode just asked for, which the provider has not reported
+    /// yet.
+    pub(super) fn keep_picks(&mut self, runtime: &Entity<SessionRuntime>, picked: Option<aui_protocol::PermissionMode>, cx: &mut Context<Self>) {
+        let (id, mode, effort) = {
+            let rt = runtime.read(cx);
+            let mode = picked.or_else(|| rt.chosen_mode()).map(|mode| crate::projects::mode_name(mode).to_owned());
+            (rt.session_id.clone(), mode, crate::projects::effort_string(rt.draft_settings().1))
+        };
+        if self.open_state.unsent.contains(&id) {
+            return;
+        }
+        let changed = self.session_list.update(cx, |list, _| {
+            let meta = list.overrides.entry(id).or_default();
+            let mode = mode.or_else(|| meta.mode.clone());
+            let changed = (&meta.mode, &meta.effort) != (&mode, &effort);
+            (meta.mode, meta.effort) = (mode, effort);
+            changed
+        });
+        // No row shows either: the store is written and nothing rejoins.
+        if changed {
+            crate::sessions::save(&self.session_list.read(cx).overrides);
+        }
     }
 
     fn on_turn_accepted(&mut self, runtime: Entity<SessionRuntime>, session_id: &str, prompt: &str, turn_id: &str, cx: &mut Context<Self>) {
@@ -525,6 +551,7 @@ impl Harness {
             self.note_mode_used(&runtime, cx);
         }
         self.open_state.admit_turn(&session_id);
+        self.keep_picks(&runtime, None, cx);
         // docs/85 14.9: a settled worker that gets a new message (a
         // comment on its diff, a correction) is working on its task again.
         if self.registry.orchestra.workers.contains_key(&session_id) {

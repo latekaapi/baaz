@@ -59,8 +59,9 @@ pub(crate) enum Allowed {
     Command,
     /// Pushes that only add.
     Push,
-    /// Messages to session `to`, while it has `mode`.
-    Message { to: String, mode: PermissionMode },
+    /// Messages to session `to`, while it has `mode`; `away` says it is
+    /// another project's, which a yes for one of this project never covers.
+    Message { to: String, mode: PermissionMode, away: bool },
     /// This command, as a project's declared check: agreed to with Always here, for
     /// the project remembers it ([`crate::project_run::Declared::Check`]).
     ProjectCheck(String),

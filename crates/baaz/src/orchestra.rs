@@ -141,6 +141,16 @@ fn mode_word(mode: aui_protocol::PermissionMode) -> &'static str {
 /// not.
 type Opened = Box<dyn FnOnce(&mut Harness, Result<String, String>, &mut Context<Harness>)>;
 
+/// Why the person decides before one session's agent wakes another.
+struct WakeAsk {
+    /// The mode the other stands in, or would open in.
+    mode: aui_protocol::PermissionMode,
+    /// It is another project's.
+    away: bool,
+    /// For the card.
+    why: String,
+}
+
 /// docs/90 6.3 (F-091, research Gap 11): `session_watch` with `notify` —
 /// watched session → the sessions waiting to be told when it next finishes
 /// a turn or is closed, each until its watch expires ([`Watches::FOR_MS`]).
@@ -1057,7 +1067,7 @@ impl Harness {
         if let Err(full) = self.room_to_wake(&call.session, &to) {
             return call.answer(Err(full));
         }
-        let Some((mode, why)) = self.why_ask_to_wake(&call.session, &call.root, &to, cx) else {
+        let Some(WakeAsk { mode, away, why }) = self.why_ask_to_wake(&call.session, &call.root, &to, cx) else {
             return self.send_between(call, to, words, cx);
         };
         let Some(caller) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
@@ -1066,7 +1076,7 @@ impl Harness {
         let title = self.shown_title(&to, cx);
         let (tx, rx) = futures::channel::oneshot::channel();
         let reply: crate::terminal::service::AskReply = Box::new(move |answer| drop(tx.send(answer)));
-        let allows = crate::session::own_ask::Allowed::Message { to: to.clone(), mode };
+        let allows = crate::session::own_ask::Allowed::Message { to: to.clone(), mode, away };
         caller.update(cx, |rt, cx| rt.ask_message(allows, &title, why, &words, reply, cx));
         cx.spawn(async move |this, cx| {
             match rx.await.unwrap_or_else(|_| Err("your session closed before the person answered: nothing was sent".to_owned())) {
@@ -1107,10 +1117,9 @@ impl Harness {
     }
 
     /// docs/90 12.3: why the person decides before `from`'s agent wakes
-    /// `to`, for the card, with `to`'s mode: it may do more than `from` may,
-    /// or it is another project's. `None` when neither, and for a sender in
+    /// `to`: it may do more than `from` may, or it is another project's. `None` when neither, and for a sender in
     /// Full access, which asks nothing anywhere.
-    fn why_ask_to_wake(&self, from: &str, root: &std::path::Path, to: &str, cx: &gpui::App) -> Option<(aui_protocol::PermissionMode, String)> {
+    fn why_ask_to_wake(&self, from: &str, root: &std::path::Path, to: &str, cx: &gpui::App) -> Option<WakeAsk> {
         let list = self.session_list.read(cx);
         let own_mode = self.registry.find_runtime(self.active.as_ref(), from, cx).map_or(aui_protocol::PermissionMode::DenyUnmatched, |rt| rt.read(cx).mode());
         if own_mode == aui_protocol::PermissionMode::AllowAll {
@@ -1127,13 +1136,10 @@ impl Harness {
             None => {
                 let folder = record.and_then(|record| record.workspace.clone());
                 let provider = record.and_then(|record| ProviderId::parse_known(&record.provider));
-                let mode = provider.map(|provider| self.provider_open_mode(provider, folder.as_deref(), meta_project(to).as_deref(), cx));
+                let mode = provider.map(|provider| self.kept_mode(to, provider, folder.as_deref(), meta_project(to).as_deref(), cx));
                 (folder, mode.unwrap_or(aui_protocol::PermissionMode::AllowAll))
             }
         };
-        if core::permission_rank(mode) > core::permission_rank(own_mode) {
-            return Some((mode, format!("That session is in {}, this one in {}: it can do things this one would have to ask you about.", mode_word(mode), mode_word(own_mode))));
-        }
         let project = |id: &str, folder: Option<&str>| {
             let row = list.sessions.iter().find(|row| row.id == id).and_then(|row| row.project.clone());
             row.or_else(|| {
@@ -1146,7 +1152,12 @@ impl Harness {
         let root = root.to_string_lossy();
         let (ours, theirs) = (project(from, Some(&root)), project(to, folder.as_deref()));
         let same = if ours.is_none() && theirs.is_none() { folder.as_deref() == Some(&*root) } else { ours == theirs };
-        (!same).then(|| (mode, "That session is in another project: the message starts work there.".to_owned()))
+        let why = match (core::permission_rank(mode) > core::permission_rank(own_mode), same) {
+            (true, _) => format!("That session is in {}, this one in {}: it can do things this one would have to ask you about.", mode_word(mode), mode_word(own_mode)),
+            (false, false) => "That session is in another project: the message starts work there.".to_owned(),
+            (false, true) => return None,
+        };
+        Some(WakeAsk { mode, away: !same, why })
     }
 
     /// Open a listed session without showing it; `then` hears its live id.
@@ -1165,7 +1176,7 @@ impl Harness {
             return then(self, Err(format!("Baaz has no record of session {session}")), cx);
         };
         let project = self.session_list.read(cx).overrides.get(session).and_then(|meta| meta.project.clone());
-        let mode = self.provider_open_mode(provider, record.workspace.as_deref(), project.as_deref(), cx);
+        let mode = self.kept_mode(session, provider, record.workspace.as_deref(), project.as_deref(), cx);
         crate::baaz_log!("orchestra: {session} is not open; opening it in the background for a message");
         self.registry.orchestra.opening.insert(session.to_owned(), vec![Box::new(then)]);
         let session = session.to_owned();
@@ -1407,7 +1418,7 @@ impl Harness {
                             // docs/90 12.3: a watched session that was given
                             // more than its lead has is the person's again.
                             let root = std::path::Path::new(&root);
-                            if let Some((_, why)) = task.watched.then(|| this.why_ask_to_wake(&task.lead_session, root, &worker, cx)).flatten() {
+                            if let Some(WakeAsk { why, .. }) = task.watched.then(|| this.why_ask_to_wake(&task.lead_session, root, &worker, cx)).flatten() {
                                 return Err(refuse(Refusal::new(Code::MorePermitted, format!("{why} Use session_send, which asks the person"))));
                             }
                             this.deliver_from(&task.lead_session, &worker, &words, cx)
@@ -1448,7 +1459,7 @@ impl Harness {
             };
             // docs/90 12.3: a lead steers its tasks as their lead, so a
             // session it may not wake by itself does not become one.
-            if let Some((_, why)) = self.why_ask_to_wake(&call.session, &call.root, session, cx) {
+            if let Some(WakeAsk { why, .. }) = self.why_ask_to_wake(&call.session, &call.root, session, cx) {
                 return call.answer(Err(refuse(Refusal::new(Code::MorePermitted, format!("{why} It cannot become your task: watch it with notify, or send it a message with session_send, which asks the person")))));
             }
             let rt = runtime.read(cx);
