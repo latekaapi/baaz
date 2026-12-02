@@ -87,6 +87,7 @@ impl Harness {
             "changes_read" => self.changes_read_call(call, cx),
             "changes_revert" => self.changes_revert_call(call, cx),
             "changes_commit" => self.changes_commit_call(call, cx),
+            "skills_add" => self.skills_add_call(call, cx),
             "changes_comment" => {
                 let outcome = self.changes_comment(&call.session, &call.root, &call.params, cx);
                 call.answer(outcome);
@@ -104,7 +105,7 @@ impl Harness {
     }
 
     /// The id of the session on screen, if any.
-    fn session_in_front(&self, cx: &gpui::App) -> Option<String> {
+    pub(crate) fn session_in_front(&self, cx: &gpui::App) -> Option<String> {
         self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone())
     }
 

@@ -446,7 +446,7 @@ type BrowserTabsHook = Box<dyn Fn(&mut App, TabsCall) + Send + Sync>;
 /// The pane tools (docs/85 13.1–13.4, W4): show something in the right
 /// pane, read or act on Changes. The harness answers them: it owns the
 /// pane, the sessions and their checkpoints.
-pub const PANE_TOOL_NAMES: [&str; 6] = ["pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status"];
+pub const PANE_TOOL_NAMES: [&str; 7] = ["pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status", "skills_add"];
 
 /// A pane tool's call, answered by the harness. `session` is the bridge's
 /// (rule 20), resolved to the lane's current id; `root` its project root.

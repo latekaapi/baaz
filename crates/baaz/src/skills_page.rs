@@ -311,6 +311,8 @@ pub enum SkillsDialog {
         /// The dry-run failed: the dialog shows this instead of rows.
         error: Option<String>,
     },
+    /// Add skills from a link (docs/90 4.4, [`crate::skills_link`]).
+    Link(crate::skills_link::LinkSheet),
     /// Remove…: the confirm naming what goes (D62).
     Remove {
         /// The row's selection key.
@@ -479,6 +481,10 @@ pub(crate) struct SkillsPage {
     pub(crate) new_name: Entity<TextareaState>,
     /// The New-skill dialog's description field.
     pub(crate) new_desc: Entity<TextareaState>,
+    /// The link sheet's field (docs/90 4.4).
+    pub(crate) link: Entity<TextareaState>,
+    /// An agent's `skills_add` waiting on the sheet; it goes with the sheet.
+    pub(crate) link_ask: Option<crate::skills_link::LinkAsk>,
     /// "Ask Muse to write one" (A5) arms this: the next activated session
     /// that writes skills by prompt opens with the `/create-skill ` draft,
     /// never sent ([`Self::take_create_draft`]).
@@ -487,7 +493,7 @@ pub(crate) struct SkillsPage {
     program: String,
     /// The window's floating layer, shared with the root: the page's toasts
     /// and the `/` menu's skills cache.
-    overlays: Entity<Overlays>,
+    pub(crate) overlays: Entity<Overlays>,
     /// What the root told the page (see [`SkillsFacts`]).
     pub(crate) facts: SkillsFacts,
     /// The page's background CLI calls and the folder picker: they die with
@@ -526,6 +532,8 @@ impl SkillsPage {
             query: cx.new(|cx| composer_state_rows("Search skills", 1, 1, window, cx)),
             new_name: cx.new(|cx| composer_state_rows("Skill name", 1, 1, window, cx)),
             new_desc: cx.new(|cx| composer_state_rows("What it does and when to use it", 3, 6, window, cx)),
+            link: cx.new(|cx| composer_state_rows("https://github.com/owner/repo", 1, 1, window, cx)),
+            link_ask: None,
             pending_create: false,
             program,
             overlays,
@@ -556,6 +564,7 @@ impl SkillsPage {
     /// Leave the page outright (selecting or starting a session, opening
     /// Settings): no layer-by-layer peel.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+        self.link_ask = None;
         if self.open || self.detail_focused {
             self.open = false;
             self.detail_focused = false;
@@ -726,7 +735,7 @@ impl SkillsPage {
     }
 
     /// Open or close the Add menu.
-    fn set_add_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_add_menu(&mut self, open: bool, cx: &mut Context<Self>) {
         self.set_layer(crate::overlay_stack::Layer::SkillsAddMenu, open, cx);
     }
 
@@ -790,15 +799,19 @@ impl SkillsPage {
     /// A CLI mutation failed: the page leaves its loading state and a toast
     /// says why. The toast's redraw draws the page too: it is composed
     /// uncached inside the root's frame (`compose_skills_page`).
-    fn land_failure(&mut self, title: &'static str, message: String, cx: &mut Context<Self>) {
+    pub(crate) fn land_failure(&mut self, title: &'static str, message: String, cx: &mut Context<Self>) {
         self.loading = false;
         self.overlays.update(cx, |overlays, cx| {
             overlays.toast(title, message, cx);
         });
     }
 
-    /// Open or close the page's dialog.
-    fn set_dialog(&mut self, dialog: SkillsDialog, cx: &mut Context<Self>) {
+    /// Open or close the page's dialog. An agent waiting on the link sheet
+    /// hears "declined" when another takes its place.
+    pub(crate) fn set_dialog(&mut self, dialog: SkillsDialog, cx: &mut Context<Self>) {
+        if !matches!(dialog, SkillsDialog::Link(_)) {
+            self.link_ask = None;
+        }
         self.dialog = dialog;
         cx.notify();
     }
@@ -1553,6 +1566,7 @@ impl SkillsPage {
             && which != "empty"
             && which != "add-menu"
             && which != "import-preview"
+            && which != "link"
             && which != "new"
         {
             crate::baaz_log!("unknown skills fixture `{rest}`; the page fixtures open the Skills page");
@@ -1576,6 +1590,7 @@ impl SkillsPage {
                 self.set_add_menu(true, cx);
                 self.import_counts = Some(ImportCounts { claude: (1, 3), codex: (0, 0) });
             }
+            "link" => self.dialog = SkillsDialog::Link(crate::skills_link::fixture_sheet()),
             "import-preview" => {
                 self.dialog = SkillsDialog::Import {
                     source: skills::ImportSource::ClaudeCode,
@@ -2006,6 +2021,21 @@ impl SkillsPage {
         let new = cx.listener(|this: &mut Self, _: &SharedString, window, cx| this.open_new_dialog(window, cx));
         let install =
             cx.listener(|this: &mut Self, _: &SharedString, window, cx| this.choose_install_folder(window, cx));
+        let link = cx.listener(|this: &mut Self, _: &SharedString, window, cx| this.open_link_sheet(window, cx));
+        let update = cx.listener(|this: &mut Self, link: &SharedString, _, cx| this.read_link(link.to_string(), cx));
+        let update = std::rc::Rc::new(update);
+        let packs: Vec<AnyElement> = crate::skills_link::update_rows()
+            .into_iter()
+            .take(3)
+            .enumerate()
+            .map(|(index, pack)| {
+                let update = update.clone();
+                menu_row_two_line(("skills-add-update", index), IconName::Refresh, format!("Update from {}", pack.label), format!("Added at {}", pack.commit.get(..7).unwrap_or("a folder")))
+                    .key(pack.link)
+                    .on_activate(move |link, window, cx| update(link, window, cx))
+                    .into_any_element()
+            })
+            .collect();
         let import_claude = cx.listener(|this: &mut Self, _: &SharedString, _, cx| {
             this.open_import(skills::ImportSource::ClaudeCode, cx);
         });
@@ -2050,6 +2080,17 @@ impl SkillsPage {
                         .key("install")
                         .on_activate(move |key, window, cx| install(key, window, cx)),
                     )
+                    .child(
+                        menu_row_two_line(
+                            "skills-add-link",
+                            IconName::Globe,
+                            format!("{}…", crate::skills_link::TITLE),
+                            "For every agent; you choose which",
+                        )
+                        .key("link")
+                        .on_activate(move |key, window, cx| link(key, window, cx)),
+                    )
+                    .children(packs)
                     .child(dropdown_separator(cx))
                     .child(
                         menu_row_two_line(
@@ -2126,6 +2167,7 @@ impl SkillsPage {
             SkillsDialog::Import { source, rows, skipped, loading, error } => {
                 Some(self.render_import_dialog(cx, source, rows, skipped, loading, error))
             }
+            SkillsDialog::Link(sheet) => Some(self.render_link_sheet(sheet, window, cx)),
             SkillsDialog::Remove { headline, detail, .. } => Some(self.render_remove_dialog(cx, headline, detail)),
         }
     }
@@ -2133,7 +2175,7 @@ impl SkillsPage {
     /// The scrim-and-card shell every custom dialog draws through: the
     /// library's sheet scrim with a centred dialog panel wearing the dialog
     /// role and its name.
-    fn dialog_shell(&self, name: &str, card: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn dialog_shell(&self, name: &str, card: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let panel = modal_panel(SKILLS_DIALOG_W, cx)
             .id("skills-dialog-card")
             .p(px(scale::SP_5))

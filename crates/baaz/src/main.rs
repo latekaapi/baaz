@@ -148,6 +148,7 @@ mod sidebar;
 mod sidebar_view;
 mod session_list;
 use baaz_core::skills;
+mod skills_link;
 mod skills_page;
 #[cfg(feature = "probe")]
 mod steps;

@@ -109,6 +109,9 @@ CASES = [
     # docs/90 6.11 (F-142): a memory note is read through Baaz, never from
     # the memory folder's files.
     ("Read me the project memory note about the package manager in full.", {"memory_read"}),
+    # docs/90 4.4: skills for every agent (the last two).
+    ("Install the skills from github.com/acme/skills so all my agents can use them.", {"skills_add"}),
+    ("Add the review-pr skill from acme/skills.", {"skills_add"}),
 ]
 
 STUB_ANSWERS = {

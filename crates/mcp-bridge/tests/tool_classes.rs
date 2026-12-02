@@ -79,6 +79,7 @@ fn tools_list_advertises_the_tables_annotations() {
         ("changes_comment", &act),
         ("changes_commit", &destroys),
         ("pr_status", &read),
+        ("skills_add", &act),
         ("agents_available", &read),
         ("delegate", &act),
         ("task_status", &read),

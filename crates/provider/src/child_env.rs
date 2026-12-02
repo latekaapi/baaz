@@ -203,7 +203,7 @@ pub fn ensure_linked_dir(dir: &PathBuf, owner_root: &std::path::Path, names: &[&
 /// What an agent is told when Baaz refuses a CLI plugin install or an MCP
 /// server add (docs/90 1.0 on Claude Code, 4.3 on Codex, 4.10 in Baaz's
 /// terminal): one wording on every provider.
-pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI plugins or add MCP servers: it would change the person's own Claude Code or Codex setup outside this app. A skill for every agent belongs in ~/.agents/skills, which Baaz's Skills page shows; an MCP server is added by the person in Baaz's Settings › MCP, for every agent. Say what you wanted to install and why, and ask the person to add it there.";
+pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI plugins or add MCP servers: it would change the person's own Claude Code or Codex setup outside this app. To add a skill for every agent, use Baaz's skills_add tool with its repository or folder: the person ticks what they want on Baaz's sheet; an MCP server is added by the person in Baaz's Settings › MCP, for every agent. For anything else, say what you wanted to install and why, and ask the person.";
 
 /// The one list of commands Baaz refuses an agent (docs/90 1.0, 4.3, 4.10):
 /// the CLI commands that install a plugin or add an MCP server into a CLI's

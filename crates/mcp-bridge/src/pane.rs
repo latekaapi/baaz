@@ -17,10 +17,11 @@ pub const INSTRUCTIONS: &str = "To show the person something — a file at a lin
     pane\" is pane_show view=terminal). Call Baaz's tools by the names you were given, and say a tool worked only after \
     it returned without an error. changes_read tells what changed (all \
     changes, this session, the last turn, a turn); changes_revert, changes_comment and changes_commit act through the \
-    pane so the person sees it; pr_status reads the pull request's state, checks and review comments.";
+    pane so the person sees it; pr_status reads the pull request's state, checks and review comments. \
+    To install a skill or a skill pack use skills_add, which adds it for every agent; never a CLI plugin install.";
 
 /// The tools, in contract order.
-pub const PANE_TOOL_NAMES: [&str; 6] = ["pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status"];
+pub const PANE_TOOL_NAMES: [&str; 7] = ["pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status", "skills_add"];
 
 const SCOPE: &str = "all (the working tree against HEAD, the default), session (since this session began), last_turn, or turn_<n>.";
 
@@ -94,10 +95,21 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
              request\". Read-only.",
             json!({"type": "object", "properties": {}}),
         ),
+        def(
+            "skills_add",
+            "Add skills for every agent (Claude Code, Codex, Muse …) from a git repository, a GitHub folder, owner/repo or a \
+             folder on this Mac — use this instead of a plugin install, an installer command, or writing a skills folder \
+             yourself. Baaz lists what it holds and the person ticks what they want; the answer says which were added, or that \
+             they declined. Use for \"install this skill\", \"add these skills so all my agents can use them\", \"get the X \
+             skill from this repo\". Waits for the person.",
+            json!({"type": "object", "required": ["source"], "properties": {
+                "source": {"type": "string", "description": "https://…, git@host:owner/repo, owner/repo, or a folder's absolute path."},
+            }}),
+        ),
     ]
 }
 
-/// Register the six tools, each forwarded over the terminal socket.
+/// Register the seven tools, each forwarded over the terminal socket.
 pub fn register_pane_tools(registry: &mut ToolRegistry, target: &TerminalTarget) {
     for (name, description, schema) in tool_defs() {
         let target = target.clone();
@@ -115,7 +127,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_six_tools_are_declared_in_order_with_their_phrases() {
+    fn the_seven_tools_are_declared_in_order_with_their_phrases() {
         let defs = tool_defs();
         let names: Vec<&str> = defs.iter().map(|(name, _, _)| name.as_str()).collect();
         assert_eq!(names, PANE_TOOL_NAMES);
@@ -126,5 +138,6 @@ mod tests {
         assert!(defs[1].1.contains("what did the last turn change"));
         assert!(defs[4].1.contains("commit and push"));
         assert_eq!(defs[3].2["required"], json!(["path", "line", "text"]));
+        assert!(defs[6].1.contains("so all my agents can use them") && defs[6].1.contains("instead of a plugin install"));
     }
 }

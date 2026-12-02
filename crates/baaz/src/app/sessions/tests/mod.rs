@@ -33,4 +33,5 @@ mod page_moves;
 mod pane_shows;
 mod search_lands;
 mod shell_line;
+mod skills_link;
 mod small_things;

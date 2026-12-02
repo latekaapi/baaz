@@ -761,6 +761,8 @@ ENTRIES = {
     # agree.
     # Muse is connected in the add-menu entry, so its own "Ask Muse to write
     # one" row (shown only while Muse is connected) is in the capture.
+    "skills-add-link":      {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "skills:link"]},
     "skills-add-menu":      {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "skills:add-menu"],
                              "env": {"BAAZ_PROVIDER_STATUS_SCRIPT":

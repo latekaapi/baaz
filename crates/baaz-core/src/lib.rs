@@ -74,6 +74,7 @@ pub mod sessions;
 pub mod shell_line;
 pub mod sidebar;
 pub mod skill_catalog;
+pub mod skill_packs;
 pub mod skills;
 pub mod store;
 pub mod tasks;

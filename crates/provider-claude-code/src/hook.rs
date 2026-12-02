@@ -369,6 +369,6 @@ mod tests {
         assert_eq!(before_command("not json"), None);
         assert_eq!(before_command(r#"{"tool_name":"Read","tool_input":{"file_path":"/x"}}"#), None);
         let refusal = before_command(r#"{"tool_input":{"command":"claude plugin install x"}}"#).expect("denied");
-        assert!(refusal.contains("Skills page"), "{refusal}");
+        assert!(refusal.contains("skills_add"), "{refusal}");
     }
 }

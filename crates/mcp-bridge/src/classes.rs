@@ -80,7 +80,7 @@ const fn consent(name: &'static str, destructive: bool) -> ToolEntry {
 
 /// Every tool the bridge registers, by family in contract order. Named,
 /// never defaulted: a new tool has no class until it is listed here.
-pub const TOOL_TABLE: [ToolEntry; 53] = [
+pub const TOOL_TABLE: [ToolEntry; 54] = [
     // The terminal.
     read("terminal_list"),
     act("terminal_open"),
@@ -123,6 +123,8 @@ pub const TOOL_TABLE: [ToolEntry; 53] = [
     act("changes_comment"),
     destructive_act("changes_commit"),
     read("pr_status"),
+    // The person ticks what is added on Baaz's own sheet (docs/90 4.4).
+    consent("skills_add", false),
     // Orchestration.
     read("agents_available"),
     act("delegate"),
