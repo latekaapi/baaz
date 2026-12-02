@@ -930,6 +930,16 @@ impl SettingsPage {
         step
     }
 
+    /// macOS's answer about Baaz's notifications changed (docs/90 9.10,
+    /// F-153): whichever read brought it — the launch's request, the page
+    /// opening, Baaz becoming active — Settings › Notifications draws it
+    /// when it stands open. The page's one writer of that answer's redraw.
+    pub(crate) fn macos_answered(&mut self, cx: &mut Context<Self>) {
+        if self.state.open && self.state.section == "notifications" {
+            cx.notify();
+        }
+    }
+
     #[cfg(feature = "probe")]
     /// Open a provider card's Details (the `details:` step verb).
     pub(crate) fn open_details(&mut self, id: ProviderId, cx: &mut Context<Self>) {
@@ -2341,9 +2351,11 @@ impl SettingsPage {
             settings_row(NOTIFICATIONS_OFF)
                 .description("Baaz's switches below take effect once macOS allows them.")
                 .control(
-                    button("settings-notifications-open-system", "Open System Settings")
-                        .accessibility_label("Open the Notifications settings for Baaz in System Settings")
-                        .on_click(|_, _, cx| cx.open_url(&notification_settings_url())),
+                    div().debug_selector(|| "settings-notifications-open-system".into()).child(
+                        button("settings-notifications-open-system", "Open System Settings")
+                            .accessibility_label("Open the Notifications settings for Baaz in System Settings")
+                            .on_click(|_, _, cx| cx.open_url(&notification_settings_url())),
+                    ),
                 )
                 .into_any_element()
         });
@@ -2841,15 +2853,10 @@ impl Harness {
             self.refresh_account_usage(cx);
         }
         // Settings › Notifications reads macOS's answer afresh (docs/90
-        // 9.6); it lands on macOS's thread, so the page draws again a beat
-        // later to show it.
+        // 9.6); it lands on macOS's thread, and a change redraws the page
+        // through [`SettingsPage::macos_answered`] (docs/90 9.10).
         if self.settings_page.read(cx).state.section == "notifications" {
             crate::attention::refresh_authorization();
-            let page = self.settings_page.downgrade();
-            self.tasks.push(cx.spawn(async move |_, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
-                let _ = page.update(cx, |_, cx| cx.notify());
-            }));
         }
         // Settings replaces the Skills page as it does the transcript.
         self.leave_skills(cx);

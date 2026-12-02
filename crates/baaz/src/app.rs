@@ -1088,6 +1088,20 @@ impl Harness {
                 }
             }
         }));
+        // macOS's answer about Baaz's notifications changed (docs/90 9.10,
+        // F-153): it lands on macOS's thread; Settings › Notifications
+        // draws it here, on the window's.
+        let mut notify_auth = crate::attention::authorization_channel();
+        this.tasks.push(cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while notify_auth.next().await.is_some() {
+                while notify_auth.try_recv().is_ok() {}
+                let redrawn = this.update(cx, |this, cx| this.settings_page.update(cx, |page, cx| page.macos_answered(cx)));
+                if redrawn.is_err() {
+                    return;
+                }
+            }
+        }));
         // Typing in the rename field redraws the row being renamed — in the
         // sidebar pane, which owns that element, as well as here for the
         // header title that shares the field.

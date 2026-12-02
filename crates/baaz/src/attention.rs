@@ -189,11 +189,78 @@ impl NotifyAuth {
 /// global: macOS answers on a thread of its own, where no `App` is.
 static AUTHORIZATION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// Tests that move the process-wide answer take this first.
+#[cfg(test)]
+pub(crate) static AUTH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Who wants to hear that macOS's answer changed ([`authorization_channel`]).
+/// Each kept with the thread that listens: under test, a send reaches only
+/// its own thread's windows (another test's window runs on its own
+/// scheduler); live, macOS's thread reaches the window's.
+#[allow(clippy::type_complexity)]
+static AUTH_LISTENERS: std::sync::Mutex<Vec<(std::thread::ThreadId, futures::channel::mpsc::UnboundedSender<NotifyAuth>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Store macOS's answer; a change is logged and told to every listener
+/// (the window, which redraws Settings › Notifications: the answer lands
+/// on macOS's thread, where nothing can redraw).
 fn set_authorization(auth: NotifyAuth) {
     let before = AUTHORIZATION.swap(auth.code(), std::sync::atomic::Ordering::Relaxed);
     if before != auth.code() {
         crate::baaz_log!("notifications: macOS says {auth:?}");
+        if let Ok(mut listeners) = AUTH_LISTENERS.lock() {
+            let here = std::thread::current().id();
+            listeners.retain(|(thread, listener)| {
+                if cfg!(test) && *thread != here {
+                    return !listener.is_closed();
+                }
+                listener.unbounded_send(auth).is_ok()
+            });
+        }
     }
+}
+
+/// One message per change of macOS's answer about Baaz's notifications
+/// ([`Notifier::authorization`]), whichever read brought it: the launch's
+/// request, Settings › Notifications opening, Baaz becoming active.
+pub(crate) fn authorization_channel() -> futures::channel::mpsc::UnboundedReceiver<NotifyAuth> {
+    let (sender, receiver) = futures::channel::mpsc::unbounded();
+    if let Ok(mut listeners) = AUTH_LISTENERS.lock() {
+        listeners.push((std::thread::current().id(), sender));
+    }
+    receiver
+}
+
+/// The launch's permission request answered (docs/90 9.10, F-153): a
+/// grant is Allowed; a refusal — the person's, or macOS's own with an
+/// error (an app it will not let post) — is Off at once, so the page says
+/// so even when the settings read that follows brings nothing it can place.
+/// That read then tells a refusal from a pending alert.
+pub(crate) fn request_answered(granted: bool, error: bool) {
+    crate::baaz_log!(
+        "notifications: permission {}{}",
+        if granted { "granted" } else { "not granted" },
+        if error { " (error)" } else { "" }
+    );
+    if granted {
+        set_authorization(NotifyAuth::Allowed);
+    } else {
+        set_authorization(NotifyAuth::Denied);
+        refresh_authorization();
+    }
+}
+
+/// A settings read answered with `status` (`None`: no settings object).
+/// Only an answer it can place is stored: a status it does not know never
+/// overwrites what the request said (F-153: live, the refused request was
+/// followed by nothing the page could show).
+fn settings_answered(status: Option<isize>) {
+    let auth = status.map(NotifyAuth::from_status).unwrap_or(NotifyAuth::Unknown);
+    if auth == NotifyAuth::Unknown {
+        crate::baaz_log!("notifications: macOS's settings read said nothing usable ({status:?})");
+        return;
+    }
+    set_authorization(auth);
 }
 
 impl Notifier {
@@ -398,7 +465,7 @@ fn ask_permission() {
         use objc2::msg_send;
         // SAFETY: Foundation and UserNotifications calls from the main
         // thread; every object is checked for nil before use, and the
-        // completion block only logs.
+        // completion block hands the answer on ([`request_answered`]).
         unsafe {
             let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
             if bundle.is_null() {
@@ -414,18 +481,7 @@ fn ask_permission() {
                 return;
             }
             let done = block2::RcBlock::new(|granted: Bool, error: *mut AnyObject| {
-                crate::baaz_log!(
-                    "notifications: permission {}{}",
-                    if granted.as_bool() { "granted" } else { "not granted" },
-                    if error.is_null() { "" } else { " (error)" }
-                );
-                // A grant is the answer; anything else is read back from
-                // the settings, which tell a refusal from a pending alert.
-                if granted.as_bool() {
-                    set_authorization(NotifyAuth::Allowed);
-                } else {
-                    refresh_authorization();
-                }
+                request_answered(granted.as_bool(), !error.is_null());
             });
             // UNAuthorizationOptionSound | UNAuthorizationOptionAlert, the
             // same options gpui asks for.
@@ -467,11 +523,11 @@ pub(crate) fn refresh_authorization() {
                 return;
             }
             let done = block2::RcBlock::new(|settings: *mut AnyObject| {
-                if settings.is_null() {
-                    return;
-                }
-                let status: isize = msg_send![settings, authorizationStatus];
-                set_authorization(NotifyAuth::from_status(status));
+                let status = (!settings.is_null()).then(|| {
+                    let status: isize = msg_send![settings, authorizationStatus];
+                    status
+                });
+                settings_answered(status);
             });
             let _: () = msg_send![center, getNotificationSettingsWithCompletionHandler: &*done];
         }
@@ -632,6 +688,7 @@ mod tests {
     /// nothing. The stubbed answer is what the page reads.
     #[test]
     fn macos_saying_no_or_nothing_reads_as_off() {
+        let _auth = super::AUTH_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(NotifyAuth::from_status(0), NotifyAuth::NotAsked);
         assert_eq!(NotifyAuth::from_status(1), NotifyAuth::Denied);
         assert_eq!(NotifyAuth::from_status(2), NotifyAuth::Allowed);
