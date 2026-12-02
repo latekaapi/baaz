@@ -1130,7 +1130,9 @@ impl Harness {
         if menu_open {
             let rows = crate::right_page::recent_rows(page);
             let width = page.page_rect().map(|r| f32::from(r.size.width)).unwrap_or(400.0);
-            let menu = crate::right_page::recent_menu(&rows, crate::right_page::recent_menu_room(true, width), self.right_pane.downgrade());
+            let offers = self.right_pane.read(cx).facts.page_offers;
+            let tools = crate::right_page::menu_tools(&state, offers, true, width, self.right_pane.downgrade(), cx);
+            let menu = crate::right_page::recent_menu(&rows, crate::right_page::recent_menu_room(true, width), self.right_pane.downgrade(), tools);
             let close = cx.listener(|this: &mut Self, _: &gpui::MouseDownEvent, _, cx| {
                 this.right_pane.update(cx, |pane, cx| pane.set_page_menu(false, cx));
             });
@@ -1174,9 +1176,22 @@ impl Harness {
             };
             let clear = act(aui::workbench::AnnotatorAction::Clear);
             let send = act(aui::workbench::AnnotatorAction::Send);
+            // A tray row selects its pin, scrolls the page to it and opens
+            // its note (docs/90 8.6, F-049: the row did nothing).
+            let pick: aui::workbench::NotePick = {
+                let state = state.clone();
+                std::rc::Rc::new(move |position, _, cx: &mut App| {
+                    let state = state.clone();
+                    if let Some(main) = main {
+                        let _ = main.update(cx, move |_, _, cx| {
+                            let _ = state.update(cx, |s, cx| s.annotator_action(aui::workbench::AnnotatorAction::Select(position), cx));
+                        });
+                    }
+                })
+            };
             // Under 360 the footer cannot hold the hint and "Send N to <agent>".
             let compact = page.page_rect().is_some_and(|r| f32::from(r.size.width) < 360.0);
-            return Some(aui::workbench::notes_panel("page-float-notes", &notes, name, Some(clear), Some(send), compact, cx).into_any_element());
+            return Some(aui::workbench::notes_panel_with("page-float-notes", &notes, name, Some(clear), Some(send), Some(pick), compact, cx).into_any_element());
         }
         self.render_agent_line(window, cx)
     }

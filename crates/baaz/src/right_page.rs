@@ -4,7 +4,7 @@
 //! or crashed page. The pill and the notes panel float over the native page
 //! in their own window (`overlay.rs`, `OverlayKind::PageFloat`).
 
-use aui::workbench::{address_field_frame, no_page_state, page_error_state, recent_pages_menu, state_block, RecentRow};
+use aui::workbench::{address_field_frame, no_page_state, page_error_state, state_block, RecentRow};
 use aui_webview::WebviewState;
 use aui_icons::IconName;
 use aui_tokens::ActiveAui;
@@ -178,7 +178,7 @@ pub(crate) fn recent_menu_room(merged: bool, width: f32) -> f32 {
 /// The menu drawn inside the window, for a page that is not a native view
 /// (the scripted page captures and tests run); a native page gets it in its
 /// overlay window ([`crate::overlay`]), since it draws above gpui.
-pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState>>, cache: &crate::right::RightCache, width: f32, merged: bool, cx: &mut Context<RightPane>) -> Option<AnyElement> {
+pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState>>, offers: aui::workbench::PageNavExtras, cache: &crate::right::RightCache, width: f32, merged: bool, cx: &mut Context<RightPane>) -> Option<AnyElement> {
     let state = state?;
     // In the window unless a live native page is showing (that one gets the
     // overlay window): a covered page — its error page, say — hides it.
@@ -186,16 +186,44 @@ pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState
     if !open || native_showing {
         return None;
     }
-    let menu = recent_menu(&recent_rows(state.read(cx)), recent_menu_room(merged, width), cx.weak_entity());
+    let tools = menu_tools(state, offers, merged, width, cx.weak_entity(), cx);
+    let menu = recent_menu(&recent_rows(state.read(cx)), recent_menu_room(merged, width), cx.weak_entity(), tools);
     let close = cx.listener(|this: &mut RightPane, _: &gpui::MouseDownEvent, _, cx| this.set_page_menu(false, cx));
     let (left, top) = recent_menu_seat(merged, width);
     Some(div().absolute().left(px(left)).top(px(top)).on_mouse_down_out(close).child(menu).into_any_element())
 }
 
+/// What the page menu carries above Recent pages (docs/90 8.6, F-049): under
+/// the compact width the nav row's Annotate, Screenshot, Send page and Keep
+/// this tab stand here behind its `⋯` (under the narrow width Open in
+/// Browse too); a row runs the same action its button would, through the
+/// page. `None` when the row has room for them.
+pub(crate) fn menu_tools(state: &Entity<WebviewState>, offers: aui::workbench::PageNavExtras, merged: bool, width: f32, pane: gpui::WeakEntity<RightPane>, cx: &gpui::App) -> Option<aui::workbench::PageMenuTools> {
+    let row = width - aui::workbench::PANE_CONTROLS_W;
+    if !merged || !aui::workbench::page_nav_compact(row) {
+        return None;
+    }
+    let page = state.clone();
+    Some(aui::workbench::PageMenuTools {
+        annotating: state.read(cx).annotating(),
+        extras: offers,
+        // Under the narrow width the `⋯` took Open in Browse's seat.
+        open_in_browse: aui::workbench::page_nav_narrow(row),
+        on_action: std::rc::Rc::new(move |action, window, cx| {
+            let _ = pane.update(cx, |this, cx| this.set_page_menu(false, cx));
+            let intent = page.update(cx, |page, cx| page.nav_action(action, window, cx));
+            if let Some(intent) = intent {
+                let _ = pane.update(cx, |_, cx| cx.emit(crate::right_pane::RightPaneEvent::BrowserIntent(intent)));
+            }
+        }),
+    })
+}
+
 /// The menu itself, its rows wired to the session's page through the pane
 /// (in the main window or the Page float's own): a row opens its address,
-/// its ✕ takes it off the list, "Close page" closes the page.
-pub(crate) fn recent_menu(rows: &[RecentRow], width: f32, pane: gpui::WeakEntity<RightPane>) -> AnyElement {
+/// its ✕ takes it off the list, "Close page" closes the page; `tools` (see
+/// [`menu_tools`]) lead it under the compact width.
+pub(crate) fn recent_menu(rows: &[RecentRow], width: f32, pane: gpui::WeakEntity<RightPane>, tools: Option<aui::workbench::PageMenuTools>) -> AnyElement {
     let (open, remove, close) = (pane.clone(), pane.clone(), pane);
     let pick = std::rc::Rc::new(move |index: usize, _: &mut Window, cx: &mut gpui::App| {
         let _ = open.update(cx, |this, cx| this.open_recent_page(index, cx));
@@ -206,7 +234,7 @@ pub(crate) fn recent_menu(rows: &[RecentRow], width: f32, pane: gpui::WeakEntity
     let close_page = std::rc::Rc::new(move |_: &mut Window, cx: &mut gpui::App| {
         let _ = close.update(cx, |this, cx| this.close_page(cx));
     });
-    recent_pages_menu("right-page-recent", rows, width, pick, forget, close_page).into_any_element()
+    aui::workbench::page_menu("right-page-recent", tools, rows, width, pick, forget, close_page).into_any_element()
 }
 
 /// The Page screen's body.
@@ -249,15 +277,21 @@ pub(crate) fn page_body(
         .on_intent(move |intent, _window, cx| {
             let _ = weak.update(cx, |_, cx| cx.emit(crate::right_pane::RightPaneEvent::BrowserIntent(intent)));
         });
-    if has_recent {
+    let toggle_menu = {
         let weak = cx.weak_entity();
-        pane = pane.recent_pages(menu_open, move |_, cx| {
+        move |_: &mut Window, cx: &mut gpui::App| {
             let _ = weak.update(cx, |this, cx| {
                 let open = !this.page_menu_open(cx);
                 this.set_page_menu(open, cx);
             });
-        });
+        }
+    };
+    if has_recent {
+        pane = pane.recent_pages(menu_open, toggle_menu.clone());
     }
+    // Under the compact width the row's `⋯` opens the same menu, which then
+    // leads with the tools the row had no room for (docs/90 8.6).
+    pane = pane.page_menu(toggle_menu);
     if let Some(controls) = controls.take() {
         pane = pane.trailing(controls);
     }

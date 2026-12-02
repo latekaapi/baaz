@@ -954,7 +954,7 @@ impl Harness {
             page: self.existing_browser(cx),
             page_offers: self.pane_tab(cx).map_or_else(Default::default, |tab| {
                 let offers = self.tab_offers(tab, cx);
-                aui::workbench::PageNavExtras { send_page: offers.send_page, keep_tab: offers.keep }
+                aui::workbench::PageNavExtras { send_page: offers.send_page, keep_tab: offers.keep, ..Default::default() }
             }),
             live: matches!(self.auth, crate::login::Auth::SignedIn(_)) || !(self.args.offline || self.args.replay.is_some()),
             fill_after: self.right_fills(cx).then(|| if layout::Layout::get(cx).sidebar_open { self.sidebar_width(cx) } else { 0.0 }),

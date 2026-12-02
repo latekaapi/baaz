@@ -187,7 +187,7 @@ fn the_rows_show_only_where_they_work(cx: &mut gpui::TestAppContext) {
         assert!(h.tab_offers(chat_tab, cx).keep, "a browser chat's tab can be kept too");
         // The Page pane's nav row: its tab's offers.
         let facts = h.right_facts(cx);
-        assert_eq!(facts.page_offers, aui::workbench::PageNavExtras { send_page: true, keep_tab: true }, "the Page offers send and keep");
+        assert_eq!(facts.page_offers, aui::workbench::PageNavExtras { send_page: true, keep_tab: true, ..Default::default() }, "the Page offers send and keep");
     });
     // Browse on the browser chat's tab: no way back (it has no Page).
     vc.update(|window, cx| {

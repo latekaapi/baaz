@@ -732,7 +732,7 @@ pub(crate) fn render_screen(
                 // anywhere else in this one closes it (live 2026-10-19).
                 let overlay_menu = page_menu
                     && browser.state.is_some_and(|st| st.read(cx).is_native() && !crate::right_page::page_covered(st.read(cx), cache));
-                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, cache, width, merged, cx);
+                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, cache, width, merged, cx);
                 let body = crate::right_page::page_body(browser, pane_open, agent, cache.page_address.clone(), page_menu, &mut controls, cx);
                 let body = match menu {
                     Some(menu) => div().relative().size_full().child(body).child(menu).into_any_element(),
