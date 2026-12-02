@@ -321,21 +321,69 @@ pub(crate) const REVEAL_UNKNOWN_FRAMES: u32 = 120;
 /// moved the top a few rows per frame, and the target itself read "not laid
 /// out", so the reveal stalled with the row out of sight (an imported
 /// session near the bottom of a 2,400-row Unfiled, QA 2026-10-30). Such a
-/// target is placed at the top of the viewport by index instead, which
-/// needs no measurement; the next frame measures it. Only once the list
-/// has measured its top: before the first layout nothing is measured, and a
-/// jump then put even a near row at the very top, hiding the rows above it
-/// (its group header) — the measured steer handles that row next frame.
-fn steer_to_row(list: &gpui::ListState, ix: usize) -> bool {
+/// target is placed by index instead, which needs no measurement; the next
+/// frame measures it.
+///
+/// The jump runs only for a *truly far* row: one with more than a
+/// viewport of unmeasured rows above it. A row just born by a first send
+/// (spliced in, not laid out yet) or one just off screen sits next to
+/// measured rows and takes the measured steer. A jump put that row at the
+/// very top and hid its project head above the viewport (F-008, docs/90
+/// 8.1). When it does jump, the top is the row's group head if the head and
+/// the row fit in one viewport, else the row lands at the viewport's
+/// bottom ([`reveal_top`]). A row above the viewport is placed by index
+/// too (it is known to be above), bringing its head along when both fit.
+/// Nothing jumps before the list has measured its top: a fresh list's
+/// first reveal steers.
+fn steer_to_row(list: &gpui::ListState, rows: &[SidebarRow], ix: usize) -> bool {
     let top = list.logical_scroll_top();
-    let laid_out = list.viewport_bounds().size.height > px(0.0);
-    let measured_top = list.bounds_for_item(top.item_ix).is_some();
-    if laid_out && measured_top && ix > top.item_ix && list.bounds_for_item(ix).is_none() {
-        list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.0) });
+    let viewport = list.viewport_bounds().size.height;
+    let Some(top_bounds) = list.bounds_for_item(top.item_ix).filter(|_| viewport > px(0.0)) else {
+        ensure_row_visible(list, ix);
+        return false;
+    };
+    let fits = ((viewport / top_bounds.size.height.max(px(1.0))).floor() as usize).max(1);
+    if ix < top.item_ix || (ix == top.item_ix && top.offset_in_item > px(0.0)) {
+        let to = reveal_top(rows, ix, fits, false);
+        list.scroll_to(gpui::ListOffset { item_ix: to, offset_in_item: px(0.0) });
         return true;
+    }
+    if ix > top.item_ix && list.bounds_for_item(ix).is_none() {
+        let near = (ix.saturating_sub(fits).max(top.item_ix)..ix).any(|i| list.bounds_for_item(i).is_some());
+        if !near {
+            let to = reveal_top(rows, ix, fits, true);
+            list.scroll_to(gpui::ListOffset { item_ix: to, offset_in_item: px(0.0) });
+            return true;
+        }
     }
     ensure_row_visible(list, ix);
     false
+}
+
+/// The row a reveal of row `ix` puts at the top of the viewport when it
+/// moves by index, `fits` rows to a viewport: the row's group head (the
+/// nearest project, status, date or Pinned header at or above it) when the
+/// head and the row fit together; otherwise the row itself when coming
+/// from below (`from_above` false: the row lands on the top edge, the least
+/// distance) or the row `fits - 1` above it when jumping down (the row
+/// lands at the bottom, as near its head as the viewport allows). Pure, so
+/// tests pin it without a window.
+pub(crate) fn reveal_top(rows: &[SidebarRow], ix: usize, fits: usize, from_above: bool) -> usize {
+    let ix = ix.min(rows.len().saturating_sub(1));
+    let head = rows[..=ix].iter().rposition(|row| {
+        matches!(
+            row,
+            SidebarRow::ProjectHead { .. }
+                | SidebarRow::StatusHeader { .. }
+                | SidebarRow::DateHeader { .. }
+                | SidebarRow::PinnedHeader
+        )
+    });
+    match head {
+        Some(head) if ix - head < fits => head,
+        _ if from_above => (ix + 1).saturating_sub(fits),
+        _ => ix,
+    }
 }
 
 /// The bookkeeping [`SidebarPane::reveal_row`] does for an unknown
@@ -1012,7 +1060,7 @@ impl SidebarPane {
             let target = row_index_for_session(rows, grouping, &wanted)
                 .or_else(|| self.head_row(rows, grouping, &reveal_id, cx));
             if let Some(ix) = target {
-                steer_to_row(&self.list_state, ix);
+                steer_to_row(&self.list_state, rows, ix);
                 return;
             }
             // No row (yet): the wait itself must not move the list, nor let
@@ -1041,9 +1089,12 @@ impl SidebarPane {
         )
     }
 
-    /// Steer the virtual list to the outside-activated session, moving the
-    /// least distance that shows its row whole: the row itself when the
-    /// flattened model has one — folds rescue held-back rows for the
+    /// Steer the virtual list to the outside-activated session so its row
+    /// shows whole — a near row below by the measured steer, which moves the
+    /// least distance; a row above the viewport or a truly far one by index,
+    /// with its group head on top when both fit, so a reveal never hides
+    /// the head above its row ([`steer_to_row`]). The target is the row
+    /// itself when the flattened model has one — folds rescue held-back rows for the
     /// pending target, so no expansion dance — else its group head for a
     /// closed group (never auto-expanded, like before) or for a rowless
     /// session whose project resolves past the rows (a draft before its
@@ -1114,7 +1165,7 @@ impl SidebarPane {
         if steers {
             cx.emit(SidebarEvent::Scrolled);
         }
-        let jumped = steer_to_row(&self.list_state, ix);
+        let jumped = steer_to_row(&self.list_state, rows, ix);
         let above = self.list_state.item_is_above_viewport(ix);
         let below = self.list_state.item_is_below_viewport(ix);
         if above == Some(false) && below == Some(false) {
@@ -2645,12 +2696,142 @@ mod tests {
         // it at the very top and hide the rows above it (its group header).
         state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: px(0.0) });
         draw_b3c_list(vc, &g, &state);
-        assert!(!steer_to_row(&state, 2), "a near row is steered to, not jumped to");
+        assert!(!steer_to_row(&state, &flat, 2), "a near row is steered to, not jumped to");
         // Nor before the first layout measured anything: a fresh list's
         // first reveal steers, it does not jump.
         let fresh = gpui::ListState::new(2000, gpui::ListAlignment::Top, px(100.0));
-        assert!(!steer_to_row(&fresh, 1), "nothing measured yet: no jump");
+        assert!(!steer_to_row(&fresh, &flat, 1), "nothing measured yet: no jump");
         b3c_teardown(&dir, guard, old);
+    }
+
+    /// 8.1 (F-008): drive a reveal of `id` to rest, a frame at a time,
+    /// the way the pane's render does; true once the flag consumed.
+    fn reveal_until_settled(
+        vc: &mut gpui::VisualTestContext,
+        pane: &Entity<SidebarPane>,
+        rows: &[SidebarRow],
+        g: &Rc<Grouping>,
+        state: &gpui::ListState,
+        id: &str,
+    ) -> bool {
+        vc.update(|_, cx| {
+            pane.update(cx, |h, _| {
+                h.reveal = Some(id.to_owned());
+                h.reveal_unknown = None;
+                h.user_scrolled = false;
+            })
+        });
+        for _ in 0..8 {
+            vc.update(|_, cx| {
+                pane.update(cx, |h, cx| {
+                    if let Some(id) = h.reveal.clone() {
+                        h.reveal_row(rows, g, &id, cx);
+                    }
+                })
+            });
+            draw_b3c_list(vc, g, state);
+            if vc.update(|_, cx| pane.read(cx).reveal.is_none()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn row_on_screen(state: &gpui::ListState, ix: usize) -> bool {
+        state.item_is_above_viewport(ix) == Some(false) && state.item_is_below_viewport(ix) == Some(false)
+    }
+
+    /// 8.1 (F-008, B1): one project's first send gives its session a row
+    /// the list has never measured, right under the project's head. The
+    /// reveal used to jump it to the very top and hide "notes" above the
+    /// viewport; it is a near row, so the head stays in view.
+    #[gpui::test]
+    fn a_first_send_reveal_keeps_the_project_head_in_view(cx: &mut TestAppContext) {
+        use aui::nav::ProjectGroup;
+
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (dir, guard, old, args) = b3c_state("first-send-head");
+        let vc = cx.add_empty_window();
+        let baaz = b3c_window(vc, args);
+        let pane = vc.update(|_, cx| baaz.read(cx).sidebar_pane.clone());
+        vc.update(|_, cx| pane.update(cx, |h, cx| h.list.update(cx, |list, _| list.sessions_loaded = true)));
+        // Other projects below, so the list is taller than its viewport.
+        let others = || (0..20).map(|i| ProjectGroup::new(format!("p{i}"), format!("p{i}"), "0"));
+        let before = Grouping::Project(
+            std::iter::once(ProjectGroup::new("notes", "notes", "0").open(Vec::new())).chain(others()).collect(),
+        );
+        let flat_before = flatten_sidebar(&before, false);
+        let before = Rc::new(before);
+        vc.update(|_, cx| pane.update(cx, |h, cx| h.sync_list(&flat_before, &before, cx)));
+        let state = vc.update(|_, cx| pane.read(cx).list_state.clone());
+        draw_b3c_list(vc, &before, &state);
+        let after = Grouping::Project(
+            std::iter::once(ProjectGroup::new("notes", "notes", "1").open(vec![b3c_summary("born", false)]))
+                .chain(others())
+                .collect(),
+        );
+        let flat = flatten_sidebar(&after, false);
+        let after = Rc::new(after);
+        vc.update(|_, cx| pane.update(cx, |h, cx| h.sync_list(&flat, &after, cx)));
+        let target = row_index_for_session(&flat, &after, &"born".into()).expect("the born row");
+        assert!(state.bounds_for_item(target).is_none(), "the born row is not measured yet");
+        assert!(!steer_to_row(&state, &flat, target), "a just-born row next to its head is near: no jump");
+        assert!(reveal_until_settled(vc, &pane, &flat, &after, &state, "born"), "the reveal settles");
+        assert!(row_on_screen(&state, target), "the session's row shows");
+        assert!(row_on_screen(&state, 0), "the project head stays in view (top {:?})", state.logical_scroll_top());
+        b3c_teardown(&dir, guard, old);
+    }
+
+    /// 8.1 (F-008, Q6): a Search open of a session far down a long list
+    /// (never measured) jumps by index — and lands its project head on top
+    /// with it, not the session row alone under the Projects header.
+    #[gpui::test]
+    fn a_far_reveal_brings_its_project_head(cx: &mut TestAppContext) {
+        use aui::nav::ProjectGroup;
+
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (dir, guard, old, args) = b3c_state("far-head");
+        let vc = cx.add_empty_window();
+        let baaz = b3c_window(vc, args);
+        let pane = vc.update(|_, cx| baaz.read(cx).sidebar_pane.clone());
+        vc.update(|_, cx| pane.update(cx, |h, cx| h.list.update(cx, |list, _| list.sessions_loaded = true)));
+        let g = Grouping::Project(
+            (0..60)
+                .map(|p| {
+                    ProjectGroup::new(format!("p{p}"), format!("p{p}"), "3")
+                        .open((0..3).map(|i| b3c_summary(&format!("s-{p}-{i}"), false)).collect())
+                })
+                .collect(),
+        );
+        let flat = flatten_sidebar(&g, false);
+        let g = Rc::new(g);
+        vc.update(|_, cx| pane.update(cx, |h, cx| h.sync_list(&flat, &g, cx)));
+        let state = vc.update(|_, cx| pane.read(cx).list_state.clone());
+        draw_b3c_list(vc, &g, &state);
+        let target = row_index_for_session(&flat, &g, &"s-50-0".into()).expect("the far row");
+        let head = target - 1;
+        assert!(matches!(flat[head], SidebarRow::ProjectHead { group: 50 }), "row above is p50's head");
+        assert!(state.bounds_for_item(target).is_none(), "the far row is not measured");
+        assert!(reveal_until_settled(vc, &pane, &flat, &g, &state, "s-50-0"), "the reveal settles");
+        assert!(row_on_screen(&state, target), "the far row shows");
+        assert!(row_on_screen(&state, head), "its project head shows too (top {:?})", state.logical_scroll_top());
+        b3c_teardown(&dir, guard, old);
+    }
+
+    /// 8.1: where a by-index reveal puts the top — the head when head and
+    /// row fit in a viewport, else the row at the bottom (jumping down) or
+    /// on the top edge (coming from below).
+    #[test]
+    fn reveal_top_keeps_the_head_when_it_fits() {
+        use aui::nav::SessionScope;
+        let session = |group, session| SidebarRow::Session { scope: SessionScope::Project, group, session };
+        let mut rows = vec![SidebarRow::ProjectHead { group: 0 }];
+        rows.extend((0..10).map(|i| session(0, i)));
+        assert_eq!(reveal_top(&rows, 1, 4, true), 0, "the first row brings its head");
+        assert_eq!(reveal_top(&rows, 3, 4, true), 0, "a row three below its head still fits");
+        assert_eq!(reveal_top(&rows, 8, 4, true), 5, "too far from its head: the row lands at the bottom");
+        assert_eq!(reveal_top(&rows, 8, 4, false), 8, "from below: the row on the top edge");
+        assert_eq!(reveal_top(&rows, 0, 4, true), 0, "a head reveals itself");
     }
 
     /// B1: a new session gets no sidebar row until its first message is
