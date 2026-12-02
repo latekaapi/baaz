@@ -14,7 +14,9 @@ use aui::util::{h_flex, v_flex};
 use aui::workbench::{commit_foot, primary_action, pushed_row, state_block, text_action};
 use aui_icons::IconName;
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
-use baaz_core::track::{size_words, LeftOut, TrackPlan};
+#[cfg(feature = "probe")]
+use baaz_core::track::LeftOut;
+use baaz_core::track::{size_words, TrackPlan};
 use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
 use crate::right_pane::RightPane;
@@ -47,12 +49,10 @@ impl RightPane {
     pub(crate) fn open_track_sheet(&mut self, root: &Path, cx: &mut Context<Self>) {
         #[cfg(feature = "probe")]
         if crate::runtime::captures() {
-            self.changes_ui(root).track = Some(TrackSheet::Ready(fixture_plan()));
-            cx.notify();
+            self.set_track(root, Some(TrackSheet::Ready(fixture_plan())), cx);
             return;
         }
-        self.changes_ui(root).track = Some(TrackSheet::Planning);
-        cx.notify();
+        self.set_track(root, Some(TrackSheet::Planning), cx);
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let r = root.clone();
@@ -60,11 +60,11 @@ impl RightPane {
             let _ = this.update(cx, |this: &mut Self, cx| {
                 // Only if the sheet still waits for it.
                 if this.changes_ui(&root).track == Some(TrackSheet::Planning) {
-                    this.changes_ui(&root).track = Some(match plan {
+                    let sheet = match plan {
                         Ok(plan) => TrackSheet::Ready(plan),
                         Err(reason) => TrackSheet::Failed(reason),
-                    });
-                    cx.notify();
+                    };
+                    this.set_track(&root, Some(sheet), cx);
                 }
             });
         })
@@ -73,7 +73,13 @@ impl RightPane {
 
     /// The sheet's Cancel / back: nothing was written.
     pub(crate) fn close_track_sheet(&mut self, root: &Path, cx: &mut Context<Self>) {
-        self.changes_ui(root).track = None;
+        self.set_track(root, None, cx);
+    }
+
+    /// The sheet's one writer: every step of the flow lands here and redraws
+    /// once (the notify ratchet, docs/90 Gate 8).
+    fn set_track(&mut self, root: &Path, sheet: Option<TrackSheet>, cx: &mut Context<Self>) {
+        self.changes_ui(root).track = sheet;
         cx.notify();
     }
 
@@ -86,22 +92,21 @@ impl RightPane {
             crate::baaz_log!("changes: a capture makes no repository");
             return;
         }
-        self.changes_ui(root).track = Some(TrackSheet::Making(plan.clone()));
-        cx.notify();
+        self.set_track(root, Some(TrackSheet::Making(plan.clone())), cx);
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let r = root.clone();
             let made = cx.background_executor().spawn(async move { baaz_core::track::apply(&r, &plan) }).await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                match made {
+                let sheet = match made {
                     Ok(()) => {
                         crate::baaz_log!("changes: tracking {} (a local repository, first commit)", root.display());
-                        this.changes_ui(&root).track = None;
+                        None
                     }
-                    Err(reason) => this.changes_ui(&root).track = Some(TrackSheet::Failed(reason)),
-                }
+                    Err(reason) => Some(TrackSheet::Failed(reason)),
+                };
+                this.set_track(&root, sheet, cx);
                 this.refresh_now(cx);
-                cx.notify();
             });
         })
         .detach();
@@ -188,25 +193,26 @@ pub(crate) fn track_screen(sheet: &TrackSheet, root: &Path, cx: &mut Context<Rig
     (Some(row), screen.into_any_element())
 }
 
-#[cfg(feature = "probe")]
 impl crate::app::Harness {
+    #[cfg(feature = "probe")]
     /// `changes-norepo` (capture aid): the Changes screen reads the
     /// project as a plain folder, so it draws "Not a git repository" and
-    /// its offer.
+    /// its offer. The flag goes up first, so the open's own re-read (a
+    /// capture's is synchronous) applies it and redraws the pane.
     pub(crate) fn step_changes_norepo(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
         if !crate::runtime::captures() {
             return Err("only a capture's fixture tree can read as a plain folder".into());
         }
         let (root, _) = self.right_project(cx).ok_or("no project for the right pane")?;
+        self.with_right_pane(cx, |pane, _| pane.changes_ui(&root).fixture_norepo = true);
         self.select_right(crate::layout::RightKind::Changes, cx);
-        self.with_right_pane(cx, |pane, cx| {
-            pane.changes_ui(&root).fixture_norepo = true;
-            pane.apply_fixture_norepo(&root);
-            cx.notify();
-        });
+        if self.right_pane.read(cx).cache.git_for(&root) != Some(None) {
+            return Err("the Changes screen did not re-read the project as a plain folder".into());
+        }
         Ok(())
     }
 
+    #[cfg(feature = "probe")]
     /// `track-changes`: "Track changes" pressed on the plain-folder state —
     /// the sheet opens (in a capture on a fixture plan). Fails unless the
     /// screen reads the project as a plain folder.

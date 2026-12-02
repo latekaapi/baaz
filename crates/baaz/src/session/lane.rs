@@ -7199,10 +7199,7 @@ mod tests {
         assert!(!vc.update(|_, cx| view.read(cx).dragging));
         assert!(vc.debug_bounds("session-hero").is_some(), "the hero is back when the drag ends");
         // A flag the root never cleared (the switch was pending), no drag.
-        vc.update(|_, cx| view.update(cx, |view, cx| {
-            view.dragging = true;
-            cx.notify();
-        }));
+        vc.update(|_, cx| view.update(cx, |view, cx| view.set_dragging(true, cx)));
         draw(vc);
         draw(vc);
         assert!(!vc.update(|_, cx| view.read(cx).dragging), "a flag with no drag in progress comes down");

@@ -205,8 +205,7 @@ impl SessionView {
     /// came back. A capture's `drop` step stands it with no drag on purpose.
     pub fn render_drop_overlay(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.dragging && !cx.has_active_drag() && !crate::runtime::captures() {
-            self.dragging = false;
-            cx.notify();
+            self.set_dragging(false, cx);
             return None;
         }
         let subtitle = self.drop_overlay_subtitle(cx);
@@ -236,8 +235,16 @@ impl SessionView {
     /// Called by the application root's drag listener, which owns the pane
     /// edge the transcript column never sees.
     pub(crate) fn note_drag_over(&mut self, cx: &mut Context<Self>) {
-        if !self.dragging {
-            self.dragging = true;
+        self.set_dragging(true, cx);
+    }
+
+    /// The overlay flag's one writer that redraws: a change notifies once,
+    /// since the empty-state hero stands down under it (docs/90 8.8). The
+    /// drag listener, the stale-flag clear, the `drop` step and the tests
+    /// all come through here (the notify ratchet, docs/90 Gate 8).
+    pub(crate) fn set_dragging(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.dragging != on {
+            self.dragging = on;
             cx.notify();
         }
     }
@@ -249,9 +256,7 @@ impl SessionView {
     /// The root composes the overlay every frame; the notify brings back
     /// the empty-state hero the overlay hid (docs/90 8.8).
     pub(crate) fn end_drag_over(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.dragging) {
-            cx.notify();
-        }
+        self.set_dragging(false, cx);
     }
 
     /// An external drop landed: take the overlay down and attach the paths.

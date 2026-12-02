@@ -418,8 +418,7 @@ impl SessionView {
 
     /// `drop`: raise the drop overlay.
     pub(crate) fn step_drop(&mut self, cx: &mut Context<Self>) -> StepResult {
-        self.dragging = true;
-        cx.notify();
+        self.set_dragging(true, cx);
         Ok(())
     }
 
