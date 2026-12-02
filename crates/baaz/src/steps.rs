@@ -501,7 +501,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "files-select", run: |this, rest, _, cx| this.step_files_select(rest, cx) },
     WindowVerb { verb: "changes-open", run: |this, rest, _, cx| this.step_changes_open(rest, cx) },
     WindowVerb { verb: "select-lines", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_select_lines(rest, cx)) },
-    WindowVerb { verb: "quote-lines", run: |this, _, _, cx| this.with_right_pane(cx, |pane, cx| pane.quote_held_lines(cx)) },
+    WindowVerb { verb: "quote-lines", run: |this, _, _, cx| this.with_right_pane(cx, |pane, cx| pane.quote_held(None, cx)) },
     WindowVerb { verb: "changes-scope", run: |this, rest, _, cx| this.step_changes_scope(rest, cx) },
     WindowVerb { verb: "select-md", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_select_md(rest, cx)) },
     WindowVerb { verb: "md-comment", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_md_comment(rest, cx)) },

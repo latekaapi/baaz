@@ -492,7 +492,7 @@ fn preview_screen(
     let shown = matches!(&preview.content, PreviewContent::Text { .. }) && !gone && !image;
     let bar = held_here.then(|| crate::right_quote::screen_bar(cache, &target, shown, window, cx)).flatten();
     let rendered = matches!(&preview.content, PreviewContent::Markdown { .. }) && !gone;
-    let md_bar = rendered.then(|| md_selection_bar(cache, &target, true, window, cx)).flatten();
+    let md_bar = rendered.then(|| crate::right_quote::words_bar(cache, &target, window, cx)).flatten();
     let body_cell = cache.line_select.body.clone();
     // ⌥Z flips wrapping, as in VS Code. The preview takes the Files focus
     // so the key lands here; every other key goes on as before.
@@ -568,71 +568,6 @@ fn markdown_preview(cache: &RightCache, target: &crate::right_quote::LineTarget,
         .child(div().id("right-file-md-band").bg(ground).aria_label("The asked-for lines").child(band_view))
         .children(after_view)
         .into_any_element()
-}
-
-/// The rendered preview's selection bar (docs/90 10.1): Quote and Comment
-/// over the preview's foot while words are held there and a session can
-/// take them; Comment opens the note field above it (the Page note's
-/// popover, docs/43), whose Save — or ⏎ — adds the comment to the
-/// composer.
-fn md_selection_bar(cache: &RightCache, target: &crate::right_quote::LineTarget, shown: bool, window: &mut Window, cx: &mut Context<RightPane>) -> Option<AnyElement> {
-    let md = &cache.line_select.md;
-    let present = shown && cache.line_select.can_quote && md.held.as_ref().is_some_and(|(t, _, _)| t == target);
-    let quote = cx.listener(|this: &mut RightPane, _: &gpui::ClickEvent, _, cx| {
-        if let Err(reason) = this.quote_held_words(None, cx) {
-            crate::baaz_log!("quote words: nothing quoted ({reason})");
-        }
-    });
-    let comment = cx.listener(|this: &mut RightPane, _: &gpui::ClickEvent, window, cx| this.open_md_comment(window, cx));
-    let bar = aui::transcript::selection_bar("right-file-md-bar", present, quote, Some(comment), window, cx);
-    let note = md.note.clone().filter(|_| present).map(|input| {
-        let label = cache_md_label(cache).unwrap_or_default();
-        aui::workbench::note_popover("right-file-md-note", label, "")
-            .input(input.clone())
-            .on_action({
-                let weak = cx.weak_entity();
-                move |action, _, cx| {
-                    let _ = weak.update(cx, |this: &mut RightPane, cx| match action {
-                        aui::workbench::NoteAction::Save => {
-                            let note = input.read(cx).value().to_string();
-                            if let Err(reason) = this.quote_held_words(Some(note), cx) {
-                                crate::baaz_log!("comment: nothing added ({reason})");
-                            }
-                        }
-                        aui::workbench::NoteAction::Cancel => {
-                            let held = this.cache.line_select.md.held.clone();
-                            this.hold_md(held, None, cx);
-                        }
-                    });
-                }
-            })
-            .into_any_element()
-    });
-    if bar.is_none() && note.is_none() {
-        return None;
-    }
-    Some(
-        gpui_kit::base::v_flex()
-            .absolute()
-            .right(px(12.0))
-            .bottom(px(12.0))
-            .items_end()
-            .gap(px(8.0))
-            // A press on the bar or the note is not a press on the page.
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(note)
-            .children(bar)
-            .into_any_element(),
-    )
-}
-
-/// `brief.md:40–46`: where the held rendered selection's words are.
-fn cache_md_label(cache: &RightCache) -> Option<String> {
-    let (target, run, span) = cache.line_select.md.held.clone()?;
-    let crate::right_quote::LineTarget::Preview { root, path } = target else { return None };
-    let preview = cache.previews.get(&root).filter(|p| p.path == path)?;
-    let PreviewContent::Markdown { text } = &preview.content else { return None };
-    crate::right_quote::md_selection_quote(&path, text, preview.highlight.as_ref(), run, &span).ok().map(|q| q.location.label())
 }
 
 impl RightPane {

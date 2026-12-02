@@ -8779,12 +8779,12 @@ mod tests {
         assert!(step("brief.md:", vc).is_err(), "an empty selection is refused");
         assert!(step("brief.md:not in the file", vc).is_err(), "words the preview does not draw are refused");
         step("brief.md:importer before", vc).expect("words drawn in one block select");
-        let quote = vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).held_md_quote()).expect("a held selection quotes");
+        let quote = vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).cache.held_quote()).expect("a held selection quotes");
         assert_eq!(quote.text, "importer before", "the words as drawn (a soft break reads as a space)");
         assert_eq!((quote.location.path.as_str(), quote.location.first, quote.location.last), ("brief.md", 3, 4), "the paragraph's source lines");
         assert_eq!(quote.location.label(), "brief.md:3–4");
         // With no session open the comment has nowhere to go: refused.
-        let sent = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.quote_held_words(Some("who owns it?".into()), cx))));
+        let sent = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.quote_held(Some("who owns it?".into()), cx))));
         assert!(sent.is_err(), "no session, no comment");
         restore_state(state);
     }

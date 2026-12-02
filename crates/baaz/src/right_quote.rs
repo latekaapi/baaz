@@ -13,6 +13,10 @@
 //! A diff quote is a `diff` fence with the `+` / `-` / space markers,
 //! numbered on the new side; when every selected line was removed it is
 //! numbered on the old side and says so: `src/a.rs:40–42 (removed)`.
+//!
+//! **Comment** beside Quote (docs/90 10.1 on a rendered file's words, 10.9 on
+//! lines) opens one note box over the selection; saved, it goes to the
+//! composer as the same quote with the note on it.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -22,7 +26,8 @@ use std::sync::Arc;
 
 use aui::protocol::Diff;
 use aui::workbench::{diff_quote, diff_rows, selected_lines, DiffSide, LineSelectGeometry};
-use gpui::{AnyElement, AppContext as _, Bounds, Context, Pixels, Window};
+use gpui_kit::base::input::{InputEvent, InputState};
+use gpui::{px, AnyElement, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Styled as _, Window};
 
 use crate::right_pane::{RightPane, RightPaneEvent};
 #[cfg(feature = "probe")]
@@ -55,6 +60,9 @@ pub(crate) struct LineSelectUi {
     pub focus: Option<gpui::FocusHandle>,
     /// Words selected in a rendered Markdown preview (docs/90 10.1).
     pub md: MdSelectUi,
+    /// The comment's field while it stands open over the selection, lines
+    /// or words.
+    pub note: Option<gpui::Entity<InputState>>,
 }
 
 /// Which run of a rendered Markdown preview holds a selection: a preview
@@ -72,8 +80,8 @@ pub(crate) enum MdRun {
     After,
 }
 
-/// A selection in a rendered Markdown preview and the comment being
-/// written on it (docs/90 10.1, F-039). The selection is the pane's, like
+/// A selection in a rendered Markdown preview (docs/90 10.1, F-039). The
+/// selection is the pane's, like
 /// its line selection; a saved comment leaves for the session's composer,
 /// which holds it with its other quotes (rule 9: the composer runtime).
 #[derive(Default)]
@@ -85,8 +93,6 @@ pub(crate) struct MdSelectUi {
     /// The run the last press landed in: another run's hovers and releases
     /// never fold into it (their cell keys repeat).
     pub pressed: Option<MdRun>,
-    /// The comment's field while it stands open over the selection.
-    pub note: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
 }
 
 /// The source text of `run` of a rendered preview of `text` banded at
@@ -124,6 +130,11 @@ impl LineSelectUi {
     /// The held range when it is over `target`.
     pub(crate) fn range_for(&self, target: &LineTarget) -> Option<Range<usize>> {
         self.held.as_ref().filter(|(t, _)| t == target).map(|(_, r)| r.clone())
+    }
+
+    /// Whether a comment is being written on lines of `target`.
+    pub(crate) fn comments_on(&self, target: &LineTarget) -> bool {
+        self.note.is_some() && self.range_for(target).is_some()
     }
 }
 
@@ -168,6 +179,51 @@ pub(crate) fn open_gaps(cache: &crate::right::RightCache, path: &str, diff: &Dif
     (0..diff.hunks.len()).filter_map(|i| cache.gap_lines.get(&(path.to_string(), i)).map(|lines| (i, lines.clone()))).collect()
 }
 
+impl crate::right::RightCache {
+    /// The held selection as a quote, words or lines, read from what the pane
+    /// shows now.
+    pub(crate) fn held_quote(&self) -> Result<LineQuote, String> {
+        if self.line_select.md.held.is_some() {
+            self.held_md_quote()
+        } else {
+            self.held_line_quote()
+        }
+    }
+
+    fn held_line_quote(&self) -> Result<LineQuote, String> {
+        let (target, range) = self.line_select.held.clone().ok_or("no lines are selected")?;
+        match target {
+            LineTarget::Preview { root, path } => {
+                let preview = self.preview_for(&root).filter(|p| p.path == path).ok_or("the preview of those lines is closed")?;
+                let crate::right::PreviewContent::Text { language, code } = &preview.content else {
+                    return Err("the preview shows no text".into());
+                };
+                preview_quote(&path, language, code, &range).ok_or_else(|| "the selected lines are past the file's end".into())
+            }
+            LineTarget::Diff { root, path } => {
+                if !self.changes_expanded_for(&root).contains(&path) {
+                    return Err("that diff is closed".into());
+                }
+                let diff = self.drawn_diff(&path).ok_or("that diff is not loaded")?;
+                let gaps = open_gaps(self, &path, &diff);
+                diff_line_quote(&path, &diff, &gaps, &range).ok_or_else(|| "the selected lines are past the diff's end".into())
+            }
+        }
+    }
+
+    fn held_md_quote(&self) -> Result<LineQuote, String> {
+        let (target, run, span) = self.line_select.md.held.clone().ok_or("no words are selected")?;
+        let LineTarget::Preview { root, path } = target else {
+            return Err("a rendered selection is over a preview".into());
+        };
+        let preview = self.preview_for(&root).filter(|p| p.path == path).ok_or("the preview of those words is closed")?;
+        let crate::right::PreviewContent::Markdown { text } = &preview.content else {
+            return Err("the preview is not rendered".into());
+        };
+        md_selection_quote(&path, text, preview.highlight.as_ref(), run, &span)
+    }
+}
+
 impl RightPane {
     /// A press or drag over a view's lines: hold the new range, take the
     /// keyboard (so Esc clears it).
@@ -194,72 +250,68 @@ impl RightPane {
     /// The one writer of what the pane holds selected — the lines, the
     /// rendered preview's words and the comment over them (docs/90 10.1):
     /// `change` edits [`LineSelectUi`] and answers whether what is drawn
-    /// changed; the pane redraws once when it did. Whether it changed.
+    /// changed; the pane redraws once when it did. Whether it changed. A
+    /// diff held still under a comment is read again once the comment is gone
+    /// (docs/90 10.9).
     fn change_selection(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut LineSelectUi) -> bool) -> bool {
+        let commented = self.cache.line_select.note.is_some();
         let changed = change(&mut self.cache.line_select);
         if changed {
             cx.notify();
+        }
+        if commented && self.cache.line_select.note.is_none() {
+            if let Some((root, _)) = self.facts.project.clone() {
+                self.reload_open_diffs(&root, cx);
+            }
         }
         changed
     }
 
     /// Set the held line selection, redrawing when it changed; whether it
-    /// changed.
+    /// changed. Other lines, or none, close a comment being written.
     pub(crate) fn hold_lines(&mut self, held: Option<(LineTarget, Range<usize>)>, cx: &mut Context<Self>) -> bool {
         self.change_selection(cx, |select| {
             if select.held == held {
                 return false;
             }
             select.held = held;
+            select.note = None;
             true
         })
     }
 
-    /// Set the rendered preview's held words and the comment field over
-    /// them (docs/90 10.1), redrawing when either changed; whether one did.
-    pub(crate) fn hold_md(&mut self, held: Option<(LineTarget, MdRun, aui::transcript::MessageSelection)>, note: Option<gpui::Entity<gpui_kit::base::input::InputState>>, cx: &mut Context<Self>) -> bool {
+    /// Open (`Some`) or close the comment's field over the held selection.
+    fn set_note(&mut self, note: Option<gpui::Entity<InputState>>, cx: &mut Context<Self>) {
+        self.change_selection(cx, |select| std::mem::replace(&mut select.note, note.clone()) != note);
+    }
+
+    /// Set the rendered preview's held words (docs/90 10.1), redrawing when
+    /// they changed; whether they did. A comment on the words before them
+    /// closes.
+    pub(crate) fn hold_md(&mut self, held: Option<(LineTarget, MdRun, aui::transcript::MessageSelection)>, cx: &mut Context<Self>) -> bool {
         self.change_selection(cx, |select| {
-            let md = &mut select.md;
-            if md.held == held && md.note == note {
+            if select.md.held == held {
                 return false;
             }
-            md.held = held;
-            md.note = note;
+            select.md.held = held;
+            select.note = None;
             true
         })
     }
 
-    /// The held selection as a quote, read from what the pane shows now.
-    pub(crate) fn held_line_quote(&self) -> Result<LineQuote, String> {
-        let (target, range) = self.cache.line_select.held.clone().ok_or("no lines are selected")?;
-        match target {
-            LineTarget::Preview { root, path } => {
-                let preview = self.cache.preview_for(&root).filter(|p| p.path == path).ok_or("the preview of those lines is closed")?;
-                let crate::right::PreviewContent::Text { language, code } = &preview.content else {
-                    return Err("the preview shows no text".into());
-                };
-                preview_quote(&path, language, code, &range).ok_or_else(|| "the selected lines are past the file's end".into())
-            }
-            LineTarget::Diff { root, path } => {
-                if !self.cache.changes_expanded_for(&root).contains(&path) {
-                    return Err("that diff is closed".into());
-                }
-                let diff = self.cache.drawn_diff(&path).ok_or("that diff is not loaded")?;
-                let gaps = open_gaps(&self.cache, &path, &diff);
-                diff_line_quote(&path, &diff, &gaps, &range).ok_or_else(|| "the selected lines are past the diff's end".into())
-            }
-        }
-    }
-
-    /// The bar's Quote: the held lines go to the open session's composer
-    /// (which takes the keyboard), and the selection clears.
-    pub(crate) fn quote_held_lines(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    /// The selection's Quote (`note` none) or its saved Comment: the words or
+    /// lines, with the file and lines they came from, go to the open
+    /// session's composer (which takes the keyboard), and the selection
+    /// clears.
+    pub(crate) fn quote_held(&mut self, note: Option<String>, cx: &mut Context<Self>) -> Result<(), String> {
         if !self.can_quote() {
             return Err("no session is open to quote into".into());
         }
-        let quote = self.held_line_quote()?;
+        let quote = self.cache.held_quote()?;
+        let note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        self.clear_md_selection(cx);
         self.clear_line_selection(cx);
-        cx.emit(RightPaneEvent::Quote { text: quote.text, lang: quote.lang, lines: quote.lines, location: Some(quote.location), note: None });
+        cx.emit(RightPaneEvent::Quote { text: quote.text, lang: quote.lang, lines: quote.lines, location: Some(quote.location), note });
         Ok(())
     }
 
@@ -278,7 +330,7 @@ impl RightPane {
         let held = md.held.as_ref().filter(|(t, r, _)| *t == target && *r == run).map(|(_, _, s)| s.clone());
         let next = md.session.apply(held, &event).map(|span| (target, run, span));
         if next != md.held {
-            self.hold_md(next, None, cx);
+            self.hold_md(next, cx);
         }
         if self.cache.line_select.md.held.is_some() {
             // Esc clears it from here.
@@ -290,64 +342,41 @@ impl RightPane {
     /// whether there was one.
     pub(crate) fn clear_md_selection(&mut self, cx: &mut Context<Self>) -> bool {
         self.cache.line_select.md.session = Default::default();
-        self.hold_md(None, None, cx)
-    }
-
-    /// The held rendered selection as the comment chip's payload.
-    pub(crate) fn held_md_quote(&self) -> Result<LineQuote, String> {
-        let (target, run, span) = self.cache.line_select.md.held.clone().ok_or("no words are selected")?;
-        let LineTarget::Preview { root, path } = target else {
-            return Err("a rendered selection is over a preview".into());
-        };
-        let preview = self.cache.preview_for(&root).filter(|p| p.path == path).ok_or("the preview of those words is closed")?;
-        let crate::right::PreviewContent::Markdown { text } = &preview.content else {
-            return Err("the preview is not rendered".into());
-        };
-        md_selection_quote(&path, text, preview.highlight.as_ref(), run, &span)
-    }
-
-    /// The rendered selection's Quote (`note` none) or a saved Comment:
-    /// the words, their file and lines go to the open session's composer,
-    /// and the selection clears.
-    pub(crate) fn quote_held_words(&mut self, note: Option<String>, cx: &mut Context<Self>) -> Result<(), String> {
-        if !self.can_quote() {
-            return Err("no session is open to quote into".into());
-        }
-        let quote = self.held_md_quote()?;
-        let note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-        self.clear_md_selection(cx);
-        cx.emit(RightPaneEvent::Quote { text: quote.text, lang: quote.lang, lines: quote.lines, location: Some(quote.location), note });
-        Ok(())
+        self.hold_md(None, cx)
     }
 
     /// The bar's Comment: a field for the note opens over the selection.
-    pub(crate) fn open_md_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cache.line_select.md.held.is_none() {
+    pub(crate) fn open_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cache.held_quote().is_err() {
             return;
         }
-        let input = cx.new(|cx| gpui_kit::base::input::InputState::new(window, cx).placeholder("Comment for the agent"));
-        cx.subscribe(&input, |this: &mut Self, input, event: &gpui_kit::base::input::InputEvent, cx| {
-            if let gpui_kit::base::input::InputEvent::PressEnter { .. } = event {
-                let note = input.read(cx).value().to_string();
-                if let Err(reason) = this.quote_held_words(Some(note), cx) {
-                    crate::baaz_log!("comment: nothing added ({reason})");
-                }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Comment for the agent"));
+        cx.subscribe(&input, |this: &mut Self, input, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.save_comment(&input, cx);
             }
         })
         .detach();
         let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
-        let held = self.cache.line_select.md.held.clone();
-        self.hold_md(held, Some(input), cx);
+        self.set_note(Some(input), cx);
         window.focus(&focus, cx);
     }
 
+    fn save_comment(&mut self, input: &gpui::Entity<InputState>, cx: &mut Context<Self>) {
+        let note = input.read(cx).value().to_string();
+        if let Err(reason) = self.quote_held(Some(note), cx) {
+            crate::baaz_log!("comment: nothing added ({reason})");
+        }
+    }
+
     #[cfg(feature = "probe")]
-    /// `md-comment:<note>`: the bar's Comment, saved with `note`.
+    /// `md-comment:<note>`: the bar's Comment over the held words or lines,
+    /// saved with `note`.
     pub(crate) fn step_md_comment(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         if rest.trim().is_empty() {
             return Err("the comment is empty".into());
         }
-        self.quote_held_words(Some(rest.trim().to_owned()), cx)
+        self.quote_held(Some(rest.trim().to_owned()), cx)
     }
 
     #[cfg(feature = "probe")]
@@ -369,7 +398,7 @@ impl RightPane {
         for run in runs {
             let Some((source, _)) = md_run_source(text, preview.highlight.as_ref(), *run) else { continue };
             if let Some(span) = aui::transcript::document_find_selection(&source, words) {
-                self.hold_md(Some((LineTarget::Preview { root: root.clone(), path: path.to_string() }, *run, span)), None, cx);
+                self.hold_md(Some((LineTarget::Preview { root: root.clone(), path: path.to_string() }, *run, span)), cx);
                 return Ok(());
             }
         }
@@ -437,16 +466,72 @@ impl RightPane {
 pub(crate) fn screen_bar(cache: &crate::right::RightCache, target: &LineTarget, shown: bool, window: &mut Window, cx: &mut Context<RightPane>) -> Option<AnyElement> {
     let ui = &cache.line_select;
     let present = shown && ui.can_quote && ui.range_for(target).is_some();
+    let (quote, comment) = bar_actions(cx);
+    let note = note_box(cache, present, cx);
     let id = match target {
         LineTarget::Diff { .. } => "right-changes-quote-bar",
         LineTarget::Preview { .. } => "right-file-quote-bar",
     };
+    aui::workbench::line_selection_bar(id, present, &ui.geometry, ui.body.get(), quote, Some(comment), note, window, cx)
+}
+
+type BarAction = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>;
+
+/// Quote and Comment, as every selection bar of the pane does them.
+fn bar_actions(cx: &mut Context<RightPane>) -> (BarAction, BarAction) {
     let quote = cx.listener(|this: &mut RightPane, _: &gpui::ClickEvent, _, cx| {
-        if let Err(reason) = this.quote_held_lines(cx) {
-            crate::baaz_log!("quote lines: nothing quoted ({reason})");
+        if let Err(reason) = this.quote_held(None, cx) {
+            crate::baaz_log!("quote: nothing quoted ({reason})");
         }
     });
-    aui::workbench::line_quote_bar(id, present, &ui.geometry, ui.body.get(), quote, window, cx)
+    (Box::new(quote), Box::new(cx.listener(|this: &mut RightPane, _: &gpui::ClickEvent, window, cx| this.open_comment(window, cx))))
+}
+
+/// The box the comment is written in (the Page note's popover, docs/43),
+/// while it is open over a selection on screen: Save, or ⏎, adds the comment
+/// to the composer.
+fn note_box(cache: &crate::right::RightCache, present: bool, cx: &mut Context<RightPane>) -> Option<AnyElement> {
+    let input = cache.line_select.note.clone().filter(|_| present)?;
+    let label = cache.held_quote().map(|quote| quote.location.label()).unwrap_or_default();
+    let weak = cx.weak_entity();
+    Some(
+        aui::workbench::note_popover("right-selection-note", label, "")
+            .input(input.clone())
+            .on_action(move |action, _, cx| {
+                let _ = weak.update(cx, |this: &mut RightPane, cx| match action {
+                    aui::workbench::NoteAction::Save => this.save_comment(&input, cx),
+                    aui::workbench::NoteAction::Cancel => this.set_note(None, cx),
+                });
+            })
+            .into_any_element(),
+    )
+}
+
+/// The rendered preview's selection bar (docs/90 10.1): Quote and Comment
+/// over the preview's foot while words are held there and a session can take
+/// them, the note box above them while it is open.
+pub(crate) fn words_bar(cache: &crate::right::RightCache, target: &LineTarget, window: &mut Window, cx: &mut Context<RightPane>) -> Option<AnyElement> {
+    let ui = &cache.line_select;
+    let present = ui.can_quote && ui.md.held.as_ref().is_some_and(|(t, _, _)| t == target);
+    let (quote, comment) = bar_actions(cx);
+    let note = note_box(cache, present, cx);
+    let bar = aui::transcript::selection_bar("right-file-md-bar", present, quote, Some(comment), window, cx);
+    if bar.is_none() && note.is_none() {
+        return None;
+    }
+    Some(
+        gpui_kit::base::v_flex()
+            .absolute()
+            .right(px(12.0))
+            .bottom(px(12.0))
+            .items_end()
+            .gap(px(8.0))
+            // A press on the bar or the note is not a press on the page.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(note)
+            .children(bar)
+            .into_any_element(),
+    )
 }
 
 /// The target of `path`'s diff in `root`.

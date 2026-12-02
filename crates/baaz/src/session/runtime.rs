@@ -462,6 +462,14 @@ pub enum RuntimeEvent {
     },
 }
 
+#[cfg(all(test, feature = "probe"))]
+impl SessionRuntime {
+    /// The quotes waiting in the composer (window tests).
+    pub(crate) fn waiting_quotes(&self) -> &[QuoteDraft] {
+        &self.quotes
+    }
+}
+
 impl EventEmitter<SessionEvent> for SessionRuntime {}
 impl EventEmitter<RuntimeEvent> for SessionRuntime {}
 

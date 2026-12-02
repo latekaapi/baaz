@@ -199,3 +199,61 @@ fn the_files_on_screen_follow_the_disk_without_any_watcher_event(cx: &mut gpui::
     }));
     cleanup(&root, state);
 }
+
+/// docs/90 10.9 (F-157): a comment on diff lines and one on source lines land
+/// in the composer with their path, lines and note, as a rendered file's do;
+/// a diff under an open comment stays as it is, and is read again after.
+#[gpui::test]
+fn a_comment_on_lines_lands_with_its_path_lines_and_note(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("line-comment");
+    let root = folder(&state.2, true);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    let rt = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
+    let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());
+    let quotes = |vc: &mut gpui::VisualTestContext| {
+        vc.run_until_parked();
+        vc.update(|_, cx| rt.read(cx).waiting_quotes().iter().map(|q| (q.location.as_ref().expect("a place").label(), q.text.clone(), q.note.clone().unwrap_or_default())).collect::<Vec<_>>())
+    };
+    std::fs::write(root.join("greet.ts"), "one\nHello\nthree\n").expect("untracked");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Changes, cx)));
+    reread(&pane, vc);
+    vc.update(|_, cx| pane.update(cx, |pane, cx| {
+        let change = pane.shown_change(&root, "greet.ts").expect("listed");
+        pane.toggle_change_row(&root, &change, cx);
+    }));
+    vc.run_until_parked();
+    let target = crate::right_quote::diff_target(&root, "greet.ts");
+    let hold = |vc: &mut gpui::VisualTestContext, target: crate::right_quote::LineTarget, lines: std::ops::Range<usize>| {
+        vc.update(|window, cx| pane.update(cx, |pane, cx| {
+            pane.hold_lines(Some((target, lines)), cx);
+            pane.open_comment(window, cx);
+            let input = pane.cache.line_select.note.clone().expect("the note box opens over lines");
+            input.update(cx, |input, cx| input.set_value("Say hi instead.", window, cx));
+        }));
+    };
+    let save = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| pane.update(cx, |pane, cx| {
+            let note = pane.cache.line_select.note.clone().map(|input| input.read(cx).value().to_string());
+            pane.quote_held(note, cx).expect("a session takes it");
+            assert!(pane.cache.line_select.note.is_none() && pane.cache.line_select.held.is_none(), "the selection and its box are gone");
+        }));
+    };
+    hold(vc, target, 1..2);
+    // The agent edits the file under the comment.
+    std::fs::write(root.join("greet.ts"), "one\nOther\nthree\n").expect("the same counts");
+    reread(&pane, vc);
+    assert_eq!(added(&pane, vc, "greet.ts"), ["one", "Hello", "three"], "the lines under the comment stand still");
+    save(vc);
+    assert_eq!(quotes(vc), [("greet.ts:2".to_owned(), "+Hello".to_owned(), "Say hi instead.".to_owned())]);
+    assert_eq!(added(&pane, vc, "greet.ts"), ["one", "Other", "three"], "and are read again once it is sent");
+
+    // Lines of a source view.
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Files, cx)));
+    vc.update(|_, cx| pane.update(cx, |pane, cx| pane.open_file_entry(&root, "a.txt", cx)));
+    vc.run_until_parked();
+    hold(vc, crate::right_quote::LineTarget::Preview { root: root.clone(), path: "a.txt".into() }, 0..2);
+    save(vc);
+    let last = quotes(vc).pop().expect("a second chip");
+    assert_eq!((last.0.as_str(), last.2.as_str()), ("a.txt:1\u{2013}2", "Say hi instead."));
+    cleanup(&root, state);
+}

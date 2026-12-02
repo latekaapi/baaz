@@ -578,7 +578,14 @@ impl RightPane {
             Landed::Diff { path, diff, key } => {
                 // Another scope's list, or a read the file has moved past:
                 // a newer one is out, or the row is gone.
+                let target = crate::right_quote::diff_target(root, &path);
+                let commented = self.cache.line_select.comments_on(&target);
                 let Some(row) = self.cache.file_diffs.get_mut(&path).filter(|row| row.reading.as_ref() == Some(&key)) else { return };
+                if commented {
+                    // Read again when the comment is gone.
+                    row.reading = None;
+                    return;
+                }
                 let diff = diff.map(std::sync::Arc::new);
                 let same = row.drawn.as_ref().is_some_and(|(_, old)| *old == diff);
                 *row = crate::right::RowDiff { reading: None, drawn: Some((key, diff)) };
@@ -586,7 +593,6 @@ impl RightPane {
                     // The lines moved: what was opened and selected in them
                     // is another body's.
                     self.cache.gap_lines.retain(|(of, _), _| *of != path);
-                    let target = crate::right_quote::diff_target(root, &path);
                     if self.cache.line_select.range_for(&target).is_some() {
                         self.cache.line_select.held = None;
                     }

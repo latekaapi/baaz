@@ -466,6 +466,11 @@ impl RightPane {
     /// already holds it or is reading it ([`Self::diff_key`]). A diff that
     /// lands after the scope or the file moved on is dropped.
     fn load_file_diff(&mut self, root: &Path, change: FileChange, cx: &mut Context<Self>) {
+        if self.cache.line_select.comments_on(&crate::right_quote::diff_target(root, &change.path)) {
+            // The lines a comment is being written on stay as they are; the
+            // file is read again once it is saved or cancelled.
+            return;
+        }
         let key = self.diff_key(root, &change);
         let row = self.cache.file_diffs.entry(change.path.clone()).or_default();
         if row.key() == Some(&key) {
