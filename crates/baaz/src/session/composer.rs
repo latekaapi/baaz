@@ -510,6 +510,9 @@ impl SessionRuntime {
     /// Sets the effort without closing the menu: the slider reports each
     /// stop as it is dragged, and the chip's label follows live (D4).
     pub(super) fn set_effort(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
+        if let Some(carried) = &mut self.branch_effort {
+            *carried = effort;
+        }
         if self.effort != effort {
             self.effort = effort;
             cx.emit(SessionEvent::EffortSelected { effort: crate::projects::effort_string(effort) });

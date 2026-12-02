@@ -35,6 +35,12 @@ pub fn all(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     rows.collect()
 }
 
+/// The session `session` was branched from, when it is a branch.
+pub fn source_of(conn: &Connection, session: &str) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension as _;
+    conn.query_row("SELECT source FROM branch WHERE session = ?1", params![session], |row| row.get(0)).optional()
+}
+
 /// How many branches start at each of `source`'s messages.
 pub fn counts(conn: &Connection, source: &str) -> rusqlite::Result<Vec<(String, u32)>> {
     let mut stmt = conn.prepare("SELECT message, COUNT(*) FROM branch WHERE source = ?1 GROUP BY message")?;
@@ -57,5 +63,7 @@ mod tests {
         c.sort();
         assert_eq!(c, vec![("u-1".to_owned(), 2), ("u-4".to_owned(), 1)]);
         assert_eq!(all(&conn).unwrap().len(), 4);
+        assert_eq!(source_of(&conn, "b4").unwrap().as_deref(), Some("other"));
+        assert_eq!(source_of(&conn, "s").unwrap(), None);
     }
 }

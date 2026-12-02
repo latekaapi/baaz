@@ -352,7 +352,8 @@ pub enum ProviderTrait {
     /// Its fork can run in another folder ([`crate::Command::ForkSession`]'s
     /// `workspace`): "Branch from here" opens the branch in its own worktree
     /// cut at the turn's checkpoint (docs/87 18.9; probed live on Claude
-    /// Code 2.1.276 and Codex 0.153.2, docs/85-evidence/18.9).
+    /// Code 2.1.276 and Codex 0.153.2, docs/85-evidence/18.9; on Muse by
+    /// its published schema, `turn/start.workspaceRoots`, docs/90 10.8).
     ForkIntoFolder,
     /// Its thread takes its model at its start: a turn on another model
     /// is a mid-thread switch, which the backend pays for in every later

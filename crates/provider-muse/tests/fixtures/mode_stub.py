@@ -5,7 +5,9 @@ last argv entry and answers what a mode pick, a resume and a fork need.
 Flags (argv): fail-mode refuses `session/setApprovalMode`; fail-resume refuses a
 profile-carrying `session/resume` (unless allow-read-only and the profile is
 `:read-only`); mode=<m> and profile=<p> set the resumed session's stored mode
-and profile.
+and profile; root=<dir> is the folder every session was created in. The fork
+(`s-fork`) carries `forkedFrom` and is announced by `session/started` too, as
+muse 1.4.25 does (docs/90-evidence/10.5/frames-muse.ndjson).
 """
 import sys, json
 log = open(sys.argv[-1], "a", buffering=1)
@@ -18,7 +20,9 @@ profile = opt("profile", ":auto-review")
 def session(sid, mode, profile):
     return {"sessionId": sid, "path": "", "status": "idle", "activeTurnId": None,
             "createdAt": "2026-10-16T00:00:00Z", "updatedAt": "2026-10-16T00:00:00Z",
-            "workspaceRoot": None, "providerId": None, "modelId": None, "turnCount": 1, "forkedFrom": None,
+            "workspaceRoot": opt("root", None), "providerId": None, "modelId": None, "turnCount": 1,
+            "forkedFrom": {"sessionId": "s-1", "cutCursor": "session:s-1:turn:1", "cutExplicit": True,
+                           "commandId": "f-1", "isRewind": False} if sid == "s-fork" else None,
             "approvalMode": {"mode": mode, "source": "startup", "lastCommandId": None},
             "permissionState": {"profileId": profile}}
 
@@ -52,7 +56,12 @@ for line in sys.stdin:
         resp = {"jsonrpc": "2.0", "id": rid, "result": {"session": session(params.get("sessionId"), mode, profile),
                 "viewCursor": "v:1", "history": {"mode": "none", "items": None, "noneReason": "excluded"},
                 "pendingRequests": []}}
+    elif method == "turn/start":
+        resp = {"jsonrpc": "2.0", "id": rid, "result": {"commandId": params.get("commandId"),
+                "turnId": "t-" + str(rid), "disposition": "started", "startedNewTurn": True, "status": "accepted"}}
     elif method == "session/fork":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/started",
+                "params": {"session": session("s-fork", "allowAll", ":read-only")}}) + "\n")
         resp = {"jsonrpc": "2.0", "id": rid, "result": {"session": session("s-fork", "allowAll", ":read-only"),
                 "viewCursor": "v:1", "history": {"mode": "none", "items": None, "noneReason": "excluded"},
                 "pendingRequests": []}}

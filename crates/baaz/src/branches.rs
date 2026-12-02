@@ -178,7 +178,7 @@ impl Harness {
             let id = runtime.read(cx).session_id.clone();
             let source = self.session_list.read(cx).sessions.iter().find(|entry| entry.id != id && entry.turns > 0 && !entry.label.trim().is_empty()).map(|entry| entry.id.clone()).ok_or("no other session to branch from")?;
             let turn_label = runtime.read(cx).fork_turns().last().map(|(_, label, _)| label.clone()).ok_or("the session has no finished turn")?;
-            let origin = crate::session::ForkOrigin { source, request_id: String::new(), message: None, turn_label };
+            let origin = crate::session::ForkOrigin { source, turn_label, ..Default::default() };
             runtime.update(cx, |rt, cx| rt.show_branch_origin(&origin, cx));
             return Ok(());
         }

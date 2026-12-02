@@ -142,7 +142,8 @@ pub enum Command {
         /// the turn's checkpoint); `None` keeps the source's folder. Only
         /// a backend with [`crate::ProviderTrait::ForkIntoFolder`] is sent
         /// one; a backend whose branch is resumed by the host in a new
-        /// child (Claude Code) takes the folder from that resume.
+        /// child (Claude Code) takes the folder from that resume, and so
+        /// does one whose fork takes none (Muse: its turns carry it).
         workspace: Option<String>,
     },
     /// List stored sessions, newest activity first.

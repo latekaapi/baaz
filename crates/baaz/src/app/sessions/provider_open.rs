@@ -44,6 +44,18 @@ struct ProviderOpen {
     /// restarts the session rather than switching it. `None` for every
     /// resume and fork, and for every other provider.
     fresh_thread_model: Option<Option<String>>,
+    /// Where the session was branched from, for a branch that opens or
+    /// reopens (docs/90 10.5, 10.8): its first row says so, and it is never
+    /// a draft — its history is the source's.
+    origin: Option<crate::session::ForkOrigin>,
+}
+
+/// The branch record's word on where `session` came from, for its first row
+/// on a reopen; `None` for a session that is no branch. Blocking.
+fn recorded_origin(state_dir: &std::path::Path, session: &str) -> Option<crate::session::ForkOrigin> {
+    let session = session.to_owned();
+    let source = crate::db::read(crate::db::path_in(state_dir), move |db| baaz_core::db::branches::source_of(&db.conn, &session).ok().flatten()).flatten()?;
+    Some(crate::session::ForkOrigin { source, ..Default::default() })
 }
 
 /// The work of every fresh provider open: spawn the child through the
@@ -116,6 +128,7 @@ fn provider_open_work(
             lease_held: false,
             stored_turns: None,
             fresh_thread_model,
+            origin: None,
         }),
         other => Err(provider::ProviderError::Rejected {
             reason: format!("OpenSession answered {other:?} instead of a session"),
@@ -413,7 +426,7 @@ impl Harness {
             #[cfg(feature = "probe")]
             #[cfg(test)]
             let (provider, events) = conn::gate_sync(provider);
-            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, stored_turns: None, fresh_thread_model: None })
+            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, stored_turns: None, fresh_thread_model: None, origin: None })
         };
         self.run_open(inline, work, move |this, result, window, cx| match result {
             Ok(open) => {
@@ -490,7 +503,7 @@ impl Harness {
     /// row, and the centre pane with the composer focused — so it becomes
     /// the visible session.
     fn finish_provider_open(&mut self, open: ProviderOpen, window: &mut Window, cx: &mut Context<Self>) {
-        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, stored_turns, fresh_thread_model } =
+        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, stored_turns, fresh_thread_model, origin } =
             open;
         // Last ask wins: an earlier open finishing after a newer one was
         // asked for never steals focus or the send — its child is shut
@@ -533,6 +546,9 @@ impl Harness {
         if let Some(started_on) = fresh_thread_model {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.note_fresh_thread(started_on)));
         }
+        if let Some(origin) = &origin {
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.show_branch_origin(origin, cx)));
+        }
         // A disabled open lands readable with the quiet banner instead of
         // a live child: the view above rides the scripted lane, so there
         // is no child to hang up and nothing was ever sent.
@@ -549,7 +565,7 @@ impl Harness {
         // reads zero turns, so it passed for unsent and ⌘N did nothing.
         // Every provider's session has a record since P4-B (docs/70): a
         // Muse reopen writes one from its list row before it gets here.
-        let fresh = !self.session_list.read(cx).provider_sessions.contains_key(&session_id);
+        let fresh = origin.is_none() && !self.session_list.read(cx).provider_sessions.contains_key(&session_id);
         if fresh {
             self.open_state.name_draft(project.clone(), &session_id);
         }
@@ -1347,6 +1363,7 @@ impl Harness {
                     lease_held,
                     stored_turns,
                     fresh_thread_model: None,
+                    origin: recorded_origin(&state, &record.session_id),
                 })
             })();
             (result, moved)
@@ -1552,6 +1569,7 @@ impl Harness {
             cx,
         );
         let registered = session_id.clone();
+        let landing = origin.clone();
         let work = move || -> Result<ProviderOpen, provider::ProviderError> {
             let provider = factory.open(provider_id)?;
             #[cfg(not(all(test, feature = "probe")))]
@@ -1583,6 +1601,7 @@ impl Harness {
                     lease_held: false,
                     stored_turns: None,
                     fresh_thread_model: None,
+                    origin: Some(landing),
                 }),
                 other => Err(provider::ProviderError::Rejected {
                     reason: format!("ResumeSession answered {other:?} instead of a session"),
@@ -1611,7 +1630,7 @@ impl Harness {
                     this.set_override(&branch, |meta| meta.name = Some(name.clone()), cx);
                 }
                 if let Some(view) = this.active.clone().filter(|view| view.read(cx).rt(cx).session_id == branch) {
-                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.show_branch_origin(&origin, cx)));
+                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.carry_branch_picks(&origin, cx)));
                 }
             }
             Err(error) => {

@@ -639,7 +639,7 @@ impl SessionRuntime {
                     return;
                 }
                 let effort = effort.as_deref().and_then(crate::projects::parse_effort);
-                self.set_initial_effort(effort, cx);
+                self.set_initial_effort(self.branch_effort.unwrap_or(effort), cx);
             }
             // The provider's own skills (docs/82 5.5): the `/` menu lists
             // these on this session, never another provider's.

@@ -2924,7 +2924,7 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
             let label = folds.titles.get(source).cloned().unwrap_or_else(|| id_group(source));
             let row = match at {
                 Some(at) => row.glyph(IconName::Git, None).text("Branched from ").strong(format!("{label} at \u{201c}{at}\u{201d}")),
-                None => row.glyph(IconName::Git, None).text("Forked from ").strong(label),
+                None => row.glyph(IconName::Git, None).text("Branched from ").strong(label),
             };
             match &folds.open_source {
                 Some(open) => {

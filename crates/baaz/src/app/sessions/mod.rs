@@ -32,6 +32,7 @@ pub(crate) type OpenState = baaz_core::lifecycle::OpenState<crate::session::Draf
 /// Named from outside the app module: the parked-MRU rule the registry
 /// applies and the step drain the login script shares.
 pub(crate) use open::evict_parked;
+pub(crate) use provider_open::names_the_default;
 #[cfg(feature = "probe")]
 pub(crate) use steps::drain_steps;
 

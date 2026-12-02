@@ -219,9 +219,9 @@ pub(crate) use commands::is_shell_line;
 
 /// docs/90 10.5 (F-061): what a fork carries from its source to the window
 /// that opens it — so it lands in the source's project, titled from the
-/// source, with a first row saying where it branched, and (Muse) its bridge
-/// answering as the fork.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// source, on its model and effort, with a first row saying where it
+/// branched, and (Muse) its bridge answering as the fork.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForkOrigin {
     /// The source session's id.
     pub source: String,
@@ -231,8 +231,14 @@ pub struct ForkOrigin {
     /// "Branch from here"'s user message, for the branch record and its
     /// count; `None` for the row menu's Fork and `/fork`.
     pub message: Option<String>,
-    /// The fork-point turn's first words, for the first row.
+    /// The fork-point turn's first words, for the first row (empty on a
+    /// reopened branch: the record names its source alone).
     pub turn_label: String,
+    /// The model the source runs on, when it names one (docs/90 10.8): a
+    /// fork opens on what its CLI makes of it, Muse's on the default.
+    pub model: Option<String>,
+    /// The source's effort; `None` is its Default, and the branch's too.
+    pub effort: Option<aui_protocol::ReasoningEffort>,
 }
 mod composer;
 mod events;
@@ -2075,7 +2081,12 @@ impl SessionRuntime {
     /// of the provider re-reading and re-folding its files. The turns are
     /// history — finished, modelled from their own footers — and the tail
     /// pins as after a paged-in history.
-    pub(crate) fn load_stored_turns(&mut self, turns: Vec<aui_protocol::Turn>, cx: &mut Context<Self>) {
+    pub(crate) fn load_stored_turns(&mut self, mut turns: Vec<aui_protocol::Turn>, cx: &mut Context<Self>) {
+        // A branch's own first row stands above them: the provenance a
+        // provider wrote into its transcript would be a second divider.
+        if self.handoff_divider.is_some() {
+            turns.retain(|turn| !matches!(turn.blocks(), [Block::Marker { kind: aui_protocol::MarkerKind::ForkedFrom, .. }]));
+        }
         let mut session = self.store.session().cloned().unwrap_or_else(|| {
             aui_protocol::Session::new(
                 self.session_id.clone(),

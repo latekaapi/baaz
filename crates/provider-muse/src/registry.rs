@@ -66,6 +66,9 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         ProviderTrait::ManagedSkills,
         ProviderTrait::AddedMcp,
         ProviderTrait::ForkAtTurn,
+        // `session/fork` takes no folder; the branch's turns do (docs/90
+        // 10.8: `turn/start.workspaceRoots`).
+        ProviderTrait::ForkIntoFolder,
         ProviderTrait::PagesHistory,
         ProviderTrait::AccountOnConnection,
         // Its own goal, set / paused / resumed / cleared by `goal/*`

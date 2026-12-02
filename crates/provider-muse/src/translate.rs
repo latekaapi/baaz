@@ -208,6 +208,12 @@ pub(crate) fn transport_error_unclassified(error: &MuseError) -> ProviderError {
 pub trait FoldAccess {
     /// Run `f` with the fold held.
     fn with_fold(&self, f: &mut dyn FnMut(&mut crate::fold::MuseFold));
+
+    /// The workspace roots a turn of `session_id` runs in, when they are not
+    /// the session's own (docs/90 10.8): a branch moved to its worktree.
+    fn turn_roots(&self, _session_id: &str) -> Option<Vec<String>> {
+        None
+    }
 }
 
 impl FoldAccess for std::sync::Mutex<crate::fold::MuseFold> {
@@ -406,6 +412,10 @@ pub fn dispatch(
             fold.with_fold(&mut |fold| fold.record_command(&session_id, &request_id, &text));
             let command_id = request_id.clone();
             let session = session_id.clone();
+            // The wire's sticky replacement of the session's roots, the first
+            // being the working folder; sent on every turn, so a turn never
+            // depends on an earlier one having landed.
+            let workspace_roots = fold.turn_roots(&session_id);
             let result = client
                 .turn_start(&TurnStartParams {
                     command_id: request_id,
@@ -415,7 +425,7 @@ pub fn dispatch(
                     reasoning_effort: reasoning_effort(effort.as_deref()),
                     session_id,
                     user_shell: None,
-                    workspace_roots: None,
+                    workspace_roots,
                 })
                 .map_err(transport_error)?;
             let queued = result.disposition == crate::client::schema::TurnStartDisposition::Queued;

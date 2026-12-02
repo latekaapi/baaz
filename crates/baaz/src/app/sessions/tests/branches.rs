@@ -57,6 +57,13 @@ fn a_claude_branch_opens_in_its_own_worktree_at_the_turns_checkpoint(cx: &mut gp
     branch_in_worktree(cx, ProviderId::ClaudeCode, "branch-wt-claude");
 }
 
+/// docs/90 10.8 (F-156): and on Muse, whose fork takes no folder — its
+/// turns carry it (provider-muse `tests/modes.rs`).
+#[gpui::test]
+fn a_muse_branch_opens_in_its_own_worktree_at_the_turns_checkpoint(cx: &mut gpui::TestAppContext) {
+    branch_in_worktree(cx, ProviderId::Muse, "branch-wt-muse");
+}
+
 fn branch_in_worktree(cx: &mut gpui::TestAppContext, provider_id: ProviderId, name: &str) {
     use aui_protocol::{Delta, Turn};
     let state = lane_state(name);
@@ -148,7 +155,7 @@ fn a_muse_branch_lands_named_from_its_source(cx: &mut gpui::TestAppContext) {
 }
 
 fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, name: &str) {
-    use aui_protocol::{Block, Delta, Turn, TurnMeta};
+    use aui_protocol::{Block, Delta, ReasoningEffort, Turn, TurnMeta};
     let state = lane_state(name);
     let root = folder(&state.2, false);
     let (factory, sent) = recording_factory_numbered(true);
@@ -169,6 +176,13 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     vc.run_until_parked();
     let rows = vc.update(|_, cx| rt.read(cx).fork_turns());
     assert_eq!(rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(), vec!["a-1b"], "one row per message: {rows:?}");
+    // The source runs on a picked model, at High, when it is forked.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| {
+        rt.set_model("picked-model", cx);
+        rt.set_initial_effort(Some(ReasoningEffort::High), cx);
+    }));
+    vc.run_until_parked();
+    sent.lock().unwrap().clear();
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fork(Some("a-1b".into()), cx)));
     for _ in 0..50 {
         vc.run_until_parked();
@@ -188,6 +202,21 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     assert_eq!(meta.name.as_deref(), Some("Tally export (branch)"), "named from its source");
     assert_eq!(meta.project.as_deref(), Some("p-tally"), "in its source's project");
     assert_eq!(leads.get(&branch), Some(&source), "recorded under the id it opened as, nested under its source");
+    // docs/90 10.8: on its source's model and effort, its history drawn, and
+    // no draft a later ⌘N would reuse.
+    let seen = sent.lock().unwrap().clone();
+    assert!(seen.iter().any(|s| s.0 == "model:picked-model"), "the source's model: {seen:?}");
+    let paged = seen.iter().any(|s| s.0 == format!("page:{branch}"));
+    assert_eq!(paged, provider_id.has(provider::ProviderTrait::PagesHistory), "a provider that pages its history pages the branch's: {seen:?}");
+    let branch_rt = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap().read(cx).runtime().clone());
+    let effort = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| branch_rt.read(cx).draft_settings().1);
+    assert_eq!(effort(vc), Some(ReasoningEffort::High), "the source's effort");
+    let report = provider::ProviderEvent::EffortInForce { session_id: branch.clone(), effort: Some("low".into()) };
+    vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.test_provider_event(report.clone(), cx)));
+    assert_eq!(effort(vc), Some(ReasoningEffort::High), "the fork's own level is nobody's pick");
+    vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.send_or_queue("go on".into(), cx)));
+    vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.test_provider_event(report, cx)));
+    assert_eq!(effort(vc), Some(ReasoningEffort::Low), "from its first turn on, the level in force is");
     let first = vc.update(|_, cx| {
         let view = baaz.read(cx).active.clone().unwrap();
         view.read(cx).rt(cx).branch_origin_row()

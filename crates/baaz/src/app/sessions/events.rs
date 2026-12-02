@@ -139,7 +139,10 @@ impl Harness {
             // opening it as a new lane view — the source view's lane is
             // never disturbed.
             SessionEvent::ForkedOnProvider { session_id, provider, workspace, origin } => {
-                let (session_id, provider, folder, origin) = (session_id.clone(), *provider, workspace.clone(), origin.clone());
+                // With no worktree of its own the branch shares its source's
+                // folder, not the current project's.
+                let shared = Some(runtime.read(cx).workspace_path().to_owned()).filter(|folder| !folder.is_empty());
+                let (session_id, provider, folder, origin) = (session_id.clone(), *provider, workspace.clone().or(shared), origin.clone());
                 // docs/90 6.5: the fork has seen what its source saw of the
                 // project's memory index.
                 baaz_core::memory::copy_mark(&crate::store::support_dir(), &runtime.read(cx).session_id, &session_id);

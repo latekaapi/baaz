@@ -39,7 +39,7 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             let inner = self.inner.capabilities();
             provider::CapabilitySet::new(std::array::from_fn(|i| {
                 let capability = provider::Capability::all()[i];
-                let recorded = matches!(capability, provider::Capability::TurnControl | provider::Capability::CompactSession);
+                let recorded = matches!(capability, provider::Capability::TurnControl | provider::Capability::CompactSession | provider::Capability::Transcript);
                 let state = if recorded { provider::CapabilityState::Native } else { inner.state(capability).clone() };
                 (capability, state)
             }))
@@ -66,6 +66,14 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             // source's).
             if let provider::Command::ForkSession { through_turn, workspace, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("fork:{}", through_turn.as_deref().unwrap_or("")), workspace.clone().unwrap_or_default()));
+            }
+            // A history page and a model pick (docs/90 10.8) are recorded as
+            // `page:<session>` and `model:<id>`.
+            if let provider::Command::PageTranscript { session_id, .. } = &command {
+                self.sent.lock().expect("sent").push((format!("page:{session_id}"), String::new()));
+            }
+            if let provider::Command::SelectModel { model, .. } = &command {
+                self.sent.lock().expect("sent").push((format!("model:{model}"), String::new()));
             }
             // A provider's own shell line (docs/90 10.4) is recorded as
             // `shell:<command>`.

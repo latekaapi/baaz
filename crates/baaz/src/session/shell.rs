@@ -365,7 +365,22 @@ impl SessionRuntime {
             .and_then(|through| self.fork_turns().into_iter().find(|(id, _, _)| id == through))
             .map(|(_, label, _)| label)
             .unwrap_or_default();
-        crate::session::ForkOrigin { source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label }
+        let provider = self.provider_kind();
+        let model = Some(self.model_id())
+            .filter(|model| !model.is_empty() && *model != self.provider_id && !crate::app::sessions::names_the_default(provider, model));
+        crate::session::ForkOrigin { source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.effort }
+    }
+
+    /// docs/90 10.8 (F-156): a branch that just opened stands on its
+    /// source's model and effort, whatever its CLI resumed the fork on. The
+    /// effort holds against the adapter's report of the fork's own level
+    /// until the branch's first turn ([`Self::branch_effort`]).
+    pub(crate) fn carry_branch_picks(&mut self, origin: &crate::session::ForkOrigin, cx: &mut Context<Self>) {
+        self.branch_effort = Some(origin.effort);
+        self.set_initial_effort(origin.effort, cx);
+        if let Some(model) = origin.model.as_ref().filter(|model| **model != self.model_id()) {
+            self.set_model(model, cx);
+        }
     }
 
     /// The branch's first row, as [`Self::show_branch_origin`] put it up.

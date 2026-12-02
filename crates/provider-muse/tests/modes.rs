@@ -155,3 +155,52 @@ fn a_fork_keeps_the_parents_mode_profile_first() {
     assert_eq!(stub.calls(), [call("session/resume", ":read-only"), call("session/setApprovalMode", "denyUnmatched")]);
     let _ = &stub.hub;
 }
+
+/// docs/90 10.8 (F-156): a branch the host runs in its own worktree is moved
+/// there by its turns (`session/fork` takes no folder); a branch in its
+/// source's folder, and any session that is no fork, names none. The fork's
+/// provenance draws no row of its own: the host draws one.
+#[test]
+fn a_forks_turns_name_the_folder_it_was_moved_to_and_it_draws_no_divider() {
+    let here = std::env::temp_dir().canonicalize().expect("temp");
+    let worktree = here.join(format!("provider-muse-fork-{}", std::process::id()));
+    std::fs::create_dir_all(&worktree).expect("worktree");
+    let root = format!("root={}", here.display());
+    let stub = stub("fork-folder", &[&root]);
+    let turn = |session: &str, folder: &std::path::Path| -> Option<serde_json::Value> {
+        let send = |command| stub.lane.send(command).expect("accepted");
+        send(Command::ResumeSession {
+            request_id: "r-1".into(),
+            session_id: session.into(),
+            cursor: None,
+            metadata_only: true,
+            mode: None,
+            workspace: Some(folder.to_string_lossy().into_owned()),
+            env: Vec::new(),
+        });
+        send(Command::SubmitInput {
+            request_id: "t-1".into(),
+            session_id: session.into(),
+            parts: vec![provider::SubmissionPart::Text("pwd".into())],
+            display_text: None,
+            effort: None,
+        });
+        let text = std::fs::read_to_string(&stub.log).unwrap_or_default();
+        let last = text.lines().rev().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()).find(|v| v["method"] == "turn/start")?;
+        last.pointer("/params/workspaceRoots").cloned()
+    };
+    assert_eq!(turn("s-1", &worktree), None, "not a fork: Muse keeps the folder it knows");
+    stub.lane
+        .send(Command::ForkSession { request_id: "f-1".into(), session_id: "s-1".into(), through_turn: Some("t-1".into()), metadata_only: false, mode: None, workspace: None })
+        .expect("fork");
+    assert_eq!(turn("s-fork", &worktree), Some(serde_json::json!([worktree.to_string_lossy()])));
+    assert_eq!(turn("s-fork", &here), None, "back in its source's folder");
+    let markers = stub
+        .lane
+        .events()
+        .try_iter()
+        .filter(|event| format!("{event:?}").contains("ForkedFrom"))
+        .count();
+    assert_eq!(markers, 0, "the host draws the one divider");
+    let _ = std::fs::remove_dir_all(&worktree);
+}

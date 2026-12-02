@@ -114,6 +114,11 @@ struct Core {
     /// the fork's session id, for the hub's life (a later reopen of a fork
     /// still loaded must match it too).
     fork_configs: Mutex<HashMap<String, crate::client::schema::SessionConfig>>,
+    /// docs/90 10.8 (F-156): the folder a fork runs in when it is not the
+    /// one `session/fork` copied from its source (a branch's own worktree):
+    /// every turn names it ([`FoldAccess::turn_roots`]). Rule 10: keyed by
+    /// the fork's session id, for the hub's life; each resume sets it again.
+    fork_folders: Mutex<HashMap<String, String>>,
     /// Model id → (profile, provider) from the last catalog, for a model
     /// pick's selection.
     catalog: Mutex<HashMap<String, CatalogRow>>,
@@ -135,6 +140,28 @@ impl FoldAccess for Core {
     fn with_fold(&self, f: &mut dyn FnMut(&mut MuseFold)) {
         f(&mut self.routed.lock().expect("routed mutex").fold);
     }
+
+    fn turn_roots(&self, session_id: &str) -> Option<Vec<String>> {
+        self.fork_folders.lock().expect("fork-folders mutex").get(session_id).map(|folder| vec![folder.clone()])
+    }
+}
+
+/// `session/started` without the fork's provenance: the host records each
+/// branch itself and draws the one row that says where it came from, with
+/// the turn (docs/90 10.5, 10.8) — the fold's own marker would stand beside
+/// it, once for the fork's start and once for its resume.
+fn without_provenance(params: &mut serde_json::Value) {
+    if let Some(session) = params.get_mut("session").and_then(serde_json::Value::as_object_mut) {
+        session.insert("forkedFrom".into(), serde_json::Value::Null);
+    }
+}
+
+/// `folder` when it is another folder than `held`, the one the session was
+/// created in, by their real paths (the wire takes canonical ones).
+fn moved_folder(folder: &str, held: Option<&str>) -> Option<String> {
+    let real = |path: &str| std::fs::canonicalize(path).ok();
+    let there = real(folder)?;
+    (held.and_then(real).as_ref() != Some(&there)).then(|| there.to_string_lossy().into_owned())
 }
 
 /// The one `muse serve` child and the sessions riding it.
@@ -165,6 +192,7 @@ impl MuseHub {
                 generation: AtomicU64::new(0),
                 refuses_resume_bridge: AtomicBool::new(false),
                 fork_configs: Mutex::new(HashMap::new()),
+                fork_folders: Mutex::new(HashMap::new()),
                 catalog: Mutex::new(HashMap::new()),
                 picks: Mutex::new(HashMap::new()),
                 usage: Mutex::new(None),
@@ -387,7 +415,7 @@ impl MuseHub {
                 let routed = self.core.routed.lock().expect("routed mutex");
                 routed.fold.side(&session_id).map(|side| side.last_cursor.clone()).filter(|cursor| !cursor.is_empty())
             };
-            if let Err(error) = self.core.resume(new_command_id(), &session_id, cursor, true) {
+            if let Err(error) = self.core.resume(new_command_id(), &session_id, cursor, true, None) {
                 refused.push((session_id, error));
             }
         }
@@ -525,7 +553,10 @@ impl Core {
                 }
                 true
             }
-            MuseEvent::Notification { session_id, method, params, cursor } => {
+            MuseEvent::Notification { session_id, method, mut params, cursor } => {
+                if method == "session/started" {
+                    without_provenance(&mut params);
+                }
                 let client = (method == "approval/requested").then(|| self.client_now()).flatten();
                 let mut routed = self.routed.lock().expect("routed mutex");
                 match method.as_str() {
@@ -753,7 +784,12 @@ impl Core {
     /// `session/resume` without items (history pages separately), with the
     /// terminal bridge when it rides — retried bare when muse refuses the
     /// bridge — then the sandbox profile matched to the stored mode.
-    fn resume(&self, request_id: String, session_id: &str, cursor: Option<String>, metadata_only: bool) -> Result<Ack, ProviderError> {
+    ///
+    /// `folder` is where the host runs the session. A fork starts in its
+    /// source's folder, whatever the host asked for (`session/fork` takes no
+    /// folder), so one the host runs elsewhere — a branch in its own
+    /// worktree — is moved there by its turns (docs/90 10.8).
+    fn resume(&self, request_id: String, session_id: &str, cursor: Option<String>, metadata_only: bool, folder: Option<&str>) -> Result<Ack, ProviderError> {
         let client = self.client()?;
         let bare = SessionResumeParams {
             command_id: request_id,
@@ -782,8 +818,15 @@ impl Core {
         }
         .map_err(translate::transport_error)?;
         // The stored session, folded as `session/started` would carry it:
-        // the header, the mode, a fork's provenance.
+        // the header and the mode.
         self.fold_envelope(session_id, &result.session);
+        if let Some(folder) = folder.filter(|_| result.session.forked_from.is_some()) {
+            let mut folders = self.fork_folders.lock().expect("fork-folders mutex");
+            match moved_folder(folder, result.session.workspace_root.as_deref()) {
+                Some(folder) => folders.insert(session_id.to_owned(), folder),
+                None => folders.remove(session_id),
+            };
+        }
         if let Err(text) = crate::modes::reconcile(&client, &result.session) {
             self.notice(session_id, text);
         }
@@ -794,10 +837,12 @@ impl Core {
     /// and route what it moved.
     fn fold_envelope(&self, session_id: &str, session: &crate::client::schema::Session) {
         let Ok(envelope) = serde_json::to_value(session) else { return };
+        let mut params = serde_json::json!({ "session": envelope });
+        without_provenance(&mut params);
         self.route_produced(session_id, |fold| {
             fold.apply(MuseEvent::Notification {
                 method: "session/started".into(),
-                params: serde_json::json!({ "session": envelope }),
+                params,
                 cursor: None,
                 session_id: Some(session_id.to_owned()),
             })
@@ -868,9 +913,9 @@ impl Core {
             }
             // Muse histories always page in (`PageTranscript`), so a resume
             // only attaches: the answer's items would go unread.
-            Command::ResumeSession { request_id, session_id, cursor, .. } => {
+            Command::ResumeSession { request_id, session_id, cursor, workspace, .. } => {
                 lane.bind(&session_id);
-                self.resume(request_id, &session_id, cursor, true)
+                self.resume(request_id, &session_id, cursor, true, workspace.as_deref())
             }
             Command::ForkSession { request_id, session_id, through_turn, mode, .. } => {
                 let client = self.client()?;
