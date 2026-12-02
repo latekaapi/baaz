@@ -1019,7 +1019,8 @@ impl Harness {
     /// id onto the id its child minted (Codex's thread id): the parked
     /// view's slot, the drafts and unsent names, the selection and reveal,
     /// the parcels waiting on it, a per-session override (the pane state a
-    /// toggle wrote meanwhile), any session browser tabs, and a browser
+    /// toggle wrote meanwhile), the layout's `lastSession` (docs/90 9.9),
+    /// any session browser tabs, and a browser
     /// chat's used pages, reveal, tabs and their grants (docs/81 A F4). The view
     /// renames itself in `attach_provider`. The draft has no row, no
     /// record and no turn until it lands.
@@ -1029,6 +1030,9 @@ impl Harness {
         // from this draft made while its child was still answering (its
         // marker and claim), all under the real id.
         self.open_state.rekey(old, new);
+        // docs/90 9.9: the session a relaunch resumes, staged under the
+        // provisional id when the draft landed.
+        self.rekey_last_session(old, new, cx);
         // The landing registers the real id; the provisional one goes.
         self.terminal_dock.update(cx, |dock, _| dock.forget_provider(old));
         // An armed reveal (and its wait for a row) follows the real id.

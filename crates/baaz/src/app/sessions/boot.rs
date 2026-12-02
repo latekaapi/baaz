@@ -109,6 +109,18 @@ impl Harness {
         }
     }
 
+    /// docs/90 9.9 (F-152): a draft staged its provisional id on landing;
+    /// when its open answers under the id the child minted (Codex's thread
+    /// id, any adapter that names its own), the session a relaunch resumes
+    /// follows it — the provisional id never gets a row, so a relaunch read
+    /// it as gone and opened nothing. Staged like any landing.
+    pub(crate) fn rekey_last_session(&mut self, old: &str, new: &str, cx: &mut gpui::App) {
+        if crate::layout::Layout::get(cx).last_session.as_deref() == Some(old) {
+            let id = new.to_owned();
+            crate::layout::Layout::stage(cx, |layout| layout.last_session = Some(id));
+        }
+    }
+
     /// docs/90 9.3 (rule 10): a session that is deleted, archived or hidden
     /// stops being the one a relaunch resumes. Every forgetting path calls
     /// this: [`Self::set_override`] / [`Self::set_overrides`] (archive,

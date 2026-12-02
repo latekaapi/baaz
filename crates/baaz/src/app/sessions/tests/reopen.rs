@@ -1167,3 +1167,63 @@ fn the_landed_session_is_saved_and_archive_or_delete_forgets_it(cx: &mut gpui::T
     assert_eq!(last(vc), None, "deleting it forgets it");
     lane_restore(state);
 }
+
+/// docs/90 9.9 (F-152): a session born from a draft this run — the first
+/// run's "Not now" draft, then its first send — is the one the layout
+/// saves, and a fresh boot reopens it. The draft lands under its
+/// provisional id and the open answers under the id the child minted (the
+/// scripted double names its own, as Codex does): the saved id must follow,
+/// or the relaunch finds no row for it and opens nothing.
+#[gpui::test]
+fn a_draft_landed_by_its_first_send_is_the_session_a_relaunch_reopens(cx: &mut gpui::TestAppContext) {
+    use crate::onboarding::FolderIntent;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("last-session-draft");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.providers = harness.providers.with_opens_of(&scripted_factory());
+            mark_muse_up(harness);
+            harness.args.workspace = std::path::PathBuf::from("/");
+            harness.args.workspace_explicit = false;
+            harness.current_project = None;
+            harness.session_list.update(cx, |list, _| list.projects.current = None);
+            harness.session_list.update(cx, |list, _| list.projects.projects.clear());
+            harness.provider_model.update(cx, |model, _| model.point_new_provider(ProviderId::Codex));
+            harness.connect_screen.update(cx, |screen, _| screen.show_first_run());
+            harness.finish_connect(cx);
+        });
+    });
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.on_folder_intent(FolderIntent::Skip, window, cx)));
+    vc.run_until_parked();
+    let view = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the draft"));
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("hello".into(), cx))));
+    vc.run_until_parked();
+    let id = vc.update(|_, cx| view.read(cx).rt(cx).session_id.clone());
+    assert_eq!(id, "s-scripted", "the open answered under the id the child minted");
+    // The quit's write (`Layout::save`).
+    vc.update(|_, cx| crate::layout::Layout::save(cx));
+    assert_eq!(crate::layout::read().last_session.as_deref(), Some(id.as_str()), "the landed draft is saved under its real id");
+
+    // A fresh boot: the layout as read from disk, a new window, a live wire.
+    vc.update(|_, cx| crate::layout::Layout::stage(cx, |layout| *layout = crate::layout::read()));
+    let vc2 = cx.add_empty_window();
+    let again = lane_harness(vc2, &state.2);
+    vc2.run_until_parked();
+    vc2.update(|window, cx| {
+        again.update(cx, |harness, cx| {
+            harness.providers = harness.providers.with_opens_of(&resumable_factory());
+            mark_muse_up(harness);
+            // The boot's listing lands: the rows the stored records own
+            // (the offline harness settles without building them).
+            harness.merge_provider_rows(cx);
+            harness.args.offline = false;
+            harness.ensure_boot_session(window, cx);
+        });
+    });
+    vc2.run_until_parked();
+    let reopened = vc2.update(|_, cx| again.read(cx).active.clone().map(|view| view.read(cx).rt(cx).session_id.clone()));
+    assert_eq!(reopened.as_deref(), Some(id.as_str()), "the relaunch reopens the session born from the draft");
+    lane_restore(state);
+}
