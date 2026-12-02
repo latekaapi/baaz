@@ -20,9 +20,11 @@ impl SessionRuntime {
     /// `!echo hi && ls` raises the two-stage approval that
     /// `fixtures/msp/transcript-approve.jsonl` records.
     pub fn run_user_shell(&mut self, command_text: String, cx: &mut Context<Self>) {
-        // The provider lane runs the shell command out-of-turn through the
-        // lane, gated by the registry mirror: Claude Code is `Native`,
-        // Codex `Unverified` (attempted, errors surfaced).
+        // The provider's own session shell (`RunShell`), gated by the
+        // registry mirror: only Muse offers one (`session/userShell`,
+        // granted at initialize); Claude Code and Codex declare it
+        // `Unavailable`, and their `!` runs in Baaz instead
+        // ([`Self::run_local_shell`], docs/90 10.4).
         if !crate::providers::capability_state(self.provider_kind(), provider::Capability::SessionShell)
             .allows_attempt()
         {
@@ -51,6 +53,66 @@ impl SessionRuntime {
             }
         });
         cx.emit(RuntimeEvent::TurnChanged);
+    }
+
+    /// docs/90 10.4 (F-040): `!command` where the provider has no session
+    /// shell of its own (Claude Code, Codex). Baaz runs the line in the
+    /// session's folder through the person's login shell
+    /// ([`baaz_core::shell_line::run`], the `posix_spawn` helper, never
+    /// `pre_exec`), draws it as the command card Muse's own shell line draws
+    /// (`$ <command>`), and keeps the command and its output for the
+    /// person's next message ([`Self::take_shell_notes`]). No model turn
+    /// starts on its own (D25), so a running turn is left alone: the card
+    /// lands after it.
+    pub(crate) fn run_local_shell(&mut self, command_text: String, cx: &mut Context<Self>) {
+        if let Some(notice) = self.lease_notice.clone() {
+            self.plain_banner(notice, cx);
+            return;
+        }
+        let folder = std::path::PathBuf::from(self.workspace_path());
+        if !folder.is_dir() {
+            self.plain_banner("This session's folder is not there, so the command has nowhere to run.".to_owned(), cx);
+            return;
+        }
+        self.banner = None;
+        self.banner_action = None;
+        let card_id = format!("{LOCAL_SHELL_PREFIX}{}", provider::new_request_id());
+        let landed = self.append_client_block(&card_id, local_shell_card(&card_id, &command_text, None, None));
+        self.announce_landed(&landed, cx);
+        let started = std::time::Instant::now();
+        let command = command_text.clone();
+        let run = cx.background_spawn(async move {
+            let env: Vec<_> = std::env::vars_os().collect();
+            baaz_core::shell_line::run(&shell_program(), &command, &folder, &env, baaz_core::shell_line::TIMEOUT)
+        });
+        cx.spawn(async move |this, cx| {
+            let run = run.await;
+            let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let _ = this.update(cx, |this: &mut Self, cx| this.local_shell_done(&card_id, &command_text, &run, elapsed, cx));
+        })
+        .detach();
+    }
+
+    /// The line finished: its card settles and its note waits for the next
+    /// message.
+    pub(crate) fn local_shell_done(&mut self, card_id: &str, command: &str, run: &baaz_core::shell_line::ShellRun, elapsed_ms: u64, cx: &mut Context<Self>) {
+        let landed = self.replace_client_block(card_id, local_shell_card(card_id, command, Some(run), Some(elapsed_ms)));
+        self.announce_landed(&landed, cx);
+        self.shell_notes.push(baaz_core::shell_line::note(command, run));
+        cx.emit(RuntimeEvent::TurnChanged);
+    }
+
+    /// The shell lines run since the last message, for the one about to
+    /// leave (docs/90 10.4): taken, so each goes once.
+    pub(crate) fn take_shell_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.shell_notes)
+    }
+
+    /// A message that never left gives its shell lines back, ahead of any
+    /// run since.
+    pub(crate) fn put_back_shell_notes(&mut self, mut notes: Vec<String>) {
+        notes.append(&mut self.shell_notes);
+        self.shell_notes = notes;
     }
 
     // ------------------------------------------------------------------ fork
@@ -253,5 +315,42 @@ impl SessionRuntime {
                 self.set_banner(&format!("There is no completed turn #{n} to fork from yet."), None, cx);
             }
         }
+    }
+}
+
+/// The shell a `!` line runs through: the person's login shell; in tests
+/// `/bin/sh`, which reads no one's dotfiles.
+fn shell_program() -> std::ffi::OsString {
+    #[cfg(test)]
+    return std::ffi::OsString::from("/bin/sh");
+    #[cfg(not(test))]
+    baaz_core::shell_line::login_shell()
+}
+
+/// The id prefix of a shell line Baaz ran itself (docs/90 10.4).
+pub(crate) const LOCAL_SHELL_PREFIX: &str = "baaz-shell-";
+
+/// The command card for a shell line Baaz runs: running (`run` `None`), or
+/// settled with its output. The same face Muse's own shell line folds to.
+fn local_shell_card(id: &str, command: &str, run: Option<&baaz_core::shell_line::ShellRun>, elapsed_ms: Option<u64>) -> aui_protocol::Block {
+    use aui_protocol::{ToolBody, ToolKind, ToolStatus};
+    let status = match run {
+        None => ToolStatus::Running,
+        Some(run) if run.exit_code == Some(0) => ToolStatus::Success,
+        Some(_) => ToolStatus::Error,
+    };
+    aui_protocol::Block::ToolCall {
+        id: id.to_owned(),
+        kind: ToolKind::Shell,
+        verb: "$".to_owned(),
+        target: command.to_owned(),
+        status,
+        duration_ms: elapsed_ms,
+        body: ToolBody::Shell {
+            output_lines: run.map(baaz_core::shell_line::ShellRun::card_lines).unwrap_or_default(),
+            exit_code: run.and_then(|run| run.exit_code),
+            live: run.is_none(),
+        },
+        diff_stat: None,
     }
 }

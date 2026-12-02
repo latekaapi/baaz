@@ -215,6 +215,7 @@ mod auto_compact;
 mod checkpoints;
 mod clocks;
 mod commands;
+pub(crate) use commands::is_shell_line;
 mod composer;
 mod events;
 pub(crate) mod goals;

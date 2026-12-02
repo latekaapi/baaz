@@ -2767,6 +2767,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .effort(crate::overlays::effort_label(self.runtime.read(cx).effort))
             .context_open(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter))
             .plan(self.runtime.read(cx).plan)
+            // docs/90 10.4: a leading `!` makes the draft a shell line.
+            .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))
             .chips(
                 self.runtime.read(cx).images
                     .iter()

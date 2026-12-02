@@ -660,6 +660,11 @@ ENTRIES = {
                                       "--steps", "new;setprovider:claude-code"]},
     "composer-codex":        {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "new;setprovider:codex"]},
+    # docs/90 10.4 (F-040): a draft starting with `!` is a shell line: the
+    # composer's quiet row shows the "Shell" chip (Enter runs it on this
+    # Mac; its output goes with the next message).
+    "composer-shell-line":   {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "new;setprovider:claude-code;draft:!git log --oneline -5"]},
     # docs/90 8.8: the drop overlay on a new Codex session — its subtitle
     # says what the lane takes (no screenshots promised: Codex takes no
     # images) and the empty-state hero stands down under it.

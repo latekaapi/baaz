@@ -103,6 +103,12 @@ pub struct SessionRuntime {
     /// held by this runtime only — dropped with it (delete, archive), never
     /// copied to a fork, emptied when the session is handed off.
     pub(super) held: Vec<super::HeldSend>,
+    /// docs/90 10.4: what each `!` line Baaz ran since the last message
+    /// printed, for the next message to carry
+    /// ([`Self::take_shell_notes`]). Rule 10: per session, held by this
+    /// runtime only — dropped with it (delete, archive), never copied to a
+    /// fork or a hand-off.
+    pub(super) shell_notes: Vec<String>,
     /// The running turn whose last model call ended on a whole reply: a
     /// token-usage reading landed while its reply stood complete. What
     /// [`Self::on_reminder_tail`] stands on, so a reply that completes
@@ -519,6 +525,7 @@ impl SessionRuntime {
             submitting: false,
             pending_optimistic: Vec::new(),
             held: Vec::new(),
+            shell_notes: Vec::new(),
             reply_done: None,
             models_fixture: false,
             tail_queued: HashMap::new(),

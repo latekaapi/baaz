@@ -71,6 +71,7 @@ pub mod sent;
 pub mod session_migration;
 pub mod session_tools;
 pub mod sessions;
+pub mod shell_line;
 pub mod sidebar;
 pub mod skill_catalog;
 pub mod skills;

@@ -5011,10 +5011,12 @@ mod tests {
     }
 
     /// docs/82 5.5: a typed escape the provider cannot run is not
-    /// intercepted and refused — `!ls` on a provider with no shell goes to
-    /// the agent as the person's words, never a "Not available" banner.
-    /// docs/85 10.4: `/compact` typed in the composer compacts on Claude
-    /// Code and Codex — one `CompactSession`, no words sent.
+    /// intercepted and refused — `/name` where the provider has no such
+    /// command goes to the agent as the person's words, never a "Not
+    /// available" banner. (`!` is a shell line on every provider since
+    /// docs/90 10.4: `tests::shell_line`.) docs/85 10.4: `/compact` typed in
+    /// the composer compacts on Claude Code and Codex — one
+    /// `CompactSession`, no words sent.
     #[gpui::test]
     fn typed_escapes_a_provider_cannot_run_go_to_the_agent_as_words(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -5022,7 +5024,7 @@ mod tests {
             let vc = cx.add_empty_window();
             let (adapter, handle) = RecordingProvider::new();
             let (view, tx) = open_recording_view(vc, "s-1", provider, adapter);
-            for typed in ["!ls -la", "/compact"] {
+            for typed in ["/frobnicate now", "/compact"] {
                 vc.update(|window, cx| view.update(cx, |view, cx| view.dispatch_text(typed.to_owned(), window, cx)));
                 vc.run_until_parked();
                 drain_recording(&view, &tx, vc);
@@ -5035,7 +5037,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(sent, ["!ls -la"], "{provider}");
+            assert_eq!(sent, ["/frobnicate now"], "{provider}");
             assert!(handle.commands_of("run-shell").is_empty(), "{provider}");
             assert_eq!(handle.commands_of("compact-session").len(), 1, "{provider}: /compact compacts");
             vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None, "{provider}: nothing refused"));

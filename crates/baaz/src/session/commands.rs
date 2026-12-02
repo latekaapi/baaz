@@ -71,13 +71,19 @@ impl SessionView {
     /// with the text captured at its Enter.
     pub(super) fn dispatch_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let provider_kind = self.runtime.read(cx).provider_kind();
-        // `!` is the shell escape hatch (research §1.12): a command, not a turn,
-        // outside any turn, and still subject to the approval policy — only
-        // where the provider runs one. Elsewhere the escape is absent, not
-        // refused: the words go to the agent as typed (docs/82 5.5, rule 13).
+        // `!` is the shell escape hatch (research §1.12): a command, not a
+        // turn. docs/90 10.4 (F-040, rule 34): on every provider — the
+        // provider's own session shell where it has one (Muse, still under
+        // its approval policy), else Baaz runs the line itself and its
+        // output goes with the next message.
         if let Some(command) = text.strip_prefix('!') {
-            if !command.trim().is_empty() && crate::providers::offers(provider_kind, provider::Capability::SessionShell) {
-                self.runtime.update(cx, |rt, cx| rt.run_user_shell(command.trim().to_owned(), cx));
+            let command = command.trim().to_owned();
+            if !command.is_empty() {
+                if crate::providers::offers(provider_kind, provider::Capability::SessionShell) {
+                    self.runtime.update(cx, |rt, cx| rt.run_user_shell(command, cx));
+                } else {
+                    self.runtime.update(cx, |rt, cx| rt.run_local_shell(command, cx));
+                }
                 return;
             }
         }
@@ -94,6 +100,13 @@ impl SessionView {
         // `/goal` is one.
         self.runtime.update(cx, |rt, cx| rt.send_with_goal(text, cx));
     }
+}
+
+/// docs/90 10.4: whether the composer's words are a shell line — a leading
+/// `!` — which the composer marks with its "Shell" chip and Enter runs on
+/// this Mac rather than sending.
+pub(crate) fn is_shell_line(text: &str) -> bool {
+    text.starts_with('!')
 }
 
 impl SessionRuntime {
@@ -270,6 +283,10 @@ impl SessionRuntime {
         // docs/90 8.9: a download in this session's Page that no tool
         // result reported yet.
         notices.extend(crate::download_notes::take(&self.session_id));
+        // docs/90 10.4: the `!` lines Baaz ran since the last message, with
+        // their output (D25: they wait for this one).
+        let shell_notes = self.take_shell_notes();
+        notices.extend(shell_notes.iter().cloned());
         let model_text = provider::note::notice_suffix(&model_text, &notices);
         // The provider echoes the whole model-visible input; the bubble
         // shows what the person typed, including across a restart (the
@@ -315,6 +332,9 @@ impl SessionRuntime {
         self.provider_send(command, cx, move |this, result, cx| {
             if let (Err(_), Some(notes)) = (&result, preface) {
                 this.put_back_undo_preface(notes);
+            }
+            if result.is_err() && !shell_notes.is_empty() {
+                this.put_back_shell_notes(shell_notes);
             }
             this.submitted_provider(result, text, planning, optimistic_id, tail, cx);
         });

@@ -67,6 +67,11 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             if let provider::Command::ForkSession { through_turn, workspace, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("fork:{}", through_turn.as_deref().unwrap_or("")), workspace.clone().unwrap_or_default()));
             }
+            // A provider's own shell line (docs/90 10.4) is recorded as
+            // `shell:<command>`.
+            if let provider::Command::RunShell { command, .. } = &command {
+                self.sent.lock().expect("sent").push((format!("shell:{command}"), String::new()));
+            }
             // A native goal (docs/85 15.1) is recorded as `goal:<words>`
             // (`goal:clear` when cleared, `goal-paused:` when paused).
             // A test that records `refuse:goal-paused` first has a pause
