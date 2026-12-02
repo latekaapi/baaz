@@ -1576,6 +1576,10 @@ ENTRIES.update({
     "browse-spaces":           _populated("mode:browse;tab-new:https://example.com;tab-new:https://docs.rs/;"
                                           "space-new:Research;tab-new:https://www.wikipedia.org/;"
                                           "tab-new:https://doc.rust-lang.org/book/"),
+    # Six spaces in a strip for three: the current one is in view, and
+    # downloads and New space keep their place (F-183).
+    "browse-spaces-many":      _populated("mode:browse;tab-new:https://example.com;space-new:Research;space-new:Errands;"
+                                          "space-new:Kitchen;space-new:Travel;space-new:Taxes;tab-new:https://docs.rs/"),
 })
 
 # Task 7.4 · Run and preview. A folder at one fixed path (its name shows in
