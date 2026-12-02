@@ -2947,10 +2947,13 @@ fn approval_body_kind(tool_name: &str) -> ApprovalBodyKind {
 /// The choice id of "This session" on a push's card.
 pub const ALLOW_FOR_SESSION: &str = "allow-for-session";
 
-/// Whether `request` is a command that sends work to a remote
-/// ([`provider::child_env::pushes_to_remote`]).
+/// Whether `request` is a push "This session" may answer: one that only adds
+/// ([`provider::shell_guard::Push::Plain`]; a force push asks every time),
+/// with no git alias in it, which only the hook has looked up.
 pub fn is_push(request: &ApprovalRequest) -> bool {
-    matches!(request.tool_name.as_str(), "Bash" | "Monitor") && provider::child_env::pushes_to_remote(&approval_field(request, "command"))
+    use provider::shell_guard::{alias_names, push_in, Push};
+    let command = approval_field(request, "command");
+    matches!(request.tool_name.as_str(), "Bash" | "Monitor") && push_in(&command, &|_| None) == Some(Push::Plain) && alias_names(&command, &|_| None).is_empty()
 }
 
 /// What `request`'s card offers: [`approval_choices`], and for a push

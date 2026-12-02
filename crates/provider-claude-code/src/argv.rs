@@ -471,7 +471,7 @@ pub fn path_order_settings(path: &std::ffi::OsStr) -> serde_json::Map<String, se
 /// CLI's own config (docs/90 1.0, F-052, F-088): Claude Code's and
 /// Codex's, bare or by path, as `Bash(…)` globs — one bare and one `*/`
 /// glob per entry of the one list every provider and Baaz's terminal tools
-/// refuse ([`provider::child_env::OWNER_CONFIG_PREFIXES`], docs/90 4.10):
+/// refuse ([`provider::shell_guard::OWNER_CONFIG_PREFIXES`], docs/90 4.10):
 /// `claude plugin*`, `*/claude plugin*`, `claude mcp add*` …. A Baaz
 /// session never runs them: since docs/90 4.1–4.3 an install would land in
 /// Baaz's own homes rather than the owner's, but it would still change what
@@ -483,7 +483,7 @@ pub fn owner_config_commands() -> Vec<String> {
         first[..len].to_owned()
     };
     let mut commands = Vec::new();
-    for prefix in provider::child_env::OWNER_CONFIG_PREFIXES {
+    for prefix in provider::shell_guard::OWNER_CONFIG_PREFIXES {
         let words: Vec<String> = prefix.iter().map(|choices| common(choices)).collect();
         let glob = format!("{}*", words.join(" "));
         commands.push(glob.clone());

@@ -6,8 +6,9 @@
 //! Auto, a command puts up the same card a provider's ask draws, in the
 //! session that asked: Once, This session or Deny. "This session" answers
 //! the session's later commands — and its workers' — but never a push to a
-//! remote ([`provider::child_env::pushes_to_remote`]), which has a card and
-//! a "This session" of its own. The other modes are already settled: Full
+//! remote ([`provider::shell_guard::push_in`]), which has a card and a "This
+//! session" of its own; one that replaces or deletes there asks every time
+//! (12.2). The other modes are already settled: Full
 //! access asks nothing, in Ask the provider has asked for the tool call
 //! itself, and Read-only refuses the tool.
 
@@ -18,6 +19,7 @@ use aui_protocol::{ApprovalBodyKind, ApprovalState, Block, Delta, PermissionMode
 use super::*;
 use crate::providers::ExternalApproval;
 use crate::terminal::service::{AskKind, AskReply};
+use provider::shell_guard::Push;
 
 /// The prefix of a Baaz card's approval id: what tells its answer from one
 /// a provider waits on.
@@ -31,15 +33,21 @@ impl AskKind {
     fn reason(self) -> &'static str {
         match self {
             AskKind::Command => "Baaz's terminal is your own shell: this runs with your access to this Mac.",
-            AskKind::Push => provider::child_env::PUSH_ASK,
+            AskKind::Push(push) => push.reason(),
         }
+    }
+
+    /// Whether "This session" may answer it.
+    fn lasts(self) -> bool {
+        self != AskKind::Push(Push::Force)
     }
 
     /// The question in one line, for the row and the notification.
     fn headline(self) -> &'static str {
         match self {
             AskKind::Command => "Run a command in the terminal?",
-            AskKind::Push => "Push to a remote?",
+            AskKind::Push(Push::Plain) => "Send work to a remote?",
+            AskKind::Push(Push::Force) => "Replace or delete work on a remote?",
         }
     }
 }
@@ -80,7 +88,10 @@ impl SessionRuntime {
         let id = format!("{OWN_PREFIX}{}", provider::new_request_id());
         let mut deny = provider::ApprovalAnswer::Deny.choice("deny");
         deny.accepts_feedback = false;
-        let choices = vec![provider::ApprovalAnswer::Once.choice("once"), provider::ApprovalAnswer::ThisSession.choice("session"), deny];
+        let mut choices = vec![provider::ApprovalAnswer::Once.choice("once"), deny];
+        if kind.lasts() {
+            choices.insert(1, provider::ApprovalAnswer::ThisSession.choice("session"));
+        }
         let options = provider::ApprovalOption::of_choices(&choices);
         let card = Block::Approval {
             id: id.clone(),
@@ -134,7 +145,7 @@ impl SessionRuntime {
             self.settle_own_card(approval_id, ApprovalState::Denied, cx);
             reply(Err(DENIED.to_owned()));
         } else {
-            let for_session = choice == "session";
+            let for_session = choice == "session" && kind.lasts();
             if for_session {
                 self.own_asks.allowed.insert(kind);
             }
@@ -156,7 +167,7 @@ impl SessionRuntime {
         }
         cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         // "This session" answers the same question already waiting beside it.
-        if choice == "session" {
+        if choice == "session" && kind.lasts() {
             let same: Vec<String> = self.own_asks.waiting.iter().filter(|(_, (other, _))| *other == kind).map(|(id, _)| id.clone()).collect();
             for id in same {
                 self.decide_own(&id, "session", cx);

@@ -2460,7 +2460,7 @@ mod tests {
         let vc = cx.add_empty_window();
         for (provider, kind, line) in ["muse", "codex", "claude-code"]
             .into_iter()
-            .flat_map(|provider| [(provider, AskKind::Command, "npm test"), (provider, AskKind::Push, "git push origin main")])
+            .flat_map(|provider| [(provider, AskKind::Command, "npm test"), (provider, AskKind::Push(provider::shell_guard::Push::Plain), "git push origin main")])
         {
             let (view, _tx) = open_lane_view_as(vc, "s-1", provider);
             let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
@@ -2531,9 +2531,17 @@ mod tests {
             assert!(matches!(ask(vc, PermissionMode::OnRequest).try_recv(), Ok(Ok(None))), "{provider}: allowed for the session");
             assert!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().is_empty()));
             // One kind's answer never covers the other.
-            let (other, line) = if kind == AskKind::Command { (AskKind::Push, "git push") } else { (AskKind::Command, "npm test") };
+            let (other, line) = if kind == AskKind::Command { (AskKind::Push(provider::shell_guard::Push::Plain), "git push") } else { (AskKind::Command, "npm test") };
             let still = ask_of(vc, PermissionMode::OnRequest, other, line, false);
             assert!(still.try_recv().is_err(), "{provider}: {other:?} still asks after {kind:?} was allowed");
+            // docs/90 12.2: a force push asks every time, with no This session.
+            let force = AskKind::Push(provider::shell_guard::Push::Force);
+            let first = ask_of(vc, PermissionMode::OnRequest, force, "git push --force", true);
+            let (id, _, choices, _) = card(vc);
+            assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Once", "Deny"]);
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
+            assert!(matches!(first.try_recv(), Ok(Ok(Some(_)))));
+            assert!(ask_of(vc, PermissionMode::OnRequest, force, "git push --force", true).try_recv().is_err(), "{provider}: asked again");
         }
     }
 

@@ -353,6 +353,49 @@ struct Job {
     /// it is not asked about twice, unless the line it would run has changed
     /// since.
     allowed: Option<(AskKind, String)>,
+    /// docs/90 12.2: what the git words in it that may be aliases stand for
+    /// (`None`: nothing), as [`TerminalService::look_up`] found them.
+    aliases: HashMap<String, Option<String>>,
+}
+
+/// What a call would type, as the lines the terminal may run.
+struct Typed {
+    /// What the agent typed first, then the lines the shell had drawn.
+    lines: Vec<String>,
+    /// Whether it hands a line over (Enter, Ctrl-D).
+    enters: bool,
+    /// How it reads when no line says anything.
+    keys: String,
+    /// Whether it types at all: text, or Enter.
+    types: bool,
+}
+
+impl Typed {
+    /// The git words in it that may be aliases and were not looked up.
+    fn unknown_aliases(&self, known: &HashMap<String, Option<String>>) -> Vec<String> {
+        let alias = |name: &str| known.get(name).cloned().flatten();
+        let lines = self.lines.iter().filter(|_| self.enters);
+        let mut names: Vec<String> = lines.flat_map(|line| provider::shell_guard::alias_names(line, &alias)).filter(|name| !known.contains_key(name)).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// What the person may have to be asked about, and how it reads on the
+    /// card: a push, else any command or typed text.
+    fn asks(&self, aliases: &HashMap<String, Option<String>>) -> Option<(AskKind, String)> {
+        let alias = |name: &str| aliases.get(name).cloned().flatten();
+        // What the agent typed, else the shortest drawn line (the longer
+        // ones start with the prompt); the worst of them where they differ.
+        let pushes = self.lines.iter().enumerate().filter(|_| self.enters).filter_map(|(at, line)| provider::shell_guard::push_in(line, &alias).map(|push| (push, at, line)));
+        let worst = pushes.max_by_key(|(push, at, line)| (*push, *at == 0, std::cmp::Reverse(line.len())));
+        if let Some((push, _, line)) = worst {
+            return Some((AskKind::Push(push), line.trim().to_owned()));
+        }
+        // What the agent typed, else the line the shell drew, else the keys.
+        let line = self.lines.iter().map(|line| line.trim()).find(|line| !line.is_empty());
+        self.types.then(|| (AskKind::Command, line.unwrap_or(&self.keys).to_owned()))
+    }
 }
 
 /// What an agent's terminal command waits for the person about.
@@ -361,7 +404,7 @@ pub enum AskKind {
     /// docs/90 12.1 (A-01): any command, or text typed into the terminal.
     Command,
     /// docs/90 11.8 (F-125): a command that sends work to a remote.
-    Push,
+    Push(provider::shell_guard::Push),
 }
 
 /// An agent's terminal command, held back until the harness replies.
@@ -898,10 +941,16 @@ impl TerminalService {
         if matches!(job.tool.as_str(), "terminal_run" | "terminal_send") {
             // Refused outright whoever says yes, so nobody is asked.
             if self.owner_config_line(&job.tool, &root, &job.params, cx) {
-                send(&job.reply, &job.id, false, json!({"error": provider::child_env::OWNER_CONFIG_REFUSAL}));
+                send(&job.reply, &job.id, false, json!({"error": provider::shell_guard::OWNER_CONFIG_REFUSAL}));
                 return;
             }
-            if let Some(asked) = self.ask_in(&job, &root, cx).filter(|asked| job.allowed.as_ref() != Some(asked)) {
+            let typed = self.typed_in(&job, &root, cx);
+            let unknown = typed.as_ref().map(|typed| typed.unknown_aliases(&job.aliases)).unwrap_or_default();
+            if !unknown.is_empty() {
+                self.look_up(unknown, root, job, cx);
+                return;
+            }
+            if let Some(asked) = typed.and_then(|typed| typed.asks(&job.aliases)).filter(|asked| job.allowed.as_ref() != Some(asked)) {
                 self.ask_first(session, asked, job, cx);
                 return;
             }
@@ -1156,7 +1205,7 @@ fn serve_conn(stream: UnixStream, shared: Arc<Shared>) {
             }
         };
         let (tx, rx) = mpsc::channel();
-        shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(Job { id: id.clone(), session, tool, params, reply: tx, allowed: None });
+        shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(Job { id: id.clone(), session, tool, params, reply: tx, allowed: None, aliases: HashMap::new() });
         let _ = shared.wake.unbounded_send(());
         // The socket thread waits; the UI thread answers in `drain`. A
         // dead UI (quit mid-request) drops the sender and unblocks this.
@@ -1676,7 +1725,7 @@ impl TerminalService {
                 Err(_) => return false,
             }
         };
-        lines.iter().any(|line| provider::child_env::refuses_owner_config(line))
+        lines.iter().any(|line| provider::shell_guard::refuses_owner_config(line))
     }
 
     /// The lines a `terminal_run` of `command` may run: itself first, then
@@ -1749,43 +1798,46 @@ impl TerminalService {
         }
     }
 
-    /// What `job` would type that the person may have to be asked about, and
-    /// how it reads on the card: a push, else any command or typed text.
-    /// `None` for what only navigates or stops (a key that is not Enter) and
-    /// for a call the tool itself refuses.
-    fn ask_in(&self, job: &Job, root: &Path, cx: &App) -> Option<(AskKind, String)> {
+    /// What `job` would type, for [`Typed::asks`]. `None` for a call the
+    /// tool itself refuses.
+    fn typed_in(&self, job: &Job, root: &Path, cx: &App) -> Option<Typed> {
         let text = |key: &str| job.params.get(key).and_then(Value::as_str).unwrap_or_default();
+        if job.tool == "terminal_run" {
+            let command = text("command");
+            let lines = (!command.trim().is_empty()).then(|| self.run_lines(root, &job.params, command, cx))?;
+            return Some(Typed { lines, enters: true, keys: String::new(), types: true });
+        }
         let keys: Vec<&str> = match job.params.get("keys") {
             Some(Value::Array(keys)) => keys.iter().filter_map(Value::as_str).collect(),
             Some(key) => key.as_str().into_iter().collect(),
             None => Vec::new(),
         };
-        let (lines, enters) = if job.tool == "terminal_run" {
-            let command = text("command");
-            if command.trim().is_empty() {
-                return None;
-            }
-            (self.run_lines(root, &job.params, command, cx), true)
-        } else {
+        let text = text("text");
+        let tab = job.params.get("tab").and_then(Value::as_str).and_then(|tab| self.tab_in_project(root, tab, cx).ok()).filter(|tab| self.takes_typing(tab, cx))?;
+        Some(Typed {
+            lines: self.lines_after(&tab, text, cx),
             // Ctrl-D hands a half-typed line to what reads it.
-            let enters = keys.iter().any(|key| matches!(*key, "enter" | "ctrl-d")) || text("text").contains(['\n', '\r']);
-            let tab = self.tab_in_project(root, text("tab"), cx).ok().filter(|tab| self.takes_typing(tab, cx))?;
-            (self.lines_after(&tab, text("text"), cx), enters)
-        };
-        // What the agent typed, else the shortest drawn line (the longer
-        // ones start with the prompt).
-        if enters {
-            let pushes = |line: &&String| provider::child_env::pushes_to_remote(line);
-            if let Some(line) = lines.first().filter(pushes).or_else(|| lines.iter().skip(1).filter(pushes).min_by_key(|line| line.len())) {
-                return Some((AskKind::Push, line.trim().to_owned()));
+            enters: keys.iter().any(|key| matches!(*key, "enter" | "ctrl-d")) || text.contains(['\n', '\r']),
+            keys: format!("press {}", keys.join(", then ")),
+            // Not Ctrl-C, nor the keys that only move about.
+            types: !text.is_empty() || keys.contains(&"enter"),
+        })
+    }
+
+    /// docs/90 12.2: read what `names` stand for from the git config `job`
+    /// runs under — git is run off this thread — and queue it again.
+    fn look_up(&self, names: Vec<String>, root: PathBuf, mut job: Job, cx: &App) {
+        let tab = job.params.get("tab").and_then(Value::as_str).unwrap_or_default();
+        let folder = self.host().read(cx).get(tab).map_or(root, |tab| tab.cwd.clone());
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            for name in names {
+                let value = provider::shell_guard::git_alias(&folder, &name);
+                job.aliases.insert(name, value);
             }
-        }
-        if job.tool == "terminal_send" && text("text").is_empty() && !keys.contains(&"enter") {
-            return None; // Ctrl-C and the keys that only move about.
-        }
-        // What the agent typed, else the line the shell drew, else the keys.
-        let line = lines.iter().map(|line| line.trim()).find(|line| !line.is_empty()).map(str::to_owned);
-        Some((AskKind::Command, line.unwrap_or_else(|| format!("press {}", keys.join(", then ")))))
+            shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
+            let _ = shared.wake.unbounded_send(());
+        });
     }
 
     /// Hold `job` until the harness replies: queued again when allowed
@@ -4152,12 +4204,12 @@ mod tests {
         ] {
             for tab_arg in [tab.as_str(), "auto", "new"] {
                 let refused = call(cx, &fx, "terminal_run", json!({"command": command, "tab": tab_arg, "wait": "none"}));
-                assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "{command} in {tab_arg}: {refused}");
+                assert_eq!(err_text(&refused), provider::shell_guard::OWNER_CONFIG_REFUSAL, "{command} in {tab_arg}: {refused}");
             }
             let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "text": command, "keys": ["enter"]}));
-            assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "send {command}: {refused}");
+            assert_eq!(err_text(&refused), provider::shell_guard::OWNER_CONFIG_REFUSAL, "send {command}: {refused}");
             let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "text": format!("{command}\n")}));
-            assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "send {command} with a newline: {refused}");
+            assert_eq!(err_text(&refused), provider::shell_guard::OWNER_CONFIG_REFUSAL, "send {command} with a newline: {refused}");
         }
         assert_eq!(typed(), before, "nothing was typed");
         let tabs = result(&call(cx, &fx, "terminal_list", json!({})));
@@ -4269,7 +4321,7 @@ mod tests {
         let asks: Arc<std::sync::Mutex<Vec<TerminalAsk>>> = Default::default();
         let held = asks.clone();
         fx.service.set_ask_hook(move |_, ask| match ask.kind {
-            AskKind::Push => held.lock().expect("asks").push(ask),
+            AskKind::Push(_) => held.lock().expect("asks").push(ask),
             AskKind::Command => (ask.reply)(Ok(None)),
         });
         let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
@@ -4290,6 +4342,16 @@ mod tests {
         assert_eq!(result(&breceive(cx, &fx, &mut reader, id))["status"], json!("running"));
         assert!(typed().contains("git push"), "{:?}", typed());
         drain_until(cx, &fx, || exit.try_recv().ok().flatten() == Some(0));
+        // docs/90 12.2: an alias of the repo is looked up first, and one that
+        // replaces what is there is told apart.
+        for args in [["init", "-q", "."], ["config", "alias.zz", "push --force"]] {
+            assert!(std::process::Command::new("git").current_dir(&fx.root).args(args).status().expect("git").success());
+        }
+        let (mut reader, id) = bsend(&fx, "s1", "terminal_run", json!({"command": "git zz", "tab": tab, "wait": "none"}));
+        let ask = wait_ask(cx, "git zz");
+        assert_eq!(ask.kind, AskKind::Push(provider::shell_guard::Push::Force));
+        (ask.reply)(Err("no".into()));
+        assert_eq!(err_text(&breceive(cx, &fx, &mut reader, id)), "no");
         // In pieces: the Enter asks, about the whole line.
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "git pu"})));
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "shh", "keys": ["backspace"]})));
@@ -4301,10 +4363,10 @@ mod tests {
         // F-120: an install in pieces, by send or by a run after a send.
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "codex plu"})));
         let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "gin add x", "keys": ["enter"]}));
-        assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL);
+        assert_eq!(err_text(&refused), provider::shell_guard::OWNER_CONFIG_REFUSAL);
         for tab_arg in [tab.as_str(), "auto"] {
             let refused = call(cx, &fx, "terminal_run", json!({"command": "gin add x", "tab": tab_arg, "wait": "none"}));
-            assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL, "{tab_arg}");
+            assert_eq!(err_text(&refused), provider::shell_guard::OWNER_CONFIG_REFUSAL, "{tab_arg}");
         }
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "keys": ["ctrl-c"]})));
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "gin add x"})));
@@ -4322,7 +4384,7 @@ mod tests {
         let bytes = b"\x1b]133;A;k=draw-nonce\x07~/repo main % \x1b]133;B;k=draw-nonce\x07claude plugin install x@y".to_vec();
         let tab = open_recording(cx, &fx, "drawn", TabOwner::Agent, bytes, "draw-nonce");
         let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "keys": ["enter"]}));
-        assert_eq!(err_text(&refused), provider::child_env::OWNER_CONFIG_REFUSAL);
+        assert_eq!(err_text(&refused), provider::shell_guard::OWNER_CONFIG_REFUSAL);
     }
 
     /// docs/90 4.10: the check is the agent's socket path only — the two
@@ -4350,7 +4412,7 @@ mod tests {
         }
         assert_eq!(callers, vec!["terminal/service.rs"], "the two tools that type for an agent, nothing else");
         let service = std::fs::read_to_string(src.join("terminal/service.rs")).expect("service reads");
-        let body = &service[service.find("    fn execute(").expect("execute")..service.find("    /// What `job` would type").expect("ask_in")];
+        let body = &service[service.find("    fn execute(").expect("execute")..service.find("    /// What `job` would type").expect("typed_in")];
         assert!(body.contains("self.owner_config_line("), "checked before a tool runs");
     }
 

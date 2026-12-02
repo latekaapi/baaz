@@ -47,21 +47,14 @@ pub const PRE_HOOK_MODE: &str = "--before-command-hook";
 /// The tools that hand a shell a command line.
 const COMMAND_TOOLS: &str = "Bash|Monitor";
 
-/// The `PreToolUse` settings entry that runs `exe` before a command the
-/// shared lists may have a word on ([`before_command`]): one handler per
-/// filter, each in the CLI's permission-rule form, so a call that matches
-/// none starts no process (probed for docs/90 1.0: an `if` holds inside
-/// `&&` chains and by path, and the CLI also runs the hook for a command it
-/// cannot parse). The filters only choose when to look; the lists decide.
+/// The `PreToolUse` settings entry that runs `exe` before every command
+/// ([`before_command`]), as [`hook_settings`] does after one. No `if` filter
+/// chooses when to look (docs/90 12.2): a filter is a list of spellings
+/// again, and an alias, a variable or a wrapper is in none.
 pub fn before_command_settings(exe: &std::path::Path) -> serde_json::Map<String, Value> {
     let command = format!("'{}' {PRE_HOOK_MODE}", exe.to_string_lossy().replace('\'', r"'\''"));
-    let filters = crate::argv::owner_config_commands().into_iter().chain(["*push*", "*gh *", "*glab *"].map(str::to_owned));
-    let hooks: Vec<Value> = filters
-        .flat_map(|glob| COMMAND_TOOLS.split('|').map(move |tool| format!("{tool}({glob})")))
-        .map(|rule| json!({"type": "command", "if": rule, "command": command}))
-        .collect();
     let mut settings = serde_json::Map::new();
-    settings.insert("hooks".into(), json!({"PreToolUse": [{"matcher": COMMAND_TOOLS, "hooks": hooks}]}));
+    settings.insert("hooks".into(), json!({"PreToolUse": [{"matcher": COMMAND_TOOLS, "hooks": [{"type": "command", "command": command}]}]}));
     settings
 }
 
@@ -69,10 +62,11 @@ pub fn before_command_settings(exe: &std::path::Path) -> serde_json::Map<String,
 /// nothing and leave the call to the CLI's own rules:
 ///
 /// * a CLI plugin install or MCP server add is denied with the refusal every
-///   provider gives ([`provider::child_env::refuses_owner_config`], docs/90
+///   provider gives ([`provider::shell_guard::refuses_owner_config`], docs/90
 ///   1.0), in every mode;
-/// * a push to a remote asks ([`provider::child_env::pushes_to_remote`],
-///   docs/90 11.8, F-125) unless the session is in Full access. In 2.1.276 a
+/// * a push to a remote asks ([`provider::shell_guard::push_in`], docs/90
+///   11.8, F-125), a git alias for one too, read in the command's own folder
+///   (12.2), unless the session is in Full access. In 2.1.276 a
 ///   hook's `ask` goes to the host as a `can_use_tool` request without the
 ///   auto mode's classifier or an allow rule deciding it first, and a deny
 ///   rule still wins over it, so Read-only stays refused.
@@ -80,12 +74,14 @@ pub fn before_command(input: &str) -> Option<String> {
     let call: Value = serde_json::from_str(input).ok()?;
     let command = call.pointer("/tool_input/command")?.as_str()?;
     let full_access = call.get("permission_mode").and_then(Value::as_str) == Some(crate::argv::claude_permission_mode(aui_protocol::PermissionMode::AllowAll));
-    let (decision, reason) = if provider::child_env::refuses_owner_config(command) {
-        ("deny", provider::child_env::OWNER_CONFIG_REFUSAL)
-    } else if !full_access && provider::child_env::pushes_to_remote(command) {
-        ("ask", provider::child_env::PUSH_ASK)
-    } else {
+    let cwd = std::path::Path::new(call.get("cwd").and_then(Value::as_str).unwrap_or("."));
+    let alias = |name: &str| provider::shell_guard::git_alias(cwd, name);
+    let (decision, reason) = if provider::shell_guard::refuses_owner_config(command) {
+        ("deny", provider::shell_guard::OWNER_CONFIG_REFUSAL)
+    } else if full_access {
         return None;
+    } else {
+        ("ask", provider::shell_guard::push_in(command, &alias)?.reason())
     };
     Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}}).to_string())
 }
@@ -359,6 +355,15 @@ mod tests {
             assert_eq!(decision(mode, "git -C ../main push origin main").as_deref(), Some("ask"), "{mode}");
         }
         assert_eq!(decision("bypassPermissions", "git push"), None, "Full access pushes unasked");
+        // docs/90 12.2: an alias of the folder the command runs in.
+        let dir = std::env::temp_dir().join(format!("baaz-hook-alias-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        for args in [["init", "-q", "."], ["config", "alias.zz", "push --force"]] {
+            assert!(std::process::Command::new("git").current_dir(&dir).args(args).status().expect("git").success());
+        }
+        let aliased = before_command(&json!({"permission_mode": "auto", "cwd": dir, "tool_input": {"command": "git zz"}}).to_string()).expect("asks");
+        assert!(aliased.contains(provider::shell_guard::FORCE_ASK), "{aliased}");
+        let _ = std::fs::remove_dir_all(&dir);
         for mode in ["auto", "bypassPermissions"] {
             assert_eq!(decision(mode, "cd /tmp && /Users/me/.local/bin/claude plugin marketplace add x/y").as_deref(), Some("deny"), "{mode}");
             assert_eq!(decision(mode, "codex mcp add docs -- npx docs-mcp").as_deref(), Some("deny"), "{mode}");

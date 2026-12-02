@@ -52,14 +52,14 @@ pub const GUARD_RULES: &str = "rules/baaz.rules";
 
 /// The command prefixes Baaz refuses a Codex agent (docs/90 4.3): the one
 /// list every provider and Baaz's terminal tools refuse
-/// ([`provider::child_env::OWNER_CONFIG_PREFIXES`], docs/90 4.10), as
+/// ([`provider::shell_guard::OWNER_CONFIG_PREFIXES`], docs/90 4.10), as
 /// execpolicy token prefixes. Each is one `prefix_rule`; an inner list is a
 /// set of alternatives for that token.
-pub const GUARD_PREFIXES: &[&[&[&str]]] = provider::child_env::OWNER_CONFIG_PREFIXES;
+pub const GUARD_PREFIXES: &[&[&[&str]]] = provider::shell_guard::OWNER_CONFIG_PREFIXES;
 
 /// The text of [`GUARD_RULES`]: one `forbidden` `prefix_rule` per
 /// [`GUARD_PREFIXES`] entry, justified with the refusal every provider
-/// gives ([`provider::child_env::OWNER_CONFIG_REFUSAL`]). Probed on codex-cli
+/// gives ([`provider::shell_guard::OWNER_CONFIG_REFUSAL`]). Probed on codex-cli
 /// 0.172.0 (docs/90-evidence/4.3): a `forbidden` rule in the home's
 /// `rules/` refuses the command with no approval asked in Full access
 /// (`never` + `danger-full-access`) and in Ask, inside a `cd … &&` chain
@@ -78,7 +78,7 @@ pub fn guard_rules() -> String {
         text.push_str(&format!(
             "prefix_rule(pattern=[{}], decision=\"forbidden\", justification={})\n",
             tokens.join(", "),
-            quote(provider::child_env::OWNER_CONFIG_REFUSAL)
+            quote(provider::shell_guard::OWNER_CONFIG_REFUSAL)
         ));
     }
     text
@@ -675,7 +675,7 @@ mod tests {
         assert_eq!(text.matches("decision=\"forbidden\"").count(), GUARD_PREFIXES.len(), "{text}");
         assert!(text.contains("prefix_rule(pattern=[\"codex\", [\"plugin\", \"plugins\"]]"), "{text}");
         assert!(text.contains("prefix_rule(pattern=[\"codex\", \"mcp\", \"add\"]"), "{text}");
-        assert!(text.contains(provider::child_env::OWNER_CONFIG_REFUSAL), "one wording on every provider");
+        assert!(text.contains(provider::shell_guard::OWNER_CONFIG_REFUSAL), "one wording on every provider");
         std::fs::write(&path, "prefix_rule(pattern=[\"x\"], decision=\"allow\")\n").expect("an edit");
         ensure_home(&owner, &state).expect("next spawn");
         assert_eq!(std::fs::read_to_string(&path).expect("rules"), guard_rules(), "restored");

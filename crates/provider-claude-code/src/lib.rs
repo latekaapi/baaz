@@ -3792,18 +3792,13 @@ mod tests {
                 assert_eq!(allow.iter().filter(|held| **held == rule).count(), 1, "{rule} once in {allow:?}");
             }
             assert!(!allow.contains(&"mcp__baaz__terminal_run"), "{allow:?}");
-            // One handler per filter, all the one hook (docs/90 11.8): the
-            // shared lists decide, so the filters only choose when to look.
+            // One handler for every command, no filter (docs/90 12.2).
             let pre = settings["hooks"]["PreToolUse"].as_array().expect("pre hooks");
             assert_eq!(pre.len(), 1, "one matcher, not doubled");
             assert_eq!(pre[0]["matcher"], "Bash|Monitor");
-            let filters: Vec<&str> = pre[0]["hooks"].as_array().expect("handlers").iter().map(|hook| {
-                assert!(hook["command"].as_str().expect("command").ends_with("' --before-command-hook"), "{hook}");
-                hook["if"].as_str().expect("if")
-            }).collect();
-            for command in argv::owner_config_commands().iter().map(String::as_str).chain(["*push*", "*gh *"]) {
-                assert!(filters.contains(&format!("Bash({command})").as_str()), "{command} in {filters:?}");
-            }
+            let handlers = pre[0]["hooks"].as_array().expect("handlers");
+            assert_eq!(handlers.len(), 1, "{handlers:?}");
+            assert!(handlers[0]["command"].as_str().expect("command").ends_with("' --before-command-hook") && handlers[0]["if"].is_null(), "{handlers:?}");
             assert!(settings["hooks"]["PostToolUse"].is_array(), "Baaz's output hook still rides");
         }
     }
@@ -4105,7 +4100,7 @@ mod tests {
             });
             asked
         };
-        assert_eq!(step(&ask("req-ls", "toolu_0", "npm publish")), [vec!["Once", "Deny"]]);
+        assert_eq!(step(&ask("req-ls", "toolu_0", "npm run build")), [vec!["Once", "Deny"]]);
         assert!(adapter.claim_approval("req-ls", fold::ALLOW_FOR_SESSION, None).is_err(), "only a push takes it");
         assert_eq!(step(&ask("req-1", "toolu_1", "git merge x && git push origin main")), [vec!["Once", "This session", "Deny"]]);
         let claimed = adapter.claim_approval("req-1", fold::ALLOW_FOR_SESSION, None).expect("offered");
@@ -4114,7 +4109,13 @@ mod tests {
         let answers = adapter.fold.lock().expect("fold mutex").take_answers();
         assert_eq!(answers.len(), 1);
         assert!(answers[0].contains("req-2") && answers[0].contains("\"behavior\":\"allow\""), "{answers:?}");
-        assert_eq!(step(&ask("req-3", "toolu_3", "npm publish")).len(), 1, "another command still asks");
+        assert_eq!(step(&ask("req-3", "toolu_3", "npm run build")).len(), 1, "another command still asks");
+        // docs/90 12.2: one that replaces or deletes asks every time, and so
+        // does a line with a word only git's config could explain.
+        for (request, command) in [("req-4", "git push --force"), ("req-5", "git push origin :old"), ("req-6", "git push && git zz")] {
+            assert_eq!(step(&ask(request, request, command)), [vec!["Once", "Deny"]], "{command}");
+            assert!(adapter.claim_approval(request, fold::ALLOW_FOR_SESSION, None).is_err(), "{command}");
+        }
     }
 
     /// THE SINGLE-DECISION TEST. Eight threads decide one id: the claim is

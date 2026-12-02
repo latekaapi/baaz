@@ -47,6 +47,7 @@ pub mod billing;
 pub mod bridge_token;
 mod capability;
 pub mod child_env;
+pub mod shell_guard;
 pub mod skill_switches;
 mod command;
 pub mod env_path;
