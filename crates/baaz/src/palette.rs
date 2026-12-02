@@ -280,7 +280,8 @@ impl PickerDelegate for PaletteDelegate {
     }
 
     /// docs/83 §9 (19 Nov 2026): one row-high `t-body` `fg-muted` line. A
-    /// query that left nothing says so; `/resume` and `/fork` say what is
+    /// query that left nothing says so (⌘K never gets there since docs/90
+    /// 8.5: a query always leaves its search row); `/resume` and `/fork` say what is
     /// missing. The search palette has none: its results land after the
     /// query does, so an empty list there is often one still coming, and its
     /// status line already says "No matches". The Projects palette always

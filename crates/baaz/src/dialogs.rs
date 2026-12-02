@@ -1855,9 +1855,11 @@ mod tests {
     }
 
     /// Gate 4: ⌘K with a query that matches nothing drew an empty
-    /// "Commands" heading. The picker hands the palette its empty state, the
-    /// heading goes (the library drops a section with nothing in it) and one
-    /// "Nothing matches" line is drawn — only while nothing matches.
+    /// "Commands" heading. The heading goes (the library drops a section
+    /// with nothing in it). Since docs/90 8.5 a query never leaves ⌘K empty:
+    /// its last row offers "Search sessions for ‘<query>’" (F-045: ⌘K said
+    /// "Nothing matches" for words a session held), so that row is all
+    /// there is, and no "Nothing matches" line is drawn.
     #[gpui::test]
     fn a_palette_query_that_matches_nothing_says_so(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("palette-empty");
@@ -1873,9 +1875,11 @@ mod tests {
         vc.simulate_keystrokes("cmd-k");
         vc.simulate_input("zzqxj");
         vc.run_until_parked();
-        assert_eq!(rows(vc), 0, "the query matched a command");
+        let ids = vc.update(|_, cx| baaz.read(cx).palette_view(cx).expect("the palette is open").read(cx).delegate.ids());
+        assert_eq!(ids, vec![gpui::SharedString::from("search:zzqxj")], "only the search row: the query matched no command");
         let labels = aui::data::take_ax_labels();
-        assert!(labels.iter().any(|label| label == "Nothing matches"), "no empty line drawn: {labels:?}");
+        assert!(!labels.iter().any(|label| label == "Nothing matches"), "the search row is the answer: {labels:?}");
+        assert!(!labels.iter().any(|label| label == "Commands"), "no empty Commands heading: {labels:?}");
         // A query that matches draws its rows and no empty line.
         vc.update(|window, cx| {
             baaz.update(cx, |harness, cx| {
@@ -2218,8 +2222,10 @@ mod tests {
             let app: &gpui::App = cx;
             baaz.read(app).palette_rows(PaletteKind::Commands, app)
         });
-        assert_eq!(rows.len(), 1, "only /page matches `/pag`");
+        // docs/90 8.5: a query also ends in "Search sessions for ‘/pag’".
+        assert_eq!(rows.len(), 2, "only /page matches `/pag`, then the search row");
         assert!(rows[0].0.as_ref() == "/page", "the row is the slash command");
+        assert_eq!(rows[1].0.as_ref(), "search:/pag", "the search row comes last");
         restore_state(state);
     }
 
