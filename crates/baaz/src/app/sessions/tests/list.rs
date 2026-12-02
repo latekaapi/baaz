@@ -921,3 +921,93 @@ fn a_muse_session_made_here_is_recorded_at_creation(cx: &mut gpui::TestAppContex
     });
     lane_restore(state);
 }
+
+/// A Muse child that answers `initialize` and `session/list` (one page:
+/// `rows`), and refuses everything else: Muse's store as a wiped Baaz
+/// state finds it, without a real server.
+fn listing_muse(dir: &std::path::Path, rows: &serde_json::Value) -> provider_muse::MuseHub {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = dir.join("listing-muse.sh");
+    let rows = serde_json::to_string(rows).expect("rows serialize");
+    assert!(!rows.contains('\''), "the rows ride in single quotes");
+    let body = format!(
+        r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  [ -n "$id" ] || continue
+  case "$line" in
+*'"method":"initialize"'*)
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"experimentalApi":false,"grantedCapabilities":[],"museHome":"/tmp/fake","platformFamily":"unix","platformOs":"macos","schema":{{"fingerprint":"fake","version":1}},"serverInfo":{{"name":"fake-muse","version":"1.4.11"}},"userAgent":"fake"}}}}\n' "$id";;
+*'"method":"session/list"'*)
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"nextCursor":null,"sessions":%s}}}}\n' "$id" '{rows}';;
+*) printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32601,"message":"not here"}}}}\n' "$id";;
+  esac
+done
+"#
+    );
+    std::fs::write(&script, body).expect("listing muse script");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    provider_muse::MuseHub::spawn_stand_in(script, Vec::new()).expect("the listing child spawns")
+}
+
+/// docs/90 9.8 (F-151): a wiped state — a fresh baaz.db — lists none of
+/// the Muse sessions it did not make, through the real `session/list`
+/// reply, though Muse's store (list and index) still holds every earlier
+/// install's sessions, made by Baaz. Only the one this state holds shows,
+/// and baaz.db keeps no list facts for the others.
+#[gpui::test]
+fn a_wiped_state_lists_no_muse_session_it_did_not_make(cx: &mut gpui::TestAppContext) {
+    use provider::ProviderAdapter as _;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("wiped-list");
+    assert!(crate::list_cache::load_saved().is_none_or(|kept| kept.sessions.is_empty()), "a fresh baaz.db keeps no list");
+    let row = |id: &str, prompt: &str| {
+        serde_json::json!({
+            "sessionId": id, "createdAt": "2026-12-02T04:12:00Z", "updatedAt": "2026-12-02T04:20:00Z",
+            "lastActivityAt": "2026-12-02T04:20:00Z", "path": "/srv/x.jsonl", "status": "idle", "turnCount": 3,
+            "title": null, "firstUserPrompt": prompt, "activeTurnId": null, "forkedFrom": null,
+            "modelId": null, "providerId": null, "workspaceRoot": "/srv/notes",
+        })
+    };
+    let rows = serde_json::json!([
+        row("m-old-c8", "Ten longest rivers"),
+        row("m-old-worker", "From your lead (the session that started you)"),
+        row("m-old-b1", "which of these two files is newer"),
+        row("m-made-here", "a session this state made"),
+    ]);
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| list.sessions.retain(|e| e.local));
+            // Muse's index says Baaz made every one (an earlier install did).
+            for id in ["m-old-c8", "m-old-worker", "m-old-b1", "m-made-here"] {
+                harness.session_list.update(cx, |list, _| {
+                    std::sync::Arc::make_mut(&mut list.index).insert(
+                        id.into(),
+                        IndexEntry { title: String::new(), created_by: Some("baaz".into()), workspace_root: Some("/srv/notes".into()), ..Default::default() },
+                    )
+                });
+            }
+            // The one session this state made carries its record.
+            hold_muse(harness, &["m-made-here"], cx);
+            let hub = listing_muse(&state.2, &rows);
+            hub.lane().connect(&crate::conn::connect_info()).expect("the listing child shakes hands");
+            harness.providers.install_test_hub(hub);
+        });
+    });
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.load_sessions(cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        assert!(harness.session_list.read(cx).sessions_loaded, "the list reply landed");
+        let mut ids: Vec<String> = harness.visible_sessions(cx).iter().filter(|e| !e.local).map(|e| e.id.clone()).collect();
+        ids.sort();
+        assert_eq!(ids, ["m-made-here"], "a wiped state shows only what it made");
+    });
+    let kept: Vec<String> = crate::list_cache::load_saved().expect("the reply kept a list").sessions.into_iter().map(|r| r.session_id).collect();
+    // (The held record above lives in memory only, so baaz.db holds no
+    // row for it either: what matters is that no other one gets a row.)
+    assert!(kept.iter().all(|id| !id.starts_with("m-old")), "baaz.db mirrors none of Muse's other sessions: {kept:?}");
+    lane_restore(state);
+}
