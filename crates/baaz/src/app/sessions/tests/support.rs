@@ -467,6 +467,27 @@ pub(super) fn y2b2_drain_until_opens(
 
 /// One muse row for a chain test: the wire lists the head, the stores
 /// carry the links.
+/// docs/90 9.1: give each listed (Muse) session a record, as Baaz making or
+/// adopting it does — a listed session Baaz does not hold never shows.
+pub(super) fn hold_muse(harness: &mut Harness, ids: &[&str], cx: &mut gpui::App) {
+    harness.session_list.update(cx, |list, _| {
+        for id in ids {
+            list.provider_sessions.insert(
+                (*id).to_owned(),
+                crate::provider_sessions::ProviderSessionRecord {
+                    provider: ProviderId::Muse.as_str().to_owned(),
+                    session_id: (*id).to_owned(),
+                    workspace: None,
+                    created_ms: 1,
+                    updated_ms: 1,
+                    turns: 1,
+                    origin: None,
+                },
+            );
+        }
+    });
+}
+
 pub(super) fn chain_muse_entry(id: &str, label: &str, turns: u64) -> crate::sidebar::SessionEntry {
     crate::sidebar::SessionEntry {
         id: id.to_owned(),

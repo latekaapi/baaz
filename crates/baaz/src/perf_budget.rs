@@ -171,7 +171,9 @@ pub fn run(dir: &Path) -> serde_json::Value {
     let db_path = dir.join("baaz.db");
     let _ = std::fs::remove_file(&db_path);
     let kept_index = index.clone();
-    crate::db::call(db_path.clone(), move |db| crate::db::listing::save_index(&mut db.conn, &kept_index)).expect("db").expect("index kept");
+    // Every fixture session as one Baaz holds (docs/90 9.1: an index entry
+    // Baaz does not hold is not kept), so the load times 2,600 rows.
+    crate::db::call(db_path.clone(), move |db| crate::db::listing::save_index_rows(&mut db.conn, &kept_index, true)).expect("db").expect("index kept");
     let at = Instant::now();
     let cached = crate::db::call(db_path.clone(), |db| crate::db::listing::load_index(&db.conn)).expect("db").expect("index read");
     put("index_kept_load_ms", ms(at));
@@ -285,7 +287,7 @@ pub fn run(dir: &Path) -> serde_json::Value {
             ..Default::default()
         }).collect(),
     };
-    crate::db::call(db_path.clone(), move |db| crate::db::listing::save_listing(&mut db.conn, &kept)).expect("db").expect("list kept");
+    crate::db::call(db_path.clone(), move |db| crate::db::listing::save_listing_rows(&mut db.conn, &kept, true)).expect("db").expect("list kept");
     let at = Instant::now();
     let read = crate::db::call(db_path.clone(), |db| crate::db::listing::load_listing(&db.conn)).expect("db").expect("list read");
     put("list_kept_load_ms", ms(at));

@@ -290,7 +290,7 @@ fn meta_from(row: &rusqlite::Row, at: usize) -> rusqlite::Result<SessionMeta> {
 }
 
 /// The window's facts on one row, when it holds any.
-fn read_meta(conn: &Connection, uuid: &str) -> rusqlite::Result<Option<SessionMeta>> {
+pub(crate) fn read_meta(conn: &Connection, uuid: &str) -> rusqlite::Result<Option<SessionMeta>> {
     conn.query_row(
         &format!("SELECT has_meta, {META_COLUMNS} FROM session WHERE id = ?1"),
         params![uuid],

@@ -320,11 +320,15 @@ pub fn made_by_another_client(index: Option<&IndexEntry>, workspace: Option<&str
     if !other_client && !workspace.is_some_and(is_scripted_root) {
         return false;
     }
-    // A session the person has adopted in Baaz stays: named, pinned, put in
-    // a project or handed off. A recorded byline is no evidence — until
-    // 12 Nov 2026 merely opening a row wrote one, so the exam runs the owner
-    // clicked to ask about carried one.
-    let used_here = meta.is_some_and(|m| {
+    !used_here(meta)
+}
+
+/// Whether the person has adopted this session in Baaz: named, pinned, put
+/// in a project, titled or handed off. A recorded byline is no evidence —
+/// until 12 Nov 2026 merely opening a row wrote one, so the exam runs the
+/// owner clicked to ask about carried one.
+pub fn used_here(meta: Option<&SessionMeta>) -> bool {
+    meta.is_some_and(|m| {
         let set = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
         m.pinned
             || set(&m.name)
@@ -332,8 +336,40 @@ pub fn made_by_another_client(index: Option<&IndexEntry>, workspace: Option<&str
             || set(&m.generated_title)
             || set(&m.handoff_from)
             || set(&m.handoff_to)
-    });
-    !used_here
+    })
+}
+
+/// Whether Baaz's own store holds a session its provider lists (Muse) —
+/// the one rule that puts a Muse row in the sidebar, search and the
+/// Add-project suggestions (docs/90 9.1, D21): Baaz made it or adopted it
+/// in this state (`recorded`: a provider record, written when Baaz creates
+/// a session, when it is opened by id, or by the one-time upgrade
+/// adoption [`crate::db::listing::adopt_shown`]), or the person gave it
+/// facts here ([`used_here`]). Muse's own index — every client's sessions
+/// on the Mac, kept across a wiped Baaz state — is never enough: a fresh
+/// state shows nothing it did not make, the footing Claude Code and Codex
+/// were always on.
+pub fn held_here(recorded: bool, meta: Option<&SessionMeta>) -> bool {
+    recorded || used_here(meta)
+}
+
+/// The folders the shown sessions ran in that no project holds, newest
+/// first, with how many shown sessions ran there: what the Add-project
+/// palette suggests (docs/90 9.1, F-050). Only rows the sidebar shows count,
+/// so a folder seen only in another client's (or a wiped install's)
+/// sessions is never offered.
+pub fn shown_workspaces(rows: &[SessionEntry]) -> Vec<(String, usize)> {
+    let mut by_root: HashMap<&str, (usize, DateTime<Local>)> = HashMap::new();
+    for row in rows.iter().filter(|row| row.project.is_none() && !row.hidden && !row.side_marker) {
+        let Some(root) = row.workspace.as_deref() else { continue };
+        let slot = by_root.entry(root).or_insert((0, row.updated));
+        slot.0 += 1;
+        slot.1 = slot.1.max(row.updated);
+    }
+    let mut out: Vec<(&str, usize, DateTime<Local>)> =
+        by_root.into_iter().map(|(root, (count, newest))| (root, count, newest)).collect();
+    out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+    out.into_iter().map(|(root, count, _)| (root.to_owned(), count)).collect()
 }
 
 /// Whether `root` is a temp folder (or under one) other than this run's own

@@ -458,6 +458,9 @@ impl Harness {
                             &projects,
                             &mut canon,
                         );
+                        // A listed session Baaz does not hold stays out
+                        // (docs/90 9.1).
+                        this.session_list.read(cx).mark_unheld(&mut entry);
                         // Pending rows read pending; side sessions read
                         // hidden — even before their override writes land.
                         crate::session_list::SessionList::apply_title_flags(&this.session_list.read(cx).titles_pending, &this.session_list.read(cx).side_sessions, &mut entry);

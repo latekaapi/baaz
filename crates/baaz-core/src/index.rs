@@ -44,7 +44,10 @@ pub struct IndexEntry {
     /// `Some("baaz")` for Baaz, `Some("")` for one with no client name — a
     /// `muse` CLI run, `muse exec` included — and `None` when the index
     /// cannot say (an older Muse, or a cached entry from before this field).
-    /// [`crate::sidebar::made_by_another_client`] reads it; unknown never hides.
+    /// [`crate::sidebar::made_by_another_client`] reads it; unknown never
+    /// hides by that rule — though since docs/90 9.1 no maker, Baaz
+    /// included, is enough: Baaz must hold the session
+    /// ([`crate::sidebar::held_here`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
 }
@@ -391,27 +394,6 @@ pub fn read_bodies(path: &std::path::Path, ids: &[String]) -> HashMap<String, (S
     out
 }
 
-/// Every distinct `workspace_root` the index knows, newest first: the root,
-/// how many sessions ran in it, and the newest activity among them.
-///
-/// What the Projects palette adopts from: recent Muse workspaces, not yet
-/// adopted, that still exist on disk (the existence check is the caller's —
-/// this only reports what the index says).
-pub fn workspaces(index: &HashMap<String, IndexEntry>) -> Vec<(String, usize, Option<i64>)> {
-    let mut by_root: HashMap<&str, (usize, Option<i64>)> = HashMap::new();
-    for entry in index.values() {
-        let Some(root) = entry.workspace_root.as_deref() else { continue };
-        let slot = by_root.entry(root).or_insert((0, None));
-        slot.0 += 1;
-        slot.1 = slot.1.max(entry.updated_at_us);
-    }
-    let mut out: Vec<(String, usize, Option<i64>)> =
-        by_root.into_iter().map(|(root, (count, newest))| (root.to_owned(), count, newest)).collect();
-    // Newest activity first; a workspace with no activity sorts last.
-    out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_index_yields_workspaces_and_an_older_one_still_yields_titles() {
+    fn a_newer_index_yields_workspace_roots_and_an_older_one_still_yields_titles() {
         let dir = std::env::temp_dir().join(format!("baaz-index-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let newer = dir.join("newer.db");
@@ -455,13 +437,7 @@ mod tests {
         let index = read_at(&newer);
         assert_eq!(index.len(), 3);
         assert_eq!(index["s1"].workspace_root.as_deref(), Some("/work/a"));
-        assert_eq!(
-            workspaces(&index),
-            vec![
-                ("/work/a".to_owned(), 2, Some(300)),
-                ("/work/b".to_owned(), 1, Some(100)),
-            ]
-        );
+        assert_eq!(index["s2"].workspace_root.as_deref(), Some("/work/b"));
         let older = dir.join("older.db");
         db_with(&older, false);
         // No `workspace_root` column: titles still arrive rather than an
@@ -469,7 +445,6 @@ mod tests {
         let index = read_at(&older);
         assert_eq!(index["s1"].label(), Some("Fix the parser"));
         assert_eq!(index["s1"].workspace_root, None);
-        assert!(workspaces(&index).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -146,6 +146,10 @@ impl Harness {
             .filter(|entry| entry.side_marker && wanted(&entry.id))
             .map(|entry| entry.id.as_str())
             .collect();
+        // docs/90 9.1: an index entry with no row is searchable only when
+        // Baaz holds the session (a row Baaz does not hold is marked above).
+        let rowed: std::collections::HashSet<&str> =
+            self.session_list.read(cx).sessions.iter().filter(|entry| wanted(&entry.id)).map(|entry| entry.id.as_str()).collect();
         let is_side = |id: &str| {
             self.session_list.read(cx).side_sessions.contains(id)
                 || self.session_list.read(cx).overrides.get(id).is_some_and(|meta| meta.side_session)
@@ -158,8 +162,10 @@ impl Harness {
         };
         for (session_id, entry) in indexed {
             // Title side sessions never reach the search palette: their
-            // only transcript is the title prompt itself.
-            if is_side(session_id) {
+            // only transcript is the title prompt itself. Nor does a
+            // session Baaz does not hold (docs/90 9.1): Muse's index lists
+            // every client's sessions, and search covers what Baaz shows.
+            if is_side(session_id) || (!rowed.contains(session_id.as_str()) && !self.session_list.read(cx).holds(session_id)) {
                 continue;
             }
             let meta = self.session_list.read(cx).overrides.get(session_id);

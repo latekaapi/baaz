@@ -1385,6 +1385,11 @@ fn p3_search_finds_every_providers_sessions_by_their_words(cx: &mut gpui::TestAp
                     ..Default::default()
                 },
             ));
+            // A Muse session Baaz holds (docs/90 9.1): pinned here, so no
+            // record turns it into a provider row.
+            harness.session_list.update(cx, |list, _| {
+                list.overrides.insert("muse-search-1".into(), crate::sessions::SessionMeta { pinned: true, ..Default::default() });
+            });
             let rows = harness.search_sync_rows(cx);
             let ids: Vec<&str> = rows.iter().map(|(row, _, _)| row.session_id.as_str()).collect();
             assert_eq!(ids.len(), 3, "one row per session, every provider: {ids:?}");

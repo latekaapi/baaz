@@ -57,6 +57,7 @@ fn search_rows_skip_side_sessions_by_every_mark(cx: &mut gpui::TestAppContext) {
             for id in ["s-plain", "s-set", "s-meta", "s-marker"] {
                 harness.session_list.update(cx, |list, _| std::sync::Arc::make_mut(&mut list.index).insert(id.into(), IndexEntry { title: id.into(), ..Default::default() }));
             }
+            hold_muse(harness, &["s-plain", "s-set", "s-meta", "s-marker"], cx);
             harness.session_list.update(cx, |list, _| list.side_sessions.insert("s-set".into()));
             harness.session_list.update(cx, |list, _| {
                 list.overrides.insert(
@@ -105,6 +106,7 @@ fn boot_rows_reply_and_rejoin_read_one_label(cx: &mut gpui::TestAppContext) {
                 "s-chain".into(),
                 IndexEntry { title: "Index title".into(), updated_at_us: Some(1), ..Default::default() },
             ));
+            hold_muse(harness, &["s-chain"], cx);
             let reply = |harness: &mut Harness, cx: &mut gpui::App| {
                 let joined = SessionEntry::join(&wire, harness.session_list.read(cx).index.get("s-chain"), None, &harness.session_list.read(cx).projects);
                 harness.session_list.update(cx, |list, _| list.sessions = sidebar::merge_session_list(vec![joined], &list.sessions));
@@ -209,6 +211,7 @@ fn the_sidebar_paints_boot_rows_before_the_list_reply(cx: &mut gpui::TestAppCont
             harness.session_list.update(cx, |list, _| list.index_loaded = true);
             assert!(harness.session_list.read(cx).loading(), "the index landed empty: still nothing to paint");
             harness.session_list.update(cx, |list, _| std::sync::Arc::make_mut(&mut list.index).insert("s-a".into(), IndexEntry { title: "A".into(), ..Default::default() }));
+            hold_muse(harness, &["s-a", "s-zero"], cx);
             harness.install_provisional_rows(cx);
             assert!(!harness.session_list.read(cx).sessions_loaded, "the wire has not answered");
             assert!(!harness.session_list.read(cx).loading(), "boot rows paint without waiting for the list");
@@ -762,6 +765,159 @@ fn a_person_hidden_session_reads_as_archived_and_comes_back(cx: &mut gpui::TestA
         let meta = list.overrides.get("s-hid").expect("its record");
         assert!(!meta.hidden && !meta.archived, "unarchived and unhidden");
         assert!(list.overrides.get("s-side").is_some_and(|meta| meta.hidden), "the side session keeps Baaz's hide");
+    });
+    lane_restore(state);
+}
+
+/// A Muse list row as `session/list` gives it.
+fn listed(id: &str, root: &str, turns: u64) -> crate::list_cache::ListedRow {
+    serde_json::from_value(serde_json::json!({
+        "sessionId": id, "createdAt": "2026-10-01T00:00:00Z",
+        "updatedAt": "2026-10-20T00:00:00Z", "lastActivityAt": "2026-10-20T00:00:00Z",
+        "path": "/tmp/x.jsonl", "status": "idle", "turnCount": turns, "title": format!("Title {id}"),
+        "activeTurnId": null, "forkedFrom": null, "modelId": null, "providerId": null,
+        "workspaceRoot": root,
+    }))
+    .expect("a list row")
+}
+
+/// docs/90 9.1 (F-004, F-087): Muse's own index says a session was made
+/// by Baaz — every earlier install's sessions carry that — but only one
+/// Baaz holds (a record, or facts the person gave it here) is shown. A
+/// wiped state holds none, so its sidebar is empty; holding one later
+/// brings it back on the next rejoin.
+#[gpui::test]
+fn a_listed_session_shows_only_when_baaz_holds_it(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("held-rule");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| list.sessions.retain(|e| e.local));
+            for id in ["m-made-before", "m-recorded", "m-pinned", "m-index-only"] {
+                harness.session_list.update(cx, |list, _| {
+                    std::sync::Arc::make_mut(&mut list.index).insert(
+                        id.into(),
+                        IndexEntry { title: format!("Title {id}"), created_by: Some("baaz".into()), workspace_root: Some("/srv/w".into()), ..Default::default() },
+                    )
+                });
+            }
+            let rows = vec![listed("m-made-before", "/srv/w", 2), listed("m-recorded", "/srv/w", 2), listed("m-pinned", "/srv/w", 2)];
+            harness.session_list.update(cx, |list, _| list.fetch.saved = Some(std::sync::Arc::new(crate::list_cache::ListCache { sessions: rows, ..Default::default() })));
+            hold_muse(harness, &["m-recorded"], cx);
+            harness.session_list.update(cx, |list, _| {
+                list.overrides.insert("m-pinned".into(), crate::sessions::SessionMeta { pinned: true, ..Default::default() });
+            });
+            harness.install_provisional_rows(cx);
+            let visible = |harness: &Harness, cx: &gpui::App| {
+                let mut ids: Vec<String> = harness.visible_sessions(cx).iter().map(|e| e.id.clone()).collect();
+                ids.sort();
+                ids
+            };
+            assert_eq!(visible(harness, cx), ["m-pinned", "m-recorded"], "made by Baaz is not enough: Baaz must hold it");
+            harness.rejoin(cx);
+            assert_eq!(visible(harness, cx), ["m-pinned", "m-recorded"], "a rejoin keeps the rule");
+            // Opened by id (a record written), it shows from the next rejoin.
+            hold_muse(harness, &["m-made-before"], cx);
+            harness.rejoin(cx);
+            assert_eq!(visible(harness, cx), ["m-made-before", "m-pinned", "m-recorded"]);
+        });
+    });
+    lane_restore(state);
+}
+
+/// docs/90 9.1: search covers the sessions Baaz shows — a held Muse
+/// session is found, one only Muse's index knows is not.
+#[gpui::test]
+fn search_finds_a_held_muse_session_and_not_an_unknown_one(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("held-search");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            for id in ["m-held", "m-unknown"] {
+                harness.session_list.update(cx, |list, _| {
+                    std::sync::Arc::make_mut(&mut list.index).insert(id.into(), IndexEntry { title: id.into(), created_by: Some("baaz".into()), ..Default::default() })
+                });
+            }
+            hold_muse(harness, &["m-held"], cx);
+            let ids: Vec<String> = harness.search_session_rows(cx).into_iter().map(|row| row.session_id).collect();
+            assert_eq!(ids, vec!["m-held".to_owned()]);
+        });
+    });
+    lane_restore(state);
+}
+
+/// docs/90 9.1 (F-050): Add project suggests only folders the shown
+/// sessions ran in — never one seen only in Muse's index of every
+/// client's sessions, even when it exists on disk.
+#[gpui::test]
+fn add_project_suggests_only_folders_of_shown_sessions(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("held-suggest");
+    // Real folders outside the state dir and outside any temp folder (a
+    // temp-folder run is scripted and never shown).
+    let shown_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let leaked_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| list.sessions.retain(|e| e.local));
+            for (id, root) in [("m-shown", &shown_root), ("m-leaked", &leaked_root)] {
+                let root = root.to_string_lossy().into_owned();
+                harness.session_list.update(cx, |list, _| {
+                    std::sync::Arc::make_mut(&mut list.index).insert(
+                        id.into(),
+                        IndexEntry { title: id.into(), created_by: Some("baaz".into()), workspace_root: Some(root.clone()), ..Default::default() },
+                    )
+                });
+            }
+            let rows = vec![
+                listed("m-shown", &shown_root.to_string_lossy(), 2),
+                listed("m-leaked", &leaked_root.to_string_lossy(), 2),
+            ];
+            harness.session_list.update(cx, |list, _| list.fetch.saved = Some(std::sync::Arc::new(crate::list_cache::ListCache { sessions: rows, ..Default::default() })));
+            hold_muse(harness, &["m-shown"], cx);
+            harness.install_provisional_rows(cx);
+            let added: Vec<String> = harness.project_candidates(cx).into_iter().filter(|row| row.add).map(|row| row.name).collect();
+            assert_eq!(added, ["src"]);
+        });
+    });
+    lane_restore(state);
+}
+
+/// docs/90 9.1: a Muse session made in Baaz has its record when it opens,
+/// before any reopen — so the rule that asks for one shows it.
+#[gpui::test]
+fn a_muse_session_made_here_is_recorded_at_creation(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("held-created");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, _| {
+            harness.providers = harness.providers.with_opens_of(&scripted_factory());
+            mark_muse_up(harness);
+        });
+    });
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            let workspace = harness.workspace(cx);
+            harness.open_on_provider(ProviderId::Muse, None, workspace, window, cx);
+        });
+    });
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        let view = harness.active.clone().expect("the Muse session is open");
+        assert_eq!(view.read(cx).rt(cx).provider_kind(), ProviderId::Muse);
+        let id = view.read(cx).rt(cx).session_id.clone();
+        let record = harness.session_list.read(cx).provider_sessions.get(&id).cloned().expect("recorded at creation");
+        assert_eq!(record.provider, ProviderId::Muse.as_str());
+        assert!(harness.session_list.read(cx).holds(&id));
     });
     lane_restore(state);
 }

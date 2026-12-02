@@ -557,7 +557,7 @@ impl Harness {
     }
 
     /// Open the Projects palette: adopted projects to start a session in,
-    /// then the folder card and recent Muse workspaces to adopt. Picking a
+    /// then the folder card and the shown sessions' unfiled folders to adopt. Picking a
     /// project starts a session there (and makes it current); adopting only
     /// adopts. `focus_add` starts the selection on the Add section, which
     /// is where the hero's "Recent workspaces" button points.
@@ -576,7 +576,8 @@ impl Harness {
     /// The Projects palette's candidates, in the order it lists them.
     /// Section "Projects" holds every adoption in sidebar order (the root
     /// with `~` for home, the visible session count); section "Add" holds
-    /// recent Muse workspaces from the index — minus adopted roots and
+    /// the folders shown sessions ran in that no project holds (docs/90
+    /// 9.1, [`crate::sidebar::shown_workspaces`]) — minus adopted roots and
     /// Baaz's own state, only paths that still exist as directories, newest
     /// first, badged with their session count. The palette's query narrows
     /// both and keeps the first twelve recent ones that match.
@@ -606,7 +607,9 @@ impl Harness {
         // Baaz's own state directory holds the tier probe's throwaway
         // workspace; it is never a project anyone means to adopt.
         let own_state = [crate::store::support_dir(), crate::store::default_support_dir()];
-        for (root, count, _) in crate::index::workspaces(&self.session_list.read(cx).index) {
+        // Only folders the shown sessions ran in (docs/90 9.1, F-050):
+        // never one seen only in Muse's index of every client's sessions.
+        for (root, count) in crate::sidebar::shown_workspaces(&visible) {
             if adopted.contains(&crate::projects::canonical_str(&root)) {
                 continue;
             }

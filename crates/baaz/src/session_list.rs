@@ -753,6 +753,22 @@ impl SessionList {
         }
     }
 
+    /// Whether Baaz's own store holds this listed (Muse) session: a record,
+    /// or facts the person gave it here ([`sidebar::held_here`], docs/90
+    /// 9.1). A listed row it does not hold is marked like a session another
+    /// client made: no row, no search entry, no title call.
+    pub(crate) fn holds(&self, session_id: &str) -> bool {
+        sidebar::held_here(self.provider_sessions.contains_key(session_id), self.overrides.get(session_id))
+    }
+
+    /// Mark a freshly joined listed row Baaz does not hold ([`Self::holds`]).
+    pub(crate) fn mark_unheld(&self, entry: &mut SessionEntry) {
+        if !entry.local && !entry.replayed && !self.holds(&entry.id) {
+            entry.side_marker = true;
+            entry.hidden = true;
+        }
+    }
+
     /// Paint the sidebar from the local index while `session/list` is still
     /// in flight: one provisional row per labelled index entry, through
     /// [`SessionEntry::provisional`]. Only when the wire has not answered
@@ -800,6 +816,7 @@ impl SessionList {
                 entry.running = false;
                 entry.attention.clear();
                 entry.needs_title = false;
+                self.mark_unheld(&mut entry);
                 Self::apply_title_flags(&pending, &sides, &mut entry);
                 joined.insert(entry.id.clone());
                 rows.push(entry);
@@ -821,6 +838,7 @@ impl SessionList {
             // Pending rows read pending; side sessions read hidden — the
             // same flags the joined wire rows get, before their overrides
             // land.
+            self.mark_unheld(&mut entry);
             Self::apply_title_flags(&pending, &sides, &mut entry);
             rows.push(entry);
         }
@@ -1001,8 +1019,19 @@ impl SessionList {
             // is what keeps it hidden.
             // The index may land after the row joined: a session another
             // client made is marked here too (`made_by_another_client`).
-            let root = wire.get(entry.id.as_str()).and_then(|w| w.workspace_root.as_deref());
-            entry.side_marker = entry.side_marker || sidebar::made_by_another_client(index, root, meta);
+            // With its list row at hand the mark is derived afresh, so a
+            // session the person adopts since (a record, a pin) comes back,
+            // and one Baaz does not hold stays out (docs/90 9.1).
+            let listed = wire.get(entry.id.as_str()).copied();
+            let root = listed.and_then(|w| w.workspace_root.as_deref());
+            entry.side_marker = match listed {
+                Some(w) if !entry.replayed => {
+                    crate::titles::looks_like_side_session(w.first_user_prompt.as_deref(), root)
+                        || sidebar::made_by_another_client(index, root, meta)
+                        || !sidebar::held_here(self.provider_sessions.contains_key(&entry.id), meta)
+                }
+                _ => entry.side_marker || sidebar::made_by_another_client(index, root, meta),
+            };
             entry.hidden = meta.is_some_and(|m| m.hidden) || entry.side_marker;
             entry.pinned = meta.is_some_and(|m| m.pinned);
             entry.archived = meta.is_some_and(|m| m.archived);
