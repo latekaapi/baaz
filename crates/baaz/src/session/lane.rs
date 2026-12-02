@@ -7147,4 +7147,66 @@ mod tests {
         assert!(crate::layout::read().summary_line, "the summary line is written to layout.json");
         drop(sandbox);
     }
+
+    /// docs/90 8.8, F-025 (rule 13): the drop overlay's subtitle says what
+    /// the session's provider takes — no screenshots promised on Codex,
+    /// which refuses images.
+    #[gpui::test]
+    fn the_drop_overlay_says_what_the_provider_takes(cx: &mut gpui::TestAppContext) {
+        let sandbox = crate::providers::TestEnvSandbox::enter("drop-subtitle");
+        let (vc, view, _tx, _handle) = keyed_lane(cx, &sandbox, "codex");
+        let codex = vc.update(|_, cx| view.read(cx).drop_overlay_subtitle(cx));
+        assert!(!codex.contains("screenshot") && codex.contains("files only"), "Codex: {codex}");
+        drop(sandbox);
+        let sandbox = crate::providers::TestEnvSandbox::enter("drop-subtitle-cc");
+        let (vc, view, _tx, _handle) = keyed_lane(cx, &sandbox, "claude-code");
+        let claude = vc.update(|_, cx| view.read(cx).drop_overlay_subtitle(cx));
+        assert!(claude.contains("screenshots"), "Claude Code takes images: {claude}");
+        drop(sandbox);
+    }
+
+    /// docs/90 8.8, F-025 / F-029: while a file drag is over the column the
+    /// empty-state hero stands down (the overlay does not dim the sheet, so
+    /// their text collided) and comes back when the drag ends; a flag left
+    /// standing with no drag in progress — a drag that ended during a
+    /// pending session switch never reached `end_drag_over` — comes down on
+    /// the next frame.
+    #[gpui::test]
+    fn the_hero_stands_down_under_a_drag_and_a_stale_flag_clears(cx: &mut gpui::TestAppContext) {
+        use gpui::{ExternalPaths, FileDropEvent, PlatformInput};
+        let sandbox = crate::providers::TestEnvSandbox::enter("drop-hero");
+        let (vc, view, _tx, _handle) = keyed_lane(cx, &sandbox, "codex");
+        let draw = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|window, cx| window.draw(cx).clear(cx));
+            vc.run_until_parked();
+        };
+        let dispatch = |vc: &mut gpui::VisualTestContext, event: FileDropEvent| {
+            vc.update(|window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+            });
+            vc.run_until_parked();
+        };
+        draw(vc);
+        let hero = vc.debug_bounds("session-hero").expect("an empty session shows its hero");
+        let at = hero.center();
+        dispatch(vc, FileDropEvent::Entered { position: at, paths: ExternalPaths(vec![sandbox.state_dir().join("a.txt")].into()) });
+        dispatch(vc, FileDropEvent::Pending { position: at });
+        draw(vc);
+        assert!(vc.update(|_, cx| view.read(cx).dragging), "the drag raised the overlay");
+        assert!(vc.debug_bounds("session-hero").is_none(), "the hero stands down while the overlay stands");
+        dispatch(vc, FileDropEvent::Exited);
+        draw(vc);
+        assert!(!vc.update(|_, cx| view.read(cx).dragging));
+        assert!(vc.debug_bounds("session-hero").is_some(), "the hero is back when the drag ends");
+        // A flag the root never cleared (the switch was pending), no drag.
+        vc.update(|_, cx| view.update(cx, |view, cx| {
+            view.dragging = true;
+            cx.notify();
+        }));
+        draw(vc);
+        draw(vc);
+        assert!(!vc.update(|_, cx| view.read(cx).dragging), "a flag with no drag in progress comes down");
+        assert!(vc.debug_bounds("session-hero").is_some());
+        drop(sandbox);
+    }
 }

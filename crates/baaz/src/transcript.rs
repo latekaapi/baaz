@@ -2935,6 +2935,7 @@ pub fn empty_state(provider: crate::providers::ProviderId, display: &str, cx: &m
     // in body muted; 40 px of padding above and below; no suggestion chips.
     v_flex()
         .size_full()
+        .debug_selector(|| "session-hero".into())
         .items_center()
         .justify_center()
         .py(px(40.0))

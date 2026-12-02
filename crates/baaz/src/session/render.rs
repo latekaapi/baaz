@@ -195,9 +195,23 @@ impl SessionView {
     /// mounting moves no layout; a deterministic drag capture still draws it
     /// statically through `at_rest`. Composed live by the application root
     /// beside the composer band, so the overlay covers the whole pane.
-    pub fn render_drop_overlay(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> {
+    ///
+    /// Its subtitle says what this session's provider takes (docs/90 8.8,
+    /// F-025, rule 13): the library's "images become screenshots" only
+    /// where the lane takes images. A flag that stands with no drag in
+    /// progress comes down here: a drag that ended while a session switch
+    /// was pending never reached [`Self::end_drag_over`] (the root's
+    /// `with_session` skips then), and this view showed it again when it
+    /// came back. A capture's `drop` step stands it with no drag on purpose.
+    pub fn render_drop_overlay(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.dragging && !cx.has_active_drag() && !crate::runtime::captures() {
+            self.dragging = false;
+            cx.notify();
+            return None;
+        }
+        let subtitle = self.drop_overlay_subtitle(cx);
         self.dragging.then(|| {
-            let overlay = aui::composer::drop_overlay("drop", true);
+            let overlay = aui::composer::drop_overlay("drop", true).subtitle(subtitle);
             if crate::runtime::captures() {
                 overlay.at_rest()
             } else {
@@ -205,6 +219,17 @@ impl SessionView {
             }
             .into_any_element()
         })
+    }
+
+    /// The drop overlay's line under its title: what this session's provider
+    /// takes (rule 13). The library's default promises screenshots, which a
+    /// lane that takes no images refuses on drop.
+    pub(crate) fn drop_overlay_subtitle(&self, cx: &gpui::App) -> &'static str {
+        if self.runtime.read(cx).offers(provider::Capability::ImageInput) {
+            "files and images; images become screenshots the agent can see"
+        } else {
+            "files only; images can't be sent in this session"
+        }
     }
 
     /// An external drag started moving over the pane: raise the overlay.
@@ -221,9 +246,12 @@ impl SessionView {
     /// window, was cancelled, or dropped on the right pane or the sidebar
     /// ([`crate::app::Harness::end_file_drag`]): take the overlay down
     /// (F-028: nothing did, so it stood until the next drop here).
-    /// No notify: the root composes the overlay every frame.
-    pub(crate) fn end_drag_over(&mut self) {
-        self.dragging = false;
+    /// The root composes the overlay every frame; the notify brings back
+    /// the empty-state hero the overlay hid (docs/90 8.8).
+    pub(crate) fn end_drag_over(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.dragging) {
+            cx.notify();
+        }
     }
 
     /// An external drop landed: take the overlay down and attach the paths.
@@ -394,6 +422,12 @@ impl SessionView {
         if self.runtime.read(cx).loading_history {
             super::note_centre_loading_paint();
             return Self::loading_row();
+        }
+        // The drop overlay does not dim the sheet (docs/41 §2.9), so the
+        // hero's text ran through its own (docs/90 8.8, F-025): the hero
+        // stands down while a drag is over the column.
+        if self.dragging {
+            return div().size_full().into_any_element();
         }
         super::note_centre_hero_paint();
         let _ = window;

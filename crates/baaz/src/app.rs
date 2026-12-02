@@ -4221,7 +4221,7 @@ impl Harness {
         // No notify: gpui redraws the window after the exit or the drop,
         // and the root composes the overlay and the occlusion every frame.
         self.browser.update(cx, |browser, _| browser.drop_cover = false);
-        self.with_session(cx, |view, _| view.end_drag_over());
+        self.with_session(cx, |view, cx| view.end_drag_over(cx));
     }
 
     pub(crate) fn with_session(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut SessionView, &mut Context<SessionView>)) {

@@ -660,6 +660,11 @@ ENTRIES = {
                                       "--steps", "new;setprovider:claude-code"]},
     "composer-codex":        {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "new;setprovider:codex"]},
+    # docs/90 8.8: the drop overlay on a new Codex session — its subtitle
+    # says what the lane takes (no screenshots promised: Codex takes no
+    # images) and the empty-state hero stands down under it.
+    "composer-drop-overlay": {"shot": ["--no-connect", "--login", "signed-in",
+                                       "--steps", "new;setprovider:codex;drop"]},
     # One empty provider session per non-muse lane, reached by the same
     # scripted pick as the composer entries above: the empty state plus
     # the composer on the lane, so Tier V can see provider sessions.
