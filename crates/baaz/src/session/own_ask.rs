@@ -183,6 +183,21 @@ impl SessionRuntime {
         self.ask_person(Question::check(command, &reason, "Run this project's check?", Some(Allowed::ProjectCheck(command.to_owned())), "the check was not run"), reply, cx);
     }
 
+    /// F-199: work that came back without passing its check, to be landed all
+    /// the same; asked every time.
+    pub(crate) fn ask_unproven(&mut self, title: &str, why: String, reply: AskReply, cx: &mut Context<Self>) {
+        let question = Question {
+            tool: crate::transcript::UNPROVEN_LAND,
+            body: ApprovalBodyKind::Other,
+            line: title.to_owned(),
+            reason: why,
+            headline: "Bring in work that did not pass its check?".to_owned(),
+            allows: None,
+            undone: "nothing was landed",
+        };
+        self.ask_person(question, reply, cx);
+    }
+
     /// docs/90 12.3: an agent's message to the session shown as `title`
     /// that the person decides about, and `why`; `allows` is what "This
     /// session" answers after it ([`Allowed::Message`]).
@@ -265,7 +280,7 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
         self.remove_own_card(approval_id, cx);
         if choice == "deny" {
-            reply(Err(format!("the person said no to this: {undone}. Ask them before trying it again.")));
+            reply(Err(format!("{}{undone}. Ask them before trying it again.", transcript_core::PERSON_SAID_NO)));
         } else {
             let stands = (choice == "session" && allows.is_some()) || allows.as_ref().is_some_and(Allowed::by_one_yes);
             if stands {

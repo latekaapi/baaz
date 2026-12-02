@@ -575,6 +575,18 @@ fn with_note(params: &mut serde_json::Map<String, Value>, note: Option<&str>) {
     }
 }
 
+/// Add a message's images to a `turn/start` or `turn/steer` frame's input, by
+/// value as data URLs (F-200; schema `UserInput`, codex-cli 0.172.0). A
+/// message of images alone carries no empty text part.
+pub fn with_images(frame: &mut Value, images: &[String]) {
+    if images.is_empty() {
+        return;
+    }
+    let Some(input) = frame.pointer_mut("/params/input").and_then(Value::as_array_mut) else { return };
+    input.retain(|part| part.get("text").and_then(Value::as_str) != Some(""));
+    input.extend(images.iter().map(|url| json!({"type": "image", "url": url})));
+}
+
 /// The `turn/steer` call injecting input into the running turn.
 /// `expected_turn_id` closes the race where the turn changes under us.
 pub fn turn_steer_request(id: u64, thread_id: &str, expected_turn_id: &str, text: &str) -> Value {
@@ -1921,6 +1933,20 @@ mod tests {
         // The frame carries the reset level as an ordinary `effort`.
         let frame = turn_start_request(3, "t", "m", "hi", turn_effort(None, Some("high"), Some("medium")).as_deref(), None);
         assert_eq!(frame["params"]["effort"], json!("medium"));
+    }
+
+    #[test]
+    fn an_image_rides_a_turn_and_a_steer_by_value() {
+        let url = "data:image/png;base64,QUJD".to_owned();
+        let mut turn = turn_start_request(3, "t", "m", "look", None, None);
+        with_images(&mut turn, std::slice::from_ref(&url));
+        assert_eq!(turn["params"]["input"], json!([{"type": "text", "text": "look"}, {"type": "image", "url": url}]));
+        let mut alone = turn_steer_request(4, "t", "u", "");
+        with_images(&mut alone, std::slice::from_ref(&url));
+        assert_eq!(alone["params"]["input"], json!([{"type": "image", "url": url}]));
+        let mut plain = turn_start_request(3, "t", "m", "", None, None);
+        with_images(&mut plain, &[]);
+        assert_eq!(plain, turn_start_request(3, "t", "m", "", None, None));
     }
 
     #[test]

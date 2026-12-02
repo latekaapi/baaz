@@ -515,11 +515,25 @@ impl WireCall for SkillsPage {
     }
 }
 
+/// Whether `id`'s own list, the one this page draws, holds its skills.
+fn lists_its_own(id: crate::providers::ProviderId) -> bool {
+    id.descriptor().has(provider::ProviderTrait::ManagedSkills)
+}
+
+/// Where a skill of the CLI's own list lies: its paths are under `$HOME`,
+/// or a project's from the project's folder.
+fn listed_path(path: &str, home: &str, root: &str) -> std::path::PathBuf {
+    match path.strip_prefix("$HOME/") {
+        Some(rest) => std::path::Path::new(home).join(rest),
+        None => std::path::Path::new(root).join(path),
+    }
+}
+
 impl SkillsPage {
     /// The page at boot, closed, with nothing listed: `program` runs the
     /// CLI; `root` is the launch workspace until the root pushes facts.
     pub(crate) fn new(program: String, root: String, overlays: Entity<Overlays>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        SkillsPage {
+        let page = SkillsPage {
             open: false,
             catalog: SkillsCatalog::default(),
             loading: false,
@@ -545,7 +559,18 @@ impl SkillsPage {
             overlays,
             facts: SkillsFacts { root, project_name: "Unfiled".to_owned() },
             tasks: Vec::new(),
+        };
+        // F-195: Enter in a sheet's field is the sheet's own button.
+        for field in [&page.link, &page.new_name, &page.new_desc] {
+            cx.subscribe_in(field, window, |this, field, event: &gpui_kit::base::input::InputEvent, window, cx| {
+                if !matches!(event, gpui_kit::base::input::InputEvent::PressEnter { shift: false, .. }) {
+                    return;
+                }
+                if *field == this.link { this.read_typed_link(cx) } else { this.create_new_skill(window, cx) }
+            })
+            .detach();
         }
+        page
     }
 
     /// Consume the "Ask Muse to write one" arm, for a session that writes
@@ -833,6 +858,7 @@ impl SkillsPage {
     /// Re-list on the background executor; the previous catalog stays until
     /// the new one lands. A failed run keeps the rows and sets the banner.
     pub(crate) fn relist_skills(&mut self, cx: &mut Context<Self>) {
+        crate::skill_folders::forget();
         if self.loading {
             return;
         }
@@ -1044,6 +1070,7 @@ impl SkillsPage {
         self.new_name.update(cx, |state, cx| state.set_value(String::new(), window, cx));
         self.new_desc.update(cx, |state, cx| state.set_value(String::new(), window, cx));
         self.set_dialog(SkillsDialog::New { scope: TargetScope::Project, error: None }, cx);
+        window.focus(&self.new_name.focus_handle(cx), cx);
     }
 
     /// Move New skill… / the install preview between scopes.
@@ -1216,29 +1243,9 @@ impl SkillsPage {
     /// the preview modal.
     pub(crate) fn choose_install_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_add_menu(false, cx);
-        cx.activate(true);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
+        let paths = crate::file_panel::pick_paths(false, true, false, Some("Choose"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            let picked = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) => {
-                    crate::baaz_log!("install folder: panel cancelled");
-                    return;
-                }
-                Ok(Err(error)) => {
-                    crate::baaz_log!("install folder: panel errored: {error:#}");
-                    return;
-                }
-                Err(_) => {
-                    crate::baaz_log!("install folder: panel future dropped");
-                    return;
-                }
-            };
+            let picked = paths.await.and_then(|paths| paths.into_iter().next());
             let Some(dir) = picked else { return };
             let _ = this.update(cx, |this, cx| this.preview_install_folder(dir, cx));
         }));
@@ -1957,6 +1964,15 @@ impl SkillsPage {
     /// private homes' links, so there is no Share control. A switch writes
     /// the provider's switch file; it applies to sessions that start after
     /// it. With no skill anywhere, where to put one.
+    /// F-196: the row of the CLI's own list that is this very folder skill:
+    /// that CLI loads the person's folders itself (Muse 1.4.25), so its cell
+    /// is its own switch, the same one its list below draws.
+    fn own_switch(&self, skill: &baaz_core::skill_catalog::CatalogSkill) -> Option<&skills::Skill> {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let root = self.root();
+        self.catalog.rows.iter().find(|row| row.name == skill.name && row.path.as_deref().is_some_and(|path| listed_path(path, &home, &root) == skill.path))
+    }
+
     fn render_folder_skills(&self, cx: &mut Context<Self>) -> AnyElement {
         let folders = crate::skill_folders::catalog(&self.root());
         let p = cx.aui().colors;
@@ -1967,7 +1983,12 @@ impl SkillsPage {
                 .into_iter()
                 .map(|id| {
                     let wire = id.as_str();
-                    aui::skills::CatalogProvider { id: wire.into(), name: id.label().into(), reach: crate::skill_folders::reach(wire, skill, &switches) }
+                    let own = if lists_its_own(id) { self.own_switch(skill) } else { None };
+                    let reach = match own {
+                        Some(row) => aui::skills::CatalogReach::Loads { on: row.activation.is_on() },
+                        None => crate::skill_folders::reach(wire, skill, &switches),
+                    };
+                    aui::skills::CatalogProvider { id: wire.into(), name: id.label().into(), reach }
                 })
                 .collect();
             let skill_key = skill.path.to_string_lossy().into_owned();
@@ -1980,7 +2001,12 @@ impl SkillsPage {
             };
             let found = skill.clone();
             let page = cx.entity().downgrade();
+            let own_key = self.own_switch(skill).map(|row| row.id.clone());
             let row = aui::skills::catalog_row(model).on_intent(move |intent, _, cx| {
+                if let Some(key) = own_key.as_ref().filter(|_| crate::providers::ProviderId::parse_known(&intent.provider).is_some_and(lists_its_own)) {
+                    let _ = page.update(cx, |page, cx| page.toggle_skill(key, cx));
+                    return;
+                }
                 let key = crate::skill_folders::switch_key(&intent.provider, &found);
                 if let Err(why) = provider::skill_switches::set(&provider::child_env::state_dir(), &intent.provider, &key, intent.on) {
                     crate::baaz_log!("skills: the switch was not saved ({why})");
@@ -2973,6 +2999,16 @@ mod tests {
     /// skills is installed and on (docs/82 8.9, rule 13): not before its
     /// probe lands, not when missing, not when switched off; the other
     /// providers' statuses never offer it.
+    /// F-196: the CLI's own row and the folder's row are one skill when they
+    /// are one file.
+    #[test]
+    fn the_clis_listed_paths_are_the_folders() {
+        use std::path::Path;
+        assert_eq!(super::listed_path("$HOME/.agents/skills/a/SKILL.md", "/h", "/r"), Path::new("/h/.agents/skills/a/SKILL.md"));
+        assert_eq!(super::listed_path(".claude/skills/b/SKILL.md", "/h", "/r"), Path::new("/r/.claude/skills/b/SKILL.md"));
+        assert_eq!(super::listed_path("/x/SKILL.md", "/h", "/r"), Path::new("/x/SKILL.md"));
+    }
+
     #[test]
     fn skills_are_offered_only_while_their_provider_is_set_up() {
         use crate::provider_status::{Installed, ProviderStatus};

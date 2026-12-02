@@ -984,28 +984,26 @@ impl CodexAdapter {
         }
     }
 
-    fn join_text(parts: &[SubmissionPart]) -> Result<String, ProviderError> {
-        let mut text = String::new();
+    /// A message's parts as Codex takes them: one text, then its images as
+    /// data URLs.
+    fn split_parts(parts: &[SubmissionPart]) -> (String, Vec<String>) {
+        let (mut text, mut images) = (String::new(), Vec::new());
         for part in parts {
             match part {
                 SubmissionPart::Text(chunk) => SubmissionPart::join(&mut text, chunk),
-                SubmissionPart::Image { .. } => {
-                    return Err(ProviderError::Rejected {
-                        reason: "turn/start takes a local image path (`localImage`, probed live \
-                                 2026-09-26 in fixtures/codex/image.jsonl) but the seam carries \
-                                 bytes; stage the bytes to a file first"
-                            .into(),
-                    });
+                SubmissionPart::Image { base64_data, media_type, .. } => {
+                    images.push(format!("data:{media_type};base64,{base64_data}"));
                 }
             }
         }
-        Ok(text)
+        (text, images)
     }
 
     fn submit_text(
         &self,
         session_id: &str,
         text: &str,
+        images: &[String],
         effort: Option<&str>,
         display_text: Option<&str>,
     ) -> Result<Ack, ProviderError> {
@@ -1047,6 +1045,7 @@ impl CodexAdapter {
                     mode,
                 );
                 worktree_git::with_writable_roots(&mut frame, &roots);
+                child::with_images(&mut frame, images);
                 running.send_frame(frame)
             })
             .and_then(|sent| sent.map_err(Self::unavailable));
@@ -1466,20 +1465,17 @@ impl ProviderAdapter for CodexAdapter {
                     .into(),
             }),
             Command::SubmitInput { session_id, parts, effort, display_text, .. } => {
-                let text = Self::join_text(&parts)?;
-                self.submit_text(&session_id, &text, effort.as_deref(), display_text.as_deref())
+                let (text, images) = Self::split_parts(&parts);
+                self.submit_text(&session_id, &text, &images, effort.as_deref(), display_text.as_deref())
             }
             Command::SteerInput { session_id, expected_turn, parts, .. } => {
                 self.check_session(&session_id)?;
-                let text = Self::join_text(&parts)?;
+                let (text, images) = Self::split_parts(&parts);
                 let (thread_id, _) = self.thread_and_model()?;
                 self.with_child(|running| {
-                    running.send_frame(turn_steer_request(
-                        running.next_request_id(),
-                        &thread_id,
-                        &expected_turn,
-                        &text,
-                    ))
+                    let mut frame = turn_steer_request(running.next_request_id(), &thread_id, &expected_turn, &text);
+                    child::with_images(&mut frame, &images);
+                    running.send_frame(frame)
                 })?
                 .map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
@@ -1750,9 +1746,12 @@ mod tests {
     #[test]
     fn an_attached_files_text_never_runs_into_the_typed_words() {
         let text = |t: &str| SubmissionPart::Text(t.into());
-        let joined = CodexAdapter::join_text(&[text("--- file: a.txt ---\nlast line"), text("fix this")]).expect("text only");
+        let (joined, _) = CodexAdapter::split_parts(&[text("--- file: a.txt ---\nlast line"), text("fix this")]);
         assert_eq!(joined, "--- file: a.txt ---\nlast line\n\nfix this");
-        assert_eq!(CodexAdapter::join_text(&[text("fix this")]).expect("text only"), "fix this");
+        let image = SubmissionPart::Image { base64_data: "QUJD".into(), media_type: "image/png".into(), size: None };
+        let (words, images) = CodexAdapter::split_parts(&[text("fix this"), image]);
+        assert_eq!(words, "fix this");
+        assert_eq!(images, ["data:image/png;base64,QUJD"]);
     }
 
     #[test]

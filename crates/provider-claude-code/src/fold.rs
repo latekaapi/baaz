@@ -1047,8 +1047,12 @@ impl ClaudeFold {
 
     /// Record that the host denied `request_id`, so its error result
     /// settles the card as Denied at once.
-    pub fn note_denied(&mut self, request_id: &str) {
+    /// The person's words, when they gave any, stay on the card.
+    pub fn note_denied(&mut self, request_id: &str, words: Option<&str>) {
         self.denied.insert(request_id.to_owned());
+        if let Some(words) = words.map(str::trim).filter(|words| !words.is_empty()) {
+            self.builder.approval_feedback(request_id, words);
+        }
     }
 
     /// The person allowed `request_id`, a push, for the whole session.
@@ -4107,7 +4111,7 @@ mod tests {
         let (mut fold, _) = fold_lines(&lines[..asked_at]);
         let request = fold.pending_approvals()[0].clone();
         fold.take_approval(&request.request_id).expect("the ask is answerable");
-        fold.note_denied(&request.request_id);
+        fold.note_denied(&request.request_id, Some("too risky"));
         let mut rest = Vec::new();
         for line in &lines[asked_at..] {
             rest.extend(fold.apply(&decode_line(line).expect("decodes")));
@@ -4124,6 +4128,8 @@ mod tests {
             !states.iter().any(|state| matches!(state, ApprovalState::AllowedOnce { .. })),
             "a denied command never reads allowed: {states:?}"
         );
+        let quoted = |delta: &Delta| matches!(delta, Delta::BlockUpdated { block: Block::Approval { state: ApprovalState::Denied, feedback: Some(words), .. }, .. } if words == "too risky");
+        assert!(rest.iter().any(quoted), "the settled row quotes the person (F-190)");
     }
 
     /// `error.jsonl`: the Bash `can_use_tool` ask cards as a command — the

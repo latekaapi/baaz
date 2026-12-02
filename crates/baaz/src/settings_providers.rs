@@ -725,14 +725,9 @@ impl Harness {
     /// "Change path…": a file panel for the binary Baaz should run; the
     /// choice is stored (D5 B4) and the provider re-checked against it.
     fn choose_provider_path(&mut self, id: ProviderId, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use".into()),
-        });
+        let paths = crate::file_panel::pick_paths(true, false, false, Some("Use"), cx);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(paths) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             let _ = this.update(cx, |this, cx| this.set_provider_path(id, Some(&path), cx));
         })

@@ -1918,7 +1918,7 @@ impl CodexFold {
                         state: UploadState::Ready,
                         // The image the person sent, for the turn's 64 px
                         // tile (D4).
-                        path: Some(attachment.path.clone()),
+                        path: attachment.path.clone(),
                         quote_of: None,
                     })
                     .collect();

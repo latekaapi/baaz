@@ -73,6 +73,8 @@ struct Folded {
     /// Server ids already seen, so a `…/request` and its `…/requested` twin
     /// fold once.
     seen_requests: HashMap<String, ()>,
+    /// The approval each asked-about call waits on, by the call's item id.
+    gated: HashMap<String, String>,
     /// Counter for naming a marker turn raised by an event with no cursor.
     marker_seq: u64,
     /// Whether an approval mode has been observed for this session yet.
@@ -574,6 +576,7 @@ impl Folded {
             user_turns: HashMap::new(),
             usage: HashMap::new(),
             seen_requests: HashMap::new(),
+            gated: HashMap::new(),
             awaiting_reason: HashMap::new(),
             stored_outputs: HashMap::new(),
             stored_gen: 0,
@@ -1721,6 +1724,18 @@ impl Folded {
         else {
             return;
         };
+        // F-205: an allowed command that prints is running, whatever the item
+        // still says. Muse can hold a finished command's item for seconds;
+        // stopped then, it read "Not run".
+        if params.get("field").and_then(Value::as_str) == Some("output") {
+            if let Some(approval_id) = self.gated.remove(item_id) {
+                self.builder.modify(&approval_key(&approval_id), |card| {
+                    if let Block::Approval { state: state @ ApprovalState::Approving, .. } = card {
+                        *state = ApprovalState::AllowedOnce { exit_code: 0, duration_ms: 0 };
+                    }
+                });
+            }
+        }
         let key = item_key(item_id);
         let Some(target) = self.builder.block(&key) else { return };
         // `field` is a dotted path and **absent means `"text"`**.
@@ -1746,6 +1761,7 @@ impl Folded {
         if self.seen_requests.insert(request.approval_id.clone(), ()).is_some() {
             return;
         }
+        self.gated.insert(request.item_id.clone(), request.approval_id.clone());
         self.break_groups();
         self.side.pending_approvals.insert(request.approval_id.clone(), request.clone());
         // The approval's `turnId` is the gated command's turn — for a
@@ -4704,6 +4720,19 @@ mod tests {
             approval_states(&finished).contains(&stopped),
             "the cancelled turn end settles the card not-run: {finished:?}"
         );
+    }
+
+    /// F-205: output proves an allowed command ran; stopping the turn
+    /// after it never reads "Not run".
+    #[test]
+    fn an_allowed_command_that_printed_is_never_not_run() {
+        let mut fold = MuseFold::new();
+        started(&mut fold, "s");
+        approve_shell(&mut fold);
+        let printed = notify(&mut fold, "item/delta", serde_json::json!({"itemId": "i-gated", "field": "output", "delta": "Thu Dec 3\n"}));
+        assert!(matches!(approval_states(&printed).last(), Some(ApprovalState::AllowedOnce { exit_code: 0, .. })), "{printed:?}");
+        let stopped = notify(&mut fold, "turn/completed", serde_json::json!({"turnId": "t-1", "terminal": "cancelled"}));
+        assert!(!approval_states(&stopped).iter().any(|state| matches!(state, ApprovalState::Cancelled { .. })), "{stopped:?}");
     }
 
     /// B5: the turn-end fallback covers an approval whose tool never

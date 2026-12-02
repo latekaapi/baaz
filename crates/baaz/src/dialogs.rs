@@ -516,34 +516,14 @@ impl Harness {
     /// the panel answered. They stay because this will regress.
     pub(crate) fn choose_project_folder(&mut self, cx: &mut Context<Self>) {
         crate::baaz_log!("choose_project_folder: opening the folder panel");
-        // The panel is app-modal but opens behind everything when this app is
-        // not active (launched from a script, or the palette's scrim press
-        // deactivated it): brought forward first so "nothing happens" is
-        // never a hidden panel.
-        cx.activate(true);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Add".into()),
-        });
+        let paths = crate::file_panel::pick_paths(false, true, false, Some("Add"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            match paths.await {
-                Ok(Ok(Some(paths))) => {
-                    crate::baaz_log!(
-                        "choose_project_folder: panel chose {}",
-                        paths.first().map(|p| p.display().to_string()).unwrap_or_default()
-                    );
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(root) = paths.first() {
-                            this.adopt_root(root, cx);
-                        }
-                    });
-                }
-                Ok(Ok(None)) => crate::baaz_log!("choose_project_folder: panel cancelled"),
-                Ok(Err(error)) => crate::baaz_log!("choose_project_folder: panel errored: {error:#}"),
-                Err(_) => crate::baaz_log!("choose_project_folder: panel future dropped"),
-            }
+            let Some(root) = paths.await.and_then(|paths| paths.into_iter().next()) else {
+                crate::baaz_log!("choose_project_folder: panel cancelled");
+                return;
+            };
+            crate::baaz_log!("choose_project_folder: panel chose {}", root.display());
+            let _ = this.update(cx, |this, cx| this.adopt_root(&root, cx));
         }));
     }
 

@@ -2105,6 +2105,7 @@ impl SessionRuntime {
                 }
             }
         }
+        settle_history(&mut turns);
         session.turns = turns;
         self.store.load(session);
         cx.emit(RuntimeEvent::EntriesAppended);
@@ -2996,6 +2997,39 @@ impl SessionRuntime {
         match &mut self.start {
             StartState::Starting(queue) => Some(queue),
             _ => None,
+        }
+    }
+}
+
+/// Stored turns as history: nothing in them waits or runs any more, so a
+/// card left open by a quit (or a crash) offers no buttons, an unanswered
+/// question reads so, and a call that never finished reads stopped (F-189).
+fn settle_history(turns: &mut [Turn]) {
+    use aui_protocol::{ApprovalState, ToolStatus};
+    let stop = |status: &mut ToolStatus| {
+        if matches!(status, ToolStatus::Pending | ToolStatus::Running) {
+            *status = ToolStatus::Cancelled;
+        }
+    };
+    for turn in turns {
+        let Turn::Assistant { blocks, .. } = turn else { continue };
+        for block in blocks {
+            match block {
+                Block::Approval { state: state @ (ApprovalState::Pending | ApprovalState::Approving), .. } => {
+                    *state = ApprovalState::Cancelled { reason: Some("Baaz quit".to_owned()) };
+                }
+                Block::Question { answer: answer @ None, .. } => {
+                    *answer = Some(aui_protocol::Answer { selected: Vec::new(), other: Some(provider::facts::QUESTION_STOPPED_TEXT.to_owned()) });
+                }
+                Block::ToolCall { status, .. } => stop(status),
+                Block::ToolGroup { calls, state, .. } => {
+                    calls.iter_mut().for_each(|call| stop(&mut call.status));
+                    if *state == aui_protocol::ActivityState::Working {
+                        *state = aui_protocol::ActivityState::Done;
+                    }
+                }
+                _ => {}
+            }
         }
     }
 }

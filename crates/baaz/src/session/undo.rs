@@ -261,7 +261,7 @@ impl SessionRuntime {
         Rc::clone(&self.undo.undone)
     }
 
-    /// Re-read which turns have both checkpoints (when the lane opens and
+    /// Re-read which turns changed the folder between their two checkpoints (when the lane opens and
     /// when a turn's refs land). One read at a time.
     pub(super) fn refresh_undoable(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = self.checkpoints.folder().map(Path::to_path_buf) else { return };
@@ -281,7 +281,7 @@ impl SessionRuntime {
                 .background_spawn(async move {
                     let key = known.or_else(|| session_key(&provider, &id))?;
                     let refs = crate::checkpoints::session_refs(&folder, &key)?;
-                    Some(refs.into_iter().filter(|(_, ends)| ends.pre.is_some() && ends.post.is_some()).map(|(turn, _)| turn).collect::<HashSet<String>>())
+                    Some(refs.into_iter().filter(|(_, ends)| ends.undoable()).map(|(turn, _)| turn).collect::<HashSet<String>>())
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {

@@ -413,9 +413,16 @@ impl RightPane {
         if tree.files.is_empty() {
             return;
         }
-        let key = change_set_key(&tree.files);
         let provider = self.facts.provider;
+        let own = self.own_files(cx);
         let ui = self.changes_ui(root);
+        // What the button would commit, not the whole tree (F-192).
+        let paths = ticked_paths(&tree.files, &own, root, &ui.ticks);
+        let files: Vec<FileChange> = tree.files.iter().filter(|file| paths.contains(&file.path)).cloned().collect();
+        if files.is_empty() {
+            return;
+        }
+        let key = change_set_key(&files);
         // A draft that the person never touched follows the change set: a
         // new set re-drafts over it (live 2026-10-19: "Commit 3 files" under
         // a message about two). Their own words are never replaced.
@@ -425,7 +432,7 @@ impl RightPane {
                 "baaz: draft check provider={provider:?} own_words={own_words} drafting={} same_set={} files={}",
                 ui.drafting,
                 ui.drafted_for == Some(key),
-                tree.files.len()
+                files.len()
             );
         }
         // Amend's message is HEAD's: no draft lands over it.
@@ -442,7 +449,7 @@ impl RightPane {
             return;
         }
         ui.drafting = true;
-        cx.emit(RightPaneEvent::CommitDraftWanted { root: root.to_path_buf(), files: tree.files.clone() });
+        cx.emit(RightPaneEvent::CommitDraftWanted { root: root.to_path_buf(), files });
     }
 
     /// A commit or PR draft came back (or failed, `None`): the box stops
@@ -1264,7 +1271,7 @@ impl Harness {
 
     /// A change set the pane marked for a commit draft
     /// ([`RightPaneEvent::CommitDraftWanted`]): the prompt from the session's
-    /// title and the files, run on the session's utility model — or through
+    /// title, the files and their changed lines, run on the session's utility model — or through
     /// a hidden side session for a provider that completes there — landing
     /// in the pane ([`RightPane::land_draft`]).
     pub(crate) fn draft_commit_for_pane(&mut self, root: &Path, files: &[FileChange], cx: &mut Context<Self>) {
@@ -1274,15 +1281,16 @@ impl Harness {
             return;
         };
         let title = self.collapsed_head_label(&self.chain_head(&session, cx), cx);
-        let prompt = commit_prompt(title.as_deref(), files);
-        if !crate::utility::supports(provider) {
-            self.draft_on_muse(root, DraftKind::Commit, prompt, cx);
-            return;
-        }
-        let root = root.to_path_buf();
+        let (root, files) = (root.to_path_buf(), files.to_vec());
         let model = self.utility_model(&session, cx);
         let pane = self.right_pane.downgrade();
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
+            let dir = root.clone();
+            let prompt = cx.background_executor().spawn(async move { commit_prompt(title.as_deref(), &files, &drafted_lines(&dir, &files)) }).await;
+            if !crate::utility::supports(provider) {
+                let _ = this.update(cx, |this, cx| this.draft_on_muse(&root, DraftKind::Commit, prompt, cx));
+                return;
+            }
             let reply = cx.background_executor().spawn(async move { crate::utility::complete(provider, model.as_deref(), &prompt, None) }).await;
             if std::env::var("BAAZ_DRAFT_TRACE").as_deref() == Ok("1") {
                 eprintln!("baaz: draft reply {:?}", reply.as_ref().map(|t| t.chars().take(120).collect::<String>()));
@@ -1387,11 +1395,11 @@ impl Harness {
 }
 
 /// The prompt behind a drafted commit message.
-fn commit_prompt(title: Option<&str>, files: &[FileChange]) -> String {
+fn commit_prompt(title: Option<&str>, files: &[FileChange], lines: &str) -> String {
     let mut p = String::from(
         "Write a git commit message for the changes below. First line: an imperative summary, at most 60 characters. \
-Then a blank line and at most three short lines on why. Use only the list given; do not run commands or call \
-tools. Plain text only, no quotes, no markdown, no preamble.\n\n",
+Then, only if the summary leaves something out, a blank line and at most three short lines. Say only what the \
+changed lines show; do not guess a reason, and do not run commands or call tools. Plain text only, no quotes, no markdown, no preamble.\n\n",
     );
     if let Some(t) = title {
         p.push_str(&format!("Session: {t}\n"));
@@ -1400,7 +1408,39 @@ tools. Plain text only, no quotes, no markdown, no preamble.\n\n",
     for f in files.iter().take(40) {
         p.push_str(&format!("- {} (+{} -{})\n", f.path, f.added, f.removed));
     }
+    if !lines.is_empty() {
+        p.push_str(&format!("\nChanged lines:\n{lines}"));
+    }
     p
+}
+
+/// The changed lines a commit draft is written from, cut at
+/// [`DRAFT_LINES_CAP`] bytes; a file that usually holds secrets gives its
+/// name only.
+fn drafted_lines(root: &Path, files: &[FileChange]) -> String {
+    const DRAFT_LINES_CAP: usize = 8_000;
+    let mut out = String::new();
+    for file in files {
+        let name = file.path.rsplit('/').next().unwrap_or_default();
+        if name.starts_with(".env") || [".pem", ".key", ".p12"].iter().any(|end| name.ends_with(end)) {
+            continue;
+        }
+        let Some(diff) = git_ops::read_file_diff(root, file) else { continue };
+        out.push_str(&format!("{}\n", file.path));
+        for line in diff.hunks.iter().flat_map(|hunk| &hunk.lines) {
+            let sign = match line.kind {
+                aui_protocol::DiffKind::Add => '+',
+                aui_protocol::DiffKind::Del => '-',
+                aui_protocol::DiffKind::Context => continue,
+            };
+            if out.len() + line.text.len() > DRAFT_LINES_CAP {
+                out.push_str("(the rest is left out)\n");
+                return out;
+            }
+            out.push_str(&format!("{sign}{}\n", line.text));
+        }
+    }
+    out
 }
 
 /// The prompt behind a drafted PR description: what the branch adds over
@@ -2233,6 +2273,19 @@ mod tests {
             ticks.insert(f.path.clone(), false);
         }
         assert!(ticked_paths(&files, &by_agent(&[]), root, &ticks).is_empty());
+    }
+
+    #[test]
+    fn a_commit_draft_is_written_from_the_changed_lines() {
+        let dir = std::env::temp_dir().join(format!("baaz-draft-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        std::fs::write(dir.join("a.py"), "def div(a, b):\n").expect("a file");
+        std::fs::write(dir.join(".env"), "TOKEN=abc\n").expect("a file");
+        let added = |path: &str| FileChange { change: ChangeKind::Added, ..change(path) };
+        let files = vec![added("a.py"), added(".env")];
+        let prompt = commit_prompt(Some("Calc"), &files, &drafted_lines(&dir, &files));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(prompt.contains("a.py\n+def div(a, b):") && prompt.contains("- .env") && !prompt.contains("TOKEN"), "{prompt}");
     }
 
     #[test]

@@ -40,7 +40,7 @@ impl SessionView {
         // then. An empty Enter has nothing to wait with — no approval can
         // be pending before the session exists.
         if matches!(self.runtime.read(cx).start, StartState::Starting(_)) {
-            let empty = text.trim().is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty();
+            let empty = text.trim().is_empty() && !self.runtime.read(cx).carries_a_message();
             if empty || self.runtime.read(cx).attachments_pending() {
                 return;
             }
@@ -49,7 +49,7 @@ impl SessionView {
             self.runtime.update(cx, |rt, cx| rt.queue_start_send(text, cx));
             return;
         }
-        if text.trim().is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() {
+        if text.trim().is_empty() && !self.runtime.read(cx).carries_a_message() {
             // ⏎ on an empty composer answers a pending approval (its hint).
             self.allow_pending(window, cx);
             return;
@@ -260,8 +260,10 @@ impl SessionRuntime {
         self.append_history(text.clone(), cx);
         // docs/90 11.9 (F-148): a message that is only a long paste says the
         // pasted words — its bubble, its title and a retry read them — never
-        // the line that frames them for the model.
-        let typed = text;
+        // the line that frames them for the model. A message that is only a
+        // comment on lines (F-193) says the comment, which then goes as its
+        // words rather than as the quote's note.
+        let typed = if text.trim().is_empty() && self.files.is_empty() { comment_words(&mut self.quotes).unwrap_or(text) } else { text };
         let text = baaz_core::attachments::said(&typed, &self.files);
         let request_id = provider::new_request_id();
         // The wire never gives the prompt back, so the fold remembers it
@@ -445,6 +447,14 @@ impl SessionRuntime {
     /// The provider lane's content parts: attached files inline as text
     /// (the `@` mentions stay inline text too — no neutral spelling),
     /// then the prompt text, then every attached image by value.
+    /// Whether what is attached is a message without any typed words: a
+    /// picture, a file or a comment on quoted lines (F-193). A bare quote is
+    /// not: it waits for what the person wants to say about it.
+    pub(crate) fn carries_a_message(&self) -> bool {
+        let commented = |quote: &super::QuoteDraft| quote.note.as_deref().is_some_and(|note| !note.trim().is_empty());
+        !self.images.is_empty() || !self.files.is_empty() || self.quotes.iter().any(commented)
+    }
+
     fn provider_parts(&self, text: String) -> Vec<provider::SubmissionPart> {
         let mut parts = Vec::new();
         parts.extend(
@@ -480,7 +490,7 @@ impl SessionRuntime {
         if self.running.is_some() && !self.saving_memories() {
             match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
                 provider::CapabilityState::Native => return self.steer_text(text, cx),
-                provider::CapabilityState::Emulated { .. } if self.images.is_empty() && self.files.is_empty() => {
+                provider::CapabilityState::Emulated { .. } if !self.carries_a_message() && self.quotes.is_empty() => {
                     self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text });
                     cx.emit(RuntimeEvent::TurnChanged);
                     return;
@@ -551,7 +561,7 @@ impl SessionView {
     /// ⌘↩: interject into the running turn instead of queueing behind it.
     pub fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().to_string();
-        if text.trim().is_empty() {
+        if text.trim().is_empty() && !self.runtime.read(cx).carries_a_message() {
             return;
         }
         if self.runtime.read(cx).running.is_none() {
@@ -595,11 +605,16 @@ impl SessionRuntime {
             return;
         };
         let command_id = provider::new_request_id();
-        self.remember_command(&command_id, &text);
         self.append_history(text.clone(), cx);
-        let wire = self.mention_text(&text);
-        if wire != text {
-            self.remember_display_text(wire.clone(), text.clone());
+        // F-193: what the person quoted goes with the words that answer it.
+        // A steered message has no strip of its own, so its bubble reads the
+        // quotes as the agent does: the place, the lines, the comment.
+        let quotes = std::mem::take(&mut self.quotes);
+        let shown = quoted_prompt(&quotes, &text);
+        let wire = quoted_prompt(&quotes, &self.mention_text(&text));
+        self.remember_command(&command_id, &shown);
+        if wire != shown {
+            self.remember_display_text(wire.clone(), shown);
         }
         // The provider lane steers with `expected_turn`, the race guard
         // that keeps input for turn A out of turn B.
@@ -617,6 +632,7 @@ impl SessionRuntime {
                 // The steer never landed: the banner says why, and the
                 // words go back in the composer instead of evaporating.
                 this.report_provider_error(&error, cx);
+                this.quotes.splice(0..0, quotes);
                 this.restore_prompt(text, cx);
             }
         });
@@ -1556,6 +1572,22 @@ fn interrupt_provider_found_turn_over(error: &provider::ProviderError) -> bool {
     }
 }
 
+/// The words of a message that is only comments (F-193): one comment becomes
+/// the message and leaves its quote; several stay under their lines, and the
+/// message says where they are.
+fn comment_words(quotes: &mut [super::QuoteDraft]) -> Option<String> {
+    let mut commented: Vec<&mut super::QuoteDraft> = quotes.iter_mut().filter(|q| q.note.as_deref().is_some_and(|n| !n.trim().is_empty())).collect();
+    if let [only] = commented.as_mut_slice() {
+        return only.note.take().map(|note| note.trim().to_owned());
+    }
+    let mut places: Vec<String> = commented.iter().filter_map(|q| q.location.as_ref()).map(|at| at.path.clone()).collect();
+    places.dedup();
+    (!commented.is_empty()).then(|| match places.is_empty() {
+        true => "See my comments.".to_owned(),
+        false => format!("See my comments on {}.", places.join(", ")),
+    })
+}
+
 /// The model-visible prompt: the composer's quotes ahead of the person's
 /// words (docs/43 §0) — prose as a Markdown blockquote, a code quote as a
 /// fence in its language, lines from the right pane with the file and
@@ -1602,6 +1634,21 @@ pub(crate) fn quoted_prompt(quotes: &[super::QuoteDraft], text: &str) -> String 
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    /// F-193: one comment is the message; several keep their lines and the
+    /// message names the files; a bare quote has nothing to say.
+    #[test]
+    fn a_message_of_comments_alone_has_words() {
+        use super::super::{QuoteDraft, QuoteLocation, QuoteSide};
+        let q = |path: &str, note: Option<&str>| QuoteDraft { id: "q".into(), text: "x".into(), source: None, code: Some((String::new(), 1)), span: None, location: Some(QuoteLocation { path: path.into(), first: 1, last: 1, side: QuoteSide::File }), note: note.map(Into::into) };
+        let mut one = [q("a.py", Some("Swap them. ")), q("b.py", None)];
+        assert_eq!(super::comment_words(&mut one).as_deref(), Some("Swap them."));
+        assert!(one[0].note.is_none(), "said once");
+        let mut two = [q("a.py", Some("x")), q("b.py", Some("y"))];
+        assert_eq!(super::comment_words(&mut two).as_deref(), Some("See my comments on a.py, b.py."));
+        assert!(two.iter().all(|q| q.note.is_some()));
+        assert_eq!(super::comment_words(&mut [q("a.py", None)]), None);
+    }
+
     /// Live 2026-10-21: a quoted pair of lines reached the bubble but not
     /// the model. The prompt carries every quote ahead of the words.
     #[test]

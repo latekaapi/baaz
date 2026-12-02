@@ -3399,6 +3399,22 @@ mod tests {
             }
             other => panic!("a steer must travel as SteerInput, travelled as {other:?}"),
         }
+        // F-193: a comment on lines goes with a steer too, and needs no words.
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| {
+            let location = crate::session::QuoteLocation { path: "calc.py".into(), first: 2, last: 2, side: crate::session::QuoteSide::File };
+            rt.quotes = vec![crate::session::QuoteDraft { id: "q".into(), text: "return b / a".into(), source: None, code: Some(("python".into(), 1)), span: None, location: Some(location), note: Some("Swap them.".into()) }];
+            assert!(rt.carries_a_message());
+            rt.steer_text(String::new(), cx);
+            assert!(rt.quotes.is_empty(), "the quote left with it");
+        })));
+        vc.run_until_parked();
+        match handle.commands_of("steer-input").last() {
+            Some(provider::Command::SteerInput { parts, .. }) => match parts.as_slice() {
+                [provider::SubmissionPart::Text(text)] => assert!(text.contains("calc.py") && text.contains("return b / a") && text.ends_with("Comment: Swap them."), "{text}"),
+                other => panic!("one text part, drew {other:?}"),
+            },
+            other => panic!("a steer, drew {other:?}"),
+        }
     }
 
     #[gpui::test]
@@ -7560,14 +7576,13 @@ mod tests {
     }
 
     /// docs/90 8.8, F-025 (rule 13): the drop overlay's subtitle says what
-    /// the session's provider takes — no screenshots promised on Codex,
-    /// which refuses images.
+    /// the session's provider takes: every one of them takes images.
     #[gpui::test]
     fn the_drop_overlay_says_what_the_provider_takes(cx: &mut gpui::TestAppContext) {
         let sandbox = crate::providers::TestEnvSandbox::enter("drop-subtitle");
         let (vc, view, _tx, _handle) = keyed_lane(cx, &sandbox, "codex");
         let codex = vc.update(|_, cx| view.read(cx).drop_overlay_subtitle(cx));
-        assert!(!codex.contains("screenshot") && codex.contains("files only"), "Codex: {codex}");
+        assert!(codex.contains("screenshots"), "Codex takes images (F-200): {codex}");
         drop(sandbox);
         let sandbox = crate::providers::TestEnvSandbox::enter("drop-subtitle-cc");
         let (vc, view, _tx, _handle) = keyed_lane(cx, &sandbox, "claude-code");

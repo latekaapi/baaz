@@ -276,12 +276,12 @@ fn an_hour_moves_with_the_clock() {
     assert_eq!(hourly.room(&key, 1, 60 * minute), Ok(()));
 }
 
-fn cards(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Vec<(String, String)> {
+pub(super) fn cards(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Vec<(String, String)> {
     let runtime = runtime_of(baaz, vc, id);
     vc.update(|_, cx| runtime.read(cx).pending_external_approvals().iter().map(|ask| (ask.0.clone(), ask.1.clone())).collect())
 }
 
-fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, choice: &str) {
+pub(super) fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, choice: &str) {
     let card = cards(baaz, vc, id).first().cloned().expect("a card").0;
     let runtime = runtime_of(baaz, vc, id);
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(card, choice.into(), None, cx)));

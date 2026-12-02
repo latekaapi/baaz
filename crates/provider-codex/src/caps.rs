@@ -1,8 +1,7 @@
 //! The declared set, grounded in `fixtures/codex/`.
 //!
 //! Anything with a fixture proving the round trip is `Native`. What the
-//! adapter refuses in `dispatch` (fork, compact, out-of-turn shell, question
-//! answers, images) is `Unavailable` with the adapter's reason, so the app
+//! adapter refuses in `dispatch` (out-of-turn shell, question answers) is `Unavailable` with the adapter's reason, so the app
 //! never offers the control (docs/81 F D1). What has no command and no
 //! evidence (client-tool registration, sub-agent turns) stays `Unverified`,
 //! which the gate also refuses; promote a cell only with a fixture.
@@ -104,15 +103,9 @@ pub fn capabilities() -> CapabilitySet {
         (Capability::ReasoningTraces, CapabilityState::Native),
         // No sub-agent turn shape was captured.
         (Capability::SubagentTurns, CapabilityState::Unverified),
-        // turn/start takes `localImage` paths (fixture `image.jsonl`) but the
-        // seam carries bytes; the adapter refuses images until it stages them.
-        (
-            Capability::ImageInput,
-            CapabilityState::Unavailable {
-                reason: "turn/start takes a local image path but the seam carries bytes; images are not staged to a file yet"
-                    .into(),
-            },
-        ),
+        // turn/start and turn/steer take an image by value as a data URL
+        // (schema `UserInput`, codex-cli 0.172.0; F-200).
+        (Capability::ImageInput, CapabilityState::Native),
     ])
 }
 
@@ -139,7 +132,7 @@ mod tests {
         // without a fixture.
         assert!(matches!(set.state(C::Questions), S::Unavailable { .. }));
         assert!(matches!(set.state(C::Transcript), S::Emulated { .. }));
-        assert!(matches!(set.state(C::ImageInput), S::Unavailable { .. }));
+        assert_eq!(set.state(C::ImageInput), &S::Native);
         assert_eq!(set.state(C::Account), &S::Native);
         assert_eq!(set.state(C::ClientTools), &S::Unverified);
         assert_eq!(set.state(C::ReasoningTraces), &S::Native);

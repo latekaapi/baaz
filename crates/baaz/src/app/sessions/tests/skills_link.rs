@@ -104,3 +104,32 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
     assert!(sheet(&baaz, vc).is_none() && !vc.update(|_, cx| baaz.read(cx).skills_open(cx)));
     cleanup(&root, state);
 }
+
+/// F-195: the sheet's field takes the keys as it opens, and Enter reads the
+/// typed link.
+#[gpui::test]
+fn the_link_sheet_takes_typing_and_enter_continues(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("skills-link-keys");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, _lead) = session_with(cx, &root, factory);
+    let pack = state.2.join("pack");
+    std::fs::create_dir_all(pack.join("alpha")).expect("dir");
+    std::fs::write(pack.join("alpha/SKILL.md"), "---\nname: alpha\ndescription: A\n---\none\n").expect("skill");
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| {
+        harness.open_skills(cx);
+        harness.skills_page.update(cx, |page, cx| page.open_link_sheet(window, cx));
+    }));
+    vc.run_until_parked();
+    vc.simulate_input(&pack.to_string_lossy());
+    vc.simulate_keystrokes("enter");
+    for _ in 0..200 {
+        if sheet(&baaz, vc).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        vc.run_until_parked();
+    }
+    assert_eq!(sheet(&baaz, vc).map(|(names, _)| names), Some(vec!["alpha".to_owned()]));
+    cleanup(&root, state);
+}

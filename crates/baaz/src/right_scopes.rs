@@ -167,7 +167,7 @@ impl SessionFiles {
         let (from, _) = index.ends(&ChangesScope::Session)?;
         let now = crate::checkpoints::write_tree(dir).ok()?;
         let paths = crate::checkpoints::diff_files(dir, &from, &now)?.into_iter().map(|file| file.path).collect();
-        let turns: Vec<crate::checkpoints::TurnRefs> = index.turns.iter().map(|turn| crate::checkpoints::TurnRefs { pre: turn.pre.clone(), post: turn.post.clone() }).collect();
+        let turns: Vec<crate::checkpoints::TurnRefs> = index.turns.iter().map(|turn| crate::checkpoints::TurnRefs { pre: turn.pre.clone(), post: turn.post.clone(), ..Default::default() }).collect();
         let authors = crate::checkpoints::authors(dir, &crate::checkpoints::spans(&turns, &now, running), &now, cache)?;
         Some(Self { index, running, paths, authors, generation })
     }

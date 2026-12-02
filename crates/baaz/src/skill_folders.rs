@@ -57,12 +57,17 @@ pub(crate) fn reach(wire: &str, skill: &CatalogSkill, switches: &provider::skill
     }
 }
 
+type Kept = (std::time::Instant, String, Vec<CatalogSkill>);
+static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+
+/// Baaz itself changed a skill (F-195): the next [`catalog`] reads the disk.
+pub(crate) fn forget() {
+    *KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 /// The folders' skills for a session in `repo`: the machine's, cached two
 /// seconds; none in a capture unless its fixture is on.
 pub(crate) fn catalog(repo: &str) -> Vec<CatalogSkill> {
-    use std::sync::Mutex;
-    type Kept = (std::time::Instant, String, Vec<CatalogSkill>);
-    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
     // A capture or a test never reads the machine's folders.
     if (crate::runtime::captures() || cfg!(test)) && !FIXTURE.load(Ordering::Relaxed) {
         return Vec::new();

@@ -47,6 +47,8 @@ pub(crate) struct AgentWindowState {
     pub(crate) notice: Option<String>,
     /// The card's steering input.
     pub(crate) agent_card_input: Option<gpui::Entity<gpui_kit::base::input::TextareaState>>,
+    /// Whether that input's words are the running turn's ("Steer…").
+    pub(crate) card_says_steer: std::cell::Cell<bool>,
     /// The card's float window, while it is open or opening.
     pub(crate) card_float: Option<crate::overlay::Overlay>,
     /// Browser chats handed off (R3 board 3b), by chat id: the target
@@ -76,6 +78,7 @@ impl Default for AgentWindowState {
             page_chip: true,
             notice: None,
             agent_card_input: None,
+            card_says_steer: std::cell::Cell::new(false),
             card_float: None,
             browser_handoffs: std::collections::HashMap::new(),
             browser_chat_pages: std::collections::HashMap::new(),

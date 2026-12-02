@@ -76,6 +76,7 @@ use baaz_core::history;
 use baaz_core::import;
 mod import_ui;
 mod chrome_import_ui;
+mod file_panel;
 mod images;
 use baaz_core::index;
 use baaz_core::system_open;

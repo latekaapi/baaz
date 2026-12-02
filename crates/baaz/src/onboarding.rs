@@ -369,17 +369,9 @@ impl Harness {
     /// The folder panel for the first run's step: a chosen folder finishes
     /// the step; a cancelled panel leaves the step standing.
     fn choose_first_folder(&mut self, cx: &mut Context<Self>) {
-        // Brought forward first so the app-modal panel never opens behind
-        // another app (as Add project does).
-        cx.activate(true);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
+        let paths = crate::file_panel::pick_paths(false, true, false, Some("Choose"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(paths) = paths.await else { return };
             let Some(folder) = paths.into_iter().next() else { return };
             let _ = this.update(cx, |this, cx| {
                 this.run_on_main(cx, move |this, window, cx| this.finish_first_run(Some(folder), window, cx));

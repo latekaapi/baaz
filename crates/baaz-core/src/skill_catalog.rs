@@ -21,7 +21,12 @@
 //! * Codex's built-in skills (`<codex home>/skills/.system`, written by
 //!   Codex) — Codex only, listed read-only ([`scan_codex_builtins`]).
 //!
-//! A provider that loads no skill folder (Muse for these folders, ACP) is
+//! * Muse loads the person's three folders itself, and a trusted project's
+//!   (probed 3 Dec 2026, muse 1.4.25): its own list says which, so its cell
+//!   on the page and its `/` menu follow that list, not this one.
+//!
+//! A provider that does not load a skill (ACP; Muse in a project it does
+//! not trust) is
 //! offered a skill as its SKILL.md pasted into the prompt, capped
 //! ([`paste_text`]); never a built-in, which is Codex's own.
 

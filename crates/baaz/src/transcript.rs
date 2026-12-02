@@ -50,6 +50,9 @@ fn annotation_batch(sent: &crate::sent::SentAnnotations) -> aui::transcript::Ann
     }
 }
 
+/// What Baaz's own card for landing unproven work (F-199) is filed under.
+pub(crate) const UNPROVEN_LAND: &str = "task_land_unproven";
+
 /// The question an approval title asks, per tool: what the tool would do,
 /// not what the last tool did. A tool the table does not name asks by its
 /// body kind (a command runs, a file is written), else by its name.
@@ -64,6 +67,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         "Permissions" => "Change permissions".to_owned(),
         tool if is_terminal_tool_name(tool) => "Run this command in the terminal".to_owned(),
         "session_send" | "mcp__baaz__session_send" => "Message another session".to_owned(),
+        UNPROVEN_LAND => "Bring in work that did not pass its check".to_owned(),
         other => match kind {
             aui_protocol::ApprovalBodyKind::Command => "Run this command".to_owned(),
             aui_protocol::ApprovalBodyKind::FileWrite => "Write this file".to_owned(),
@@ -2339,6 +2343,7 @@ pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, works
         aui_protocol::ApprovalBodyKind::Command => "run a shell command".to_owned(),
         aui_protocol::ApprovalBodyKind::FileWrite => "write a file".to_owned(),
         aui_protocol::ApprovalBodyKind::Other if tool.ends_with("session_send") => "send a message to another session".to_owned(),
+        aui_protocol::ApprovalBodyKind::Other if tool == UNPROVEN_LAND => "use a worker's change".to_owned(),
         aui_protocol::ApprovalBodyKind::Other => format!("use {}", tool_words(tool)),
     };
     let project = std::path::Path::new(workspace_root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

@@ -148,6 +148,13 @@ fn a_turn_gets_a_pre_and_a_post_ref() {
     assert_eq!(run(&root, &["rev-parse", "refs/baaz/uuid-1/turn-1"]), post);
     let files = diff_files(&root, &pre, &post).expect("diff");
     assert_eq!(names(&files), vec![("a.txt".to_owned(), ChangeKind::Modified, 1, 3)]);
+    assert!(turn.undoable(), "its edit can be put back");
+    let job = recorder.turn_started("turn-2");
+    drain(&mut recorder, job, "uuid-1");
+    let job = recorder.turn_ended("turn-2");
+    drain(&mut recorder, job, "uuid-1");
+    let refs = session_refs(&root, "uuid-1").expect("refs read");
+    assert!(!refs["turn-2"].undoable(), "a turn that changed no file offers no Undo (F-191)");
     assert!(run(&root, &["branch", "--list"]).lines().all(|line| !line.contains("baaz")), "no branch shows them");
 }
 

@@ -1681,7 +1681,7 @@ impl ClaudeCodeAdapter {
         if known {
             let request = fold.take_approval(approval).expect("presence checked above");
             if choice == "deny" {
-                fold.note_denied(approval);
+                fold.note_denied(approval, feedback);
             }
             if for_session {
                 fold.note_allowed_for_session(approval);

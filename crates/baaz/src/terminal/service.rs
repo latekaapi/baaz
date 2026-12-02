@@ -2439,6 +2439,11 @@ impl TerminalService {
                 }
             }
         }
+        if !read_only_tool(tool) {
+            if let Ok(Some(page)) = self.page_for(session, tab) {
+                page.update(cx, |page, cx| page.end_annotate(cx));
+            }
+        }
         self.start_job(session, tab, label, job_id, reply, start);
     }
 }
@@ -4058,6 +4063,19 @@ mod tests {
         let reply = breceive(cx, &fx, &mut reader, id);
         assert_eq!(result(&reply)["stopped"], "needs_approval");
         assert_eq!(fx.service.session_asking(), None);
+    }
+
+    /// F-202: reading a page leaves the person's Annotate mode alone; asking
+    /// them to sign in, or acting there, ends it, or every click is a pin.
+    #[gpui::test]
+    fn an_agent_that_needs_the_page_ends_annotate(cx: &mut gpui::TestAppContext) {
+        let (fx, page) = scripted_fixture(cx, "sb-pins", "http://localhost/");
+        page.update(cx, |page, _| page.set_annotate(true));
+        let _ = result(&bcall(cx, &fx, "sb-pins", "browser_snapshot", json!({})));
+        assert!(cx.read(|cx| page.read(cx).annotating()), "a read changes nothing");
+        let _asking = bsend(&fx, "sb-pins", "browser_ask", json!({"kind": "login", "message": "Sign in"}));
+        drain_until(cx, &fx, || fx.service.session_asking().is_some());
+        assert!(!cx.read(|cx| page.read(cx).annotating()), "the person can click the page");
     }
 
     /// docs/90 6.11 (F-143): a `browser_ask` whose turn ended leaves the

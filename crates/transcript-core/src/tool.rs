@@ -16,6 +16,11 @@ pub const TERMINAL_RAN_VERB: &str = "Ran in terminal";
 /// the provider refused it.
 pub const DENIED_VERB: &str = "Denied";
 
+/// How Baaz's own tools tell an agent that the person pressed Deny on
+/// Baaz's card. Every provider reports it as a failed call; its card reads
+/// [`DENIED_VERB`], as a card the provider itself asked with does (F-197).
+pub const PERSON_SAID_NO: &str = "the person said no to this: ";
+
 /// Whether `tool` is one of the baaz terminal tools (`docs/14-terminal.md`
 /// §4), by its bare name. A call to one folds to a shell card with
 /// terminal verbs (D51) — the command in the header, the run's output as
@@ -171,7 +176,12 @@ impl ToolEvent {
     }
 
     /// The card.
-    pub fn block(self) -> Block {
+    pub fn block(mut self) -> Block {
+        let refused = self.status == ToolStatus::Error && serde_json::to_string(&self.body).is_ok_and(|body| body.contains(PERSON_SAID_NO));
+        if refused {
+            self.status = ToolStatus::Cancelled;
+            self.body = ToolBody::None;
+        }
         Block::ToolCall {
             id: self.id,
             verb: self.verbs.verb(self.status).to_owned(),
@@ -267,6 +277,21 @@ mod tests {
         assert_eq!(Verbs::retense(&ToolKind::Read, "Read", ToolStatus::Cancelled), "Denied");
         assert_eq!(Verbs::retense(&ToolKind::Shell, TERMINAL_RUNNING_VERB, ToolStatus::Error), TERMINAL_RAN_VERB);
         assert_eq!(Verbs::retense(&ToolKind::Read, "Loaded skill", ToolStatus::Success), "Loaded skill");
+    }
+
+    /// F-197: the person's no to Baaz's own card reads as any other denial;
+    /// another failure keeps its words.
+    #[test]
+    fn a_call_the_person_said_no_to_reads_denied() {
+        let card = |said: &str| {
+            let body = ToolBody::Mcp { params: Vec::new(), result_json: said.to_owned() };
+            ToolEvent::new("t", ToolKind::Shell, "git push --force", ToolStatus::Error).verbs(Verbs::TERMINAL).body(body).block()
+        };
+        match card(&format!("tool failed: {PERSON_SAID_NO}nothing was typed.")) {
+            Block::ToolCall { verb, status, body, .. } => assert_eq!((verb.as_str(), status, body), ("Denied", ToolStatus::Cancelled, ToolBody::None)),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(card("no such tab"), Block::ToolCall { status: ToolStatus::Error, body: ToolBody::Mcp { .. }, .. }));
     }
 
     #[test]

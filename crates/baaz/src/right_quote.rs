@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use aui::protocol::Diff;
 use aui::workbench::{diff_quote, diff_rows, selected_lines, DiffSide, LineSelectGeometry};
-use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::base::input::{InputEvent, TextareaState};
 use gpui::{px, AnyElement, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Styled as _, Window};
 
 use crate::right_pane::{RightPane, RightPaneEvent};
@@ -62,7 +62,7 @@ pub(crate) struct LineSelectUi {
     pub md: MdSelectUi,
     /// The comment's field while it stands open over the selection, lines
     /// or words.
-    pub note: Option<gpui::Entity<InputState>>,
+    pub note: Option<gpui::Entity<TextareaState>>,
 }
 
 /// Which run of a rendered Markdown preview holds a selection: a preview
@@ -281,7 +281,7 @@ impl RightPane {
     }
 
     /// Open (`Some`) or close the comment's field over the held selection.
-    fn set_note(&mut self, note: Option<gpui::Entity<InputState>>, cx: &mut Context<Self>) {
+    fn set_note(&mut self, note: Option<gpui::Entity<TextareaState>>, cx: &mut Context<Self>) {
         self.change_selection(cx, |select| std::mem::replace(&mut select.note, note.clone()) != note);
     }
 
@@ -350,9 +350,9 @@ impl RightPane {
         if self.cache.held_quote().is_err() {
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Comment for the agent"));
+        let input = cx.new(|cx| aui::workbench::note_field(window, cx).placeholder("Comment for the agent"));
         cx.subscribe(&input, |this: &mut Self, input, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { .. } = event {
+            if let InputEvent::PressEnter { shift: false, .. } = event {
                 this.save_comment(&input, cx);
             }
         })
@@ -362,7 +362,7 @@ impl RightPane {
         window.focus(&focus, cx);
     }
 
-    fn save_comment(&mut self, input: &gpui::Entity<InputState>, cx: &mut Context<Self>) {
+    fn save_comment(&mut self, input: &gpui::Entity<TextareaState>, cx: &mut Context<Self>) {
         let note = input.read(cx).value().to_string();
         if let Err(reason) = self.quote_held(Some(note), cx) {
             crate::baaz_log!("comment: nothing added ({reason})");

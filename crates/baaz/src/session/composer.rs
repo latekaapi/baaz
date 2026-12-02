@@ -1444,14 +1444,9 @@ impl SessionView {
     /// closes lands beside the attachment (F-169).
     pub fn prompt_for_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: None,
-        });
+        let paths = crate::file_panel::pick_paths(true, false, true, None, cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(paths) = paths.await else { return };
             let _ = this.update(cx, |this, cx| this.runtime.update(cx, |rt, cx| rt.attach_paths(paths, cx)));
         }));
     }

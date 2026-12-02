@@ -571,6 +571,39 @@ fn quit_during_a_turn_keeps_what_streamed_and_says_baaz_quit(cx: &mut gpui::Test
     lane_restore(state);
 }
 
+/// F-189: a quit while a card waited. The reopened card asked "Once" and
+/// "Deny" for a call nothing was waiting on, and its row spun for ever.
+#[gpui::test]
+fn a_reopened_session_asks_for_nothing_and_runs_nothing(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{ApprovalBodyKind, ApprovalState, Block, ToolKind, ToolStatus, Turn, TurnMeta};
+    let state = lane_state("reopen-settled");
+    let (factory, _commands) = recording_resumable_factory();
+    let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
+    let blocks = vec![
+        transcript_core::ToolEvent::new("c", ToolKind::Edit, "a.py", ToolStatus::Running).block(),
+        transcript_core::approval::card("ap", "Edit", "a.py", "", "", ApprovalBodyKind::FileWrite, Vec::new()),
+    ];
+    let turns = vec![Turn::Assistant { id: "t".into(), blocks, meta: TurnMeta::default(), timestamp: None }];
+    let shown = vc.update(|window, cx| {
+        let host = baaz.update(cx, |harness, cx| SessionHost {
+            provider_id: ProviderId::ClaudeCode.as_str().to_owned(),
+            workspace: harness.workspace(cx),
+            overlays: harness.overlays.clone(),
+            capture: crate::runtime::CaptureToken::default(),
+            terminal_host: None,
+        });
+        let view = cx.new(|cx| SessionView::new("s-settled".to_owned(), host, window, cx));
+        let rt = view.read(cx).runtime().clone();
+        rt.update(cx, |rt, cx| {
+            rt.load_stored_turns(turns, cx);
+            rt.session().expect("turns").turns[0].blocks().to_vec()
+        })
+    });
+    assert!(matches!(&shown[0], Block::ToolCall { status: ToolStatus::Cancelled, .. }), "{shown:?}");
+    assert!(matches!(&shown[1], Block::Approval { state: ApprovalState::Cancelled { .. }, .. }), "{shown:?}");
+    lane_restore(state);
+}
+
 /// docs/81 A F1: a parked session with a turn running is never evicted —
 /// shutting its lane down would kill the child mid-turn. Nine later
 /// sessions park behind it: past the cap it loses its view, never its

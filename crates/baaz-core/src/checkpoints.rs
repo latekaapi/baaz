@@ -202,20 +202,37 @@ pub fn set_ref(dir: &Path, name: &str, commit: &str) -> Result<(), String> {
 pub struct TurnRefs {
     pub pre: Option<String>,
     pub post: Option<String>,
+    /// The folder's contents at each, as tree ids.
+    pub trees: (String, String),
+}
+
+impl TurnRefs {
+    /// Whether Undo has anything to put back: the turn ended, and the
+    /// folder then was not as it began.
+    pub fn undoable(&self) -> bool {
+        self.pre.is_some() && self.post.is_some() && self.trees.0 != self.trees.1
+    }
 }
 
 /// Every checkpoint of the session `key` in the repository of `dir`, by
 /// turn component ([`component`]). `None` when git could not be read.
 pub fn session_refs(dir: &Path, key: &str) -> Option<HashMap<String, TurnRefs>> {
     let prefix = format!("{PREFIX}{}/", component(key));
-    let raw = git_read(dir, &["for-each-ref", "--format=%(refname)%09%(objectname)", &prefix])?;
+    let raw = git_read(dir, &["for-each-ref", "--format=%(refname)%09%(objectname)%09%(tree)", &prefix])?;
     let mut out: HashMap<String, TurnRefs> = HashMap::new();
     for line in raw.lines() {
-        let Some((name, commit)) = line.split_once('\t') else { continue };
+        let mut fields = line.split('\t');
+        let (Some(name), Some(commit), Some(tree)) = (fields.next(), fields.next(), fields.next()) else { continue };
         let Some(rest) = name.strip_prefix(&prefix) else { continue };
         match rest.strip_prefix(&format!("{PRE}/")) {
-            Some(turn) => out.entry(turn.to_owned()).or_default().pre = Some(commit.to_owned()),
-            None if !rest.contains('/') => out.entry(rest.to_owned()).or_default().post = Some(commit.to_owned()),
+            Some(turn) => {
+                let refs = out.entry(turn.to_owned()).or_default();
+                (refs.pre, refs.trees.0) = (Some(commit.to_owned()), tree.to_owned());
+            }
+            None if !rest.contains('/') => {
+                let refs = out.entry(rest.to_owned()).or_default();
+                (refs.post, refs.trees.1) = (Some(commit.to_owned()), tree.to_owned());
+            }
             None => {}
         }
     }
@@ -625,7 +642,7 @@ mod tests {
     /// and a turn that never ended says nothing.
     #[test]
     fn spans_are_the_agents_only_inside_its_turns() {
-        let turn = |pre: &str, post: &str| TurnRefs { pre: Some(pre.into()), post: (!post.is_empty()).then(|| post.into()) };
+        let turn = |pre: &str, post: &str| TurnRefs { pre: Some(pre.into()), post: (!post.is_empty()).then(|| post.into()), ..Default::default() };
         let of = |turns: &[TurnRefs], running| spans(turns, "now", running).into_iter().map(|s| format!("{}{}{}", s.from, if s.agent { "=" } else { "-" }, s.to)).collect::<Vec<_>>();
         assert_eq!(of(&[turn("a", "b"), turn("b", "c"), turn("d", "e")], false), ["a=b", "b=c", "c-d", "d=e", "e-now"]);
         assert_eq!(of(&[turn("a", "b"), turn("c", "")], true), ["a=b", "b-c", "c=now"]);
@@ -655,7 +672,7 @@ mod tests {
             let found = authors(&dir, &spans(turns, &now, running), &now, &cache).expect("read");
             (found.agent.join(" "), found.person.join(" "), found.settled.join(" "))
         };
-        let turn = |pre: &str, post: &str| TurnRefs { pre: Some(pre.into()), post: Some(post.into()) };
+        let turn = |pre: &str, post: &str| TurnRefs { pre: Some(pre.into()), post: Some(post.into()), ..Default::default() };
         git(&["init", "-q", "-b", "main"]);
         write("before", "1");
         let a = snap();
@@ -690,7 +707,7 @@ mod tests {
         assert_eq!(whose(&turns, false), ("".into(), "both".into(), "both".into()));
         let pre = snap();
         write("old", "agent");
-        let turns = [turns[0].clone(), TurnRefs { pre: Some(pre), post: None }];
+        let turns = [turns[0].clone(), TurnRefs { pre: Some(pre), post: None, ..Default::default() }];
         assert_eq!(whose(&turns, true), ("old".into(), "both".into(), "both".into()));
 
         // Edited and committed inside the turn, then edited by the person.

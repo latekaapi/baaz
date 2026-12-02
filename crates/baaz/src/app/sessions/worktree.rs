@@ -601,11 +601,9 @@ impl Harness {
     /// ([`Self::relocate_session`]). Cancel leaves the banner up.
     pub(crate) fn locate_session_folder(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
         let session_id = runtime.read(cx).session_id.clone();
-        // The panel opens behind everything when this app is not active.
-        cx.activate(true);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Locate".into()) });
+        let paths = crate::file_panel::pick_paths(false, true, false, Some("Locate"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await {
+            if let Some(paths) = paths.await {
                 let _ = this.update_in(cx, |this, window, cx| {
                     if let Some(folder) = paths.first() {
                         if let Err(why) = this.relocate_session(&session_id, folder, Some(window), cx) {

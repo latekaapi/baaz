@@ -1584,15 +1584,16 @@ mod tests {
         assert!(offered(ProviderId::ClaudeCode, C::ForkSession));
         assert!(offered(ProviderId::ClaudeCode, C::SteerTurn));
         assert!(offered(ProviderId::ClaudeCode, C::ImageInput));
-        // Codex: the adapter refuses shell, question answers and images;
+        // Codex: the adapter refuses shell and question answers;
         // compact (`thread/compact/start`, docs/85 10.4), fork
         // (`thread/fork`, docs/85 16.3), steer and stop are native.
         assert!(offered(ProviderId::Codex, C::CompactSession));
         assert!(offered(ProviderId::Codex, C::ForkSession));
-        for c in [C::SessionShell, C::Questions, C::ImageInput] {
+        for c in [C::SessionShell, C::Questions] {
             assert!(!offered(ProviderId::Codex, c), "{c:?} on Codex");
         }
         assert!(offered(ProviderId::Codex, C::SteerTurn));
+        assert!(offered(ProviderId::Codex, C::ImageInput));
         assert!(offered(ProviderId::Codex, C::TurnControl));
         // Muse: everything command-backed but the never-cleanly-run shell.
         for c in [C::ForkSession, C::CompactSession, C::SteerTurn, C::TurnControl, C::ImageInput, C::Questions] {

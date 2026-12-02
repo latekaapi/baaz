@@ -1180,3 +1180,43 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
     assert!(band.bottom() >= foot.bottom(), "the composer stands under it: {band:?} {foot:?}");
     cleanup(&root, state);
 }
+
+/// F-199: work whose check could not pass here waits on the person, and
+/// comes in on their yes to Baaz's card — also in Full access — never on the
+/// agent's word.
+#[gpui::test]
+fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-land-unproven");
+    let root = folder(&state.2, true);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    super::agent_limits::set_mode(&baaz, vc, &lead, aui_protocol::PermissionMode::AllowAll);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "notes", "title": "Write the notes", "provider": "codex", "check": "echo no such tool; false"})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &task);
+    commit_in(status_of(&task).worktree.as_deref().unwrap(), "notes.txt", "notes\n");
+    for _ in 0..2 {
+        reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})));
+        settle(vc);
+    }
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::NeedsYou, "{:?}", status_of(&task).verdict);
+
+    let land = |vc: &mut gpui::VisualTestContext, choice: &str| {
+        let waiting = pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]}));
+        settle(vc);
+        let asked = super::agent_limits::cards(&baaz, vc, &lead);
+        assert!(asked.len() == 1 && waiting.try_recv().is_err(), "it waits on the card: {asked:?}");
+        super::agent_limits::answer(&baaz, vc, &lead, choice);
+        settle(vc);
+        reply(&waiting)
+    };
+    let out = land(vc, "deny");
+    assert!(out["ok"] == false && out.to_string().contains("nothing was landed"), "{out}");
+    assert!(!root.join("notes.txt").exists());
+    let out = land(vc, "once");
+    assert!(out["result"]["steps"][0]["landed"].is_string(), "{out}");
+    assert!(root.join("notes.txt").exists());
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
+    cleanup(&root, state);
+}

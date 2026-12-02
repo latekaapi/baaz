@@ -19,6 +19,9 @@ const CARD_W: f32 = 400.0;
 const CARD_H: f32 = 520.0;
 /// The card's inset from the page's right and bottom edges.
 const CARD_INSET: f32 = 16.0;
+/// What the card's box offers while nothing runs, and while a turn does.
+const CARD_IDLE: &str = "Ask a question";
+const CARD_STEER: &str = "Steer, or ⌘↩ to queue";
 
 impl Harness {
     /// Where the card (or column) window goes now, in screen space.
@@ -59,7 +62,15 @@ impl Harness {
     /// Open, move or close the card window, as the page float does.
     pub(crate) fn sync_card_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.browser.read(cx).agent_window.agent_card_input.is_none() {
-            self.browser.update(cx, |browser, cx| browser.agent_window.agent_card_input = Some(cx.new(|cx| aui::composer::composer_state_rows("Steer, or ⌘↩ to queue", 1, 4, window, cx))));
+            self.browser.update(cx, |browser, cx| browser.agent_window.agent_card_input = Some(cx.new(|cx| aui::composer::composer_state_rows(CARD_IDLE, 1, 4, window, cx))));
+        }
+        // The box says what Enter does now (F-203: a finished chat's still
+        // read "Steer").
+        let busy = self.registry.browser_chat().is_some_and(|view| view.read(cx).rt(cx).busy());
+        if self.browser.read(cx).agent_window.card_says_steer.replace(busy) != busy {
+            if let Some(input) = self.browser.read(cx).agent_window.agent_card_input.clone() {
+                input.update(cx, |input, cx| input.set_placeholder(if busy { CARD_STEER } else { CARD_IDLE }, window, cx));
+            }
         }
         let wanted = self.wanted_card_float(window, cx);
         let current = self.browser.read(cx).agent_window.card_float.as_ref().map(|o| o.bounds);

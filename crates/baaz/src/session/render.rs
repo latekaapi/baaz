@@ -2872,7 +2872,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 !blocked
                     && !self.runtime.read(cx).input_locked
                     && !self.runtime.read(cx).attachments_pending()
-                    && (!self.draft_empty || !self.runtime.read(cx).images.is_empty() || !self.runtime.read(cx).files.is_empty()),
+                    && (!self.draft_empty || self.runtime.read(cx).carries_a_message()),
             )
             .plus_menu(plus_open, Some(plus_item))
             .new_row(self.composer_new_row(cx))

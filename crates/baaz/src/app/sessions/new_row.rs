@@ -123,11 +123,9 @@ impl Harness {
     /// chosen folder moves the draft ([`Self::move_draft_to_folder`]).
     /// Cancel does nothing.
     fn choose_folder_for_draft(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
-        // The panel opens behind everything when this app is not active.
-        cx.activate(true);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose".into()) });
+        let paths = crate::file_panel::pick_paths(false, true, false, Some("Choose"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await {
+            if let Some(paths) = paths.await {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(root) = paths.first() {
                         if let Err(why) = this.move_draft_to_folder(runtime, root, cx) {

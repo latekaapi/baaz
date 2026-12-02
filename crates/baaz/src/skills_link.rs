@@ -110,6 +110,15 @@ impl SkillsPage {
         self.set_add_menu(false, cx);
         self.link.update(cx, |state, cx| state.set_value(String::new(), window, cx));
         self.set_dialog(SkillsDialog::Link(LinkSheet::Ask { reading: false, error: None }), cx);
+        window.focus(&gpui::Focusable::focus_handle(self.link.read(cx), cx), cx);
+    }
+
+    /// Enter in the link field is Continue.
+    pub(crate) fn read_typed_link(&mut self, cx: &mut Context<Self>) {
+        let link = self.link.read(cx).value().trim().to_owned();
+        if !link.is_empty() && matches!(self.dialog, SkillsDialog::Link(LinkSheet::Ask { reading: false, .. })) {
+            self.read_link(link, cx);
+        }
     }
 
     /// Read `link` and show what it holds: the sheet's Continue, a pack's
@@ -205,10 +214,7 @@ impl SkillsPage {
     fn render_link_ask(&mut self, reading: bool, error: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
         let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_skills_dialog(cx));
-        let read = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-            let link = this.link.read(cx).value().to_string();
-            this.read_link(link, cx);
-        });
+        let read = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.read_typed_link(cx));
         let hint = if reading { "Reading the skills in it…" } else { "A git repository, a GitHub folder, owner/repo, or a folder on this Mac. You choose what is added next." };
         let mut card = v_flex()
             .w_full()

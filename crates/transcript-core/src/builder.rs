@@ -463,6 +463,15 @@ impl TranscriptBuilder {
         self.modify(&approval_key(id), |card| set_state(card, state))
     }
 
+    /// The words a person refused `id` with, which its settled row quotes.
+    pub fn approval_feedback(&mut self, id: &str, words: &str) -> bool {
+        self.modify(&approval_key(id), |card| {
+            if let Block::Approval { feedback, .. } = card {
+                *feedback = Some(words.to_owned());
+            }
+        })
+    }
+
     /// Settle an open approval to `state`: the only thing that moves the
     /// card after the press. A repeat resolution is a no-op.
     pub fn approval_resolved(&mut self, id: &str, state: ApprovalState) -> bool {

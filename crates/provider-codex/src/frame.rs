@@ -99,14 +99,14 @@ impl TokenCounts {
 }
 
 /// One attached image inside a `userMessage`'s content: the wire echoes
-/// the submission back with its path (`localImage`) or URL (`image`) —
-/// never the bytes — so the fold carries the reference, not the data.
+/// the submission back with its path (`localImage`) or URL (`image`). An
+/// image Baaz sent is a data URL; its bytes are not carried further.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodexAttachment {
     /// The file name for the chip: the path's final segment.
     pub name: String,
-    /// The echoed path or URL, kept whole for inspection.
-    pub path: String,
+    /// The echoed path or URL; `None` for an image sent by value.
+    pub path: Option<String>,
 }
 
 /// One step of the turn's plan, as `turn/plan/updated` reports it: the
@@ -583,6 +583,7 @@ fn strings_joined(value: &Value) -> String {
 /// attachments — [`text_parts`] already joins those.
 fn attachments_from(content: &Value) -> Vec<CodexAttachment> {
     let parts = content.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut by_value = 0;
     parts
         .iter()
         .filter_map(|part| {
@@ -592,8 +593,12 @@ fn attachments_from(content: &Value) -> Vec<CodexAttachment> {
                 "image" => part.get("url")?.as_str()?,
                 _ => return None,
             };
+            if reference.starts_with("data:") {
+                by_value += 1;
+                return Some(CodexAttachment { name: format!("image-{by_value}"), path: None });
+            }
             let name = reference.rsplit('/').next().unwrap_or(reference).to_owned();
-            Some(CodexAttachment { name, path: reference.to_owned() })
+            Some(CodexAttachment { name, path: Some(reference.to_owned()) })
         })
         .collect()
 }
@@ -1108,7 +1113,7 @@ impl Item {
     /// `None` otherwise (and when the call reported none).
     pub fn mcp_error(&self) -> Option<&str> {
         match self {
-            Item::McpToolCall { error, .. } => error.as_deref(),
+            Item::McpToolCall { error, .. } => error.as_deref().map(mcp_said),
             _ => None,
         }
     }
@@ -1383,6 +1388,15 @@ impl Frame {
     }
 }
 
+/// What a tool's server said, out of the report Codex wraps it in (seen live,
+/// 0.172.0): "tool call error: tool call failed for `baaz/x`", a blank line,
+/// "Caused by:", "Mcp error: -32603: " and then the server's words.
+fn mcp_said(error: &str) -> &str {
+    let Some((_, said)) = error.split_once("Mcp error: ") else { return error };
+    let said = said.split_once(": ").filter(|(code, _)| code.parse::<i64>().is_ok()).map_or(said, |(_, said)| said);
+    said.strip_prefix("tool failed: ").unwrap_or(said).trim()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1390,6 +1404,13 @@ mod tests {
     fn fixture_lines(name: &str) -> Vec<String> {
         let path = format!("{}/../../fixtures/codex/{name}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(path).expect("fixture reads").lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_tools_error_is_its_servers_words() {
+        let wrapped = "tool call error: tool call failed for `baaz/terminal_run`\n\nCaused by:\n    Mcp error: -32603: tool failed: no such tab: t9";
+        assert_eq!(mcp_said(wrapped), "no such tab: t9");
+        assert_eq!(mcp_said("user rejected MCP tool call"), "user rejected MCP tool call");
     }
 
     #[test]
@@ -1518,10 +1539,16 @@ mod tests {
             users[0].attachments(),
             &[CodexAttachment {
                 name: "tiny.png".into(),
-                path: "/tmp/w4b/work/tiny.png".into(),
+                path: Some("/tmp/w4b/work/tiny.png".into()),
             }]
         );
         assert!(users[0].text().contains("three words"));
+        // F-200: an image sent by value is named, its bytes left behind.
+        let sent = serde_json::json!([
+            {"type": "text", "text": "look"},
+            {"type": "image", "url": "data:image/png;base64,AA/BB=="},
+        ]);
+        assert_eq!(attachments_from(&sent), [CodexAttachment { name: "image-1".into(), path: None }]);
     }
 
     #[test]

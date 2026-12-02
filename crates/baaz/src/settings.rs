@@ -1183,31 +1183,10 @@ impl SettingsPage {
     /// panel, directories only — the same panel Add project uses. Cancel
     /// does nothing.
     pub(crate) fn choose_downloads_folder(&mut self, cx: &mut Context<Self>) {
-        crate::baaz_log!("choose_downloads_folder: opening the folder panel");
-        cx.activate(true);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
+        let paths = crate::file_panel::pick_paths(false, true, false, Some("Choose"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            match paths.await {
-                Ok(Ok(Some(paths))) => {
-                    crate::baaz_log!(
-                        "choose_downloads_folder: panel chose {}",
-                        paths.first().map(|p| p.display().to_string()).unwrap_or_default()
-                    );
-                    let _ = this.update(cx, |_, cx| {
-                        if let Some(dir) = paths.first() {
-                            set_download_dir(dir.clone(), cx);
-                        }
-                    });
-                }
-                Ok(Ok(None)) => crate::baaz_log!("choose_downloads_folder: panel cancelled"),
-                Ok(Err(error)) => crate::baaz_log!("choose_downloads_folder: panel errored: {error:#}"),
-                Err(_) => crate::baaz_log!("choose_downloads_folder: panel future dropped"),
-            }
+            let Some(dir) = paths.await.and_then(|paths| paths.into_iter().next()) else { return };
+            let _ = this.update(cx, |_, cx| set_download_dir(dir, cx));
         }));
     }
 
@@ -1231,15 +1210,9 @@ impl SettingsPage {
             crate::baaz_log!("export data: refused in a test or capture");
             return;
         }
-        cx.activate(true);
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Export here".into()),
-        });
+        let paths = crate::file_panel::pick_paths(false, true, false, Some("Export here"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(paths) = paths.await else { return };
             let Some(parent) = paths.into_iter().next() else { return };
             let support = crate::store::support_dir();
             let stamp = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();

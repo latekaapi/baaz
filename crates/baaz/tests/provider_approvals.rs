@@ -104,12 +104,13 @@ fn claude_write_ask_faces_the_path_with_a_preview() {
     let cards = approvals(&deltas);
     assert_eq!(cards.len(), 1, "one ask, one card: {deltas:?}");
     match cards[0] {
-        Block::Approval { tool, command, reason, cwd, choices, state, .. } => {
+        Block::Approval { tool, command, reason, cwd, choices, state, changes, .. } => {
             assert_eq!(tool, "Write");
             assert_eq!(*state, ApprovalState::Pending);
             assert_eq!(command, "/tmp/w4b/outside-claude.txt", "the path, not the JSON");
             assert!(reason.contains("/tmp/w4b/outside-claude.txt"), "the path: {reason}");
-            assert!(reason.contains("APPROVED"), "the content preview: {reason}");
+            // F-187: what would be written is the card's own diff.
+            assert!(format!("{changes:?}").contains("APPROVED"), "the content: {changes:?}");
             assert!(!reason.contains("toolu_"), "no wire ids: {reason}");
             assert!(!reason.contains("\"file_path\""), "no raw JSON: {reason}");
             assert!(!command.contains('{'), "no raw JSON: {command}");

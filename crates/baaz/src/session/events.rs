@@ -70,6 +70,10 @@ impl SessionRuntime {
     /// The cursor updates when the write lands; a prompt sent before that
     /// still reached the wire first — history is a convenience, not a record.
     pub(super) fn append_history(&mut self, text: String, cx: &mut Context<Self>) {
+        // A comment steered without words (F-193) is no prompt to bring back.
+        if text.trim().is_empty() {
+            return;
+        }
         let key = self.workspace_key.clone();
         self.wire_call(cx, move || history::append(&key, &text), |this: &mut Self, entries, _cx| {
             this.history.set(entries);

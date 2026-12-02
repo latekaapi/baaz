@@ -2106,7 +2106,8 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
     let claims: Vec<core::Claim> = task.report.as_ref().and_then(|r| r.get("criteria")).and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
     let matched = core::match_claims(&task.criteria, &claims).unwrap_or_else(|_| vec![None; task.criteria.len()]);
     let ok = failures.is_empty() && environment.is_none();
-    let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), Some(ok), None)).collect();
+    // A check that could not run proves nothing either way (F-199).
+    let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), environment.is_none().then_some(ok), None)).collect();
     task.verdict = Some(json!({
         "passed": ok,
         "check": check.describe(),
@@ -2117,6 +2118,7 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
         "criteria": lines,
     }));
     if let (Some(verdict), Some(cause)) = (task.verdict.as_mut(), &environment) {
+        verdict["cause"] = json!(cause);
         verdict["environment"] = json!(format!("Baaz could not run {} where the worker's change is: {cause}. This is Baaz's, not the worker's work.", check.describe()));
     }
     if ok {
@@ -2268,7 +2270,7 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             out.push_str("\n    it did not call report: its last reply was taken as its report");
         }
     }
-    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
+    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). If they want work that did not pass, task_land asks them on Baaz's card. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
     out
 }
 
@@ -2529,6 +2531,22 @@ impl Harness {
     }
 }
 
+/// Why `task` came back with work that did not pass, when it did: a judged
+/// change on a branch of its own, waiting on the person.
+fn unproven_why(task: &core::Task) -> Option<String> {
+    let verdict = task.verdict.as_ref()?;
+    if task.status != Status::NeedsYou || task.worktree.is_none() || verdict["commits"].as_u64().unwrap_or(0) == 0 {
+        return None;
+    }
+    if let (Some(check), Some(cause)) = (verdict["check"].as_str(), verdict["cause"].as_str()) {
+        return Some(format!("The check ({check}) could not run here: {cause}"));
+    }
+    let mut why: Vec<String> = verdict["failures"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+    // The last line a failed check printed is what went wrong in it.
+    why.extend(verdict["tail"].as_str().and_then(|tail| tail.lines().rev().map(str::trim).find(|line| !line.is_empty())).map(str::to_owned));
+    Some(if why.is_empty() { "Its check did not pass.".to_owned() } else { why.join(". ") })
+}
+
 /// What one [`Harness::stall_tick`] did for one worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tick {
@@ -2541,6 +2559,38 @@ enum Tick {
 }
 
 impl Harness {
+    /// F-199: work that came back without passing its check (the check's own
+    /// tool is missing here, say) lands when the person says so on Baaz's
+    /// card in the lead's session, whatever its mode: an agent's word is not
+    /// enough for it. Answers the tasks of `ids` they said yes to; with none
+    /// to ask about, none.
+    fn ask_unproven(&mut self, lead: String, ids: Vec<String>, cx: &mut Context<Self>) -> gpui::Task<Result<Vec<String>, String>> {
+        cx.spawn(async move |this, cx| {
+            let mine = lead.clone();
+            let unproven = cx
+                .background_spawn(async move {
+                    with_db(move |conn| ids.iter().filter_map(|id| crate::db::tasks::load(conn, id).ok().flatten()).filter(|task| task.lead_session == mine).filter_map(|task| unproven_why(&task).map(|why| (task, why))).collect::<Vec<_>>()).unwrap_or_default()
+                })
+                .await;
+            let mut taken = Vec::new();
+            for (task, why) in unproven {
+                let (tx, rx) = futures::channel::oneshot::channel();
+                let title = task.title.clone();
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) {
+                        runtime.update(cx, |rt, cx| rt.ask_unproven(&title, why, Box::new(move |answer| drop(tx.send(answer))), cx));
+                    }
+                });
+                match rx.await {
+                    Ok(Ok(())) => taken.push(task.id),
+                    Ok(Err(no)) => return Err(no),
+                    Err(_) => return Err("the session that asked is closed".to_owned()),
+                }
+            }
+            Ok(taken)
+        })
+    }
+
     /// `task_land` (docs/85 14.8): the caller's passed tasks (watched
     /// sessions included) land in the caller's own folder one at a time,
     /// with its check after each ([`baaz_core::land`]). A land that would
@@ -2555,7 +2605,12 @@ impl Harness {
         let lead = call.session.clone();
         let root = self.session_workspace(&lead, cx);
         let agreed = self.project_check(lead.clone(), std::path::PathBuf::from(&root), cx);
+        let taken = self.ask_unproven(lead.clone(), ids.clone(), cx);
         cx.background_spawn(async move {
+            let taken = match taken.await {
+                Ok(taken) => taken,
+                Err(why) => return call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("nothing was landed: {why}"))))),
+            };
             // docs/90 12.9: the check after each land is the project's.
             let check = match agreed.await {
                 Ok(check) => check,
@@ -2573,9 +2628,9 @@ impl Harness {
                 if task.lead_session != lead2 {
                     return call.answer(Err(refuse(Refusal::new(Code::NotYours, format!("task {} is another session's", task.id)))));
                 }
-                let ready = task.status == Status::Passed || (task.watched && matches!(task.status, Status::Reported | Status::Passed));
+                let ready = taken.contains(&task.id) || task.status == Status::Passed || (task.watched && matches!(task.status, Status::Reported | Status::Passed));
                 if !ready {
-                    return call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("task {} is {}; only passed work lands", task.id, task.status.as_str())))));
+                    return call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("task {} is {}; passed work lands, and work that came back without passing when the person says yes on Baaz's card", task.id, task.status.as_str())))));
                 }
                 let Some(folder) = task.worktree.clone() else {
                     return call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("task {} has no branch of its own to land (it worked in the project folder)", task.id)))));
@@ -2591,7 +2646,7 @@ impl Harness {
             let at = now();
             with_db(move |conn| {
                 for mut task in found.into_iter().filter(|t| landed.contains(&t.id)) {
-                    if task.watched && task.status == Status::Reported {
+                    if task.watched && task.status == Status::Reported || taken.contains(&task.id) {
                         task.status = Status::Passed;
                     }
                     let _ = task.move_to(Status::Landed, at);
