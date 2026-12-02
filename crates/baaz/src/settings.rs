@@ -933,7 +933,17 @@ impl SettingsPage {
     #[cfg(feature = "probe")]
     /// Open a provider card's Details (the `details:` step verb).
     pub(crate) fn open_details(&mut self, id: ProviderId, cx: &mut Context<Self>) {
-        self.details_open.insert(id);
+        self.set_details(id, true, cx);
+    }
+
+    /// The one writer of which provider cards show their details: fold
+    /// `id`'s open or shut, redrawing the page.
+    fn set_details(&mut self, id: ProviderId, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.details_open.insert(id);
+        } else {
+            self.details_open.remove(&id);
+        }
         cx.notify();
     }
 
@@ -976,10 +986,8 @@ impl SettingsPage {
     fn provider_intent(&mut self, intent: aui::screens::ProviderIntent, cx: &mut Context<Self>) {
         if intent.action == aui::screens::ProviderAction::ToggleDetails {
             let Some(id) = ProviderId::parse_known(intent.id.as_ref()) else { return };
-            if !self.details_open.remove(&id) {
-                self.details_open.insert(id);
-            }
-            cx.notify();
+            let open = !self.details_open.contains(&id);
+            self.set_details(id, open, cx);
             return;
         }
         cx.emit(SettingsEvent::ProviderIntent(intent));

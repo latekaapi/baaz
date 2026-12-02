@@ -554,11 +554,10 @@ impl RightPane {
         };
         let held = page.read(cx).has_unsent_notes();
         self.refresh.page_reload_held = held;
+        // No notify: as the nav row's own Reload, the page redraws from
+        // its drain when the engine reports the load.
         if !held {
-            page.update(cx, |page, cx| {
-                page.reload();
-                cx.notify();
-            });
+            page.update(cx, |page, _| page.reload());
         }
         !held
     }

@@ -191,15 +191,42 @@ impl RightPane {
         self.hold_lines(None, cx)
     }
 
-    /// The one owner of the held selection: set it, redrawing when it
-    /// changed; whether it changed.
-    pub(crate) fn hold_lines(&mut self, held: Option<(LineTarget, Range<usize>)>, cx: &mut Context<Self>) -> bool {
-        if self.cache.line_select.held == held {
-            return false;
+    /// The one writer of what the pane holds selected — the lines, the
+    /// rendered preview's words and the comment over them (docs/90 10.1):
+    /// `change` edits [`LineSelectUi`] and answers whether what is drawn
+    /// changed; the pane redraws once when it did. Whether it changed.
+    fn change_selection(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut LineSelectUi) -> bool) -> bool {
+        let changed = change(&mut self.cache.line_select);
+        if changed {
+            cx.notify();
         }
-        self.cache.line_select.held = held;
-        cx.notify();
-        true
+        changed
+    }
+
+    /// Set the held line selection, redrawing when it changed; whether it
+    /// changed.
+    pub(crate) fn hold_lines(&mut self, held: Option<(LineTarget, Range<usize>)>, cx: &mut Context<Self>) -> bool {
+        self.change_selection(cx, |select| {
+            if select.held == held {
+                return false;
+            }
+            select.held = held;
+            true
+        })
+    }
+
+    /// Set the rendered preview's held words and the comment field over
+    /// them (docs/90 10.1), redrawing when either changed; whether one did.
+    pub(crate) fn hold_md(&mut self, held: Option<(LineTarget, MdRun, aui::transcript::MessageSelection)>, note: Option<gpui::Entity<gpui_kit::base::input::InputState>>, cx: &mut Context<Self>) -> bool {
+        self.change_selection(cx, |select| {
+            let md = &mut select.md;
+            if md.held == held && md.note == note {
+                return false;
+            }
+            md.held = held;
+            md.note = note;
+            true
+        })
     }
 
     /// The held selection as a quote, read from what the pane shows now.
@@ -251,11 +278,9 @@ impl RightPane {
         let held = md.held.as_ref().filter(|(t, r, _)| *t == target && *r == run).map(|(_, _, s)| s.clone());
         let next = md.session.apply(held, &event).map(|span| (target, run, span));
         if next != md.held {
-            md.held = next;
-            md.note = None;
-            cx.notify();
+            self.hold_md(next, None, cx);
         }
-        if md.held.is_some() {
+        if self.cache.line_select.md.held.is_some() {
             // Esc clears it from here.
             window.focus(&self.focus.clone(), cx);
         }
@@ -264,13 +289,8 @@ impl RightPane {
     /// Drop the rendered preview's selection and any comment on it;
     /// whether there was one.
     pub(crate) fn clear_md_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let md = &mut self.cache.line_select.md;
-        let had = md.held.take().is_some() | md.note.take().is_some();
-        md.session = Default::default();
-        if had {
-            cx.notify();
-        }
-        had
+        self.cache.line_select.md.session = Default::default();
+        self.hold_md(None, None, cx)
     }
 
     /// The held rendered selection as the comment chip's payload.
@@ -316,9 +336,9 @@ impl RightPane {
         })
         .detach();
         let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
-        self.cache.line_select.md.note = Some(input);
+        let held = self.cache.line_select.md.held.clone();
+        self.hold_md(held, Some(input), cx);
         window.focus(&focus, cx);
-        cx.notify();
     }
 
     #[cfg(feature = "probe")]
@@ -349,9 +369,7 @@ impl RightPane {
         for run in runs {
             let Some((source, _)) = md_run_source(text, preview.highlight.as_ref(), *run) else { continue };
             if let Some(span) = aui::transcript::document_find_selection(&source, words) {
-                self.cache.line_select.md.held = Some((LineTarget::Preview { root: root.clone(), path: path.to_string() }, *run, span));
-                self.cache.line_select.md.note = None;
-                cx.notify();
+                self.hold_md(Some((LineTarget::Preview { root: root.clone(), path: path.to_string() }, *run, span)), None, cx);
                 return Ok(());
             }
         }

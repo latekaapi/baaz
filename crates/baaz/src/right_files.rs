@@ -600,8 +600,8 @@ fn md_selection_bar(cache: &RightCache, target: &crate::right_quote::LineTarget,
                             }
                         }
                         aui::workbench::NoteAction::Cancel => {
-                            this.cache.line_select.md.note = None;
-                            cx.notify();
+                            let held = this.cache.line_select.md.held.clone();
+                            this.hold_md(held, None, cx);
                         }
                     });
                 }
