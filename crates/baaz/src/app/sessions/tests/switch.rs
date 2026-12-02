@@ -1552,11 +1552,12 @@ fn quit_ends_the_shared_child_and_its_whole_group(cx: &mut gpui::TestAppContext)
         "#!/bin/sh\n\
          # baaz test stand-in for `muse serve`: ignores SIGTERM, leaves three\n\
          # helpers (mcp-bridge's place) that ignore it too, and writes the pids.\n\
+         # All end by themselves in a minute: a killed run leaves none behind.\n\
          trap '' TERM\n\
          pids=\"$$\"\n\
-         for n in 1 2 3; do ( while :; do sleep 1; done ) & pids=\"$pids $!\"; done\n\
+         for n in 1 2 3; do ( i=0; while [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done ) & pids=\"$pids $!\"; done\n\
          echo \"$pids\" > \"$2.tmp\" && mv \"$2.tmp\" \"$2\"\n\
-         while :; do sleep 1; done\n",
+         i=0; while [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done\n",
     )
     .expect("the stand-in writes");
     {

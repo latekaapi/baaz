@@ -473,6 +473,7 @@ impl SessionRuntime {
             return;
         };
         crate::baaz_log!("external approval {approval_id} ({headline}): deciding {choice_id}");
+        self.note_terminal_answer(&approval_id, &choice_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.clone()));
         self.external_outbox.push(ProviderCommand::DecideApproval {
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -531,6 +532,7 @@ impl SessionRuntime {
         let stage_token =
             self.external_approvals.get(&approval_id).and_then(|tap| tap.stage_token.clone());
         crate::baaz_log!("provider approval {approval_id}: deciding {choice_id} on the inline card");
+        self.note_terminal_answer(&approval_id, &choice_id);
         // The press is the field's send: the field closes with it, as the
         // muse lane's does. Left open, it kept the composer's ⏎ bound to
         // `ConfirmField`, which re-sent this settled decision on every

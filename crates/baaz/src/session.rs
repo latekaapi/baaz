@@ -2073,6 +2073,7 @@ impl SessionRuntime {
     pub(crate) fn clear_running(&mut self) {
         self.running = None;
         self.reply_done = None;
+        self.own_asks.turn_over();
         self.ticker = None;
         self.last_tick_secs = None;
     }
@@ -2231,7 +2232,9 @@ impl SessionRuntime {
             self.reply_done = None;
             return;
         }
-        if usage_landed && self.reply_done.is_none() {
+        // A call that ended asking for tools goes on (F-176): the words were
+        // said before them, and the calls show only once they are let through.
+        if usage_landed && !self.store.side().calls_tools && self.reply_done.is_none() {
             self.reply_done = self.running.as_ref().map(|running| running.turn_id.clone());
             cx.emit(SessionEvent::ReplyComplete { session_id: self.session_id.clone() });
             cx.emit(RuntimeEvent::TurnChanged);

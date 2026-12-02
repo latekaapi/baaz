@@ -104,6 +104,7 @@
         "promptTokens": 58527,
         "totalTokens": 59152
       },
+      "calls_tools": false,
       "goal": null,
       "queued": [],
       "retry": null,

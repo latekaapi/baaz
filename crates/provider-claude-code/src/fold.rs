@@ -2896,17 +2896,12 @@ fn approval_face(request: &ApprovalRequest, session_cwd: &str) -> (String, Strin
             (query.clone(), with_ask(query, request), cwd)
         }
         _ => {
-            // A terminal run asks in its own words — "Run in terminal ·
-            // `<command>`" — never as the raw `baaz · Terminal Run
+            // A terminal run asks with its command alone, never as the raw `baaz · Terminal Run
             // (mcp__baaz__terminal_run)` request the generic MCP face
             // would print (D51).
             if terminal_tool_name(&request.tool_name).as_deref() == Some("terminal_run") {
                 let command = approval_field(request, "command");
-                let command = if command.trim().is_empty() {
-                    fallback_command.clone()
-                } else {
-                    format!("Run in terminal · `{}`", command.trim())
-                };
+                let command = if command.trim().is_empty() { fallback_command.clone() } else { command.trim().to_owned() };
                 return (command.clone(), with_ask(command, request), cwd);
             }
             if request.mcp_server.is_some() || request.tool_name.starts_with("mcp__") {
@@ -5455,8 +5450,7 @@ mod tests {
         );
     }
 
-    /// The `terminal_run` approval asks "Run in terminal · `<command>`" —
-    /// never "baaz · Terminal Run (mcp__baaz__terminal_run)" (D51).
+    /// The `terminal_run` approval asks with the command itself, never "baaz · Terminal Run (mcp__baaz__terminal_run)" (D51).
     #[test]
     fn a_terminal_run_approval_names_the_command() {
         let lines = vec![
@@ -5484,7 +5478,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(commands, ["Run in terminal · `echo hi`".to_owned()]);
+        assert_eq!(commands, ["echo hi".to_owned()]);
     }
 
     #[test]

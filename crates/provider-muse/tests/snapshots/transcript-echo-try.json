@@ -57,6 +57,7 @@
         "promptTokens": 19208,
         "totalTokens": 19303
       },
+      "calls_tools": false,
       "goal": null,
       "queued": [],
       "retry": null,

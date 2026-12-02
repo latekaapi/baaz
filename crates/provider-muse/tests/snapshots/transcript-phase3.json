@@ -360,6 +360,7 @@
         "promptTokens": 64382,
         "totalTokens": 65294
       },
+      "calls_tools": true,
       "goal": null,
       "queued": [],
       "retry": null,

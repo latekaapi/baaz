@@ -44,6 +44,7 @@ aui-terminal.workspace = true
 aui-webview.workspace = true
 aui-cef = { workspace = true, optional = true }
 session-store.workspace = true
+transcript-core.workspace = true
 # The window-free engine (docs/82 4.11): stores, models and pure logic; no gpui.
 baaz-core.workspace = true
 # The browser's window-free half (docs/82 4.11): tabs, history, bookmarks,

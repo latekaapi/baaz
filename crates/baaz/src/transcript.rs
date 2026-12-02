@@ -75,8 +75,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
 /// An MCP tool's wire name (`mcp__server__tool`, or Codex's `server/tool`) as
 /// its name alone; any other name as it is.
 fn tool_words(tool: &str) -> &str {
-    let bare = tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).or_else(|| tool.split_once('/'));
-    bare.map_or(tool, |(_, name)| name)
+    transcript_core::approval::mcp_name(tool).1
 }
 
 /// Whether `tool` names a baaz terminal tool on any lane: the muse lane's
@@ -1234,15 +1233,13 @@ fn group_joins_run(calls: &[ToolCall]) -> bool {
 /// Q1: whether an approval card already shows a shell call's command, so
 /// the call earns no separate live run row beside it. The card carries
 /// its own request id, never the tool call's, so the join is the exact
-/// command text: the bare command (`Bash`) or the terminal face's
-/// backticked shape (`Run in terminal · \`<command>\``).
+/// command text.
 fn approval_covers(approval_command: &str, target: &str) -> bool {
     let target = target.trim();
     if target.is_empty() {
         return false;
     }
-    let command = approval_command.trim();
-    command == target || command == format!("Run in terminal · `{target}`")
+    approval_command.trim() == target
 }
 
 /// Whether `block` is a shell call an approval for `command` stands for.
@@ -2342,7 +2339,7 @@ pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, works
         aui_protocol::ApprovalBodyKind::Command => "run a shell command".to_owned(),
         aui_protocol::ApprovalBodyKind::FileWrite => "write a file".to_owned(),
         aui_protocol::ApprovalBodyKind::Other if tool.ends_with("session_send") => "send a message to another session".to_owned(),
-        aui_protocol::ApprovalBodyKind::Other => format!("use {tool}"),
+        aui_protocol::ApprovalBodyKind::Other => format!("use {}", tool_words(tool)),
     };
     let project = std::path::Path::new(workspace_root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // Which session it is for stands on the card, not this one's folder.
@@ -3500,6 +3497,7 @@ mod tests {
             assert!(!approval_subtitle(K::Command, "Bash", "/ws/acme").contains(id.label()));
         }
         assert_eq!(approval_subtitle(K::Command, "Bash", "/ws/acme"), "The agent wants to run a shell command in acme");
+        assert_eq!(approval_subtitle(K::Other, "mcp__baaz__tool_search", "/ws/acme"), "The agent wants to use tool_search in acme");
     }
 
     /// D51: a terminal card is a shell card with the terminal verb — only
@@ -4324,7 +4322,7 @@ mod tests {
         let turn = Turn::Assistant {
             id: "turn-approved-terminal".to_owned(),
             blocks: vec![
-                approval_card("req-2", "mcp__baaz__terminal_run", "Run in terminal · `echo hi`"),
+                approval_card("req-2", "mcp__baaz__terminal_run", "echo hi"),
                 Block::tool_call(terminal),
             ],
             meta: TurnMeta::default(),

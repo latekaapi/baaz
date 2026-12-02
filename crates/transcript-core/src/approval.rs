@@ -26,6 +26,12 @@ pub fn call_params(input: &serde_json::Value) -> Vec<(String, String)> {
     pairs.collect()
 }
 
+/// An MCP tool's wire name (`mcp__server__tool`, or Codex's `server/tool`)
+/// as its server and tool; any other name has no server.
+pub fn mcp_name(tool: &str) -> (&str, &str) {
+    tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).or_else(|| tool.split_once('/')).unwrap_or(("", tool))
+}
+
 /// What an MCP tool's approval card asks about: the tool on the first line,
 /// then what it was called with, so a yes is never given to a bare name.
 pub fn call_subject(server: &str, tool: &str, input: &serde_json::Value) -> String {

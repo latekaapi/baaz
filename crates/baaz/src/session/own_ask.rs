@@ -43,7 +43,7 @@ impl AskKind {
         Question {
             tool: "terminal_run",
             body: ApprovalBodyKind::Command,
-            line: format!("Run in terminal · `{}`", command.trim()),
+            line: command.trim().to_owned(),
             reason: reason.to_owned(),
             headline: headline.to_owned(),
             allows,
@@ -105,7 +105,17 @@ impl Question {
 #[derive(Default)]
 pub(crate) struct OwnAsks {
     allowed: HashSet<Allowed>,
+    /// Terminal commands the person said yes to on the provider's own card
+    /// for the call, not run yet: the same command is not asked again.
+    said_yes: Vec<String>,
     waiting: HashMap<String, Waiting>,
+}
+
+impl OwnAsks {
+    /// A yes to one command does not outlive the turn it was given in.
+    pub(super) fn turn_over(&mut self) {
+        self.said_yes.clear();
+    }
 }
 
 struct Waiting {
@@ -126,6 +136,30 @@ impl SessionRuntime {
         self.store.set_mode(mode);
     }
 
+    /// The person answered the provider's own card `approval_id`. A yes to a
+    /// `terminal_run` is a yes to that command, so Baaz does not put the same
+    /// question after it (F-177); "This session" there says what it says here.
+    pub(super) fn note_terminal_answer(&mut self, approval_id: &str, choice_id: &str) {
+        let Some(session) = self.store.session() else { return };
+        let mut blocks = session.turns.iter().rev().flat_map(|turn| turn.blocks());
+        let Some((tool, command, choices)) = blocks.find_map(|block| match block {
+            Block::Approval { id, tool, command, choices, .. } if id == approval_id => Some((tool, command, choices)),
+            _ => None,
+        }) else { return };
+        if !matches!(transcript_core::approval::mcp_name(tool), ("baaz" | "", "terminal_run")) {
+            return;
+        }
+        let Some(choice) = choices.iter().find(|choice| {
+            use aui_protocol::ApprovalDecision::{Always, ApprovedForSession, Once, PolicyAmendment};
+            choice.id == choice_id && matches!(choice.decision, Once | Always | ApprovedForSession | PolicyAmendment)
+        }) else { return };
+        let stands = choice.scope != aui_protocol::ApprovalScope::ThisCommand;
+        self.own_asks.said_yes.push(command.trim().to_owned());
+        if stands {
+            self.own_asks.allowed.insert(Allowed::Command);
+        }
+    }
+
     /// An agent's terminal command: run it, or ask first.
     /// `lead_allows`: the person allowed its lead's terminal commands, which
     /// covers a worker's.
@@ -133,6 +167,10 @@ impl SessionRuntime {
         // A provider with no modes of its own (ACP) asks for every act tool.
         let has_modes = crate::providers::capability_state(self.provider_kind(), provider::Capability::SessionConfig).allows_attempt();
         if self.mode() != PermissionMode::OnRequest || !has_modes || (kind == AskKind::Command && lead_allows) {
+            return reply(Ok(()));
+        }
+        if let Some(at) = self.own_asks.said_yes.iter().position(|said| said == command.trim()) {
+            self.own_asks.said_yes.swap_remove(at);
             return reply(Ok(()));
         }
         self.ask_person(kind.question(command, runs), reply, cx);

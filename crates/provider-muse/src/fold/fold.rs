@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use transcript_core::builder::{approval_key, Stream};
-use transcript_core::{wall_ms_since, TranscriptBuilder, Verbs};
+use transcript_core::{approval, wall_ms_since, TranscriptBuilder, Verbs};
 
 use aui_protocol::{
     ActivityState, ApprovalBadges, ApprovalBodyKind, ApprovalChoice, ApprovalScope, ApprovalStage,
@@ -785,6 +785,7 @@ impl Folded {
                 self.side.cumulative = cumulative;
             }
         }
+        self.side.calls_tools = params.get("finishReason").and_then(Value::as_str) == Some("tool_calls");
         let Some(turn_id) = params.get("turnId").and_then(Value::as_str) else { return };
         let entry = self.usage.entry(turn_id.to_owned()).or_default();
         entry.prompt += params.get("promptTokens").and_then(Value::as_u64).unwrap_or(0);
@@ -2959,7 +2960,7 @@ fn approval_decision(decision: &msp::ApprovalDecision) -> aui_protocol::Approval
 /// file write, and everything else — network, processes, tools, MCP — as
 /// other.
 fn approval_body_kind(request: &msp::ApprovalRequestParams) -> ApprovalBodyKind {
-    if is_terminal_tool(&request.tool_name) {
+    if is_terminal_tool(approval::mcp_name(&request.tool_name).1) {
         return ApprovalBodyKind::Command;
     }
     match request.subject.kind.as_str() {
@@ -2996,6 +2997,17 @@ pub fn approval_choices(request: &msp::ApprovalRequestParams) -> Vec<ApprovalCho
     provider::ApprovalAnswer::restate(&native)
 }
 
+/// What a tool call with no command, path or target of its own would do:
+/// a terminal run's command, else the tool and its arguments.
+fn tool_subject(request: &msp::ApprovalRequestParams) -> String {
+    let Ok(args) = serde_json::from_str::<Value>(&request.raw_args) else { return request.raw_args.clone() };
+    let (server, tool) = approval::mcp_name(&request.tool_name);
+    match args.get("command").and_then(Value::as_str) {
+        Some(command) if is_terminal_tool(tool) => command.trim().to_owned(),
+        _ => approval::call_subject(server, tool, &args),
+    }
+}
+
 fn approval_block(
     request: &msp::ApprovalRequestParams,
     state: ApprovalState,
@@ -3023,20 +3035,16 @@ fn approval_block(
         .map(|choice| choice.scope)
         .unwrap_or(ApprovalScope::ThisCommand);
     let rule = choices.iter().find_map(|choice| choice.rule_preview.clone());
-    // A terminal tool's approval names the command it would run, never the
-    // raw request: "Run in terminal · `<command>`" (D51).
+    // The subject of an MCP tool's request names nothing it would do; its
+    // arguments do (F-174).
     let command = request
         .subject
         .command
         .clone()
         .or_else(|| request.subject.path.clone())
         .or_else(|| request.subject.target.clone())
-        .unwrap_or_default();
-    let command = if is_terminal_tool(&request.tool_name) && !command.trim().is_empty() {
-        format!("Run in terminal · `{}`", command.trim())
-    } else {
-        command
-    };
+        .filter(|subject| !subject.trim().is_empty())
+        .unwrap_or_else(|| tool_subject(request));
     Block::Approval {
         id: request.approval_id.clone(),
         tool: request.tool_name.clone(),
@@ -4262,6 +4270,37 @@ mod tests {
             }),
         ));
         deltas
+    }
+
+    /// F-174: an MCP tool's request names nothing in its subject; the card
+    /// showed an empty box.
+    #[test]
+    fn an_mcp_tools_card_shows_what_it_would_do() {
+        let shown = |tool: &str, args: Value| {
+            let mut fold = MuseFold::new();
+            let deltas = notify(
+                &mut fold,
+                "approval/requested",
+                serde_json::json!({
+                    "approvalId": "ap-1", "availableChoices": [], "currentRequirementId": {"approvalId": "ap-1", "sourceIndex": 0},
+                    "itemId": "i-1", "judgeEscalated": true, "protectedWrite": false, "rawArgs": args.to_string(), "sessionId": "s",
+                    "sourceRange": approval_cursor(), "subject": {"kind": "toolAction"}, "taskId": "task-1", "toolCallId": "c-1",
+                    "toolName": tool, "turnId": "t-1", "viewCursor": "c1",
+                }),
+            );
+            deltas.into_iter().find_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::Approval { command, body_kind, .. }, .. } => Some((command, body_kind)),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            shown("mcp__baaz__terminal_run", serde_json::json!({"command": "git push origin HEAD", "wait": "exit"})),
+            Some(("git push origin HEAD".into(), ApprovalBodyKind::Command))
+        );
+        assert_eq!(
+            shown("mcp__baaz__tool_search", serde_json::json!({"query": "notes"})),
+            Some(("baaz \u{b7} tool_search\nquery: notes".into(), ApprovalBodyKind::Other))
+        );
     }
 
     /// docs/90 11.8 (F-121): a turn a quit cut off says so once, whichever of

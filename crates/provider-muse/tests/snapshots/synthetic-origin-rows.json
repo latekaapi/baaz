@@ -167,6 +167,7 @@
         "promptTokens": 0,
         "totalTokens": 0
       },
+      "calls_tools": false,
       "goal": null,
       "queued": [],
       "retry": null,

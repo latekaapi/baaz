@@ -775,6 +775,7 @@
         "promptTokens": 20544,
         "totalTokens": 20881
       },
+      "calls_tools": true,
       "goal": {
         "currentWork": "Re-running the focused tests",
         "nextWork": "Summarise the change",

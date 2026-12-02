@@ -123,6 +123,7 @@
         "promptTokens": 0,
         "totalTokens": 0
       },
+      "calls_tools": false,
       "goal": {
         "currentWork": "Re-running the focused tests",
         "nextWork": "Summarise the change",

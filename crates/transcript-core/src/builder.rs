@@ -42,8 +42,9 @@ pub fn question_key(id: &str) -> String {
 struct Entry {
     /// The keys filed on this block.
     keys: Vec<String>,
-    /// Its log order ([`TranscriptBuilder::set_order`]); `u64::MAX` for a
-    /// block that named none, which belongs after everything filed.
+    /// Its log order ([`TranscriptBuilder::set_order`]); a block that named
+    /// none shares the one of the block it was appended after (0 when first),
+    /// so what the log files later still goes after it.
     order: u64,
 }
 
@@ -234,7 +235,7 @@ impl TranscriptBuilder {
                     self.unfile(key);
                     self.homes.insert(key.clone(), turn_id.clone());
                 }
-                let order = self.order.unwrap_or(u64::MAX);
+                let order = self.order.or_else(|| self.last_order(&turn_id)).unwrap_or(0);
                 self.ledger.entry(turn_id.clone()).or_default().push(Entry { keys: key.into_iter().collect(), order });
             } else if let Some(index) = removed {
                 if let Some(held) = self.ledger.get_mut(&turn_id).filter(|held| index < held.len()) {
@@ -316,10 +317,9 @@ impl TranscriptBuilder {
     /// already filed moves to this block): appended, or — with a log order
     /// set — inserted after every block filed at or before that order.
     pub fn add(&mut self, turn_id: &str, key: Option<&str>, block: Block) -> bool {
-        let order = self.order.unwrap_or(u64::MAX);
         // `<=` so two blocks of one log record keep the order they were
         // added in.
-        let at = self.ledger.get(turn_id).map_or(0, |held| held.partition_point(|entry| entry.order <= order));
+        let at = self.ledger.get(turn_id).map_or(0, |held| self.order.map_or(held.len(), |order| held.partition_point(|entry| entry.order <= order)));
         let delta = Delta::BlockAdded { turn_id: turn_id.to_owned(), block: block.clone() };
         if !self.emit(delta, key.map(str::to_owned)) {
             return false;
@@ -592,6 +592,28 @@ mod tests {
         assert!(matches!(&blocks[1], Block::Approval { state: ApprovalState::Cancelled { .. }, .. }));
         assert!(matches!(&blocks[2], Block::Generic { kind, .. } if kind == "child-exited"));
         assert!(builder.open_approvals().is_empty());
+    }
+
+    /// F-175: what streamed live carries no log order; the tools the log
+    /// orders after it must not be drawn above it.
+    #[test]
+    fn a_block_with_no_log_order_keeps_its_place_among_those_that_have_one() {
+        let mut builder = TranscriptBuilder::new(Provider::Muse);
+        builder.open_turn("t", None);
+        builder.add("t", Some("thought"), text("thought"));
+        builder.set_order(Some(50));
+        builder.add("t", Some("tool-1"), text("tool-1"));
+        builder.set_order(None);
+        builder.add("t", Some("said"), text("said"));
+        builder.set_order(Some(60));
+        builder.add("t", Some("tool-2"), text("tool-2"));
+        // Late, but logged before the second tool.
+        builder.set_order(Some(55));
+        builder.add("t", Some("asked"), text("asked"));
+        builder.set_order(None);
+        builder.add("t", Some("end"), text("end"));
+        let session = replayed(&mut builder);
+        assert_eq!(session.turn("t").unwrap().blocks(), &["thought", "tool-1", "said", "asked", "tool-2", "end"].map(text));
     }
 
     #[test]

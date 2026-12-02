@@ -40,6 +40,8 @@ pub struct SideState {
     /// Session running totals from `session/tokenUsage.cumulative`. Never goes
     /// backward, and never includes subagent or workflow-child usage.
     pub cumulative: CumulativeTokenUsage,
+    /// The last model call's `finishReason` was tool calls.
+    pub calls_tools: bool,
     /// Latest `session/goalChanged`. An explicit `null` clears it.
     pub goal: Option<Goal>,
     /// Submissions queued behind the running turn, in server order.
@@ -95,6 +97,7 @@ impl Default for SideState {
         Self {
             context: None,
             cumulative: CumulativeTokenUsage::default(),
+            calls_tools: false,
             goal: None,
             queued: Vec::new(),
             retry: None,

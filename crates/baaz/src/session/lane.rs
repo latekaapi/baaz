@@ -2547,6 +2547,51 @@ mod tests {
         }
     }
 
+    /// F-177: Muse asked about a command on its own card, and Baaz asked
+    /// again for the same one. A yes there answers Baaz's question for that
+    /// command, once; "This session" there is "This session" here, and a
+    /// push still has its own; nothing outlives the turn.
+    #[gpui::test]
+    fn a_yes_on_the_providers_own_terminal_card_is_not_asked_again(cx: &mut gpui::TestAppContext) {
+        use crate::terminal::service::{AskKind, Runs};
+        use provider::ApprovalAnswer::{Deny, Once, ThisSession};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (view, _tx) = open_lane_view_as(vc, "s-1", "muse");
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        let push = AskKind::Push(provider::shell_guard::Push::Plain);
+        let say = |vc: &mut gpui::VisualTestContext, tool: &str, command: &str, choice: &str| {
+            let choices = vec![Once.choice("once"), ThisSession.choice("session"), Deny.choice("deny")];
+            let card = transcript_core::approval::card(command, tool, command, "", "", Default::default(), choices);
+            vc.update(|_, cx| runtime.update(cx, |rt, _| {
+                rt.append_client_block(command, card);
+                rt.note_terminal_answer(command, choice);
+            }));
+        };
+        let runs = |vc: &mut gpui::VisualTestContext, kind: AskKind, line: &str| {
+            let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+                rt.store.set_mode(aui_protocol::PermissionMode::OnRequest);
+                rt.ask_terminal(kind, line, Runs::Terminal, false, Box::new(move |answer| drop(tx.send(answer))), cx);
+            }));
+            matches!(rx.try_recv(), Ok(Ok(())))
+        };
+        say(vc, "mcp__baaz__terminal_run", "git push origin HEAD", "once");
+        assert!(!runs(vc, push, "git push origin main"), "another command is another question");
+        assert!(runs(vc, push, "git push origin HEAD"));
+        assert!(!runs(vc, push, "git push origin HEAD"), "once");
+        say(vc, "mcp__baaz__terminal_run", "ls a", "deny");
+        assert!(!runs(vc, AskKind::Command, "ls a"), "a no is no yes");
+        say(vc, "mcp__other__terminal_run", "ls b", "once");
+        assert!(!runs(vc, AskKind::Command, "ls b"), "another server's tool");
+        say(vc, "mcp__baaz__terminal_run", "ls c", "once");
+        vc.update(|_, cx| runtime.update(cx, |rt, _| rt.clear_running()));
+        assert!(!runs(vc, AskKind::Command, "ls c"), "its turn is over");
+        say(vc, "mcp__baaz__terminal_run", "ls d", "session");
+        assert!(runs(vc, AskKind::Command, "ls d") && runs(vc, AskKind::Command, "ls e"), "this session");
+        assert!(!runs(vc, push, "git push"), "never a push");
+    }
+
     // ------------------------------------------------- W3: actions on the lane
 
     /// W3's recording double: `Native` on every W3 capability (submit,
@@ -7331,6 +7376,13 @@ mod tests {
             assert!(!view.rt(cx).saving_memories(), "no token reading yet: the call may still be composing a tool call");
             assert!(view.rt(cx).working());
         });
+        // F-176: the call ended asking for a tool Muse is still reviewing.
+        vc.update(|_, _| {
+            let side = provider::facts::SessionSide { calls_tools: true, ..usage_side(20) };
+            tx.unbounded_send(provider::ProviderEvent::SessionFacts { session_id: "s-1".into(), side }).expect("the lane channel is open");
+        });
+        vc.run_until_parked();
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).working(), "the turn goes on"));
         vc.update(|_, _| {
             tx.unbounded_send(provider::ProviderEvent::SessionFacts { session_id: "s-1".into(), side: usage_side(40) })
                 .expect("the lane channel is open");

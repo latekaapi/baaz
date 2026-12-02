@@ -129,6 +129,10 @@ pub struct SessionSide {
     pub context: Option<ContextReading>,
     /// Running token totals.
     pub totals: TokenTotals,
+    /// The last model call ended asking for tools, so the turn goes on
+    /// whatever the transcript shows (Muse tells the client of a call only
+    /// once its own review lets it through). `false` when not reported.
+    pub calls_tools: bool,
     /// Submissions queued behind the running turn, in order.
     pub queued: Vec<QueuedTurn>,
     /// The running turn's retry plan, while it is between attempts.

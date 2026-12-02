@@ -37,6 +37,7 @@ pub fn neutral_side(side: &SideState) -> SessionSide {
             output_tokens: side.cumulative.output_tokens,
             total_tokens: side.cumulative.total_tokens,
         },
+        calls_tools: side.calls_tools,
         queued: side
             .queued
             .iter()
