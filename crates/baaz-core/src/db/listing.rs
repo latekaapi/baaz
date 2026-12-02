@@ -210,7 +210,7 @@ pub const ADOPTED_KEY: &str = "muse_shown_adopted";
 /// has nothing kept, so it adopts nothing, and a second launch adopts
 /// nothing again. Returns how many sessions it adopted.
 pub fn adopt_shown(conn: &mut Connection) -> rusqlite::Result<usize> {
-    super::check_writer("adopt shown Muse sessions");
+    super::check_writer("adopt shown listed sessions");
     if meta_get(conn, ADOPTED_KEY).is_some() {
         return Ok(0);
     }
