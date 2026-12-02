@@ -91,6 +91,19 @@ impl MuseError {
             _ => false,
         }
     }
+    /// Whether this is muse 1.4.25's `-32030` refusing a resume whose
+    /// session MCP config differs from the one the session was loaded with
+    /// ("session MCP configuration conflicts with the loaded session
+    /// runtime", `data.reason` `session_configuration_conflict`): seen on a
+    /// fork resumed with the bridge (F-061; probed 2 Dec 2026,
+    /// docs/90-evidence/10.5). The session is loaded and usable; a bare
+    /// resume attaches to it.
+    pub fn is_session_config_conflict(&self) -> bool {
+        match self {
+            MuseError::Rpc(err) => err.code == -32030 && err.message.contains("conflicts with the loaded session runtime"),
+            _ => false,
+        }
+    }
 }
 
 
@@ -147,6 +160,10 @@ mod tests {
     #[test]
     fn only_the_session_mcp_refusal_classifies() {
         assert!(rpc(-32603, "internal error: session MCP base configuration is unavailable").is_session_mcp_refused());
+        let conflict = "command c-1 rejected: session MCP configuration conflicts with the loaded session runtime";
+        assert!(rpc(-32030, conflict).is_session_config_conflict());
+        assert!(!rpc(-32030, "session/leave command c-2 rejected: runtime_busy").is_session_config_conflict());
+        assert!(!rpc(-32603, conflict).is_session_config_conflict());
         assert!(!rpc(-32603, "internal error: stale sidecar generation").is_session_mcp_refused());
         assert!(!rpc(-32021, "session MCP base configuration is unavailable").is_session_mcp_refused());
     }

@@ -123,15 +123,15 @@ impl Harness {
             // fresh child on the same provider and resume the fork there,
             // opening it as a new lane view — the source view's lane is
             // never disturbed.
-            SessionEvent::ForkedOnProvider { session_id, provider, workspace } => {
-                let (session_id, provider, folder) = (session_id.clone(), *provider, workspace.clone());
+            SessionEvent::ForkedOnProvider { session_id, provider, workspace, origin } => {
+                let (session_id, provider, folder, origin) = (session_id.clone(), *provider, workspace.clone(), origin.clone());
                 // docs/90 6.5: the fork has seen what its source saw of the
                 // project's memory index.
                 baaz_core::memory::copy_mark(&crate::store::support_dir(), &runtime.read(cx).session_id, &session_id);
                 self.tasks.push(cx.spawn(async move |this, cx| {
                     let _ = this.update_in(cx, |this, window, cx| {
                         let workspace = folder.unwrap_or_else(|| this.workspace(cx));
-                        this.open_forked_on_provider(provider, session_id, workspace, window, cx);
+                        this.open_forked_on_provider(provider, session_id, workspace, origin, window, cx);
                     });
                 }));
             }
@@ -441,7 +441,6 @@ impl Harness {
             // follows every goal change.
             SessionEvent::GoalTurnEnded => self.goal_turn_ended(runtime.clone(), cx),
             // docs/85 16.3: a branch landed.
-            SessionEvent::Branched { branch, source, message } => self.branched(branch, source, message, cx),
             SessionEvent::BranchIntoWorktree { message, through, folder, key } => {
                 self.branch_into_worktree(runtime.clone(), message.clone(), through.clone(), folder.clone(), key.clone(), cx)
             }

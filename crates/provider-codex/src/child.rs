@@ -616,6 +616,29 @@ pub fn thread_fork_request(id: u64, thread_id: &str, last_turn: Option<&str>, cw
     json!({"id": id, "method": "thread/fork", "params": params})
 }
 
+/// docs/90 10.5 (F-061): `thread/fork` sent by the branch's OWN app-server
+/// as its first act, with the mode and Baaz's note a resume would carry. Its
+/// answer has `thread/resume`'s shape (`thread` with `id`, `sessionId`,
+/// `turns`, `cwd`; `model`, `approvalPolicy`, `sandbox`), so it lands the
+/// same way. Probed live 2 Dec 2026 (docs/90-evidence/10.5): a fresh
+/// app-server forks a thread another app-server holds, keeps the fork as
+/// its own writer, and the fork answers with the history through the cut.
+pub fn thread_fork_as_resume_request(
+    id: u64,
+    source_thread: &str,
+    last_turn: Option<&str>,
+    cwd: Option<&str>,
+    mode: Option<PermissionMode>,
+    note: Option<&str>,
+) -> Value {
+    let mut request = thread_fork_request(id, source_thread, last_turn, cwd);
+    if let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) {
+        with_thread_mode(params, mode);
+        with_note(params, note);
+    }
+    request
+}
+
 /// The new thread's id from a `thread/fork` result.
 pub fn fork_thread_id(result: &Value) -> Option<String> {
     result.get("thread")?.get("id")?.as_str().map(str::to_owned)
@@ -3083,6 +3106,13 @@ mod tests {
         assert_eq!(r["method"], "thread/fork");
         assert_eq!(r["params"], serde_json::json!({"threadId": "t-1", "lastTurnId": "turn-1"}));
         assert!(thread_fork_request(8, "t-1", None, None)["params"].get("lastTurnId").is_none());
+        let own = thread_fork_as_resume_request(9, "t-1", Some("turn-1"), Some("/wt"), Some(PermissionMode::DenyUnmatched), Some("note"));
+        assert_eq!(own["method"], "thread/fork");
+        assert_eq!(own["params"]["threadId"], "t-1");
+        assert_eq!(own["params"]["lastTurnId"], "turn-1");
+        assert_eq!(own["params"]["cwd"], "/wt");
+        assert_eq!(own["params"]["developerInstructions"], "note");
+        assert!(own["params"].get("approvalPolicy").is_some() && own["params"].get("sandbox").is_some(), "{own}");
         // docs/87 18.9: a branch into its own worktree names the folder.
         let w = thread_fork_request(9, "t-1", Some("turn-1"), Some("/wt/s-1"));
         assert_eq!(w["params"], serde_json::json!({"threadId": "t-1", "lastTurnId": "turn-1", "cwd": "/wt/s-1"}));

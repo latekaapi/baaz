@@ -631,6 +631,7 @@ fn q4c_fork_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
                 ProviderId::Codex,
                 "s-fork".to_owned(),
                 workspace,
+                crate::session::ForkOrigin { source: "s-source".into(), request_id: "s-fork".into(), message: None, turn_label: String::new() },
                 window,
                 cx,
             );

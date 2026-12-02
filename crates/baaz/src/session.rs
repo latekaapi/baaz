@@ -216,6 +216,24 @@ mod checkpoints;
 mod clocks;
 mod commands;
 pub(crate) use commands::is_shell_line;
+
+/// docs/90 10.5 (F-061): what a fork carries from its source to the window
+/// that opens it — so it lands in the source's project, titled from the
+/// source, with a first row saying where it branched, and (Muse) its bridge
+/// answering as the fork.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkOrigin {
+    /// The source session's id.
+    pub source: String,
+    /// The `ForkSession` command's id: the id the fork's bridge answers for
+    /// until the window aliases it to the fork's own.
+    pub request_id: String,
+    /// "Branch from here"'s user message, for the branch record and its
+    /// count; `None` for the row menu's Fork and `/fork`.
+    pub message: Option<String>,
+    /// The fork-point turn's first words, for the first row.
+    pub turn_label: String,
+}
 mod composer;
 mod events;
 pub(crate) mod goals;
@@ -453,9 +471,6 @@ pub enum SessionEvent {
     /// docs/90 5.5 (F-084): the person pressed Stop (or ⌃C / Escape) on a
     /// turn this session was running — never Baaz's own interrupts.
     PersonStopped { session_id: String },
-    /// docs/85 16.3: a branch of this session landed — `branch` holds the
-    /// conversation through the answer to the user message `message`.
-    Branched { branch: String, source: String, message: String },
     /// docs/85 15.1: a goal turn finished; the app judges it.
     GoalTurnEnded,
     /// docs/85 15.5: a goal started, paused, settled or stopped (what
@@ -532,6 +547,9 @@ pub enum SessionEvent {
         /// The folder the fork runs in: a branch's own worktree (docs/87
         /// 18.9); `None` opens it in the window's folder, as before.
         workspace: Option<String>,
+        /// docs/90 10.5: where it came from, for its title, project, first
+        /// row and bridge.
+        origin: ForkOrigin,
     },
     /// docs/87 18.9: "Branch from here" in a git folder on a provider whose
     /// fork can move ([`provider::ProviderTrait::ForkIntoFolder`]): the

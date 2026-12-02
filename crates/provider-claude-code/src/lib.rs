@@ -1777,7 +1777,14 @@ impl ClaudeCodeAdapter {
         let workspace =
             self.workspace.lock().expect("workspace mutex").as_ref().map(|path| path.to_string_lossy().into_owned());
         let launch = if self.find_stored(&launch.session_id).is_none() {
-            argv::as_fresh_open(launch, workspace.as_deref())
+            // docs/90 10.5 (F-061): a branch that has saved nothing yet (no
+            // turn reached it, or its first one failed) starts as the fork
+            // again — opened fresh it was a new, empty conversation under the
+            // branch's name, its history on screen only decoration.
+            match crate::home::fork_origin(&launch.session_id) {
+                Some((source, cut)) => argv::as_fork_again(launch, &source, cut.as_deref(), workspace.as_deref()),
+                None => argv::as_fresh_open(launch, workspace.as_deref()),
+            }
         } else {
             SessionLaunch { cwd: launch.cwd.clone().or(workspace), ..launch }
         };
@@ -2253,6 +2260,14 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                                 reason: format!("the turn {turn} is not in session {session_id}'s transcript, so there is nothing to branch from"),
                             });
                         };
+                        // docs/90 10.5: the CLI cannot resume at a row the
+                        // last compaction folded away (probed live): refused
+                        // here, never a branch that fails on its first turn.
+                        if transcript.as_deref().is_some_and(|text| history::cut_before_last_compaction(text, &cut)) {
+                            return Err(ProviderError::Rejected {
+                                reason: "That turn came before the conversation was compacted, so a branch cannot start there. Pick a later turn.".into(),
+                            });
+                        }
                         Some(cut)
                     }
                     None => None,

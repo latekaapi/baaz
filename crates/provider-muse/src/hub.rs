@@ -107,6 +107,13 @@ struct Core {
     /// muse refused the terminal bridge on a resume once; later resumes go
     /// without it rather than paying the refused round trip.
     refuses_resume_bridge: AtomicBool,
+    /// docs/90 10.5 (F-061): a fork's session MCP config, as `session/fork`
+    /// loaded it — the bridge naming the fork command's id, which the host
+    /// aliases to the minted fork id. The fork's lane resumes with exactly
+    /// this, never a config naming the fork (`-32030`). Rule 10: keyed by
+    /// the fork's session id, for the hub's life (a later reopen of a fork
+    /// still loaded must match it too).
+    fork_configs: Mutex<HashMap<String, crate::client::schema::SessionConfig>>,
     /// Model id → (profile, provider) from the last catalog, for a model
     /// pick's selection.
     catalog: Mutex<HashMap<String, CatalogRow>>,
@@ -157,6 +164,7 @@ impl MuseHub {
                 added_mcp: Mutex::new(provider::added_mcp::AddedMcp::default()),
                 generation: AtomicU64::new(0),
                 refuses_resume_bridge: AtomicBool::new(false),
+                fork_configs: Mutex::new(HashMap::new()),
                 catalog: Mutex::new(HashMap::new()),
                 picks: Mutex::new(HashMap::new()),
                 usage: Mutex::new(None),
@@ -754,7 +762,8 @@ impl Core {
             exclude_items: metadata_only.then_some(true),
             ..Default::default()
         };
-        let bridged = match self.terminal_config(session_id) {
+        let forked = self.fork_configs.lock().expect("fork-configs mutex").get(session_id).cloned();
+        let bridged = match forked.or_else(|| self.terminal_config(session_id)) {
             Some(config) if !self.refuses_resume_bridge.load(Ordering::Relaxed) => {
                 SessionResumeParams { config: Some(config), ..bare.clone() }
             }
@@ -765,6 +774,10 @@ impl Core {
                 self.refuses_resume_bridge.store(true, Ordering::Relaxed);
                 client.session_resume(&bare)
             }
+            // docs/90 10.5 (F-061): loaded with another config (a fork made
+            // before its bridge could name it): attach bare, like the
+            // refusal above, for this session only.
+            Err(error) if bridged != bare && error.is_session_config_conflict() => client.session_resume(&bare),
             other => other,
         }
         .map_err(translate::transport_error)?;
@@ -861,16 +874,24 @@ impl Core {
             }
             Command::ForkSession { request_id, session_id, through_turn, mode, .. } => {
                 let client = self.client()?;
-                let forked = client
-                    .session_fork(&SessionForkParams {
-                        command_id: request_id,
-                        cut_point: through_turn.map(|last_turn_id| crate::client::schema::ForkCutPoint { last_turn_id }),
-                        // The fork's history pages in once its lane resumes it,
-                        // like every Muse attach: the answer's items go unread.
-                        exclude_items: Some(true),
-                        session_id: session_id.clone(),
-                    })
-                    .map_err(translate::transport_error)?;
+                // docs/90 10.5 (F-061): the bridge rides the fork itself — a
+                // fork loaded bare refuses it on the resume after (-32030).
+                // Muse mints the fork's id, so the bridge names this command's
+                // id and the host aliases it to the fork's on the answer.
+                let config = self.terminal_config(&request_id);
+                let params = SessionForkParams {
+                    command_id: request_id,
+                    cut_point: through_turn.map(|last_turn_id| crate::client::schema::ForkCutPoint { last_turn_id }),
+                    // The fork's history pages in once its lane resumes it,
+                    // like every Muse attach: the answer's items go unread.
+                    exclude_items: Some(true),
+                    session_id: session_id.clone(),
+                    config: config.clone(),
+                };
+                let forked = client.session_fork(&params).map_err(translate::transport_error)?;
+                if let Some(config) = config {
+                    self.fork_configs.lock().expect("fork-configs mutex").insert(forked.session.session_id.clone(), config);
+                }
                 // The fork keeps the parent's mode when it came back in
                 // another: its profile follows the pick.
                 if let (Some(mode), Some(held)) = (mode, crate::modes::session_mode(&forked.session)) {

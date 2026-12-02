@@ -658,6 +658,13 @@ impl SessionView {
                         }),
                     }
                 }),
+            // docs/90 10.5: a branch's first row links back to its source.
+            open_source: {
+                let open = cx.listener(|_: &mut Self, id: &String, _, cx| {
+                    cx.emit(crate::session::SessionEvent::HandoffOpenSession { destination: id.clone() });
+                });
+                Some(Rc::new(move |id: String, window: &mut Window, cx: &mut gpui::App| open(&id, window, cx)))
+            },
             // D51 live mirror, snapshotted once per frame from the window's
             // terminal host: empty in replays and tests, where there is no
             // host and cards render their folded result text.

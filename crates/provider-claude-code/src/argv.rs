@@ -883,6 +883,28 @@ pub fn as_fresh_open(mut launch: SessionLaunch, cwd: Option<&str>) -> SessionLau
     launch
 }
 
+/// docs/90 10.5 (F-061): a `--resume <branch>` relaunch of a branch that
+/// has saved nothing yet, as the fork it still is — `--resume <source>
+/// --fork-session --session-id <branch>`, cut at `cut` — keeping every other
+/// flag the relaunch carries (a new effort, model or mode). Opened fresh
+/// instead ([`as_fresh_open`]) it was an empty conversation under the
+/// branch's name. Any other launch is returned as built.
+pub fn as_fork_again(mut launch: SessionLaunch, source: &str, cut: Option<&str>, cwd: Option<&str>) -> SessionLaunch {
+    let Some(at) = launch.argv.iter().position(|arg| arg == "--resume") else { return launch };
+    if launch.argv.iter().any(|arg| arg == "--fork-session" || arg == "--session-id") || at + 1 >= launch.argv.len() {
+        return launch;
+    }
+    let branch = std::mem::replace(&mut launch.argv[at + 1], source.to_owned());
+    launch.argv.splice(at + 2..at + 2, ["--fork-session".to_owned(), "--session-id".to_owned(), branch]);
+    if let Some(cut) = cut {
+        launch = with_resume_at(launch, cut);
+    }
+    if launch.cwd.is_none() {
+        launch.cwd = cwd.map(str::to_owned);
+    }
+    launch
+}
+
 /// Whether `model` cannot run in Claude Code's `auto` permission mode:
 /// its catalog row says so (`supportsAutoMode` absent where the answer
 /// names it), or — no row to ask, as before the child's `initialize`
@@ -1441,6 +1463,28 @@ mod tests {
     /// A relaunch of a session the CLI never stored opens it fresh under
     /// the same id, in the workspace; resume, fork and open launches that
     /// are not `--resume` relaunches pass through untouched.
+    /// docs/90 10.5: a branch with nothing saved relaunches as its fork,
+    /// cut where it was, with the relaunch's other flags kept.
+    #[test]
+    fn an_unsaved_branch_relaunches_as_its_fork() {
+        let resume = SessionLaunch {
+            argv: vec!["claude".into(), "--resume".into(), "branch-1".into(), "--effort".into(), "high".into()],
+            cwd: None,
+            session_id: "branch-1".into(),
+            model: None,
+            effort: Some("high".into()),
+            permission_mode: None,
+            env: Vec::new(),
+        };
+        let again = as_fork_again(resume.clone(), "source-1", Some("cut-uuid"), Some("/w"));
+        assert_eq!(
+            again.argv,
+            ["claude", "--resume", "source-1", "--fork-session", "--session-id", "branch-1", "--effort", "high", "--resume-session-at", "cut-uuid"]
+        );
+        assert_eq!(again.cwd.as_deref(), Some("/w"));
+        assert_eq!(as_fork_again(again.clone(), "source-1", None, None), again, "a fork launch stays as built");
+    }
+
     #[test]
     fn a_never_stored_resume_relaunches_as_a_fresh_open() {
         let resume = with_permission_mode(

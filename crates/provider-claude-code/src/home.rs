@@ -428,11 +428,31 @@ pub fn child_env(home: &Path) -> Vec<(String, String)> {
 static PENDING_FORKS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (String, Option<String>)>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
+/// docs/90 10.5: every id pinned as a fork in this process. Unlike
+/// [`PENDING_FORKS`] it outlives the first launch, so a relaunch of a branch
+/// that never saved a transcript starts as the fork again, never fresh.
+/// Rule 10: keyed by the branch's session id; an entry is a few bytes and
+/// lives as long as the app.
+static FORK_BRANCHES: std::sync::LazyLock<std::sync::Mutex<ForkOrigins>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Branch id → (source id, cut uuid).
+type ForkOrigins = std::collections::HashMap<String, (String, Option<String>)>;
+
 /// Pin `branch` to start as a fork of `source`, cut at `cut` when given.
 pub fn pin_fork(branch: &str, source: &str, cut: Option<&str>) {
     if let Ok(mut pending) = PENDING_FORKS.lock() {
         pending.insert(branch.to_owned(), (source.to_owned(), cut.map(str::to_owned)));
     }
+    if let Ok(mut branches) = FORK_BRANCHES.lock() {
+        branches.insert(branch.to_owned(), (source.to_owned(), cut.map(str::to_owned)));
+    }
+}
+
+/// Where `session` was forked from in this process (source id, cut uuid):
+/// a relaunch before the branch saved anything starts the fork again.
+pub fn fork_origin(session: &str) -> Option<(String, Option<String>)> {
+    FORK_BRANCHES.lock().ok()?.get(session).cloned()
 }
 
 /// Take `branch`'s pinned fork, if one waits: (source id, cut uuid).

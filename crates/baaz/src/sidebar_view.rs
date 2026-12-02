@@ -3721,8 +3721,9 @@ mod tests {
                 context_sessions(h, cx);
                 let (alpha, beta) = menu_projects(h, &dir, cx);
                 let offers = h.row_menu_offers("s1", cx);
-                // docs/90 1.10: Fork is hidden on every provider until 10.5.
-                assert!(!offers.fork, "Fork waits until a fork keeps its history");
+                // docs/90 10.5: a started session on a provider whose fork
+                // passed its probe offers Fork again (1.10 hid it).
+                assert!(offers.fork, "Fork is back where a fork keeps its history");
                 assert!(offers.reveal, "its folder exists");
                 assert!(!offers.delete, "Baaz keeps no record of a session its provider lists");
                 assert!(!offers.archived);

@@ -299,6 +299,38 @@ impl SessionRuntime {
         self.fork(None, cx);
         lane.map_or(Ok(()), Err)
     }
+
+    /// `reply-has:<words>` (docs/90 10.5, rule 37): `Err` unless the newest
+    /// answer in this session quotes `<words>` — after a branch, ask it to
+    /// repeat the fork-point turn and this fails on a fork whose history is
+    /// drawn but was never loaded (F-061).
+    pub(crate) fn step_reply_has(&self, rest: &str) -> StepResult {
+        let want = rest.trim();
+        if want.is_empty() {
+            return Err("reply-has: no words to look for".into());
+        }
+        let newest = self.session().and_then(|session| {
+            session.turns.iter().rev().find_map(|turn| match turn {
+                aui_protocol::Turn::Assistant { id, blocks, .. } if !id.starts_with("marker:") => {
+                    let text: String = blocks
+                        .iter()
+                        .filter_map(|block| match block {
+                            aui_protocol::Block::Text { text, .. } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (!text.trim().is_empty()).then_some(text)
+                }
+                _ => None,
+            })
+        });
+        match newest {
+            Some(text) if text.contains(want) => Ok(()),
+            Some(_) => Err(format!("reply-has: the newest answer does not quote `{want}`")),
+            None => Err("reply-has: no answer yet".into()),
+        }
+    }
 }
 
 impl SessionView {

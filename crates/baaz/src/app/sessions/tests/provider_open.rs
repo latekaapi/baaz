@@ -506,6 +506,7 @@ fn opening_a_fork_resumes_it_on_a_new_lane_of_the_same_provider(cx: &mut gpui::T
                 ProviderId::Codex,
                 "s-fork".to_owned(),
                 workspace,
+                crate::session::ForkOrigin { source: "s-source".into(), request_id: "s-fork".into(), message: None, turn_label: String::new() },
                 window,
                 cx,
             );

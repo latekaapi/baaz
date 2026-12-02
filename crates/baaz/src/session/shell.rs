@@ -140,8 +140,31 @@ impl SessionRuntime {
         }
         let through_turn =
             last_turn_id.or_else(|| self.newest_completed_turn());
+        // docs/90 10.5 (F-061): the row menu's Fork and `/fork` take the
+        // same road as "Branch from here" — its own worktree in a git
+        // folder, recorded and nested under this session — when the turn
+        // answers a message the person sent.
+        if let Some(through) = through_turn.clone() {
+            if let Some(message) = self.message_before(&through) {
+                if self.provider_kind().has(provider::ProviderTrait::ForkIntoFolder) {
+                    if let Some(folder) = self.checkpoints.folder() {
+                        cx.emit(SessionEvent::BranchIntoWorktree {
+                            message,
+                            through,
+                            folder: folder.to_path_buf(),
+                            key: self.checkpoints.key().map(str::to_owned),
+                        });
+                        return;
+                    }
+                }
+                self.send_branch(message, through, None, cx);
+                return;
+            }
+        }
+        let request_id = provider::new_request_id();
+        let origin = self.fork_origin(&request_id, None, through_turn.as_deref());
         let command = ProviderCommand::ForkSession {
-            request_id: provider::new_request_id(),
+            request_id,
             session_id: self.session_id.clone(),
             through_turn,
             metadata_only: false,
@@ -151,7 +174,7 @@ impl SessionRuntime {
         let provider = self.provider_kind();
         self.provider_send(command, cx, move |this, result, cx| match result {
             Ok(provider::Ack::Session { session_id, .. }) => {
-                cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: None });
+                cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: None, origin });
             }
             Ok(_) => {
                 this.set_banner("The fork answered without a session.", None, cx);
@@ -231,20 +254,24 @@ impl SessionRuntime {
     /// (its own worktree) or, with `None`, in this session's folder; the
     /// branch is recorded and opened as its own session (docs/85 16.3).
     pub(crate) fn send_branch(&mut self, message: String, through: String, workspace: Option<String>, cx: &mut Context<Self>) {
+        let request_id = provider::new_request_id();
+        let origin = self.fork_origin(&request_id, Some(message.clone()), Some(&through));
         let command = ProviderCommand::ForkSession {
-            request_id: provider::new_request_id(),
+            request_id,
             session_id: self.session_id.clone(),
             through_turn: Some(through),
             metadata_only: false,
             mode: Some(self.mode()),
             workspace: workspace.clone(),
         };
-        let (provider, source) = (self.provider_kind(), self.session_id.clone());
+        let provider = self.provider_kind();
         self.provider_send(command, cx, move |this, result, cx| match result {
+            // docs/90 10.5: the branch is recorded (`Branched`) once it
+            // opens, under the id it opens as — a Codex branch's real id
+            // comes from its own app-server, not this ack.
             Ok(provider::Ack::Session { session_id, .. }) => {
                 *this.branch_counts.entry(message.clone()).or_insert(0) += 1;
-                cx.emit(SessionEvent::Branched { branch: session_id.clone(), source: source.clone(), message: message.clone() });
-                cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: workspace.clone() });
+                cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: workspace.clone(), origin: origin.clone() });
                 cx.emit(RuntimeEvent::BannerChanged);
             }
             Ok(_) => this.set_banner("The branch answered without a session.", None, cx),
@@ -272,26 +299,101 @@ impl SessionRuntime {
     pub fn fork_turns(&self) -> Vec<(String, String, String)> {
         let Some(session) = self.session() else { return Vec::new() };
         let running = self.running.as_ref().map(|r| r.turn_id.as_str());
+        // docs/90 10.5 (F-061): a provider that resumes nothing before the
+        // session's last compaction cannot branch from a turn before it; the
+        // row says so, and the adapter refuses the pick with the reason.
+        let compacted_after = |at: usize| {
+            session.turns[at + 1..].iter().any(|turn| {
+                turn.blocks().iter().any(|block| matches!(block, aui_protocol::Block::Marker { kind: aui_protocol::MarkerKind::ContextCompacted, .. }))
+            })
+        };
+        let after_compaction_only = self.provider_kind().has(provider::ProviderTrait::ForkAfterLastCompaction);
         let mut prompt = String::new();
-        let mut rows = Vec::new();
-        for turn in session.turns.iter() {
+        let mut rows: Vec<(String, String, String)> = Vec::new();
+        // docs/90 10.5 (F-061, P2-10): one row per message the person sent —
+        // the last finished turn answering it — so a message answered in two
+        // turns (Muse's reminder tail) is listed once.
+        let mut answered = false;
+        for (at, turn) in session.turns.iter().enumerate() {
             match turn {
-                aui_protocol::Turn::User { text, .. } => prompt = text.clone(),
+                aui_protocol::Turn::User { text, .. } => {
+                    prompt = text.clone();
+                    answered = false;
+                }
                 aui_protocol::Turn::Assistant { id, blocks, meta, .. } => {
                     if Some(id.as_str()) == running {
                         continue;
                     }
-                    // The client authors two kinds of turn of its own — marker rows and
-                    // plan cards — and neither is a turn the server could fork at.
-                    if id.starts_with("marker:") || id.starts_with("plan-") {
+                    // The client authors turns of its own — marker rows, plan
+                    // cards, `!` shell lines — and none is a turn the server
+                    // could fork at.
+                    if id.starts_with("marker:") || id.starts_with("plan-") || id.starts_with(LOCAL_SHELL_PREFIX) {
                         continue;
                     }
-                    rows.push((id.clone(), fork_label(&prompt, blocks), fork_time(meta)));
+                    let detail = if after_compaction_only && compacted_after(at) {
+                        "Before the last compaction, cannot branch here".to_owned()
+                    } else {
+                        fork_time(meta)
+                    };
+                    let row = (id.clone(), fork_label(&prompt, blocks), detail);
+                    match rows.last_mut() {
+                        Some(last) if answered => *last = row,
+                        _ => rows.push(row),
+                    }
+                    answered = !prompt.is_empty();
                 }
             }
         }
         rows.reverse();
         rows
+    }
+
+    /// docs/90 10.5: the person's message a turn answers — the nearest user
+    /// turn before it.
+    fn message_before(&self, turn_id: &str) -> Option<String> {
+        let turns = &self.session()?.turns;
+        let at = turns.iter().position(|turn| turn.id() == turn_id)?;
+        turns[..at].iter().rev().find_map(|turn| match turn {
+            aui_protocol::Turn::User { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+    }
+
+    /// docs/90 10.5: what a fork through `through` carries to the window.
+    fn fork_origin(&self, request_id: &str, message: Option<String>, through: Option<&str>) -> crate::session::ForkOrigin {
+        let turn_label = through
+            .and_then(|through| self.fork_turns().into_iter().find(|(id, _, _)| id == through))
+            .map(|(_, label, _)| label)
+            .unwrap_or_default();
+        crate::session::ForkOrigin { source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label }
+    }
+
+    /// The branch's first row, as [`Self::show_branch_origin`] put it up.
+    #[cfg(test)]
+    pub(crate) fn branch_origin_row(&self) -> Option<aui_protocol::Block> {
+        self.handoff_divider.as_ref().and_then(|turn| turn.blocks().first().cloned())
+    }
+
+    /// docs/90 10.5: the branch's first row — "Branched from <source> at
+    /// <turn>", linking back — drawn above its history as the view-side
+    /// divider a hand-off uses (the `ForkedFrom` marker; the transcript
+    /// joins in the source's title). A hand-off's divider is left alone.
+    pub(crate) fn show_branch_origin(&mut self, origin: &crate::session::ForkOrigin, cx: &mut Context<Self>) {
+        if self.handoff_divider.is_some() {
+            return;
+        }
+        let text = if origin.turn_label.is_empty() {
+            format!("Forked from {}", origin.source)
+        } else {
+            format!("Forked from {} at {}", origin.source, origin.turn_label)
+        };
+        self.handoff_divider = Some(std::rc::Rc::new(aui_protocol::Turn::Assistant {
+            id: BRANCH_ORIGIN_ID.to_owned(),
+            blocks: vec![aui_protocol::Block::Marker { kind: aui_protocol::MarkerKind::ForkedFrom, text }],
+            meta: aui_protocol::TurnMeta::default(),
+            timestamp: None,
+        }));
+        cx.emit(RuntimeEvent::EntriesAppended);
     }
 
     /// The nth newest completed turn, 1-based: what `/fork <n>` names.
@@ -326,6 +428,9 @@ fn shell_program() -> std::ffi::OsString {
     #[cfg(not(test))]
     baaz_core::shell_line::login_shell()
 }
+
+/// The id of a branch's first row (docs/90 10.5).
+pub(crate) const BRANCH_ORIGIN_ID: &str = "marker:branched-from";
 
 /// The id prefix of a shell line Baaz ran itself (docs/90 10.4).
 pub(crate) const LOCAL_SHELL_PREFIX: &str = "baaz-shell-";

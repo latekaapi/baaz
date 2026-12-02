@@ -382,6 +382,13 @@ open_enum! {
 pub struct SessionForkParams {
     /// The SS2.5 idempotency handle (UUIDv7).
     pub command_id: String,
+    /// The construction-time extension object `session/start` and
+    /// `session/resume` take, applied to the load that creates the fork
+    /// (muse 1.4.25, experimental `session/fork.config`). Baaz's bridge rides
+    /// here: a fork loaded without it refuses it on the resume after
+    /// (`-32030`, probed live 2 Dec 2026, docs/90-evidence/10.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<SessionConfig>,
     /// Copy history through a completed turn, inclusive. Omitted means "all completed turns".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut_point: Option<ForkCutPoint>,

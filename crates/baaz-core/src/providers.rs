@@ -1121,14 +1121,15 @@ pub fn claude_code_report_matches_session(report: &str, known: &str) -> bool {
 // ------------------------------------------------- fork
 
 /// docs/90 1.10 (F-061, rule 13): whether Fork and "Branch from here" are
-/// offered on `provider`. A fork from an earlier turn makes a session with
-/// none of its history on every provider today (Claude: "No message found
-/// with message.uuid"; Codex: "already has an active writer"; Muse:
-/// "-32030 session MCP configuration conflicts"), so both stay hidden until
-/// docs/90 10.5 turns each provider back on as its fork passes its probe.
+/// offered on `provider`. 1.10 hid both on every provider while a fork made
+/// a session with none of its history; docs/90 10.5 showed each again as
+/// its fork passed its probe (docs/90-evidence/10.5, 2 Dec 2026): Claude
+/// Code cuts at a turn after the last compaction, Codex forks on the
+/// branch's own app-server, Muse forks with Baaz's bridge on the fork —
+/// each fork's first answer quoted the history through the cut and nothing
+/// after. A provider a probe has not passed stays hidden.
 pub fn fork_works(provider: ProviderId) -> bool {
-    let _ = provider;
-    false
+    matches!(provider.as_str(), "claude-code" | "codex" | "muse")
 }
 
 // ------------------------------------------------- the last-chosen provider

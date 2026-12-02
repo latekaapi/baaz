@@ -127,3 +127,76 @@ fn a_branch_in_a_folder_without_git_shares_it(cx: &mut gpui::TestAppContext) {
     assert!(vc.update(|_, cx| rt.read(cx).branches_share_folder()), "the chip says so");
     cleanup(&root, state);
 }
+
+/// docs/90 10.5 (F-061): on every provider a branch lands in its source's
+/// project, named from the source (never from its next message), recorded
+/// under the id it opened as, with a first row naming where it branched;
+/// and the picker lists a message answered in two turns once.
+#[gpui::test]
+fn a_claude_branch_lands_named_from_its_source(cx: &mut gpui::TestAppContext) {
+    branch_lands_named(cx, ProviderId::ClaudeCode, "branch-named-claude");
+}
+
+#[gpui::test]
+fn a_codex_branch_lands_named_from_its_source(cx: &mut gpui::TestAppContext) {
+    branch_lands_named(cx, ProviderId::Codex, "branch-named-codex");
+}
+
+#[gpui::test]
+fn a_muse_branch_lands_named_from_its_source(cx: &mut gpui::TestAppContext) {
+    branch_lands_named(cx, ProviderId::Muse, "branch-named-muse");
+}
+
+fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, name: &str) {
+    use aui_protocol::{Block, Delta, Turn, TurnMeta};
+    let state = lane_state(name);
+    let root = folder(&state.2, false);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, source) = session_on(cx, &root, factory, provider_id);
+    let rt = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.set_override(&source, |meta| { meta.name = Some("Tally export".into()); meta.project = Some("p-tally".into()); }, cx);
+    }));
+    // The first message is answered in two turns (a reminder tail).
+    let mut deltas = vec![Delta::TurnStarted { turn: Turn::User { id: "u-1".into(), text: "add CSV export".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } }];
+    for id in ["a-1", "a-1b"] {
+        deltas.push(Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } });
+        deltas.push(Delta::BlockAdded { turn_id: id.into(), block: Block::Text { text: "done".into(), streaming: false } });
+        deltas.push(Delta::TurnFinished { turn_id: id.into(), meta: TurnMeta::default() });
+    }
+    let sid = source.clone();
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(sid), deltas }], cx)));
+    vc.run_until_parked();
+    let rows = vc.update(|_, cx| rt.read(cx).fork_turns());
+    assert_eq!(rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(), vec!["a-1b"], "one row per message: {rows:?}");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fork(Some("a-1b".into()), cx)));
+    for _ in 0..50 {
+        vc.run_until_parked();
+        if sent.lock().unwrap().iter().any(|s| s.0.starts_with("resumed:")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    vc.run_until_parked();
+    assert!(sent.lock().unwrap().iter().any(|s| s.0 == "fork:a-1b"), "{:?}", sent.lock().unwrap());
+    let (branch, meta, leads) = vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        let branch = h.active.clone().expect("the branch is open").read(cx).rt(cx).session_id.clone();
+        (branch.clone(), h.session_list.read(cx).overrides.get(&branch).cloned().unwrap_or_default(), h.session_list.read(cx).worker_leads.clone())
+    });
+    assert_ne!(branch, source, "the branch opened as its own session");
+    assert_eq!(meta.name.as_deref(), Some("Tally export (branch)"), "named from its source");
+    assert_eq!(meta.project.as_deref(), Some("p-tally"), "in its source's project");
+    assert_eq!(leads.get(&branch), Some(&source), "recorded under the id it opened as, nested under its source");
+    let first = vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().unwrap();
+        view.read(cx).rt(cx).branch_origin_row()
+    });
+    match first {
+        Some(Block::Marker { kind: aui_protocol::MarkerKind::ForkedFrom, text }) => {
+            assert_eq!(text, format!("Forked from {source} at add CSV export"), "the first row");
+        }
+        other => panic!("no first row: {other:?}"),
+    }
+    cleanup(&root, state);
+}

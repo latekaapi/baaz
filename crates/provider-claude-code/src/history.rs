@@ -156,6 +156,29 @@ pub fn cut_uuid_for_turn(transcript: &str, turn_id: &str) -> Option<String> {
     cut
 }
 
+/// docs/90 10.5 (F-061): whether a branch cut at `cut` can start. The CLI
+/// resumes only what follows the session's last `compact_boundary` (probed
+/// live 2 Dec 2026, docs/90-evidence/10.5: a cut before it ends the first
+/// turn `error_during_execution` and writes no branch), so a cut row before
+/// the last boundary cannot. A transcript with no boundary forks anywhere;
+/// a cut the transcript does not hold is not before anything.
+pub fn cut_before_last_compaction(transcript: &str, cut: &str) -> bool {
+    let mut cut_row = None;
+    let mut boundary_row = None;
+    for (row, line) in transcript.lines().enumerate() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if value.get("type").and_then(serde_json::Value::as_str) == Some("system")
+            && value.get("subtype").and_then(serde_json::Value::as_str) == Some("compact_boundary")
+        {
+            boundary_row = Some(row);
+        }
+        if cut_row.is_none() && value.get("uuid").and_then(serde_json::Value::as_str) == Some(cut) {
+            cut_row = Some(row);
+        }
+    }
+    matches!((cut_row, boundary_row), (Some(cut), Some(boundary)) if cut < boundary)
+}
+
 /// A `user` row the person typed: not meta, not a sub-agent's (docs/90
 /// 7.2: an `Agent` call's prompt is a `user` text row with `isSidechain`
 /// or `parent_tool_use_id` set — it never ends the turn that called it),
@@ -473,5 +496,24 @@ pub(crate) mod tests {
         ]
         .join("\n");
         assert_eq!(cut_uuid_for_turn(&agents, "m1").as_deref(), Some("a2"), "the sub-agent prompts stay inside the turn");
+    }
+
+    /// docs/90 10.5: a cut before the last `compact_boundary` cannot start
+    /// a branch; one after it, or in a session never compacted, can.
+    #[test]
+    fn a_cut_before_the_last_compaction_cannot_branch() {
+        let rows = [
+            r#"{"type":"user","uuid":"u1","message":{"content":"ALPHA"}}"#,
+            r#"{"type":"assistant","uuid":"a1","message":{"id":"m1","content":[]}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b1"}"#,
+            r#"{"type":"user","uuid":"u2","message":{"content":"GAMMA"}}"#,
+            r#"{"type":"assistant","uuid":"a2","message":{"id":"m2","content":[]}}"#,
+        ]
+        .join("\n");
+        assert!(cut_before_last_compaction(&rows, "a1"));
+        assert!(!cut_before_last_compaction(&rows, "a2"));
+        assert!(!cut_before_last_compaction(&rows, "missing"));
+        let never = rows.lines().filter(|row| !row.contains("compact_boundary")).collect::<Vec<_>>().join("\n");
+        assert!(!cut_before_last_compaction(&never, "a1"));
     }
 }

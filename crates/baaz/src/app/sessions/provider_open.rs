@@ -1407,6 +1407,7 @@ impl Harness {
             self.open_state.provider_open_error = None;
         }
         self.registry.forget_where(|id| id == session_id);
+        self.forget_last_session_if(|id| id == session_id, cx);
         self.forget_terminal_tasks(&[session_id.to_owned()], cx);
         self.session_list.update(cx, |list, _| list.sessions.retain(|entry| entry.id != session_id));
         self.session_list.update(cx, |list, _| list.overrides.remove(session_id));
@@ -1484,9 +1485,22 @@ impl Harness {
         provider_id: ProviderId,
         session_id: String,
         workspace: String,
+        origin: crate::session::ForkOrigin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // docs/90 10.5 (F-061): a fork lands in its source's project, named
+        // from the source — never from the next message — and says where it
+        // came from on its first row.
+        let source_project = self.session_list.read(cx).overrides.get(&origin.source).and_then(|meta| meta.project.clone());
+        let source_title = {
+            let list = self.session_list.read(cx);
+            list.overrides
+                .get(&origin.source)
+                .and_then(|meta| meta.name.clone())
+                .or_else(|| list.sessions.iter().find(|entry| entry.id == origin.source).map(|entry| entry.label.clone()))
+                .filter(|label| !label.trim().is_empty())
+        };
         // A fork while a provider switch is pending cancels it; the fork
         // then opens normally instead of landing into the switch's marker.
         self.cancel_pending_switch(cx);
@@ -1544,15 +1558,13 @@ impl Harness {
                     provider,
                     events,
                     session_id,
-                    project: None,
+                    project: source_project,
                     workspace: workspace_bg,
                     title,
                     epoch,
                     lease_held: false,
                     stored_turns: None,
                     fresh_thread_model: None,
-                    // The fork groups under no project: it is a new session
-                    // the sidebar names when its first turn lands.
                 }),
                 other => Err(provider::ProviderError::Rejected {
                     reason: format!("ResumeSession answered {other:?} instead of a session"),
@@ -1566,7 +1578,23 @@ impl Harness {
                 if open.session_id != registered {
                     this.terminal_service.alias_session(&registered, &open.session_id, cx);
                 }
+                // docs/90 10.5: a Muse fork's bridge rode `session/fork`
+                // naming the command's id, before Muse minted the fork's.
+                if origin.request_id != open.session_id {
+                    this.terminal_service.alias_session(&origin.request_id, &open.session_id, cx);
+                }
+                let branch = open.session_id.clone();
                 this.finish_provider_open(open, window, cx);
+                if let Some(message) = &origin.message {
+                    this.branched(&branch, &origin.source, message, cx);
+                }
+                if let Some(title) = &source_title {
+                    let name = format!("{title} (branch)");
+                    this.set_override(&branch, |meta| meta.name = Some(name.clone()), cx);
+                }
+                if let Some(view) = this.active.clone().filter(|view| view.read(cx).rt(cx).session_id == branch) {
+                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.show_branch_origin(&origin, cx)));
+                }
             }
             Err(error) => {
                 if !this.open_state.is_current_open(epoch) {

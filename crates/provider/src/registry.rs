@@ -344,6 +344,11 @@ pub enum ProviderTrait {
     /// conversation through that turn (docs/85 16.3). A fork without it
     /// copies the whole session, and Branch is not offered.
     ForkAtTurn,
+    /// A fork can only cut at a turn after the session's last compaction:
+    /// the CLI resumes nothing before it (Claude Code, probed live 2 Dec
+    /// 2026, docs/90-evidence/10.5). The picker marks earlier turns as
+    /// out of reach, and the adapter refuses them (docs/90 10.5).
+    ForkAfterLastCompaction,
     /// Its fork can run in another folder ([`crate::Command::ForkSession`]'s
     /// `workspace`): "Branch from here" opens the branch in its own worktree
     /// cut at the turn's checkpoint (docs/87 18.9; probed live on Claude

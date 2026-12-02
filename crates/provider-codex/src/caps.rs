@@ -41,7 +41,9 @@ pub fn capabilities() -> CapabilitySet {
         (Capability::SessionLifecycle, CapabilityState::Native),
         // Native: `thread/fork {threadId, lastTurnId}` executed live
         // (25 Nov 2026, docs/85-evidence/16.3): the fork holds the turns
-        // through lastTurnId, the source all of its own.
+        // through lastTurnId, the source all of its own. Sent by the
+        // branch's own app-server since docs/90 10.5: a fork stays the
+        // writer of the server that made it (docs/90-evidence/10.5).
         (Capability::ForkSession, CapabilityState::Native),
         // Native: `thread/compact/start` executed live (24 + 25 Nov 2026,
         // docs/85-evidence/10.4): a turn of its own with one

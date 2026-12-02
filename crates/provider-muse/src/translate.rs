@@ -289,6 +289,7 @@ pub fn dispatch(
                     }),
                     exclude_items: metadata_only.then_some(true),
                     session_id,
+                    config: None,
                 })
                 .map_err(transport_error)?;
             Ok(Ack::Session {

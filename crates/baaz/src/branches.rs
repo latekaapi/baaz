@@ -20,7 +20,8 @@ use crate::app::Harness;
 use crate::session::SessionRuntime;
 
 impl Harness {
-    /// A branch landed (`SessionEvent::Branched`): recorded, nested, counted.
+    /// A branch opened (docs/90 10.5: once its fork landed, under the id it
+    /// opens as — `open_forked_on_provider`): recorded, nested, counted.
     pub(crate) fn branched(&mut self, branch: &str, source: &str, message: &str, cx: &mut Context<Self>) {
         let (b, s, m) = (branch.to_owned(), source.to_owned(), message.to_owned());
         let at = baaz_core::clock::now_ms() as i64;
@@ -163,13 +164,24 @@ impl Harness {
     /// folder as outside git, so the count says the branches share it.
     #[cfg(feature = "probe")]
     pub(crate) fn step_branches_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let nongit = match rest.trim() {
-            "" => false,
-            "nongit" => true,
-            other => return Err(format!("unknown branches-fixture variant `{other}` (try `nongit`)")),
+        let (nongit, origin) = match rest.trim() {
+            "" => (false, false),
+            "nongit" => (true, false),
+            "origin" => (false, true),
+            other => return Err(format!("unknown branches-fixture variant `{other}` (try `nongit` or `origin`)")),
         };
         let view = self.active.clone().ok_or("no open session")?;
         let runtime = view.read(cx).runtime().clone();
+        // docs/90 10.5: this session drawn as a branch of another listed
+        // session, cut at its first message: its first row.
+        if origin {
+            let id = runtime.read(cx).session_id.clone();
+            let source = self.session_list.read(cx).sessions.iter().find(|entry| entry.id != id && entry.turns > 0 && !entry.label.trim().is_empty()).map(|entry| entry.id.clone()).ok_or("no other session to branch from")?;
+            let turn_label = runtime.read(cx).fork_turns().last().map(|(_, label, _)| label.clone()).ok_or("the session has no finished turn")?;
+            let origin = crate::session::ForkOrigin { source, request_id: String::new(), message: None, turn_label };
+            runtime.update(cx, |rt, cx| rt.show_branch_origin(&origin, cx));
+            return Ok(());
+        }
         let last_user = runtime.read(cx).last_user_turn_id().ok_or("the session has no user message")?;
         runtime.update(cx, |rt, cx| {
             rt.branch_counts.insert(last_user, 2);

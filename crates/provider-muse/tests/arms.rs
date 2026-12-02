@@ -246,6 +246,7 @@ fn every_command_arm_sends_its_method_params_and_ack() {
                 cut_point: Some(ForkCutPoint { last_turn_id: "t-9".into() }),
                 exclude_items: Some(true), // a Muse fork always pages its history in
                 session_id: "s-1".into(),
+                config: None,
             }),
             check_ack: session_ack("s-1", Some("Fake Session")),
         },

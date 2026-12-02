@@ -128,11 +128,11 @@ mod tests {
         use crate::overlays::Command;
         assert!(Command::Compact.offered_on(ProviderId::ClaudeCode), "docs/85 10.4");
         assert!(Command::Compact.offered_on(ProviderId::Codex), "docs/85 10.4");
-        // docs/90 1.10 (F-061): a fork makes a session without its history on
-        // every provider, so /fork is hidden everywhere until 10.5.
+        // docs/90 10.5 (F-061): each provider's fork passed its probe, so
+        // /fork is offered again on all three (1.10 hid it on every one).
         for provider in [ProviderId::ClaudeCode, ProviderId::Codex, ProviderId::Muse] {
-            assert!(!Command::Fork.offered_on(provider), "{provider:?}: /fork waits for 10.5");
-            assert!(!crate::providers::fork_works(provider));
+            assert!(Command::Fork.offered_on(provider), "{provider:?}: /fork is back");
+            assert!(crate::providers::fork_works(provider));
         }
         assert!(Command::Compact.offered_on(ProviderId::Muse));
         assert!(Command::Model.offered_on(ProviderId::Codex), "commands that need nothing are always offered");

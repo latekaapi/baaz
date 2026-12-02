@@ -191,6 +191,9 @@ pub struct Folds {
     /// The destination marker's back-link to the source session. `None`
     /// renders the marker without its link.
     pub handoff_back: Option<HandoffBack>,
+    /// docs/90 10.5: opens a session by id — a branch's first row links
+    /// back to its source with it. `None` renders the row without its link.
+    pub open_source: Option<CardHandler>,
     /// The session's workspace root, for shortening file-card paths
     /// through [`display_path`]. Display only: the blocks keep their full
     /// targets, so clicks, reveals and run-in-terminal are unchanged.
@@ -2881,10 +2884,26 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
             .text("Some events were missed while disconnected"),
         // The fold knows the source session's id and nothing else; the sidebar
         // knows what it is called, so the title is joined in here.
+        // docs/90 10.5: a branch's own first row also names the turn it
+        // was cut at ("Forked from <id> at <turn>") and links back.
         MarkerKind::ForkedFrom => {
-            let source = text.strip_prefix("Forked from ").unwrap_or(text);
+            let rest = text.strip_prefix("Forked from ").unwrap_or(text);
+            let (source, at) = match rest.split_once(" at ") {
+                Some((source, at)) => (source, Some(at)),
+                None => (rest, None),
+            };
             let label = folds.titles.get(source).cloned().unwrap_or_else(|| id_group(source));
-            row.glyph(IconName::Git, None).text("Forked from ").strong(label)
+            let row = match at {
+                Some(at) => row.glyph(IconName::Git, None).text("Branched from ").strong(format!("{label} at \u{201c}{at}\u{201d}")),
+                None => row.glyph(IconName::Git, None).text("Forked from ").strong(label),
+            };
+            match &folds.open_source {
+                Some(open) => {
+                    let (open, source) = (open.clone(), source.to_owned());
+                    row.link("Open the source session", move |_, window, cx| open(source.clone(), window, cx))
+                }
+                None => row,
+            }
         }
         // A handoff destination's origin marker: the quiet top line naming
         // where the session came from, with a link back to the source.
@@ -3475,6 +3494,7 @@ mod tests {
             open_skill: None,
             handoff: None,
             handoff_back: None,
+            open_source: None,
             workspace_root: "/ws".to_owned(),
             fold_finished_turns: true,
             open_turn_diff: None,
