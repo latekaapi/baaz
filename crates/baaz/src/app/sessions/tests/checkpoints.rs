@@ -199,6 +199,49 @@ fn a_turn_end_checkpoints_and_its_chip_opens_that_turns_own_diff(cx: &mut gpui::
     cleanup(&root, state);
 }
 
+/// 11.7 (F-058): All changes' "This session" section is the session's own
+/// checkpoint diff: a file no Edit call names (a shell edit, a sub-agent's)
+/// is in it, a file that was already changed before the session is not, and
+/// the list follows the tree.
+#[gpui::test]
+fn all_changes_lists_a_shell_edit_under_this_session(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("checkpoints-this-session");
+    let root = folder(&state.2, true);
+    std::fs::write(root.join("before.txt"), "the person's\n").expect("a dirty tree");
+    let (baaz, vc, id) = session_in(cx, &root);
+    turn(&baaz, vc, &id, "a-1", || {
+        std::fs::write(root.join("a.txt"), "one\nTWO\n").expect("sed -i");
+        std::fs::write(root.join("heredoc.txt"), "x\n").expect("cat >");
+    });
+    let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());
+    let refresh = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| pane.update(cx, |pane, cx| pane.refresh_now(cx)));
+        vc.run_until_parked();
+    };
+    let sections = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            pane.update(cx, |pane, cx| {
+                let edits = pane.session_edits(cx);
+                let tree = pane.cache.git_for(&root).flatten().expect("the tree was read");
+                assert_eq!(pane.changes_ui(&root).scopes.scope, ChangesScope::All);
+                let names = |files: Vec<aui::protocol::FileChange>| files.into_iter().map(|f| f.path).collect::<Vec<_>>();
+                let (session, other) = crate::right::partition_session_files(&tree.files, &edits, &root);
+                (names(session), names(other))
+            })
+        })
+    };
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.open_turn_changes("a-1", Vec::new(), cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| pane.update(cx, |pane, cx| pane.set_scope(&root, ChangesScope::All, cx))).expect("All changes");
+    refresh(vc);
+    assert_eq!(sections(vc), (vec!["a.txt".into(), "heredoc.txt".into()], vec!["before.txt".into()]));
+    // The agent's next shell edit moves over on the next read of the tree.
+    std::fs::write(root.join("second.txt"), "y\n").expect("cat >");
+    refresh(vc);
+    assert_eq!(sections(vc), (vec!["a.txt".into(), "heredoc.txt".into(), "second.txt".into()], vec!["before.txt".into()]));
+    cleanup(&root, state);
+}
+
 /// A folder that is not a git repository takes no checkpoint, raises
 /// nothing, and the Changes screen offers no scope row; the chip keeps
 /// today's behaviour.

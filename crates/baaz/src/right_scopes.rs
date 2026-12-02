@@ -1,8 +1,8 @@
 //! The Changes screen's scopes (docs/82 6.3): what the list is a diff of.
 //!
-//! * **All changes** — the working tree against `HEAD`, the screen as it
-//!   always was (the default, and the only scope the commit box, Push and
-//!   the PR act in).
+//! * **All changes** — the working tree against `HEAD` (the default, and the
+//!   only scope the commit box, Push and the PR act in). Its "This session"
+//!   section is This session's own diff (docs/90 11.7).
 //! * **This session** — the session's first pre-turn checkpoint against the
 //!   folder as it is now (written as a tree through a temporary index, so
 //!   untracked files count).
@@ -143,6 +143,19 @@ pub(crate) struct ScopedList {
     pub generation: u64,
 }
 
+/// The files the open session's first checkpoint differs from the folder in:
+/// All changes' "This session" section (docs/90 11.7), the same diff the
+/// This session scope lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SessionFiles {
+    pub session_id: String,
+    /// The first pre-turn checkpoint.
+    pub from: String,
+    pub paths: Vec<String>,
+    /// The working tree's generation it was read at.
+    pub generation: u64,
+}
+
 /// The scope state the Changes screen keeps (in its `ChangesUi`, so it
 /// resets with the root).
 #[derive(Default)]
@@ -154,6 +167,9 @@ pub(crate) struct ScopeState {
     index_stale: bool,
     pub scoped: Option<ScopedList>,
     scoped_reading: bool,
+    /// All changes' "This session" files, when the session has a checkpoint.
+    pub session_files: Option<SessionFiles>,
+    session_files_reading: bool,
     /// The chip's turn and files, waiting on a fresh index.
     chip: Option<(String, Vec<String>)>,
     /// Files the chip opens once the turn's list lands.
@@ -199,6 +215,20 @@ impl ScopeState {
         Some((turn.turn_id.clone(), turn.number, turn.pre.clone()?, turn.post.clone()?))
     }
 
+    /// The open session's own files in this folder (docs/90 11.7): its
+    /// checkpoint diff when that is read — what `edits`, the targets of its
+    /// Edit and Write calls, miss (a shell edit, an MCP tool) is in it — and
+    /// `edits` alone for a session with no checkpoint. While the tree is
+    /// newer than the diff the two are joined, so a file just written does
+    /// not stand under "Other changes" until the next read lands.
+    pub(crate) fn session_paths(&self, session_id: Option<&str>, generation: u64, edits: Vec<String>) -> Vec<String> {
+        match self.session_files.as_ref().filter(|read| Some(read.session_id.as_str()) == session_id) {
+            Some(read) if read.generation == generation => read.paths.clone(),
+            Some(read) => read.paths.iter().cloned().chain(edits).collect(),
+            None => edits,
+        }
+    }
+
     /// The shown list's ends when it is not All changes.
     pub(crate) fn scoped_ends(&self) -> Option<(String, String)> {
         self.scoped.as_ref().filter(|list| list.scope == self.scope && self.scope != ChangesScope::All).map(|list| (list.from.clone(), list.to.clone()))
@@ -214,6 +244,8 @@ pub(crate) enum Landed {
     IndexRead(CheckpointIndex),
     /// A scope's list (`None`: it could not be read).
     Scoped(ChangesScope, Option<ScopedList>),
+    /// All changes' "This session" files (`None`: they could not be read).
+    SessionFiles(Option<SessionFiles>),
     /// The scope row's pick.
     Picked(ChangesScope),
     /// A row's diff, read between `ends` (`None`: against `HEAD`).
@@ -295,6 +327,40 @@ impl RightPane {
         if follow {
             self.read_scoped(root, cx);
         }
+        self.read_session_files(root, cx);
+    }
+
+    /// Read All changes' "This session" files in the background when the
+    /// session has a checkpoint and they are missing or older than the tree
+    /// (docs/90 11.7). Nothing in the other scopes, which do not draw them.
+    fn read_session_files(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if crate::runtime::captures() {
+            return;
+        }
+        let generation = self.cache.git_generation;
+        let state = &mut self.changes_ui(root).scopes;
+        if state.scope != ChangesScope::All || state.session_files_reading {
+            return;
+        }
+        let Some((session_id, from)) = state.index.as_ref().and_then(|index| Some((index.session_id.clone(), index.ends(&ChangesScope::Session)?.0))) else { return };
+        if state.session_files.as_ref().is_some_and(|read| read.session_id == session_id && read.from == from && read.generation == generation) {
+            return;
+        }
+        state.session_files_reading = true;
+        let root_buf = root.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let dir = root_buf.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    let to = crate::checkpoints::write_tree(&dir).ok()?;
+                    let files = crate::checkpoints::diff_files(&dir, &from, &to)?;
+                    Some(SessionFiles { session_id, from, paths: files.into_iter().map(|file| file.path).collect(), generation })
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| this.land(&root_buf, Landed::SessionFiles(read), cx));
+        })
+        .detach();
     }
 
     /// A turn's checkpoint landed for `session_id`: the index is read again
@@ -380,6 +446,8 @@ impl RightPane {
             self.switch_scope(root, ChangesScope::All, cx);
             return;
         }
+        self.read_session_files(root, cx);
+        let state = &self.changes_ui(root).scopes;
         let moved = match (state.index.as_ref().and_then(|index| index.ends(&state.scope)), state.scoped.as_ref()) {
             (Some((from, Some(to))), Some(list)) => list.from != from || list.to != to,
             (Some((from, None)), Some(list)) => list.from != from,
@@ -405,6 +473,7 @@ impl RightPane {
         if self.changes_ui(root).scopes.scope != ChangesScope::All {
             self.read_scoped(root, cx);
         }
+        self.read_session_files(root, cx);
         self.changes_ui(root).scroll.set_offset(gpui::Point::default());
     }
 
@@ -495,6 +564,17 @@ impl RightPane {
                     Some(list) if list.scope == state.scope => self.scoped_landed(root, list, cx),
                     Some(_) => {}
                     None => crate::baaz_log!("changes: the {scope:?} diff could not be read"),
+                }
+            }
+            Landed::SessionFiles(read) => {
+                self.changes_ui(root).scopes.session_files_reading = false;
+                match read {
+                    Some(read) => {
+                        self.changes_ui(root).scopes.session_files = Some(read);
+                        // The tree may have moved on while this was read.
+                        self.read_session_files(root, cx);
+                    }
+                    None => crate::baaz_log!("changes: this session's files could not be read"),
                 }
             }
             Landed::Picked(scope) => self.switch_scope(root, scope, cx),

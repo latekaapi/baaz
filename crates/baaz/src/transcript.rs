@@ -445,27 +445,29 @@ pub fn display_diff(diff: &Diff, cap: usize) -> Diff {
     }
 }
 
-/// B8b: the files the session edited, in edit order: every Edit/Write tool
-/// block's target across the folded turns, lone calls and grouped calls
-/// alike. Every lane folds its edit-family tools — `apply_patch` included
-/// — to [`ToolKind::Edit`]/[`ToolKind::Write`], so the kind is the whole
-/// filter; reads, searches, shell commands and skill rows never join.
-/// Blank targets are skipped and repeats keep their first position, so the
-/// Changes pane's "This session" section lists each file once, in the order
-/// the session touched it.
 /// B8c: the [`session_edited_paths`] cache key the Changes pane holds on the
-/// session view: (turn count, last turn's block count). O(1) — no block scan —
-/// so the shell render skips the O(all blocks) walk on frames that do not
-/// show Changes, and on steady frames where the key stands still.
+/// session view: (turn count, last turn's blocks, a sub-agent's own counted
+/// in). No whole-session scan, so the shell render skips the O(all blocks)
+/// walk on frames that do not show Changes, and on steady frames where the
+/// key stands still.
 pub fn edited_paths_cache_key(turns: &[Turn]) -> (usize, usize) {
-    let last_blocks = turns
-        .last()
-        .map(|turn| match turn {
-            Turn::Assistant { blocks, .. } => blocks.len(),
-            Turn::User { .. } => 0,
-        })
-        .unwrap_or(0);
-    (turns.len(), last_blocks)
+    fn blocks_in(turn: &Turn) -> usize {
+        let Turn::Assistant { blocks, .. } = turn else { return 0 };
+        let nested = |body: &ToolBody| match body {
+            ToolBody::SubAgent { turns } => turns.iter().map(blocks_in).sum(),
+            _ => 0,
+        };
+        let inside: usize = blocks
+            .iter()
+            .map(|block| match block {
+                Block::ToolCall { body, .. } => nested(body),
+                Block::ToolGroup { calls, .. } => calls.iter().map(|call| nested(&call.body)).sum(),
+                _ => 0,
+            })
+            .sum();
+        blocks.len() + inside
+    }
+    (turns.len(), turns.last().map(blocks_in).unwrap_or(0))
 }
 
 /// D6: the files one assistant turn edited (its fold row's `+N −M` chip
@@ -474,10 +476,42 @@ pub fn turn_edited_paths(turns: &[Turn], turn_id: &str) -> Vec<String> {
     turns.iter().find(|t| t.id() == turn_id).map(|t| session_edited_paths(std::slice::from_ref(t))).unwrap_or_default()
 }
 
+/// B8b: the files these turns edited, in edit order: every Edit/Write tool
+/// block's target, lone calls and grouped calls alike, a sub-agent's where
+/// its own call stands (docs/90 11.7). Every lane folds its edit-family
+/// tools — `apply_patch` included — to [`ToolKind::Edit`]/[`ToolKind::Write`],
+/// so the kind is the whole filter; blank targets are skipped and repeats
+/// keep their first position. What this cannot see (a shell edit, an MCP
+/// tool) the Changes pane takes from the session's checkpoint
+/// ([`crate::right_scopes::ScopeState::session_paths`]).
 pub fn session_edited_paths(turns: &[Turn]) -> Vec<String> {
+    fn walk(turns: &[Turn], push: &mut impl FnMut(&ToolKind, &str)) {
+        for turn in turns {
+            let Turn::Assistant { blocks, .. } = turn else { continue };
+            for block in blocks {
+                match block {
+                    Block::ToolCall { kind, target, body, .. } => {
+                        push(kind, target);
+                        if let ToolBody::SubAgent { turns } = body {
+                            walk(turns, push);
+                        }
+                    }
+                    Block::ToolGroup { calls, .. } => {
+                        for call in calls {
+                            push(&call.kind, &call.target);
+                            if let ToolBody::SubAgent { turns } = &call.body {
+                                walk(turns, push);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     let mut seen = HashSet::new();
     let mut ordered = Vec::new();
-    let mut push = |kind: &ToolKind, target: &str| {
+    walk(turns, &mut |kind, target| {
         if !matches!(kind, ToolKind::Edit | ToolKind::Write) {
             return;
         }
@@ -486,21 +520,7 @@ pub fn session_edited_paths(turns: &[Turn]) -> Vec<String> {
             return;
         }
         ordered.push(path.to_owned());
-    };
-    for turn in turns {
-        let Turn::Assistant { blocks, .. } = turn else { continue };
-        for block in blocks {
-            match block {
-                Block::ToolCall { kind, target, .. } => push(kind, target),
-                Block::ToolGroup { calls, .. } => {
-                    for call in calls {
-                        push(&call.kind, &call.target);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
+    });
     ordered
 }
 
@@ -3193,6 +3213,36 @@ mod tests {
     #[test]
     fn shell_cards_start_open() {
         assert!(default_open(&shell_call("Ran", "npm test")));
+    }
+
+    /// 11.7 (F-058): an edit a sub-agent made is the session's, and the cache
+    /// key moves when the sub-agent makes another.
+    #[test]
+    fn session_edits_descend_into_sub_agents() {
+        let edit = |target: &str| Block::ToolCall {
+            id: format!("e-{target}"),
+            kind: ToolKind::Edit,
+            verb: "Edited".to_owned(),
+            target: target.to_owned(),
+            status: aui_protocol::ToolStatus::Success,
+            duration_ms: None,
+            body: ToolBody::None,
+            diff_stat: None,
+        };
+        let agent = |files: &[&str]| Block::ToolCall {
+            id: "c-agent".to_owned(),
+            kind: ToolKind::SubAgent,
+            verb: "Ran agent".to_owned(),
+            target: "a task".to_owned(),
+            status: aui_protocol::ToolStatus::Running,
+            duration_ms: None,
+            body: ToolBody::SubAgent { turns: vec![assistant(files.iter().map(|f| edit(f)).collect(), 0)] },
+            diff_stat: None,
+        };
+        let one = vec![assistant(vec![edit("a.rs"), agent(&["src/b.rs"]), edit("c.rs")], 0)];
+        assert_eq!(session_edited_paths(&one), vec!["a.rs", "src/b.rs", "c.rs"]);
+        let two = vec![assistant(vec![edit("a.rs"), agent(&["src/b.rs", "src/d.rs"]), edit("c.rs")], 0)];
+        assert_ne!(edited_paths_cache_key(&one), edited_paths_cache_key(&two));
     }
 
     /// B8b: the session's edited files in edit order — two Edit blocks plus

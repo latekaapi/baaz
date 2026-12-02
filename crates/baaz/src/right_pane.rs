@@ -404,19 +404,26 @@ impl RightPane {
         }
     }
 
-    /// The active session's edited files, oldest first — the Changes pane's
-    /// "This session" section — from the view's cache keyed by its turns, so
-    /// a steady frame reads two values and scans nothing. Empty with no
-    /// session.
+    /// The active session's own files — the Changes pane's "This session"
+    /// section: its checkpoint diff
+    /// ([`crate::right_scopes::ScopeState::session_paths`]), else the targets
+    /// of its edit calls, oldest first, from the view's cache keyed by its
+    /// turns, so a steady frame scans nothing. Empty with no session.
     pub(crate) fn session_edits(&self, cx: &mut Context<Self>) -> Vec<String> {
-        self.facts
+        let edits = self
+            .facts
             .session
             .as_ref()
             .map(|view| match view.read(cx).fresh_session_edits(cx) {
                 Some(fresh) => fresh,
                 None => view.update(cx, |view, cx| view.refresh_session_edits(cx)),
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let shown = self.facts.project.as_ref().is_some_and(|(root, _)| self.cache.changes.root.as_deref() == Some(root.as_path()));
+        if !shown {
+            return edits;
+        }
+        self.cache.changes.scopes.session_paths(self.scope_session_id(cx).as_deref(), self.cache.git_generation, edits)
     }
 
     // ── refresh ─────────────────────────────────────────────────────────
