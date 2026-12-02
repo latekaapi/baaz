@@ -4,8 +4,13 @@
 //!
 //! * **A goal starts only from an explicit form** ([`detect`], docs/90 3.1):
 //!   "keep going until …", "keep working until …", "don't / do not stop
-//!   until …" followed by a clause (and `/goal <condition>`, typed). Never
-//!   from a bare "until" or "keep going", and never when the clause waits
+//!   until …" followed by a clause (and `/goal <condition>`, typed). Only
+//!   the person's own words count ([`own_words`], docs/90 12.4): not quoted
+//!   text, code or blockquotes (attachments, folded pastes and quotes never
+//!   reach it). The phrase must open the message or a sentence, or follow
+//!   the sentence's own instruction ("Fix the parser and …"); a less
+//!   certain place offers the chip, a description or a question about the
+//!   phrase is nothing. Never from a bare "until" or "keep going", and never when the clause waits
 //!   on the person ("until I say", "until you understand", "ask me", "grill
 //!   me", "wait"). A weaker end ("make … pass", "get … working") only offers
 //!   a chip and sets nothing by itself; the bare forms offer nothing.
@@ -115,41 +120,216 @@ fn trim_condition(text: &str) -> String {
     text.trim().trim_start_matches([',', ':', '-']).trim().trim_end_matches(['.', '!', '?']).trim().to_owned()
 }
 
-/// Whether `condition` (or the message it came from) waits on the person
+/// Whether `condition` (or the message it came from, `lower_rest` being what
+/// follows the goal's phrase) waits on the person
 /// rather than naming an end the agent can reach by itself.
-fn waits_on_the_person(lower_message: &str, condition: &str) -> bool {
+fn waits_on_the_person(lower_message: &str, lower_rest: &str, condition: &str) -> bool {
     let condition = condition.to_lowercase();
     ASKS_THE_PERSON.iter().any(|words| find_word(lower_message, words).is_some())
         || WAITS_ON_THE_PERSON.iter().any(|start| condition.starts_with(start))
         || condition == "i"
-        || ["wait", "waiting", "waits"].iter().any(|word| find_word(&condition, word).is_some())
+        || ["wait", "waiting", "waits"].iter().any(|word| find_word(lower_rest, word).is_some())
 }
 
-/// What `message` asks for (see the module doc).
-pub fn detect(message: &str) -> Detected {
-    // The condition is cut from the original at the lowercase's offsets:
-    // a message whose lowercase changes length (a few non-ASCII capitals)
-    // sets nothing rather than cutting at the wrong place.
-    let lower = message.to_lowercase();
-    if lower.len() != message.len() {
-        return Detected::None;
-    }
-    for phrase in SET_PHRASES {
-        if let Some(at) = find_word(&lower, phrase) {
-            let rest = trim_condition(&message[at + phrase.len()..]);
-            if rest.is_empty() || waits_on_the_person(&lower, &rest) {
-                return Detected::None;
+/// Filler over a block that is not the person's words (a fence, a
+/// blockquote, indented code); a sentence ends at it.
+const BLOCK: char = '\u{1}';
+/// Filler over inline code and quoted text, which sit inside a sentence.
+const INLINE: char = '\u{2}';
+/// Words that may stand before an instruction without changing it.
+const SOFTENERS: [&str; 14] = ["please", "pls", "now", "ok", "okay", "then", "and", "so", "also", "just", "finally", "but", "great", "thanks"];
+/// First words that make a sentence an instruction to the agent. A verb
+/// missing here costs one press of the chip, never a goal nobody asked for.
+const INSTRUCTIONS: [&str; 96] = [
+    "add", "adapt", "adjust", "align", "apply", "audit", "bring", "build", "bump", "change", "check", "clean", "compile", "complete", "configure", "continue", "convert", "copy", "cover", "create", "cut",
+    "debug", "delete", "deploy", "design", "do", "document", "draft", "drop", "edit", "enable", "extract", "fill", "find", "finish", "fix", "format", "generate", "get", "go", "handle", "implement", "import",
+    "improve", "install", "investigate", "iterate", "lint", "make", "merge", "migrate", "move", "optimise", "optimize", "polish", "port", "profile", "put", "rebase", "reduce", "refactor", "remove", "rename",
+    "reorganise", "reorganize", "repair", "replace", "resolve", "restore", "rewrite", "rework", "review", "run", "scan", "set", "simplify", "solve", "sort", "speed", "split", "start", "stabilise", "stabilize", "swap",
+    "test", "tidy", "track", "translate", "try", "tune", "type", "update", "upgrade", "use", "work", "write",
+];
+/// Words that make what follows the thing spoken about ("a page that says
+/// the worker will start and keep going until …").
+const REPORTS: [&str; 10] = ["that", "where", "which", "who", "says", "said", "saying", "how", "why", "will"];
+const QUESTION_WORDS: [&str; 14] = ["what", "why", "how", "when", "where", "who", "which", "does", "do", "did", "is", "are", "should", "will"];
+
+/// `message` with everything that is not the person's own words filled in,
+/// byte for byte: fenced, indented and inline code, blockquotes, and text in
+/// quotation marks. Newlines stay.
+fn own_words(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let fill = |out: &mut String, text: &str, with: char| {
+        for byte in text.bytes() {
+            out.push(if byte == b'\n' { '\n' } else { with });
+        }
+    };
+    // Blocks, line by line.
+    let mut fence: Option<&str> = None;
+    for line in message.split_inclusive('\n') {
+        let start = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|m| start.starts_with(m));
+        let hidden = match (fence, marker) {
+            (Some(open), Some(m)) if open == m => {
+                fence = None;
+                true
             }
-            return Detected::Set(rest);
+            (Some(_), _) => true,
+            (None, Some(m)) => {
+                // A fence opened and closed on one line is inline code.
+                if !start[3..].contains(m) {
+                    fence = Some(m);
+                }
+                true
+            }
+            (None, None) => start.starts_with('>') || line.starts_with("    ") || line.starts_with('\t'),
+        };
+        if hidden { fill(&mut out, line, BLOCK) } else { out.push_str(line) }
+    }
+    // Spans, in what is left. An opener with no closer hides the rest of
+    // its paragraph.
+    let text = out;
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at + c.len_utf8()..];
+        let opens = !out.chars().next_back().is_some_and(char::is_alphanumeric) && rest.chars().next().is_some_and(|n| !n.is_whitespace());
+        let close: Option<&[char]> = match c {
+            '`' => Some(&['`']),
+            '"' if opens => Some(&['"']),
+            '\u{201c}' | '\u{201d}' | '\u{201e}' if opens => Some(&['\u{201d}', '\u{201c}']),
+            '\u{ab}' => Some(&['\u{bb}']),
+            '\'' if opens => Some(&['\'']),
+            '\u{2018}' if opens => Some(&['\u{2019}']),
+            _ => None,
+        };
+        let Some(close) = close else {
+            out.push(c);
+            at += c.len_utf8();
+            continue;
+        };
+        let single = matches!(c, '\'' | '\u{2018}');
+        let end = rest.char_indices().find(|(i, r)| {
+            // An apostrophe inside a word closes nothing.
+            close.contains(r) && !(single && rest[i + r.len_utf8()..].chars().next().is_some_and(char::is_alphanumeric))
+        });
+        let len = match end {
+            Some((i, r)) => c.len_utf8() + i + r.len_utf8(),
+            // A lone apostrophe ('90s) is not a quote.
+            None if single => {
+                out.push(c);
+                at += c.len_utf8();
+                continue;
+            }
+            None => c.len_utf8() + rest.find("\n\n").unwrap_or(rest.len()),
+        };
+        fill(&mut out, &text[at..at + len], INLINE);
+        at += len;
+    }
+    out
+}
+
+/// A list item's marker ("- ", "* ", "2. ", "2) ") at the start of `line`.
+fn list_marker(line: &str) -> Option<usize> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let marker = if digits > 0 { digits + 1 } else { 1 };
+    let ok = if digits > 0 { line[digits..].starts_with(['.', ')']) } else { line.starts_with(['-', '*', '+']) };
+    (ok && line[marker..].starts_with(' ')).then_some(marker + 1)
+}
+
+/// The sentences of `words` as byte ranges. A sentence ends at its stop, a
+/// blank line, a hidden block, or a line that starts a new one (a capital, a
+/// list item, a heading); a line wrapped in the middle does not end it.
+fn sentences(words: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, c) in words.char_indices() {
+        let after = &words[i + c.len_utf8()..];
+        let ends = match c {
+            '.' | '!' | '?' => {
+                let before = &words[start..i];
+                after.chars().next().is_none_or(char::is_whitespace)
+                    && !(c == '.' && (before.ends_with("..") || before.ends_with("e.g") || before.ends_with("i.e")) && !after.trim_start().starts_with(char::is_uppercase))
+            }
+            '\n' => {
+                let line = after.trim_start_matches([' ', '\t']);
+                line.starts_with(['\n', '\r', '#', BLOCK]) || line.starts_with(char::is_uppercase) || list_marker(line).is_some()
+            }
+            _ => false,
+        };
+        if ends {
+            out.push(start..i + c.len_utf8());
+            start = i + c.len_utf8();
         }
     }
-    if ASKS_THE_PERSON.iter().any(|words| find_word(&lower, words).is_some()) {
+    out.push(start..words.len());
+    out
+}
+
+/// Whether the text before `at` hands something over to read ("Here is the
+/// log: …", a Markdown heading): what follows may not be the person's words.
+fn after_given_text(words: &str, at: usize) -> bool {
+    let before = &words[..at];
+    before.lines().any(|line| line.starts_with('#') && line.trim_start_matches('#').starts_with(' '))
+        || before.match_indices(':').any(|(i, _)| {
+            let after = &words[i + 1..];
+            // A colon before a fence or a quote hands over only that.
+            after.starts_with(char::is_whitespace) && !after.trim_start().starts_with([BLOCK, INLINE])
+        })
+}
+
+/// How sure the place of a goal phrase is: `Some(true)` sets a goal,
+/// `Some(false)` offers it, `None` is not an instruction. `before` is the
+/// sentence up to the phrase, in lower case.
+fn instructed(before: &str, question: bool, given: bool) -> Option<bool> {
+    let mut before = before.trim_matches(|c: char| c.is_whitespace() || c == BLOCK);
+    if let Some(marker) = list_marker(&format!("{before} ")) {
+        before = before.get(marker..).unwrap_or("");
+    }
+    let mut words: Vec<&str> = before.split_whitespace().map(|w| w.trim_matches([',', ';', '.', '!', '(', '-', '\u{2014}', '\u{2013}'])).filter(|w| !w.is_empty()).collect();
+    let softeners = words.iter().take_while(|w| SOFTENERS.contains(w)).count();
+    words.drain(..softeners);
+    let Some(first) = words.first() else { return Some(!question && !given) };
+    if question && QUESTION_WORDS.contains(first) {
+        return None;
+    }
+    let joined = before.ends_with([',', ';', '-', '\u{2014}', '\u{2013}', '&']) || words.last().is_some_and(|w| ["and", "then", "but", "please"].contains(w));
+    if INSTRUCTIONS.contains(first) {
+        return Some(joined && !question && !given && !words.iter().any(|w| REPORTS.contains(w)));
+    }
+    let asked = words.iter().any(|w| ["you", "please", "let's", "let\u{2019}s", "lets"].contains(w));
+    (asked || before.ends_with([',', ';', '\u{2014}'])).then_some(false)
+}
+
+/// What `message`, as the person typed it, asks for (see the module doc).
+pub fn detect(message: &str) -> Detected {
+    let cased = own_words(message);
+    let words = cased.to_ascii_lowercase();
+    let mut offer = None;
+    for sentence in sentences(&cased) {
+        let text = &words[sentence.clone()];
+        let question = text.trim_end().ends_with('?');
+        let Some((at, phrase)) = SET_PHRASES.iter().filter_map(|p| Some((find_word(text, p)?, p))).min() else { continue };
+        let from = sentence.start + at + phrase.len();
+        let Some(sure) = instructed(&text[..at], question, after_given_text(&words, sentence.start + at)) else { continue };
+        // "until all of these are done:" takes the list that follows.
+        let end = if text.trim_end().ends_with(':') { message.len() } else { sentence.end };
+        let condition = trim_condition(&message[from..end]);
+        if condition.is_empty() || waits_on_the_person(&words, &words[from..], &condition) {
+            return Detected::None;
+        }
+        if sure {
+            return Detected::Set(condition);
+        }
+        offer.get_or_insert(condition);
+    }
+    if let Some(condition) = offer {
+        return Detected::Offer(condition);
+    }
+    if ASKS_THE_PERSON.iter().any(|asks| find_word(&words, asks).is_some()) {
         return Detected::None;
     }
     for start in OFFER_PHRASES {
-        if let Some(at) = find_word(&lower, start.trim_end()) {
-            let rest = &lower[at..];
-            if OFFER_ENDS.iter().any(|end| rest.contains(end)) {
+        if let Some(at) = find_word(&words, start.trim_end()) {
+            if OFFER_ENDS.iter().any(|end| words[at..].contains(end)) {
                 return Detected::Offer(trim_condition(&message[at..]));
             }
         }
@@ -657,6 +837,63 @@ mod tests {
         }
         assert_eq!(detect("Make the login test pass"), Detected::Offer("Make the login test pass".into()));
         assert_eq!(detect("Grill me first, then make the login test pass"), Detected::None, "no chip when it asks the person");
+    }
+
+    /// docs/90 12.4 (A-04): only what the person says themselves, as an
+    /// instruction, sets a goal.
+    #[test]
+    fn quoted_pasted_and_described_words_set_no_goal() {
+        let none = [
+            // The audit's own.
+            "Review this prompt I wrote for another tool: \"Don't stop until all tests pass\". Is it clear?",
+            "Summarise this README:\n\n## Worker\nThe worker will keep going until the queue is empty.",
+            "What does 'keep working until the build is green' mean in CONTRIBUTING.md?",
+            // Quoted, in every mark.
+            "Review \u{201c}Keep going until all tests pass\u{201d}",
+            "Is \u{2018}Don\u{2019}t stop until it builds\u{2019} good English?",
+            "\"Keep going until the build is green.\"",
+            // Code and blockquotes.
+            "What is wrong here?\n```\nKeep going until the queue is empty.\n```",
+            "What is wrong here?\n~~~text\nKeep going until the queue is empty.",
+            "Our prompt is `keep going until the tests pass`",
+            "> Keep going until the queue is empty.\n\nWho wrote this?",
+            "What is this?\n\n    Keep going until the queue is empty.",
+            // Descriptions, and questions about it.
+            "The worker will keep going until the queue is empty.",
+            "The retries back off and keep going until the server answers",
+            "We don't stop until the customer is happy.",
+            "What does keep going until the build is green mean?",
+            "Why does it keep going until the timeout?",
+        ];
+        for message in none {
+            assert_eq!(detect(message), Detected::None, "{message}");
+        }
+        // Not certain: the chip, never a silent goal.
+        let offer = [
+            ("Translate to French: do not stop until you reach the river.", "you reach the river"),
+            ("Translate to French: I walked. Do not stop until you reach the river.", "you reach the river"),
+            ("Here is the log:\nretrying\nKeep going until timeout=30\nfatal: x", "timeout=30\nfatal: x"),
+            ("## Worker\nKeep going until the queue is empty.", "the queue is empty"),
+            ("Can you keep going until the tests pass?", "the tests pass"),
+            ("Write a page that says the workers start and keep going until the queue is empty", "the queue is empty"),
+            ("The tests fail, keep going until they pass", "they pass"),
+        ];
+        for (message, condition) in offer {
+            assert_eq!(detect(message), Detected::Offer(condition.into()), "{message}");
+        }
+        // Still the person's own instruction.
+        let set = [
+            ("The parser is slow. Keep going until it parses 1.5 MB in a second. Leave the API alone.", "it parses 1.5 MB in a second"),
+            ("Fix this:\n```\nerror: x\n```\nand keep going until the tests pass", "the tests pass"),
+            ("Please keep working until the page says \"Done\".", "the page says \"Done\""),
+            ("1. Fix the parser\n2. Keep going until `cargo test` passes", "`cargo test` passes"),
+            ("fix the parser's dates,\ndon't stop until it's green", "it's green"),
+            ("Keep going until all of these are in:\n- a\n- b", "all of these are in:\n- a\n- b"),
+            ("\u{130}stanbul first. Keep going until the map loads", "the map loads"),
+        ];
+        for (message, condition) in set {
+            assert_eq!(detect(message), Detected::Set(condition.into()), "{message}");
+        }
     }
 
     /// docs/90 3.4 (F-063, F-066): a check only when the condition names

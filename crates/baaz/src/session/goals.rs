@@ -83,9 +83,11 @@ pub(crate) fn typed(text: &str) -> Option<Typed> {
 }
 
 impl SessionRuntime {
-    /// The person's message, sent: an explicit form in it sets the goal
-    /// ([`baaz_core::goals::detect`], docs/90 3.1), a possible end offers
-    /// the chip (15.1). A typed `/goal` is the goal itself.
+    /// The person's message, sent: an explicit form in the typed words sets
+    /// the goal ([`baaz_core::goals::detect`], docs/90 3.1, 12.4), a less
+    /// certain one or a possible end offers the chip (15.1). `text` is the
+    /// composer's words alone: files, folded pastes and quotes join the
+    /// message later, in `submit`. A typed `/goal` is the goal itself.
     pub(crate) fn send_with_goal(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(typed) = typed(&text) {
             match typed {

@@ -7144,6 +7144,38 @@ mod tests {
         turn_id
     }
 
+    /// docs/90 12.4 (A-04): what the message carries beside the typed words
+    /// (a folded paste, a file, a quote) never sets or offers a goal.
+    #[gpui::test]
+    fn an_attached_paste_or_quote_sets_no_goal(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-paste-goal", "claude-code", adapter);
+        let goal_words = "Keep going until the queue is empty.";
+        vc.update(|_, cx| {
+            view.read(cx).runtime().clone().update(cx, |rt, cx| {
+                rt.files = vec![baaz_core::attachments::pasted_text("p-1", goal_words)];
+                rt.quotes = vec![crate::session::QuoteDraft { id: "q".into(), text: goal_words.into(), source: None, code: None, span: None, location: None, note: None }];
+                rt.send_text("What does this say?".to_owned(), cx);
+            })
+        });
+        vc.run_until_parked();
+        let sent = handle
+            .received()
+            .into_iter()
+            .find_map(|command| match command {
+                provider::Command::SubmitInput { parts, .. } => Some(format!("{parts:?}")),
+                _ => None,
+            })
+            .expect("the message left");
+        assert_eq!(sent.matches(goal_words).count(), 2, "both went with the message: {sent}");
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert!(rt.goal.is_none() && rt.goal_offer.is_none(), "{:?} {:?}", rt.goal, rt.goal_offer);
+        });
+    }
+
     /// docs/90 11.9 (F-148): a message that is only a long paste says the
     /// pasted words everywhere a person reads it — the bubble, what the
     /// provider is told to show, the title — while the model still gets the
