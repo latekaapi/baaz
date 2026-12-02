@@ -191,6 +191,18 @@ impl SessionRuntime {
                 self.add_note_to_agents_md(&note, &repo);
                 cx.emit(RuntimeEvent::BannerChanged);
             }
+            Some(BannerAction::RevealDownload(path)) => {
+                // The Browse downloads popover's reveal (`open -R`); a file
+                // that moved since says so instead of revealing nothing.
+                if path.exists() {
+                    #[cfg(not(test))]
+                    let _ = crate::system_open::open_detached([std::ffi::OsStr::new("-R"), std::ffi::OsStr::new("--"), path.as_os_str()]);
+                } else {
+                    self.set_banner("That download was moved or deleted.", None, cx);
+                    return;
+                }
+                cx.emit(RuntimeEvent::BannerChanged);
+            }
             Some(BannerAction::SharedFolder { worktree: false }) | Some(BannerAction::Landed) | None => cx.emit(RuntimeEvent::BannerChanged),
         }
     }
@@ -332,6 +344,19 @@ impl SessionRuntime {
 
     /// docs/85 12.5: ask once, in one line, to add a well-used note to
     /// `AGENTS.md`.
+    /// docs/90 8.9 (F-057): a download in this session's Page ended — the
+    /// row over the composer says where it landed (Show in Finder) or why
+    /// nothing did. A banner that holds the session (a lost child, a
+    /// missing folder) stays: the agent still hears of it
+    /// ([`crate::download_notes`]).
+    pub(crate) fn show_download(&mut self, download: &aui_webview::DownloadState, cx: &mut Context<Self>) {
+        if matches!(self.banner_action, Some(BannerAction::RetryNow) | Some(BannerAction::Locate)) {
+            return;
+        }
+        let action = (download.state == aui_webview::DownloadStatus::Complete).then(|| BannerAction::RevealDownload(std::path::PathBuf::from(&download.path)));
+        self.set_banner(&crate::download_notes::row_text(download), action, cx);
+    }
+
     pub(crate) fn suggest_agents_md(&mut self, title: &str, note: std::path::PathBuf, repo: std::path::PathBuf, cx: &mut Context<Self>) {
         let message = format!("\u{201C}{title}\u{201D} has helped five sessions. Add it to AGENTS.md?");
         self.set_banner(&message, Some(BannerAction::AddToAgentsMd { note, repo }), cx);

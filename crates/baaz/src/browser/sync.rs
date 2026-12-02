@@ -196,6 +196,8 @@ impl Harness {
         // ⌘-, ⇧- and ⌥-clicks the page script reported: new tabs, a Peek,
         // a Split (the Peek and Split build their page with the window).
         self.drain_link_gestures(window, cx);
+        // docs/90 8.9: a download that ended in a session's Page.
+        self.report_session_downloads(cx);
         // A Screenshot whose bytes were not there yet goes on arrival.
         // Pending captures key to the tab they were taken on
         // ([`screenshot_tab_key`]): the bytes go only while that tab still

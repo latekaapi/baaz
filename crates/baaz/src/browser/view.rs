@@ -125,6 +125,9 @@ pub(crate) struct BrowserView {
     /// ([`tabs::now_ms`]): the popover's "6 s left" estimates read this.
     /// Stamped on first sight, pruned when the download ends.
     pub download_started: HashMap<(TabId, u32), u64>,
+    /// Downloads in a session's page already reported to the session
+    /// (docs/90 8.9, [`Self::take_session_download_ends`]).
+    pub download_reported: std::collections::HashSet<(TabId, u32)>,
     /// The centre tab the last frame's occlusion saw: a switch dismisses the chrome
     /// popovers (they point at the old tab's state) but never the find
     /// strip, which is per tab and restores on return.
@@ -360,6 +363,7 @@ impl BrowserView {
             downloads_rendered: false,
             fake_scripts: Vec::new(),
             download_started: HashMap::new(),
+            download_reported: std::collections::HashSet::new(),
             last_centre_shown: None,
             data,
             recorder: history::Recorder::default(),

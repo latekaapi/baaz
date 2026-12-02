@@ -3073,6 +3073,9 @@ pub enum BannerAction {
         /// The draft can move into a worktree.
         worktree: bool,
     },
+    /// docs/90 8.9 (F-057): a download in the session's Page landed here —
+    /// "Show in Finder" reveals it.
+    RevealDownload(std::path::PathBuf),
     /// docs/85 12.5: five sessions used this memory note — add it to the
     /// repo's `AGENTS.md` (a visible edit Baaz never commits).
     AddToAgentsMd {

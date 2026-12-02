@@ -938,6 +938,33 @@ impl Drop for TerminalService {
     }
 }
 
+/// docs/90 8.9 (F-057): a page tool's answer carries the downloads that
+/// ended in the session's page since its agent last heard
+/// ([`crate::download_notes`]): where each landed, or why it did not. An
+/// answer that is not an object keeps the notes for the next one.
+fn with_download_notes(session: &str, value: Value) -> Value {
+    let Value::Object(mut map) = value else { return value };
+    let notes = crate::download_notes::take(session);
+    if !notes.is_empty() {
+        map.insert("downloads".to_owned(), json!(notes));
+    }
+    Value::Object(map)
+}
+
+#[cfg(test)]
+#[test]
+fn a_page_tool_answer_carries_the_sessions_ended_downloads_once() {
+    crate::download_notes::push("s-tool-dl", "A download from your page finished: a.csv landed at /tmp/a.csv (3 bytes).".to_owned());
+    let answer = with_download_notes("s-tool-dl", json!({"clicked": "Download CSV"}));
+    assert_eq!(answer["downloads"][0].as_str().map(|s| s.contains("/tmp/a.csv")), Some(true), "{answer}");
+    assert_eq!(answer["clicked"], "Download CSV", "the tool's own answer is kept");
+    let again = with_download_notes("s-tool-dl", json!({"clicked": "x"}));
+    assert!(again.get("downloads").is_none(), "told once: {again}");
+    crate::download_notes::push("s-tool-dl", "later".to_owned());
+    assert_eq!(with_download_notes("s-tool-dl", json!("text")), json!("text"), "a bare answer keeps the note for the next");
+    assert_eq!(crate::download_notes::take("s-tool-dl"), ["later"]);
+}
+
 fn send(reply: &mpsc::Sender<String>, id: &Value, ok: bool, payload: Value) {
     let mut envelope = serde_json::Map::with_capacity(3);
     envelope.insert("id".to_owned(), id.clone());
@@ -1913,7 +1940,7 @@ impl TerminalService {
     /// Advances one job; `true` when it has answered.
     fn poll_job(&self, running: &mut RunningJob, now: Instant, cx: &mut App) -> bool {
         let respond = |running: &RunningJob, outcome: Result<Value, String>| match outcome {
-            Ok(value) => send(&running.reply, &running.id, true, value),
+            Ok(value) => send(&running.reply, &running.id, true, with_download_notes(&running.session, value)),
             Err(error) => send(&running.reply, &running.id, false, json!({"error": error})),
         };
         if running.view.is_none() {

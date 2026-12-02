@@ -37,6 +37,20 @@ impl Harness {
         self.dismiss_browse_popovers(cx);
     }
 
+    /// docs/90 8.9 (F-057): a download that ended in a session's Page is
+    /// told to the session (its row) and queued for its agent (the next
+    /// tool result or message, [`crate::download_notes`]).
+    pub(crate) fn report_session_downloads(&mut self, cx: &mut Context<Self>) {
+        let ended = self.browser.update(cx, |browser, cx| browser.take_session_download_ends(cx));
+        for (session, download) in ended {
+            crate::baaz_log!("downloads: {} in session {session}'s page ended {:?} at {}", download.file_name, download.state, download.path);
+            crate::download_notes::push(&session, crate::download_notes::agent_note(&download));
+            if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
+                runtime.update(cx, |runtime, cx| runtime.show_download(&download, cx));
+            }
+        }
+    }
+
     /// Reveal a landed file in Finder (`open -R -- <path>`). A file that
     /// moved or vanished toasts instead of revealing nothing.
     pub(crate) fn reveal_browse_download(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -91,6 +105,22 @@ impl BrowserView {
             }
         }
         self.download_started.retain(|key, _| live.contains(key));
+    }
+
+    /// docs/90 8.9 (F-057): the downloads that ended in a session's page
+    /// since the last call, with the session — each once. A person's tab's
+    /// downloads are the Browse popover's alone.
+    pub(crate) fn take_session_download_ends(&mut self, cx: &gpui::App) -> Vec<(String, DownloadState)> {
+        let mut ended = Vec::new();
+        for (id, state) in &self.states {
+            let Some(Owner::Session(session)) = self.tabs.get(*id).map(|tab| tab.owner.clone()) else { continue };
+            for download in state.read(cx).downloads() {
+                if download.state != aui_webview::DownloadStatus::Downloading && self.download_reported.insert((*id, download.id)) {
+                    ended.push((session.clone(), download.clone()));
+                }
+            }
+        }
+        ended
     }
 
     /// Whether the footer's downloads popover (R4) wants its

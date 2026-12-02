@@ -2184,6 +2184,19 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 .on_secondary(move |window, cx| dismiss(&(), window, cx));
             return Some(div().w_full().px(px(TRANSCRIPT_PAD_X)).pb(px(scale::SP_3)).child(centred(row)).into_any_element());
         }
+        // docs/90 8.9: a download in the session's Page landed — a fact,
+        // the quiet banner with Show in Finder and Dismiss.
+        if matches!(self.runtime.read(cx).banner_action, Some(crate::session::BannerAction::RevealDownload(_))) {
+            let press = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.run_banner_action(cx)));
+            let dismiss = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.dismiss_banner(cx)));
+            let row = banner("session-banner-download", BannerKind::Info, vec![BannerRun::Text(message.clone().into())])
+                .action("Show in Finder", BannerActionStyle::Ghost)
+                .on_action(move |window, cx| press(&(), window, cx))
+                .secondary_action("Dismiss", BannerActionStyle::Ghost)
+                .on_secondary(move |window, cx| dismiss(&(), window, cx));
+            let row = div().id("session-banner-download-row").role(gpui::Role::Status).aria_label(message.clone()).child(row);
+            return Some(div().w_full().px(px(TRANSCRIPT_PAD_X)).pb(px(scale::SP_3)).child(centred(row)).into_any_element());
+        }
         let label = match self.runtime.read(cx).banner_action {
             Some(crate::session::BannerAction::OpenProviders) => "Enable",
             Some(crate::session::BannerAction::RetryNow) => "Retry now",

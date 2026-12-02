@@ -65,6 +65,7 @@ use baaz_core::db;
 mod default_browser;
 mod details;
 mod dialogs;
+mod download_notes;
 mod external_urls;
 use baaz_core::files;
 use baaz_core::git_ops;

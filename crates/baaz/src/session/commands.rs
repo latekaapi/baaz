@@ -267,6 +267,9 @@ impl SessionRuntime {
         // docs/90 3.2: after the person stopped a goal, their next message
         // tells the agent it is over (F-078).
         notices.extend(self.take_goal_stop_notice(&text, cx));
+        // docs/90 8.9: a download in this session's Page that no tool
+        // result reported yet.
+        notices.extend(crate::download_notes::take(&self.session_id));
         let model_text = provider::note::notice_suffix(&model_text, &notices);
         // The provider echoes the whole model-visible input; the bubble
         // shows what the person typed, including across a restart (the
