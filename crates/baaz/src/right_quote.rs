@@ -244,7 +244,7 @@ impl RightPane {
                 if !self.cache.changes_expanded_for(&root).contains(&path) {
                     return Err("that diff is closed".into());
                 }
-                let diff = self.cache.file_diffs.get(&path).cloned().flatten().ok_or("that diff is not loaded")?;
+                let diff = self.cache.drawn_diff(&path).ok_or("that diff is not loaded")?;
                 let gaps = open_gaps(&self.cache, &path, &diff);
                 diff_line_quote(&path, &diff, &gaps, &range).ok_or_else(|| "the selected lines are past the diff's end".into())
             }
@@ -414,7 +414,7 @@ impl RightPane {
                 if !self.cache.changes_expanded_for(&root).contains(path) {
                     return Err(format!("the diff of `{path}` is not open"));
                 }
-                let diff = self.cache.file_diffs.get(path).cloned().flatten().ok_or_else(|| format!("the diff of `{path}` is not loaded"))?;
+                let diff = self.cache.drawn_diff(path).ok_or_else(|| format!("the diff of `{path}` is not loaded"))?;
                 let rows = diff_rows(&diff, &open_gaps(&self.cache, path, &diff));
                 let side = |l: &aui::protocol::DiffLine| if old { l.old_no.filter(|_| l.kind == aui::protocol::DiffKind::Del) } else { l.new_no };
                 let hits: Vec<usize> = rows.iter().enumerate().filter(|(_, l)| side(l).is_some_and(|n| (a..=b).contains(&n))).map(|(i, _)| i).collect();

@@ -33,6 +33,7 @@ use gpui::{
 use gpui_kit::base::{h_flex, v_flex};
 
 use crate::app::Harness;
+use crate::git_ops::DiffKey;
 use crate::right_pane::RightPane;
 use crate::layout::{LayoutGlobal as _, RightKind};
 
@@ -233,6 +234,23 @@ impl DirListCache {
     }
 }
 
+/// One Changes row's diff and what it is a diff of (docs/90 10.7).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RowDiff {
+    /// The read that is out, if one is: only its own landing counts.
+    pub reading: Option<DiffKey>,
+    /// The body on screen and what it was read for; `None` inside: there is
+    /// no text diff (a binary file). It stays up while a newer one is read.
+    pub drawn: Option<(DiffKey, Option<std::sync::Arc<Diff>>)>,
+}
+
+impl RowDiff {
+    /// What this row holds or is about to: no second read for the same key.
+    pub fn key(&self) -> Option<&DiffKey> {
+        self.reading.as_ref().or_else(|| self.drawn.as_ref().map(|(key, _)| key))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RightCache {
     /// The open session's terminal tasks, copied from the host's book each
@@ -240,10 +258,10 @@ pub(crate) struct RightCache {
     pub tasks: Vec<crate::terminal::tasks::TaskRow>,
     /// The last git status read, by root (`Some(None)`: not a repo).
     pub git: Option<Stamped<Option<crate::git_ops::GitTree>>>,
-    /// D6: each opened row's diff, read when the row opens and dropped
-    /// whenever the tree changes (docs/51 P1 #8: never the whole tree).
-    /// `None` while the read is out.
-    pub file_diffs: HashMap<String, Option<std::sync::Arc<Diff>>>,
+    /// D6: each opened row's diff, read when the row opens (docs/51 P1 #8:
+    /// never the whole tree) and again when what it is a diff of moves
+    /// (docs/90 10.7).
+    pub file_diffs: HashMap<String, RowDiff>,
     /// docs/85 13.3: agents' line comments (`changes_comment`), by root
     /// then path, drawn under that file's diff in Changes. Kept for the run.
     pub agent_comments: crate::pane_tools::Comments,
@@ -351,6 +369,17 @@ impl RightCache {
         self.selected.get(root).cloned()
     }
 
+    /// The diff drawn under `path`'s row, when one is.
+    pub(crate) fn drawn_diff(&self, path: &str) -> Option<std::sync::Arc<Diff>> {
+        self.file_diffs.get(path)?.drawn.as_ref()?.1.clone()
+    }
+
+    /// Every diff read goes: another root's, or another scope's.
+    pub(crate) fn clear_diffs(&mut self) {
+        self.file_diffs.clear();
+        self.gap_lines.clear();
+    }
+
     /// The scroll handle the Files pane shares between its tree and its
     /// preview for `root`, created on first use.
     pub(crate) fn files_scroll_for(&self, root: &Path) -> ScrollHandle {
@@ -418,17 +447,16 @@ impl RightCache {
             self.dir_lists = DirListCache::default();
         }
         let root = snapshot.root.clone();
-        // A changed tree (or another root) makes every read diff stale: the
-        // open rows read theirs again.
+        // A tree with other content is another tree, whatever its counts
+        // say (docs/90 10.7): This session re-reads its list, and its rows,
+        // on the bump. The open rows' diffs are each read again when their
+        // own file moved ([`RightPane::reload_open_diffs`]).
+        if self.git.as_ref().is_some_and(|slot| slot.root != root) {
+            self.clear_diffs();
+        }
         let same = self.git.as_ref().is_some_and(|slot| slot.root == root && slot.value == snapshot.git);
         if !same {
             self.git_generation += 1;
-            // A checkpoint diff's rows stay: their two ends did not move
-            // (This session re-reads its list, and its rows, on the bump).
-            if self.changes.scopes.scope == crate::right_scopes::ChangesScope::All {
-                self.file_diffs.clear();
-                self.gap_lines.clear();
-            }
         }
         self.git = Some(Stamped {
             root: root.clone(),
@@ -1294,7 +1322,7 @@ fn fixture_git_status() -> crate::git_ops::GitTree {
         ahead: 2,
         behind: 1,
         ignored: vec![".cargo/".into(), ".claude/".into(), ".dev.env".into(), ".relay/".into(), "target/".into()],
-        untracked: Vec::new(),
+        ..Default::default()
     }
 }
 

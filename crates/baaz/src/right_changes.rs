@@ -32,7 +32,7 @@ use gpui_kit::component::input::Textarea;
 
 use crate::app::Harness;
 use crate::right_pane::{RightPane, RightPaneEvent};
-use crate::git_ops::{self, CommitOutcome, GitTree, PullRequest};
+use crate::git_ops::{self, CommitOutcome, DiffKey, GitTree, PullRequest};
 
 /// The clean state's lift above centre, clear of the commit foot.
 const CLEAN_LIFT: f32 = 72.0;
@@ -441,56 +441,81 @@ impl RightPane {
         if !open && self.cache.line_select.held.as_ref().is_some_and(|(t, _)| *t == crate::right_quote::diff_target(root, &change.path)) {
             self.cache.line_select.held = None;
         }
-        if open && !self.cache.file_diffs.contains_key(&change.path) {
+        if open {
             self.load_file_diff(root, change.clone(), cx);
+            // The tree as it is now, not as the last event or poll left it:
+            // a file that moved since is read again when this lands.
+            if !crate::runtime::captures() {
+                self.refresh_now(cx);
+            }
         }
         cx.notify();
     }
 
-    /// Read one row's diff in the shown scope: against `HEAD` in All
-    /// changes, between the scope's two ends otherwise. A diff that lands
-    /// after the scope moved on is dropped.
+    /// What `path`'s row is a diff of now: the shown scope's two ends, else
+    /// HEAD against the file as the last read of the tree saw it.
+    fn diff_key(&mut self, root: &Path, change: &FileChange) -> DiffKey {
+        if let Some((from, to)) = self.changes_ui(root).scopes.scoped_ends() {
+            return DiffKey::Between { from, to };
+        }
+        self.cache.git_for(root).flatten().and_then(|tree| tree.diff_key(&change.path)).unwrap_or(DiffKey::Working { head: String::new(), change: change.change, content: None })
+    }
+
+    /// Read one row's diff in the shown scope — against `HEAD` in All
+    /// changes, between the scope's two ends otherwise — unless the row
+    /// already holds it or is reading it ([`Self::diff_key`]). A diff that
+    /// lands after the scope or the file moved on is dropped.
     fn load_file_diff(&mut self, root: &Path, change: FileChange, cx: &mut Context<Self>) {
-        self.cache.file_diffs.insert(change.path.clone(), None);
-        let ends = self.changes_ui(root).scopes.scoped_ends();
+        let key = self.diff_key(root, &change);
+        let row = self.cache.file_diffs.entry(change.path.clone()).or_default();
+        if row.key() == Some(&key) {
+            return;
+        }
+        row.reading = Some(key.clone());
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let path = change.path.clone();
-            let read_ends = ends.clone();
+            let read_key = key.clone();
             let diff = if crate::runtime::captures() {
                 Some(crate::right::fixture_diff_for(&path))
             } else {
                 let root = root.clone();
                 cx.background_executor()
                     .spawn(async move {
-                        match read_ends {
-                            Some((from, to)) => crate::checkpoints::diff_file(&root, &from, &to, &change.path),
-                            None => git_ops::read_file_diff(&root, &change),
+                        match read_key {
+                            DiffKey::Between { from, to } => crate::checkpoints::diff_file(&root, &from, &to, &change.path),
+                            DiffKey::Working { .. } => git_ops::read_file_diff(&root, &change),
                         }
                     })
                     .await
             };
-            let _ = this.update(cx, |this: &mut Self, cx| this.land(&root, crate::right_scopes::Landed::Diff { path, diff, ends }, cx));
+            let _ = this.update(cx, |this: &mut Self, cx| this.land(&root, crate::right_scopes::Landed::Diff { path, diff, key }, cx));
         })
         .detach();
     }
 
-    /// Diffs for rows already open when the tree re-read (their reads were
-    /// dropped as stale).
+    /// After the tree or the list re-read: each open row whose file moved
+    /// reads its diff again, and a row no longer listed, or folded, drops
+    /// its.
     pub(crate) fn reload_open_diffs(&mut self, root: &Path, cx: &mut Context<Self>) {
-        for path in self.cache.changes_expanded_for(root) {
-            if !self.cache.file_diffs.contains_key(&path) {
-                if let Some(change) = self.shown_change(root, &path) {
-                    self.load_file_diff(root, change, cx);
+        let open = self.cache.changes_expanded_for(root);
+        self.cache.file_diffs.retain(|path, _| open.contains(path));
+        for path in open {
+            match self.shown_change(root, &path) {
+                Some(change) => self.load_file_diff(root, change, cx),
+                None => {
+                    self.cache.file_diffs.remove(&path);
                 }
             }
         }
+        self.cache.gap_lines.retain(|(path, _), _| self.cache.file_diffs.contains_key(path));
     }
 
     /// Expand the unchanged run after hunk `i` of `path`: from the file on
     /// disk in All changes, from the scope's newer end otherwise.
     pub(crate) fn expand_diff_gap(&mut self, root: &Path, path: String, i: usize, range: std::ops::Range<u32>, cx: &mut Context<Self>) {
-        let to = self.changes_ui(root).scopes.scoped_ends().map(|(_, to)| to);
+        let Some((key, _)) = self.cache.file_diffs.get(&path).and_then(|row| row.drawn.clone()) else { return };
+        let read_key = key.clone();
         let root = root.to_path_buf();
         let root_for_land = root.clone();
         cx.spawn(async move |this, cx| {
@@ -500,14 +525,14 @@ impl RightPane {
             } else {
                 cx.background_executor()
                     .spawn(async move {
-                        match to {
-                            Some(to) => crate::checkpoints::read_lines_at(&root, &to, &p, range),
-                            None => git_ops::read_lines(&root, &p, range),
+                        match read_key {
+                            DiffKey::Between { to, .. } => crate::checkpoints::read_lines_at(&root, &to, &p, range),
+                            DiffKey::Working { .. } => git_ops::read_lines(&root, &p, range),
                         }
                     })
                     .await
             };
-            let _ = this.update(cx, |this: &mut Self, cx| this.land(&root_for_land, crate::right_scopes::Landed::Gap { path, hunk: i, lines }, cx));
+            let _ = this.update(cx, |this: &mut Self, cx| this.land(&root_for_land, crate::right_scopes::Landed::Gap { path, hunk: i, lines, key }, cx));
         })
         .detach();
     }
@@ -550,7 +575,7 @@ impl RightPane {
         let session_edits = self.session_edits(cx);
         let tree = self.cache.git_for(root).flatten();
         let ui = self.changes_ui(root);
-        let paths = tree.map(|tree| ticked_paths(&tree.files, &session_edits, root, &ui.ticks)).unwrap_or_default();
+        let paths = tree.as_ref().map(|tree| ticked_paths(&tree.files, &session_edits, root, &ui.ticks)).unwrap_or_default();
         let message = ui.message.trim().to_string();
         let amend = ui.amend && ui.amendable;
         if message.is_empty() || ui.busy.is_some() || (paths.is_empty() && !amend) {
@@ -561,13 +586,30 @@ impl RightPane {
             return;
         }
         ui.hook_failure = None;
+        // What each ticked file was drawn as: its open diff's body, else the
+        // list's own read of the tree.
+        let drawn: Vec<(String, DiffKey)> = paths
+            .iter()
+            .filter_map(|path| {
+                let body = self.cache.file_diffs.get(path).and_then(|row| row.drawn.as_ref()).map(|(key, _)| key.clone());
+                let body = body.filter(|key| matches!(key, DiffKey::Working { .. }));
+                Some((path.clone(), body.or_else(|| tree.as_ref()?.diff_key(path))?))
+            })
+            .collect();
         self.set_git_busy(root, Some(GitBusy::Committing), cx);
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let r = root.clone();
             let outcome = cx
                 .background_executor()
-                .spawn(async move { if amend { git_ops::amend_paths(&r, &message, &paths) } else { git_ops::commit_paths(&r, &message, &paths) } })
+                .spawn(async move {
+                    // Never commit what nobody saw (docs/90 10.7): the
+                    // refresh below draws the file as it is now.
+                    if let Some(path) = git_ops::moved_since(&r, &drawn) {
+                        return CommitOutcome::Failed(format!("{path} changed after you opened it here. Look at it again, then commit."));
+                    }
+                    if amend { git_ops::amend_paths(&r, &message, &paths) } else { git_ops::commit_paths(&r, &message, &paths) }
+                })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 let ui = this.changes_ui(&root);
@@ -1492,7 +1534,7 @@ pub(crate) fn changes_screen(
             let open_abs = root.join(&change.path);
             // docs/82 7.5: the row's first hunk, when its diff is loaded, is
             // where "Open in …" lands.
-            let first_line = diffs.get(&change.path).cloned().flatten().and_then(|diff| change_open_line(&diff));
+            let first_line = cache.drawn_diff(&change.path).and_then(|diff| change_open_line(&diff));
             let open_label = crate::open_in::open_label(cx);
             let row_el = |id: SharedString, cx: &mut Context<RightPane>| {
                 let (r1, c1, r2, a2) = (toggle_root.clone(), toggle_change.clone(), open_root.clone(), open_abs.clone());
@@ -1549,9 +1591,10 @@ pub(crate) fn changes_screen(
             if open {
                 opened.push((change.path.clone(), with_tick(with_revert(row_el(SharedString::from(format!("right-changes-sticky:{}", change.path)), cx), "sticky", cx), "sticky", cx)));
             }
-            // `Some(None)`: read, but there is no text diff (a binary file).
-            let unreadable = matches!(diffs.get(&change.path), Some(None));
-            let diff = diffs.get(&change.path).cloned().flatten();
+            // Read, but there is no text diff (a binary file).
+            let drawn = diffs.get(&change.path).and_then(|row| row.drawn.as_ref());
+            let unreadable = matches!(drawn, Some((_, None)));
+            let diff = drawn.and_then(|(_, diff)| diff.clone());
             let path = change.path.clone();
             let gap_root = root_buf.clone();
             let weak = cx.weak_entity();
@@ -1685,7 +1728,7 @@ pub(crate) fn changes_screen(
     let held_here = cache.line_select.held.as_ref().is_some_and(|(t, _)| matches!(t, crate::right_quote::LineTarget::Diff { root: r, .. } if *r == root_buf));
     let bar = match &cache.line_select.held {
         Some((target @ crate::right_quote::LineTarget::Diff { path, .. }, _)) if held_here => {
-            let shown = expanded.contains(path) && matches!(diffs.get(path), Some(Some(_)));
+            let shown = expanded.contains(path) && cache.drawn_diff(path).is_some();
             crate::right_quote::screen_bar(cache, &target.clone(), shown, window, cx)
         }
         _ => None,

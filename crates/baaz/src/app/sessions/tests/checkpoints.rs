@@ -162,7 +162,7 @@ fn a_turn_end_checkpoints_and_its_chip_opens_that_turns_own_diff(cx: &mut gpui::
     };
     let diff_lines = |vc: &mut gpui::VisualTestContext| {
         vc.update(|_, cx| {
-            let diff = pane.read(cx).cache.file_diffs.get("a.txt").cloned().flatten().expect("a.txt's diff was read");
+            let diff = pane.read(cx).cache.drawn_diff("a.txt").expect("a.txt's diff was read");
             diff.hunks.iter().flat_map(|hunk| hunk.lines.iter()).filter(|line| line.kind != aui::protocol::DiffKind::Context).map(|line| line.text.clone()).collect::<Vec<_>>()
         })
     };

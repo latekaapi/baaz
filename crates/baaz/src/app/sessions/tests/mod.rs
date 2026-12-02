@@ -16,6 +16,7 @@ mod handoff;
 mod steps;
 mod worktree;
 mod new_row;
+mod changes_follow;
 mod checkpoints;
 mod undo;
 mod branches;

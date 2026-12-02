@@ -51,6 +51,40 @@ pub struct GitTree {
     /// Untracked paths (`??`): in `files` as added, but the Files tree marks
     /// them U, not A (docs/43 §2.4).
     pub untracked: Vec<String>,
+    /// The commit HEAD names (empty before the first one).
+    pub head: String,
+    /// Each changed file as it stood on disk at this read: an edit that
+    /// leaves every `+N −M` alone is still another tree (docs/90 10.7).
+    /// Ordered, so two equal trees print alike (the pane hashes the print).
+    pub contents: std::collections::BTreeMap<String, ContentStamp>,
+}
+
+/// A file's content as the filesystem tells it apart, without reading it:
+/// any write moves the ctime, an atomic save the inode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContentStamp {
+    pub modified: (i64, i64),
+    pub changed: (i64, i64),
+    pub size: u64,
+    pub inode: u64,
+}
+
+impl ContentStamp {
+    /// `path` as it is now; `None` when nothing is there.
+    pub fn read(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        Some(Self { modified: (meta.mtime(), meta.mtime_nsec()), changed: (meta.ctime(), meta.ctime_nsec()), size: meta.size(), inode: meta.ino() })
+    }
+}
+
+/// What a file's diff is a diff of: the same key reads the same body. Two
+/// commits (or trees) for a checkpoint diff, HEAD against the file's content
+/// on disk for the working tree's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffKey {
+    Between { from: String, to: String },
+    Working { head: String, change: ChangeKind, content: Option<ContentStamp> },
 }
 
 impl GitTree {
@@ -62,6 +96,13 @@ impl GitTree {
     /// The change at `path`, if it changed.
     pub fn change(&self, path: &str) -> Option<&FileChange> {
         self.files.iter().find(|f| f.path == path)
+    }
+
+    /// What `path`'s diff against HEAD is of, as this tree was read; `None`
+    /// when it is not changed.
+    pub fn diff_key(&self, path: &str) -> Option<DiffKey> {
+        let change = self.change(path)?.change;
+        Some(DiffKey::Working { head: self.head.clone(), change, content: self.contents.get(path).copied() })
     }
 
     /// Whether `path` (root-relative, a directory without its slash) is
@@ -207,6 +248,8 @@ pub fn parse_status_v2(raw: &str) -> GitTree {
         if let Some(header) = record.strip_prefix("# ") {
             if let Some(head) = header.strip_prefix("branch.head ") {
                 tree.branch = if head == "(detached)" { "HEAD".into() } else { head.to_string() };
+            } else if let Some(oid) = header.strip_prefix("branch.oid ") {
+                tree.head = if oid == "(initial)" { String::new() } else { oid.to_string() };
             } else if let Some(up) = header.strip_prefix("branch.upstream ") {
                 tree.upstream = Some(up.to_string());
             } else if let Some(ab) = header.strip_prefix("branch.ab ") {
@@ -319,7 +362,28 @@ pub fn read_tree(root: &Path) -> Option<GitTree> {
             file.added = count_lines(&root.join(&file.path));
         }
     }
+    // A body is read after this stamp, never before it: a drawn diff can be
+    // newer than its key, never older.
+    tree.contents = tree.files.iter().filter_map(|file| Some((file.path.clone(), ContentStamp::read(&root.join(&file.path))?))).collect();
     Some(tree)
+}
+
+/// The first of `drawn` (a path and what its diff was drawn of) that is no
+/// longer what is on disk: "Commit" asks before it commits what nobody saw
+/// (docs/90 10.7). A checkpoint diff's ends never move. Blocking.
+pub fn moved_since(root: &Path, drawn: &[(String, DiffKey)]) -> Option<String> {
+    let head = git_read(root, &["rev-parse", "--verify", "-q", "HEAD"])
+        .and_then(|job| job.finish(Instant::now() + READ_TIMEOUT))
+        .filter(|out| out.ok)
+        .map(|out| out.text.trim().to_owned())
+        .unwrap_or_default();
+    drawn
+        .iter()
+        .find(|(path, key)| match key {
+            DiffKey::Between { .. } => false,
+            DiffKey::Working { head: at, content, .. } => *at != head || *content != ContentStamp::read(&root.join(path)),
+        })
+        .map(|(path, _)| path.clone())
 }
 
 /// One file's diff against HEAD, cut at [`DIFF_LINE_CAP`] lines. An

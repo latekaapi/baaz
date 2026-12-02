@@ -26,6 +26,7 @@ use aui::protocol::ChangeKind;
 use aui::protocol::FileChange;
 use gpui::{Context, SharedString};
 
+use crate::git_ops::DiffKey;
 use crate::right_pane::RightPane;
 
 /// What the Changes list is a diff of (see the module doc).
@@ -248,10 +249,10 @@ pub(crate) enum Landed {
     SessionFiles(Option<SessionFiles>),
     /// The scope row's pick.
     Picked(ChangesScope),
-    /// A row's diff, read between `ends` (`None`: against `HEAD`).
-    Diff { path: String, diff: Option<aui::protocol::Diff>, ends: Option<(String, String)> },
-    /// An unchanged run after hunk `hunk` of `path`.
-    Gap { path: String, hunk: usize, lines: Vec<String> },
+    /// A row's diff, read for `key` (`None`: no text diff).
+    Diff { path: String, diff: Option<aui::protocol::Diff>, key: DiffKey },
+    /// An unchanged run after hunk `hunk` of `path`'s diff, drawn for `key`.
+    Gap { path: String, hunk: usize, lines: Vec<String>, key: DiffKey },
 }
 
 /// What the background index read needs from the session.
@@ -317,8 +318,7 @@ impl RightPane {
             if state.scope != ChangesScope::All || state.scoped.is_some() {
                 state.scope = ChangesScope::All;
                 state.scoped = None;
-                self.cache.file_diffs.clear();
-                self.cache.gap_lines.clear();
+                self.cache.clear_diffs();
             }
             self.read_index(root, cx);
             return;
@@ -466,8 +466,7 @@ impl RightPane {
         if state.scope != scope {
             state.scope = scope;
             state.scoped = None;
-            self.cache.file_diffs.clear();
-            self.cache.gap_lines.clear();
+            self.cache.clear_diffs();
             self.cache.changes_expanded.remove(root);
         }
         if self.changes_ui(root).scopes.scope != ChangesScope::All {
@@ -532,8 +531,6 @@ impl RightPane {
         state.scoped = Some(list);
         let open = state.open_when_listed.take();
         if moved {
-            self.cache.file_diffs.clear();
-            self.cache.gap_lines.clear();
             self.reload_open_diffs(root, cx);
         }
         if let Some(files) = open {
@@ -578,21 +575,27 @@ impl RightPane {
                 }
             }
             Landed::Picked(scope) => self.switch_scope(root, scope, cx),
-            Landed::Diff { path, diff, ends } => {
-                // Read for another scope's list: not this one's row.
-                if self.changes_ui(root).scopes.scoped_ends() != ends {
-                    return;
-                }
-                match diff {
-                    Some(diff) => {
-                        self.cache.file_diffs.insert(path, Some(std::sync::Arc::new(diff)));
-                    }
-                    None => {
-                        self.cache.file_diffs.remove(&path);
+            Landed::Diff { path, diff, key } => {
+                // Another scope's list, or a read the file has moved past:
+                // a newer one is out, or the row is gone.
+                let Some(row) = self.cache.file_diffs.get_mut(&path).filter(|row| row.reading.as_ref() == Some(&key)) else { return };
+                let diff = diff.map(std::sync::Arc::new);
+                let same = row.drawn.as_ref().is_some_and(|(_, old)| *old == diff);
+                *row = crate::right::RowDiff { reading: None, drawn: Some((key, diff)) };
+                if !same {
+                    // The lines moved: what was opened and selected in them
+                    // is another body's.
+                    self.cache.gap_lines.retain(|(of, _), _| *of != path);
+                    let target = crate::right_quote::diff_target(root, &path);
+                    if self.cache.line_select.range_for(&target).is_some() {
+                        self.cache.line_select.held = None;
                     }
                 }
             }
-            Landed::Gap { path, hunk, lines } => {
+            Landed::Gap { path, hunk, lines, key } => {
+                if self.cache.file_diffs.get(&path).and_then(|row| row.drawn.as_ref()).is_none_or(|(at, _)| *at != key) {
+                    return;
+                }
                 self.cache.gap_lines.insert((path, hunk), std::sync::Arc::new(lines));
             }
         }
