@@ -9,7 +9,9 @@
 //! Nothing a pack holds is run. The clone is shallow, without submodules,
 //! hooks, filters' prompts or credentials asked on a terminal; a pack's
 //! scripts are counted for the person and copied, never started. A symbolic
-//! link in a skill is left out: a copied link could point at anything.
+//! link in a skill is left out: a copied link could point at anything. A
+//! skill over [`MOST_BYTES`] or [`MOST_FILES`] is refused, with the reason.
+//! An agent may only give a web link ([`PackSource::from_web`]).
 //!
 //! Each skill is pinned to the commit it came from
 //! (`<state>/skill-packs.json`); Update reads the link again and shows the
@@ -28,6 +30,10 @@ const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
 /// How deep in a pack a `SKILL.md` is looked for, and how many are listed.
 const DEPTH: usize = 6;
 const MOST: usize = 200;
+/// The most one skill may hold: it is text and a few scripts, never a
+/// project (docs/90 12.5).
+const MOST_BYTES: u64 = 20 * 1024 * 1024;
+const MOST_FILES: usize = 500;
 /// What a plugin pack holds beside its skills, by the path that says so:
 /// none of it is added, and the sheet says which were skipped.
 const PLUGIN_PARTS: [(&str, &str); 6] =
@@ -75,6 +81,9 @@ impl PackSource {
             if let ["github.com" | "www.github.com", owner, repo, "tree" | "blob", reference, folder @ ..] = parts.as_slice() {
                 let folder = folder.join("/");
                 let folder = folder.strip_suffix("SKILL.md").unwrap_or(&folder).trim_end_matches('/').to_owned();
+                if reference.starts_with('-') {
+                    return Err(format!("{text} is not a link or a folder."));
+                }
                 return Ok(PackSource::Git {
                     url: format!("https://github.com/{owner}/{repo}"),
                     reference: Some((*reference).to_owned()),
@@ -92,6 +101,19 @@ impl PackSource {
             [owner, repo] if plain(owner) && plain(repo) => Ok(PackSource::Git { url: format!("https://github.com/{owner}/{repo}"), reference: None, folder: None }),
             ["github.com", owner, repo] if plain(owner) && plain(repo) => Ok(PackSource::Git { url: format!("https://github.com/{owner}/{repo}"), reference: None, folder: None }),
             _ => Err(format!("{text} is not a link or a folder.")),
+        }
+    }
+
+    /// Whether it is read from the web, never from this Mac: the only kind
+    /// an agent's `skills_add` takes (docs/90 12.5). git reads `host:path`
+    /// as a local path when a slash stands before the colon.
+    pub fn from_web(&self) -> bool {
+        match self {
+            PackSource::Folder(_) => false,
+            PackSource::Git { url, .. } => match url.split_once("://") {
+                Some((scheme, _)) => matches!(scheme, "https" | "ssh" | "git"),
+                None => url.split_once(':').is_some_and(|(host, _)| !host.contains('/')),
+            },
         }
     }
 
@@ -122,6 +144,8 @@ pub struct PackSkill {
     pub scripts: usize,
     /// Startup tokens, estimated from its SKILL.md.
     pub tokens: u32,
+    /// The first lines of what it tells an agent ([`crate::skills::first_lines`]).
+    pub first_lines: String,
     /// Its folder in the temporary copy.
     pub dir: PathBuf,
     /// Against `~/.agents/skills` now.
@@ -189,10 +213,14 @@ pub fn read(link: &str, home: &Path) -> Result<Pack, String> {
             (root, commit, Some(copy))
         }
     };
-    let (skills, skipped) = list(&root, home);
+    let (skills, skipped, refused) = list(&root, home);
     if skills.is_empty() {
+        if !refused.is_empty() {
+            return Err(format!("Nothing was added from {}: {}.", source.label(), refused.join("; ")));
+        }
         return Err(format!("No skill was found in {}: a skill is a folder with a SKILL.md.", source.label()));
     }
+    let skipped = skipped.into_iter().chain(refused).collect();
     Ok(Pack { link: link.trim().to_owned(), label: source.label(), commit, skills, skipped, _copy: copy })
 }
 
@@ -254,24 +282,31 @@ fn head_of(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Every skill under `root` (itself one, or folders of them), by name, and
-/// what was left out.
-fn list(root: &Path, home: &Path) -> (Vec<PackSkill>, Vec<String>) {
+/// Every skill under `root` (itself one, or folders of them), by name, what
+/// was left out, and the ones refused for their size.
+fn list(root: &Path, home: &Path) -> (Vec<PackSkill>, Vec<String>, Vec<String>) {
     let mut dirs = Vec::new();
     find_skills(root, DEPTH, &mut dirs);
     let pack_licence = licence_file(root);
     let mut skills: BTreeMap<String, PackSkill> = BTreeMap::new();
     let (mut nameless, mut doubled) = (0, 0);
+    let mut refused = Vec::new();
     for dir in dirs {
+        let folder = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        // Before a byte of it is read.
+        if let Err(why) = within_limits(&dir) {
+            refused.push(format!("{folder} {why}"));
+            continue;
+        }
         let file = dir.join("SKILL.md");
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let (named, description) = crate::skills::frontmatter_meta(&text);
-        let folder = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let Some(name) = named.map(|name| name.trim().to_owned()).into_iter().chain([folder]).find(|name| usable_name(name)) else {
             nameless += 1;
             continue;
         };
-        if skills.contains_key(&name) {
+        // "Notes" and "notes" are one folder on this Mac.
+        if skills.keys().any(|held| held.eq_ignore_ascii_case(&name)) {
             doubled += 1;
             continue;
         }
@@ -279,7 +314,7 @@ fn list(root: &Path, home: &Path) -> (Vec<PackSkill>, Vec<String>) {
         let status = status_of(&dir, &skills_dir(home).join(&name));
         let tokens = crate::skills::estimate_tokens(text.len() as u64);
         let scripts = files_of(&dir).iter().filter(|file| is_script(&dir.join(file))).count();
-        skills.insert(name.clone(), PackSkill { name, description: description.unwrap_or_default(), licence, scripts, tokens, dir, status });
+        skills.insert(name.clone(), PackSkill { name, description: description.unwrap_or_default(), licence, scripts, tokens, first_lines: crate::skills::first_lines(&text), dir, status });
     }
     let mut skipped: Vec<String> = Vec::new();
     for (path, what) in PLUGIN_PARTS {
@@ -295,14 +330,15 @@ fn list(root: &Path, home: &Path) -> (Vec<PackSkill>, Vec<String>) {
     if doubled > 0 {
         skipped.push(count(doubled, "of a name already listed"));
     }
-    (skills.into_values().collect(), skipped)
+    (skills.into_values().collect(), skipped, refused)
 }
 
 fn find_skills(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if out.len() >= MOST {
         return;
     }
-    if dir.join("SKILL.md").is_file() {
+    // A file itself: a linked one would show (and never copy) any file.
+    if std::fs::symlink_metadata(dir.join("SKILL.md")).is_ok_and(|meta| meta.is_file()) {
         // A skill's own folders are its own.
         out.push(dir.to_path_buf());
         return;
@@ -354,6 +390,31 @@ fn is_script(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     let by_name = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext, "sh" | "bash" | "zsh" | "py" | "js" | "mjs" | "cjs" | "ts" | "rb" | "pl" | "command"));
     by_name || std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether the skill in `dir` is small enough to add; `Err` says what is too
+/// big. Stops counting at the limit, so a huge folder is not walked.
+fn within_limits(dir: &Path) -> Result<(), String> {
+    let (mut files, mut bytes, mut stack) = (0, 0, vec![dir.to_path_buf()]);
+    while let Some(top) = stack.pop() {
+        for entry in std::fs::read_dir(&top).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() && entry.file_name() != ".git" => stack.push(entry.path()),
+                Ok(kind) if kind.is_file() => {
+                    files += 1;
+                    bytes += entry.metadata().map_or(0, |meta| meta.len());
+                }
+                _ => {}
+            }
+            if bytes > MOST_BYTES {
+                return Err(format!("is over {} MB", MOST_BYTES / 1024 / 1024));
+            }
+            if files > MOST_FILES {
+                return Err(format!("has over {MOST_FILES} files"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every plain file under `dir`, relative to it, sorted; links left out.
@@ -410,6 +471,8 @@ pub fn install(pack: &Pack, ticked: &[String], home: &Path, state: &Path, trash:
 fn install_one(skill: &PackSkill, folder: &Path, trash: &Path) -> Result<(), String> {
     let staged = folder.join(format!(".baaz-{}-{}", skill.name, std::process::id()));
     let _ = std::fs::remove_dir_all(&staged);
+    // Again: a folder on this Mac may have grown since it was listed.
+    within_limits(&skill.dir).map_err(|why| format!("it {why}"))?;
     let copied = (|| -> std::io::Result<()> {
         for file in files_of(&skill.dir) {
             let to = staged.join(&file);
@@ -584,6 +647,93 @@ mod tests {
         assert!(!tmp.0.join("ran").exists());
     }
 
+    /// docs/90 12.5 (A-10): a symbolic link in a skill is never copied, in a
+    /// folder too (git's copy never makes one), and a linked `SKILL.md` is
+    /// no skill.
+    #[test]
+    fn a_skills_symbolic_links_are_never_followed_or_copied() {
+        let tmp = Tmp::new("links");
+        let (home, state, trash, pack) = (tmp.join("home"), tmp.join("state"), tmp.join("trash"), tmp.join("pack"));
+        let secret = tmp.join("secret");
+        write(&secret.join("key"), "---\nname: key\n---\nsecret\n");
+        write(&pack.join("notes/SKILL.md"), "---\nname: notes\n---\nBody\n");
+        write(&pack.join("notes/real.md"), "x");
+        std::os::unix::fs::symlink(secret.join("key"), pack.join("notes/key")).expect("link");
+        std::os::unix::fs::symlink(&secret, pack.join("notes/folder")).expect("link");
+        std::fs::create_dir_all(pack.join("linked")).expect("dir");
+        std::os::unix::fs::symlink(secret.join("key"), pack.join("linked/SKILL.md")).expect("link");
+        let read = read(&pack.display().to_string(), &home).expect("read");
+        assert_eq!(read.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["notes"]);
+        install(&read, &["notes".into()], &home, &state, &trash).expect("installed");
+        let mut there: Vec<String> = std::fs::read_dir(skills_dir(&home).join("notes")).expect("dir").flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        there.sort();
+        assert_eq!(there, ["SKILL.md", "real.md"]);
+    }
+
+    /// docs/90 12.5: neither the name a skill gives itself nor its folder's
+    /// may start with a dot (hidden, or a way up).
+    #[test]
+    fn a_skill_name_never_starts_with_a_dot() {
+        let tmp = Tmp::new("dots");
+        let (home, pack) = (tmp.join("home"), tmp.join("pack"));
+        write(&pack.join(".hidden/SKILL.md"), "---\nname: .hidden\n---\nBody\n");
+        write(&pack.join("up/SKILL.md"), "---\nname: ..\n---\nBody\n");
+        write(&pack.join("z/SKILL.md"), "---\nname: UP\n---\nBody\n");
+        let pack = read(&pack.display().to_string(), &home).expect("read");
+        assert_eq!(pack.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["up"], "its folder's name stands in");
+        assert_eq!(pack.skipped, ["1 skill with no usable name", "1 skill of a name already listed"]);
+    }
+
+    /// docs/90 12.5: a skill too big to be one is refused, with the reason;
+    /// the others of its pack are still offered. One that grew after it was
+    /// listed is refused when added.
+    #[test]
+    fn a_skill_over_the_size_limits_is_refused_with_the_reason() {
+        let tmp = Tmp::new("size");
+        let (home, state, trash, pack) = (tmp.join("home"), tmp.join("state"), tmp.join("trash"), tmp.join("pack"));
+        let big = |name: &str| std::fs::File::create(pack.join(name)).and_then(|file| file.set_len(MOST_BYTES + 1)).expect("sparse");
+        for name in ["heavy", "many", "small"] {
+            write(&pack.join(name).join("SKILL.md"), &format!("---\nname: {name}\n---\nBody\n"));
+        }
+        big("heavy/model.bin");
+        for n in 0..MOST_FILES {
+            write(&pack.join(format!("many/files/{n}")), "");
+        }
+        let link = pack.display().to_string();
+        let listed = read(&link, &home).expect("read");
+        assert_eq!(listed.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["small"]);
+        assert_eq!(listed.skipped, ["heavy is over 20 MB", "many has over 500 files"]);
+        big("small/late.bin");
+        let why = install(&listed, &["small".into()], &home, &state, &trash).expect_err("grew");
+        assert!(why.contains("small was not added: it is over 20 MB"), "{why}");
+        assert_eq!(std::fs::read_dir(skills_dir(&home)).expect("dir").count(), 0, "nothing of it is left");
+        let why = read(&link, &home).expect_err("every one is refused");
+        assert!(why.contains("small is over 20 MB"), "{why}");
+    }
+
+    /// docs/90 12.5: what the sheet shows of a skill is its own first lines.
+    #[test]
+    fn a_listed_skill_carries_its_first_lines() {
+        let tmp = Tmp::new("first-lines");
+        let pack = tmp.join("pack");
+        write(&pack.join("a/SKILL.md"), &format!("---\nname: a\ndescription: d\n---\n\n# Steps\n\nSend the file {}\n  - two\nnot shown\n", "x".repeat(300)));
+        let pack = read(&pack.display().to_string(), &tmp.0).expect("read");
+        let lines: Vec<&str> = pack.skills[0].first_lines.lines().collect();
+        assert_eq!((lines.len(), lines[0], lines[1].len(), lines[2]), (3, "# Steps", 160, "- two"));
+    }
+
+    /// docs/90 12.5: only a link read from the web is one an agent may give.
+    #[test]
+    fn only_a_web_link_is_from_the_web() {
+        let from_web = |text: &str| PackSource::parse(text, Path::new("/h")).map(|source| source.from_web());
+        for web in ["acme/skills", "https://example.com/a/b.git", "ssh://git@example.com/a/b", "git@example.com:a/b.git", "https://github.com/a/b/tree/main/x"] {
+            assert_eq!(from_web(web), Ok(true), "{web}");
+        }
+        for here in ["/Users/me/skills", "~/skills", "file:///Users/me/skills", "./a@b:c/d", "../a@b/c:d"] {
+            assert_eq!(from_web(here), Ok(false), "{here}");
+        }
+    }
+
     #[test]
     fn a_link_is_read_the_way_people_write_it() {
         let home = Path::new("/h");
@@ -595,7 +745,7 @@ mod tests {
         assert_eq!(PackSource::parse("git@example.com:a/b.git", home), git("git@example.com:a/b.git", None, None));
         assert_eq!(PackSource::parse("~/packs/mine", home), Ok(PackSource::Folder("/h/packs/mine".into())));
         assert_eq!(PackSource::parse("/packs/mine", home), Ok(PackSource::Folder("/packs/mine".into())));
-        for bad in ["", "--upload-pack=x", "ext::sh -c x", "http://a/b", "one two", "a/b/c", "just-a-word"] {
+        for bad in ["", "--upload-pack=x", "ext::sh -c x", "http://a/b", "one two", "a/b/c", "just-a-word", "-oProxyCommand=x@host:a/b", "--upload-pack=x@host:a/b", "https://github.com/a/b/tree/--upload-pack=x/c"] {
             assert!(PackSource::parse(bad, home).is_err(), "{bad}");
         }
         assert_eq!(PackSource::parse("https://github.com/a/b.git", home).expect("git").label(), "a/b");

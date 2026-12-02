@@ -1,4 +1,6 @@
-//! docs/90 4.4: `skills_add` and the link sheet, end to end over a folder.
+//! docs/90 4.4: `skills_add` and the link sheet, end to end over a folder
+//! (an agent's own call takes web links only, docs/90 12.5, so the sheet is
+//! opened past that check here: a test reads nothing from the web).
 //! Tests keep the "home" inside their own state dir: nothing here can write
 //! the person's `~/.agents`.
 
@@ -13,6 +15,15 @@ fn sheet(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> Opti
         SkillsDialog::Link(LinkSheet::Pick { pack, ticked }) => Some((pack.skills.iter().map(|skill| skill.name.clone()).collect(), ticked.clone())),
         _ => None,
     })
+}
+
+/// An ask for the folder `source`, as `skills_add` opens it for a link.
+fn folder_ask(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, session: &str, root: &std::path::Path, source: &str) -> std::sync::mpsc::Receiver<String> {
+    let (reply, rx) = std::sync::mpsc::channel();
+    let call = crate::terminal::service::PaneCall { tool: "skills_add".into(), session: session.into(), root: root.to_path_buf(), params: serde_json::json!({}), id: serde_json::json!(1), reply };
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.open_link_ask(call, source.to_owned(), cx)));
+    vc.run_until_parked();
+    rx
 }
 
 /// The agent's call opens the sheet over its session and waits; nothing is
@@ -32,12 +43,19 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
         std::fs::write(pack.join(name).join("SKILL.md"), format!("---\nname: {name}\ndescription: The {name} skill\n---\n{body}\n")).expect("skill");
     }
     let shared = crate::store::support_dir().join("home/.agents/skills");
-    let source = serde_json::json!({"source": pack.to_string_lossy()});
+    let source = pack.to_string_lossy().into_owned();
 
     let refused = reply(&pane_call(&baaz, vc, &lead, &root, "skills_add", serde_json::json!({"source": "just words here"})));
     assert_eq!(refused["ok"], false, "{refused}");
 
-    let waiting = pane_call(&baaz, vc, &lead, &root, "skills_add", source.clone());
+    // docs/90 12.5: a folder on this Mac is the person's to name.
+    for here in [source.clone(), "~/skills".to_owned(), format!("file://{source}")] {
+        let refused = reply(&pane_call(&baaz, vc, &lead, &root, "skills_add", serde_json::json!({"source": here})));
+        assert!(refused["ok"] == false && refused.to_string().contains("not a folder on this Mac"), "{refused}");
+    }
+    assert!(!vc.update(|_, cx| baaz.read(cx).skills_open(cx)), "nothing opened for them");
+
+    let waiting = folder_ask(&baaz, vc, &lead, &root, &source);
     for _ in 0..200 {
         if sheet(&baaz, vc).is_some() {
             break;
@@ -73,7 +91,7 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
     assert!(!vc.update(|_, cx| baaz.read(cx).skills_open(cx)), "back on the session");
 
     // Closed without adding.
-    let waiting = pane_call(&baaz, vc, &lead, &root, "skills_add", source.clone());
+    let waiting = folder_ask(&baaz, vc, &lead, &root, &source);
     vc.update(|_, cx| page.update(cx, |page, cx| page.close_skills_dialog(cx)));
     assert_eq!(reply(&waiting)["result"]["declined"], true);
     // Another session's agent never takes the screen.
@@ -81,7 +99,7 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Work", "title": "other"})));
     let other = out["result"]["session"].as_str().expect("a session").to_owned();
     vc.run_until_parked();
-    let refused = reply(&pane_call(&baaz, vc, &other, &root, "skills_add", source));
+    let refused = reply(&pane_call(&baaz, vc, &other, &root, "skills_add", serde_json::json!({"source": "acme/skills"})));
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(sheet(&baaz, vc).is_none() && !vc.update(|_, cx| baaz.read(cx).skills_open(cx)));
     cleanup(&root, state);

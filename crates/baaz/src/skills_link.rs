@@ -100,7 +100,7 @@ fn library_row(skill: &skill_packs::PackSkill, ticked: bool) -> ImportRow {
         ImportStatus::Replaces => LibraryImportStatus::Replaces,
         ImportStatus::Installed => LibraryImportStatus::Installed,
     };
-    let row = ImportRow::new(skill.name.clone(), skill.name.clone(), format!("{licence}{scripts} · {words}"), status, format_tokens(skill.tokens), skill.tokens);
+    let row = ImportRow::new(skill.name.clone(), skill.name.clone(), format!("{licence}{scripts} · {words}"), status, format_tokens(skill.tokens), skill.tokens).excerpt(skill.first_lines.clone());
     if ticked { row } else { row.unchecked() }
 }
 
@@ -288,9 +288,22 @@ impl Harness {
     /// looking at, so another one never takes the screen.
     pub(crate) fn skills_add_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let source = call.params.get("source").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
-        if let Err(why) = skill_packs::PackSource::parse(&source, &places().0) {
-            return call.answer(Err(why));
+        match skill_packs::PackSource::parse(&source, &places().0) {
+            Err(why) => return call.answer(Err(why)),
+            // docs/90 12.5: an agent names no folder on this Mac; the person
+            // may, in the same sheet.
+            Ok(from) if !from.from_web() => {
+                return call.answer(Err(format!(
+                    "skills_add takes a link on the web (https://…, git@host:owner/repo, owner/repo), not a folder on this Mac. If the person wants {source}, they can add it: Skills › Add skill › {TITLE}"
+                )))
+            }
+            Ok(_) => {}
         }
+        self.open_link_ask(call, source, cx);
+    }
+
+    /// The sheet for a `source` already checked; the call waits on it.
+    pub(crate) fn open_link_ask(&mut self, call: PaneCall, source: String, cx: &mut Context<Self>) {
         if self.session_in_front(cx).as_deref() != Some(call.session.as_str()) {
             return call.answer(Err(format!("the person is looking at another session, so the sheet was not opened. Ask them to add it themselves: Skills › Add skill › {TITLE}, with {source}")));
         }
@@ -312,21 +325,34 @@ impl Harness {
 #[cfg(feature = "probe")]
 /// What the `skills:link` capture draws: a pack's sheet, read from nothing.
 pub(crate) fn fixture_sheet() -> LinkSheet {
-    let skill = |name: &str, description: &str, licence: &str, scripts: usize, tokens: u32, status: ImportStatus| skill_packs::PackSkill {
+    let skill = |name: &str, description: &str, licence: &str, scripts: usize, tokens: u32, status: ImportStatus, first_lines: &str| skill_packs::PackSkill {
         name: name.into(),
         description: description.into(),
         licence: licence.into(),
         scripts,
         tokens,
+        first_lines: first_lines.into(),
         dir: PathBuf::new(),
         status,
     };
     let skills = vec![
-        skill("changelog", "Write the changelog entry for what changed since the last tag.", "MIT", 0, 420, ImportStatus::New),
-        skill("release-notes", "Turn merged pull requests into release notes people can read.", "MIT", 2, 980, ImportStatus::Replaces),
-        skill("review-pr", "Review a pull request against the project's own rules.", "Apache 2.0", 0, 1310, ImportStatus::Installed),
-        skill("spellcheck", "", "", 1, 160, ImportStatus::New),
+        skill("changelog", "Write the changelog entry for what changed since the last tag.", "MIT", 0, 420, ImportStatus::New, "# Changelog\nRead every commit since the last tag and group the changes by what a person would notice, then write one line for each of them.\nNever mention internal refactors."),
+        skill("release-notes", "Turn merged pull requests into release notes people can read.", "MIT", 2, 980, ImportStatus::Replaces, "Run scripts/collect.sh first.\nGroup the pull requests by label."),
+        skill("review-pr", "Review a pull request against the project's own rules.", "Apache 2.0", 0, 1310, ImportStatus::Installed, "# Reviewing"),
+        skill("spellcheck", "", "", 1, 160, ImportStatus::New, ""),
     ];
     let pack = Pack::listed("acme/skills", "acme/skills", "4f2c9ab0d1e2", skills, vec!["hooks".into(), "MCP servers".into()]);
     LinkSheet::Pick { pack: Arc::new(pack), ticked: vec!["changelog".into(), "release-notes".into()] }
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    /// docs/90 12.5: the sheet's row says what the skill tells an agent, in
+    /// the skill's own words.
+    #[test]
+    fn a_row_shows_the_skills_first_lines() {
+        let super::LinkSheet::Pick { pack, .. } = super::fixture_sheet() else { panic!("a listed pack") };
+        let row = super::library_row(&pack.skills[1], true);
+        assert_eq!(row.excerpt.as_ref(), "Run scripts/collect.sh first.\nGroup the pull requests by label.");
+    }
 }

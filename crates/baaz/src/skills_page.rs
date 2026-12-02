@@ -223,6 +223,8 @@ pub struct ImportDialogRow {
     pub tokens: u32,
     /// The candidate's SKILL.md on disk, for the per-skill `install`.
     pub source_path: String,
+    /// The first lines of what it tells an agent ([`skills::first_lines`]).
+    pub first_lines: String,
     /// New / Replaces yours / Already installed.
     pub status: skills::ImportStatus,
     /// Picked for import. Installed rows are never picked.
@@ -254,7 +256,8 @@ impl ImportDialogRow {
             status,
             format_tokens(self.tokens),
             self.tokens,
-        );
+        )
+        .excerpt(self.first_lines.clone());
         if self.checked { row } else { row.unchecked() }
     }
 }
@@ -352,6 +355,7 @@ pub fn fixture_import_rows() -> Vec<ImportDialogRow> {
             description: "Spec-anchored orchestration for long-running coding projects.".to_owned(),
             tokens: 640,
             source_path: "/tmp/k3-fixture/decoction/SKILL.md".to_owned(),
+            first_lines: "# Decoction\nGrill the person until the spec has no open question, then freeze it.\nPlan the tasks from the spec.".to_owned(),
             status: skills::ImportStatus::New,
             checked: true,
         },
@@ -360,6 +364,7 @@ pub fn fixture_import_rows() -> Vec<ImportDialogRow> {
             description: "Plan work, hand the implementation to an implementor, verify it.".to_owned(),
             tokens: 1120,
             source_path: "/tmp/k3-fixture/relay/SKILL.md".to_owned(),
+            first_lines: "Plan, hand over, verify, report.".to_owned(),
             status: skills::ImportStatus::Replaces,
             checked: true,
         },
@@ -368,6 +373,7 @@ pub fn fixture_import_rows() -> Vec<ImportDialogRow> {
             description: "Mandatory preflight for web frontend visual design.".to_owned(),
             tokens: 470,
             source_path: "/tmp/k3-fixture/taste/SKILL.md".to_owned(),
+            first_lines: "".to_owned(),
             status: skills::ImportStatus::Installed,
             checked: false,
         },
@@ -1361,6 +1367,7 @@ impl SkillsPage {
                                 name: candidate.name,
                                 description: candidate.description,
                                 tokens: candidate.tokens,
+                                first_lines: std::fs::read_to_string(&candidate.source_path).map(|text| skills::first_lines(&text)).unwrap_or_default(),
                                 source_path: candidate.source_path,
                                 status,
                                 checked: !matches!(status, skills::ImportStatus::Installed),

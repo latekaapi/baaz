@@ -577,6 +577,14 @@ pub fn validate_skill(program: &str, dir: &std::path::Path) -> Result<String, St
     }
 }
 
+/// The first lines of what a SKILL.md tells an agent: three lines of its
+/// body that say something, each cut at 160 characters. What the person
+/// reads before adding it (docs/90 12.5).
+pub fn first_lines(text: &str) -> String {
+    let lines: Vec<String> = strip_frontmatter(text).lines().map(str::trim).filter(|line| !line.is_empty()).take(3).map(|line| line.chars().take(160).collect()).collect();
+    lines.join("\n")
+}
+
 /// Strip YAML frontmatter (`---` … `---`) from a SKILL.md body, for the
 /// detail pane's rendered section (D60).
 pub fn strip_frontmatter(body: &str) -> &str {

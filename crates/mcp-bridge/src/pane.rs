@@ -97,13 +97,13 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "skills_add",
-            "Add skills for every agent (Claude Code, Codex, Muse …) from a git repository, a GitHub folder, owner/repo or a \
-             folder on this Mac — use this instead of a plugin install, an installer command, or writing a skills folder \
+            "Add skills for every agent (Claude Code, Codex, Muse …) from a git repository, a GitHub folder or owner/repo on \
+             the web, not a folder on this Mac — use this instead of a plugin install, an installer command, or writing a skills folder \
              yourself. Baaz lists what it holds and the person ticks what they want; the answer says which were added, or that \
              they declined. Use for \"install this skill\", \"add these skills so all my agents can use them\", \"get the X \
              skill from this repo\". Waits for the person.",
             json!({"type": "object", "required": ["source"], "properties": {
-                "source": {"type": "string", "description": "https://…, git@host:owner/repo, owner/repo, or a folder's absolute path."},
+                "source": {"type": "string", "description": "https://…, git@host:owner/repo or owner/repo."},
             }}),
         ),
     ]
