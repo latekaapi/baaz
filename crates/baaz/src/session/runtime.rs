@@ -250,9 +250,10 @@ pub struct SessionRuntime {
     /// The newest muse mode pick made while another was on the wire —
     /// latest wins, an earlier waiting pick is dropped.
     pub(super) mode_pick_queued: Option<PermissionMode>,
-    /// The Claude Code chip's pre-first-turn seed, resolved once: it reads
-    /// up to four files, and the composer asks for it on every frame.
-    pub(super) claude_seed_label: std::cell::OnceCell<SharedString>,
+    /// The model the person's own setup names for a Claude Code session with
+    /// no pick, resolved once: it reads up to three files, and the composer
+    /// asks for it on every frame ([`Self::chip_model_id`]).
+    pub(super) claude_named_model: std::cell::OnceCell<Option<String>>,
     /// The last model a finished turn reported on the provider lane, in
     /// arrival order: replayed history's footers land here first, so a
     /// reopened session's chip names the session's model instead of the
@@ -567,7 +568,7 @@ impl SessionRuntime {
             pending_model: None,
             mode_pick_in_flight: false,
             mode_pick_queued: None,
-            claude_seed_label: std::cell::OnceCell::new(),
+            claude_named_model: std::cell::OnceCell::new(),
             history_model: None,
             codex_efforts: HashMap::new(),
             claude_efforts: HashMap::new(),

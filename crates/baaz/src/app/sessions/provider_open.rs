@@ -71,7 +71,7 @@ fn provider_open_work(
     // `model` is `None` unless the provider's thread takes its model at
     // its start ([`thread_start_model`]): there it is the model the
     // session will use, so its first turn is no model switch. Elsewhere the
-    // chip's display seed (env, `claude` settings, the last reported model)
+    // model the chip reads from the person's setup (env, `claude` settings)
     // never reaches the child — no `--model` flag without a pick — so the
     // CLI resolves its own default exactly as before.
     // A session in one of Baaz's worktrees starts its child with the
@@ -165,22 +165,6 @@ pub(crate) fn names_the_default(provider_id: ProviderId, model: &str) -> bool {
 /// so the CLI resolves its own default.
 fn thread_start_model(provider_id: ProviderId, model: Option<String>) -> Option<String> {
     model.filter(|model| !model.is_empty() && provider_id.has(provider::ProviderTrait::ModelAtThreadStart))
-}
-
-/// Whether a finished turn's model report seeds the next fresh Claude
-/// Code session's display-only chip: Claude Code reports only, and never
-/// an internal Haiku sub-call's (see
-/// [`crate::providers::claude_code_report_matches_session`]) — persisting
-/// that would paint every future fresh chip with a model nobody picked.
-/// The `ProviderTurnFinished` arm persists through here, so this is the
-/// call site's whole seed decision in pure form.
-pub(crate) fn should_seed_claude_code_model(
-    provider_kind: ProviderId,
-    report: &str,
-    known: &str,
-) -> bool {
-    provider_kind == ProviderId::ClaudeCode
-        && crate::providers::claude_code_report_matches_session(report, known)
 }
 
 impl Harness {

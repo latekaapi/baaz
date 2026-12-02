@@ -24,7 +24,6 @@ mod undo;
 #[cfg(feature = "probe")]
 mod steps;
 
-use provider_open::*;
 pub(crate) use baaz_core::lifecycle::HandoffState;
 /// The open/switch/replace state machine ([`baaz_core::lifecycle`]) over
 /// this app's drafts.

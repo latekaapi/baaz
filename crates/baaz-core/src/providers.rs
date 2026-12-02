@@ -724,65 +724,12 @@ pub struct SuppliedModel {
     pub detail: &'static str,
 }
 
-/// The model a fresh Claude Code session runs on when nothing else says
-/// otherwise (V1): the CLI's out-of-box default, matching the supplied
-/// list's standing first row. The chip reads this before the first turn
-/// so a new session names a model, never the provider — see
-/// [`claude_code_seed_model`], which outranks this with the operator's own
-/// settings and the last reported model before falling back here.
-pub fn claude_code_default_model() -> &'static str {
-    "sonnet"
-}
-
-/// The file holding the last model a Claude Code init/result frame
-/// reported on this machine, inside Baaz's own state dir.
-const CLAUDE_CODE_LAST_MODEL_FILE: &str = "claude-code-last-model.json";
-
-/// What the state dir remembers: the last reported Claude Code model.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-struct LastClaudeCodeModel {
-    /// The wire model id, as the frame reported it.
-    #[serde(default)]
-    model: String,
-}
-
-/// Where the last reported Claude Code model lives: one small JSON file in
-/// Baaz's own store, beside `provider.json`. Every read is best-effort;
-/// every write is atomic.
-fn claude_code_last_model_path() -> std::path::PathBuf {
-    crate::store::support_dir().join(CLAUDE_CODE_LAST_MODEL_FILE)
-}
-
-/// The last model a Claude Code init/result frame reported on this
-/// machine, as [`write_claude_code_last_reported_model`] stored it. `None`
-/// when nothing was ever reported, the file names no model, or this is a
-/// deterministic capture.
-pub fn read_claude_code_last_reported_model() -> Option<String> {
-    if crate::runtime::state_isolated() {
-        return None;
-    }
-    let stored: LastClaudeCodeModel = crate::store::read_json(&claude_code_last_model_path());
-    let model = stored.model.trim().to_owned();
-    if model.is_empty() { None } else { Some(model) }
-}
-
-/// Remember the last model a Claude Code session reported. Best-effort: a
-/// store that cannot be written loses the seed, never the session. A
-/// deterministic capture never writes, and neither does a report of the
-/// model already stored: the read is cheaper than the atomic write it
-/// saves on every settle (docs/81 A F14).
-pub fn write_claude_code_last_reported_model(model: &str) {
-    if crate::runtime::state_isolated() {
-        return;
-    }
-    let model = model.trim();
-    if model.is_empty() || read_claude_code_last_reported_model().as_deref() == Some(model) {
-        return;
-    }
-    if let Ok(text) = serde_json::to_string(&LastClaudeCodeModel { model: model.to_owned() }) {
-        let _ = crate::store::write_atomic(&claude_code_last_model_path(), text.as_bytes());
-    }
-}
+/// What the chip reads for a Claude Code session nothing names a model for:
+/// the CLI's own default, in the words its catalog gives that row. The same
+/// words before the child's catalog lands and after it, so a fresh start
+/// reads one thing every time (docs/90 11.2, F-006: it read "Sonnet", a
+/// guess, until the catalog answered).
+pub const CLAUDE_CODE_DEFAULT_LABEL: &str = "Default (recommended)";
 
 /// The `ANTHROPIC_MODEL` seed: the env var the CLI itself honours. Empty
 /// or whitespace-only means unset — there is no empty-named model.
@@ -831,26 +778,18 @@ pub fn claude_code_settings_model(
     seed
 }
 
-/// The chip's pre-first-turn model for a Claude Code session with no
-/// stored pick: `ANTHROPIC_MODEL`, then `claude` settings, then the last
-/// model an init/result frame reported on this machine, then `"sonnet"`.
+/// The model the person's own setup names for a Claude Code session with no
+/// pick: `ANTHROPIC_MODEL`, then the `claude` settings. `None` when neither
+/// does: the CLI's default runs ([`CLAUDE_CODE_DEFAULT_LABEL`]). What other
+/// sessions last ran on never counts: it is not what this one will run.
 ///
 /// Display-only: the session's own stored pick (pending, fold, history,
-/// catalog) outranks all of this in the view, and none of this reaches
-/// the child's argv — a session the person never picked a model for still
-/// spawns with no `--model` flag, letting the CLI resolve its own
-/// default exactly as before.
-pub fn claude_code_seed_model(workspace: Option<&std::path::Path>) -> String {
-    if let Some(model) = claude_code_env_model() {
-        return model;
-    }
-    if let Some(model) = claude_code_settings_model(None, workspace) {
-        return model;
-    }
-    if let Some(model) = read_claude_code_last_reported_model() {
-        return model;
-    }
-    claude_code_default_model().to_owned()
+/// the catalog's active row) outranks this in the view, and none of it
+/// reaches the child's argv — a session the person never picked a model
+/// for still spawns with no `--model` flag, letting the CLI resolve its
+/// own default exactly as before.
+pub fn claude_code_named_model(workspace: Option<&std::path::Path>) -> Option<String> {
+    claude_code_env_model().or_else(|| claude_code_settings_model(None, workspace))
 }
 
 /// A hermetic `HOME` + `BAAZ_STATE_DIR` for tests that read the seed:
@@ -1101,21 +1040,6 @@ pub fn claude_code_is_subcall_report(report: &str, pick: Option<&str>) -> bool {
     }
     pick.map(str::trim)
         .is_some_and(|pick| !pick.is_empty() && !claude_code_is_haiku_model(pick))
-}
-
-/// Whether a Claude Code turn report may seed future sessions' chips:
-/// always, except an internal sub-call's (see
-/// [`claude_code_is_subcall_report`]) — persisting that would paint
-/// every future fresh chip with a model nobody picked. A placeholder or
-/// empty report never seeds, and with nothing known the report is the
-/// best truth available. Unknown ids always seed: unknown is never a
-/// sub-call.
-pub fn claude_code_report_matches_session(report: &str, known: &str) -> bool {
-    if !claude_code_is_model_id(report) {
-        return false;
-    }
-    let known = known.trim();
-    !claude_code_is_subcall_report(report, if known.is_empty() { None } else { Some(known) })
 }
 
 // ------------------------------------------------- fork
@@ -1486,84 +1410,36 @@ mod tests {
         assert!(!claude_code_is_subcall_report("", Some("opus")));
     }
 
-    /// Q2b: a sub-call's report never seeds a future chip, while any
-    /// other report does — a Sonnet fallback under a picked Opus seeds
-    /// as before Q2, with nothing known the report is the best truth
-    /// available, and an empty or placeholder report never seeds.
     #[test]
-    fn a_subcall_report_never_seeds_the_chip() {
-        assert!(claude_code_report_matches_session("claude-opus-5[1m]", "opus"));
-        assert!(claude_code_report_matches_session("claude-sonnet-4-5-20250822", "opus"));
-        assert!(claude_code_report_matches_session("future-model-9", "opus"));
-        assert!(claude_code_report_matches_session(
-            "claude-haiku-4-5-20251001",
-            "claude-haiku-4-5-20251001"
-        ));
-        assert!(!claude_code_report_matches_session("claude-haiku-4-5-20251001", "opus"));
-        assert!(claude_code_report_matches_session("claude-haiku-4-5-20251001", ""));
-        assert!(!claude_code_report_matches_session("", "opus"));
-        assert!(!claude_code_report_matches_session("<synthetic>", "opus"));
-        assert!(!claude_code_report_matches_session("  <synthetic>  ", ""));
-    }
-
-    #[test]
-    fn claude_code_seed_prefers_env_over_everything() {
+    fn claude_code_named_model_prefers_env_over_everything() {
         let sandbox = TestEnvSandbox::enter("env");
         sandbox.write_home_settings("haiku");
-        write_claude_code_last_reported_model("claude-opus-5[1m]");
         std::env::set_var("ANTHROPIC_MODEL", "opus");
-        assert_eq!(claude_code_seed_model(None), "opus");
+        assert_eq!(claude_code_named_model(None).as_deref(), Some("opus"));
         // Whitespace-only env is unset — there is no empty-named model —
         // so the next rung answers instead.
         std::env::set_var("ANTHROPIC_MODEL", "   ");
-        assert_eq!(claude_code_seed_model(None), "haiku");
+        assert_eq!(claude_code_named_model(None).as_deref(), Some("haiku"));
     }
 
     #[test]
-    fn claude_code_seed_reads_settings_with_workspace_precedence() {
+    fn claude_code_named_model_reads_settings_with_workspace_precedence() {
         let sandbox = TestEnvSandbox::enter("settings");
-        // Nothing anywhere: the out-of-box default, as today.
-        assert_eq!(claude_code_seed_model(None), "sonnet");
+        // Nothing anywhere: nothing is named, the CLI's default runs.
+        assert_eq!(claude_code_named_model(None), None);
         // The global file seeds the chip.
         sandbox.write_home_settings("opus");
-        assert_eq!(claude_code_seed_model(None), "opus");
+        assert_eq!(claude_code_named_model(None).as_deref(), Some("opus"));
         // The workspace file overrides the global one, and the local
         // file overrides both — the CLI's own precedence.
         let workspace = sandbox.state_dir().join("work");
         std::fs::create_dir_all(&workspace).expect("workspace");
         sandbox.write_workspace_settings(&workspace, "settings.json", "haiku");
-        assert_eq!(claude_code_seed_model(Some(&workspace)), "haiku");
+        assert_eq!(claude_code_named_model(Some(&workspace)).as_deref(), Some("haiku"));
         // A session elsewhere still reads the global seed.
-        assert_eq!(claude_code_seed_model(None), "opus");
+        assert_eq!(claude_code_named_model(None).as_deref(), Some("opus"));
         sandbox.write_workspace_settings(&workspace, "settings.local.json", "sonnet");
-        assert_eq!(claude_code_seed_model(Some(&workspace)), "sonnet");
-    }
-
-    #[test]
-    fn claude_code_seed_falls_back_to_the_last_reported_model() {
-        // Named for its `Drop`: nothing is read through it, but it owns
-        // the temp HOME / state dir and the env lock while this runs.
-        let _sandbox = TestEnvSandbox::enter("last");
-        assert_eq!(read_claude_code_last_reported_model(), None);
-        write_claude_code_last_reported_model("claude-opus-5[1m]");
-        assert_eq!(
-            read_claude_code_last_reported_model().as_deref(),
-            Some("claude-opus-5[1m]")
-        );
-        assert_eq!(claude_code_seed_model(None), "claude-opus-5[1m]");
-        assert_eq!(claude_code_model_label(&claude_code_seed_model(None)), "Opus 5 · 1M");
-        // The hermeticity rule the other stores follow: a deterministic
-        // capture neither reads nor writes the owner's last model.
-        std::env::set_var("BAAZ_DETERMINISTIC", "1");
-        assert_eq!(read_claude_code_last_reported_model(), None);
-        assert_eq!(claude_code_seed_model(None), "sonnet");
-        write_claude_code_last_reported_model("opus");
-        std::env::remove_var("BAAZ_DETERMINISTIC");
-        assert_eq!(
-            read_claude_code_last_reported_model().as_deref(),
-            Some("claude-opus-5[1m]"),
-            "the capture wrote nothing over the owner's seed"
-        );
+        assert_eq!(claude_code_named_model(Some(&workspace)).as_deref(), Some("sonnet"));
     }
 
     /// docs/81 B S-2: an id no registered provider answers to is an

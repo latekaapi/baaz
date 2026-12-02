@@ -587,22 +587,6 @@ impl Harness {
         // record and byline move here — one row, never a relist.
         let provider_kind = runtime.read(cx).provider_kind();
         let provider = provider_kind.as_str().to_owned();
-        // A Claude Code report seeds the next fresh session's
-        // chip: display-only (the argv never sees it — see
-        // `claude_code_seed_model`), persisted beside the other
-        // stores with their hermeticity rule.
-        // ...except an internal sub-call's (see
-        // `should_seed_claude_code_model`): only a Haiku report
-        // against a non-Haiku pick is ever dropped — any other
-        // report updates the seed as before. Of a batch, the last
-        // report that seeds is the one a turn-by-turn settle left
-        // standing, and the write compares before it writes.
-        let known = runtime.read(cx).model_id();
-        if let Some((_, meta)) =
-            turns.iter().rev().find(|(_, meta)| should_seed_claude_code_model(provider_kind, &meta.model, &known))
-        {
-            crate::providers::write_claude_code_last_reported_model(&meta.model);
-        }
         let cursor = runtime.read(cx).last_cursor();
         // A compaction (docs/85 10.4) is ledgered as one, and is nobody's
         // turn: it counts no exchange, lands no byline or title, and —

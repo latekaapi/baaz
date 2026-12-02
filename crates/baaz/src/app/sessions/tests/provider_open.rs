@@ -2,65 +2,6 @@
 
 use super::*;
 
-/// Q2b: the seed decision at the `ProviderTurnFinished` call site —
-/// through [`should_seed_claude_code_model`], not just the providers
-/// helper. A Sonnet fallback under a picked Opus seeds (chip and seed
-/// update as before Q2); a Haiku report under a picked Opus never
-/// does; a Haiku pick's own Haiku report does; other providers never
-/// seed; and a `true` decision persists through the same write the
-/// call site uses.
-#[test]
-fn lifecycle_seed_decision_drops_only_the_subcall() {
-    use crate::providers::ProviderId;
-
-    assert!(should_seed_claude_code_model(
-        ProviderId::ClaudeCode,
-        "claude-sonnet-4-5-20250822",
-        "opus"
-    ));
-    assert!(should_seed_claude_code_model(
-        ProviderId::ClaudeCode,
-        "claude-3-5-sonnet-20241022",
-        "opus"
-    ));
-    assert!(!should_seed_claude_code_model(
-        ProviderId::ClaudeCode,
-        "claude-haiku-4-5-20251001",
-        "opus"
-    ));
-    assert!(should_seed_claude_code_model(
-        ProviderId::ClaudeCode,
-        "claude-haiku-4-5-20251001",
-        "haiku"
-    ));
-    assert!(!should_seed_claude_code_model(ProviderId::Muse, "claude-sonnet-4-5", "opus"));
-    assert!(!should_seed_claude_code_model(ProviderId::ClaudeCode, "<synthetic>", "opus"));
-    assert!(!should_seed_claude_code_model(ProviderId::ClaudeCode, "", "opus"));
-
-    let _sandbox = crate::providers::TestEnvSandbox::enter("lifecycle-seed");
-    let report = "claude-sonnet-4-5-20250822";
-    if should_seed_claude_code_model(ProviderId::ClaudeCode, report, "opus") {
-        crate::providers::write_claude_code_last_reported_model(report);
-    }
-    assert_eq!(
-        crate::providers::read_claude_code_last_reported_model().as_deref(),
-        Some(report),
-        "a fallback report persists the seed"
-    );
-    if should_seed_claude_code_model(
-        ProviderId::ClaudeCode,
-        "claude-haiku-4-5-20251001",
-        "opus",
-    ) {
-        crate::providers::write_claude_code_last_reported_model("claude-haiku-4-5-20251001");
-    }
-    assert_eq!(
-        crate::providers::read_claude_code_last_reported_model().as_deref(),
-        Some(report),
-        "a dropped sub-call persists nothing"
-    );
-}
-
 #[gpui::test]
 fn picking_a_non_muse_provider_opens_a_lane_and_starts_no_muse_session(
     cx: &mut gpui::TestAppContext,

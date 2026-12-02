@@ -314,13 +314,13 @@ impl SessionView {
 
 impl SessionRuntime {
     /// The model menu's checked row: the row equal to the chip's
-    /// [`SessionRuntime::model_id`]. `None` when nothing matches — an empty
+    /// [`SessionRuntime::chip_model_id`]. `None` when nothing matches — an empty
     /// chip, or a chip the catalog omits — so the menu checks nothing
     /// rather than the catalog's `is_active` row (or the first row, before
     /// any catalog folds). The caller maps `None` past the last row, which
     /// no row equals, so no check is drawn and the keyboard still wraps.
     pub(super) fn model_menu_checked(&self) -> Option<usize> {
-        let id = self.model_id();
+        let id = self.chip_model_id();
         if id.is_empty() {
             return None;
         }

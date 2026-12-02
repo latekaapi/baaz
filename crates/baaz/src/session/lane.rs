@@ -4319,7 +4319,7 @@ mod tests {
         use aui_protocol::{Block, Delta, Turn, TurnMeta};
 
         // The sandbox seeds nothing, so the pre-history chip reads the
-        // supplied default rather than whatever this machine runs.
+        // CLI default rather than whatever this machine runs.
         let _sandbox = crate::providers::TestEnvSandbox::enter("lane-reopen");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
@@ -4328,7 +4328,7 @@ mod tests {
         vc.update(|_, cx| {
             assert_eq!(
                 view.read(cx).rt(cx).model().as_ref(),
-                "Sonnet",
+                "Default (recommended)",
                 "V1: no model known yet, so the chip names the CLI default, never the provider"
             );
         });
@@ -4454,12 +4454,12 @@ mod tests {
     }
 
     /// Q2: a turn report naming an internal Haiku sub-call never claims
-    /// the chip or the seed. The person picked Opus; the finished turn's
+    /// the chip. The person picked Opus; the finished turn's
     /// meta carries the sub-call's raw Haiku id (what `modelUsage` used
-    /// to decode to) — the chip still reads the pick, history keeps
-    /// nothing of Haiku, and the last-reported file stays empty.
+    /// to decode to) — the chip still reads the pick, and history keeps
+    /// nothing of Haiku.
     #[gpui::test]
-    fn a_haiku_subcall_report_claims_neither_chip_nor_seed(cx: &mut gpui::TestAppContext) {
+    fn a_haiku_subcall_report_never_claims_the_chip(cx: &mut gpui::TestAppContext) {
         use aui_protocol::{Delta, Turn, TurnMeta};
 
         let _sandbox = crate::providers::TestEnvSandbox::enter("lane-subcall-chip");
@@ -4504,19 +4504,13 @@ mod tests {
                 "history keeps nothing of the sub-call, drew {:?}",
                 view.rt(cx).history_model
             );
-            assert_eq!(
-                crate::providers::read_claude_code_last_reported_model(),
-                None,
-                "nothing persisted Haiku"
-            );
         });
     }
 
     /// Q2b: a Sonnet fallback under a picked Opus updates history as
     /// before Q2 — only a Haiku report is ever dropped. The chip still
     /// reads the live pick while it stands; history carries the model
-    /// that answered, and the seed decision for it lives at the
-    /// lifecycle call site (see `should_seed_claude_code_model`).
+    /// that answered.
     #[gpui::test]
     fn lane_sonnet_fallback_report_updates_history(cx: &mut gpui::TestAppContext) {
         use aui_protocol::{Delta, Turn, TurnMeta};
@@ -5627,24 +5621,46 @@ mod tests {
         });
     }
 
-    /// V1: a new Claude Code session's chip names the model the CLI will
-    /// use, not the provider. Nothing is known yet — no pick, no fold
-    /// model, no history — and the sandbox seeds nothing, so the chip
-    /// reads the supplied default.
+    /// docs/90 11.2 (F-006): a fresh Claude Code start reads the same model
+    /// every time — before its child's catalog lands and after it, whatever
+    /// another session last ran on — and a model the person's `claude`
+    /// settings name is the one it reads, both times, checked in the menu.
     #[gpui::test]
-    fn a_new_claude_session_chips_its_default_model(cx: &mut gpui::TestAppContext) {
-        let _sandbox = crate::providers::TestEnvSandbox::enter("lane-default");
+    fn every_fresh_claude_start_chips_the_same_default(cx: &mut gpui::TestAppContext) {
+        let sandbox = crate::providers::TestEnvSandbox::enter("lane-default");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let (adapter, _handle) = RecordingProvider::new();
-        let (view, _tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
-        vc.update(|_, cx| {
-            assert_eq!(
-                view.read(cx).rt(cx).model().to_string(),
-                "Sonnet",
-                "the chip names a model before the first turn, never the provider"
-            );
-        });
+        let row = |id: &str, label: &str| provider::ModelSummary {
+            id: id.into(),
+            label: label.into(),
+            is_default: id == "default",
+            ..Default::default()
+        };
+        let rows = vec![row("default", "Default (recommended)"), row("sonnet", "Sonnet"), row("haiku", "Haiku")];
+        let start = |session: &str, vc: &mut gpui::VisualTestContext| {
+            let (adapter, _handle) = RecordingProvider::new();
+            let (view, _tx) = open_recording_view(vc, session, "claude-code", adapter);
+            vc.update(|_, cx| {
+                let before = view.read(cx).rt(cx).model().to_string();
+                let provider = view.read(cx).rt(cx).provider_id.clone();
+                view.read(cx).runtime().clone().update(cx, |rt, cx| rt.apply_model_catalog(rows.clone(), &provider, cx));
+                let rt = view.read(cx).rt(cx);
+                let checked = rt.model_menu_checked().map(|row| rt.models[row].model_id.clone());
+                (before, rt.model().to_string(), checked, rt.model_id())
+            })
+        };
+        let default = || "Default (recommended)".to_owned();
+        for session in ["s-1", "s-2"] {
+            assert_eq!(start(session, vc), (default(), default(), Some("default".to_owned()), "default".to_owned()));
+            // What an earlier build kept of the last session's model.
+            std::fs::write(sandbox.state_dir().join("claude-code-last-model.json"), r#"{"model":"claude-opus-5"}"#).expect("write");
+        }
+        sandbox.write_home_settings("haiku");
+        assert_eq!(
+            start("s-3", vc),
+            ("Haiku".to_owned(), "Haiku".to_owned(), Some("haiku".to_owned()), "default".to_owned()),
+            "the settings' model, and still nothing to send"
+        );
     }
 
     /// V1: a session with a catalog default but no active row and no

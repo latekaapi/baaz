@@ -1689,8 +1689,9 @@ impl SessionRuntime {
     /// catalog's active row counts too — a fresh Codex open flags its
     /// effective model there, with no pick yet — then the session's own
     /// history (a reopen names the model it ran on), then the catalog's
-    /// default row — then empty, so no `--model` flag is implied: the
-    /// chip's display seed lives in [`Self::model`], never here. The muse
+    /// default row — then empty, so no `--model` flag is implied: a model
+    /// only the person's setup names lives in [`Self::chip_model_id`], never
+    /// here. The muse
     /// lane reads the live fold and session first, then the same catalog
     /// the picker lists (active row, the session's own history, default
     /// row): a reopened session whose fold names no model still resolves
@@ -1734,13 +1735,39 @@ impl SessionRuntime {
         if let Some(model) = self.history_model.clone() {
             return model;
         }
-        // The catalog's default row (V1): a fresh session whose
-        // catalog names no active row yet still chips a model.
-        if let Some(id) = self.models.iter().find(|m| m.is_default).map(|m| m.model_id.clone())
-        {
+        self.catalog_default_id().unwrap_or_default()
+    }
+
+    /// The catalog's default row (V1): a fresh session whose catalog names
+    /// no active row yet still chips a model.
+    fn catalog_default_id(&self) -> Option<String> {
+        self.models.iter().find(|m| m.is_default).map(|m| m.model_id.clone())
+    }
+
+    /// The model the chip names and the menu checks: [`Self::model_id`],
+    /// except a Claude Code session that reads the CLI's default (or nothing
+    /// yet) while the person's own setup names a model — the CLI runs that
+    /// one. The same before the catalog lands and after it (docs/90 11.2).
+    /// Display only: nothing is sent from this.
+    pub(super) fn chip_model_id(&self) -> String {
+        let id = self.model_id();
+        let unnamed = id.is_empty()
+            || (self.pending_model.is_none()
+                && self.history_model.is_none()
+                && self.store.side().model.is_none()
+                && self.session().is_none_or(|session| session.model.is_empty())
+                && !self.models.iter().any(|m| m.is_active)
+                && self.catalog_default_id().as_deref() == Some(id.as_str()));
+        if !unnamed || self.provider_kind() != crate::providers::ProviderId::ClaudeCode {
             return id;
         }
-        String::new()
+        self.claude_named_model
+            .get_or_init(|| {
+                let workspace = (!self.workspace.is_empty()).then(|| std::path::Path::new(self.workspace.as_str()));
+                crate::providers::claude_code_named_model(workspace)
+            })
+            .clone()
+            .unwrap_or(id)
     }
 
     /// The model picker's note when this session runs a model its catalog
@@ -1784,32 +1811,17 @@ impl SessionRuntime {
     /// id (`muse` is a lane, not a model). A provider lane shows the
     /// effective model's human name from the live catalog — never the
     /// provider's wire id (`claude-code` is not a model); with no model
-    /// known yet, a Claude Code session chips the seed (env, `claude`
-    /// settings, last reported model, then the out-of-box default),
-    /// anything else the provider's human label.
+    /// known yet, a Claude Code session chips the one the person's setup
+    /// names (env, `claude` settings) or the CLI's default in the catalog's
+    /// own words, anything else the provider's human label.
     pub fn model(&self) -> SharedString {
         if self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel) {
             return SharedString::from(self.muse_model_label());
         }
-        let id = self.model_id();
+        let id = self.chip_model_id();
         if id.is_empty() {
-            // Display-only fallback: the id stays empty (nothing is
-            // marked active, no pick is implied, no `--model` flag is
-            // added) while the chip names the seed. The first init
-            // frame still updates the chip exactly as before.
             if self.provider_kind() == crate::providers::ProviderId::ClaudeCode {
-                return self
-                    .claude_seed_label
-                    .get_or_init(|| {
-                        let workspace = if self.workspace.is_empty() {
-                            None
-                        } else {
-                            Some(std::path::Path::new(self.workspace.as_str()))
-                        };
-                        let seed = crate::providers::claude_code_seed_model(workspace);
-                        SharedString::from(crate::providers::claude_code_model_label(&seed))
-                    })
-                    .clone();
+                return SharedString::from(crate::providers::CLAUDE_CODE_DEFAULT_LABEL);
             }
             return SharedString::from(self.provider_kind().label().to_owned());
         }
