@@ -152,6 +152,9 @@ pub enum Ack {
     /// Admitted; the outcome arrives as events. Ack is admission, never
     /// outcome — view events for a command can arrive before its ack.
     Accepted,
+    /// Admitted, and a turn already running keeps what it had: the change
+    /// governs from the next turn on (docs/90 11.5).
+    FromNextTurn,
     /// The provider took the command and had nothing to do, and says why
     /// (compacting a context with nothing to summarize). Not a failure.
     Noop {

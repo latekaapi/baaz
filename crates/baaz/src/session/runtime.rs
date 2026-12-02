@@ -157,9 +157,9 @@ pub struct SessionRuntime {
     /// re-homed the session after its worktree landed ([`Self::show_landed`]),
     /// so its own folder being gone is known and holds nothing.
     pub(super) folder_seen: FolderSeen,
-    /// The banner shows the Auto-fallback notice (a model pick left Auto
-    /// for Ask), which a later mode pick takes down.
-    pub(super) banner_is_mode_fallback: bool,
+    /// The mode notice the banner shows and its words, while one does
+    /// ([`Self::mode_notice`]): a later mode pick takes it down.
+    pub(super) mode_notice: Option<(ModeNotice, String)>,
     /// The turn checkpoints of this session's folder (docs/82 6.3): which
     /// turns started and ended, the last snapshot, one job at a time.
     pub(super) checkpoints: crate::checkpoints::Recorder,
@@ -537,7 +537,7 @@ impl SessionRuntime {
             backfill_first: false,
             lease_notice: None,
             banner: None,
-            banner_is_mode_fallback: false,
+            mode_notice: None,
             shared_folder_warned: false,
             checkpoints,
             undo: super::undo::UndoBook::default(),

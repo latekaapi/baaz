@@ -515,7 +515,7 @@ impl SessionRuntime {
                             || kind == provider_claude_code::CONTROL_MODE_FALLBACK_CARD =>
                         {
                             if kind == provider_claude_code::CONTROL_MODE_FALLBACK_CARD {
-                                self.show_mode_fallback(text, cx);
+                                self.show_mode_notice(super::ModeNotice::LeftAuto, text, cx);
                             } else {
                                 self.set_banner(text, None, cx);
                             }
@@ -2486,6 +2486,8 @@ mod tests {
         /// Queue a submit behind an open turn, as Muse does, instead of
         /// starting it at once.
         queue_while_open: bool,
+        /// A mode pick governs from the next turn, as Codex's does.
+        modes_wait: bool,
         /// The turn the double last started and has not finished.
         open_turn: Option<String>,
         /// Submits queued behind it: (queued turn id, request id, text).
@@ -2515,6 +2517,11 @@ mod tests {
 
         fn received(&self) -> Vec<provider::Command> {
             self.inner.state.lock().expect("recording mutex").received.clone()
+        }
+
+        /// Answer mode picks as governing from the next turn, as Codex does.
+        fn modes_wait(&self) {
+            self.inner.state.lock().expect("recording mutex").modes_wait = true;
         }
 
         /// Queue submits behind an open turn from now on, the way Muse
@@ -2652,6 +2659,7 @@ mod tests {
                     usage: None,
                     decided: std::collections::HashSet::new(),
                     queue_while_open: false,
+                    modes_wait: false,
                     open_turn: None,
                     queued: Vec::new(),
                 }),
@@ -2839,6 +2847,11 @@ mod tests {
                         models: state.catalog.clone(),
                         provider: state.catalog_provider.clone(),
                     })
+                }
+                provider::Command::SelectApprovalMode { .. }
+                    if self.inner.state.lock().expect("recording mutex").modes_wait =>
+                {
+                    Ok(provider::Ack::FromNextTurn)
                 }
                 provider::Command::SelectModel { .. }
                 | provider::Command::SelectApprovalMode { .. }
@@ -4098,6 +4111,94 @@ mod tests {
         .expect("lane open");
         vc.run_until_parked();
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).mode_label(), "Read-only"));
+    }
+
+    /// docs/90 11.5 (F-026): the line saying why the mode left Auto outlasts
+    /// the next message — it went with it, seconds after the pick — and goes
+    /// when a model that can run Auto is picked. The mode stays put then.
+    #[gpui::test]
+    fn why_the_mode_left_auto_outlasts_the_next_send(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::PermissionMode;
+        const WHY: &str = "Auto is not available for Haiku; Claude Code will ask before acting.";
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::with_catalog(vec![
+            provider::ModelSummary { id: "sonnet".into(), label: "Sonnet".into(), active: true, ..Default::default() },
+            provider::ModelSummary {
+                id: "haiku".into(),
+                label: "Haiku".into(),
+                unavailable_modes: vec![PermissionMode::OnRequest],
+                ..Default::default()
+            },
+        ]);
+        let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+        tx.unbounded_send(provider::ProviderEvent::ApprovalModeChanged { session_id: "s-1".into(), mode: PermissionMode::OnRequest })
+            .expect("lane open");
+        vc.run_until_parked();
+        let on = |vc: &mut gpui::VisualTestContext, act: &dyn Fn(&mut SessionRuntime, &mut Context<SessionRuntime>)| {
+            vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, cx| act(rt, cx)));
+            vc.run_until_parked();
+        };
+        on(vc, &|rt, cx| rt.set_model("haiku", cx));
+        on(vc, &|rt, cx| rt.submit_on_provider("hello".to_owned(), cx));
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert_eq!(rt.mode_label(), "Ask");
+            assert_eq!(rt.banner_text(), Some(WHY), "still says why after the message went");
+        });
+        on(vc, &|rt, cx| rt.set_model("sonnet", cx));
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert_eq!((rt.mode_label(), rt.banner_text()), ("Ask", None), "the words are no longer true; the mode stays");
+        });
+        // An error is still answered by the next send.
+        on(vc, &|rt, cx| rt.plain_banner("boom".to_owned(), cx));
+        on(vc, &|rt, cx| rt.submit_on_provider("again".to_owned(), cx));
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None));
+    }
+
+    /// docs/90 11.5 (F-114): a mode picked while a turn runs says it counts
+    /// from the next turn, where the provider holds the running one to its
+    /// mode, and says nothing with no turn running or where it applies live.
+    #[gpui::test]
+    fn a_mode_picked_mid_turn_says_when_it_applies(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::PermissionMode;
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        for (waits, running, want) in [
+            (true, true, Some("Auto applies from the next turn.")),
+            (true, false, None),
+            (false, true, None),
+        ] {
+            let (adapter, handle) = RecordingProvider::new();
+            if waits {
+                handle.modes_wait();
+            }
+            let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
+            if running {
+                vc.update(|_, cx| {
+                    let runtime = view.read(cx).runtime().clone();
+                    runtime.as_mut(cx).running =
+                        Some(super::super::Running { turn_id: "a-1".to_owned(), started: crate::clock::now_instant() })
+                });
+            }
+            vc.update(|_, cx| view.update(cx, |view, cx| view.pick_mode(PermissionMode::OnRequest, cx)));
+            vc.run_until_parked();
+            vc.update(|_, cx| {
+                let rt = view.read(cx).rt(cx);
+                assert_eq!(rt.turn_running(), running);
+                assert_eq!(rt.banner_text(), want, "waits {waits}, running {running}");
+            });
+            // The turn ends and the next one starts in the new mode.
+            vc.update(|_, cx| {
+                view.read(cx).runtime().clone().update(cx, |rt, cx| {
+                    rt.clear_running();
+                    rt.submit_on_provider("next".to_owned(), cx);
+                })
+            });
+            vc.run_until_parked();
+            vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None, "it applies now"));
+        }
     }
 
     /// W4: a refused pick un-records itself and banners the reason — the

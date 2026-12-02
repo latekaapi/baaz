@@ -3103,6 +3103,15 @@ pub(crate) struct ChildFailure {
     pub stderr_excerpt: Vec<String>,
 }
 
+/// What the banner is saying about the approval mode (docs/90 11.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModeNotice {
+    /// A model that cannot run Auto moved the session to Ask, and why.
+    LeftAuto,
+    /// A mode picked while a turn runs governs from the next one.
+    NextTurn,
+}
+
 /// What the inline banner's action does, when the failure is one the person can
 /// do something about.
 #[derive(Clone, Debug, PartialEq, Eq)]

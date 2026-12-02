@@ -1442,9 +1442,10 @@ impl ProviderAdapter for CodexAdapter {
                 // under queues nothing (docs/88 C.6), and drops an earlier
                 // pick still waiting.
                 let held = *self.thread_mode.lock().expect("mode mutex");
-                *self.pending_turn_mode.lock().expect("mode mutex") = (held != Some(mode)).then_some(mode);
+                let moves = held != Some(mode);
+                *self.pending_turn_mode.lock().expect("mode mutex") = moves.then_some(mode);
                 self.announce_mode(&session_id, Some(mode));
-                Ok(Ack::Accepted)
+                Ok(if moves { Ack::FromNextTurn } else { Ack::Accepted })
             }
             Command::SetPlanMode { .. } => Err(ProviderError::unsupported(
                 "set-plan-mode",
@@ -2989,13 +2990,16 @@ for line in sys.stdin:
     fn a_mode_pick_is_admitted_for_the_next_turn() {
         let adapter = CodexAdapter::new(NO_CLI);
         *adapter.session_id.lock().expect("session mutex") = Some("s".into());
-        adapter
-            .dispatch(Command::SelectApprovalMode {
-                request_id: "r".into(),
-                session_id: "s".into(),
-                mode: PermissionMode::DenyUnmatched,
-            })
-            .expect("a pick lands");
+        let pick = || {
+            adapter
+                .dispatch(Command::SelectApprovalMode {
+                    request_id: "r".into(),
+                    session_id: "s".into(),
+                    mode: PermissionMode::DenyUnmatched,
+                })
+                .expect("a pick lands")
+        };
+        assert_eq!(pick(), Ack::FromNextTurn, "and the answer says so (docs/90 11.5)");
         assert_eq!(
             *adapter.pending_turn_mode.lock().expect("mode mutex"),
             Some(PermissionMode::DenyUnmatched)
@@ -3023,5 +3027,8 @@ for line in sys.stdin:
             Some(PermissionMode::DenyUnmatched),
             "kept for the next turn"
         );
+        // The mode the thread already runs in waits for nothing.
+        *adapter.thread_mode.lock().expect("mode mutex") = Some(PermissionMode::DenyUnmatched);
+        assert_eq!(pick(), Ack::Accepted);
     }
 }

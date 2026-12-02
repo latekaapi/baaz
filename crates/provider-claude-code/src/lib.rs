@@ -2393,7 +2393,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
                         let _ = self.tx.send(ProviderEvent::ApprovalModeChanged { session_id, mode });
                     }
-                    return Ok(Ack::Accepted);
+                    return Ok(Ack::FromNextTurn);
                 }
                 // Every mode has its live layer (`argv::mode_settings`):
                 // Read-only's deny layer, Auto's and Full access's
@@ -2411,7 +2411,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                         if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
                             let _ = self.tx.send(ProviderEvent::ApprovalModeChanged { session_id, mode });
                         }
-                        return Ok(Ack::Accepted);
+                        return Ok(Ack::FromNextTurn);
                     }
                     ReadOnlyLayer::Launched => {}
                     held if held.applied() != ReadOnlyLayer::Live(mode).applied() => {
@@ -5000,20 +5000,23 @@ mod tests {
         assert_eq!(launch.model.as_deref(), Some("sonnet"), "the model rides along");
         assert!(adapter.take_mode_relaunch("sess-1").is_none(), "the take is the claim");
 
-        adapter
+        // The relaunched mode governs from the next turn, and the answer says
+        // so; a live one governs at once (docs/90 11.5).
+        let waits = adapter
             .dispatch(Command::SelectApprovalMode {
                 request_id: "r-2".into(),
                 session_id: "sess-1".into(),
                 mode: PermissionMode::AllowAll,
             })
             .expect("a pick lands");
-        adapter
+        let live = adapter
             .dispatch(Command::SelectApprovalMode {
                 request_id: "r-3".into(),
                 session_id: "sess-1".into(),
                 mode: PermissionMode::OnRequest,
             })
             .expect("a pick lands");
+        assert_eq!((waits, live), (Ack::FromNextTurn, Ack::Accepted));
         assert!(adapter.take_mode_relaunch("sess-1").is_none(), "a live pick cancels it");
         let lines = adapter.sent_control_lines();
         assert_eq!(lines.len(), 2, "Auto's layer, then the live pick: {lines:?}");

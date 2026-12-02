@@ -2228,7 +2228,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // docs/90 5.8: a missing folder wears the same quiet banner.
         let missing = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::Locate);
         let landed = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::Landed);
-        let kind = if lost || missing || landed { BannerKind::Info } else { BannerKind::Error };
+        // docs/90 11.5: what happened to the mode is a fact too.
+        let mode = self.runtime.read(cx).mode_notice().is_some();
+        let kind = if lost || missing || landed || mode { BannerKind::Info } else { BannerKind::Error };
         let press = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.run_banner_action(cx)));
         let row = banner("session-banner", kind, vec![BannerRun::Text(message.clone().into())])
             .action(label, BannerActionStyle::Ghost)
@@ -2236,9 +2238,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // The banner's button is the library's and takes no role of its
         // own: the lost-child banner names itself and its action here, so
         // a screen reader (and relay) can find "Retry now".
-        let row = if lost || missing || landed {
+        let row = if lost || missing || landed || mode {
             div()
-                .id(if lost { "session-banner-lost" } else if missing { "session-banner-folder-missing" } else { "session-banner-landed" })
+                .id(if mode { "session-banner-mode" } else if lost { "session-banner-lost" } else if missing { "session-banner-folder-missing" } else { "session-banner-landed" })
                 .role(gpui::Role::Status)
                 .aria_label(format!("{message} {label}"))
                 .child(row)

@@ -241,7 +241,7 @@ impl SessionRuntime {
     }
 
     pub(super) fn submit_on_provider(&mut self, text: String, cx: &mut Context<Self>) {
-        self.banner = None;
+        self.clear_banner_on_send();
         self.submitting = true;
         crate::log::send_reset();
         if crate::log::trace_enabled() {
@@ -858,17 +858,21 @@ impl SessionRuntime {
     /// the pick, not on the child's confirmation (Claude Code accepts the
     /// switch and keeps reporting `auto`, so waiting showed a mode the
     /// model cannot run). The provider's own report still has the last
-    /// word when it comes, and a later mode pick takes the banner down.
+    /// word when it comes, and a later mode pick takes the banner down. So
+    /// does a model that can run Auto: the words are no longer true. The
+    /// mode itself stays where it is until the person picks one.
     ///
     /// Also run wherever the chip's model or mode can come to rest on such
     /// a pair without a pick: a catalog folding in (the child's own word on
     /// which models lack Auto), and the provider reporting Auto (a launch
     /// or resume in Auto on a remembered model).
     pub(super) fn leave_auto_if_unsupported(&mut self, cx: &mut Context<Self>) {
-        if !self.provider_kind().has(provider::ProviderTrait::ModelsLimitModes)
-            || self.mode() != PermissionMode::OnRequest
-            || self.mode_unavailable(PermissionMode::OnRequest).is_none()
-        {
+        let limited = self.provider_kind().has(provider::ProviderTrait::ModelsLimitModes)
+            && self.mode_unavailable(PermissionMode::OnRequest).is_some();
+        if !limited && self.mode_notice() == Some(ModeNotice::LeftAuto) {
+            self.dismiss_mode_notice(cx);
+        }
+        if !limited || self.mode() != PermissionMode::OnRequest {
             return;
         }
         let ask = PermissionMode::PromptUnmatched;
@@ -877,7 +881,7 @@ impl SessionRuntime {
             self.model_label_for(&self.model_id()),
             self.provider_kind().label()
         );
-        self.show_mode_fallback(&text, cx);
+        self.show_mode_notice(ModeNotice::LeftAuto, &text, cx);
         if let Some(queue) = self.start_queue() {
             queue.mode = Some(ask);
             cx.emit(RuntimeEvent::MenusStale);
@@ -1098,11 +1102,20 @@ impl SessionRuntime {
         };
         self.provider_send(command, cx, move |this, result, cx| {
             this.mode_pick_in_flight = false;
-            if let Err(error) = result {
-                if previous.is_some() {
-                    this.restore_unreported_mode(mode, previous);
+            match result {
+                // The running turn keeps its mode: the chip already reads
+                // the pick, so say when it starts to count (F-114).
+                Ok(provider::Ack::FromNextTurn) if this.turn_running() && this.mode_pick_queued.is_none() => {
+                    let text = format!("{} applies from the next turn.", mode.label());
+                    this.show_mode_notice(ModeNotice::NextTurn, &text, cx);
                 }
-                this.report_provider_error(&error, cx);
+                Ok(_) => {}
+                Err(error) => {
+                    if previous.is_some() {
+                        this.restore_unreported_mode(mode, previous);
+                    }
+                    this.report_provider_error(&error, cx);
+                }
             }
             if let Some(next) = this.mode_pick_queued.take() {
                 this.set_mode(next, cx);

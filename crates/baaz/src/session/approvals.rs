@@ -369,25 +369,44 @@ impl SessionRuntime {
         }
         self.banner = Some(message.to_owned());
         self.banner_action = action;
-        self.banner_is_mode_fallback = false;
+        self.mode_notice = None;
         cx.emit(RuntimeEvent::BannerChanged);
     }
 
-    /// The banner saying a model pick left Auto for Ask: the one banner a
-    /// later mode pick takes down, since the person answered it.
-    pub(super) fn show_mode_fallback(&mut self, message: &str, cx: &mut Context<Self>) {
+    /// Say something about the mode in the banner (docs/90 11.5): a fact the
+    /// person did not do wrong, so it wears the quiet banner, and a later
+    /// mode pick takes it down, since the person answered it.
+    pub(super) fn show_mode_notice(&mut self, notice: ModeNotice, message: &str, cx: &mut Context<Self>) {
         self.set_banner(message, None, cx);
-        self.banner_is_mode_fallback = true;
+        self.mode_notice = Some((notice, message.to_owned()));
     }
 
-    /// Take down the Auto-fallback banner, if that is what shows: a mode
-    /// pick supersedes it.
-    pub(super) fn dismiss_mode_fallback(&mut self, cx: &mut Context<Self>) {
-        if self.banner_is_mode_fallback {
-            self.banner_is_mode_fallback = false;
+    /// The mode notice the banner shows now; `None` when it shows something
+    /// else, or nothing.
+    pub(super) fn mode_notice(&self) -> Option<ModeNotice> {
+        self.mode_notice.as_ref().filter(|(_, text)| self.banner.as_ref() == Some(text)).map(|(notice, _)| *notice)
+    }
+
+    /// Take down the mode notice, if that is what shows.
+    pub(super) fn dismiss_mode_notice(&mut self, cx: &mut Context<Self>) {
+        if self.mode_notice().is_some() {
+            self.dismiss_banner(cx);
+        }
+        self.mode_notice = None;
+    }
+
+    /// A send answers the banner, except a mode notice that still holds: why
+    /// a model left Auto stays until the person dismisses it or picks again
+    /// (F-026: it went with the next message, seconds after the pick), and
+    /// "from the next turn" while the turn it speaks of runs on.
+    pub(super) fn clear_banner_on_send(&mut self) {
+        let holds = match self.mode_notice() {
+            Some(ModeNotice::LeftAuto) => true,
+            Some(ModeNotice::NextTurn) => self.turn_running(),
+            None => false,
+        };
+        if !holds {
             self.banner = None;
-            self.banner_action = None;
-            cx.emit(RuntimeEvent::BannerChanged);
         }
     }
 

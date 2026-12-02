@@ -717,8 +717,8 @@ impl SessionView {
             self.close_menu(cx);
             return;
         }
-        // The person answered the Auto-fallback banner: it comes down.
-        self.runtime.update(cx, |rt, cx| rt.dismiss_mode_fallback(cx));
+        // The person answered the mode notice: it comes down.
+        self.runtime.update(cx, |rt, cx| rt.dismiss_mode_notice(cx));
         self.runtime.update(cx, |rt, cx| rt.set_mode(mode, cx));
         cx.emit(SessionEvent::ModeSelected { mode });
         self.close_menu(cx);
