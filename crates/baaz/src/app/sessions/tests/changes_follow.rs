@@ -105,3 +105,97 @@ fn commit_takes_only_what_was_drawn(cx: &mut gpui::TestAppContext) {
     assert_eq!(git(&root, &["show", "HEAD:greet.ts"]), "Other");
     cleanup(&root, state);
 }
+
+/// A page that counts its reloads.
+struct CountingPage(std::rc::Rc<std::cell::Cell<usize>>);
+
+impl aui_webview::WebBackend for CountingPage {
+    fn navigate(&mut self, _url: &str) {}
+    fn back(&mut self) {}
+    fn forward(&mut self) {}
+    fn reload(&mut self) {
+        self.0.set(self.0.get() + 1);
+    }
+    fn eval(&mut self, _js: &str) {}
+    fn set_annotate(&mut self, _on: bool) {}
+    fn poll_events(&mut self) -> Vec<aui_webview::WebEvent> {
+        Vec::new()
+    }
+}
+
+/// docs/90 10.10 (F-159): with no file event at all (a test starts no
+/// watcher) a `file://` page, a file's preview and an opened diff follow the
+/// disk on the slow look; a page under unsent notes waits for them; a closed
+/// pane looks at nothing.
+#[gpui::test]
+fn the_files_on_screen_follow_the_disk_without_any_watcher_event(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("unwatched");
+    let root = folder(&state.2, true);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());
+    let wait = |vc: &mut gpui::VisualTestContext| {
+        // Past the look and the settle after it.
+        for _ in 0..4 {
+            vc.executor().advance_clock(crate::right_pane::RightPane::LOOK_INTERVAL);
+            vc.run_until_parked();
+        }
+    };
+    // An opened diff and a preview.
+    std::fs::write(root.join("greet.ts"), "Hello\n").expect("untracked");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Changes, cx)));
+    reread(&pane, vc);
+    vc.update(|_, cx| pane.update(cx, |pane, cx| {
+        let change = pane.shown_change(&root, "greet.ts").expect("listed");
+        pane.toggle_change_row(&root, &change, cx);
+        pane.sync_page_watch(cx);
+    }));
+    vc.run_until_parked();
+    std::fs::write(root.join("greet.ts"), "Other\n").expect("the same counts");
+    wait(vc);
+    assert_eq!(added(&pane, vc, "greet.ts"), ["Other"], "an opened diff");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Files, cx)));
+    vc.update(|_, cx| pane.update(cx, |pane, cx| {
+        pane.open_file_entry(&root, "a.txt", cx);
+        pane.sync_page_watch(cx);
+    }));
+    vc.run_until_parked();
+    std::fs::write(root.join("a.txt"), "from outside\n").expect("an outside editor");
+    wait(vc);
+    let preview = vc.update(|_, cx| format!("{:?}", pane.read(cx).cache.preview_for(&root).map(|p| p.content)));
+    assert!(preview.contains("from outside"), "a preview: {preview}");
+
+    // The page: its own file, then a stylesheet it names.
+    let html = root.join("page.html");
+    std::fs::write(&html, "<link rel=stylesheet href=page.css><h1>one</h1>").expect("page");
+    std::fs::write(root.join("page.css"), "h1{}").expect("css");
+    let reloads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let page = vc.update(|_, cx| cx.new(|cx| aui_webview::WebviewState::new(Box::new(CountingPage(reloads.clone())), cx)));
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Browser, cx)));
+    vc.run_until_parked();
+    let show = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            page.update(cx, |page, _| page.navigate(&crate::right::file_url(&html)));
+            pane.update(cx, |pane, cx| {
+                pane.facts.page = Some(page.clone());
+                pane.sync_page_watch(cx);
+            });
+        });
+    };
+    show(vc);
+    wait(vc);
+    assert_eq!(reloads.get(), 0, "nothing was written");
+    for (file, text) in [("page.html", "<link rel=stylesheet href=page.css><h1>two</h1>"), ("page.css", "h1{color:red}")] {
+        let before = reloads.get();
+        std::fs::write(root.join(file), text).expect("write");
+        wait(vc);
+        assert_eq!(reloads.get(), before + 1, "{file}: one reload");
+    }
+    // Closed: no look at all.
+    vc.update(|_, cx| <crate::layout::Layout as crate::layout::LayoutGlobal>::stage(cx, |layout| layout.right_open = false));
+    vc.run_until_parked();
+    vc.update(|_, cx| pane.update(cx, |pane, cx| {
+        pane.sync_page_watch(cx);
+        assert!(!pane.looks_at_files(), "a closed pane does no work");
+    }));
+    cleanup(&root, state);
+}

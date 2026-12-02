@@ -189,6 +189,14 @@ struct Refresh {
     /// shows it — the right pane's to own (rule 9), so switching away,
     /// closing the pane or losing the session's page drops it.
     page_watch: Option<(crate::right_watch::PageWatch, Task<()>)>,
+    /// docs/90 10.10 (F-159): the slow look at the few files on screen,
+    /// alive only while the open pane shows some ([`RightPane::sync_look`]):
+    /// FSEvents may be minutes late, or silent.
+    look: Option<Task<()>>,
+    /// Each live page's file as it stood when the page last loaded it: what
+    /// the look compares with. Rule 10: keyed by the page itself; a page that
+    /// is gone drops out at the next look.
+    pages_seen: Vec<(gpui::WeakEntity<aui_webview::WebviewState>, PathBuf, crate::right_watch::Stamps)>,
     /// The page's file changed while notes on it were unsent: it reloads
     /// once they are sent or cleared.
     page_reload_held: bool,
@@ -275,6 +283,8 @@ impl RightPane {
     /// How often the open pane re-reads git and the filesystem while it sits
     /// open on a kind that reads them: at most once per interval.
     const REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+    /// How often the files on screen are looked at, events or none.
+    pub(crate) const LOOK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
     /// The fallback poll while a file watch follows the root.
     const WATCHED_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
     /// How long a burst of file events settles before one refresh.
@@ -510,14 +520,140 @@ impl RightPane {
         right::page_file_of(self.facts.page.as_ref()?.read(cx).url().as_ref())
     }
 
+    /// Keep the slow look running while the open pane shows a `file://`
+    /// page, a file's preview or an opened diff, and only then: a closed
+    /// pane, a hidden one, or one that shows no file does no work at all.
+    fn sync_look(&mut self, cx: &mut Context<Self>) {
+        if crate::runtime::captures() || !self.shows_files(cx) {
+            self.refresh.look = None;
+            return;
+        }
+        if self.refresh.look.is_some() {
+            return;
+        }
+        self.refresh.look = Some(cx.spawn(async move |this, cx| loop {
+            let Ok(looked) = this.update(cx, |this, cx| this.look_at_files(false, cx)) else { return };
+            looked.await;
+            cx.background_executor().timer(Self::LOOK_INTERVAL).await;
+        }));
+    }
+
+    /// Whether the slow look runs (tests).
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn looks_at_files(&self) -> bool {
+        self.refresh.look.is_some()
+    }
+
+    /// Whether the look has anything to look at.
+    fn shows_files(&self, cx: &App) -> bool {
+        if self.facts.settings_open {
+            return false;
+        }
+        let Some((root, _)) = self.facts.project.as_ref().filter(|_| Self::reading_kind(cx).is_some()) else {
+            return self.shown_page_file(cx).is_some();
+        };
+        self.shown_page_file(cx).is_some() || self.cache.previews.contains_key(root) || !self.cache.changes_expanded_for(root).is_empty()
+    }
+
+    /// One look at the files on screen (docs/90 10.10): the page's file and
+    /// the local assets it names against what it was when it loaded, the
+    /// preview and the opened diffs against what is drawn. What moved is read
+    /// again, the way a file event has it read. `rung` by the page's own
+    /// watch, the page reloads whatever the look says.
+    fn look_at_files(&mut self, rung: bool, cx: &mut Context<Self>) -> Task<()> {
+        let page = self.facts.page.clone().zip(self.shown_page_file(cx));
+        let mut drawn: Vec<(PathBuf, Option<crate::git_ops::ContentStamp>)> = Vec::new();
+        let mut preview = None;
+        if let Some((root, _)) = self.facts.project.clone().filter(|_| Self::reading_kind(cx).is_some()) {
+            if let Some(tree) = self.cache.git_for(&root).flatten() {
+                let open = self.cache.changes_expanded_for(&root);
+                drawn.extend(open.iter().filter(|path| tree.change(path).is_some()).map(|path| (root.join(path), tree.contents.get(path).copied())));
+            }
+            preview = self.cache.preview_for(&root).filter(|_| !self.preview_held(&root)).map(|preview| (root, preview));
+        }
+        cx.spawn(async move |this, cx| {
+            let file = page.as_ref().map(|(_, file)| file.clone());
+            let (now, moved) = cx
+                .background_executor()
+                .spawn(async move {
+                    let moved = drawn.iter().any(|(path, stamp)| crate::git_ops::ContentStamp::read(path) != *stamp)
+                        || preview.is_some_and(|(root, preview)| right::preview_reload_for(&root, &preview).is_some());
+                    (file.map(|file| crate::right_watch::Stamps::of_page(&file)), moved)
+                })
+                .await;
+            let wrote = this.update(cx, |this, cx| {
+                if moved {
+                    this.refresh_now(cx);
+                }
+                let (Some((page, file)), Some(now)) = (&page, &now) else { return false };
+                this.page_moved(page, file, now)
+            });
+            let (Ok(wrote), Some((page, file)), Some(mut now)) = (wrote, page, now) else { return };
+            if !wrote && !rung {
+                return;
+            }
+            // A save is often several writes: the page reloads once they
+            // stop, or after the last look if they do not.
+            for _ in 0..10 {
+                cx.background_executor().timer(Self::WATCH_SETTLE).await;
+                let again = file.clone();
+                let next = cx.background_executor().spawn(async move { crate::right_watch::Stamps::of_page(&again) }).await;
+                let still = next == now;
+                now = next;
+                if still {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.refresh.pages_seen.retain(|(seen, ..)| *seen != page.downgrade());
+                this.refresh.pages_seen.push((page.downgrade(), file, now));
+                // The person may have gone to another page meanwhile.
+                if this.facts.page.as_ref() == Some(&page) {
+                    this.reload_page_unless_unsent(cx);
+                } else {
+                    page.update(cx, |page, _| if !page.has_unsent_notes() { page.reload() });
+                }
+            });
+        })
+    }
+
+    /// Whether `page`'s `file` is not what it was when the page loaded it.
+    /// The first look at a page, or at another file in it, only notes it.
+    fn page_moved(&mut self, page: &Entity<aui_webview::WebviewState>, file: &std::path::Path, now: &crate::right_watch::Stamps) -> bool {
+        let seen = &mut self.refresh.pages_seen;
+        seen.retain(|(page, ..)| page.upgrade().is_some());
+        match seen.iter_mut().find(|(seen, ..)| *seen == page.downgrade()) {
+            Some((_, at, then)) if at == file => then != now,
+            Some((_, at, then)) => {
+                (*at, *then) = (file.to_path_buf(), now.clone());
+                false
+            }
+            None => {
+                seen.push((page.downgrade(), file.to_path_buf(), now.clone()));
+                false
+            }
+        }
+    }
+
+    /// A turn of the session on screen ended: what it wrote shows now, with
+    /// or without an event (docs/90 10.10).
+    pub(crate) fn follow_turn_end(&mut self, cx: &mut Context<Self>) {
+        self.refresh_now(cx);
+        if !crate::runtime::captures() && self.shows_files(cx) {
+            self.look_at_files(false, cx).detach();
+        }
+    }
+
     /// docs/90 10.3 (F-049 part 2): keep a watch on the shown `file://`
     /// page's folder; a change to the page or what it loads reloads it
     /// after [`Self::WATCH_SETTLE`] (an agent's burst of writes is one
-    /// reload; Chromium keeps the scroll). `http(s)` pages are left to
+    /// reload; Chromium keeps the scroll), and so does the slow look when no
+    /// event comes ([`Self::sync_look`]). `http(s)` pages are left to
     /// their dev server. Reconciled from the render and from the layout
     /// observer, so a switch away, a closed pane or a session with no page
     /// drops it.
-    fn sync_page_watch(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_page_watch(&mut self, cx: &mut Context<Self>) {
+        self.sync_look(cx);
         let file = self.shown_page_file(cx);
         let Some(file) = file else {
             self.refresh.page_watch = None;
@@ -541,11 +677,9 @@ impl RightPane {
         let task = cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
             while events.next().await.is_some() {
-                cx.background_executor().timer(Self::WATCH_SETTLE).await;
+                let Ok(looked) = this.update(cx, |this, cx| this.look_at_files(true, cx)) else { return };
+                looked.await;
                 while events.try_recv().is_ok() {}
-                if this.update(cx, |this, cx| this.reload_page_unless_unsent(cx)).is_err() {
-                    return;
-                }
             }
         });
         self.refresh.page_watch = Some((watch, task));

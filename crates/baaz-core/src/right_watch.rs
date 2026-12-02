@@ -6,12 +6,17 @@
 //! A `file://` page in a session's Page gets its own watch ([`PageWatch`],
 //! docs/90 10.3) on its folder, rung only by the page and what it loads.
 //!
+//! FSEvents can be late or silent for minutes (F-159), so neither watch is
+//! trusted alone: [`Stamps`] of the few files on screen are compared on the
+//! pane's slow tick and when a turn ends (docs/90 10.10).
+//!
 //! FSEvents through `notify`, recursive. Paths that change constantly and
 //! never change what the pane shows — build output, dependency folders,
 //! git's object store — are dropped before they wake anything.
 
 use std::path::{Path, PathBuf};
 
+use crate::git_ops::ContentStamp;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
@@ -106,6 +111,70 @@ pub fn page_change_matters(file: &Path, path: &Path) -> bool {
     path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| PAGE_ASSETS.contains(&e.as_str()))
 }
 
+/// A few files as they stood on disk at one look; `None` for one that is not
+/// there. Two looks that differ mean one of them was written, whatever the
+/// file events said.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stamps(std::collections::BTreeMap<PathBuf, Option<ContentStamp>>);
+
+/// The most files a page's stamps cover, and the largest file read for the
+/// names in it.
+const PAGE_FILES_CAP: usize = 200;
+const PAGE_TEXT_CAP: u64 = 2 * 1024 * 1024;
+
+impl Stamps {
+    /// `files` as they are now.
+    pub fn of(files: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self(files.into_iter().map(|file| (file.clone(), ContentStamp::read(&file))).collect())
+    }
+
+    /// The `file://` page `file` and the local assets it names, as they are
+    /// now: every file name in it — and in the stylesheets, scripts and pages
+    /// those names lead to — that could change the page
+    /// ([`page_change_matters`]). Nothing is walked: a page with few files
+    /// costs a few `stat`s. Blocking.
+    pub fn of_page(file: &Path) -> Self {
+        let mut seen = std::collections::BTreeMap::from([(file.to_path_buf(), ContentStamp::read(file))]);
+        let mut texts = vec![file.to_path_buf()];
+        while let Some(at) = texts.pop() {
+            let small = std::fs::metadata(&at).is_ok_and(|meta| meta.is_file() && meta.len() <= PAGE_TEXT_CAP);
+            let Some(text) = small.then(|| std::fs::read_to_string(&at).ok()).flatten() else { continue };
+            let Some(folder) = at.parent() else { continue };
+            for name in text.split(|c: char| c.is_whitespace() || "\"'`()<>=,;".contains(c)) {
+                let name = name.split(['#', '?']).next().unwrap_or(name);
+                if name.is_empty() || name.contains("://") || name.starts_with("//") || !name.contains('.') {
+                    continue;
+                }
+                let path = normal(&folder.join(name));
+                if seen.len() >= PAGE_FILES_CAP || seen.contains_key(&path) || !page_change_matters(file, &path) {
+                    continue;
+                }
+                let reads_on = path.extension().is_some_and(|e| ["css", "js", "mjs", "html", "htm"].iter().any(|text| e.eq_ignore_ascii_case(text)));
+                seen.insert(path.clone(), ContentStamp::read(&path));
+                if reads_on {
+                    texts.push(path);
+                }
+            }
+        }
+        Self(seen)
+    }
+}
+
+/// `path` without its `.` and `..` parts.
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
 /// Folders whose churn never changes what Changes or Files show.
 const NOISY: &[&str] = &["target", "node_modules", ".next", "dist", "build", ".venv", "__pycache__"];
 
@@ -152,6 +221,33 @@ mod tests {
         assert!(!page_change_matters(page, Path::new("/work/site/node_modules/x/index.js")));
         assert!(!page_change_matters(page, Path::new("/work/site/.git/index")));
         assert!(!page_change_matters(page, Path::new("/work/other/style.css")), "outside the page's folder");
+    }
+
+    /// docs/90 10.10 (F-159): with no file event at all, a write to the page
+    /// or to anything it names — a stylesheet, a font that stylesheet names,
+    /// an asset not there yet — is a different look; a note beside it, and a
+    /// second look at the same files, are not.
+    #[test]
+    fn a_pages_stamps_tell_a_write_without_any_event() {
+        let dir = std::env::temp_dir().join(format!("baaz-page-stamps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("css")).expect("dir");
+        let page = dir.join("index.html");
+        std::fs::write(&page, "<link href=\"./css/a.css?v=1\"><img src='later.png'><script src=https://x.test/y.js></script>").expect("page");
+        std::fs::write(dir.join("css/a.css"), "@font-face{src:url(../f.woff2)}").expect("css");
+        std::fs::write(dir.join("f.woff2"), "1").expect("font");
+        let look = || Stamps::of_page(&page);
+        let mut last = look();
+        assert_eq!(last, look(), "nothing was written");
+        std::fs::write(dir.join("notes.md"), "beside it").expect("note");
+        assert_eq!(last, look(), "a file the page does not name");
+        for (file, text) in [("index.html", "<link href=css/a.css><img src=later.png>"), ("css/a.css", "@font-face{src:url(../f.woff2)} "), ("f.woff2", "2"), ("later.png", "x")] {
+            std::fs::write(dir.join(file), text).expect("write");
+            let now = look();
+            assert_ne!(last, now, "{file} was written");
+            last = now;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

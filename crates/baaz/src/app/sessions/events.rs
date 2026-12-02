@@ -191,6 +191,11 @@ impl Harness {
                 // ends with it; the terminal pump's next pass sees the changed
                 // activity print and redraws the line.
                 self.terminal_service.end_asks_of(session_id);
+                // docs/90 10.10 (F-159): the files on screen are what the
+                // turn left, whether or not a file event came.
+                if self.active.as_ref().is_some_and(|view| *view.read(cx).runtime() == runtime) {
+                    self.with_right_pane(cx, |pane, cx| pane.follow_turn_end(cx));
+                }
                 self.settle_turns(runtime, session_id, &[(turn_id.clone(), meta.clone())], cx);
             }
             // A reopen's replayed history: the same settle, once for the
