@@ -1840,7 +1840,7 @@ impl ClaudeCodeAdapter {
     }
 
     /// Split neutral submission parts into the turn's text plus its image
-    /// parts: text joins in order (the lane's long-standing rule), images
+    /// parts: text joins in order, a blank line between two parts, images
     /// ride as base64 `source` blocks (probed live 2026-09-26,
     /// `fixtures/claude-code/image.jsonl`).
     fn split_parts(parts: &[provider::SubmissionPart]) -> (String, Vec<argv::ImageInput>) {
@@ -1848,7 +1848,7 @@ impl ClaudeCodeAdapter {
         let mut images = Vec::new();
         for part in parts {
             match part {
-                provider::SubmissionPart::Text(chunk) => text.push_str(chunk),
+                provider::SubmissionPart::Text(chunk) => provider::SubmissionPart::join(&mut text, chunk),
                 provider::SubmissionPart::Image { base64_data, media_type, .. } => {
                     images.push(argv::ImageInput {
                         base64_data: base64_data.clone(),
@@ -2789,6 +2789,16 @@ mod tests {
 
     fn meter_line() -> &'static str {
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1790384400,"rateLimitType":"seven_day","utilization":0.97,"isUsingOverage":true,"surpassedThreshold":0.75,"unifiedWindows":{"five_hour":{"utilization":0.9,"resetsAt":1790187000},"seven_day":{"utilization":0.97,"resetsAt":1790384400}}}}"#
+    }
+
+    /// F-162: an attached file and the typed words are two paragraphs.
+    #[test]
+    fn an_attached_files_text_never_runs_into_the_typed_words() {
+        let text = |t: &str| provider::SubmissionPart::Text(t.into());
+        let (joined, images) = ClaudeCodeAdapter::split_parts(&[text("--- file: a.txt ---\nlast line"), text("fix this")]);
+        assert_eq!(joined, "--- file: a.txt ---\nlast line\n\nfix this");
+        assert!(images.is_empty());
+        assert_eq!(ClaudeCodeAdapter::split_parts(&[text("fix this")]).0, "fix this");
     }
 
     #[test]

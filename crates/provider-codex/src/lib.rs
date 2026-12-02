@@ -978,7 +978,7 @@ impl CodexAdapter {
         let mut text = String::new();
         for part in parts {
             match part {
-                SubmissionPart::Text(chunk) => text.push_str(chunk),
+                SubmissionPart::Text(chunk) => SubmissionPart::join(&mut text, chunk),
                 SubmissionPart::Image { .. } => {
                     return Err(ProviderError::Rejected {
                         reason: "turn/start takes a local image path (`localImage`, probed live \
@@ -1736,6 +1736,15 @@ mod tests {
     /// the argv. The stdio server's shell line hands the fixture server
     /// (no network) its value under its own name: run here exactly as Codex
     /// would run it, from the table's own command and args.
+    /// F-162: an attached file and the typed words are two paragraphs.
+    #[test]
+    fn an_attached_files_text_never_runs_into_the_typed_words() {
+        let text = |t: &str| SubmissionPart::Text(t.into());
+        let joined = CodexAdapter::join_text(&[text("--- file: a.txt ---\nlast line"), text("fix this")]).expect("text only");
+        assert_eq!(joined, "--- file: a.txt ---\nlast line\n\nfix this");
+        assert_eq!(CodexAdapter::join_text(&[text("fix this")]).expect("text only"), "fix this");
+    }
+
     #[test]
     fn added_servers_ride_as_overrides_and_their_values_only_as_child_variables() {
         use provider::added_mcp::{server, AddedMcp, StoredTransport};

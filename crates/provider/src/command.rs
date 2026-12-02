@@ -21,7 +21,8 @@ pub type ProviderId = aui_protocol::Provider;
 /// (skill shortcuts, slash commands) have no neutral spelling and stay out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubmissionPart {
-    /// Plain prompt text. Multiple parts join in order.
+    /// Plain prompt text. A lane with one text joins them with
+    /// [`SubmissionPart::join`].
     Text(String),
     /// An image by value: base64 payload plus its media type. The one binary
     /// shape every agent transport accepts.
@@ -34,6 +35,18 @@ pub enum SubmissionPart {
         /// image budget up front reads them.
         size: Option<(u32, u32)>,
     },
+}
+
+impl SubmissionPart {
+    /// `chunk` after `text`, for a lane that sends one text: a blank line
+    /// between two parts, so a file's last line never runs into the words
+    /// typed under it (F-162).
+    pub fn join(text: &mut String, chunk: &str) {
+        if !text.is_empty() && !chunk.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(chunk);
+    }
 }
 
 /// One answer inside an [`Command::AnswerQuestion`]: which question, the
