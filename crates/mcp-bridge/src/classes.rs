@@ -236,6 +236,13 @@ impl ToolEntry {
     ///
     /// A consent tool is allowed because Baaz's own card asks the person;
     /// a provider card on top would ask twice.
+    ///
+    /// "Allow" here means the provider does not ask. In Auto Baaz still asks
+    /// in two places of its own: the first `terminal_run` or typed
+    /// `terminal_send` of a session, and every push to a remote until the
+    /// person allows the session's (docs/90 11.8, 12.1) — the terminal is the
+    /// person's own shell, outside every provider's sandbox and judge. On
+    /// Muse an act its judge escalated stays the person's too.
     pub fn answer(&self, mode: PermissionMode) -> ToolAnswer {
         use PermissionMode::*;
         match (self.class, mode) {

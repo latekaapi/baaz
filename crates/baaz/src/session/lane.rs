@@ -2445,30 +2445,37 @@ mod tests {
         });
     }
 
-    /// docs/90 11.8 (F-125): in Auto a push through Baaz's terminal tools
-    /// puts a card up on every provider — Once, This session, Deny — that
-    /// answers the held call; This session covers the next push; in every
-    /// other mode the call is let through (the provider asks or not); an ask
-    /// whose turn ends is refused, not left hanging.
+    /// docs/90 11.8 (F-125), 12.1 (A-01): in Auto a command through Baaz's
+    /// terminal tools puts a card up on every provider — Once, This session,
+    /// Deny — that answers the held call; Once frees nothing else; This
+    /// session covers the next command, not a push, which has its own; a
+    /// worker's goes through on its lead's answer; in every other mode the
+    /// call is let through (the provider asks or not); an ask whose turn
+    /// ends is refused, not left hanging.
     #[gpui::test]
-    fn a_terminal_push_asks_in_auto_on_every_provider(cx: &mut gpui::TestAppContext) {
+    fn a_terminal_command_asks_in_auto_on_every_provider(cx: &mut gpui::TestAppContext) {
+        use crate::terminal::service::AskKind;
         use aui_protocol::{ApprovalState, Block, PermissionMode};
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        for provider in ["muse", "codex", "claude-code"] {
+        for (provider, kind, line) in ["muse", "codex", "claude-code"]
+            .into_iter()
+            .flat_map(|provider| [(provider, AskKind::Command, "npm test"), (provider, AskKind::Push, "git push origin main")])
+        {
             let (view, _tx) = open_lane_view_as(vc, "s-1", provider);
             let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
             type Answer = Result<Option<futures::channel::oneshot::Sender<i32>>, String>;
-            let ask = |vc: &mut gpui::VisualTestContext, mode: PermissionMode| {
+            let ask_of = |vc: &mut gpui::VisualTestContext, mode: PermissionMode, kind: AskKind, line: &str, lead_allows: bool| {
                 let (tx, rx) = std::sync::mpsc::channel::<Answer>();
                 vc.update(|_, cx| {
                     runtime.update(cx, |rt, cx| {
                         rt.store.set_mode(mode);
-                        rt.ask_push("git push origin main", Box::new(move |answer| drop(tx.send(answer))), cx);
+                        rt.ask_terminal(kind, line, lead_allows, Box::new(move |answer| drop(tx.send(answer))), cx);
                     })
                 });
                 rx
             };
+            let ask = |vc: &mut gpui::VisualTestContext, mode: PermissionMode| ask_of(vc, mode, kind, line, false);
             let card = |vc: &mut gpui::VisualTestContext| {
                 vc.update(|_, cx| {
                     let rt = runtime.read(cx);
@@ -2485,7 +2492,7 @@ mod tests {
             let (id, state, choices, command) = card(vc);
             assert!(matches!(state, ApprovalState::Pending), "{state:?}");
             assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Once", "This session", "Deny"]);
-            assert!(command.contains("git push origin main"), "{command}");
+            assert!(command.contains(line), "{command}");
             assert_eq!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().len()), 1, "the row needs you");
             vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "deny".into(), None, cx)));
             assert!(matches!(denied.try_recv(), Ok(Err(why)) if why.contains("said no")));
@@ -2495,18 +2502,38 @@ mod tests {
             vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.withdraw_turn_taps(cx)));
             assert!(matches!(dropped.try_recv(), Ok(Err(_))));
             assert!(matches!(card(vc).1, ApprovalState::Cancelled { .. }));
+            // A worker's command goes through on its lead's answer; a push
+            // never does.
+            let led = ask_of(vc, PermissionMode::OnRequest, kind, line, true);
+            assert_eq!(matches!(led.try_recv(), Ok(Ok(None))), kind == AskKind::Command, "{provider}");
+            // Once: this one only.
+            if kind == AskKind::Command {
+                let once = ask(vc, PermissionMode::OnRequest);
+                let id = card(vc).0;
+                vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "once".into(), None, cx)));
+                assert!(matches!(once.try_recv(), Ok(Ok(Some(_)))));
+            } else {
+                vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.withdraw_turn_taps(cx)));
+            }
             // This session: allowed, settled with what the command did, and
-            // the next one is not asked about.
+            // the next one — one waiting beside it too — is not asked about.
+            let beside = ask(vc, PermissionMode::OnRequest);
+            assert!(beside.try_recv().is_err(), "{provider}: Once does not free the next");
             let allowed = ask(vc, PermissionMode::OnRequest);
             let id = card(vc).0;
             vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
             let Ok(Ok(Some(done))) = allowed.try_recv() else { panic!("allowed") };
+            assert!(matches!(beside.try_recv(), Ok(Ok(Some(_)))), "{provider}: the same question is answered with it");
             assert!(matches!(card(vc).1, ApprovalState::Approving));
             done.send(1).expect("the card waits for it");
             vc.run_until_parked();
             assert!(matches!(card(vc).1, ApprovalState::AllowedForSession { exit_code: 1, .. }), "{:?}", card(vc).1);
             assert!(matches!(ask(vc, PermissionMode::OnRequest).try_recv(), Ok(Ok(None))), "{provider}: allowed for the session");
             assert!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().is_empty()));
+            // One kind's answer never covers the other.
+            let (other, line) = if kind == AskKind::Command { (AskKind::Push, "git push") } else { (AskKind::Command, "npm test") };
+            let still = ask_of(vc, PermissionMode::OnRequest, other, line, false);
+            assert!(still.try_recv().is_err(), "{provider}: {other:?} still asks after {kind:?} was allowed");
         }
     }
 

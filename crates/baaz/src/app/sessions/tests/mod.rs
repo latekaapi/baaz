@@ -27,6 +27,7 @@ mod own_session;
 mod needs_you;
 mod session_links;
 mod memory_notice;
+mod agent_limits;
 mod download_report;
 mod one_ask;
 mod page_moves;

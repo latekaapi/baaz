@@ -1394,6 +1394,17 @@ mod tests {
         let heard: Vec<ProviderEvent> = lane.rx.try_iter().collect();
         assert!(heard.iter().any(|event| matches!(event, ProviderEvent::ApprovalRequested { approval_id, .. } if approval_id == "a-act")), "{heard:?}");
         assert!(heard.iter().any(|event| matches!(event, ProviderEvent::Deltas { .. })), "the card is drawn: {heard:?}");
+        // docs/90 12.1: in Auto what Muse's judge escalated is the person's
+        // too, an act or not.
+        notify("session/approvalModeChanged", serde_json::json!({"mode": "onRequest"}));
+        while lane.rx.try_recv().is_ok() {}
+        for (id, tool, call) in [("a-judged", "mcp__baaz__tool_run", "terminal_run"), ("a-judged-read", "mcp__baaz__tool_search", "session_read")] {
+            let mut escalated = request(id, tool, serde_json::json!({"call": call}));
+            escalated["judgeEscalated"] = serde_json::json!(true);
+            hub.core.forward(MuseEvent::ServerRequest { id: serde_json::json!(id), method: "approval/request".into(), params: escalated });
+            let heard: Vec<ProviderEvent> = lane.rx.try_iter().collect();
+            assert!(heard.iter().any(|event| matches!(event, ProviderEvent::ApprovalRequested { approval_id, .. } if approval_id == id)), "{id}: {heard:?}");
+        }
         notify("approval/resolved", serde_json::json!({"approvalId": "a-report"}));
         assert!(!hub.core.routed.lock().expect("routed").answered.contains("a-report"), "a resolved answer is let go");
         hub.shutdown();

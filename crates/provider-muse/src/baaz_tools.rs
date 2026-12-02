@@ -11,10 +11,12 @@
 //! ([`mcp_bridge::classes::answer_call`], which judges `tool_run` and
 //! `tool_search` by the tool they run): an allow or a refusal is decided at
 //! once with no card and no tap; only an ask reaches the person. Read-only
-//! stays Muse's own answer.
+//! stays Muse's own answer. In Auto the host never overrules Muse's judge:
+//! what it escalated, and any act that got this far, is the person's
+//! (docs/90 12.1, A-01).
 
 use aui_protocol::PermissionMode;
-use mcp_bridge::classes::{answer_call, baaz_tool_named, ToolAnswer};
+use mcp_bridge::classes::{answer_call, baaz_tool_named, entry_for_call, ToolAnswer, ToolClass};
 
 use crate::client::new_command_id;
 use crate::client::schema::{ApprovalChoiceScope, ApprovalDecideParams, ApprovalDecision, ApprovalRequestParams};
@@ -31,6 +33,10 @@ pub(crate) fn host_decision(request: &ApprovalRequestParams, mode: PermissionMod
     let tool = baaz_tool_named(&request.tool_name)?;
     let args = serde_json::from_str(&request.raw_args).unwrap_or(serde_json::Value::Null);
     let answer = answer_call(tool, &args, mode)?;
+    let judged = request.judge_escalated || entry_for_call(tool, &args).is_some_and(|entry| entry.class == ToolClass::Act);
+    if mode == PermissionMode::OnRequest && answer == ToolAnswer::Allow && judged {
+        return None;
+    }
     let once = |wanted: &[ApprovalDecision]| {
         request.available_choices.iter().find(|choice| choice.scope == ApprovalChoiceScope::Once && wanted.contains(&choice.decision))
     };
@@ -99,8 +105,17 @@ mod tests {
         assert_eq!(refused.choice_id, "abort");
         assert!(refused.feedback.as_deref().is_some_and(|words| words.contains("tool_run")));
         assert_eq!(choice("mcp__baaz__tool_search", json!({"call": "terminal_send"}), OnRequest), abort);
-        // Auto (a judge escalation) and Full access: an act runs.
-        assert_eq!(choice("mcp__baaz__tool_run", json!({"call": "terminal_run"}), OnRequest), allow);
+        // Auto: an act here was escalated by Muse's judge, so the person
+        // sees it; a read runs unless the judge escalated that too.
+        assert_eq!(choice("mcp__baaz__tool_run", json!({"call": "terminal_run"}), OnRequest), None, "never approved for the person");
+        assert_eq!(choice("mcp__baaz__memory_save", json!({}), OnRequest), None);
+        assert_eq!(choice("mcp__baaz__session_read", json!({}), OnRequest), allow);
+        for tool in ["mcp__baaz__session_read", "mcp__baaz__browser_upload"] {
+            let mut escalated = request(tool, json!({}));
+            escalated.judge_escalated = true;
+            assert!(host_decision(&escalated, OnRequest).is_none(), "{tool}: escalated");
+        }
+        // Full access: an act runs.
         assert_eq!(choice("mcp__baaz__memory_save", json!({}), AllowAll), allow);
         // Read-only is Muse's own answer; another server's tool is the person's.
         assert_eq!(choice("mcp__baaz__tool_run", json!({"call": "terminal_run"}), DenyUnmatched), None);

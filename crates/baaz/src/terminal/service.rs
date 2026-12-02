@@ -296,8 +296,8 @@ struct Shared {
     /// docs/90 2.4: the turns of a session's live runtime, for
     /// `session_read`.
     live_turns: Mutex<Option<LiveTurnsHook>>,
-    /// docs/90 11.8: who is asked before a push is typed.
-    push: Mutex<Option<PushHook>>,
+    /// docs/90 11.8, 12.1: who is asked before a command is typed.
+    ask: Mutex<Option<AskHook>>,
     /// docs/90 2.8: each live worker's lead (worker session → lead
     /// session), set by the harness as it starts a worker and cleared as it
     /// lets one go: a worker with no page of its own reads its lead's.
@@ -349,27 +349,37 @@ struct Job {
     tool: String,
     params: Value,
     reply: mpsc::Sender<String>,
-    /// The push in it was allowed ([`TerminalService::ask_before_push`]):
-    /// it is not asked about twice.
-    push_allowed: bool,
+    /// What was asked about it and allowed ([`TerminalService::ask_first`]):
+    /// it is not asked about twice, unless the line it would run has changed
+    /// since.
+    allowed: Option<(AskKind, String)>,
 }
 
-/// docs/90 11.8 (F-125): an agent's terminal command that sends work to a
-/// remote, held back until the harness replies.
-pub struct PushAsk {
+/// What an agent's terminal command waits for the person about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AskKind {
+    /// docs/90 12.1 (A-01): any command, or text typed into the terminal.
+    Command,
+    /// docs/90 11.8 (F-125): a command that sends work to a remote.
+    Push,
+}
+
+/// An agent's terminal command, held back until the harness replies.
+pub struct TerminalAsk {
     /// The calling session (resolved to the lane's current id).
     pub session: String,
+    pub kind: AskKind,
     /// The command line, as the terminal would run it.
     pub command: String,
-    pub reply: PushReply,
+    pub reply: AskReply,
 }
 
-/// The answer to a [`PushAsk`]: type it — told the command's exit code
+/// The answer to a [`TerminalAsk`]: type it — told the command's exit code
 /// when someone wants to hear — or tell the agent why not.
-pub type PushReply = Box<dyn FnOnce(Result<Option<futures::channel::oneshot::Sender<i32>>, String>) + Send>;
+pub type AskReply = Box<dyn FnOnce(Result<Option<futures::channel::oneshot::Sender<i32>>, String>) + Send>;
 
-/// What the harness does for a [`PushAsk`] (deferred, like [`BrowserOpenHook`]).
-type PushHook = Box<dyn Fn(&mut App, PushAsk) + Send + Sync>;
+/// What the harness does for a [`TerminalAsk`] (deferred, like [`BrowserOpenHook`]).
+type AskHook = Box<dyn Fn(&mut App, TerminalAsk) + Send + Sync>;
 
 /// A `terminal_run` with `wait: exit` still in flight: the command is
 /// pasted, `before` counts the blocks that predate it, and each drain pumps
@@ -536,7 +546,7 @@ impl TerminalService {
             browser_tabs: Mutex::new(None),
             pane: Mutex::new(None),
             live_turns: Mutex::new(None),
-            push: Mutex::new(None),
+            ask: Mutex::new(None),
             worker_leads: Mutex::new(HashMap::new()),
             session_aliases: Mutex::new(HashMap::new()),
         });
@@ -714,11 +724,11 @@ impl TerminalService {
         *self.shared.live_turns.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
-    /// docs/90 11.8: who is asked before a push is typed. Same re-entrancy
-    /// rule as [`Self::set_activity_hook`]. Without one, a push is refused:
-    /// nobody could be asked.
-    pub fn set_push_hook(&self, hook: impl Fn(&mut App, PushAsk) + Send + Sync + 'static) {
-        *self.shared.push.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
+    /// docs/90 11.8, 12.1: who is asked before an agent's command is typed.
+    /// Same re-entrancy rule as [`Self::set_activity_hook`]. Without one,
+    /// it is refused: nobody could be asked.
+    pub fn set_ask_hook(&self, hook: impl Fn(&mut App, TerminalAsk) + Send + Sync + 'static) {
+        *self.shared.ask.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     /// What the harness does for a pane tool. Same re-entrancy rule as
@@ -882,11 +892,17 @@ impl TerminalService {
                 return;
             }
         };
-        // docs/90 11.8 (F-125): a push waits for the person in Auto,
-        // whatever provider the session is on.
-        if !job.push_allowed && matches!(job.tool.as_str(), "terminal_run" | "terminal_send") {
-            if let Some(command) = self.push_in(&job, &root, cx) {
-                self.ask_before_push(session, command, job, cx);
+        // docs/90 11.8 (F-125), 12.1 (A-01): the harness is asked about
+        // every command before it is typed, whatever provider the session is
+        // on; it lets one through where the mode or the person already did.
+        if matches!(job.tool.as_str(), "terminal_run" | "terminal_send") {
+            // Refused outright whoever says yes, so nobody is asked.
+            if self.owner_config_line(&job.tool, &root, &job.params, cx) {
+                send(&job.reply, &job.id, false, json!({"error": provider::child_env::OWNER_CONFIG_REFUSAL}));
+                return;
+            }
+            if let Some(asked) = self.ask_in(&job, &root, cx).filter(|asked| job.allowed.as_ref() != Some(asked)) {
+                self.ask_first(session, asked, job, cx);
                 return;
             }
         }
@@ -1140,7 +1156,7 @@ fn serve_conn(stream: UnixStream, shared: Arc<Shared>) {
             }
         };
         let (tx, rx) = mpsc::channel();
-        shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(Job { id: id.clone(), session, tool, params, reply: tx, push_allowed: false });
+        shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(Job { id: id.clone(), session, tool, params, reply: tx, allowed: None });
         let _ = shared.wake.unbounded_send(());
         // The socket thread waits; the UI thread answers in `drain`. A
         // dead UI (quit mid-request) drops the sender and unblocks this.
@@ -1285,16 +1301,6 @@ impl TerminalService {
         let command = params.get("command").and_then(Value::as_str).unwrap_or("").to_owned();
         if command.trim().is_empty() {
             fail("command is empty: there is nothing to run".to_owned());
-            return;
-        }
-        // docs/90 4.10 (F-120): the dock's shell is not a provider's, so
-        // neither Claude Code's guard nor Codex's execpolicy sees this
-        // command; it gets the same refusal from the same list, before a
-        // tab is picked or anything typed.
-        // It lands after whatever is half typed on the tab it runs in.
-        let refused = self.lines_before_run(root, params, cx).iter().any(|before| provider::child_env::refuses_owner_config(&format!("{before}{command}")));
-        if refused || provider::child_env::refuses_owner_config(&command) {
-            fail(provider::child_env::OWNER_CONFIG_REFUSAL.to_owned());
             return;
         }
         let tab_arg = params.get("tab").and_then(Value::as_str).unwrap_or("auto");
@@ -1588,25 +1594,12 @@ impl TerminalService {
     fn send(&self, root: &Path, origin: &str, params: &Value, cx: &mut App) -> Result<Value, String> {
         let tab_arg = params.get("tab").and_then(Value::as_str).ok_or("terminal_send needs tab")?;
         let tab = self.tab_in_project(root, tab_arg, cx)?;
-        // The person's tab is theirs: the agent may only answer a prompt of
-        // a command it ran there — the tab's currently running block, when
-        // that block is agent-authored — and never type into the person's
-        // own ssh/less/password prompt. Tabs the agent opened take anything.
-        let owner = self.host().read(cx).get(&tab).expect("checked").owner;
-        if owner == TabOwner::User {
-            let session = self.host().read(cx).get(&tab).expect("checked").session.clone();
-            let agent_running = session
-                .read(cx)
-                .blocks()
-                .iter()
-                .find(|block| block.running())
-                .is_some_and(|block| block.author == BlockAuthor::Agent);
-            if !agent_running {
-                return Err(format!(
-                    "tab {tab} is owned by the user and is not running a command the agent started; terminal_send reaches only a prompt of a command the agent ran"
-                ));
-            }
+        if !self.takes_typing(&tab, cx) {
+            return Err(format!(
+                "tab {tab} is owned by the user and is not running a command the agent started; terminal_send reaches only a prompt of a command the agent ran"
+            ));
         }
+        let owner = self.host().read(cx).get(&tab).expect("checked").owner;
         let text = params.get("text").and_then(Value::as_str).unwrap_or("");
         let keys = match params.get("keys") {
             None => Vec::new(),
@@ -1621,12 +1614,6 @@ impl TerminalService {
         };
         if text.is_empty() && keys.is_empty() {
             return Err("terminal_send needs text or keys".to_owned());
-        }
-        // docs/90 4.10, 11.8: typed text is checked like a `terminal_run`
-        // command, Enter or not, as the line the terminal would run — with
-        // what earlier calls left on it — before anything reaches the tab.
-        if self.lines_after(&tab, text, cx).iter().any(|line| provider::child_env::refuses_owner_config(line)) {
-            return Err(provider::child_env::OWNER_CONFIG_REFUSAL.to_owned());
         }
         // A recalled or completed line is only known once the shell has
         // drawn it, so its Enter comes in a call of its own.
@@ -1660,6 +1647,43 @@ impl TerminalService {
             self.host().update(cx, |host, cx| host.record_task(origin, &command, &tab, block, cx));
         }
         Ok(json!({"ok": true}))
+    }
+
+    /// The person's tab is theirs: the agent may only answer a prompt of a
+    /// command it ran there — the tab's currently running block, when that
+    /// block is agent-authored — and never type into the person's own
+    /// ssh/less/password prompt. Tabs the agent opened take anything.
+    fn takes_typing(&self, tab: &str, cx: &App) -> bool {
+        self.host().read(cx).get(tab).is_some_and(|state| {
+            state.owner != TabOwner::User
+                || state.session.read(cx).blocks().iter().find(|block| block.running()).is_some_and(|block| block.author == BlockAuthor::Agent)
+        })
+    }
+
+    /// docs/90 4.10 (F-120), 11.8: whether what `tool` would type installs a
+    /// plugin, a skill or an MCP server into the person's own setup. The
+    /// dock's shell is not a provider's, so neither Claude Code's guard nor
+    /// Codex's execpolicy sees it; it gets the same refusal from the same
+    /// list, Enter or not, as the line the terminal would run — with what
+    /// is already on it.
+    fn owner_config_line(&self, tool: &str, root: &Path, params: &Value, cx: &App) -> bool {
+        let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+        let lines = if tool == "terminal_run" {
+            self.run_lines(root, params, text("command"), cx)
+        } else {
+            match self.tab_in_project(root, text("tab"), cx) {
+                Ok(tab) => self.lines_after(&tab, text("text"), cx),
+                Err(_) => return false,
+            }
+        };
+        lines.iter().any(|line| provider::child_env::refuses_owner_config(line))
+    }
+
+    /// The lines a `terminal_run` of `command` may run: itself first, then
+    /// after whatever is half typed on the tab it lands in.
+    fn run_lines(&self, root: &Path, params: &Value, command: &str, cx: &App) -> Vec<String> {
+        let before = self.lines_before_run(root, params, cx);
+        std::iter::once(command.to_owned()).chain(before.into_iter().map(|before| format!("{before}{command}"))).collect()
     }
 
     /// docs/90 11.8 (F-120): the command lines `text` may complete on
@@ -1725,44 +1749,57 @@ impl TerminalService {
         }
     }
 
-    /// The command line `job` would run, when it pushes to a remote.
-    fn push_in(&self, job: &Job, root: &Path, cx: &App) -> Option<String> {
+    /// What `job` would type that the person may have to be asked about, and
+    /// how it reads on the card: a push, else any command or typed text.
+    /// `None` for what only navigates or stops (a key that is not Enter) and
+    /// for a call the tool itself refuses.
+    fn ask_in(&self, job: &Job, root: &Path, cx: &App) -> Option<(AskKind, String)> {
         let text = |key: &str| job.params.get(key).and_then(Value::as_str).unwrap_or_default();
-        let lines = if job.tool == "terminal_run" {
+        let keys: Vec<&str> = match job.params.get("keys") {
+            Some(Value::Array(keys)) => keys.iter().filter_map(Value::as_str).collect(),
+            Some(key) => key.as_str().into_iter().collect(),
+            None => Vec::new(),
+        };
+        let (lines, enters) = if job.tool == "terminal_run" {
             let command = text("command");
-            let mut lines = vec![command.to_owned()];
-            lines.extend(self.lines_before_run(root, &job.params, cx).into_iter().map(|before| format!("{before}{command}")));
-            lines
-        } else {
-            let entered = match job.params.get("keys") {
-                Some(Value::Array(keys)) => keys.iter().any(|key| key == "enter"),
-                Some(key) => key == "enter",
-                None => false,
-            };
-            if !entered && !text("text").contains(['\n', '\r']) {
+            if command.trim().is_empty() {
                 return None;
             }
-            let tab = self.tab_in_project(root, text("tab"), cx).ok()?;
-            self.lines_after(&tab, text("text"), cx)
+            (self.run_lines(root, &job.params, command, cx), true)
+        } else {
+            // Ctrl-D hands a half-typed line to what reads it.
+            let enters = keys.iter().any(|key| matches!(*key, "enter" | "ctrl-d")) || text("text").contains(['\n', '\r']);
+            let tab = self.tab_in_project(root, text("tab"), cx).ok().filter(|tab| self.takes_typing(tab, cx))?;
+            (self.lines_after(&tab, text("text"), cx), enters)
         };
         // What the agent typed, else the shortest drawn line (the longer
         // ones start with the prompt).
-        let pushes = |line: &&String| provider::child_env::pushes_to_remote(line);
-        let line = lines.first().filter(pushes).or_else(|| lines.iter().skip(1).filter(pushes).min_by_key(|line| line.len()))?;
-        Some(line.trim().to_owned())
+        if enters {
+            let pushes = |line: &&String| provider::child_env::pushes_to_remote(line);
+            if let Some(line) = lines.first().filter(pushes).or_else(|| lines.iter().skip(1).filter(pushes).min_by_key(|line| line.len())) {
+                return Some((AskKind::Push, line.trim().to_owned()));
+            }
+        }
+        if job.tool == "terminal_send" && text("text").is_empty() && !keys.contains(&"enter") {
+            return None; // Ctrl-C and the keys that only move about.
+        }
+        // What the agent typed, else the line the shell drew, else the keys.
+        let line = lines.iter().map(|line| line.trim()).find(|line| !line.is_empty()).map(str::to_owned);
+        Some((AskKind::Command, line.unwrap_or_else(|| format!("press {}", keys.join(", then ")))))
     }
 
     /// Hold `job` until the harness replies: queued again when allowed
     /// (its exit code goes back to whoever asked to hear), refused
     /// otherwise.
-    fn ask_before_push(&self, session: String, command: String, mut job: Job, cx: &mut App) {
-        let hook = self.shared.push.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn ask_first(&self, session: String, asked: (AskKind, String), mut job: Job, cx: &mut App) {
+        let hook = self.shared.ask.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(hook) = hook.as_ref() else {
-            send(&job.reply, &job.id, false, json!({"error": "this pushes to a remote and nobody can be asked about it here: nothing was typed"}));
+            send(&job.reply, &job.id, false, json!({"error": "nobody can be asked about this command here: nothing was typed"}));
             return;
         };
         let shared = self.shared.clone();
-        let reply: PushReply = Box::new(move |answer| {
+        let (kind, command) = asked.clone();
+        let reply: AskReply = Box::new(move |answer| {
             match answer {
                 Err(why) => return send(&job.reply, &job.id, false, json!({"error": why})),
                 Ok(None) => {}
@@ -1779,11 +1816,11 @@ impl TerminalService {
                     });
                 }
             }
-            job.push_allowed = true;
+            job.allowed = Some(asked);
             shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
             let _ = shared.wake.unbounded_send(());
         });
-        hook(cx, PushAsk { session, command, reply });
+        hook(cx, TerminalAsk { session, kind, command, reply });
     }
 
     fn close(&self, root: &Path, params: &Value, cx: &mut App) -> Result<Value, String> {
@@ -2528,7 +2565,14 @@ mod tests {
         session: String,
     }
 
+    /// A service whose person says yes to every command.
     fn fixture(cx: &mut gpui::TestAppContext, session: &str) -> Fixture {
+        let fx = fixture_unasked(cx, session);
+        fx.service.set_ask_hook(|_, ask| (ask.reply)(Ok(None)));
+        fx
+    }
+
+    fn fixture_unasked(cx: &mut gpui::TestAppContext, session: &str) -> Fixture {
         let tmp = TmpDir::new();
         let root = tmp.path.clone();
         let host = cx.new(|_| TerminalHost::new());
@@ -3515,6 +3559,8 @@ mod tests {
         vc.update(|_, cx| {
             harness.update(cx, |harness, cx| {
                 harness.register_terminal_session("t1c", root.clone(), "muse", cx);
+                // No session is open behind it to be asked (12.1).
+                harness.terminal_service.set_ask_hook(|_, ask| (ask.reply)(Ok(None)));
             });
         });
         let host = vc.update(|_, cx| harness.read(cx).terminal_host(cx));
@@ -4125,6 +4171,82 @@ mod tests {
         assert!(typed().contains("echo claude plugin"), "allowed text is typed: {:?}", typed());
     }
 
+    /// docs/90 12.1 (A-01): every command and every typed line waits for the
+    /// harness, as the line the terminal would run; stopping, moving about
+    /// and reading never do; a call the tool refuses asks nobody; and a line
+    /// that changed while it waited is asked about again.
+    #[gpui::test]
+    fn every_command_waits_for_the_harness_and_reading_never_does(cx: &mut gpui::TestAppContext) {
+        let fx = fixture_unasked(cx, "s1");
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (root, origin, backend) = (fx.root.clone(), Some(fx.session.clone()), LoggedBackend { log: log.clone() });
+        let (tab, persons) = cx.update(|cx| {
+            fx.host.update(cx, |host, cx| {
+                let quiet = LoggedBackend { log: Default::default() };
+                (
+                    host.open_session(&root, "agent".into(), TabOwner::Agent, origin, TerminalSession::new(Box::new(backend), 100, 32).with_nonce("ask-nonce"), cx),
+                    host.open_session(&root, "mine".into(), TabOwner::User, None, TerminalSession::new(Box::new(quiet), 100, 32).with_nonce("own-nonce"), cx),
+                )
+            })
+        });
+        let typed = || String::from_utf8_lossy(&log.lock().expect("log")).into_owned();
+        let asks: Arc<std::sync::Mutex<Vec<TerminalAsk>>> = Default::default();
+        let held = asks.clone();
+        fx.service.set_ask_hook(move |_, ask| held.lock().expect("asks").push(ask));
+        let next = |cx: &mut gpui::TestAppContext| {
+            drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+            asks.lock().expect("asks").pop().expect("an ask")
+        };
+        for (tool, params, command) in [
+            ("terminal_run", json!({"command": "ls -la", "tab": tab, "wait": "none"}), "ls -la"),
+            ("terminal_send", json!({"tab": tab, "text": "rm -r bui"}), "rm -r bui"),
+            ("terminal_send", json!({"tab": tab, "keys": ["enter"]}), "press enter"),
+        ] {
+            let (mut reader, id) = bsend(&fx, "s1", tool, params);
+            let ask = next(cx);
+            assert_eq!((ask.kind, ask.command.as_str(), ask.session.as_str()), (AskKind::Command, command, "s1"));
+            assert_eq!(typed(), "", "nothing is typed while the person decides");
+            (ask.reply)(Err("the person said no".into()));
+            assert_eq!(err_text(&breceive(cx, &fx, &mut reader, id)), "the person said no");
+        }
+        assert_eq!(typed(), "");
+        // Free: reading, and keys that stop or move about.
+        for (tool, params) in [
+            ("terminal_list", json!({})),
+            ("terminal_read", json!({"tab": tab})),
+            ("terminal_screen", json!({"tab": tab})),
+            ("terminal_send", json!({"tab": tab, "keys": ["ctrl-c", "up"]})),
+        ] {
+            result(&call(cx, &fx, tool, params));
+        }
+        // Refused by the tool: nobody is asked.
+        for (tool, params) in [
+            ("terminal_run", json!({"command": "  "})),
+            ("terminal_run", json!({"command": "claude plugin install x@y"})),
+            ("terminal_send", json!({"tab": persons, "text": "ls", "keys": ["enter"]})),
+            ("terminal_send", json!({"tab": "t999", "text": "ls"})),
+        ] {
+            err_text(&call(cx, &fx, tool, params));
+        }
+        assert!(asks.lock().expect("asks").is_empty());
+        // Allowed for `make`, but by then `make` would run something else.
+        let (mut first, first_id) = bsend(&fx, "s1", "terminal_send", json!({"tab": tab, "text": "make\n"}));
+        let make = next(cx);
+        assert_eq!(make.command, "make");
+        let (mut second, second_id) = bsend(&fx, "s1", "terminal_send", json!({"tab": tab, "text": "rm x; "}));
+        (next(cx).reply)(Ok(None));
+        result(&breceive(cx, &fx, &mut second, second_id));
+        (make.reply)(Ok(None));
+        let again = next(cx);
+        assert_eq!(again.command, "rm x; make", "asked again, about the line as it is now");
+        (again.reply)(Ok(None));
+        result(&breceive(cx, &fx, &mut first, first_id));
+        assert!(typed().contains("make"));
+        // Closing is free.
+        result(&call(cx, &fx, "terminal_close", json!({"tab": tab})));
+        assert!(asks.lock().expect("asks").is_empty());
+    }
+
     /// docs/90 11.8 (F-125): a push through the terminal tools waits for the
     /// harness before anything is typed — run whole, or typed in pieces —
     /// and is typed on a yes, refused on a no. (F-120 addendum) An install
@@ -4132,7 +4254,7 @@ mod tests {
     /// recalled line's Enter comes in a call of its own.
     #[gpui::test]
     fn a_push_waits_for_an_answer_and_a_line_is_checked_whole(cx: &mut gpui::TestAppContext) {
-        let fx = fixture(cx, "s1");
+        let fx = fixture_unasked(cx, "s1");
         let log = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (root, origin, backend) = (fx.root.clone(), Some(fx.session.clone()), LoggedBackend { log: log.clone() });
         let tab = cx.update(|cx| {
@@ -4144,9 +4266,12 @@ mod tests {
         // Nobody to ask: refused, nothing typed.
         let refused = call(cx, &fx, "terminal_run", json!({"command": "git push", "tab": tab, "wait": "none"}));
         assert!(err_text(&refused).contains("nobody can be asked"), "{refused}");
-        let asks: Arc<std::sync::Mutex<Vec<PushAsk>>> = Default::default();
+        let asks: Arc<std::sync::Mutex<Vec<TerminalAsk>>> = Default::default();
         let held = asks.clone();
-        fx.service.set_push_hook(move |_, ask| held.lock().expect("asks").push(ask));
+        fx.service.set_ask_hook(move |_, ask| match ask.kind {
+            AskKind::Push => held.lock().expect("asks").push(ask),
+            AskKind::Command => (ask.reply)(Ok(None)),
+        });
         let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
             drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
             let ask = asks.lock().expect("asks").pop().expect("an ask");
@@ -4223,12 +4348,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(callers, vec!["terminal/service.rs"; 3], "terminal_run (the command, and after a half-typed line) and terminal_send, nothing else");
+        assert_eq!(callers, vec!["terminal/service.rs"], "the two tools that type for an agent, nothing else");
         let service = std::fs::read_to_string(src.join("terminal/service.rs")).expect("service reads");
-        for (from, to) in [("    fn run(\n", "    fn poll_runs("), ("    fn send(&self", "    fn close(&self")] {
-            let body = &service[service.find(from).expect(from)..service.find(to).expect(to)];
-            assert!(body.contains("refuses_owner_config("), "{from} checks the list");
-        }
+        let body = &service[service.find("    fn execute(").expect("execute")..service.find("    /// What `job` would type").expect("ask_in")];
+        assert!(body.contains("self.owner_config_line("), "checked before a tool runs");
     }
 
     /// docs/90 5.9 (F-060): two sessions of one project — a main session

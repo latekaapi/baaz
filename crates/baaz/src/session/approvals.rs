@@ -463,7 +463,7 @@ impl SessionRuntime {
         feedback: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.decide_push(&approval_id, choice, cx) {
+        if self.decide_own(&approval_id, choice, cx) {
             return;
         }
         let headline =
@@ -525,7 +525,7 @@ impl SessionRuntime {
         feedback: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.decide_push(&approval_id, &choice_id, cx) {
+        if self.decide_own(&approval_id, &choice_id, cx) {
             return;
         }
         let stage_token =
@@ -654,7 +654,7 @@ impl SessionRuntime {
     fn withdraw_approval_as(&mut self, approval_id: &str, reason: String, cx: &mut Context<Self>) {
         use aui_protocol::{ApprovalState, Block, Delta};
         self.external_approvals.resolve(approval_id);
-        self.drop_push(approval_id);
+        self.drop_own(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
         let pending = self.store.session().and_then(|session| {
             session.turns.iter().find_map(|turn| {
