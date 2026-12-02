@@ -185,6 +185,16 @@ struct Refresh {
     last_key: Option<(bool, RightKind, Option<PathBuf>)>,
     print: Option<u64>,
     watch: Option<(crate::right_watch::RightWatch, Task<()>)>,
+    /// docs/90 10.3: the watch on the Page's `file://` page while the pane
+    /// shows it — the right pane's to own (rule 9), so switching away,
+    /// closing the pane or losing the session's page drops it.
+    page_watch: Option<(crate::right_watch::PageWatch, Task<()>)>,
+    /// The page's file changed while notes on it were unsent: it reloads
+    /// once they are sent or cleared.
+    page_reload_held: bool,
+    /// The open preview's file changed while words or lines selected in it
+    /// (or a comment on them) were unsent: it re-reads once they are gone.
+    preview_reload_held: bool,
 }
 
 /// The lower pane's divider (docs/82 8.1): the drag in flight, and the
@@ -467,6 +477,92 @@ impl RightPane {
         self.refresh.watch = Some((watch, task));
     }
 
+    /// Whether words or lines selected in `root`'s open preview, or a
+    /// comment on them, are unsent (docs/90 10.3: a re-read would drop them).
+    fn preview_held(&self, root: &std::path::Path) -> bool {
+        let Some(path) = self.cache.previews.get(root).map(|p| p.path.clone()) else { return false };
+        let target = crate::right_quote::LineTarget::Preview { root: root.to_path_buf(), path };
+        let md = &self.cache.line_select.md;
+        self.cache.line_select.range_for(&target).is_some() || md.held.as_ref().is_some_and(|(t, _, _)| *t == target)
+    }
+
+    /// [`Self::preview_held`], noting that a re-read now waits on it.
+    fn hold_preview_reload(&mut self, root: &std::path::Path) -> bool {
+        let held = self.preview_held(root);
+        self.refresh.preview_reload_held |= held;
+        held
+    }
+
+    /// The file of the `file://` page the open pane shows, if any.
+    fn shown_page_file(&self, cx: &App) -> Option<PathBuf> {
+        let layout = layout::Layout::get(cx);
+        let shows_page = layout.right_open && (layout::right_kind(layout) == RightKind::Browser || layout.shown_lower() == Some(RightKind::Browser));
+        if !shows_page {
+            return None;
+        }
+        right::page_file_of(self.facts.page.as_ref()?.read(cx).url().as_ref())
+    }
+
+    /// docs/90 10.3 (F-049 part 2): keep a watch on the shown `file://`
+    /// page's folder; a change to the page or what it loads reloads it
+    /// after [`Self::WATCH_SETTLE`] (an agent's burst of writes is one
+    /// reload; Chromium keeps the scroll). `http(s)` pages are left to
+    /// their dev server. Reconciled from the render and from the layout
+    /// observer, so a switch away, a closed pane or a session with no page
+    /// drops it.
+    fn sync_page_watch(&mut self, cx: &mut Context<Self>) {
+        let file = self.shown_page_file(cx);
+        let Some(file) = file else {
+            self.refresh.page_watch = None;
+            self.refresh.page_reload_held = false;
+            return;
+        };
+        if self.refresh.page_reload_held {
+            self.reload_page_unless_unsent(cx);
+        }
+        // As the project watch: never in a capture or a test.
+        if crate::runtime::captures() || cfg!(all(test, feature = "probe")) {
+            return;
+        }
+        if self.refresh.page_watch.as_ref().is_some_and(|(watch, _)| watch.file() == file) {
+            return;
+        }
+        let Some((watch, mut events)) = crate::right_watch::PageWatch::start(&file) else {
+            self.refresh.page_watch = None;
+            return;
+        };
+        let task = cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while events.next().await.is_some() {
+                cx.background_executor().timer(Self::WATCH_SETTLE).await;
+                while events.try_recv().is_ok() {}
+                if this.update(cx, |this, cx| this.reload_page_unless_unsent(cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        self.refresh.page_watch = Some((watch, task));
+    }
+
+    /// Reload the session's page, unless notes on it are unsent: then the
+    /// reload waits for them (the next reconcile tries again). Whether it
+    /// reloaded.
+    pub(crate) fn reload_page_unless_unsent(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(page) = self.facts.page.clone() else {
+            self.refresh.page_reload_held = false;
+            return false;
+        };
+        let held = page.read(cx).has_unsent_notes();
+        self.refresh.page_reload_held = held;
+        if !held {
+            page.update(cx, |page, cx| {
+                page.reload();
+                cx.notify();
+            });
+        }
+        !held
+    }
+
     /// Re-read git and the filesystem for the open pane, off the render path.
     /// No-op while the pane is closed, on the Page, or with no project. At
     /// most one re-read is ever in flight: an explicit request (opening, a
@@ -488,7 +584,8 @@ impl RightPane {
                 let dir_cache = self.cache.dir_cache_for_root(&root);
                 right::read_snapshot_for_cached(&root, &expanded, dir_cache)
             };
-            let reload = self.cache.preview_for(&root).and_then(|preview| right::preview_reload_for(&root, &preview));
+            let held = self.hold_preview_reload(&root);
+            let reload = self.cache.preview_for(&root).filter(|_| !held).and_then(|preview| right::preview_reload_for(&root, &preview));
             self.cache.apply_snapshot(snapshot, at);
             if let Some(reload) = reload {
                 right::apply_preview_reload(&mut self.cache, &root, reload);
@@ -508,7 +605,8 @@ impl RightPane {
         // task: unchanged directories are replayed there, and a preview whose
         // file changed on disk is re-read there — never on the render path.
         let dir_cache = self.cache.take_dir_cache();
-        let preview = self.cache.preview_for(&root);
+        let held = self.hold_preview_reload(&root);
+        let preview = self.cache.preview_for(&root).filter(|_| !held);
         cx.spawn(async move |this, cx| {
             let (snapshot, dir_cache, reload, print) = cx
                 .background_executor()
@@ -576,6 +674,12 @@ impl RightPane {
         // landed: never fetched re-reads at once, a fresh landing waits out
         // the interval, and a hung in-flight read is never doubled.
         let Some(root) = root else { return };
+        // A re-read held under a selection goes as soon as it is gone.
+        if self.refresh.preview_reload_held && !self.preview_held(&root) && !self.refresh.in_flight {
+            self.refresh.preview_reload_held = false;
+            self.refresh_now(cx);
+            return;
+        }
         // With a live watch the poll is only a fallback.
         let interval = if self.refresh.watch.is_some() { Self::WATCHED_INTERVAL } else { Self::REFRESH_INTERVAL };
         let due = self.cache.fetched_at(kind, &root).is_none_or(|at| at.elapsed() >= interval);
@@ -589,6 +693,7 @@ impl RightPane {
     /// the layout observer runs this instead of the render. Returns whether
     /// the pane is idle.
     fn drop_watch_if_idle(&mut self, cx: &mut Context<Self>) -> bool {
+        self.sync_page_watch(cx);
         if Self::reading_kind(cx).is_some() {
             return false;
         }

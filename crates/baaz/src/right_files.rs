@@ -633,6 +633,45 @@ fn cache_md_label(cache: &RightCache) -> Option<String> {
     crate::right_quote::md_selection_quote(&path, text, preview.highlight.as_ref(), run, &span).ok().map(|q| q.location.label())
 }
 
+impl RightPane {
+    #[cfg(feature = "probe")]
+    /// `file-rewrite:<path>:<text>` (docs/90 10.3): append a line `<text>`
+    /// to `path` in the project on disk, as an agent's edit would, then
+    /// run the pane's re-read; fails unless the open preview of `path` now
+    /// draws `<text>`. Only in a throwaway project under the temp folder —
+    /// a capture never writes a real one.
+    pub(crate) fn step_file_rewrite(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let (path, text) = rest.trim().split_once(':').ok_or("expected <path>:<text>")?;
+        if text.trim().is_empty() {
+            return Err("nothing to write".into());
+        }
+        let (root, _) = self.facts.project.clone().ok_or("no project for the right pane")?;
+        let temp = std::env::temp_dir().canonicalize().unwrap_or_else(|_| std::env::temp_dir());
+        let real = root.canonicalize().map_err(|e| format!("the project is not readable: {e}"))?;
+        if !real.starts_with(&temp) {
+            return Err("file-rewrite writes only a project under the temp folder".into());
+        }
+        let file = root.join(path);
+        let old = std::fs::read_to_string(&file).map_err(|e| format!("`{path}` is not readable: {e}"))?;
+        // Written whole to a temporary and renamed over, as editors save.
+        let tmp = file.with_extension("baaz-rewrite");
+        std::fs::write(&tmp, format!("{}\n{text}\n", old.trim_end())).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
+        self.refresh_now(cx);
+        let preview = self.cache.preview_for(&root).filter(|p| p.path == path).ok_or_else(|| format!("no preview of `{path}` is open"))?;
+        let drawn = match &preview.content {
+            PreviewContent::Markdown { text } => text.clone(),
+            PreviewContent::Text { code, .. } => code.clone(),
+            other => return Err(format!("the preview of `{path}` draws {other:?}")),
+        };
+        if drawn.contains(text) {
+            Ok(())
+        } else {
+            Err(format!("the preview of `{path}` did not follow the file"))
+        }
+    }
+}
+
 /// Whether `path` renders as Markdown in the preview.
 fn is_markdown_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();

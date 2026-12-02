@@ -1751,6 +1751,32 @@ pub(crate) fn has_source_view(path: &str) -> bool {
     [".html", ".htm", ".xhtml", ".svg", ".md", ".markdown"].iter().any(|ext| lower.ends_with(ext))
 }
 
+/// The file a `file://` page shows (docs/90 10.3), percent-decoded, its
+/// query and fragment dropped; `None` for every other URL — an `http(s)`
+/// page is its dev server's to reload.
+pub(crate) fn page_file_of(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    let rest = rest.split(['#', '?']).next().unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push(hi << 4 | lo);
+                i += 3;
+            }
+            (b, _, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    let path = PathBuf::from(String::from_utf8(out).ok()?);
+    path.is_absolute().then_some(path)
+}
+
 /// A `file://` URL for an absolute path, percent-encoding everything but
 /// the unreserved characters and `/` (office files carry spaces, `#`, `%`).
 pub(crate) fn file_url(abs: &Path) -> String {
@@ -2146,6 +2172,10 @@ pub(crate) fn apply_preview_reload(
     // highlight, so it rides back in from the preview being replaced.
     let highlight = current.highlight.clone();
     if begin_file_preview_highlight(cache, root, &reload.id, highlight) {
+        // A source view stays source (docs/90 10.3: it re-rendered).
+        if let Some(preview) = cache.previews.get_mut(root) {
+            preview.source = current.source;
+        }
         complete_file_preview(cache, root, &reload.id, reload.bytes);
     }
     // `begin` returning false already landed the gone/too-large card itself.
@@ -2414,6 +2444,17 @@ fn browser_pane(
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    /// docs/90 10.3: a `file://` page's file, decoded; other pages have none.
+    #[test]
+    fn a_file_page_names_its_file_and_no_other_page_does() {
+        let abs = std::path::Path::new("/Users/me/My Site/index #1.html");
+        assert_eq!(super::page_file_of(&super::file_url(abs)).as_deref(), Some(abs));
+        assert_eq!(super::page_file_of("file:///tmp/a.html#top").as_deref(), Some(std::path::Path::new("/tmp/a.html")));
+        assert_eq!(super::page_file_of("file:///tmp/a.html?x=1").as_deref(), Some(std::path::Path::new("/tmp/a.html")));
+        assert_eq!(super::page_file_of("http://localhost:3000/index.html"), None);
+        assert_eq!(super::page_file_of("https://example.com"), None);
+    }
+
 
     #[test]
     fn only_the_foreground_agent_flips_the_visible_pane() {

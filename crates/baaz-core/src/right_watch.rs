@@ -3,6 +3,9 @@
 //! (perf audit 2026-10-16: an idle window went stale, a busy one forked six
 //! git commands every 2 s).
 //!
+//! A `file://` page in a session's Page gets its own watch ([`PageWatch`],
+//! docs/90 10.3) on its folder, rung only by the page and what it loads.
+//!
 //! FSEvents through `notify`, recursive. Paths that change constantly and
 //! never change what the pane shows — build output, dependency folders,
 //! git's object store — are dropped before they wake anything.
@@ -44,6 +47,65 @@ impl RightWatch {
     }
 }
 
+/// A live watch on a `file://` page's folder (docs/90 10.3): the page's
+/// file and the local files a page loads (its stylesheets, scripts,
+/// pictures, fonts) ring it; anything else written beside it does not.
+/// Dropping it stops the watch.
+pub struct PageWatch {
+    file: PathBuf,
+    _watcher: RecommendedWatcher,
+}
+
+impl PageWatch {
+    /// Watch the folder holding `file`; every change that can change the
+    /// page sends one `()`. `None` when the file has no folder or the
+    /// platform refuses the watch.
+    pub fn start(file: &Path) -> Option<(Self, UnboundedReceiver<()>)> {
+        let folder = file.parent()?.to_path_buf();
+        let (tx, rx) = unbounded();
+        let page = file.to_path_buf();
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let Ok(event) = event else { return };
+            if matches!(event.kind, EventKind::Access(_)) {
+                return;
+            }
+            // An atomic save renames a temporary over the file: the event
+            // names either path, and the page's own name is among them.
+            if event.paths.iter().any(|path| page_change_matters(&page, path)) {
+                let _ = tx.unbounded_send(());
+            }
+        })
+        .ok()?;
+        watcher.watch(&folder, RecursiveMode::Recursive).ok()?;
+        Some((Self { file: file.to_path_buf(), _watcher: watcher }, rx))
+    }
+
+    /// The page file this watch follows.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+}
+
+/// What a page loads from disk besides itself.
+const PAGE_ASSETS: &[&str] = &[
+    "html", "htm", "xhtml", "css", "js", "mjs", "json", "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "woff",
+    "woff2", "ttf", "otf",
+];
+
+/// Whether a change at `path` can change the page at `file`: the file
+/// itself, or a page asset under its folder outside [`NOISY`] folders.
+pub fn page_change_matters(file: &Path, path: &Path) -> bool {
+    if path == file {
+        return true;
+    }
+    let Some(folder) = file.parent() else { return false };
+    let Ok(rel) = path.strip_prefix(folder) else { return false };
+    if rel.components().any(|c| NOISY.contains(&c.as_os_str().to_string_lossy().as_ref()) || c.as_os_str().to_string_lossy().starts_with('.')) {
+        return false;
+    }
+    path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| PAGE_ASSETS.contains(&e.as_str()))
+}
+
 /// Folders whose churn never changes what Changes or Files show.
 const NOISY: &[&str] = &["target", "node_modules", ".next", "dist", "build", ".venv", "__pycache__"];
 
@@ -75,6 +137,21 @@ mod tests {
         assert!(!matters(root, Path::new("/work/repo/target/debug/baaz")));
         assert!(!matters(root, Path::new("/work/repo/web/node_modules/x/index.js")));
         assert!(matters(root, Path::new("/elsewhere/file")), "an unknown path errs toward a refresh");
+    }
+
+    /// docs/90 10.3: the page and what it loads ring a page's watch; notes
+    /// and build output beside it do not.
+    #[test]
+    fn only_the_page_and_its_assets_ring_a_page_watch() {
+        let page = Path::new("/work/site/index.html");
+        assert!(page_change_matters(page, page));
+        assert!(page_change_matters(page, Path::new("/work/site/css/style.css")));
+        assert!(page_change_matters(page, Path::new("/work/site/app.js")));
+        assert!(page_change_matters(page, Path::new("/work/site/img/logo.PNG")));
+        assert!(!page_change_matters(page, Path::new("/work/site/notes.md")));
+        assert!(!page_change_matters(page, Path::new("/work/site/node_modules/x/index.js")));
+        assert!(!page_change_matters(page, Path::new("/work/site/.git/index")));
+        assert!(!page_change_matters(page, Path::new("/work/other/style.css")), "outside the page's folder");
     }
 
     #[test]

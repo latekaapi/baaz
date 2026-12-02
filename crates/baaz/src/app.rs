@@ -8767,6 +8767,66 @@ mod tests {
         restore_state(state);
     }
 
+    /// docs/90 10.3 (F-049): a rendered Markdown preview follows its file
+    /// on the pane's re-read, and a source view stays source; words
+    /// selected in it hold the re-read until they are gone.
+    #[gpui::test]
+    fn a_markdown_preview_follows_its_file_but_waits_for_a_selection(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("md-follow");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        let root = vc
+            .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
+            .expect("the hermetic workspace is adopted at boot");
+        std::fs::write(root.join("notes.md"), "# Notes\n\nFirst words.\n").unwrap();
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Files, cx)));
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.open_file_entry(&root, "notes.md", cx))));
+        vc.run_until_parked();
+        let drawn = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| match baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).map(|p| p.content) {
+                Some(crate::right::PreviewContent::Markdown { text }) => format!("md:{text}"),
+                Some(crate::right::PreviewContent::Text { code, .. }) => format!("src:{code}"),
+                other => format!("{other:?}"),
+            })
+        };
+        // An edit on disk (a different length: the stat says it changed).
+        let reread = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.refresh_now(cx))));
+            vc.run_until_parked();
+        };
+        std::fs::write(root.join("notes.md"), "# Notes\n\nFirst words, edited.\n").unwrap();
+        reread(vc);
+        assert!(drawn(vc).starts_with("md:") && drawn(vc).contains("edited"), "the rendered preview follows: {}", drawn(vc));
+        // Words held: the re-read waits.
+        let held = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.step_select_md("notes.md:First words", cx))));
+        held.expect("the words select");
+        std::fs::write(root.join("notes.md"), "# Notes\n\nFirst words, edited twice over.\n").unwrap();
+        reread(vc);
+        assert!(!drawn(vc).contains("twice"), "a held selection holds the re-read: {}", drawn(vc));
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.clear_md_selection(cx))));
+        reread(vc);
+        assert!(drawn(vc).contains("twice"), "once it is gone the preview follows: {}", drawn(vc));
+        // A source view re-reads as source.
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.begin_file_source_for(&root, "notes.md", cx))));
+        vc.run_until_parked();
+        std::fs::write(root.join("notes.md"), "# Notes\n\nSource, then edited.\n").unwrap();
+        reread(vc);
+        assert!(drawn(vc).starts_with("src:") && drawn(vc).contains("Source, then"), "the source view stays source: {}", drawn(vc));
+        restore_state(state);
+    }
+
+    /// Beginning one divider's drag while the other runs is a no-op: both
+    /// drags are never active at once.
+    #[gpui::test]
+    fn the_two_resize_drags_never_run_together(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("drags");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
         });
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
