@@ -3692,6 +3692,47 @@ fn fork_time(meta: &aui_protocol::TurnMeta) -> String {
     aui::transcript::format_duration(meta.duration_ms).to_string()
 }
 
+/// Models a provider answered "does not exist or you lack access" for, this
+/// run (docs/90 9.7, F-101): the model menu leaves them out on every
+/// session of that provider, and its note says so. Kept for the run, not
+/// stored: an account's access can change.
+static REFUSED_MODELS: std::sync::Mutex<Vec<(crate::providers::ProviderId, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The models `provider` refused this run, oldest first.
+pub(crate) fn refused_models(provider: crate::providers::ProviderId) -> Vec<String> {
+    REFUSED_MODELS
+        .lock()
+        .map(|refused| refused.iter().filter(|(id, _)| *id == provider).map(|(_, model)| model.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// The model a turn's error names as one the account cannot use —
+/// `model 'muse-ember-1.0' does not exist or you lack access` — or `None`.
+pub(crate) fn refused_model_in(error: &str) -> Option<String> {
+    let at = error.find("does not exist or you lack access")?;
+    let head = &error[..at];
+    let start = head.rfind("model ")? + "model ".len();
+    let name = head[start..].trim().trim_matches(|c| matches!(c, '\'' | '"' | '`' | '\u{2018}' | '\u{2019}'));
+    (!name.is_empty() && !name.contains(char::is_whitespace)).then(|| name.to_owned())
+}
+
+/// Note that `provider` refused `model`; whether it was new.
+pub(crate) fn note_refused_model(provider: crate::providers::ProviderId, model: &str) -> bool {
+    let Ok(mut refused) = REFUSED_MODELS.lock() else { return false };
+    if refused.iter().any(|(id, known)| *id == provider && known == model) {
+        return false;
+    }
+    refused.push((provider, model.to_owned()));
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn clear_refused_models() {
+    if let Ok(mut refused) = REFUSED_MODELS.lock() {
+        refused.clear();
+    }
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
@@ -4007,46 +4048,5 @@ mod tests {
             let selected = view.read(cx).model_picker(cx).map(|picker| picker.read(cx).selected());
             assert_eq!(selected, Some(2), "with no match no row is checked");
         });
-    }
-}
-
-/// Models a provider answered "does not exist or you lack access" for, this
-/// run (docs/90 9.7, F-101): the model menu leaves them out on every
-/// session of that provider, and its note says so. Kept for the run, not
-/// stored: an account's access can change.
-static REFUSED_MODELS: std::sync::Mutex<Vec<(crate::providers::ProviderId, String)>> = std::sync::Mutex::new(Vec::new());
-
-/// The models `provider` refused this run, oldest first.
-pub(crate) fn refused_models(provider: crate::providers::ProviderId) -> Vec<String> {
-    REFUSED_MODELS
-        .lock()
-        .map(|refused| refused.iter().filter(|(id, _)| *id == provider).map(|(_, model)| model.clone()).collect())
-        .unwrap_or_default()
-}
-
-/// The model a turn's error names as one the account cannot use —
-/// `model 'muse-ember-1.0' does not exist or you lack access` — or `None`.
-pub(crate) fn refused_model_in(error: &str) -> Option<String> {
-    let at = error.find("does not exist or you lack access")?;
-    let head = &error[..at];
-    let start = head.rfind("model ")? + "model ".len();
-    let name = head[start..].trim().trim_matches(|c| matches!(c, '\'' | '"' | '`' | '\u{2018}' | '\u{2019}'));
-    (!name.is_empty() && !name.contains(char::is_whitespace)).then(|| name.to_owned())
-}
-
-/// Note that `provider` refused `model`; whether it was new.
-pub(crate) fn note_refused_model(provider: crate::providers::ProviderId, model: &str) -> bool {
-    let Ok(mut refused) = REFUSED_MODELS.lock() else { return false };
-    if refused.iter().any(|(id, known)| *id == provider && known == model) {
-        return false;
-    }
-    refused.push((provider, model.to_owned()));
-    true
-}
-
-#[cfg(test)]
-pub(crate) fn clear_refused_models() {
-    if let Ok(mut refused) = REFUSED_MODELS.lock() {
-        refused.clear();
     }
 }

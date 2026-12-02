@@ -3712,6 +3712,19 @@ fn keystroke_glyphs(keystroke: &str) -> String {
         .join(" ")
 }
 
+/// Settings › Notifications' line while macOS has Baaz's notifications off
+/// (docs/90 9.6).
+pub(crate) const NOTIFICATIONS_OFF: &str = "macOS notifications are off for Baaz";
+
+/// System Settings › Notifications, at Baaz's own entry when the bundle has
+/// an identifier.
+fn notification_settings_url() -> String {
+    match baaz_core::crash::own_bundle_id() {
+        Some(id) => format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}"),
+        None => "x-apple.systempreferences:com.apple.Notifications-Settings.extension".to_owned(),
+    }
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
@@ -4344,17 +4357,4 @@ mod tests {
         assert!(shortcuts_differ_from_defaults(&changed));
     }
 
-}
-
-/// Settings › Notifications' line while macOS has Baaz's notifications off
-/// (docs/90 9.6).
-pub(crate) const NOTIFICATIONS_OFF: &str = "macOS notifications are off for Baaz";
-
-/// System Settings › Notifications, at Baaz's own entry when the bundle has
-/// an identifier.
-fn notification_settings_url() -> String {
-    match baaz_core::crash::own_bundle_id() {
-        Some(id) => format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}"),
-        None => "x-apple.systempreferences:com.apple.Notifications-Settings.extension".to_owned(),
-    }
 }

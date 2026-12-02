@@ -1664,6 +1664,22 @@ pub(crate) fn run_login_steps(this: &mut Harness, cx: &mut Context<Harness>) {
     this.wire_tasks().push(task);
 }
 
+/// `notify-auth:<off|denied|allowed>` (docs/90 9.6): what macOS says about
+/// Baaz's notifications, for the Settings page's capture. `off` is the
+/// never-answered alert.
+#[cfg(feature = "probe")]
+fn step_notify_auth(rest: &str) -> StepResult {
+    use crate::attention::{Notifier, NotifyAuth};
+    let auth = match rest.trim() {
+        "off" => NotifyAuth::NotAsked,
+        "denied" => NotifyAuth::Denied,
+        "allowed" => NotifyAuth::Allowed,
+        other => return Err(format!("notify-auth: `{other}` is not off, denied or allowed")),
+    };
+    Notifier::stub_authorization(auth);
+    Ok(())
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
@@ -2108,20 +2124,4 @@ mod tests {
         assert!(super::all_window_steps(&["key:cmd-k".into(), "page-focus".into()]));
         assert!(super::all_window_steps(&["page-focus".into(), "wait:100".into()]));
     }
-}
-
-/// `notify-auth:<off|denied|allowed>` (docs/90 9.6): what macOS says about
-/// Baaz's notifications, for the Settings page's capture. `off` is the
-/// never-answered alert.
-#[cfg(feature = "probe")]
-fn step_notify_auth(rest: &str) -> StepResult {
-    use crate::attention::{Notifier, NotifyAuth};
-    let auth = match rest.trim() {
-        "off" => NotifyAuth::NotAsked,
-        "denied" => NotifyAuth::Denied,
-        "allowed" => NotifyAuth::Allowed,
-        other => return Err(format!("notify-auth: `{other}` is not off, denied or allowed")),
-    };
-    Notifier::stub_authorization(auth);
-    Ok(())
 }
