@@ -827,6 +827,13 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
     let (asked, runtime) = reopen(vc);
     assert_eq!(asked, Some(PermissionMode::PromptUnmatched), "its own mode, not another session's Full access");
     assert_eq!(vc.update(|_, cx| runtime.read(cx).draft_settings().1), Some(ReasoningEffort::High), "and its own effort");
+    // The thread's own level, as the provider reports it, does not undo a
+    // pick no turn has carried to it yet.
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        let session_id = rt.session_id.clone();
+        rt.test_provider_event(provider::ProviderEvent::EffortInForce { session_id, effort: Some("low".into()) }, cx);
+    }));
+    assert_eq!(vc.update(|_, cx| runtime.read(cx).draft_settings().1), Some(ReasoningEffort::High), "still its own");
     lane_restore(state);
 }
 

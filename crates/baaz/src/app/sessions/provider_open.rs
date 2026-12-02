@@ -269,12 +269,12 @@ impl Harness {
     }
 
     /// Put an opened session's runtime on the effort it last stood on
-    /// (F-227). A provider that reports its thread's own level (Codex)
-    /// still says it after this.
+    /// (F-227), whatever level the provider's own thread stood on: a pick
+    /// with no turn after it never reached that thread.
     fn restore_effort(&self, view: &Entity<SessionView>, session_id: &str, cx: &mut Context<Self>) {
         let kept = self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_effort(meta.effort.as_deref()?));
         if let Some(effort) = kept {
-            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_initial_effort(Some(effort), cx)));
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.hold_effort(Some(effort), cx)));
         }
     }
 

@@ -374,10 +374,9 @@ impl SessionRuntime {
     /// docs/90 10.8 (F-156): a branch that just opened stands on its
     /// source's model and effort, whatever its CLI resumed the fork on. The
     /// effort holds against the adapter's report of the fork's own level
-    /// until the branch's first turn ([`Self::branch_effort`]).
+    /// until the branch's first turn ([`Self::held_effort`]).
     pub(crate) fn carry_branch_picks(&mut self, origin: &crate::session::ForkOrigin, cx: &mut Context<Self>) {
-        self.branch_effort = Some(origin.effort);
-        self.set_initial_effort(origin.effort, cx);
+        self.hold_effort(origin.effort, cx);
         if let Some(model) = origin.model.as_ref().filter(|model| **model != self.model_id()) {
             self.set_model(model, cx);
         }

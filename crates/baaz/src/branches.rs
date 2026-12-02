@@ -37,6 +37,7 @@ impl Harness {
             *list.branch_counts.entry(source.to_owned()).or_default().entry(message.to_owned()).or_insert(0) += 1;
             list.set_worker_lead(branch, source, cx);
         });
+        self.push_branch_counts(cx);
     }
 
     /// docs/87 18.9: cut a worktree at the checkpoint after `through` (the
@@ -158,7 +159,10 @@ impl Harness {
             let id = runtime.read(cx).session_id.clone();
             let Some(counts) = self.session_list.read(cx).branch_counts.get(&id).cloned() else { continue };
             if runtime.read(cx).branch_counts != counts {
-                runtime.update(cx, |rt, _| rt.branch_counts = counts);
+                runtime.update(cx, |rt, cx| {
+                    rt.branch_counts = counts;
+                    cx.emit(crate::session::RuntimeEvent::BannerChanged);
+                });
             }
         }
     }

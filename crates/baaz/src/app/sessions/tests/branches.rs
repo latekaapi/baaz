@@ -203,6 +203,12 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     assert_eq!(meta.name.as_deref(), Some("Tally export (branch)"), "named from its source");
     assert_eq!(meta.project.as_deref(), Some("p-tally"), "in its source's project");
     assert_eq!(leads.get(&branch), Some(&source), "recorded under the id it opened as, nested under its source");
+    let marks = vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        let parked = h.registry.find_runtime(h.active.as_ref(), &source, cx).expect("the source is still open");
+        (parked.read(cx).branch_counts.clone(), h.session_list.read(cx).branch_counts.get(&source).cloned())
+    });
+    assert_eq!(Some(marks.0), marks.1, "the source's own rows count it at once");
     // docs/90 10.8: on its source's model and effort, its history drawn, and
     // no draft a later ⌘N would reuse.
     let seen = sent.lock().unwrap().clone();

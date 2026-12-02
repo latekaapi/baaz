@@ -373,10 +373,10 @@ pub struct SessionRuntime {
     /// view-side so provider deltas never touch them. Read-only history the
     /// destination renders above its own turns (`docs/22-handoff.md` §8).
     pub(super) handoff_prefix: Rc<Vec<Rc<Turn>>>,
-    /// The effort a branch took from its source, until its first turn goes
-    /// ([`Self::carry_branch_picks`]): the level its CLI reports for the
-    /// fork before that is nobody's pick.
-    pub(super) branch_effort: Option<Option<aui_protocol::ReasoningEffort>>,
+    /// The effort a branch took from its source, or a reopened session kept,
+    /// until its first turn goes ([`Self::hold_effort`]): the level the CLI
+    /// reports for the thread before that is nobody's pick.
+    pub(super) held_effort: Option<Option<aui_protocol::ReasoningEffort>>,
     /// The one divider between the prefix and this session's own turns.
     /// View-side like the prefix: it replaces the old fold-written origin
     /// marker, so exactly one divider stands per handoff, never two.
@@ -621,7 +621,7 @@ impl SessionRuntime {
             new_row: None,
             handoff_origin: None,
             handoff_prefix: Rc::new(Vec::new()),
-            branch_effort: None,
+            held_effort: None,
             handoff_divider: None,
             handoff_pack_full: None,
             handoff_pack_display: None,

@@ -314,8 +314,8 @@ impl SessionRuntime {
             })
             .collect();
         self.remember_display_text(echoed, text.clone());
-        // From its first turn on, a branch reads its CLI's word on the effort.
-        self.branch_effort = None;
+        // From its first turn on, the CLI's word on the effort stands.
+        self.held_effort = None;
         let optimistic_id = format!("optimistic-{request_id}");
         let command = ProviderCommand::SubmitInput {
             request_id,
