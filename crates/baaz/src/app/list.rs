@@ -92,6 +92,7 @@ impl Harness {
     pub(crate) fn set_override(&mut self, session_id: &str, edit: impl FnOnce(&mut SessionMeta), cx: &mut Context<Self>) {
         let before = self.session_list.read(cx).overrides.get(session_id).cloned();
         self.session_list.update(cx, |list, _| edit(list.overrides.entry(session_id.to_owned()).or_default()));
+        self.forget_last_session_if_put_away(cx);
         // An edit that changed nothing — a reopen re-stating the project the
         // session already has — settles nothing: the rejoin and search
         // rebuild it used to run were 75 ms of UI thread on every provider
@@ -139,7 +140,18 @@ impl Harness {
         for session_id in ids {
             self.session_list.update(cx, |list, _| edit(list.overrides.entry(session_id.clone()).or_default()));
         }
+        self.forget_last_session_if_put_away(cx);
         self.settle_overrides(cx);
+    }
+
+    /// docs/90 9.3: an override edit that archived or hid the session a
+    /// relaunch would resume forgets it there.
+    fn forget_last_session_if_put_away(&mut self, cx: &mut Context<Self>) {
+        let Some(last) = crate::layout::Layout::get(cx).last_session.clone() else { return };
+        let put_away = self.session_list.read(cx).overrides.get(&last).is_some_and(|meta| meta.archived || meta.hidden);
+        if put_away {
+            self.forget_last_session_if(|id| id == last, cx);
+        }
     }
 
     /// What every override edit costs once it is made: the rows rejoin, the

@@ -1118,3 +1118,52 @@ fn reselecting_a_live_session_never_builds_a_second_lane(cx: &mut gpui::TestAppC
     );
     lane_restore(state);
 }
+
+/// docs/90 9.3 (F-005): the relaunch's decision — a saved session that is
+/// shown resumes; archived, hidden or gone opens nothing; a missing row
+/// before the list lands waits.
+#[test]
+fn a_relaunch_resumes_the_saved_session_unless_it_is_put_away_or_gone() {
+    assert_eq!(restore_decision(Some((false, false)), true), RestoreDecision::Resume);
+    assert_eq!(restore_decision(Some((false, false)), false), RestoreDecision::Resume, "a boot row is enough");
+    assert_eq!(restore_decision(Some((false, true)), true), RestoreDecision::Skip, "archived");
+    assert_eq!(restore_decision(Some((true, false)), true), RestoreDecision::Skip, "hidden");
+    assert_eq!(restore_decision(None, true), RestoreDecision::Skip, "gone");
+    assert_eq!(restore_decision(None, false), RestoreDecision::Wait, "the list may still bring it");
+}
+
+/// docs/90 9.3 (rule 10): the session that lands is the one a relaunch
+/// resumes; archiving it, or deleting it, forgets it there.
+#[gpui::test]
+fn the_landed_session_is_saved_and_archive_or_delete_forgets_it(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("last-session");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, _| {
+            harness.providers = harness.providers.with_opens_of(&scripted_factory());
+            mark_muse_up(harness);
+        });
+    });
+    let open = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|window, cx| {
+            baaz.update(cx, |harness, cx| {
+                let workspace = harness.workspace(cx);
+                harness.open_on_provider(ProviderId::Codex, None, workspace, window, cx);
+            })
+        });
+        vc.run_until_parked();
+        vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).session_id.clone())
+    };
+    let last = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| crate::layout::Layout::get(cx).last_session.clone());
+    let first = open(vc);
+    assert_eq!(last(vc).as_deref(), Some(first.as_str()), "the landed session is saved");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.archive_session(first.clone(), None, cx)));
+    assert_eq!(last(vc), None, "archiving it forgets it");
+    let second = open(vc);
+    assert_eq!(last(vc).as_deref(), Some(second.as_str()));
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.delete_provider_session(&second, cx)));
+    assert_eq!(last(vc), None, "deleting it forgets it");
+    lane_restore(state);
+}

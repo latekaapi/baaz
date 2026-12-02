@@ -1163,6 +1163,8 @@ impl Harness {
         view.update(cx, |_, cx| cx.notify());
         self.overlays.update(cx, |o, cx| { o.close(crate::overlay_stack::LayerKind::PageMenu, cx); });
         self.active = Some(view.clone());
+        // docs/90 9.3: the session a relaunch comes back to.
+        self.remember_last_session(&session_id, cx);
         // Another session working in this folder: one warning (docs/82 6.2).
         self.warn_if_folder_busy(&view, cx);
         // docs/90 5.8: a reopen looks at the session's folder.

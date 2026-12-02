@@ -608,6 +608,14 @@ pub struct Layout {
     /// MCP page (see [`UseOwnMcp`]).
     #[serde(rename = "useOwnMcp", default)]
     pub use_own_mcp: UseOwnMcp,
+    /// The session the window last landed on (docs/90 9.3): an ordinary
+    /// launch resumes it, unless it is archived, hidden or gone by then.
+    /// Staged on every landing (the next layout write or the quit carries
+    /// it, never a write per switch); cleared by every path that forgets a
+    /// session — delete, archive, hide. `None` in an old file, and in a
+    /// capture, which reads the defaults.
+    #[serde(rename = "lastSession", default, skip_serializing_if = "Option::is_none")]
+    pub last_session: Option<String>,
     /// Which half of the window the person is in (B2a-H2): sessions or
     /// browse. `None` in an old file reads as sessions — today's Baaz —
     /// and `BAAZ_DETERMINISTIC=1` keeps that default, like every other
@@ -1032,6 +1040,7 @@ impl Default for Layout {
             right_previous: None,
             right_maximised: false,
             use_own_mcp: UseOwnMcp::default(),
+            last_session: None,
             mode: Mode::Sessions,
             sidebar_open: true,
             sessions_pane: None,

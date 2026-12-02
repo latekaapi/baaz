@@ -277,6 +277,7 @@ mod tests {
             right_previous: Some(RightKind::Files),
             right_maximised: true,
             use_own_mcp: UseOwnMcp { codex: true, claude_code: false },
+            last_session: Some("s-last".into()),
             mode: Mode::Browse,
             sidebar_open: false,
             sessions_pane: Some(SessionsPane { open: true, kind: Some(RightKind::Files), lower: None, split: None }),
@@ -319,8 +320,10 @@ mod tests {
         assert!(text.contains("\"archiveOnMerge\":true"));
         assert!(text.contains("\"onboarding\":{\"regions\":\"done\",\"defaultBrowser\":\"due\"}"));
         assert!(text.contains("\"openIn\":\"zed\""));
+        assert!(text.contains("\"lastSession\":\"s-last\""));
         assert!(!text.to_lowercase().contains("maxim"), "the maximised pane is never stored");
         let back: Layout = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.last_session.as_deref(), Some("s-last"), "docs/90 9.3: the relaunch's session is stored");
         assert!(back.archive_on_merge);
         assert_eq!(back.open_in.as_deref(), Some("zed"));
         assert_eq!(back.group_by, Some(GroupBy::Project));
