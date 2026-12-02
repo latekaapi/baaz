@@ -733,8 +733,11 @@ impl Folded {
         // A mode change that changed nothing is not a change; and the first
         // observation is the session announcing what it already is, which is
         // only worth a row when it is *not* the default — then it is a fact
-        // about this session rather than about every session.
-        if unchanged || (first && mode == PermissionMode::default()) {
+        // about this session rather than about every session. A draft has no
+        // row at all (docs/90 11.8, F-121): its chip says the mode, and a
+        // transcript starts with the person's words.
+        let draft = self.builder.session().turns.is_empty();
+        if unchanged || draft || (first && mode == PermissionMode::default()) {
             return;
         }
         self.marker_turn(
@@ -891,17 +894,32 @@ impl Folded {
                 crate::fold::failure::humanize(kind, message, reason);
             let retryable =
                 error.and_then(|e| e.get("retryable")).and_then(Value::as_bool).unwrap_or(false);
-            self.builder.open_turn(&turn_id, None);
-            // The row a turn ends on goes last whatever the log says: a reply
-            // that only ever streamed has no log order (docs/90 11.9, F-146).
-            self.builder.set_order(None);
-            self.builder.add(&turn_id, None, Block::Error { title, detail, retryable });
+            // The quit that orphaned this turn is already told, and this
+            // failure says nothing more (below).
+            let told = detail == crate::fold::failure::NO_DETAIL && self.builder.block(&orphan_key(&turn_id)).is_some();
+            if !told {
+                self.builder.open_turn(&turn_id, None);
+                // The row a turn ends on goes last whatever the log says: a reply
+                // that only ever streamed has no log order (docs/90 11.9, F-146).
+                self.builder.set_order(None);
+                self.builder.add(&turn_id, Some(&error_key(&turn_id)), Block::Error { title, detail, retryable });
+            }
         } else if terminal == "cancelled" {
             let reason = params.get("reason").and_then(Value::as_str).unwrap_or("Turn cancelled");
             self.builder.open_turn(&turn_id, None);
             let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: cancellation_text(reason) };
             self.builder.set_order(None);
-            self.builder.add(&turn_id, None, marker);
+            let orphaned = reason.starts_with("resume_reconcile:orphaned");
+            // docs/90 11.8 (F-121): the turn a quit cut off ends twice — the
+            // model call that failed with nothing to say as Muse went down,
+            // then the resume's word that the turn was orphaned. The quit is
+            // the person's own act, so that second row alone says it.
+            let empty_failure = matches!(self.builder.block(&error_key(&turn_id)), Some(Block::Error { detail, .. }) if detail == crate::fold::failure::NO_DETAIL);
+            if orphaned && empty_failure {
+                self.builder.update(&error_key(&turn_id), marker);
+            } else {
+                self.builder.add(&turn_id, orphaned.then(|| orphan_key(&turn_id)).as_deref(), marker);
+            }
         }
 
         // The retry schedule, if any, is over once the turn reaches a terminal.
@@ -2146,6 +2164,16 @@ pub fn permission_profile(mode: PermissionMode) -> &'static str {
         PermissionMode::PromptUnmatched => ":ask-me",
         PermissionMode::DenyUnmatched => ":read-only",
     }
+}
+
+/// Where a failed turn's error card is filed.
+fn error_key(turn_id: &str) -> String {
+    format!("turn-error:{turn_id}")
+}
+
+/// Where the row of a turn its process's end cut off is filed.
+fn orphan_key(turn_id: &str) -> String {
+    format!("turn-orphaned:{turn_id}")
 }
 
 /// The approval mode in words, for a policy resolution with nothing better to
@@ -4234,6 +4262,36 @@ mod tests {
             }),
         ));
         deltas
+    }
+
+    /// docs/90 11.8 (F-121): a turn a quit cut off says so once, whichever of
+    /// its two ends arrives first; a failure with words keeps its card; and
+    /// a draft's mode draws no row before the first message.
+    #[test]
+    fn a_quit_is_one_row_and_a_draft_draws_no_mode_row() {
+        let failed = |message: &str| serde_json::json!({"sessionId": "s", "turnId": "t-1", "terminal": "failed", "error": {"kind": "modelError", "message": message}});
+        let orphaned = serde_json::json!({"sessionId": "s", "turnId": "t-1", "terminal": "cancelled", "reason": "resume_reconcile:orphaned_by_process_loss"});
+        let blocks = |ends: &[Value]| {
+            let mut fold = MuseFold::new();
+            notify(&mut fold, "session/approvalModeChanged", serde_json::json!({"sessionId": "s", "mode": "promptUnmatched"}));
+            assert!(fold.session("s").is_none_or(|session| session.turns.is_empty()), "no mode row in a draft");
+            notify(&mut fold, "turn/started", serde_json::json!({"sessionId": "s", "turnId": "t-1"}));
+            for end in ends {
+                notify(&mut fold, "turn/completed", end.clone());
+            }
+            notify(&mut fold, "session/approvalModeChanged", serde_json::json!({"sessionId": "s", "mode": "allowAll"}));
+            let session = fold.session("s").expect("a session");
+            assert!(session.turns.iter().any(|turn| matches!(turn.blocks().first(), Some(Block::Marker { text, .. }) if text.starts_with("Approval mode"))), "a change after it does");
+            session.turn("t-1").expect("the turn").blocks().iter().map(|block| match block {
+                Block::Error { .. } => "error",
+                Block::Marker { .. } => "row",
+                _ => "other",
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(blocks(&[failed(""), orphaned.clone()]), ["row"]);
+        assert_eq!(blocks(&[orphaned.clone(), failed("")]), ["row"]);
+        assert_eq!(blocks(&[failed("overloaded"), orphaned]), ["error", "row"]);
+        assert_eq!(blocks(&[failed("")]), ["error"]);
     }
 
     /// A child that dies mid-turn (the seam's `ConnectionLost` contract,

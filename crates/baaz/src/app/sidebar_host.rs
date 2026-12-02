@@ -809,8 +809,15 @@ impl Harness {
     /// The card builder behind [`Self::render_row_detail`], with the reason
     /// a missing card is missing: `not-shown` (still inside the delay),
     /// `no-hovered-row`, `no-trigger`, `no-sidebar-edge`, or the forced
-    /// pin's own misses and unknown rows under `unknown-row` / `forced-*`.
+    /// pin's own misses and unknown rows under `unknown-row` / `forced-*`,
+    /// or `modal`: a dialog, a palette or a sheet is up, and a card for what
+    /// is under it never draws over it (docs/90 11.8, F-097).
     fn build_row_detail(&mut self, cx: &mut Context<Self>) -> (Option<AnyElement>, &'static str) {
+        use crate::overlay_stack::LayerKind as K;
+        let stack = &self.overlays.read(cx).stack;
+        if [K::Dialog, K::Palette, K::MuseSheet, K::SetupSheet, K::ImportSheet, K::ChromeImport, K::AttachPicker].into_iter().any(|kind| stack.is_open(kind)) {
+            return (None, "modal");
+        }
         let detail = &self.sidebar_pane.read(cx).detail;
         let (forced, selected_row_bounds, shown, hovered_row, trigger, pane_bounds) = (
             detail.forced.clone(),

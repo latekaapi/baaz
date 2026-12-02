@@ -240,6 +240,16 @@ impl SessionRuntime {
         baaz_core::memory::index_notice(&dir, &state, &self.session_id, first)
     }
 
+    /// docs/90 4.11: `text` as it leaves: a typed `/name` naming a skill
+    /// this provider sees goes out as the mention it runs (`$name` on
+    /// Codex), sent or steered (docs/90 11.8, F-122).
+    fn mention_text(&self, text: &str) -> String {
+        let wire = self.provider_kind().as_str();
+        crate::skill_folders::wire_text(wire, text, || {
+            crate::skill_folders::menu_rows(wire, &self.workspace, self.provider_skills.clone())
+        })
+    }
+
     pub(super) fn submit_on_provider(&mut self, text: String, cx: &mut Context<Self>) {
         self.clear_banner_on_send();
         self.submitting = true;
@@ -259,13 +269,8 @@ impl SessionRuntime {
         self.remember_command(&request_id, &text);
         // Plan mode prefixes the model-visible input, exactly as on the
         // muse lane; the display text stays the person's words.
-        // docs/90 4.11: a typed `/name` naming a skill this provider sees
-        // goes out as the mention it runs (`$name` on Codex); the bubble
-        // keeps what the person typed.
-        let wire = self.provider_kind().as_str();
-        let typed = crate::skill_folders::wire_text(wire, &typed, || {
-            crate::skill_folders::menu_rows(wire, &self.workspace, self.provider_skills.clone())
-        });
+        // docs/90 4.11: the bubble keeps what the person typed.
+        let typed = self.mention_text(&typed);
         let quoted = quoted_prompt(&self.quotes, &typed);
         // Only a plan skill is reached through the prompt; a native plan
         // mode is the provider's own state, and the words go as typed.
@@ -592,13 +597,17 @@ impl SessionRuntime {
         let command_id = provider::new_request_id();
         self.remember_command(&command_id, &text);
         self.append_history(text.clone(), cx);
+        let wire = self.mention_text(&text);
+        if wire != text {
+            self.remember_display_text(wire.clone(), text.clone());
+        }
         // The provider lane steers with `expected_turn`, the race guard
         // that keeps input for turn A out of turn B.
         let command = ProviderCommand::SteerInput {
             request_id: command_id,
             session_id: self.session_id.clone(),
             expected_turn: turn_id,
-            parts: self.provider_parts(text.clone()),
+            parts: self.provider_parts(wire),
             effort: crate::projects::effort_string(self.effort),
         };
         self.images.clear();

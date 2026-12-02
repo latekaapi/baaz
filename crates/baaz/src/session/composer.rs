@@ -1151,6 +1151,28 @@ impl SessionRuntime {
 }
 
 impl SessionView {
+    /// ⌘V of files copied in Finder (docs/90 11.8, F-150): they attach as
+    /// a drop of them would — an image as an image, a folder or a text file
+    /// as its chip — instead of their paths pasting as text. Returns `false`
+    /// when the clipboard holds no files.
+    pub fn paste_files(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(item) = cx.read_from_clipboard() else { return false };
+        let paths: Vec<std::path::PathBuf> = item
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if paths.is_empty() {
+            return false;
+        }
+        self.runtime.update(cx, |rt, cx| rt.attach_paths(paths, cx));
+        true
+    }
+
     /// ⌘V with an image on the clipboard.
     ///
     /// Returns `false` when the clipboard holds no image, or the provider
@@ -1184,6 +1206,15 @@ impl SessionView {
             return false;
         }
         self.runtime.update(cx, |rt, cx| rt.attach_pasted_text(&text, cx))
+    }
+}
+
+#[cfg(feature = "probe")]
+#[cfg(test)]
+impl SessionRuntime {
+    /// The attached files' names, for the window's tests.
+    pub(crate) fn attached_names_for_test(&self) -> Vec<String> {
+        self.files.iter().map(|file| file.name.clone()).collect()
     }
 }
 

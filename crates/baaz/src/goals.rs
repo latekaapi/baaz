@@ -381,6 +381,14 @@ impl Harness {
         .detach();
     }
 
+    /// Every running goal stored as the app quits
+    /// ([`crate::session::SessionRuntime::save_goal_at_quit`]).
+    pub(crate) fn save_goals_at_quit(&mut self, cx: &mut Context<Self>) {
+        for runtime in self.registry.runtimes(self.active.as_ref(), cx) {
+            runtime.update(cx, |rt, _| rt.save_goal_at_quit());
+        }
+    }
+
     fn resume_goal_after_restart(&mut self, mut goal: Goal, cx: &mut Context<Self>) {
         let session = goal.session.clone();
         goal.resent = true;

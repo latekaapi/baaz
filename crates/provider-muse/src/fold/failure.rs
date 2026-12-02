@@ -94,6 +94,9 @@ pub fn looks_like_code(reason: &str) -> bool {
     !reason.contains(char::is_whitespace) && (reason.contains(':') || reason.contains('_'))
 }
 
+/// What a failure with nothing to say says.
+pub const NO_DETAIL: &str = "Muse gave no detail.";
+
 /// The whole card: a title from the kind, the provider's message, and the
 /// reason spelled out (a code with no sentence is left off).
 ///
@@ -119,7 +122,7 @@ pub fn humanize(kind: &str, message: &str, reason: Option<&str>) -> Failure {
         }
     }
     if detail.is_empty() {
-        detail.push_str("Muse gave no detail.");
+        detail.push_str(NO_DETAIL);
     }
     Failure { title: title(kind), detail }
 }

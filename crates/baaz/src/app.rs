@@ -4284,7 +4284,7 @@ impl Harness {
         let handled = self
             .active
             .clone()
-            .map(|view| view.update(cx, |view, cx| view.paste_image(cx) || view.paste_long_text(cx)))
+            .map(|view| view.update(cx, |view, cx| view.paste_files(cx) || view.paste_image(cx) || view.paste_long_text(cx)))
             .unwrap_or(false);
         if !handled {
             window.dispatch_action(Box::new(gpui_kit::base::input::Paste), cx);

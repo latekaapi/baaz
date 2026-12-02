@@ -134,7 +134,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "browser_fetch",
-            "GET a URL with the page's cookies without opening a tab. Read-only.",
+            "GET a URL of the site the open page is on, with its cookies, without leaving the page (an API it calls, the next page of a list). It needs a page open and cannot read other sites, which refuse a page's script: open those with browser_navigate and read them with browser_read. Read-only.",
             with_tab(json!({"type": "object", "required": ["url"], "properties": {
                 "url": {"type": "string"}, "max_chars": {"type": "integer", "description": "Default 20000."},
             }})),

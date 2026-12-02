@@ -722,6 +722,7 @@ impl SessionRuntime {
                 self.tail_queued.retain(|turn_id, _| side.queued.iter().any(|q| &q.turn_id == turn_id));
                 self.store.set_side(side);
                 if goal_moved {
+                    self.save_goal(cx);
                     cx.emit(RuntimeEvent::BannerChanged);
                 }
                 self.note_reply_progress(usage_landed, cx);
@@ -3180,6 +3181,16 @@ mod tests {
             vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("also the tests".to_owned(), cx))));
             vc.run_until_parked();
             assert_eq!(handle.commands_of("steer-input").len(), 1, "{provider_id}: Enter steers");
+            // docs/90 11.8 (F-122): a typed `/name` steered into the turn is
+            // the mention Codex runs, as a sent one is (4.11).
+            vc.update(|_, cx| view.update(cx, |view, cx| {
+                view.runtime().as_mut(cx).provider_skills = vec![crate::skills::Skill { id: "walkthrough".into(), name: "walkthrough".into(), description: Some("Walk through an app".into()), ..Default::default() }];
+                view.runtime().clone().update(cx, |rt, cx| rt.send_text("/walkthrough the app".to_owned(), cx));
+            }));
+            vc.run_until_parked();
+            let steers = handle.commands_of("steer-input");
+            let Some(provider::Command::SteerInput { parts, .. }) = steers.last() else { panic!("{steers:?}") };
+            assert_eq!(*parts, vec![provider::SubmissionPart::Text("$walkthrough the app".to_owned())], "{provider_id}: steered as its mention");
             assert_eq!(handle.commands_of("submit-input").len(), 1, "{provider_id}: no second turn");
         }
         let vc = cx.add_empty_window();

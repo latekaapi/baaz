@@ -9,6 +9,11 @@
 //!   control is shown only if it works). Its running copy is a task in the
 //!   right pane's Tasks (6.5), which already draws state, port, duration
 //!   and Stop — so Run adds one menu row, not a toolbar.
+//! * **Shown first.** The file is the project's, so anyone who can write
+//!   there — an agent too — decides what Run types (docs/90 11.8, F-120).
+//!   A command the person has not run here yet is shown in a confirm before
+//!   it runs; the one they ran last is remembered per project root
+//!   (`<state>/run-commands.json`), so an unchanged one is asked about once.
 //! * **One copy.** Run while the session's Run still runs starts nothing:
 //!   it shows the running one (the pane on Tasks). A finished Run's idle
 //!   tab is reused; a busy or closed one gets a new tab.
@@ -176,11 +181,21 @@ fn project_config(folder: &Path, project_root: &Path) -> ProjectConfig {
     config
 }
 
+/// Where the commands the person ran are kept: project root → command.
+fn run_commands_file() -> PathBuf {
+    crate::store::support_dir().join("run-commands.json")
+}
+
+fn run_commands() -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(run_commands_file()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
 /// The open session's Run facts: its id, its folder, the root its
 /// terminal tabs belong to, and what the folder declares.
 struct RunTarget {
     session: String,
     folder: PathBuf,
+    project_root: PathBuf,
     tab_root: PathBuf,
     config: ProjectConfig,
 }
@@ -197,7 +212,7 @@ impl Harness {
         let project_root = worktrees::cached_worktree_for_folder(&folder).map_or_else(|| folder.clone(), |worktree| worktree.project_root);
         let config = project_config(&folder, &project_root);
         let tab_root = self.terminal_service.session_root(&session).unwrap_or_else(|| folder.clone());
-        Some(RunTarget { session, folder, tab_root, config })
+        Some(RunTarget { session, folder, project_root, tab_root, config })
     }
 
     /// What the header menu offers for the open session's Run: `None` when
@@ -207,6 +222,41 @@ impl Harness {
         target.config.run.as_ref()?;
         let running = self.terminal_host(cx).read(cx).tasks.running_run(&target.session).is_some();
         Some(if running { RunOffer::Running } else { RunOffer::Idle })
+    }
+
+    /// The person pressed Run: [`Self::run_project`], after showing them a
+    /// command they have not run in this project yet.
+    pub(crate) fn press_run(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let target = self.run_target(cx).ok_or("no session is open")?;
+        let command = target.config.run.clone().ok_or_else(|| format!("{} declares no run", worktrees::PROJECT_FILE))?;
+        let known = run_commands().get(&*target.project_root.to_string_lossy()) == Some(&command);
+        if known || self.terminal_host(cx).read(cx).tasks.running_run(&target.session).is_some() {
+            return self.run_project(cx).map(|_| ());
+        }
+        self.set_dialog(cx, crate::overlays::Dialog {
+            title: "Run this command?".into(),
+            detail: format!("{} says Run types this into a terminal:\n\n{}\n\nBaaz asks once, and again if the command changes.", worktrees::PROJECT_FILE, command.trim()),
+            kind: aui::overlay::DialogKind::Warning,
+            primary: "Run",
+            action: crate::overlays::DialogAction::RunProject,
+            archive_target: Some(command),
+        });
+        Ok(())
+    }
+
+    /// The confirm's Run, for the `command` it showed. One that changed
+    /// since is shown again rather than run.
+    pub(crate) fn confirm_run(&mut self, command: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let target = self.run_target(cx).ok_or("no session is open")?;
+        let mut commands = run_commands();
+        commands.insert(target.project_root.to_string_lossy().into_owned(), command.to_owned());
+        let kept = serde_json::to_vec_pretty(&commands).map_err(|e| e.to_string()).and_then(|bytes| {
+            provider::child_env::write_private_atomic(&run_commands_file(), &bytes).map_err(|e| e.to_string())
+        });
+        if let Err(why) = kept {
+            return Err(format!("the command could not be remembered ({why}), so it was not run"));
+        }
+        self.press_run(cx)
     }
 
     /// Run: start the open session's declared `run` in a terminal tab of its

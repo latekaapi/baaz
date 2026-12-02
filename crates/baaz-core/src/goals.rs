@@ -510,6 +510,13 @@ impl Goal {
             self.run_base_ms += (self.updated_at - self.started_at).max(0);
             self.started_at = now;
         }
+        // What the cut turn spent was shown and stored but never counted by
+        // a turn's end (docs/90 11.8, F-121): it is the goal's now, and the
+        // session's running total is counted from past it, so the next turn
+        // adds to the number the pill shows instead of hiding under it.
+        let cut = self.seen_tokens.saturating_sub(self.tokens);
+        self.tokens += cut;
+        self.totals_mark = self.totals_mark.map(|mark| mark + cut);
         self.run_base_tokens = self.tokens;
     }
 
@@ -689,6 +696,26 @@ mod tests {
         g.state = GoalState::Met;
         g.updated_at = 5 * 60_000;
         assert_eq!(g.elapsed(65 * 60_000), "5m", "a settled goal's time stops");
+    }
+
+    /// docs/90 11.8 (F-121): what a turn cut off by a quit spent is the
+    /// goal's after the relaunch, and the next turn adds to it; the session's
+    /// total coming back counts nothing twice.
+    #[test]
+    fn a_turn_cut_by_a_quit_stays_counted_and_the_next_one_adds() {
+        let mut g = Goal::new("s", "muse", "done", None, true, limits_for(provider::BillingMode::Subscription), 0);
+        g.totals_mark = Some(0);
+        g.count_turn(100_000);
+        g.totals_mark = Some(100_000);
+        g.note_shown(508_000);
+        g.updated_at = 60_000;
+        g.restart_run(10 * 60_000);
+        assert_eq!(g.shown_tokens(0), 508_000, "before the session's total is back");
+        assert_eq!(g.shown_tokens(508_000), 508_000, "and once it is");
+        assert_eq!(g.shown_tokens(528_000), 528_000, "the resumed turn adds as it runs");
+        g.count_turn(20_000);
+        g.totals_mark = Some(528_000);
+        assert_eq!(g.shown_tokens(528_000), 528_000, "and stays once it ended");
     }
 
     #[test]

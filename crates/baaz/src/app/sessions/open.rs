@@ -605,6 +605,13 @@ impl Harness {
         self.adopt_session_project(&session_id, cx);
         // Selecting a session returns from the Skills page (D54).
         self.leave_skills(cx);
+        // docs/90 11.8 (F-104): its open is already on its way — this
+        // window's own (the second click of a double-click: a second open
+        // would only supersede the first, at the cost of a CLI start), or
+        // one a message started.
+        if self.pending_switch_dest(cx).as_deref() == Some(session_id.as_str()) || self.show_when_opened(&session_id, quiet) {
+            return;
+        }
         // A click while a provider switch is pending cancels the switch:
         // the old view unlocks with its chip and draft intact, the
         // switch's open lands stale (child shut down, nothing parked), and
@@ -723,7 +730,7 @@ impl Harness {
     /// listing provider's too — it is the only one whose sessions exist
     /// outside Baaz's records — and gets a record with what is known.
     /// Claude Code and Codex sessions always have their record already.
-    fn adopt_listed_record(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn adopt_listed_record(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let known = self.session_list.read(cx).provider_sessions.get(session_id).map(|record| record.provider.clone());
         let row = self.session_list.read(cx).sessions.iter().find(|entry| entry.id == session_id && !entry.replayed);
         let provider = match (row, known.as_deref()) {

@@ -762,7 +762,23 @@ pub async fn run(ctx: Ctx, params: Value) -> Result<Value, String> {
     Ok(json!({"result": snapshot::fence(&value.to_string())}))
 }
 
-/// `browser_fetch`: a GET with the page's cookies, opening no tab.
+/// Why a `browser_fetch` of another site failed, for the agent (docs/90
+/// 11.8, F-117): the fetch runs in the page, so a site that does not let
+/// other pages read it refuses it, and the browser's own words ("Failed to
+/// fetch") say nothing about that. `None` when the page is on `url`'s site.
+pub fn other_site_refusal(page: &str, url: &str) -> Option<String> {
+    let origin = |address: &str| {
+        let (scheme, rest) = address.split_once("://")?;
+        Some(format!("{scheme}://{}", rest.split(['/', '?', '#']).next()?).to_lowercase())
+    };
+    // A relative address is the page's own site.
+    let wanted = origin(url)?;
+    let here = origin(page).unwrap_or_else(|| "a blank page".to_owned());
+    (wanted != here).then(|| format!("{wanted} does not let a page on {here} read it. browser_fetch reads the open page's own site; open {url} with browser_navigate and read it with browser_read."))
+}
+
+/// `browser_fetch`: a GET with the page's cookies, opening no tab. It runs
+/// in the page, under the page's origin rules.
 pub async fn fetch(ctx: Ctx, params: Value) -> Result<Value, String> {
     let url = params.get("url").and_then(Value::as_str).ok_or("browser_fetch needs url")?;
     // A fetch carries the page's cookies: the same gate as opening the page.
@@ -774,7 +790,13 @@ pub async fn fetch(ctx: Ctx, params: Value) -> Result<Value, String> {
         "const r = await fetch({}, {{credentials: 'include'}}); const t = await r.text(); return {{status: r.status, type: r.headers.get('content-type'), text: t.slice(0, {max})}}",
         Value::String(url.to_owned())
     );
-    let answer = evaluate(&ctx, &body).await?;
+    let answer = match evaluate(&ctx, &body).await {
+        Ok(answer) => answer,
+        Err(why) => {
+            let page = page_url(&ctx).await.unwrap_or_default();
+            return Err(other_site_refusal(&page, url).unwrap_or(why));
+        }
+    };
     Ok(json!({"status": answer["status"], "type": answer["type"],
         "text": snapshot::fence(answer["text"].as_str().unwrap_or(""))}))
 }
@@ -910,6 +932,26 @@ mod tests {
             "Runtime.evaluate" => json!({"result": {"value": {"url": "http://localhost/", "title": "T"}}}),
             _ => json!({}),
         })
+    }
+
+    /// docs/90 11.8 (F-117): a fetch another site refuses says so, and what
+    /// to do instead; on the page's own site the real failure stands.
+    #[test]
+    fn a_fetch_of_another_site_says_why_it_failed() {
+        let failing = |method: &str, params: &Value| {
+            let expression = params["expression"].as_str().unwrap_or_default();
+            Ok(match method {
+                "Runtime.evaluate" if expression.contains("await fetch(") => json!({"exceptionDetails": {"exception": {"description": "TypeError: Failed to fetch"}}}),
+                "Runtime.evaluate" => json!({"result": {"value": "https://news.example/show"}}),
+                _ => json!({}),
+            })
+        };
+        let fetch_of = |url: &str| run_job(Job::new(tab(), { let url = url.to_owned(); move |ctx| fetch(ctx, json!({"url": url})) }), failing).1.expect_err("failed");
+        let other = fetch_of("https://other.example/a?b");
+        assert!(other.contains("https://other.example does not let a page on https://news.example read it") && other.contains("browser_navigate"), "{other}");
+        assert_eq!(fetch_of("https://news.example/api"), "TypeError: Failed to fetch");
+        assert_eq!(fetch_of("/api/items"), "TypeError: Failed to fetch", "a relative address is the page's own site");
+        assert!(other_site_refusal("about:blank", "https://a.example/").expect("another site").contains("a blank page"));
     }
 
     #[test]

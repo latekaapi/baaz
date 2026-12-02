@@ -232,7 +232,7 @@ impl Harness {
     /// The mode a new `provider_id` session opens in: the flag, else that
     /// provider's stored mode for the project (docs/82 5.5: per project
     /// per provider), else the seam's default.
-    pub(in crate::app) fn provider_open_mode(
+    pub(crate) fn provider_open_mode(
         &self,
         provider_id: ProviderId,
         workspace: Option<&str>,

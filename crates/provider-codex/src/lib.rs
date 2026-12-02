@@ -311,6 +311,12 @@ impl CodexAdapter {
         env
     }
 
+    /// The bridge's token for `session_id`'s child, when the relay rides
+    /// its argv ([`crate::terminal::bridge_env`]).
+    fn bridge_env(&self, session_id: &str) -> Option<(String, String)> {
+        self.terminal.lock().expect("terminal mutex").is_some().then(|| crate::terminal::bridge_env(session_id))
+    }
+
     /// The added servers' values as the child variables
     /// [`crate::terminal::added_overrides`] names (docs/90 4.6).
     fn added_mcp_env(&self) -> Vec<(String, String)> {
@@ -335,9 +341,12 @@ impl CodexAdapter {
                     .unwrap_or_default(),
             );
             env.extend(self.added_mcp_env());
+            env.extend(self.bridge_env(session_id));
             env
         } else {
-            self.child_env()
+            let mut env = self.child_env();
+            env.extend(self.bridge_env(session_id));
+            env
         }
     }
 
@@ -495,7 +504,8 @@ impl CodexAdapter {
         }
         let extra = self.spawn_args_for(open_id);
         self.prepare_home();
-        let env = self.child_env();
+        let mut env = self.child_env();
+        env.extend(self.bridge_env(open_id));
         let running = self.spawn_handshaken(&extra, &env)?;
         let rows = Self::fetch_catalog(&running).map_err(Self::unavailable)?;
         self.remember_defaults(Self::defaults_of(&rows));
@@ -1802,6 +1812,23 @@ mod tests {
         let seen = std::fs::read_to_string(&dump).expect("the fixture wrote its dump");
         assert!(seen.contains(r#""PROBE_TOKEN": "codex-stdio-s3cret""#), "{seen}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// docs/90 11.8 (F-123): every child whose argv names the bridge has its
+    /// session's token in its environment — an open's, a resume's, a legacy
+    /// resume's — and on no argv; without the relay there is none.
+    #[test]
+    fn the_bridge_token_reaches_the_child_by_environment_only() {
+        let adapter = CodexAdapter::new("codex-must-never-spawn");
+        adapter.set_state_dir(std::path::PathBuf::from("/tmp/baaz-state"));
+        assert!(!adapter.resume_env_for("s-tok").iter().any(|(var, _)| var == "BAAZ_BRIDGE_TOKEN"), "no relay, no token");
+        adapter.set_terminal_relay(TerminalRelay { bridge: "/b/mcp-bridge".into(), socket: "/s.sock".into() });
+        let token = provider::bridge_token::token_for("s-tok");
+        assert!(adapter.resume_env_for("s-tok").contains(&("BAAZ_BRIDGE_TOKEN".to_owned(), token.clone())));
+        assert_eq!(adapter.bridge_env("s-tok"), Some(("BAAZ_BRIDGE_TOKEN".to_owned(), token.clone())), "what an open adds");
+        let args = adapter.spawn_args_for("s-tok");
+        assert!(!args.iter().any(|arg| arg.contains(&token)), "{args:?}");
+        assert!(args.contains(&"mcp_servers.baaz.env_vars=[\"BAAZ_BRIDGE_TOKEN\"]".to_owned()), "{args:?}");
     }
 
     /// docs/85 10.2: every Codex child gets the CLAUDE.md fallback exactly

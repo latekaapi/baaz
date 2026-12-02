@@ -5962,8 +5962,19 @@ mod tests {
                 assert!(!spawned.argv.iter().any(|arg| arg.contains("s3cret")), "no value on the argv: {:?}", spawned.argv);
                 let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&files[1]).expect("added file")).expect("json");
                 assert_eq!(file["mcpServers"]["echo"]["type"], "stdio");
-                assert_eq!(file["mcpServers"]["echo"]["command"], "python3");
-                assert_eq!(file["mcpServers"]["echo"]["args"][0], echo_args[0].as_str());
+                // docs/90 11.8 (F-123): every server's carriers are gone
+                // before it starts; its own value is in its own `env`.
+                let script = "unset BAAZ_MCP_0_E0 BAAZ_MCP_1_H0; exec \"$0\" \"$@\"";
+                assert_eq!(file["mcpServers"]["echo"]["command"], "/bin/sh");
+                assert_eq!(file["mcpServers"]["echo"]["args"], serde_json::json!(["-c", script, "python3", echo_args[0]]));
+                let dump = root.join("echo-env.txt");
+                let ran = std::process::Command::new("/bin/sh")
+                    .args(["-c", script, "/bin/sh", "-c", "env > \"$DUMP\""])
+                    .envs([("DUMP", dump.to_string_lossy().as_ref()), ("ECHO_TOKEN", "claude-stdio-s3cret"), ("BAAZ_MCP_0_E0", "claude-stdio-s3cret"), ("BAAZ_MCP_1_H0", "Bearer claude-http-s3cret")])
+                    .status()
+                    .expect("sh runs");
+                let seen = std::fs::read_to_string(&dump).expect("dumped");
+                assert!(ran.success() && seen.contains("ECHO_TOKEN=claude-stdio-s3cret") && !seen.contains("BAAZ_MCP_") && !seen.contains("http-s3cret"), "{seen}");
                 assert_eq!(file["mcpServers"]["echo"]["env"]["ECHO_TOKEN"], "${BAAZ_MCP_0_E0}");
                 assert_eq!(file["mcpServers"]["web"]["type"], "http");
                 assert_eq!(file["mcpServers"]["web"]["headers"]["Authorization"], "${BAAZ_MCP_1_H0}");

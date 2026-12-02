@@ -230,7 +230,14 @@ impl SessionRuntime {
         let session_total = self.store.side().totals.total_tokens;
         let Some(goal) = self.goal.as_mut() else { return };
         goal.last_turn = Some(turn_id.to_owned());
+        let shown = goal.shown_tokens(session_total);
         goal.count_turn(meta.tokens_in + meta.tokens_out);
+        // A turn's own footer can count less than the running total did
+        // (cached input): what the pill showed stays the goal's, so the
+        // next turn adds to it (docs/90 11.8, F-121).
+        if goal.provider_tokens.is_none() {
+            goal.tokens = goal.tokens.max(shown);
+        }
         goal.totals_mark = Some(session_total);
         goal.stall = None;
         self.save_goal(cx);
@@ -427,11 +434,13 @@ impl SessionRuntime {
     }
 
     /// docs/90 3.6: the provider's own count of the goal's tokens moved
-    /// (a live tick): the pill shows it now. Stored with the next save.
+    /// (a live tick): the pill shows it now, and it is stored (docs/90 11.8:
+    /// a quit at any moment keeps it).
     pub(super) fn provider_goal_progress(&mut self, tokens_used: u64, cx: &mut Context<Self>) {
         let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
         if goal.provider_tokens != Some(tokens_used) {
             goal.provider_tokens = Some(tokens_used);
+            self.save_goal(cx);
             cx.emit(RuntimeEvent::BannerChanged);
         }
     }
@@ -594,6 +603,18 @@ impl SessionRuntime {
             crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &goal).ok());
         })
         .detach();
+    }
+
+    /// The app is quitting: a goal still pursued is stored as it stands
+    /// now, on this thread (docs/90 11.8, F-121: its time was lost back to
+    /// the last change).
+    pub(crate) fn save_goal_at_quit(&mut self) {
+        let session_total = self.store.side().totals.total_tokens;
+        let Some(goal) = self.goal.as_mut().filter(|g| g.state.active()) else { return };
+        goal.updated_at = now();
+        goal.note_shown(session_total);
+        let goal = goal.clone();
+        crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &goal).ok());
     }
 
     /// The provider's goal paused. A provider that holds no goal to pause

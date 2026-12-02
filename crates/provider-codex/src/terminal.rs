@@ -52,8 +52,10 @@ pub fn toml_string(value: &str) -> String {
 
 /// The `codex app-server` argv fragment carrying the bridge for
 /// `session_id`: `-c mcp_servers.baaz.command=… -c mcp_servers.baaz.args=…
-/// -c mcp_servers.baaz.env={BAAZ_BRIDGE_TOKEN=…}` (the token: docs/85 10.0).
-/// Spliced after `app-server`, before stdio takes over.
+/// -c mcp_servers.baaz.env_vars=["BAAZ_BRIDGE_TOKEN"]`: Codex hands the
+/// bridge that variable of its own environment, where [`bridge_env`] puts
+/// the session's token (docs/85 10.0), so it is on no argv another process
+/// can read (docs/90 11.8, F-123). Spliced after `app-server`, before stdio takes over.
 pub fn server_overrides(
     bridge: &std::path::Path,
     socket: &std::path::Path,
@@ -68,12 +70,13 @@ pub fn server_overrides(
         "-c".to_owned(),
         format!("mcp_servers.{SERVER_NAME}.args=[{}]", args.join(",")),
         "-c".to_owned(),
-        format!(
-            "mcp_servers.{SERVER_NAME}.env={{{}={}}}",
-            provider::bridge_token::ENV,
-            toml_string(&provider::bridge_token::token_for(session_id))
-        ),
+        format!("mcp_servers.{SERVER_NAME}.env_vars=[{}]", toml_string(provider::bridge_token::ENV)),
     ]
+}
+
+/// The child variable [`server_overrides`] names: `session_id`'s token.
+pub fn bridge_env(session_id: &str) -> (String, String) {
+    (provider::bridge_token::ENV.to_owned(), provider::bridge_token::token_for(session_id))
 }
 
 /// The added servers' `-c` overrides (docs/90 4.6), one full table each
@@ -362,13 +365,13 @@ mod tests {
             extra[3]
         );
         assert!(extra[3].contains("\"--session\",\"s-7\""));
-        // The session's token rides the server's env, never its argv tail
-        // (docs/85 10.0).
+        // The session's token rides the child's env, named here and never
+        // on the argv (docs/85 10.0, docs/90 11.8).
         assert_eq!(extra[4], "-c");
-        assert_eq!(
-            extra[5],
-            format!("mcp_servers.baaz.env={{BAAZ_BRIDGE_TOKEN=\"{}\"}}", provider::bridge_token::token_for("s-7"))
-        );
+        assert_eq!(extra[5], "mcp_servers.baaz.env_vars=[\"BAAZ_BRIDGE_TOKEN\"]");
+        let (var, token) = bridge_env("s-7");
+        assert_eq!((var.as_str(), token.as_str()), ("BAAZ_BRIDGE_TOKEN", provider::bridge_token::token_for("s-7").as_str()));
+        assert!(!extra.iter().any(|arg| arg.contains(&token)), "{extra:?}");
         for arg in &extra {
             assert!(!arg.contains(".codex/config.toml"), "never the owner's file: {arg}");
             assert!(!arg.contains('~'), "no home-relative writes: {arg}");

@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 
 use crate::app::Harness;
 use crate::layout::LayoutGlobal as _;
+use crate::providers::ProviderId;
 use crate::terminal::service::PaneCall;
 
 /// The orchestration tools the harness answers (lead, then worker).
@@ -53,7 +54,16 @@ pub(crate) struct Orchestra {
     pub inbox: Inbox,
     /// docs/90 6.3: who asked to be told when which session finishes.
     pub watches: Watches,
+    /// docs/90 11.8 (F-144): sessions being opened in the background for a
+    /// message, and what waits on each: one open per session, however many
+    /// messages (or the person's own click) arrive meanwhile. An entry goes
+    /// when its open lands or fails.
+    opening: HashMap<String, Vec<Opened>>,
 }
+
+/// What runs when a background open ends: the session's live id, or why
+/// not.
+type Opened = Box<dyn FnOnce(&mut Harness, Result<String, String>, &mut Context<Harness>)>;
 
 /// docs/90 6.3 (F-091, research Gap 11): `session_watch` with `notify` —
 /// watched session → the sessions waiting to be told when it next finishes
@@ -294,13 +304,10 @@ impl Harness {
                 let answer = self.session_list_answer(&call.session, &call.root, &call.params, cx);
                 call.answer(Ok(answer));
             }
-            "session_send" => {
-                let outcome = match (text(&call.params, "session").or_else(|| text(&call.params, "sessionId")), text(&call.params, "text")) {
-                    (Some(to), Some(words)) => self.deliver_from(&call.session, &to, &words, cx),
-                    _ => Err(refuse(Refusal::new(Code::BadArgument, "name the session and the text"))),
-                };
-                call.answer(outcome);
-            }
+            "session_send" => match (text(&call.params, "session").or_else(|| text(&call.params, "sessionId")), text(&call.params, "text")) {
+                (Some(to), Some(words)) => self.session_send_call(call, to, words, cx),
+                _ => call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the session and the text")))),
+            },
             "session_watch" => self.session_watch_call(call, cx),
             "session_new" => self.session_new_call(call, cx),
             "task_wait" => self.task_wait_call(call, cx),
@@ -917,6 +924,85 @@ impl Harness {
 }
 
 impl Harness {
+    /// `session_send`: [`Self::deliver_from`], after opening the receiver in
+    /// the background when it is in the sidebar but has not been opened
+    /// since Baaz started (docs/90 11.8, F-144): what the person's own send
+    /// to it would do. Nothing on screen changes.
+    fn session_send_call(&mut self, call: PaneCall, to: String, words: String, cx: &mut Context<Self>) {
+        if self.registry.find_runtime(self.active.as_ref(), &to, cx).is_some() {
+            let outcome = self.deliver_from(&call.session, &to, &words, cx);
+            return call.answer(outcome);
+        }
+        let list = self.session_list.read(cx);
+        let listed = list.sessions.iter().any(|row| row.id == to) || list.provider_sessions.contains_key(&to);
+        if !listed || list.kept_out(&to) {
+            return call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("session {to} is not in Baaz's sidebar (session_list says which are)")))));
+        }
+        let from = call.session.clone();
+        self.open_in_background(
+            &to,
+            move |this, opened, cx| {
+                call.answer(match opened {
+                    Ok(id) => this.deliver_from(&from, &id, &words, cx),
+                    Err(why) => Err(refuse(Refusal::new(Code::WrongState, format!("that session could not be opened, so nothing was delivered: {why}")))),
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Open a listed session without showing it; `then` hears its live id.
+    /// Refused for one the person's own click is opening right now.
+    fn open_in_background(&mut self, session: &str, then: impl FnOnce(&mut Self, Result<String, String>, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+        if let Some(waiting) = self.registry.orchestra.opening.get_mut(session) {
+            waiting.push(Box::new(then));
+            return;
+        }
+        if self.pending_switch_dest(cx).as_deref() == Some(session) {
+            return then(self, Err("it is opening on screen right now; send again in a moment".to_owned()), cx);
+        }
+        self.adopt_listed_record(session, cx);
+        let record = self.session_list.read(cx).provider_sessions.get(session).cloned();
+        let Some((record, provider)) = record.and_then(|record| ProviderId::parse_known(&record.provider).map(|id| (record, id))) else {
+            return then(self, Err(format!("Baaz has no record of session {session}")), cx);
+        };
+        let project = self.session_list.read(cx).overrides.get(session).and_then(|meta| meta.project.clone());
+        let mode = self.provider_open_mode(provider, record.workspace.as_deref(), project.as_deref(), cx);
+        crate::baaz_log!("orchestra: {session} is not open; opening it in the background for a message");
+        self.registry.orchestra.opening.insert(session.to_owned(), vec![Box::new(then)]);
+        let session = session.to_owned();
+        self.run_on_main(cx, move |this, window, cx| {
+            let wanted = session.clone();
+            this.reopen_worker(&wanted, mode, move |this, opened, cx| {
+                // A provider that pages its history (Muse) resumes without
+                // it: it pages in now, for the person's next look.
+                if let Ok(id) = &opened {
+                    if provider.has(provider::ProviderTrait::PagesHistory) {
+                        if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), id, cx) {
+                            runtime.update(cx, |rt, cx| rt.backfill_lane(cx));
+                        }
+                    }
+                }
+                for then in this.registry.orchestra.opening.remove(&session).unwrap_or_default() {
+                    then(this, opened.clone(), cx);
+                }
+            }, window, cx);
+        });
+    }
+
+    /// The person selected a session a message is opening right now: it is
+    /// shown when that open lands, never opened a second time. Whether one
+    /// was.
+    pub(crate) fn show_when_opened(&mut self, session: &str, quiet: bool) -> bool {
+        let Some(waiting) = self.registry.orchestra.opening.get_mut(session) else { return false };
+        waiting.push(Box::new(move |this, opened, cx| {
+            if let Ok(id) = opened {
+                this.run_on_main(cx, move |this, window, cx| if quiet { this.resume_quiet(id, window, cx) } else { this.resume(id, window, cx) });
+            }
+        }));
+        true
+    }
+
     /// Deliver `words` from the session `from` to the session `to`, marked
     /// as an agent's (it carries no approval): steered into a running turn
     /// where the provider steers, queued behind it where it doesn't, a new
@@ -930,7 +1016,7 @@ impl Harness {
         let runtime = self
             .registry
             .find_runtime(self.active.as_ref(), to, cx)
-            .ok_or_else(|| refuse(Refusal::new(Code::NotFound, format!("session {to} is not open in Baaz; open it first"))))?;
+            .ok_or_else(|| refuse(Refusal::new(Code::NotFound, format!("session {to} is not open in Baaz"))))?;
         let list = self.session_list.read(cx);
         let own_worker = self.registry.orchestra.workers.contains_key(to) && list.worker_leads.get(to).map(String::as_str) == Some(from);
         let title = list.sessions.iter().find(|row| row.id == from).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());

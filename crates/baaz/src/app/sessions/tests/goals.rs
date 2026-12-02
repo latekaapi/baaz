@@ -973,10 +973,13 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
             })
         };
         assert_eq!(shown(&rt, vc), "37k");
-        // The minute's tick stores the goal as it stands; then Baaz quits.
-        let now = baaz_core::clock::now_ms() as i64;
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_tick(now, cx)));
+        // Baaz quits inside the goal's first minute: no tick stored it, the
+        // change itself did, and the quit stores its time (docs/90 11.8).
         vc.run_until_parked();
+        let id = session.clone();
+        let row = crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::load(&opened.conn, &id).unwrap()).flatten().expect("stored");
+        assert_eq!(row.seen_tokens, 37_000, "stored as the tokens moved, before any quit");
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.save_goals_at_quit(cx)));
         let id = session.clone();
         let mut row = crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::load(&opened.conn, &id).unwrap()).flatten().expect("the stored goal");
         assert_eq!(row.native_pending.as_deref(), Some(condition), "the held goal is stored with the row");

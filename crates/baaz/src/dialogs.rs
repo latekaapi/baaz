@@ -260,6 +260,7 @@ impl Render for DialogView {
             // Escape beside it only close, so an accidental dismissal
             // re-asks next launch instead of stranding sessions.
             (false, DialogAction::MigrateSessions) => Some("Not now"),
+            (false, DialogAction::RunProject) => Some("Cancel"),
             (false, _) => Some("Dismiss"),
         };
         // Critical errors (`DialogKind::Error`) lead the library dialog with
@@ -290,6 +291,8 @@ impl Harness {
     /// one replaces the one up). Escape pops the newest entry, so a menu
     /// opened over it closes first.
     pub(crate) fn set_dialog(&mut self, cx: &mut Context<Self>, dialog: Dialog) {
+        // The row under the pointer is under the dialog now (F-097).
+        self.sidebar_pane.update(cx, |pane, cx| pane.close_row_detail(cx));
         let view = cx.new(|cx| DialogView::new(dialog.clone(), cx));
         // Its buttons run on the main window (a dialog Browse hosts in the
         // overlay window must not open, focus or measure there).
@@ -795,7 +798,7 @@ impl Harness {
             SidebarIntent::DismissMenus => {}
             SidebarIntent::RowAction(_, RowAction::Host(index)) => match actions.get(usize::from(index)).copied() {
                 Some(HostRow::Run) => {
-                    if let Err(why) = self.run_project(cx) {
+                    if let Err(why) = self.press_run(cx) {
                         self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't run", why, cx));
                     }
                 }
@@ -1029,6 +1032,14 @@ impl Harness {
             self.confirm_undo_dialog(target, cx);
             return;
         }
+        // Run (docs/90 11.8): the command it showed rode the dialog.
+        if action == DialogAction::RunProject {
+            self.close_dialog(cx);
+            if let Err(why) = target.as_deref().map_or(Ok(()), |command| self.confirm_run(command, cx)) {
+                self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't run", why, cx));
+            }
+            return;
+        }
         // An agent's push (docs/85 13.4): the ask's number rode the dialog.
         if action == DialogAction::AgentPush {
             self.close_dialog(cx);
@@ -1084,6 +1095,7 @@ impl Harness {
             | DialogAction::DeleteSession
             | DialogAction::UndoChanges
             | DialogAction::AgentPush
+            | DialogAction::RunProject
             | DialogAction::HandoffConfirm => {}
         }
     }

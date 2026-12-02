@@ -1179,6 +1179,9 @@ fn main() {
                                             // on for 9 minutes with every
                                             // permission ask failing on its
                                             // closed stdin (2026-10-15).
+                                            // A goal's time and tokens, before
+                                            // its turn is cut (docs/90 11.8).
+                                            this.save_goals_at_quit(cx);
                                             this.shutdown_provider_views(cx);
                                             // R4: the Peek's page belongs to no
                                             // tab; close it while Chromium still
