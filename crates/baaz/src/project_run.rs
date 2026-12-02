@@ -495,20 +495,18 @@ mod tests {
     }
 
     /// The poller's one try against a real listener: it answers while bound
-    /// and not once let go.
+    /// and not once let go. Another test may take a freed port at once, so
+    /// one of several tries is enough.
     #[test]
     fn a_listener_answers_and_a_closed_port_does_not() {
-        let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
-            Ok(listener) => listener,
-            Err(error) => {
-                eprintln!("skipped: this sandbox forbids listening ({error})");
-                return;
-            }
-        };
-        let port = listener.local_addr().expect("bound").port();
-        assert!(answers("127.0.0.1", port, Duration::from_millis(500)));
-        drop(listener);
-        assert!(!answers("127.0.0.1", port, Duration::from_millis(500)));
+        let closed = (0..5).any(|_| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+            let port = listener.local_addr().expect("bound").port();
+            assert!(answers("127.0.0.1", port, Duration::from_millis(500)));
+            drop(listener);
+            !answers("127.0.0.1", port, Duration::from_millis(500))
+        });
+        assert!(closed, "a port nobody listens on does not answer");
     }
 
     #[test]

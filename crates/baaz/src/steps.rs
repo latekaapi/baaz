@@ -266,7 +266,7 @@
 //! | `default-browser-offer` | raise the one-time "Make Baaz your default browser?" row above the Browse page, as the person's first page in Browse does (a capture never raises it by itself; docs/82 8.7); it never changes the system default. Browse showing no page, or the offer already raised or answered, fails the step, free |
 //! | `codex-login:<waiting\|device\|failed>` | put Codex's sign-in in that state with sample values (example.invalid link, a sample code) — no app-server, no browser; captures only, free |
 //! | `muse-sheet` | raise Muse's sign-in sheet over the screen, free |
-//! | `launch-failed:<provider>[:<crashed\|not-installed\|signed-out\|too-old>]` | land the typed "Couldn't start" view (docs/71 §3) for that provider with sample words and a sample stderr well, as a failed open would; no child, no turn; unknown parts fail the step, free |
+//! | `launch-failed:<provider>[:<crashed\|not-installed\|signed-out\|too-old>[:<session>]]` | land the typed "Couldn't start" view (docs/71 §3) for that provider ("Couldn't reopen" with a session) with sample words and a sample stderr well, as a failed open would; no child, no turn; unknown parts fail the step, free |
 //! | `child-lost` | the open lane hears its child die (`ConnectionLost`), as its adapter would report it: the quiet banner with Retry now; twice in a row grows it into the typed failure (sample stderr well) under the transcript. No child, no turn; no session fails the step, free |
 //! | `signed-out` | raise the signed-out banner above the composer for the open session's provider, as a typed auth failure would; no session fails the step, free |
 //! | `provider-action:<provider>:<recheck\|signin\|signout>` | press that Settings card button through its click's intent handler (`signout` raises the confirm only) — **signs a CLI in or out for real**: live checks run it on throwaway `CLAUDE_CONFIG_DIR` / `CODEX_HOME` homes only; unknown parts fail the step |
@@ -770,11 +770,15 @@ impl Harness {
     /// `provider-action:<provider>:<recheck|signin|signout>`: the Settings
     /// card's button, through the same intent handler its click reaches.
     /// An unknown provider or action records a step failure.
-    /// `launch-failed:<provider>[:<kind>]`: the typed failure view with
-    /// sample words — what a capture of docs/71 §3 needs without a child.
+    /// `launch-failed:<provider>[:<kind>[:<session>]]`: the typed failure
+    /// view with sample words — what a capture of docs/71 §3 needs without a
+    /// child. With a session it is a reopen that failed.
     pub(crate) fn step_launch_failed(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
         use crate::provider_status::FailureKind;
-        let (wire, kind) = rest.split_once(':').unwrap_or((rest, "crashed"));
+        let mut parts = rest.splitn(3, ':');
+        let wire = parts.next().unwrap_or_default();
+        let kind = parts.next().unwrap_or("crashed");
+        let session_id = parts.next().map(str::to_owned);
         let provider = crate::providers::ProviderId::parse_known(wire).ok_or_else(|| format!("no provider `{wire}`"))?;
         let kind = match kind {
             "crashed" => FailureKind::Crashed,
@@ -786,7 +790,7 @@ impl Harness {
         self.active = None;
         self.queue_title(cx);
         self.open_state.provider_open_error = Some(crate::app::LaunchFailure {
-            session_id: None,
+            session_id,
             provider,
             kind,
             message: "provider unavailable: the agent process exited before answering".into(),

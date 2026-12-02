@@ -427,9 +427,8 @@ pub enum Runs {
     Check,
 }
 
-/// The answer to a [`TerminalAsk`]: type it — told the command's exit code
-/// when someone wants to hear — or tell the agent why not.
-pub type AskReply = Box<dyn FnOnce(Result<Option<futures::channel::oneshot::Sender<i32>>, String>) + Send>;
+/// The answer to a [`TerminalAsk`]: type it, or tell the agent why not.
+pub type AskReply = Box<dyn FnOnce(Result<(), String>) + Send>;
 
 /// What the harness does for a [`TerminalAsk`] (deferred, like [`BrowserOpenHook`]).
 type AskHook = Box<dyn Fn(&mut App, TerminalAsk) + Send + Sync>;
@@ -1850,9 +1849,8 @@ impl TerminalService {
         });
     }
 
-    /// Hold `job` until the harness replies: queued again when allowed
-    /// (its exit code goes back to whoever asked to hear), refused
-    /// otherwise.
+    /// Hold `job` until the harness replies: queued again when allowed,
+    /// refused otherwise.
     fn ask_first(&self, session: String, asked: (AskKind, String), mut job: Job, cx: &mut App) {
         let hook = self.shared.ask.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(hook) = hook.as_ref() else {
@@ -1862,21 +1860,8 @@ impl TerminalService {
         let shared = self.shared.clone();
         let (kind, command) = asked.clone();
         let reply: AskReply = Box::new(move |answer| {
-            match answer {
-                Err(why) => return send(&job.reply, &job.id, false, json!({"error": why})),
-                Ok(None) => {}
-                Ok(Some(done)) => {
-                    let (tx, rx) = mpsc::channel::<String>();
-                    let agent = std::mem::replace(&mut job.reply, tx);
-                    std::thread::spawn(move || {
-                        let Ok(line) = rx.recv() else { return };
-                        let answer: Value = serde_json::from_str(&line).unwrap_or_default();
-                        let ok = answer["ok"] == json!(true);
-                        let exit = answer["result"]["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok());
-                        let _ = done.send(exit.unwrap_or(i32::from(!ok)));
-                        let _ = agent.send(line);
-                    });
-                }
+            if let Err(why) = answer {
+                return send(&job.reply, &job.id, false, json!({"error": why}));
             }
             job.allowed = Some(asked);
             shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
@@ -2630,7 +2615,7 @@ mod tests {
     /// A service whose person says yes to every command.
     fn fixture(cx: &mut gpui::TestAppContext, session: &str) -> Fixture {
         let fx = fixture_unasked(cx, session);
-        fx.service.set_ask_hook(|_, ask| (ask.reply)(Ok(None)));
+        fx.service.set_ask_hook(|_, ask| (ask.reply)(Ok(())));
         fx
     }
 
@@ -3622,7 +3607,7 @@ mod tests {
             harness.update(cx, |harness, cx| {
                 harness.register_terminal_session("t1c", root.clone(), "muse", cx);
                 // No session is open behind it to be asked (12.1).
-                harness.terminal_service.set_ask_hook(|_, ask| (ask.reply)(Ok(None)));
+                harness.terminal_service.set_ask_hook(|_, ask| (ask.reply)(Ok(())));
             });
         });
         let host = vc.update(|_, cx| harness.read(cx).terminal_host(cx));
@@ -4296,12 +4281,12 @@ mod tests {
         let make = next(cx);
         assert_eq!(make.command, "make");
         let (mut second, second_id) = bsend(&fx, "s1", "terminal_send", json!({"tab": tab, "text": "rm x; "}));
-        (next(cx).reply)(Ok(None));
+        (next(cx).reply)(Ok(()));
         result(&breceive(cx, &fx, &mut second, second_id));
-        (make.reply)(Ok(None));
+        (make.reply)(Ok(()));
         let again = next(cx);
         assert_eq!(again.command, "rm x; make", "asked again, about the line as it is now");
-        (again.reply)(Ok(None));
+        (again.reply)(Ok(()));
         result(&breceive(cx, &fx, &mut first, first_id));
         assert!(typed().contains("make"));
         // Closing is free.
@@ -4332,7 +4317,7 @@ mod tests {
         let held = asks.clone();
         fx.service.set_ask_hook(move |_, ask| match ask.kind {
             AskKind::Push(_) => held.lock().expect("asks").push(ask),
-            AskKind::Command => (ask.reply)(Ok(None)),
+            AskKind::Command => (ask.reply)(Ok(())),
         });
         let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
             drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
@@ -4347,11 +4332,9 @@ mod tests {
         assert_eq!(err_text(&breceive(cx, &fx, &mut reader, id)), "the person said no");
         assert_eq!(typed(), "");
         let (mut reader, id) = bsend(&fx, "s1", "terminal_run", json!({"command": "git push", "tab": tab, "wait": "none"}));
-        let (done, mut exit) = futures::channel::oneshot::channel();
-        (wait_ask(cx, "git push").reply)(Ok(Some(done)));
+        (wait_ask(cx, "git push").reply)(Ok(()));
         assert_eq!(result(&breceive(cx, &fx, &mut reader, id))["status"], json!("running"));
         assert!(typed().contains("git push"), "{:?}", typed());
-        drain_until(cx, &fx, || exit.try_recv().ok().flatten() == Some(0));
         // docs/90 12.2: an alias of the repo is looked up first, and one that
         // replaces what is there is told apart.
         for args in [["init", "-q", "."], ["config", "alias.zz", "push --force"]] {
@@ -4366,7 +4349,7 @@ mod tests {
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "git pu"})));
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "shh", "keys": ["backspace"]})));
         let (mut reader, id) = bsend(&fx, "s1", "terminal_send", json!({"tab": tab, "keys": ["enter"]}));
-        (wait_ask(cx, "git push").reply)(Ok(None));
+        (wait_ask(cx, "git push").reply)(Ok(()));
         result(&breceive(cx, &fx, &mut reader, id));
         // The Enter cleared the line: the next one starts afresh.
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "git status", "keys": ["enter"]})));

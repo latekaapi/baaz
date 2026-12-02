@@ -327,7 +327,8 @@ pub fn spans(turns: &[TurnRefs], now: &str, running: bool) -> Vec<Span> {
 pub struct Authors {
     /// Changed in one of the agent's turns since they were last committed.
     pub agent: Vec<String>,
-    /// Changed outside them since then (a file can be in both).
+    /// Changed outside them since then (a file can be in both), or before
+    /// the session in a file of the agent's.
     pub person: Vec<String>,
     /// The agent's change to them is in `HEAD` or gone: an old edit call of
     /// its own no longer makes one the agent's.
@@ -389,7 +390,8 @@ pub fn authors(dir: &Path, spans: &[Span], now: &str, cache: &SpanCache) -> Opti
         }
         Some(read)
     };
-    let bases = bases(dir, &spans.iter().map(|span| span.to.as_str()).filter(|to| *to != now).collect())?;
+    let first = spans.first().map(|span| span.from.as_str());
+    let bases = bases(dir, &spans.iter().map(|span| span.to.as_str()).filter(|to| *to != now).chain(first).collect())?;
     let mut committed_since: HashMap<&str, HashSet<String>> = HashMap::new();
     for span in spans {
         let base = bases.get(&span.to).map(|base| if base.is_empty() { EMPTY_TREE } else { base.as_str() });
@@ -406,8 +408,18 @@ pub fn authors(dir: &Path, spans: &[Span], now: &str, cache: &SpanCache) -> Opti
             }
         }
     }
+    // What already differed from its commit when the session's first turn
+    // began, and was not committed since: the person's, in a file the agent
+    // went on to change (F-170).
+    let mut earlier = HashSet::new();
+    if let Some(first) = first {
+        let base = bases.get(first).filter(|base| !base.is_empty()).map_or(EMPTY_TREE, String::as_str);
+        let committed: HashSet<String> = if base == head { HashSet::new() } else { between(base, &head)?.iter().map(|(path, ..)| path.clone()).collect() };
+        earlier.extend(between(base, first)?.iter().map(|(path, ..)| path.clone()).filter(|path| !committed.contains(path)));
+    }
     let mut out = Authors::default();
     for (path, (_, agent, person, settled)) in files {
+        let person = person || (agent && earlier.contains(&path));
         if settled && !agent {
             out.settled.push(path.clone());
         }
@@ -623,8 +635,8 @@ mod tests {
 
     /// docs/90 12.6: whose a changed file is, over a real repository: the
     /// agent's inside a turn (written, deleted, made executable), the
-    /// person's between two, both, nobody's when it was changed before the
-    /// session; a change committed since counts for nobody, so what the
+    /// person's between two, both, nobody's when it was only changed before
+    /// the session; a change committed since counts for nobody, so what the
     /// person does to the agent's committed file is theirs alone.
     #[test]
     fn a_change_is_whose_turn_it_was_made_in_until_it_is_committed() {
@@ -657,7 +669,9 @@ mod tests {
         git(&["commit", "-qm", "one"]);
 
         write("before", "2");
+        write("shared", "person, before");
         let pre = snap();
+        write("shared", "person, before, then the agent");
         std::fs::remove_file(dir.join("gone")).expect("rm");
         std::fs::set_permissions(dir.join("run"), std::fs::Permissions::from_mode(0o755)).expect("chmod");
         write("both", "agent");
@@ -665,7 +679,7 @@ mod tests {
         write("both", "agent and person");
         write("mine", "person");
         let turns = [turn(&pre, &post)];
-        assert_eq!(whose(&turns, false), ("both gone run".into(), "both mine".into(), "".into()));
+        assert_eq!(whose(&turns, false), ("both gone run shared".into(), "both mine shared".into(), "".into()), "shared was the person's before the session (F-170)");
 
         // Committed: nobody's. Edited after by the person: theirs alone, and
         // settled for the agent. The running turn's edit is the agent's.

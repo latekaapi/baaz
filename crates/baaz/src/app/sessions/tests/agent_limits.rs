@@ -6,7 +6,7 @@ use super::undo::{pane_call, recording_factory_numbered, reply};
 use super::*;
 use crate::terminal::service::{AskKind, Runs, TerminalAsk};
 
-type Typed = std::sync::mpsc::Receiver<Result<Option<futures::channel::oneshot::Sender<i32>>, String>>;
+type Typed = std::sync::mpsc::Receiver<Result<(), String>>;
 
 fn runtime_of(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Entity<crate::session::runtime::SessionRuntime> {
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.registry.find_runtime(h.active.as_ref(), id, cx))).expect("open")
@@ -48,8 +48,8 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
     let id = pending(vc, &lead)[0].clone();
     let runtime = runtime_of(&baaz, vc, &lead);
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
-    assert!(matches!(led.try_recv(), Ok(Ok(Some(_)))));
-    assert!(matches!(ask(vc, &worker, AskKind::Command).try_recv(), Ok(Ok(None))), "the lead's answer covers it");
+    assert!(matches!(led.try_recv(), Ok(Ok(()))));
+    assert!(matches!(ask(vc, &worker, AskKind::Command).try_recv(), Ok(Ok(()))), "the lead's answer covers it");
     assert!(ask(vc, &worker, AskKind::Push(provider::shell_guard::Push::Plain)).try_recv().is_err(), "a push is still asked about");
     // A session Baaz does not have open: refused, nothing typed.
     assert!(matches!(ask(vc, "s-nowhere", AskKind::Command).try_recv(), Ok(Err(_))));

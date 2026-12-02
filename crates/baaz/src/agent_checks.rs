@@ -26,17 +26,9 @@ use crate::app::Harness;
 use crate::project_run::Declared;
 use crate::terminal::service::{AskKind, AskReply, Runs, TerminalAsk};
 
-/// A [`TerminalAsk`]'s reply as an answer to wait for. The card settles at
-/// once: the check runs later, and more than once.
+/// A [`TerminalAsk`]'s reply as an answer to wait for.
 fn reply_to(answered: oneshot::Sender<Result<(), String>>) -> AskReply {
-    Box::new(move |answer| {
-        let answer = answer.map(|done| {
-            if let Some(done) = done {
-                let _ = done.send(0);
-            }
-        });
-        let _ = answered.send(answer);
-    })
+    Box::new(move |answer| drop(answered.send(answer)))
 }
 
 impl Harness {

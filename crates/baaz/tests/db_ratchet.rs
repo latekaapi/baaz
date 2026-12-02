@@ -59,12 +59,12 @@ const ADAPTER_JSON: [(&str, &str, &str); 15] = [
     (
         "provider-claude-code/src/home.rs",
         "installed_plugins.json",
-        "the owner's own plugin record, read only to keep the paths it names inside Baaz's home resolving (docs/90 4.1)",
+        "the CLI's plugin record: the owner's is only read, for the paths it names inside Baaz's home (docs/90 4.1); Baaz's own loses records whose files are gone (F-165)",
     ),
     (
         "provider-claude-code/src/home.rs",
         "known_marketplaces.json",
-        "the owner's own marketplace record, read only to keep the paths it names inside Baaz's home resolving (docs/90 4.1)",
+        "the CLI's marketplace record: the same rule as installed_plugins.json",
     ),
     (
         "provider-claude-code/src/terminal.rs",

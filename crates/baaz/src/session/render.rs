@@ -2753,7 +2753,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             ComposerIntent::Steer => this.steer(window, cx),
             ComposerIntent::Compact => this.runtime.update(cx, |rt, cx| rt.compact(cx)),
             ComposerIntent::ExitPlan => this.runtime.update(cx, |rt, cx| rt.set_plan(false, cx)),
-            ComposerIntent::Attach => this.prompt_for_image(cx),
+            ComposerIntent::Attach => this.prompt_for_image(window, cx),
             ComposerIntent::Model => this.toggle_picker(MenuKind::Model, cx),
             ComposerIntent::Effort => this.toggle_picker(MenuKind::Effort, cx),
             ComposerIntent::Mode => this.toggle_picker(MenuKind::Mode, cx),
@@ -2772,7 +2772,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let plus = cx.listener(|this: &mut Self, id: &SharedString, window, cx| {
             this.close_plus_menu(cx);
             match id.as_ref() {
-                "attach" => this.prompt_for_image(cx),
+                "attach" => this.prompt_for_image(window, cx),
                 "mention" => this.insert_sigil("@", window, cx),
                 "commands" => this.insert_sigil("/", window, cx),
                 _ => {}

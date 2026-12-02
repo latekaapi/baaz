@@ -67,9 +67,16 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         other => match kind {
             aui_protocol::ApprovalBodyKind::Command => "Run this command".to_owned(),
             aui_protocol::ApprovalBodyKind::FileWrite => "Write this file".to_owned(),
-            aui_protocol::ApprovalBodyKind::Other => format!("Use {other}"),
+            aui_protocol::ApprovalBodyKind::Other => format!("Use {}", tool_words(other)),
         },
     }
+}
+
+/// An MCP tool's wire name (`mcp__server__tool`, or Codex's `server/tool`) as
+/// its name alone; any other name as it is.
+fn tool_words(tool: &str) -> &str {
+    let bare = tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).or_else(|| tool.split_once('/'));
+    bare.map_or(tool, |(_, name)| name)
 }
 
 /// Whether `tool` names a baaz terminal tool on any lane: the muse lane's
@@ -3482,7 +3489,8 @@ mod tests {
         assert_eq!(approval_title(K::FileWrite, "MultiEdit"), "Edit this file?");
         assert_eq!(approval_title(K::Other, "WebFetch"), "Fetch this URL?");
         assert_eq!(approval_title(K::Other, "Permissions"), "Change permissions?");
-        assert_eq!(approval_title(K::Other, "mcp__server__tool"), "Use mcp__server__tool?");
+        assert_eq!(approval_title(K::Other, "mcp__server__tool"), "Use tool?");
+        assert_eq!(approval_title(K::Other, "baaz/browser_act"), "Use browser_act?");
         assert_eq!(approval_title(K::Command, "mcp__baaz__terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Command, "terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Other, "session_send"), "Message another session?");

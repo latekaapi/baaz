@@ -109,7 +109,46 @@ pub fn ensure_plugins_dir(home: &Path, owner_config: &Path) -> std::io::Result<(
         }
         std::os::unix::fs::symlink(owner_plugins.join(rel), &link)?;
     }
-    Ok(())
+    drop_gone_records(&dir)
+}
+
+/// Drop the records of Baaz's own `installed_plugins.json` and
+/// `known_marketplaces.json` whose files are gone (F-165). The CLI copies the
+/// owner's plugins and marketplaces from the seed into these two files, by
+/// path, so after the person uninstalls one in their own setup the record
+/// stayed here, listed as installed, and the next start downloaded its
+/// marketplace again. A record whose folder exists is left as it is, and a
+/// file that does not read as JSON is never rewritten.
+fn drop_gone_records(dir: &Path) -> std::io::Result<()> {
+    let gone = |entry: &serde_json::Value, key: &str| entry.get(key).and_then(|path| path.as_str()).is_some_and(|path| !Path::new(path).exists());
+    let rewrite = |name: &str, prune: &dyn Fn(&mut serde_json::Value)| -> std::io::Result<()> {
+        let path = dir.join(name);
+        let Some(before) = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()) else {
+            return Ok(());
+        };
+        let mut after = before.clone();
+        prune(&mut after);
+        if after == before {
+            return Ok(());
+        }
+        let staged = dir.join(format!("{name}.baaz-{}", std::process::id()));
+        std::fs::write(&staged, after.to_string())?;
+        std::fs::rename(&staged, &path)
+    };
+    rewrite("installed_plugins.json", &|value| {
+        let Some(plugins) = value.get_mut("plugins").and_then(serde_json::Value::as_object_mut) else { return };
+        plugins.retain(|_, entries| {
+            let Some(entries) = entries.as_array_mut() else { return true };
+            let had = entries.len();
+            entries.retain(|entry| !gone(entry, "installPath"));
+            had == 0 || !entries.is_empty()
+        });
+    })?;
+    rewrite("known_marketplaces.json", &|value| {
+        if let Some(marketplaces) = value.as_object_mut() {
+            marketplaces.retain(|_, entry| !gone(entry, "installLocation"));
+        }
+    })
 }
 
 /// The paths inside `dir` (relative to it) that the owner's plugin records
@@ -839,6 +878,43 @@ mod tests {
         assert!(baaz_plugins.join("cache/m/marketing/1.0").is_dir(), "Baaz's own install stays");
         assert!(std::fs::symlink_metadata(baaz_plugins.join("cache/stray")).is_err(), "a link nobody recorded goes");
         assert!(owner_plugins.join("cache/mkt/tiny/1.0.0").is_dir(), "removing it left its target alone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// F-165: a plugin and its marketplace the person removed from their own
+    /// setup leave Baaz's records too, before the next session starts; what
+    /// still has its files, and a file that is not JSON, stay as they are.
+    #[test]
+    fn an_uninstall_in_the_owners_setup_reaches_baazs_records() {
+        let root = temp_root("plugins-uninstalled");
+        let (owner, state) = (root.join("owner-home"), root.join("state"));
+        let owner_plugins = owner.join(".claude").join("plugins");
+        let baaz_plugins = state.join("claude-home").join("plugins");
+        std::fs::create_dir_all(owner_plugins.join("marketplaces/kept")).expect("owner's marketplace");
+        std::fs::create_dir_all(baaz_plugins.join("cache/kept/tool/1.0.0")).expect("a plugin with its files");
+        let installed = serde_json::json!({"version": 2, "plugins": {
+            "gone@mkt": [{"scope": "user", "installPath": baaz_plugins.join("cache/mkt/gone/1.0.0")}],
+            "tool@kept": [{"scope": "user", "installPath": baaz_plugins.join("cache/kept/tool/1.0.0")}],
+        }});
+        let known = serde_json::json!({
+            "mkt": {"installLocation": owner_plugins.join("marketplaces/mkt")},
+            "kept": {"installLocation": owner_plugins.join("marketplaces/kept")},
+        });
+        std::fs::write(baaz_plugins.join("installed_plugins.json"), installed.to_string()).expect("installed");
+        std::fs::write(baaz_plugins.join("known_marketplaces.json"), known.to_string()).expect("known");
+
+        ensure_home(&owner, &state).expect("spawn");
+        let read = |name: &str| -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(baaz_plugins.join(name)).expect(name)).expect("JSON")
+        };
+        let names = |value: &serde_json::Value| value.as_object().expect("object").keys().cloned().collect::<Vec<_>>();
+        assert_eq!(names(&read("installed_plugins.json")["plugins"]), vec!["tool@kept"]);
+        assert_eq!(read("installed_plugins.json")["version"], 2);
+        assert_eq!(names(&read("known_marketplaces.json")), vec!["kept"]);
+
+        std::fs::write(baaz_plugins.join("known_marketplaces.json"), "{half a fi").expect("torn");
+        ensure_home(&owner, &state).expect("next spawn");
+        assert_eq!(std::fs::read_to_string(baaz_plugins.join("known_marketplaces.json")).expect("torn"), "{half a fi");
         let _ = std::fs::remove_dir_all(&root);
     }
 

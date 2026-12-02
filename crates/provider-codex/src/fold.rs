@@ -112,9 +112,8 @@ fn is_mcp_rejection(message: &str) -> bool {
     ["reject", "declin", "cancel", "abort", "denied"].iter().any(|token| message.contains(token))
 }
 
-/// The carried title of a non-terminal `mcpToolCall` card: Baaz draws
-/// the generic kind as the title, so it names `server/tool` — never the
-/// wire kind, which would title every failed call `mcpToolCall`.
+/// The tool a non-terminal MCP call's approval names, `server/tool` (Baaz
+/// titles the card by the tool's part).
 fn mcp_card_kind(server: &str, tool: &str) -> String {
     if tool.is_empty() {
         if server.is_empty() { "MCP tool".to_owned() } else { server.to_owned() }
@@ -178,6 +177,25 @@ fn terminal_mcp_card(item: &Item) -> (ToolStatus, Block) {
     let duration_ms = item.mcp_duration_ms().or(answer.duration_ms);
     let target = terminal_target(command, answer.tab.as_deref());
     let card = terminal_event(item.id(), target, status, output_lines, answer.exit_code, duration_ms);
+    (status, card.block())
+}
+
+/// Any other `mcpToolCall` as the MCP card every provider's calls draw: what
+/// it was called with, and its answer, or its refusal or failure in words.
+/// Never a success the wire did not report.
+fn mcp_card(item: &Item) -> (ToolStatus, Block) {
+    let (server, tool) = (item.mcp_server().to_owned(), item.mcp_tool().to_owned());
+    let status = match (item.status(), item.mcp_error()) {
+        ("inProgress", _) => ToolStatus::Running,
+        (_, Some(error)) if is_mcp_rejection(error) => ToolStatus::Cancelled,
+        ("completed", None) => ToolStatus::Success,
+        _ => ToolStatus::Error,
+    };
+    let answer = item.mcp_error().map(str::to_owned).or_else(|| item.mcp_result().and_then(mcp_result_text)).unwrap_or_default();
+    let target = [server.as_str(), tool.as_str()].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(" \u{b7} ");
+    let card = ToolEvent::new(item.id(), ToolKind::Mcp { server, tool }, target, status)
+        .body(ToolBody::Mcp { params: approval::call_params(item.mcp_arguments()), result_json: answer })
+        .duration(item.mcp_duration_ms());
     (status, card.block())
 }
 
@@ -820,7 +838,7 @@ fn item_card(item: &Item, running: bool) -> Option<Block> {
             if let Some((_, card)) = screenshot_card(item, true) {
                 return Some(card);
             }
-            Some(Block::Generic { kind: mcp_card_kind(server, tool), status: "inProgress".into(), text: String::new() })
+            Some(mcp_card(item).1)
         }
         "" => None,
         kind => {
@@ -1626,7 +1644,8 @@ impl CodexFold {
             .map(str::trim)
             .filter(|command| !command.is_empty())
             .map(str::to_owned)
-            .unwrap_or_else(|| tool.clone());
+            .filter(|_| terminal)
+            .unwrap_or_else(|| approval::call_subject(&gated_server, &gated_tool, tool_params.unwrap_or(&Value::Null)));
         let mut reason = message.to_owned();
         if reason.trim().is_empty() {
             reason = format!("Allow the {server} MCP tool call?");
@@ -2056,7 +2075,7 @@ impl CodexFold {
 
     /// One completed `mcpToolCall`: a terminal shell card for a baaz
     /// terminal tool — the command from the call's arguments, the run's
-    /// output as the body — and a carried generic card for anything
+    /// output as the body — and an MCP card for anything
     /// else. A rejected call reads denied, a failed one failed: never a
     /// success tick for a call that never ran. A settled (non-running)
     /// call settles the elicitation that gated it, allowed when the
@@ -2069,17 +2088,7 @@ impl CodexFold {
         } else if let Some(card) = screenshot_card(item, false) {
             card
         } else {
-            // Not a baaz terminal call (no other server reaches a strict
-            // session, but the fold must not forge one): carried with its
-            // wire status and its refusal or failure message — never the
-            // raw result JSON, never a success the wire did not report.
-            let (status, wire) = match item.status() {
-                "inProgress" => (ToolStatus::Running, "inProgress"),
-                "completed" if item.mcp_error().is_none() => (ToolStatus::Success, "completed"),
-                _unknown => (ToolStatus::Error, "failed"),
-            };
-            let text = item.mcp_error().unwrap_or_default().to_owned();
-            (status, Block::Generic { kind: mcp_card_kind(server, tool), status: wire.into(), text })
+            mcp_card(item)
         };
         // docs/90 7.7: the card its start drew, replaced in place.
         self.builder.upsert(turn_id, &tool_key(item.id()), card);
@@ -5056,19 +5065,19 @@ mod tests {
         );
     }
 
-    /// A failed browser-tool call carries `server/tool` as its generic
-    /// kind — Baaz draws the kind as the title, never `mcpToolCall`.
+    /// A failed browser-tool call is an MCP card like every provider's: what
+    /// it was called with and why it failed, never a bare `mcpToolCall`.
     #[test]
-    fn failed_browser_call_titles_server_slash_tool() {
+    fn a_failed_browser_call_shows_its_arguments_and_its_failure() {
         let mut fold = CodexFold::new();
         let deltas = fold.apply(&browser_call_completed("boom"));
         assert!(
             deltas.iter().any(|delta| matches!(
                 delta,
-                Delta::BlockAdded { block: Block::Generic { kind, status, text }, .. }
-                    if kind == "baaz/browser_open" && status == "failed" && text == "boom"
+                Delta::BlockAdded { block: Block::ToolCall { kind: ToolKind::Mcp { server, tool }, status: ToolStatus::Error, body: ToolBody::Mcp { params, result_json }, .. }, .. }
+                    if server == "baaz" && tool == "browser_open" && params == &[("url".to_owned(), "https://example.com".to_owned())] && result_json == "boom"
             )),
-            "titled baaz/browser_open: {deltas:?}"
+            "an MCP card with its call and its failure: {deltas:?}"
         );
         assert!(
             !deltas.iter().any(|delta| matches!(
@@ -5240,9 +5249,9 @@ mod tests {
             deltas.iter().any(|delta| matches!(
                 delta,
                 Delta::BlockAdded {
-                    block: Block::Generic { kind, status, text },
+                    block: Block::ToolCall { kind: ToolKind::Mcp { server, .. }, status: ToolStatus::Error, body: ToolBody::Mcp { result_json, .. }, .. },
                     ..
-                } if kind == "other/thing" && status == "failed" && text == "boom"
+                } if server == "other" && result_json == "boom"
             )),
             "carried with its status and message: {deltas:?}"
         );

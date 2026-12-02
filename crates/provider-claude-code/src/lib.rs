@@ -4851,7 +4851,7 @@ mod tests {
                 .and_then(|response| response.get("response"))
                 .and_then(|response| response.get("message"))
                 .and_then(serde_json::Value::as_str),
-            Some("no such tool")
+            Some("The user denied this tool call. They said: no such tool")
         );
         let error =
             adapter.claim_approval("req-x", "deny", None).expect_err("claimed exactly once");

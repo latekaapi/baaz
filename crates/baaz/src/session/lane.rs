@@ -2464,7 +2464,7 @@ mod tests {
         {
             let (view, _tx) = open_lane_view_as(vc, "s-1", provider);
             let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
-            type Answer = Result<Option<futures::channel::oneshot::Sender<i32>>, String>;
+            type Answer = Result<(), String>;
             let ask_of = |vc: &mut gpui::VisualTestContext, mode: PermissionMode, kind: AskKind, line: &str, lead_allows: bool| {
                 let (tx, rx) = std::sync::mpsc::channel::<Answer>();
                 vc.update(|_, cx| {
@@ -2484,8 +2484,14 @@ mod tests {
                     (id, state, choices, command)
                 })
             };
+            let cards = |vc: &mut gpui::VisualTestContext| {
+                vc.update(|_, cx| {
+                    let rt = runtime.read(cx);
+                    rt.session().map_or(0, |s| s.turns.iter().filter(|t| matches!(t.blocks(), [Block::Approval { .. }])).count())
+                })
+            };
             for mode in [PermissionMode::AllowAll, PermissionMode::PromptUnmatched, PermissionMode::DenyUnmatched] {
-                assert!(matches!(ask(vc, mode).try_recv(), Ok(Ok(None))), "{provider} {mode:?}: not Baaz's to ask");
+                assert!(matches!(ask(vc, mode).try_recv(), Ok(Ok(()))), "{provider} {mode:?}: not Baaz's to ask");
             }
             let denied = ask(vc, PermissionMode::OnRequest);
             assert!(denied.try_recv().is_err(), "{provider}: waits for the person");
@@ -2496,7 +2502,7 @@ mod tests {
             assert_eq!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().len()), 1, "the row needs you");
             vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "deny".into(), None, cx)));
             assert!(matches!(denied.try_recv(), Ok(Err(why)) if why.contains("said no")));
-            assert!(matches!(card(vc).1, ApprovalState::Denied));
+            assert_eq!(cards(vc), 0, "{provider}: an answered card leaves (F-168)");
             // Its turn ends first: the agent hears so.
             let dropped = ask(vc, PermissionMode::OnRequest);
             vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.withdraw_turn_taps(cx)));
@@ -2505,30 +2511,26 @@ mod tests {
             // A worker's command goes through on its lead's answer; a push
             // never does.
             let led = ask_of(vc, PermissionMode::OnRequest, kind, line, true);
-            assert_eq!(matches!(led.try_recv(), Ok(Ok(None))), kind == AskKind::Command, "{provider}");
+            assert_eq!(matches!(led.try_recv(), Ok(Ok(()))), kind == AskKind::Command, "{provider}");
             // Once: this one only.
             if kind == AskKind::Command {
                 let once = ask(vc, PermissionMode::OnRequest);
                 let id = card(vc).0;
                 vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "once".into(), None, cx)));
-                assert!(matches!(once.try_recv(), Ok(Ok(Some(_)))));
+                assert!(matches!(once.try_recv(), Ok(Ok(()))));
             } else {
                 vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.withdraw_turn_taps(cx)));
             }
-            // This session: allowed, settled with what the command did, and
+            // This session: allowed, and
             // the next one — one waiting beside it too — is not asked about.
             let beside = ask(vc, PermissionMode::OnRequest);
             assert!(beside.try_recv().is_err(), "{provider}: Once does not free the next");
             let allowed = ask(vc, PermissionMode::OnRequest);
             let id = card(vc).0;
             vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
-            let Ok(Ok(Some(done))) = allowed.try_recv() else { panic!("allowed") };
-            assert!(matches!(beside.try_recv(), Ok(Ok(Some(_)))), "{provider}: the same question is answered with it");
-            assert!(matches!(card(vc).1, ApprovalState::Approving));
-            done.send(1).expect("the card waits for it");
-            vc.run_until_parked();
-            assert!(matches!(card(vc).1, ApprovalState::AllowedForSession { exit_code: 1, .. }), "{:?}", card(vc).1);
-            assert!(matches!(ask(vc, PermissionMode::OnRequest).try_recv(), Ok(Ok(None))), "{provider}: allowed for the session");
+            assert!(matches!(allowed.try_recv(), Ok(Ok(()))));
+            assert!(matches!(beside.try_recv(), Ok(Ok(()))), "{provider}: the same question is answered with it");
+            assert!(matches!(ask(vc, PermissionMode::OnRequest).try_recv(), Ok(Ok(()))), "{provider}: allowed for the session");
             assert!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().is_empty()));
             // One kind's answer never covers the other.
             let (other, line) = if kind == AskKind::Command { (AskKind::Push(provider::shell_guard::Push::Plain), "git push") } else { (AskKind::Command, "npm test") };
@@ -2540,7 +2542,7 @@ mod tests {
             let (id, _, choices, _) = card(vc);
             assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Once", "Deny"]);
             vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
-            assert!(matches!(first.try_recv(), Ok(Ok(Some(_)))));
+            assert!(matches!(first.try_recv(), Ok(Ok(()))));
             assert!(ask_of(vc, PermissionMode::OnRequest, force, "git push --force", true).try_recv().is_err(), "{provider}: asked again");
         }
     }

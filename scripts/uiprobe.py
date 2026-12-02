@@ -241,11 +241,11 @@ def _p6_statuses(claude_auth):
 _P6_CLAUDE = {"SignedIn": {"email": "ada@example.com", "plan": "Claude Max", "method": "claude.ai"}}
 
 
-def _p6_entry(steps, claude_auth=None):
+def _p6_entry(steps, claude_auth=None, **env):
     claude_auth = claude_auth or _P6_CLAUDE
     return {"shot": ["--no-connect", "--login", "signed-in"] + P6_SIDEBAR + ["--steps", steps],
             "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-p6-state-"),
-                    "BAAZ_PROVIDER_STATUS_SCRIPT": _p6_statuses(claude_auth)}}
+                    "BAAZ_PROVIDER_STATUS_SCRIPT": _p6_statuses(claude_auth), **env}}
 
 def _new_row_repo():
     """docs/82 6.6: a throwaway git repository for the new-session row's
@@ -683,19 +683,16 @@ ENTRIES = {
                                       "--steps", "new;setprovider:claude-code"]},
     "lane-codex":            {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "new;setprovider:codex"]},
-    # The inline reopen failure (Z4): the scripted lane mints one fixed id
-    # (`s-scripted`), so `send:` settles a first prompt onto the record —
-    # a turn-less record would open fresh, not fail — and `open:` reopens
-    # that same lane through `ResumeSession`, which the scripted provider
-    # refuses: the honest offline failure, inline on the clicked session.
-    # Offline, deterministic, free like `composer-handoff`'s send. No
-    # baseline yet — generate on main after merge, never to silence a
-    # finding.
+    # The inline reopen failure (Z4) over a session that settled a prompt.
+    # The failure is put up by `launch-failed`: reopening the scripted lane
+    # itself no longer fails, because a reopen shows the stored transcript
+    # (docs/85 11.1). Offline, deterministic, free.
     # `--provider codex`: the first scripted lane (`s-scripted`) must be the
     # Codex one the send lands on — since 5.8 a bare `new` opens on the
     # first connected provider in switcher order, not Muse.
     "reopen-failed":        {"shot": ["--no-connect", "--login", "signed-in", "--provider", "codex",
-                                      "--steps", "new;setprovider:codex;send:hello reopen probe;wait:3000;open:s-scripted"]},
+                                      "--steps", "new;setprovider:codex;send:hello reopen probe;wait:3000;"
+                                          "launch-failed:codex:crashed:s-scripted"]},
     # Settings → Providers, open on scripted statuses covering Connected
     # (Muse), Signed out (Claude Code) and Not installed (Codex):
     # offline, deterministic, no baseline yet — generate on main after
@@ -719,12 +716,13 @@ ENTRIES = {
     "session-landed":         _p6_entry("new;setprovider:codex;send:hello landed probe;wait:3000;folder-gone:landed"),
     "session-folder-missing": _p6_entry("new;setprovider:codex;send:hello folder probe;wait:3000;folder-gone:missing"),
     # docs/82 6.2: a new draft opened in the folder where another scripted
-    # session has a turn running (`[hold <ms>]` keeps it running) wears the
+    # session has a turn running (`[hold <ms>]` keeps it running, and the
+    # shot is taken mid-turn: the warning goes when that turn ends, F-127) wears the
     # shared-folder banner above the composer, "Run in a worktree" and
     # Dismiss at its right. Offline, no worktree is made (a capture never
     # makes one), no baseline yet — generate on main after merge.
     "shared-folder-banner": _p6_entry("new;setprovider:codex;send:[hold 9000] working in this folder;wait:500;"
-                                      "new;setprovider:codex;wait:500"),
+                                      "new;setprovider:codex;wait:500", BAAZ_SHOT_MIDTURN="1"),
     # docs/82 6.6: the new-session row on a fresh draft — `acme-web ▾` and
     # "Own worktree" (off) left of the provider — and its folder menu open
     # (the projects, this one checked, then "Choose a folder…"). Offline,

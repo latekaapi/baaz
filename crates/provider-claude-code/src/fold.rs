@@ -2664,7 +2664,7 @@ pub fn decide_approval(
         ALLOW_FOR_SESSION if is_push(request) => Ok(crate::frame::encode_control_allow(&request.request_id)),
         "deny" => Ok(crate::frame::encode_control_deny(
             &request.request_id,
-            feedback.unwrap_or("denied by the operator"),
+            &denied_by_the_person(feedback),
         )),
         other => Err(ProviderError::Rejected {
             reason: format!(
@@ -2672,6 +2672,16 @@ pub fn decide_approval(
                 request.request_id
             ),
         }),
+    }
+}
+
+/// What a denied call is told. The person's words alone read as the tool's
+/// own error ("No force pushes" was reported as the remote refusing the push,
+/// F-167), so they always come after who said them.
+fn denied_by_the_person(feedback: Option<&str>) -> String {
+    match feedback.map(str::trim).filter(|words| !words.is_empty()) {
+        Some(words) => format!("{} They said: {words}", crate::frame::DENY_WITHOUT_REASON),
+        None => crate::frame::DENY_WITHOUT_REASON.to_owned(),
     }
 }
 
@@ -2689,7 +2699,7 @@ pub fn decide_unknown_approval(
         "allow" => Ok(crate::frame::encode_control_allow(&request.request_id)),
         "deny" => Ok(crate::frame::encode_control_deny(
             &request.request_id,
-            feedback.unwrap_or("denied by the operator"),
+            &denied_by_the_person(feedback),
         )),
         other => Err(ProviderError::Rejected {
             reason: format!(
@@ -2918,7 +2928,8 @@ fn approval_face(request: &ApprovalRequest, session_cwd: &str) -> (String, Strin
                 } else {
                     format!("{head}\n{args}")
                 };
-                (head, with_ask(reason, request), cwd)
+                let (server, tool) = mcp_split(&request.tool_name).unwrap_or((server, request.tool_name.clone()));
+                (approval::call_subject(&server, &tool, &request.input), with_ask(reason, request), cwd)
             } else {
                 let args = compact_args(request, &[]);
                 let reason = if !request.decision_reason.trim().is_empty() {
@@ -5695,7 +5706,7 @@ mod tests {
                 .and_then(|response| response.get("response"))
                 .and_then(|response| response.get("message"))
                 .and_then(serde_json::Value::as_str),
-            Some("too risky")
+            Some("The user denied this tool call. They said: too risky")
         );
         let error = decide_approval(&request, "maybe", None).expect_err("no third choice");
         assert!(error.to_string().contains("allow"));
@@ -5875,7 +5886,7 @@ mod tests {
                 .and_then(|response| response.get("response"))
                 .and_then(|response| response.get("message"))
                 .and_then(serde_json::Value::as_str),
-            Some("no such tool")
+            Some("The user denied this tool call. They said: no such tool")
         );
         assert!(fold.take_unknown("req-x").is_none(), "claimed exactly once");
         assert!(fold.pending_unknown().is_empty());

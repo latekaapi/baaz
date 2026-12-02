@@ -1058,7 +1058,7 @@ impl Harness {
             return call.answer(Err(full));
         }
         let Some((mode, why)) = self.why_ask_to_wake(&call.session, &call.root, &to, cx) else {
-            return self.send_between(call, to, words, None, cx);
+            return self.send_between(call, to, words, cx);
         };
         let Some(caller) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
             return call.answer(Err(refuse(Refusal::new(Code::NotFound, "your session is not open in Baaz"))));
@@ -1071,16 +1071,15 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             match rx.await.unwrap_or_else(|_| Err("your session closed before the person answered: nothing was sent".to_owned())) {
                 Err(why) => call.answer(Err(refuse(Refusal::new(Code::MorePermitted, why)))),
-                Ok(done) => drop(this.update(cx, |this, cx| this.send_between(call, to, words, done, cx))),
+                Ok(()) => drop(this.update(cx, |this, cx| this.send_between(call, to, words, cx))),
             }
         })
         .detach();
     }
 
     /// Deliver a `session_send`, opening the receiver first where it is not
-    /// open, and count it. `done`: the person's card, which settles with
-    /// what came of it.
-    fn send_between(&mut self, call: PaneCall, to: String, words: String, done: Option<futures::channel::oneshot::Sender<i32>>, cx: &mut Context<Self>) {
+    /// open, and count it.
+    fn send_between(&mut self, call: PaneCall, to: String, words: String, cx: &mut Context<Self>) {
         let deliver = move |this: &mut Self, opened: Result<String, String>, cx: &mut Context<Self>| {
             let outcome = match opened {
                 // Others may have come while it opened, or the card waited.
@@ -1089,9 +1088,6 @@ impl Harness {
                 }),
                 Err(why) => Err(refuse(Refusal::new(Code::WrongState, format!("that session could not be opened, so nothing was delivered: {why}")))),
             };
-            if let Some(done) = done {
-                let _ = done.send(i32::from(outcome.is_err()));
-            }
             call.answer(outcome);
         };
         if self.registry.find_runtime(self.active.as_ref(), &to, cx).is_some() {

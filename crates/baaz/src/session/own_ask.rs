@@ -133,7 +133,7 @@ impl SessionRuntime {
         // A provider with no modes of its own (ACP) asks for every act tool.
         let has_modes = crate::providers::capability_state(self.provider_kind(), provider::Capability::SessionConfig).allows_attempt();
         if self.mode() != PermissionMode::OnRequest || !has_modes || (kind == AskKind::Command && lead_allows) {
-            return reply(Ok(None));
+            return reply(Ok(()));
         }
         self.ask_person(kind.question(command, runs), reply, cx);
     }
@@ -165,7 +165,7 @@ impl SessionRuntime {
     /// answers it.
     fn ask_person(&mut self, question: Question, reply: AskReply, cx: &mut Context<Self>) {
         if question.allows.as_ref().is_some_and(|allows| self.own_asks.allowed.contains(allows)) {
-            return reply(Ok(None));
+            return reply(Ok(()));
         }
         let id = format!("{OWN_PREFIX}{}", provider::new_request_id());
         let mut deny = provider::ApprovalAnswer::Deny.choice("deny");
@@ -222,33 +222,17 @@ impl SessionRuntime {
         }
         // A second press finds nothing waiting and changes nothing.
         let Some(Waiting { allows, undone, reply }) = self.own_asks.waiting.remove(approval_id) else { return true };
-        let asked = std::time::Instant::now();
         self.external_approvals.resolve(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
+        self.remove_own_card(approval_id, cx);
         if choice == "deny" {
-            self.settle_own_card(approval_id, ApprovalState::Denied, cx);
             reply(Err(format!("the person said no to this: {undone}. Ask them before trying it again.")));
         } else {
-            let for_session = choice == "session" && allows.is_some();
-            let stands = for_session || allows.as_ref().is_some_and(Allowed::by_one_yes);
+            let stands = (choice == "session" && allows.is_some()) || allows.as_ref().is_some_and(Allowed::by_one_yes);
             if stands {
                 self.own_asks.allowed.extend(allows.clone());
             }
-            self.settle_own_card(approval_id, ApprovalState::Approving, cx);
-            // The card settles with what the command did.
-            let (done, exit) = futures::channel::oneshot::channel();
-            reply(Ok(Some(done)));
-            let id = approval_id.to_owned();
-            cx.spawn(async move |this, cx| {
-                let exit_code = exit.await.unwrap_or(1);
-                let duration_ms = u64::try_from(asked.elapsed().as_millis()).unwrap_or(u64::MAX);
-                let state = match for_session {
-                    true => ApprovalState::AllowedForSession { exit_code, duration_ms },
-                    false => ApprovalState::AllowedOnce { exit_code, duration_ms },
-                };
-                let _ = this.update(cx, |this: &mut Self, cx| this.settle_own_card(&id, state, cx));
-            })
-            .detach();
+            reply(Ok(()));
         }
         cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         // "This session" answers the same question already waiting beside it.
@@ -269,12 +253,11 @@ impl SessionRuntime {
         }
     }
 
-    fn settle_own_card(&mut self, id: &str, state: ApprovalState, cx: &mut Context<Self>) {
-        let Some(mut block) = self.client_block(id) else { return };
-        if let Block::Approval { state: held, .. } = &mut block {
-            *held = state;
-        }
-        let landed = self.store.apply_deltas(vec![Delta::BlockUpdated { turn_id: id.to_owned(), block_index: 0, block }]);
+    /// Take an answered card down. It is a turn of its own, after the one
+    /// that asked, so what it settled to stood under that turn's final answer
+    /// (F-168); the agent's own tool row says what ran, or that it was refused.
+    fn remove_own_card(&mut self, id: &str, cx: &mut Context<Self>) {
+        let landed = self.store.apply_deltas(vec![Delta::TurnRemoved { turn_id: id.to_owned() }]);
         self.announce_landed(&landed, cx);
     }
 }

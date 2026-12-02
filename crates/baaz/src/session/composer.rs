@@ -1440,7 +1440,10 @@ impl SessionView {
 
     /// Open the system picker for a file. Image extensions attach as images;
     /// everything else is extracted to text, so the prompt accepts any file.
-    pub fn prompt_for_image(&mut self, cx: &mut Context<Self>) {
+    /// The composer takes the keyboard first, so what is typed once the picker
+    /// closes lands beside the attachment (F-169).
+    pub fn prompt_for_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,

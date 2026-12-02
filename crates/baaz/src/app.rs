@@ -4104,8 +4104,8 @@ impl Harness {
                 });
             }))
             .on_action(cx.listener(|this, _: &PasteMaybeImage, window, cx| this.paste(window, cx)))
-            .on_action(cx.listener(|this, _: &AttachFile, _, cx| {
-                this.with_session(cx, |view, cx| view.prompt_for_image(cx));
+            .on_action(cx.listener(|this, _: &AttachFile, window, cx| {
+                this.with_session(cx, |view, cx| view.prompt_for_image(window, cx));
             }))
             .on_action(cx.listener(|this, _: &ConfirmField, window, cx| {
                 // ⏎ in the composer is always the composer's, even with a

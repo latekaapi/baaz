@@ -12,6 +12,33 @@ pub fn choice(id: impl Into<String>, label: &str, decision: ApprovalDecision, sc
     ApprovalChoice { id: id.into(), label: label.into(), decision, scope, rule_preview: None, accepts_feedback: false }
 }
 
+/// A call's arguments as (name, value) pairs: text as it is, anything else
+/// as JSON, nulls left out.
+pub fn call_params(input: &serde_json::Value) -> Vec<(String, String)> {
+    let pairs = input.as_object().into_iter().flatten().filter_map(|(key, value)| {
+        let shown = match value {
+            serde_json::Value::Null => return None,
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        Some((key.clone(), shown))
+    });
+    pairs.collect()
+}
+
+/// What an MCP tool's approval card asks about: the tool on the first line,
+/// then what it was called with, so a yes is never given to a bare name.
+pub fn call_subject(server: &str, tool: &str, input: &serde_json::Value) -> String {
+    const VALUE_CHARS: usize = 400;
+    let mut subject = [server, tool].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(" \u{b7} ");
+    for (name, value) in call_params(input) {
+        let cut: String = value.chars().take(VALUE_CHARS).collect();
+        let more = if cut.len() < value.len() { "\u{2026}" } else { "" };
+        subject.push_str(&format!("\n{name}: {cut}{more}"));
+    }
+    subject
+}
+
 /// A pending approval card scoped to this command, with no rule, stages,
 /// badges or capabilities.
 pub fn card(
@@ -51,5 +78,16 @@ pub fn abandoned(denied_by_person: bool, reason: &str) -> ApprovalState {
         ApprovalState::Denied
     } else {
         ApprovalState::Cancelled { reason: Some(reason.to_owned()) }
+    }
+}
+
+#[cfg(test)]
+mod subject_tests {
+    #[test]
+    fn a_tool_calls_card_says_what_it_was_called_with() {
+        let input = serde_json::json!({"action": "type", "text": "agent-one", "count": 2, "none": null});
+        assert_eq!(super::call_subject("baaz", "browser_act", &input), "baaz \u{b7} browser_act\naction: type\ntext: agent-one\ncount: 2");
+        assert_eq!(super::call_subject("", "Ping", &serde_json::Value::Null), "Ping");
+        assert!(super::call_subject("s", "t", &serde_json::json!({"a": "x".repeat(500)})).ends_with("x\u{2026}"));
     }
 }

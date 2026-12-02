@@ -138,7 +138,7 @@ fn unanswered_request_fails_and_explicit_allow_answers() {
     match &card {
         Block::Approval { tool, command, reason, .. } => {
             assert_eq!(tool, "mcp__baaz__ping");
-            assert_eq!(command, "baaz · Ping (mcp__baaz__ping)");
+            assert_eq!(command, "baaz · ping");
             assert!(reason.contains("baaz"), "the server: {reason}");
             assert!(!reason.contains("toolu_"), "no wire ids: {reason}");
             assert!(!reason.contains('{'), "no raw JSON: {reason}");
