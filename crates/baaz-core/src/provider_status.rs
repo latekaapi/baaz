@@ -68,6 +68,13 @@ impl Installed {
     }
 }
 
+/// A stored plan, read as its name: a cache written before docs/90 11.1
+/// holds the wire id.
+fn read_plan<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let raw: Option<String> = serde::Deserialize::deserialize(d)?;
+    Ok(raw.as_deref().map(crate::tier::plan_words))
+}
+
 /// Who holds the provider's login.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Auth {
@@ -75,7 +82,9 @@ pub enum Auth {
     SignedIn {
         /// The account email, when reported.
         email: Option<String>,
-        /// The human plan label, when known.
+        /// The human plan label, when known: never a wire id
+        /// ([`crate::tier::plan_words`], also over what an older build cached).
+        #[serde(default, deserialize_with = "read_plan")]
         plan: Option<String>,
         /// How it signed in (`oauth`, `chatgpt`, `apiKey`, …), when known.
         method: Option<String>,
@@ -88,7 +97,7 @@ pub enum Auth {
     /// The binary runs but the auth probe failed: installed, sign-in not
     /// verified.
     Unverified,
-    /// Not probed yet.
+    /// Not asked yet, or the answer is still on its way: Checking.
     Unknown,
 }
 
@@ -173,7 +182,8 @@ pub struct UsageWindow {
 pub struct UsageSnapshot {
     /// The wire id (`muse`, `claude-code`, `codex`).
     pub provider: String,
-    /// The plan, when known.
+    /// The plan's name, when known (as [`Auth::SignedIn`]'s).
+    #[serde(default, deserialize_with = "read_plan")]
     pub plan: Option<String>,
     /// The windows, possibly empty when nothing reported one yet.
     pub windows: Vec<UsageWindow>,
@@ -226,9 +236,10 @@ impl ProviderStatus {
         self.usage = Some(snapshot);
     }
 
-    /// The headline state, first match wins: Checking → Disabled →
-    /// Not installed → Can't run → Signed out →
-    /// Installed · sign-in not verified → Connected.
+    /// The headline state, first match wins: Checking (nothing probed) →
+    /// Disabled → Not installed → Can't run → Signed out → Checking (the
+    /// CLI answered, its sign-in has not yet) → Installed · sign-in not
+    /// verified → Connected.
     pub fn headline(&self) -> Headline {
         if self.checked_at.is_none() {
             return Headline::Checking;
@@ -245,7 +256,8 @@ impl ProviderStatus {
         match &self.auth {
             Auth::SignedOut => Headline::SignedOut,
             Auth::SignedIn { .. } => Headline::Connected,
-            Auth::Unverified | Auth::Unknown => Headline::Unverified,
+            Auth::Unknown => Headline::Checking,
+            Auth::Unverified => Headline::Unverified,
         }
     }
 
@@ -281,7 +293,8 @@ impl ProviderStatus {
 /// The headline states of [`ProviderStatus::headline`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Headline {
-    /// No probe result yet this launch and no cache.
+    /// No probe result yet this launch and no cache, or a sign-in answer
+    /// still on its way.
     Checking,
     /// The person's switch is off.
     Disabled,
@@ -755,6 +768,8 @@ pub enum MuseAuthRead {
     /// No `account/read` or `account/changed` yet (or no connection).
     #[default]
     NotRead,
+    /// The connection could not say: it failed to start, or the read failed.
+    Failed,
     /// The connection reported no login.
     SignedOut,
     /// The connection reported this login.
@@ -1057,7 +1072,7 @@ impl Service {
         let observed_at = report.observed_at;
         let candidate = UsageSnapshot { unofficial: report.unofficial,
             provider: id.as_str().into(),
-            plan: report.plan.clone(),
+            plan: report.plan.as_deref().map(crate::tier::plan_words),
             windows: report
                 .windows
                 .iter()
@@ -1218,6 +1233,7 @@ fn probe_provider(
                 MuseAuthRead::SignedOut => Auth::SignedOut,
                 // Not asked yet: the install keeps the last answer it held.
                 MuseAuthRead::NotRead => Auth::Unknown,
+                MuseAuthRead::Failed => Auth::Unverified,
             };
         }
         ProviderId::ClaudeCode => {
@@ -1236,7 +1252,7 @@ fn probe_provider(
                 {
                     match provider_claude_code::auth_status::parse_auth_status(&stdout) {
                         Some(parsed) if parsed.logged_in => Auth::SignedIn {
-                            plan: parsed.plan_label(),
+                            plan: parsed.plan_label().as_deref().map(crate::tier::plan_words),
                             email: parsed.email,
                             method: parsed.auth_method,
                             source: parsed.api_key_source,
@@ -1255,7 +1271,7 @@ fn probe_provider(
                     status.auth = if probe.account.signed_in {
                         Auth::SignedIn {
                             email: probe.account.email,
-                            plan: probe.plan.or(probe.account.plan),
+                            plan: probe.plan.or(probe.account.plan).as_deref().map(crate::tier::plan_words),
                             method: probe.account.method,
                             source: None,
                         }
@@ -1380,7 +1396,12 @@ fn boot_statuses() -> HashMap<ProviderId, ProviderStatus> {
         }
         return statuses;
     }
-    for cached in read_cache() {
+    for mut cached in read_cache() {
+        // The last launch's check failed; this launch's is about to run:
+        // still checking, not "not verified" (docs/90 11.1).
+        if cached.auth == Auth::Unverified {
+            cached.auth = Auth::Unknown;
+        }
         statuses.insert(cached.provider, cached);
     }
     statuses
@@ -1834,6 +1855,13 @@ pub fn record_refreshed_usage(
 /// probe. Read-only — it never opens a second connection.
 pub fn note_muse_account(account: Option<MuseAccount>) {
     *muse_live() = account.into();
+}
+
+/// The muse connection could not say who is signed in (it did not start,
+/// or the read failed): the row stops checking and offers its way in.
+pub fn note_muse_account_unread() {
+    *muse_live() = MuseAuthRead::Failed;
+    refresh_muse_status();
 }
 
 /// The live connection's account, for seeding a refresh's Muse probe.
@@ -2468,7 +2496,11 @@ mod tests {
         let mut versions = HashMap::new();
         versions.insert(ProviderId::Muse, ok_version("Muse Code 1.4.11 (1.4.11-R6667.1)"));
         let mut service = scripted_service(versions, ok_version("x"), Err("unused".into()));
-        // Not read yet: unverified (there is nothing cached to keep).
+        // Not read yet: still checking (there is nothing cached to keep).
+        service.probe_one(ProviderId::Muse);
+        assert_eq!(service.status(ProviderId::Muse).headline(), Headline::Checking);
+        // The connection could not say: not verified, never "checking" for ever.
+        service.set_muse_auth(MuseAuthRead::Failed);
         service.probe_one(ProviderId::Muse);
         assert_eq!(service.status(ProviderId::Muse).headline(), Headline::Unverified);
         // The connection said "no login": Signed out, not "not verified".
@@ -2698,6 +2730,59 @@ mod tests {
         assert_eq!(loaded.usage.as_ref().unwrap().windows.len(), 1);
     }
 
+    /// Every way a plan reaches a status, a wire id reads as its name
+    /// (docs/90 11.1, F-003): the probe, a lane's reading, and a cache an
+    /// older build wrote.
+    #[test]
+    fn a_wire_plan_id_reads_as_its_name_everywhere() {
+        let env = sandbox();
+        let mut versions = HashMap::new();
+        versions.insert(ProviderId::Codex, ok_version("codex-cli 0.172.0"));
+        let probe = provider_codex::probe::CodexProbe {
+            account: provider_codex::probe::CodexAccount {
+                signed_in: true,
+                email: Some("a@x.com".into()),
+                plan: Some("prolite".into()),
+                method: Some("chatgpt".into()),
+            },
+            plan: Some("prolite".into()),
+            windows: Vec::new(),
+        };
+        let mut service = scripted_service(versions, ok_version("x"), Ok(probe));
+        service.probe_one(ProviderId::Codex);
+        let plans = |service: &Service| {
+            let status = service.status(ProviderId::Codex);
+            let Auth::SignedIn { plan, .. } = status.auth else { panic!("signed in") };
+            (plan, status.usage.and_then(|usage| usage.plan))
+        };
+        let named = (Some("Pro Lite".to_owned()), Some("Pro Lite".to_owned()));
+        assert_eq!(plans(&service), named);
+        let report = provider::UsageReport { unofficial: false, plan: Some("prolite".into()), windows: Vec::new(), observed_at: Some(9) };
+        service.record_lane_usage(ProviderId::Codex, &report);
+        assert_eq!(plans(&service), named);
+        let cache = env.state_dir().join("provider-status.json");
+        let old = std::fs::read_to_string(&cache).expect("written").replace("Pro Lite", "prolite");
+        assert!(old.contains("prolite"));
+        std::fs::write(&cache, old).expect("an older build's cache");
+        let mut reread = Service::with_probes(Probes::never());
+        reread.load_cache();
+        assert_eq!(plans(&reread), named);
+    }
+
+    /// Last launch's failed check is not this launch's answer.
+    #[test]
+    fn a_cached_failed_check_boots_as_checking() {
+        let _env = sandbox();
+        let mut service = Service::with_probes(Probes::never());
+        let mut status = ProviderStatus::checking(ProviderId::ClaudeCode);
+        status.checked_at = Some(1);
+        status.installed = Installed::yes("2.1.276", "/bin/claude");
+        status.auth = Auth::Unverified;
+        service.put(status);
+        service.save_cache();
+        assert_eq!(boot_statuses()[&ProviderId::ClaudeCode].headline(), Headline::Checking);
+    }
+
     #[test]
     fn muse_resolves_through_fallbacks_when_path_lacks_it() {
         // The Dock case: `PATH` names almost nothing, but `muse` sits in
@@ -2825,7 +2910,7 @@ mod tests {
             },
         ));
         let snapshot = service.status(ProviderId::Codex).usage.expect("a reading was stored");
-        assert_eq!(snapshot.plan.as_deref(), Some("prolite"));
+        assert_eq!(snapshot.plan.as_deref(), Some("Pro Lite"));
         assert_eq!(snapshot.windows.len(), 1);
         assert_eq!(snapshot.windows[0].label, "Weekly");
         assert!((snapshot.windows[0].used_fraction - 0.85).abs() < 1e-9);

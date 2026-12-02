@@ -37,7 +37,7 @@ use std::io::BufRead as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use aui::screens::{ConnectRowData, ProviderActionDef, ProviderHeadline as AuiHeadline, StatusLine};
+use aui::screens::{ConnectRowData, DeviceCode, ProviderActionDef, ProviderHeadline as AuiHeadline, StatusLine};
 use aui_icons::Provider as AuiProvider;
 
 use crate::providers::ProviderId;
@@ -120,19 +120,22 @@ pub fn account_words(status: &ProviderStatus) -> Option<String> {
 
 pub use crate::details::api_key_login;
 
+/// The installed CLI's version, as a row shows it beside the name: the bare
+/// triplet when the `--version` line has one. `None` when it is missing,
+/// not probed yet, or never answered.
+pub fn version_words(status: &ProviderStatus) -> Option<String> {
+    let crate::provider_status::Installed::Yes { version, .. } = &status.installed else { return None };
+    match crate::provider_status::version_triplet(version) {
+        Some((a, b, c)) => Some(format!("{a}.{b}.{c}")),
+        None => Some(version.trim().to_owned()).filter(|version| !version.is_empty()),
+    }
+}
+
 /// The installed version, when the CLI is below Baaz's floor: the status
 /// line then reads "<version> is older than Baaz supports (<floor>)".
 pub fn too_old(status: &ProviderStatus) -> Option<(String, String)> {
     let crate::provider_status::Advisory::TooOld { need } = &status.advisory else { return None };
-    let version = match &status.installed {
-        crate::provider_status::Installed::Yes { version, .. } => {
-            crate::provider_status::version_triplet(version)
-                .map(|(a, b, c)| format!("{a}.{b}.{c}"))
-                .unwrap_or_else(|| version.clone())
-        }
-        _ => return None,
-    };
-    Some((version, need.clone()))
+    Some((version_words(status)?, need.clone()))
 }
 
 /// The status line every provider surface shows (D5 board): the tone and
@@ -217,7 +220,9 @@ pub fn row_connected(status: &ProviderStatus) -> bool {
 
 /// The connect rows, in the one provider order ([`ProviderId::all`]). Codex's row follows its
 /// sign-in while one runs (`codex`): a spinner and Cancel while waiting,
-/// the failure reason when it failed.
+/// the one-time code under the row when it waits on one, the failure reason
+/// when it failed. The version beside a name steps aside on a too-old row,
+/// whose status line already says it.
 pub fn build_rows(statuses: &[ProviderStatus], codex: &CodexLogin) -> Vec<ConnectRowData> {
     let by_id: HashMap<ProviderId, &ProviderStatus> = statuses.iter().map(|s| (s.provider, s)).collect();
     ProviderId::all()
@@ -230,11 +235,13 @@ pub fn build_rows(statuses: &[ProviderStatus], codex: &CodexLogin) -> Vec<Connec
             let mut line = status_line(&status, false);
             let mut action = primary_action(&status);
             let connected = row_connected(&status);
+            let mut device = None;
             if id == ProviderId::Codex && !connected {
                 match codex {
                     CodexLogin::Waiting { .. } | CodexLogin::Device { .. } => {
-                        line = StatusLine::busy("Finish signing in with your browser…");
+                        line = codex_waiting_line(codex);
                         action = Some(ProviderActionDef::cancel());
+                        device = codex_device_code(codex);
                     }
                     CodexLogin::Completed => {
                         line = StatusLine::busy("Signed in — checking…");
@@ -250,9 +257,27 @@ pub fn build_rows(statuses: &[ProviderStatus], codex: &CodexLogin) -> Vec<Connec
                 status: line,
                 action,
                 connected,
+                version: too_old(&status).is_none().then(|| version_words(&status)).flatten().map(Into::into),
+                device,
             }
         })
         .collect()
+}
+
+/// The words a waiting Codex sign-in shows on its own row or card.
+pub fn codex_waiting_line(state: &CodexLogin) -> StatusLine {
+    match state {
+        CodexLogin::Device { .. } => StatusLine::busy("Waiting for the code in your browser…"),
+        _ => StatusLine::busy("Finish signing in with your browser…"),
+    }
+}
+
+/// The one-time code a Codex sign-in waits on, for its row or card
+/// (docs/90 11.1, F-010: it was a small line under another provider).
+pub fn codex_device_code(state: &CodexLogin) -> Option<DeviceCode> {
+    let CodexLogin::Device { url, code } = state else { return None };
+    let place = url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
+    Some(DeviceCode { place: place.into(), code: code.clone().into() })
 }
 
 /// The assist line's runs for a Codex sign-in in `state` (see
@@ -267,17 +292,6 @@ pub fn codex_assist_runs(state: &CodexLogin) -> Vec<aui::screens::AssistRun> {
             R::Text("·".into()),
             R::Link("use-code".into(), "Use a code instead".into()),
         ],
-        CodexLogin::Device { url, code } => {
-            let place = url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/');
-            vec![
-                R::Text("Enter".into()),
-                R::Code(code.clone().into()),
-                R::Text(format!("at {place} ·").into()),
-                R::Link("copy-code".into(), "Copy code".into()),
-                R::Text("·".into()),
-                R::Link("open-page".into(), "Open page".into()),
-            ]
-        }
         _ => Vec::new(),
     }
 }
@@ -1587,13 +1601,60 @@ mod tests {
         let waiting = codex_assist_runs(&CodexLogin::Waiting { auth_url: "https://auth".into() });
         assert!(waiting.contains(&R::Link("copy-link".into(), "Copy the link".into())));
         assert!(waiting.contains(&R::Link("use-code".into(), "Use a code instead".into())));
-        let device = codex_assist_runs(&CodexLogin::Device {
-            url: "https://auth.openai.com/codex/device".into(),
-            code: "K7QX-9P2M".into(),
-        });
-        assert!(device.contains(&R::Code("K7QX-9P2M".into())));
-        assert!(device.contains(&R::Text("at auth.openai.com/codex/device ·".into())));
-        assert!(device.contains(&R::Link("copy-code".into(), "Copy code".into())));
+    }
+
+    /// The one-time code stands on Codex's own row and card, with the words
+    /// for it, never in the line under the last row (docs/90 11.1, F-010).
+    #[test]
+    fn the_device_code_stands_on_the_codex_row() {
+        let device = CodexLogin::Device { url: "https://auth.openai.com/codex/device".into(), code: "K7QX-9P2M".into() };
+        assert!(codex_assist_runs(&device).is_empty(), "not in the assist line");
+        let want = Some(DeviceCode { place: "auth.openai.com/codex/device".into(), code: "K7QX-9P2M".into() });
+        let rows = build_rows(&[signed_out(ProviderId::Codex)], &device);
+        for row in &rows {
+            assert_eq!(row.device, if row.id == "codex" { want.clone() } else { None }, "{}", row.id);
+        }
+        let codex = rows.iter().find(|row| row.id == "codex").expect("codex row");
+        assert_eq!(codex.status, StatusLine::busy("Waiting for the code in your browser…"));
+        let card = crate::settings_providers::card_data(&signed_out(ProviderId::Codex), &device, false);
+        assert_eq!((card.device, card.status), (want, codex.status.clone()));
+        // The browser flow waits on no code.
+        let waiting = CodexLogin::Waiting { auth_url: "https://auth".into() };
+        assert!(build_rows(&[signed_out(ProviderId::Codex)], &waiting).iter().all(|row| row.device.is_none()));
+    }
+
+    /// Every installed row shows its CLI's version; a too-old row says it in
+    /// the status line instead, and a missing CLI has none (F-003).
+    #[test]
+    fn rows_show_the_cli_version() {
+        let mut claude = connected(ProviderId::ClaudeCode);
+        claude.installed = Installed::yes("2.1.276 (Claude Code)", "/bin/claude");
+        let mut codex = signed_out(ProviderId::Codex);
+        codex.installed = Installed::yes("codex-cli 0.172.0", "/bin/codex");
+        let mut muse = signed_out(ProviderId::Muse);
+        muse.installed = Installed::No;
+        let version = |rows: &[ConnectRowData], n: usize| rows[n].version.as_ref().map(|v| v.to_string());
+        let rows = build_rows(&[claude.clone(), codex, muse], &CodexLogin::Idle);
+        assert_eq!(version(&rows, 0).as_deref(), Some("2.1.276"));
+        assert_eq!(version(&rows, 1).as_deref(), Some("0.172.0"));
+        assert_eq!(version(&rows, 2), None);
+        claude.advisory = Advisory::TooOld { need: "9.0.0".into() };
+        assert_eq!(version(&build_rows(&[claude], &CodexLogin::Idle), 0), None);
+    }
+
+    /// Installed, and nobody has answered who is signed in yet: Checking,
+    /// with no button to press (F-002: it flashed "not verified" + Sign in).
+    #[test]
+    fn a_pending_sign_in_reads_checking_with_no_button() {
+        let mut muse = connected(ProviderId::Muse);
+        muse.auth = Auth::Unknown;
+        let rows = build_rows(&[muse.clone()], &CodexLogin::Idle);
+        let row = rows.iter().find(|row| row.id == "muse").expect("muse row");
+        assert_eq!((&row.status, &row.action, row.connected), (&StatusLine::busy("Checking…"), &None, false));
+        muse.auth = Auth::Unverified;
+        let rows = build_rows(&[muse], &CodexLogin::Idle);
+        let row = rows.iter().find(|row| row.id == "muse").expect("muse row");
+        assert_eq!(row.action, Some(ProviderActionDef::sign_in()), "an answer that failed keeps its way in");
     }
 
     #[test]

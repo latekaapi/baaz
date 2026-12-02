@@ -55,10 +55,8 @@ pub fn api_key_notice(status: &ProviderStatus) -> Vec<AssistRun> {
 /// The card's Details for `status`: closed or `open`.
 pub fn card_details(status: &ProviderStatus, open: bool) -> CardDetails {
     let (version, path) = match &status.installed {
-        Installed::Yes { version, path } => (
-            crate::provider_status::version_triplet(version)
-                .map(|(a, b, c)| format!("{a}.{b}.{c}"))
-                .unwrap_or_else(|| if version.trim().is_empty() { "Unknown".to_owned() } else { version.clone() }),
+        Installed::Yes { path, .. } => (
+            crate::connect::version_words(status).unwrap_or_else(|| "Unknown".to_owned()),
             Some(path.clone()),
         ),
         Installed::No => ("Not found".to_owned(), None),

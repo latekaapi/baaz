@@ -137,6 +137,27 @@ pub fn resolve_plan_name(raw: &str, known: Option<&str>) -> String {
     GENERIC_PLAN_LABEL.to_owned()
 }
 
+/// A plan as a person reads it: a wire id (`prolite`, `self_serve_business`)
+/// becomes its name ("Pro Lite", "Self Serve Business"). A name already
+/// written as one, and an id with no letter in it ([`resolve_plan_name`]
+/// hides those), come back as they are.
+pub fn plan_words(raw: &str) -> String {
+    let raw = raw.trim();
+    if !raw.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
+        || !is_human_plan_name(raw)
+    {
+        return raw.to_owned();
+    }
+    if raw == "prolite" {
+        return "Pro Lite".to_owned();
+    }
+    raw.split(['_', '-'])
+        .filter(|word| !word.is_empty())
+        .map(|word| word[..1].to_ascii_uppercase() + &word[1..])
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// One tier reset clause: the card's own words, plus the reset instant they
 /// were rendered from when the wire supplied one.
 ///
@@ -2872,6 +2893,20 @@ mod tests {
         assert_eq!(resolve_plan_name("27681631238169137", Some("Power Usage")), "Power Usage");
         assert_eq!(resolve_plan_name("27681631238169137", None), "Subscription");
         assert_eq!(resolve_plan_name("27681631238169137", Some("123")), "Subscription");
+        for (raw, words) in [
+            ("prolite", "Pro Lite"),
+            ("pro", "Pro"),
+            ("plus", "Plus"),
+            ("team", "Team"),
+            ("self_serve_business_usage_based", "Self Serve Business Usage Based"),
+            ("Claude Max", "Claude Max"),
+            ("Muse Code High Usage", "Muse Code High Usage"),
+            ("27681631238169137", "27681631238169137"),
+            ("", ""),
+        ] {
+            assert_eq!(plan_words(raw), words);
+            assert_eq!(plan_words(words), words, "already a name");
+        }
     }
 
     /// One wire observation with fixed stamps, for driving the builders

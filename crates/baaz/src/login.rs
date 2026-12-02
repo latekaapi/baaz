@@ -209,6 +209,7 @@ impl Harness {
                 // more than the failure itself.
                 crate::baaz_log!("account/read failed: {error}");
                 crate::baaz_log!("account → loggedOut");
+                crate::provider_status::note_muse_account_unread();
                 this.tier_retry_settled();
                 this.auth = Auth::SignedOut;
                 this.login_back_to_choose(cx);

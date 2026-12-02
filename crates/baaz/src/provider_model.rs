@@ -413,26 +413,27 @@ impl ProviderStatusModel {
 
     /// The muted line under the rows while Codex signs in (D5 B3): "Browser
     /// didn't open? Copy the link · Use a code instead" while the browser
-    /// flow waits; "Enter <code> at <host/path> · Copy code · Open page"
-    /// once the person asked for a code (owner 2026-10-24: the code goes in
-    /// this line, no new surface). Empty otherwise.
+    /// flow waits. Empty otherwise: the one-time code, once the person asked
+    /// for one, stands on Codex's own row (docs/90 11.1,
+    /// [`crate::connect::codex_device_code`]).
     pub(crate) fn codex_assist(&self) -> Vec<aui::screens::AssistRun> {
         crate::connect::codex_assist_runs(&self.codex_login)
     }
 
-    /// A link in the assist line (the connect screen's, or the Codex card's
-    /// in Settings): copy the browser link, switch to a device code, copy the
-    /// code, open the page the code goes in.
+    /// A link in the assist line, or a button under the one-time code (the
+    /// connect screen's, or the Codex card's in Settings): copy the browser
+    /// link, switch to a device code, copy the code, open the page the code
+    /// goes in.
     pub(crate) fn codex_assist_link(&mut self, key: &str, cx: &mut Context<Self>) {
         match (key, &self.codex_login) {
             ("copy-link", CodexLogin::Waiting { auth_url }) if !auth_url.is_empty() => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(auth_url.clone()));
             }
             ("use-code", CodexLogin::Waiting { .. }) => self.start_codex_login(true, cx),
-            ("copy-code", CodexLogin::Device { code, .. }) => {
+            (aui::screens::COPY_CODE_KEY, CodexLogin::Device { code, .. }) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
             }
-            ("open-page", CodexLogin::Device { url, .. }) => {
+            (aui::screens::OPEN_PAGE_KEY, CodexLogin::Device { url, .. }) => {
                 let _ = crate::auth::open_in_browser(url);
             }
             _ => {}

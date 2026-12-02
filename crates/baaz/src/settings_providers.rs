@@ -77,7 +77,7 @@ pub(crate) fn card_data(status: &ProviderStatus, codex: &crate::connect::CodexLo
     if status.provider == ProviderId::Codex && status.headline() != Headline::Connected {
         match codex {
             CodexLogin::Waiting { .. } | CodexLogin::Device { .. } => {
-                line = StatusLine::busy("Finish signing in with your browser…");
+                line = crate::connect::codex_waiting_line(codex);
                 actions = vec![ProviderActionDef::recheck_text(), ProviderActionDef::cancel()];
             }
             CodexLogin::Completed => line = StatusLine::busy("Signed in — checking…"),
@@ -88,7 +88,7 @@ pub(crate) fn card_data(status: &ProviderStatus, codex: &crate::connect::CodexLo
     let mut data = ProviderCardData::new(SharedString::from(status.provider.as_str()), status.provider.icon(), line)
         .actions(actions);
     if status.provider == ProviderId::Codex {
-        data = data.assist(crate::connect::codex_assist_runs(codex));
+        data = data.assist(crate::connect::codex_assist_runs(codex)).device(crate::connect::codex_device_code(codex));
     }
     data.details(crate::details::card_details(status, details_open))
 }

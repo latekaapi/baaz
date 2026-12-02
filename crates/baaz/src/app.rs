@@ -1544,6 +1544,7 @@ impl Harness {
                 } else {
                     crate::baaz_log!("muse not started: {error}");
                 }
+                crate::provider_status::note_muse_account_unread();
                 this.muse_unavailable(error.to_string(), cx);
             }
         });
