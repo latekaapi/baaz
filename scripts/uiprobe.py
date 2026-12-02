@@ -592,6 +592,11 @@ ENTRIES = {
     # the badge on, no sound). Offline, idempotent.
     "settings-notifications": {"shot": ["--no-connect", "--login", "signed-in",
                                         "--steps", "settings:notifications"]},
+    # docs/90 9.6 (F-042): the same page while macOS has Baaz's
+    # notifications off (the alert never answered): the line and Open
+    # System Settings stand above the switches. Offline, idempotent.
+    "settings-notifications-off": {"shot": ["--no-connect", "--login", "signed-in",
+                                            "--steps", "notify-auth:off;settings:notifications"]},
     # B2a-H6b: the Settings page's Browser section (tabs layout, search
     # engine, downloads, the Default-browser row with its fixed capture
     # text; the Chromium row only where the engine loads chrome:// pages).

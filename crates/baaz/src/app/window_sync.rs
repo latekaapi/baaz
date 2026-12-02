@@ -264,6 +264,10 @@ impl Harness {
             // regained focus (a switch made in System Settings shows without
             // a restart).
             self.browser.update(cx, |browser, cx| browser.refresh_default_browser_cache(cx));
+            // macOS's notification switch for Baaz (docs/90 9.6): turned
+            // on or off in System Settings, Settings › Notifications says
+            // so on the way back.
+            crate::attention::refresh_authorization();
             // The keymap file (docs/82 8.8): an edit made outside Baaz —
             // Settings › Shortcuts' "Open keymap" — installs on the way
             // back, and the Shortcuts rows show it. One stat per regain.

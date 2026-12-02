@@ -135,7 +135,81 @@ pub(crate) struct Notifier {
 
 impl Global for Notifier {}
 
+/// What macOS says about Baaz posting notifications (docs/90 9.6, F-042).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotifyAuth {
+    /// Not read yet (a capture, a bare binary, or before the first answer).
+    Unknown,
+    /// Allowed (provisional and ephemeral grants count).
+    Allowed,
+    /// The person turned them off, in the alert or in System Settings.
+    Denied,
+    /// The alert was never answered: nothing is posted until it is.
+    NotAsked,
+}
+
+impl NotifyAuth {
+    fn code(self) -> u8 {
+        match self {
+            NotifyAuth::Unknown => 0,
+            NotifyAuth::Allowed => 1,
+            NotifyAuth::Denied => 2,
+            NotifyAuth::NotAsked => 3,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            1 => NotifyAuth::Allowed,
+            2 => NotifyAuth::Denied,
+            3 => NotifyAuth::NotAsked,
+            _ => NotifyAuth::Unknown,
+        }
+    }
+
+    /// `UNAuthorizationStatus`: 0 not determined, 1 denied, 2 authorized,
+    /// 3 provisional, 4 ephemeral.
+    fn from_status(status: isize) -> Self {
+        match status {
+            0 => NotifyAuth::NotAsked,
+            1 => NotifyAuth::Denied,
+            2..=4 => NotifyAuth::Allowed,
+            _ => NotifyAuth::Unknown,
+        }
+    }
+
+    /// Whether macOS will not show Baaz's notifications: what Settings ›
+    /// Notifications says above its switches.
+    pub(crate) fn off(self) -> bool {
+        matches!(self, NotifyAuth::Denied | NotifyAuth::NotAsked)
+    }
+}
+
+/// The Notifier's authorization answer. An atomic, not a field of the
+/// global: macOS answers on a thread of its own, where no `App` is.
+static AUTHORIZATION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn set_authorization(auth: NotifyAuth) {
+    let before = AUTHORIZATION.swap(auth.code(), std::sync::atomic::Ordering::Relaxed);
+    if before != auth.code() {
+        crate::baaz_log!("notifications: macOS says {auth:?}");
+    }
+}
+
 impl Notifier {
+    /// What macOS last said about Baaz's notifications: from the launch's
+    /// permission request and from [`refresh_authorization`] (Settings ›
+    /// Notifications opening, Baaz becoming active).
+    pub(crate) fn authorization() -> NotifyAuth {
+        NotifyAuth::from_code(AUTHORIZATION.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Stub the answer (tests, and the `notify-auth:` capture step).
+    #[cfg(feature = "probe")]
+    pub(crate) fn stub_authorization(auth: NotifyAuth) {
+        set_authorization(auth);
+    }
+
     /// Whether the sidebar shows only the sessions that need the person.
     pub(crate) fn filter_on(cx: &App) -> bool {
         cx.try_global::<Notifier>().is_some_and(|n| n.filter)
@@ -345,11 +419,61 @@ fn ask_permission() {
                     if granted.as_bool() { "granted" } else { "not granted" },
                     if error.is_null() { "" } else { " (error)" }
                 );
+                // A grant is the answer; anything else is read back from
+                // the settings, which tell a refusal from a pending alert.
+                if granted.as_bool() {
+                    set_authorization(NotifyAuth::Allowed);
+                } else {
+                    refresh_authorization();
+                }
             });
             // UNAuthorizationOptionSound | UNAuthorizationOptionAlert, the
             // same options gpui asks for.
             let options: usize = (1 << 1) | (1 << 2);
             let _: () = msg_send![center, requestAuthorizationWithOptions: options, completionHandler: &*done];
+        }
+    }
+}
+
+/// Read macOS's notification settings for Baaz into the Notifier
+/// ([`Notifier::authorization`], docs/90 9.6): when Settings › Notifications
+/// opens and when Baaz becomes active, so a change made in System Settings
+/// shows on the way back. The answer lands on macOS's thread. A capture or
+/// a bare binary reads nothing (`UNUserNotificationCenter` aborts outside a
+/// bundle).
+pub(crate) fn refresh_authorization() {
+    if cfg!(all(test, feature = "probe")) || crate::runtime::captures() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        // SAFETY: the same guarded Foundation / UserNotifications calls as
+        // [`ask_permission`]; the block reads one integer off a non-nil
+        // settings object.
+        unsafe {
+            let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
+            if bundle.is_null() {
+                return;
+            }
+            let id: *mut AnyObject = msg_send![bundle, bundleIdentifier];
+            if id.is_null() {
+                return;
+            }
+            let Some(class) = AnyClass::get(c"UNUserNotificationCenter") else { return };
+            let center: *mut AnyObject = msg_send![class, currentNotificationCenter];
+            if center.is_null() {
+                return;
+            }
+            let done = block2::RcBlock::new(|settings: *mut AnyObject| {
+                if settings.is_null() {
+                    return;
+                }
+                let status: isize = msg_send![settings, authorizationStatus];
+                set_authorization(NotifyAuth::from_status(status));
+            });
+            let _: () = msg_send![center, getNotificationSettingsWithCompletionHandler: &*done];
         }
     }
 }
@@ -500,5 +624,23 @@ mod tests {
         let look = transitions(&working, [&hidden, &visible], None, false, quiet);
         assert!(look.posts.is_empty());
         assert_eq!(look.needs_you, 1, "only the visible row counts");
+    }
+
+    /// docs/90 9.6 (F-042): what macOS answers decides whether Settings ›
+    /// Notifications says they are off — a refusal and a never-answered
+    /// alert both are; a grant (provisional too) is not; not knowing says
+    /// nothing. The stubbed answer is what the page reads.
+    #[test]
+    fn macos_saying_no_or_nothing_reads_as_off() {
+        assert_eq!(NotifyAuth::from_status(0), NotifyAuth::NotAsked);
+        assert_eq!(NotifyAuth::from_status(1), NotifyAuth::Denied);
+        assert_eq!(NotifyAuth::from_status(2), NotifyAuth::Allowed);
+        assert_eq!(NotifyAuth::from_status(3), NotifyAuth::Allowed, "provisional");
+        assert!(NotifyAuth::NotAsked.off() && NotifyAuth::Denied.off());
+        assert!(!NotifyAuth::Allowed.off() && !NotifyAuth::Unknown.off());
+        for auth in [NotifyAuth::Denied, NotifyAuth::NotAsked, NotifyAuth::Allowed, NotifyAuth::Unknown] {
+            Notifier::stub_authorization(auth);
+            assert_eq!(Notifier::authorization(), auth);
+        }
     }
 }

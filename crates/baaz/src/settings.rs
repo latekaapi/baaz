@@ -2320,11 +2320,25 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// Notifications (task 3.3, 3.5): which moves post a Mac notification,
+    /// Notifications (task 3.3, 3.5, docs/90 9.6): when macOS has Baaz's
+    /// notifications off — refused, or the alert never answered — a row
+    /// says so with Open System Settings; then which moves post a Mac notification,
     /// the sound, and the Dock badge. macOS asks permission the first time
     /// one fires; the note says so, since the switches cannot.
     fn settings_notifications_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let prefs = crate::layout::Layout::get(cx).notify_prefs();
+        // docs/90 9.6 (F-042): when macOS will not show them, the page says
+        // so above the switches, with the way to turn them on.
+        let off = crate::attention::Notifier::authorization().off().then(|| {
+            settings_row(NOTIFICATIONS_OFF)
+                .description("Baaz's switches below take effect once macOS allows them.")
+                .control(
+                    button("settings-notifications-open-system", "Open System Settings")
+                        .accessibility_label("Open the Notifications settings for Baaz in System Settings")
+                        .on_click(|_, _, cx| cx.open_url(&notification_settings_url())),
+                )
+                .into_any_element()
+        });
         let events = vec![
             self.settings_switch_row("notify_needs_you", "Needs you", "A session waits for your approval or answer.", prefs.needs_you, cx),
             self.settings_switch_row("notify_done", "Finished", "A turn finished while you were in another session or app.", prefs.done, cx),
@@ -2334,7 +2348,11 @@ impl SettingsPage {
             self.settings_switch_row("notify_sound", "Sound", "Play a short sound with each notification.", prefs.sound, cx),
             self.settings_switch_row("notify_badge", "Dock badge", "Count the sessions that need you on the Dock icon.", prefs.badge, cx),
         ];
-        settings_sections_stack()
+        let mut stack = settings_sections_stack();
+        if let Some(off) = off {
+            stack = stack.child(section("macOS").rows(vec![off]));
+        }
+        stack
             .child(
                 section("Notify me when")
                     .rows(events)
@@ -2813,6 +2831,17 @@ impl Harness {
         // docs/85 16.1; found live 26 Nov 2026 missing from the page).
         if self.settings_page.read(cx).state.section == "usage" {
             self.refresh_account_usage(cx);
+        }
+        // Settings › Notifications reads macOS's answer afresh (docs/90
+        // 9.6); it lands on macOS's thread, so the page draws again a beat
+        // later to show it.
+        if self.settings_page.read(cx).state.section == "notifications" {
+            crate::attention::refresh_authorization();
+            let page = self.settings_page.downgrade();
+            self.tasks.push(cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                let _ = page.update(cx, |_, cx| cx.notify());
+            }));
         }
         // Settings replaces the Skills page as it does the transcript.
         self.leave_skills(cx);
@@ -4315,4 +4344,17 @@ mod tests {
         assert!(shortcuts_differ_from_defaults(&changed));
     }
 
+}
+
+/// Settings › Notifications' line while macOS has Baaz's notifications off
+/// (docs/90 9.6).
+pub(crate) const NOTIFICATIONS_OFF: &str = "macOS notifications are off for Baaz";
+
+/// System Settings › Notifications, at Baaz's own entry when the bundle has
+/// an identifier.
+fn notification_settings_url() -> String {
+    match baaz_core::crash::own_bundle_id() {
+        Some(id) => format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}"),
+        None => "x-apple.systempreferences:com.apple.Notifications-Settings.extension".to_owned(),
+    }
 }
