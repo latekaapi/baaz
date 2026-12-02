@@ -61,7 +61,7 @@ pub(crate) enum Allowed {
     Push,
     /// Messages to session `to`, while it has `mode`.
     Message { to: String, mode: PermissionMode },
-    /// This command, as a project's declared check: agreed to with Once, for
+    /// This command, as a project's declared check: agreed to with Always here, for
     /// the project remembers it ([`crate::project_run::Declared::Check`]).
     ProjectCheck(String),
 }
@@ -170,8 +170,11 @@ impl SessionRuntime {
         let id = format!("{OWN_PREFIX}{}", provider::new_request_id());
         let mut deny = provider::ApprovalAnswer::Deny.choice("deny");
         deny.accepts_feedback = false;
-        let mut choices = vec![provider::ApprovalAnswer::Once.choice("once"), deny];
-        if question.allows.as_ref().is_some_and(|allows| !allows.by_one_yes()) {
+        // A yes that is kept says so ("Always here"), never "Once".
+        let kept = question.allows.as_ref().is_some_and(Allowed::by_one_yes);
+        let yes = if kept { provider::ApprovalAnswer::AlwaysHere } else { provider::ApprovalAnswer::Once };
+        let mut choices = vec![yes.choice("once"), deny];
+        if question.allows.is_some() && !kept {
             choices.insert(1, provider::ApprovalAnswer::ThisSession.choice("session"));
         }
         let options = provider::ApprovalOption::of_choices(&choices);

@@ -394,6 +394,9 @@ fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::T
     use baaz_core::tasks::Status;
     let first = work(vc, "one");
     assert_eq!(cards(&baaz, vc, &lead).len(), 1, "asked in the lead, in Full access too");
+    let runtime = runtime_of(&baaz, vc, &lead);
+    let answers = vc.update(|_, cx| runtime.read(cx).pending_answers());
+    assert_eq!(answers, [provider::ApprovalAnswer::AlwaysHere, provider::ApprovalAnswer::Deny], "a yes that is kept is not called Once");
     answer(&baaz, vc, &lead, "deny");
     super::orchestra::settle(vc);
     let task = super::orchestra::status_of(&first);

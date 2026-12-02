@@ -2341,6 +2341,12 @@ impl SessionRuntime {
         self.external_approvals.pending().iter().map(|a| (a.id.clone(), a.headline.clone())).collect()
     }
 
+    /// The answers the newest waiting card offers.
+    #[cfg(test)]
+    pub(crate) fn pending_answers(&self) -> Vec<provider::ApprovalAnswer> {
+        self.external_approvals.pending().last().map(|a| a.options.iter().map(|option| option.answer).collect()).unwrap_or_default()
+    }
+
     /// Answer the provider's pending approval `id` (the agent card's
     /// question names the newest; a browser chat auto-accepts its own
     /// browser tools).
