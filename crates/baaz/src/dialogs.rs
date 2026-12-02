@@ -569,7 +569,9 @@ impl Harness {
         match kind {
             PaletteKind::Search => {
                 if let Some(session_id) = id.strip_prefix("s:") {
-                    self.resume(session_id.to_owned(), window, cx);
+                    // docs/90 8.5 (F-045): the hit, not the session's tail.
+                    let query = self.search_hit_words(session_id, cx);
+                    self.open_session_at(session_id, &query, window, cx);
                 } else if let Some(rest) = id.strip_prefix("f:") {
                     self.reveal_created(rest, cx);
                 }
@@ -590,6 +592,18 @@ impl Harness {
                 self.with_session(cx, |view, vc| view.runtime().clone().update(vc, |rt, cx| rt.fork(Some(id.to_string()), cx)));
             }
             PaletteKind::Commands => {
+                // docs/90 8.5 (F-045): ⌘K's session rows and its last row,
+                // "Search sessions for '<query>'".
+                if let Some(session_id) = id.strip_prefix("s:") {
+                    self.resume(session_id.to_owned(), window, cx);
+                    return;
+                }
+                if let Some(query) = id.strip_prefix(crate::palette::SEARCH_ROW) {
+                    self.open_search(window, cx);
+                    self.search_query.update(cx, |state, cx| state.set_value(query.to_owned(), window, cx));
+                    self.refresh_search(cx);
+                    return;
+                }
                 if let Some(command) = Command::parse(&id) {
                     if !self.run_window_command(command, window, cx) {
                         self.with_session(cx, |view, cx| view.run_command(command, window, cx));
@@ -1885,7 +1899,7 @@ mod tests {
         use crate::palette::{PaletteDelegate, PaletteRows};
         use crate::picker::PickerDelegate as _;
         let commands = |query: &str| {
-            let mut delegate = PaletteDelegate::new(PaletteKind::Commands, PaletteRows::Commands(Vec::new()), false);
+            let mut delegate = PaletteDelegate::new(PaletteKind::Commands, PaletteRows::Commands(Vec::new(), Vec::new()), false);
             delegate.update_matches(query);
             delegate.empty_text().map(|text| text.to_string())
         };

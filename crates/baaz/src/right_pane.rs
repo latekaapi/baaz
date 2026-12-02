@@ -303,6 +303,22 @@ impl RightPane {
         }
     }
 
+    /// Take the root's facts; the pushed views that draw follow the open
+    /// session they name (docs/90 8.2).
+    pub(crate) fn set_facts(&mut self, facts: RightFacts, cx: &App) {
+        let session = facts.session.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone()).unwrap_or_default();
+        self.facts = facts;
+        self.cache.show_pushed_for(&session);
+    }
+
+    /// `sessions` left the list (deleted, archived, hidden): their pushed
+    /// views and the shows their agents asked for in the background go
+    /// with them (docs/90 8.2, rule 10).
+    pub(crate) fn forget_sessions(&mut self, sessions: &[String]) {
+        self.cache.pushed.forget_sessions(sessions);
+        self.pending_shows.retain(|session, _| !sessions.contains(session));
+    }
+
     /// The divider's width now, in window pixels.
     pub(crate) fn width(&self) -> f32 {
         self.resize.width
@@ -971,7 +987,7 @@ impl Harness {
     ) -> R {
         let facts = self.right_facts(cx);
         self.right_pane.update(cx, |pane, cx| {
-            pane.facts = facts;
+            pane.set_facts(facts, cx);
             f(pane, cx)
         })
     }
@@ -1043,7 +1059,7 @@ impl Harness {
         if Self::page_strip_open_for(&facts, cx) {
             facts.page = Some(self.ensure_browser_person(window, cx));
         }
-        self.right_pane.update(cx, |pane, _| pane.facts = facts);
+        self.right_pane.update(cx, |pane, cx| pane.set_facts(facts, cx));
         // The Terminal view draws the dock's body: its facts go in too
         // (the centre composes the dock as well, but not in every mode).
         let dock = self.dock_facts(cx);

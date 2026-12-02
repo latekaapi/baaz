@@ -56,6 +56,79 @@ pub(crate) struct ImagePush {
 pub(crate) enum Pushed {
     Output(OutputPush),
     Image(ImagePush),
+    /// A Markdown file from outside the project, rendered under its title:
+    /// a memory note, a found session's read-only copy (docs/90 8.5: never
+    /// a `$ <file>` output).
+    Markdown { title: String, text: Arc<str> },
+}
+
+/// The views pushed on the pane's screens, per session (docs/90 8.2,
+/// F-034/F-082): a view is pushed for the session open at the time and only
+/// that session's draw — another session's image or text copy never covers
+/// this one's screen. Keyed by (session, screen); the session that draws is
+/// set from the pane's facts on every root call and render
+/// ([`crate::right::RightCache::show_pushed_for`]), "" with none open.
+/// Dropped with their session when it leaves the list
+/// ([`Self::forget_sessions`]).
+#[derive(Default)]
+pub(crate) struct PushedViews {
+    shown: String,
+    views: std::collections::HashMap<(String, usize), (Pushed, Instant)>,
+}
+
+impl PushedViews {
+    /// Draw `session`'s views from now on; true when that changed.
+    pub(crate) fn show(&mut self, session: &str) -> bool {
+        if self.shown == session {
+            return false;
+        }
+        session.clone_into(&mut self.shown);
+        true
+    }
+
+    /// The view pushed on `screen` for the shown session.
+    pub(crate) fn get(&self, screen: usize) -> Option<&Pushed> {
+        self.views.get(&(self.shown.clone(), screen)).map(|(view, _)| view)
+    }
+
+    pub(crate) fn get_mut(&mut self, screen: usize) -> Option<&mut Pushed> {
+        self.views.get_mut(&(self.shown.clone(), screen)).map(|(view, _)| view)
+    }
+
+    pub(crate) fn contains(&self, screen: usize) -> bool {
+        self.get(screen).is_some()
+    }
+
+    /// When the shown session's view on `screen` went on.
+    pub(crate) fn pushed_at(&self, screen: usize) -> Option<Instant> {
+        self.views.get(&(self.shown.clone(), screen)).map(|(_, at)| *at)
+    }
+
+    /// Push `view` on `screen` for the shown session.
+    pub(crate) fn insert(&mut self, screen: usize, view: Pushed) {
+        self.views.insert((self.shown.clone(), screen), (view, Instant::now()));
+    }
+
+    /// Pop the shown session's view on `screen`.
+    pub(crate) fn remove(&mut self, screen: usize) -> Option<Pushed> {
+        self.views.remove(&(self.shown.clone(), screen)).map(|(view, _)| view)
+    }
+
+    /// Whether the shown session has any view pushed.
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.views.keys().any(|(session, _)| *session == self.shown)
+    }
+
+    /// The shown session's views, to keep their outputs current.
+    pub(crate) fn shown_mut(&mut self) -> impl Iterator<Item = &mut Pushed> {
+        let shown = self.shown.clone();
+        self.views.iter_mut().filter(move |((session, _), _)| *session == shown).map(|(_, (view, _))| view)
+    }
+
+    /// Drop every view pushed for `sessions` (deleted, archived, hidden).
+    pub(crate) fn forget_sessions(&mut self, sessions: &[String]) {
+        self.views.retain(|(session, _), _| !sessions.contains(session));
+    }
 }
 
 /// The natural size of an image file, from its header (PNG, JPEG, GIF, WebP).
@@ -129,13 +202,20 @@ impl Harness {
     }
 
     /// A small text file from outside any project — a memory note, a found
-    /// session's read-only copy (docs/85 12.3) — as a read-only text view
-    /// with Copy, titled by its file name. `false` when it is not one:
-    /// missing, not UTF-8, or over 256 KB.
+    /// session's read-only copy (docs/85 12.3) — read-only with Copy: a
+    /// Markdown file rendered under its title (docs/90 8.5: its first `# `
+    /// heading, else its file name), any other as a text view titled by its
+    /// file name. `false` when it is not one: missing, not UTF-8, or over
+    /// 256 KB.
     pub(crate) fn show_text_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) -> bool {
         let small = std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= 256 * 1024);
         let Some(text) = small.then(|| std::fs::read_to_string(path).ok()).flatten() else { return false };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if path.extension().is_some_and(|ext| ext == "md" || ext == "markdown") {
+            let title = text.lines().find_map(|line| line.strip_prefix("# ")).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).unwrap_or(name);
+            self.push_right_view(Pushed::Markdown { title, text: text.into() }, cx);
+            return true;
+        }
         let lines: Vec<String> = text.lines().map(str::to_owned).collect();
         self.push_right_view(
             Pushed::Output(OutputPush {
@@ -179,13 +259,12 @@ impl RightPane {
         let kind = crate::layout::right_kind(crate::layout::Layout::get(cx));
         let screen = crate::right::screen_index(kind);
         self.cache.pushed.insert(screen, view);
-        self.cache.pushed_at.insert(screen, Instant::now());
         cx.notify();
     }
 
     /// Pop the view pushed on `screen`; true when one was there.
     pub(crate) fn pop_right_view(&mut self, screen: usize, cx: &mut Context<Self>) -> bool {
-        let popped = self.cache.pushed.remove(&screen).is_some();
+        let popped = self.cache.pushed.remove(screen).is_some();
         if popped {
             cx.notify();
         }
@@ -198,7 +277,7 @@ impl RightPane {
     pub(crate) fn sync_pushed_outputs(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.facts.session.clone() else { return };
         let session = view.read(cx).rt(cx).session_id.clone();
-        for pushed in self.cache.pushed.values_mut() {
+        for pushed in self.cache.pushed.shown_mut() {
             let Pushed::Output(out) = pushed else { continue };
             let Some((sid, block)) = out.source.clone() else { continue };
             if sid != session {
@@ -272,6 +351,23 @@ pub(crate) fn pushed_screen(screen: usize, view: &Pushed, window: &mut Window, c
             };
             (row, body)
         }
+        Pushed::Markdown { title, text } => {
+            let copied = text.to_string();
+            let copy = pane_action(SharedString::from(format!("right-markdown-copy-{screen}")), IconName::Copy, "Copy the text")
+                .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())));
+            let row = pushed_row(SharedString::from(format!("right-markdown-row-{screen}")), title.clone())
+                .back_label("Back")
+                .action(copy)
+                .on_back(back)
+                .into_any_element();
+            let body = div()
+                .id(SharedString::from(format!("right-markdown-{screen}")))
+                .size_full()
+                .overflow_y_scroll()
+                .child(aui::workbench::markdown_view(SharedString::from(format!("right-markdown-body-{screen}")), text.to_string(), cx))
+                .into_any_element();
+            (row, body)
+        }
         Pushed::Image(image) => {
             let open_path = image.path.clone();
             let row = pushed_row(SharedString::from(format!("right-image-row-{screen}")), image.name.clone())
@@ -287,7 +383,7 @@ pub(crate) fn pushed_screen(screen: usize, view: &Pushed, window: &mut Window, c
                 Some((w, h, kind, bytes)) => {
                     let facts = image_facts(w, h, &kind, bytes);
                     let toggle = cx.listener(move |this: &mut RightPane, _: &gpui::ClickEvent, _, cx| {
-                        if let Some(Pushed::Image(i)) = this.cache.pushed.get_mut(&screen) {
+                        if let Some(Pushed::Image(i)) = this.cache.pushed.get_mut(screen) {
                             i.actual = !i.actual;
                         }
                         cx.notify();

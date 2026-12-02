@@ -8035,7 +8035,7 @@ mod tests {
         let files = crate::right::screen_index(crate::layout::RightKind::Files);
         let pushed = vc.update(|_, cx| {
             let pane = baaz.read(cx).right_pane.read(cx);
-            (matches!(pane.cache.pushed.get(&files), Some(crate::right_views::Pushed::Image(image)) if image.path == shot), pane.cache.pushed.contains_key(&crate::right::screen_index(crate::layout::RightKind::Browser)))
+            (matches!(pane.cache.pushed.get(files), Some(crate::right_views::Pushed::Image(image)) if image.path == shot), pane.cache.pushed.contains(crate::right::screen_index(crate::layout::RightKind::Browser)))
         });
         assert_eq!(pushed, (true, false), "the image view on Files, nothing pushed under the Page");
         restore_state(state);

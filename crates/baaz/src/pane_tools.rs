@@ -20,9 +20,33 @@ use gpui::Context;
 use serde_json::{json, Value};
 
 use crate::app::Harness;
-use crate::layout::RightKind;
+use crate::layout::{LayoutGlobal as _, RightKind};
 use crate::right_scopes::ChangesScope;
 use crate::terminal::service::PaneCall;
+
+/// Whether a `pane_show` path (as [`Show::parse`] keeps it: relative inside
+/// the project, absolute outside) names a file outside `root`.
+fn outside_project(root: &Path, path: &str) -> bool {
+    let path = Path::new(path);
+    (path.is_absolute() && !path.starts_with(root)) || path.components().any(|part| part == std::path::Component::ParentDir)
+}
+
+/// The pane screen a `pane_show` targets, whose pushed view it pops: the
+/// terminal seats itself under whatever shows, so it has none, and a file
+/// outside the project pushes its own view only once it is known to show
+/// (a refusal leaves the pane as it was).
+fn show_kind(root: &Path, show: &Show) -> Option<RightKind> {
+    match show {
+        // HTML, SVG and PDF open rendered in the Page.
+        Show::Files { path: Some(path), .. } if crate::right::opens_in_page(path) => Some(RightKind::Browser),
+        Show::Files { path: Some(path), .. } if outside_project(root, path) => None,
+        Show::Files { .. } => Some(RightKind::Files),
+        Show::Changes { .. } | Show::Pr => Some(RightKind::Changes),
+        Show::Browser => Some(RightKind::Browser),
+        Show::Tasks => Some(RightKind::Tasks),
+        Show::Terminal => None,
+    }
+}
 
 /// One agent's line comment in Changes (docs/85 13.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,8 +122,8 @@ impl Harness {
             self.right_pane.update(cx, |pane, _| pane.pending_shows.insert(session.to_owned(), show));
             return Ok(json!({"shown": false, "queued": format!("{words} will show when the person opens this session")}));
         }
-        self.apply_show(session, root, show.clone(), cx)?;
-        Ok(json!({"shown": show.words()}))
+        let draws = self.apply_show(session, root, show.clone(), cx)?;
+        Ok(json!({"shown": show.words(), "draws": draws}))
     }
 
     /// A kept `pane_show` for `session`, now on screen: show it.
@@ -111,14 +135,39 @@ impl Harness {
         }
     }
 
-    /// Put `show` on screen through the pane's own paths. The agent's
-    /// open never takes the person's keyboard.
-    fn apply_show(&mut self, session: &str, root: &Path, show: Show, cx: &mut Context<Self>) -> Result<(), String> {
+    /// Put `show` on screen through the pane's own paths and answer what
+    /// the pane now draws (docs/90 8.2, rule 37), or `Err` when it would
+    /// not draw what was asked. The agent's open never takes the person's
+    /// keyboard.
+    ///
+    /// A view pushed on the target screen (a full output, an image, a text
+    /// copy) is popped first: it outranks the screen's own content, so an
+    /// ask landed underneath it while the answer said "shown" (F-082). The
+    /// Files tree asked for by itself closes the open preview for the same
+    /// reason.
+    fn apply_show(&mut self, session: &str, root: &Path, show: Show, cx: &mut Context<Self>) -> Result<String, String> {
+        if let Some(kind) = show_kind(root, &show) {
+            let screen = crate::right::screen_index(kind);
+            self.with_right_pane(cx, |pane, cx| pane.pop_right_view(screen, cx));
+        }
+        let mut preview = None;
         match show {
-            Show::Files { path: None, .. } => self.open_right_on(RightKind::Files, cx),
+            Show::Files { path: None, .. } => {
+                self.with_right_pane(cx, |pane, cx| pane.close_file_preview_for(root, cx));
+                self.open_right_on(RightKind::Files, cx);
+            }
+            // HTML, SVG and PDF open rendered in the Page wherever they live.
+            Show::Files { path: Some(path), .. } if outside_project(root, &path) && !crate::right::opens_in_page(&path) => {
+                return self.show_outside_project(&root.join(&path), cx);
+            }
             Show::Files { path: Some(path), line } => {
                 let abs = root.join(&path);
                 let is_dir = abs.is_dir();
+                if is_dir {
+                    self.with_right_pane(cx, |pane, cx| pane.close_file_preview_for(root, cx));
+                } else {
+                    preview = Some(path.clone());
+                }
                 self.reveal_link_path(root, &abs, Some(is_dir), line.map(|line| line..line + 1), cx);
             }
             Show::Changes { scope, path } => {
@@ -144,7 +193,65 @@ impl Harness {
             }
         }
         // Every arm above goes through a path that already redraws.
-        Ok(())
+        self.pane_draws(root, preview.as_deref(), cx)
+    }
+
+    /// docs/90 8.4 (F-037): a `pane_show` of a file outside the project
+    /// never hands it to the system opener — Preview came forward and took
+    /// the person out of Baaz with no click. An image shows in the pane's
+    /// image view, a small text file in its text view, both on Files;
+    /// anything else answers an error. The opener stays for the person's
+    /// own click ([`Harness::reveal_link_path`]).
+    fn show_outside_project(&mut self, abs: &Path, cx: &mut Context<Self>) -> Result<String, String> {
+        let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let refuse = || Err(format!("{name} is outside the project and is not an image or a small text file: the pane cannot show it"));
+        let image = crate::right::is_image_path(&abs.to_string_lossy());
+        let text = || std::fs::metadata(abs).is_ok_and(|meta| meta.len() <= 256 * 1024) && std::fs::read_to_string(abs).is_ok();
+        if !abs.is_file() || !(image || text()) {
+            return refuse();
+        }
+        self.open_right_on(RightKind::Files, cx);
+        if image {
+            self.show_image(abs.to_path_buf(), cx);
+        } else if !self.show_text_file(abs, cx) {
+            return refuse();
+        }
+        let root = self.right_project(cx).map(|(root, _)| root).unwrap_or_default();
+        self.pane_draws(&root, None, cx)
+    }
+
+    /// What the pane draws now, in words for the agent — `Err` when it is
+    /// closed, or a file was asked for and another view stands on Files.
+    fn pane_draws(&self, root: &Path, file: Option<&str>, cx: &gpui::App) -> Result<String, String> {
+        let layout = crate::layout::Layout::get(cx);
+        if !layout.right_open {
+            return Err("the right pane did not open".into());
+        }
+        let kind = crate::layout::right_kind(layout);
+        let pane = self.right_pane.read(cx);
+        if let Some(pushed) = pane.cache.pushed.get(crate::right::screen_index(kind)) {
+            let what = match pushed {
+                crate::right_views::Pushed::Image(image) => format!("the image {}", image.name),
+                crate::right_views::Pushed::Output(out) => format!("the text of {}", out.command),
+                crate::right_views::Pushed::Markdown { title, .. } => format!("the text of {title}"),
+            };
+            return match file {
+                Some(file) => Err(format!("{what} stands over the preview of {file}")),
+                None => Ok(format!("{}: {what}", kind.label())),
+            };
+        }
+        let shown = pane.cache.preview_for(root).map(|preview| preview.path);
+        match (file, kind) {
+            (Some(file), RightKind::Browser) if crate::right::opens_in_page(file) => Ok(format!("Page: {file}")),
+            (Some(file), RightKind::Files) if shown.as_deref() == Some(file) => Ok(format!("Files: the preview of {file}")),
+            (Some(file), RightKind::Files) => Err(format!("the Files screen does not show {file}")),
+            (Some(file), other) => Err(format!("the pane shows {}, not the preview of {file}", other.label())),
+            (None, RightKind::Files) => Ok(match shown {
+                Some(path) => format!("Files: the preview of {path}"),
+                None => "Files: the file tree".into(),
+            }),
+            (None, other) => Ok(other.label().to_string()),
+        }
     }
 
     /// The pane's scope for an agent's: Turn N and Last turn by turn id

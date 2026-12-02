@@ -293,6 +293,12 @@ impl Harness {
                     let _ = this.update_in(cx, |this, window, cx| this.resume(destination, window, cx));
                 }));
             }
+            SessionEvent::OpenFound { session, query, copy } => {
+                let (session, query, copy) = (session.clone(), query.clone(), copy.clone());
+                self.tasks.push(cx.spawn(async move |this, cx| {
+                    let _ = this.update_in(cx, |this, window, cx| this.open_found(&session, &query, copy.as_deref(), window, cx));
+                }));
+            }
             // "Open the source session" on a fallback divider: show the
             // retired source read-only, bypassing the head redirect.
             SessionEvent::HandoffOpenSource { source } => {

@@ -87,17 +87,20 @@ impl Harness {
                     cx.defer(move |cx| {
                         let _ = main.update(cx, move |_, window, cx| {
                             this.update(cx, |this, cx| {
-                                let current = this.browser.read(cx).agent_tabs.get(&key).copied();
+                                // docs/90 8.2 (F-105): the opened tab becomes the
+                                // session's page and the pane shows it, as
+                                // `browser_navigate` does — the person watches
+                                // the page the agent works in.
                                 this.ensure_tab_page(&key, id, window, cx);
-                                // A background tab: the session's current page stays
-                                // what it was.
-                                if let Some(state) = current.and_then(|tab| this.browser.read(cx).states.get(&tab).cloned()) {
-                                    this.register_tab_page(&key, current.unwrap_or(id), &state, cx);
-                                }
+                                this.browser.update(cx, |browser, cx| {
+                                    browser.tabs.activate(id);
+                                    browser.tabs_changed(cx);
+                                });
+                                this.show_browser_for_agent(&key, cx);
                             });
                         });
                     });
-                    Ok(json!({"tab": id.0, "url": url}))
+                    Ok(json!({"tab": id.0, "url": url, "current": true}))
                 } else {
                     Err(String::from("the window is not ready"))
                 }

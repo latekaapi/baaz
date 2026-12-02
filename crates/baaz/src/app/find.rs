@@ -50,7 +50,7 @@ impl Harness {
     /// A no-op unless the search palette is open: typing anywhere else must
     /// not touch the disk. When the Sessions view menu narrowed search to the
     /// current project, hits from every other workspace stay out.
-    pub(super) fn refresh_search(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_search(&mut self, cx: &mut Context<Self>) {
         if !self.overlays.read(cx).palette().is_some_and(|p| p.kind == PaletteKind::Search) {
             return;
         }
@@ -498,6 +498,14 @@ impl Harness {
             .filter(|(id, _)| !self.session_list.read(cx).index.contains_key(*id))
             .map(|(id, record)| (id.clone(), record.provider.clone()))
             .collect()
+    }
+
+    /// The words a search pick of `session_id` lands on in its transcript
+    /// (docs/90 8.5): the query, or the part of it the hit's snippet holds.
+    pub(crate) fn search_hit_words(&self, session_id: &str, cx: &gpui::App) -> String {
+        let typed = self.search_query.read(cx).value().to_string();
+        let snippet = self.search_sessions.iter().find(|hit| hit.session_id == session_id).map(|hit| hit.snippet.as_str()).unwrap_or_default();
+        baaz_core::session_tools::find_words(std::slice::from_ref(&typed), snippet)
     }
 
     /// The badge a search row wears: its project's display name, or the

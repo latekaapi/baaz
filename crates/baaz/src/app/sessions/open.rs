@@ -479,6 +479,44 @@ impl Harness {
         self.resume_inner(session_id, false, false, window, cx);
     }
 
+    /// Open `session_id` on `query`'s first match (docs/90 8.5, F-045,
+    /// F-074): a search palette pick and a `session_search` citation's
+    /// Open. The find bar is seeded with the query once the session lands
+    /// ([`Self::activate`]); the session already open is seeded in place,
+    /// never reopened (1.1: "does nothing" is a row click's, not a hit's).
+    pub(crate) fn open_session_at(&mut self, session_id: &str, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let head = self.chain_head(session_id, cx);
+        let open = self.active.clone().filter(|view| view.read(cx).rt(cx).session_id == head);
+        if let Some(view) = open {
+            self.overlays.update(cx, |o, _| o.pending_find = None);
+            view.update(cx, |view, cx| view.seed_find(query, window, cx));
+            return;
+        }
+        let pending = (!query.trim().is_empty()).then(|| (head.clone(), query.to_owned()));
+        self.overlays.update(cx, |o, _| o.pending_find = pending);
+        self.resume(head, window, cx);
+    }
+
+    /// A `session_search` citation's Open (docs/90 8.5, F-074): the found
+    /// session opens at the hit ([`Self::open_session_at`]). Only one that
+    /// cannot be opened here — not listed, archived or hidden — shows its
+    /// read-only copy, rendered as Markdown under its title.
+    pub(crate) fn open_found(&mut self, session: &str, query: &str, copy: Option<&std::path::Path>, window: &mut Window, cx: &mut Context<Self>) {
+        let head = self.chain_head(session, cx);
+        let list = self.session_list.read(cx);
+        let listed = list.sessions.iter().any(|entry| entry.id == head) || list.provider_sessions.contains_key(&head);
+        let opens = !list.kept_out(&head)
+            && (listed || self.registry.is_parked(&head) || self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == head));
+        if opens {
+            self.open_session_at(&head, query, window, cx);
+            return;
+        }
+        if copy.is_some_and(|copy| self.show_text_file(copy, cx)) {
+            return;
+        }
+        self.overlays.update(cx, |o, cx| o.toast("Session", "That session is not in Baaz any more.", cx));
+    }
+
     /// A sidebar or rail click on a session: [`Self::resume`] without the
     /// one-shot reveal. The clicked row is under the cursor, hence painted
     /// inside the viewport by definition, so there is nothing to ensure —
@@ -1137,6 +1175,12 @@ impl Harness {
             self.mark_read(&session_id, cx);
         }
         self.arm_composer_focus(cx);
+        // docs/90 8.5: a search pick that opened this session lands on its
+        // match: the find bar, seeded with the query.
+        let seed = self.overlays.update(cx, |o, _| o.pending_find.take_if(|(id, _)| *id == session_id)).map(|(_, query)| query);
+        if let Some(query) = seed {
+            view.update(cx, |view, cx| view.seed_find(&query, window, cx));
+        }
         // "Ask Muse to write one" (A5): the fresh session opens with the
         // `/create-skill ` draft and the composer focused. Never sent. The
         // arm survives a non-muse activation untouched — the draft is a muse

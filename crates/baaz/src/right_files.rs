@@ -40,6 +40,12 @@ pub(crate) struct FilesUi {
     pub lines_memo: std::cell::RefCell<Option<LinesMemo>>,
     /// The reveal token the code view last banded with.
     pub band_token: u64,
+    /// The rendered Markdown preview's scroll, so an open at a line lands
+    /// on its block (docs/90 8.3).
+    pub md_scroll: gpui::ScrollHandle,
+    /// Whether this open already scrolled the rendered preview to its
+    /// band: once per open, never against the reader's own scrolling.
+    pub md_band_scrolled: std::cell::Cell<bool>,
 }
 
 /// The lines of a text preview, split once per file and kept.
@@ -445,7 +451,7 @@ fn preview_screen(
             }
             view.into_any_element()
         }
-        PreviewContent::Markdown { text } => div().id("right-file-md").size_full().overflow_y_scroll().scroll_axis_locked().child(markdown_view("right-file-md-body", text.clone(), cx)).into_any_element(),
+        PreviewContent::Markdown { text } => markdown_preview(&cache.files_ui, text, preview.highlight.as_ref(), cx),
         PreviewContent::Card { .. } => {
             let open_abs = abs.clone();
             state_block("right-file-notshown", IconName::File, preview.name.clone())
@@ -492,6 +498,41 @@ fn preview_screen(
         .children(bar)
         .into_any_element();
     (Some(row.into_any_element()), body)
+}
+
+/// The rendered Markdown preview. Opened at a line (docs/90 8.3, F-082: a
+/// `pane_show` of brief.md at line 74 opened at the top), the block that
+/// holds the line ([`crate::right::markdown_block`]) renders on the band's
+/// ground and the view scrolls it to the top, once per open. The text is
+/// rendered in three runs (before, the block, after), cut at block
+/// boundaries, so each renders as it would whole.
+fn markdown_preview(ui: &FilesUi, text: &str, band: Option<&std::ops::Range<u32>>, cx: &mut Context<RightPane>) -> AnyElement {
+    let scroll = div().id("right-file-md").size_full().overflow_y_scroll().scroll_axis_locked().track_scroll(&ui.md_scroll);
+    let block = band.and_then(|band| crate::right::markdown_block(text, band.start));
+    let Some(block) = block else {
+        return scroll.child(markdown_view("right-file-md-body", text.to_owned(), cx)).into_any_element();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let before = lines[..block.start].join("\n");
+    let held = lines[block.clone()].join("\n");
+    let after = lines[block.end..].join("\n");
+    let p = cx.aui().colors;
+    let ground = p.overlay_ink(if p.is_dark() { 0.07 } else { 0.05 });
+    let banded_ix = usize::from(!before.trim().is_empty());
+    if !ui.md_band_scrolled.replace(true) {
+        ui.md_scroll.scroll_to_top_of_item(banded_ix);
+    }
+    scroll
+        .when(banded_ix == 1, |d| d.child(markdown_view("right-file-md-before", before, cx).pb(px(0.0))))
+        .child(
+            div()
+                .id("right-file-md-band")
+                .bg(ground)
+                .aria_label("The asked-for lines")
+                .child(markdown_view("right-file-md-body", held, cx).pt(px(8.0)).pb(px(8.0))),
+        )
+        .when(!after.trim().is_empty(), |d| d.child(markdown_view("right-file-md-after", after, cx).pt(px(8.0))))
+        .into_any_element()
 }
 
 /// ⌥Z, VS Code's "Toggle Word Wrap".

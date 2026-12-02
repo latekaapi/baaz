@@ -731,6 +731,14 @@ pub enum SessionEvent {
         /// The fresh destination session.
         destination: String,
     },
+    /// A `session_search` citation's Open (docs/90 8.5): select that
+    /// session at `query`, or show its read-only `copy` when it cannot be
+    /// opened.
+    OpenFound {
+        session: String,
+        query: String,
+        copy: Option<PathBuf>,
+    },
     /// "Open the source session" on a fallback divider (no snapshot): show
     /// the retired source read-only, bypassing the chain-head redirect.
     HandoffOpenSource {

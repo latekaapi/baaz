@@ -105,6 +105,11 @@ pub(crate) struct TranscriptFind {
     /// Bumped per search, so a background result for an older query is
     /// dropped.
     generation: u64,
+    /// A search pick seeded this bar (docs/90 8.5): it lands on the first
+    /// match from the transcript's top, and searches again as the history
+    /// loads until it has one. Cleared by that landing, or by the person
+    /// typing.
+    seeded: bool,
 }
 
 /// The views a transcript draws as text, in order: every user bubble (but
@@ -291,6 +296,7 @@ impl SessionView {
             marks: Rc::new(HashMap::new()),
             searched: None,
             generation: 0,
+            seeded: false,
         };
         let find = cx.new(|_| find);
         self.overlays.as_mut(cx).transcript_find = Some(find);
@@ -324,7 +330,28 @@ impl SessionView {
         if typed == find.query {
             return;
         }
+        if let Some(entity) = self.find_entity(cx) {
+            entity.as_mut(cx).seeded = false;
+        }
         self.run_find(typed, true, cx);
+    }
+
+    /// A search pick landed on this session (docs/90 8.5, F-045): open the
+    /// bar with `query`, on the first match from the transcript's top. A
+    /// history still loading is searched again as it lands
+    /// ([`Self::render_find_bar`]) until a match shows.
+    pub(crate) fn seed_find(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if query.trim().is_empty() {
+            return;
+        }
+        self.open_find(window, cx);
+        let Some(input) = self.find_state(cx).map(|find| find.input.clone()) else { return };
+        input.update(cx, |input, cx| input.set_value(query.to_owned(), window, cx));
+        if let Some(entity) = self.find_entity(cx) {
+            entity.as_mut(cx).seeded = true;
+        }
+        // `set_value` emits no Change: search as the field's subscription would.
+        self.run_find(query.to_owned(), true, cx);
     }
 
     /// Search `query` over the transcript as it is drawn now; a fresh
@@ -333,6 +360,7 @@ impl SessionView {
     fn run_find(&mut self, query: String, fresh: bool, cx: &mut Context<Self>) {
         let Some(find) = self.find_state(cx) else { return };
         let match_case = find.match_case;
+        let seeded = find.seeded;
         let generation = find.generation + 1;
         let kept = find.current;
         let inputs = self.find_inputs(cx);
@@ -352,14 +380,14 @@ impl SessionView {
         }
         if bytes <= FIND_SYNC_BYTES {
             let matches = search_sources(&sources, &query, match_case);
-            let current = self.find_start(&matches, fresh, kept);
+            let current = self.find_start(&matches, fresh, kept, seeded);
             self.apply_find(generation, matches, current, cx);
             return;
         }
         cx.spawn(async move |this, cx| {
             let matches = cx.background_executor().spawn(async move { search_sources(&sources, &query, match_case) }).await;
             let _ = this.update(cx, |this, cx| {
-                let current = this.find_start(&matches, fresh, kept);
+                let current = this.find_start(&matches, fresh, kept, seeded);
                 this.apply_find(generation, matches, current, cx);
             });
         })
@@ -367,9 +395,12 @@ impl SessionView {
     }
 
     /// Where a search's current match lands.
-    fn find_start(&self, matches: &[FindMatch], fresh: bool, kept: Option<usize>) -> Option<usize> {
+    fn find_start(&self, matches: &[FindMatch], fresh: bool, kept: Option<usize>, seeded: bool) -> Option<usize> {
         if matches.is_empty() {
             return None;
+        }
+        if seeded {
+            return Some(0);
         }
         if !fresh {
             return Some(kept.unwrap_or(0).min(matches.len() - 1));
@@ -385,6 +416,8 @@ impl SessionView {
         {
             let mut find = entity.as_mut(cx);
             find.marks = Rc::new(build_marks(&matches, current));
+            // A seeded bar has landed once it found something.
+            find.seeded &= matches.is_empty();
             find.matches = Rc::new(matches);
             find.current = current;
         }
@@ -466,6 +499,13 @@ impl SessionView {
     /// list gives up the bar's height while it stands). Esc closes; ⏎ steps
     /// on, ⇧⏎ back.
     pub fn render_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A seeded bar with nothing found yet follows the history as it
+        // lands: the transcript changed since the search, so search again.
+        let stale_seed = self.find_state(cx).filter(|find| find.seeded).is_some_and(|find| find.searched.as_ref().is_none_or(|searched| !searched.same(&self.find_inputs(cx))));
+        if stale_seed {
+            let query = self.find_state(cx).map(|find| find.query.clone()).unwrap_or_default();
+            self.run_find(query, true, cx);
+        }
         let find = self.find_state(cx)?;
         let p = cx.aui().colors;
         let input = find.input.clone();
@@ -754,6 +794,63 @@ mod tests {
                 assert!(view.find_marks_for_frame(cx).is_empty(), "closing clears every highlight");
                 assert!(view.render_find_bar(window, cx).is_none());
                 assert!(!view.close_find(window, cx), "closing a closed bar does nothing");
+            });
+        });
+    }
+
+    /// docs/90 8.5 (F-045): a search pick seeds the bar on a session whose
+    /// history has not landed yet. The bar waits with its query; when the
+    /// turns land it searches again on its own and lands on the first match
+    /// from the top (not the reader's place at the tail); typing over it
+    /// is the person's search again.
+    #[gpui::test]
+    fn a_seeded_bar_lands_on_the_first_match_once_the_history_loads(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let view = vc.update(|window, cx| {
+            let host = SessionHost {
+                provider_id: "muse".to_owned(),
+                workspace: "/tmp/transcript-seed".to_owned(),
+                overlays: cx.new(|_| crate::overlays::Overlays::default()),
+                capture: crate::runtime::CaptureToken::default(),
+                terminal_host: None,
+            };
+            cx.new(|cx| SessionView::new("s-seed".to_owned(), host, window, cx))
+        });
+        vc.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.seed_find("needle", window, cx);
+                let find = view.find_state(cx).expect("the bar opened");
+                assert_eq!((find.query.as_str(), find.matches.len(), find.seeded), ("needle", 0, true), "waiting: nothing loaded");
+            });
+        });
+        vc.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.runtime().clone().update(cx, |rt, _| {
+                    rt.store.ensure_live(aui_protocol::Provider::Muse, "m", "/tmp/transcript-seed");
+                    let mut deltas = Vec::new();
+                    for turn in transcript() {
+                        let id = turn.id().to_owned();
+                        let assistant = matches!(turn.as_ref(), Turn::Assistant { .. });
+                        deltas.push(aui_protocol::Delta::TurnStarted { turn: (*turn).clone() });
+                        if assistant {
+                            deltas.push(aui_protocol::Delta::TurnFinished { turn_id: id, meta: TurnMeta::default() });
+                        }
+                    }
+                    rt.store.apply_deltas(deltas);
+                });
+                view.sync_render_cache(cx);
+                // The reader stands past the first two matches (a fresh
+                // person's search would start at the third).
+                let second_block = view.rows.iter().position(|r| *r == (1, 1)).expect("the second block's row");
+                view.list_state.reset(view.rows.len());
+                view.list_state.scroll_to(gpui::ListOffset { item_ix: second_block, offset_in_item: px(0.0) });
+                assert!(view.render_find_bar(window, cx).is_some());
+                let find = view.find_state(cx).expect("open");
+                assert_eq!(find.matches.len(), 5, "the history landed and was searched");
+                assert_eq!(find.current, Some(0), "the first match from the top, not from the reader's place");
+                assert!(!find.seeded, "landed: the seed is spent");
             });
         });
     }

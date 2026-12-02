@@ -2618,8 +2618,19 @@ fn memory_tool_row(id: &ElementId, call: &ToolCall, folds: &Folds) -> Option<Any
                     .text("Found \u{b7} ")
                     .strong(text("title"))
                     .text(format!(" \u{b7} {label} \u{b7} {}", text("date")));
-                if let Some(preview) = result.get("preview").and_then(serde_json::Value::as_str) {
-                    row = row.text("  ").link("Open", open(preview.to_owned()));
+                // docs/90 8.5 (F-074): Open selects the found session at
+                // the hit; its read-only copy shows only when the session
+                // cannot be opened.
+                let session = text("session");
+                if !session.is_empty() {
+                    let copy = result.get("preview").and_then(serde_json::Value::as_str);
+                    let found = baaz_core::origin::found_link(&session, &text("find"), copy);
+                    let link = folds.link.clone();
+                    row = row.text("  ").link("Open", move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        if let Some(link) = &link {
+                            link(LinkTarget::Url(found.clone()), window, cx);
+                        }
+                    });
                 }
                 row.into_any_element()
             });

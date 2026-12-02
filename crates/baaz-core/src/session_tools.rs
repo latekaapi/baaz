@@ -50,6 +50,26 @@ pub struct Found {
     pub snippet: String,
 }
 
+/// The words a find bar lands on for a hit (docs/90 8.5): search matches
+/// words, the find bar a run of text, so a phrasing is used whole when the
+/// hit's snippet holds it, else its longest word the snippet holds, else
+/// the first phrasing as typed.
+pub fn find_words(phrasings: &[String], snippet: &str) -> String {
+    let snippet = snippet.to_lowercase();
+    let phrasings: Vec<&str> = phrasings.iter().map(|q| q.trim()).filter(|q| !q.is_empty()).collect();
+    if let Some(whole) = phrasings.iter().find(|q| snippet.contains(&q.to_lowercase())) {
+        return (*whole).to_owned();
+    }
+    phrasings
+        .iter()
+        .flat_map(|q| q.split(|c: char| !c.is_alphanumeric()))
+        .filter(|word| word.chars().count() >= 3 && snippet.contains(&word.to_lowercase()))
+        .max_by_key(|word| word.chars().count())
+        .or_else(|| phrasings.first().copied())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// What baaz.db knows of a session for a result.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
@@ -257,6 +277,18 @@ pub fn preview_markdown(found: &Found, turns: &[aui_protocol::Turn]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 8.5: the find bar lands on text the hit holds.
+    #[test]
+    fn find_words_picks_text_the_snippet_holds() {
+        let q = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let snippet = "… Pantry — a shared grocery list for the house …";
+        assert_eq!(find_words(&q(&["grocery app", "shared grocery list"]), snippet), "shared grocery list", "a whole phrasing");
+        assert_eq!(find_words(&q(&["grocery app idea", "pantry"]), snippet), "pantry", "a whole phrasing, any case");
+        assert_eq!(find_words(&q(&["groceries for house"]), snippet), "house", "else its longest held word");
+        assert_eq!(find_words(&q(&["  ", "nothing here"]), snippet), "nothing here", "else the first phrasing");
+        assert_eq!(find_words(&[], snippet), "");
+    }
     use aui_protocol::{Block, Turn, TurnMeta};
 
     fn hit(id: &str, workspace: &str) -> SessionHit {

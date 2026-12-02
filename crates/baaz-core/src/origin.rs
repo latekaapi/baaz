@@ -125,9 +125,100 @@ pub fn session_of_link(link: &str) -> Option<&str> {
     (!id.is_empty() && !id.contains(['/', '?', '#', ' '])).then_some(id)
 }
 
+/// How a `session_search` citation's Open links its found session
+/// (docs/90 8.5, F-074): the session, the words to land on, and the
+/// read-only copy to show only when the session cannot be opened.
+pub const FOUND_LINK: &str = "baaz://found/";
+
+/// A found session's link, as [`found_of_link`] reads it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundLink {
+    pub session: String,
+    /// The words the find bar is seeded with.
+    pub query: String,
+    /// The copy's path, when one was written.
+    pub copy: Option<String>,
+}
+
+/// The link to found session `id` at `query`, with its `copy`.
+pub fn found_link(id: &str, query: &str, copy: Option<&str>) -> String {
+    let mut link = format!("{FOUND_LINK}{}?q={}", encode(id), encode(query));
+    if let Some(copy) = copy {
+        link.push_str("&copy=");
+        link.push_str(&encode(copy));
+    }
+    link
+}
+
+/// The found session a link names, when it is one of [`found_link`]'s.
+pub fn found_of_link(link: &str) -> Option<FoundLink> {
+    let rest = link.trim().strip_prefix(FOUND_LINK)?;
+    let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let session = decode(id)?;
+    if session.is_empty() {
+        return None;
+    }
+    let mut found = FoundLink { session, query: String::new(), copy: None };
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        match pair.split_once('=') {
+            Some(("q", value)) => found.query = decode(value)?,
+            Some(("copy", value)) => found.copy = Some(decode(value)?),
+            _ => {}
+        }
+    }
+    Some(found)
+}
+
+/// Percent-encode everything but unreserved characters and `/`.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~/".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// [`encode`]'s inverse; `None` on a broken escape or bytes that are not
+/// UTF-8.
+fn decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut ix = 0;
+    while ix < bytes.len() {
+        if bytes[ix] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(ix + 1..ix + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            ix += 3;
+        } else {
+            out.push(bytes[ix]);
+            ix += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 8.5: a found session's link round-trips its id, words and
+    /// copy path, spaces, quotes and non-ASCII included.
+    #[test]
+    fn a_found_link_round_trips() {
+        let link = found_link("019a-77f2", "Pantry — a “shared” list & more", Some("/state/session-previews/019a.md"));
+        assert!(link.starts_with(FOUND_LINK) && !link.contains(' '), "{link}");
+        let found = found_of_link(&link).expect("a found link");
+        assert_eq!(found.session, "019a-77f2");
+        assert_eq!(found.query, "Pantry — a “shared” list & more");
+        assert_eq!(found.copy.as_deref(), Some("/state/session-previews/019a.md"));
+        assert_eq!(found_of_link(&found_link("s", "", None)), Some(FoundLink { session: "s".into(), query: String::new(), copy: None }));
+        assert_eq!(found_of_link("baaz://found/?q=x"), None);
+        assert_eq!(found_of_link("baaz://session/s"), None);
+    }
 
     /// docs/90 6.10: a session's link round-trips; anything else is no
     /// session link.

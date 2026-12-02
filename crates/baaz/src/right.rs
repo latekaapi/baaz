@@ -260,12 +260,14 @@ pub(crate) struct RightCache {
     pub files_ui: crate::right_files::FilesUi,
     /// D6: an image file previewed at 100 % instead of fitted.
     pub files_image_actual: bool,
-    /// D6: a view pushed on a screen (by strip index): full output, image.
-    pub pushed: HashMap<usize, crate::right_views::Pushed>,
-    /// When each pushed view went on (its 160 ms slide-in).
-    pub pushed_at: HashMap<usize, Instant>,
+    /// D6: the views pushed on a screen (full output, image, an outside
+    /// text file), held per session and screen (docs/90 8.2): only the open
+    /// session's draw. Each carries when it went on (its 160 ms slide-in).
+    pub pushed: crate::right_views::PushedViews,
     /// Per screen: whether the last frame showed a pushed view, and when the
     /// screen last came back from one (the 120 ms reverse, docs/43 §3).
+    /// Forgotten when the shown session changes, so a switch never plays
+    /// the reverse ([`Self::show_pushed_for`]).
     pub popped: std::cell::RefCell<HashMap<usize, (bool, Option<Instant>)>>,
     /// The last file-tree listing and whether the cap cut it, by root.
     pub files: Option<Stamped<(Vec<FileNode>, bool)>>,
@@ -305,6 +307,15 @@ pub(crate) struct RightCache {
 }
 
 impl RightCache {
+    /// The pushed views that draw are `session`'s from now on (the open
+    /// session; "" with none). A change forgets which screens last showed
+    /// one, so the switch does not read as a Back.
+    pub(crate) fn show_pushed_for(&mut self, session: &str) {
+        if self.pushed.show(session) {
+            self.popped.borrow_mut().clear();
+        }
+    }
+
     /// The cached git status for `root`: `None` when never fetched for it,
     /// `Some(None)` when fetched and not a repo.
     pub(crate) fn git_for(&self, root: &Path) -> Option<Option<crate::git_ops::GitTree>> {
@@ -691,13 +702,13 @@ pub(crate) fn render_screen(
 ) -> AnyElement {
     let slug = kind.slug();
     let screen = screen_index(kind);
-    if cache.pushed.contains_key(&screen) && cache.pushed_at.get(&screen).is_some_and(|at| at.elapsed().as_secs_f32() < 0.16) {
+    if cache.pushed.pushed_at(screen).is_some_and(|at| at.elapsed().as_secs_f32() < 0.16) {
         browser.window.request_animation_frame();
     }
     // Back is the reverse, 120 ms: the screen under it comes in 8 px from the
     // left as it fades in. Any pop path counts — the transition is read
     // here, from what this screen showed last frame.
-    let pushed_now = cache.pushed.contains_key(&screen)
+    let pushed_now = cache.pushed.contains(screen)
         || (matches!(kind, RightKind::Files) && project.as_ref().is_some_and(|(root, _)| cache.preview_for(root).is_some()))
         || (matches!(kind, RightKind::Changes)
             && cache.changes.form.is_some());
@@ -713,7 +724,7 @@ pub(crate) fn render_screen(
     if back_since.is_some() {
         browser.window.request_animation_frame();
     }
-    let (row, body, pushed): (Option<AnyElement>, AnyElement, bool) = if let Some(view) = cache.pushed.get(&screen) {
+    let (row, body, pushed): (Option<AnyElement>, AnyElement, bool) = if let Some(view) = cache.pushed.get(screen) {
         let (row, body) = crate::right_views::pushed_screen(screen, view, browser.window, cx);
         (Some(row), body, true)
     } else {
@@ -764,7 +775,7 @@ pub(crate) fn render_screen(
     // A pushed view slides 8 px in from the right and fades in, 160 ms
     // ease-out (docs/43 §3).
     let body = if pushed {
-        let since = cache.pushed_at.get(&screen).map(|at| at.elapsed().as_secs_f32() / 0.16).unwrap_or(1.0).min(1.0);
+        let since = cache.pushed.pushed_at(screen).map(|at| at.elapsed().as_secs_f32() / 0.16).unwrap_or(1.0).min(1.0);
         let eased = 1.0 - (1.0 - since).powi(3);
         div().size_full().relative().left(px(8.0 * (1.0 - eased))).opacity(eased).child(body).into_any_element()
     } else if let Some(t) = back_since {
@@ -1681,6 +1692,49 @@ fn is_markdown(name: &str) -> bool {
     lower.ends_with(".md") || lower.ends_with(".markdown")
 }
 
+/// The source lines (0-based, end exclusive) of the Markdown block that
+/// holds 1-based `line` (docs/90 8.3): a run of non-blank lines, a fenced
+/// code block whole (blank lines and all), or a heading on its own. A
+/// blank line between blocks belongs to the block after it. `None` past
+/// the last block: the preview then opens the source, where the band works.
+pub(crate) fn markdown_block(text: &str, line: u32) -> Option<std::ops::Range<usize>> {
+    let lines: Vec<&str> = text.lines().collect();
+    let target = (line as usize).checked_sub(1)?;
+    if target >= lines.len() {
+        return None;
+    }
+    let fence = |l: &str| {
+        let t = l.trim_start();
+        t.starts_with("```") || t.starts_with("~~~")
+    };
+    let heading = |l: &str| l.trim_start().starts_with('#');
+    let mut ix = 0;
+    while ix < lines.len() {
+        if lines[ix].trim().is_empty() {
+            ix += 1;
+            continue;
+        }
+        let start = ix;
+        if fence(lines[ix]) {
+            ix += 1;
+            while ix < lines.len() && !fence(lines[ix]) {
+                ix += 1;
+            }
+            ix = (ix + 1).min(lines.len());
+        } else if heading(lines[ix]) {
+            ix += 1;
+        } else {
+            while ix < lines.len() && !lines[ix].trim().is_empty() && !fence(lines[ix]) && !heading(lines[ix]) {
+                ix += 1;
+            }
+        }
+        if target < ix {
+            return Some(start..ix);
+        }
+    }
+    None
+}
+
 /// Whether a file opens rendered in the Page rather than in the preview
 /// (owner 2026-10-21): HTML and SVG as a browser draws them, PDFs in
 /// Chromium's viewer (which aui-cef must let load — it was cancelled as an
@@ -1891,6 +1945,8 @@ pub(crate) fn probe_file_preview(path: &Path) -> PreviewProbe {
 /// a preview open.
 pub(crate) fn mark_file_preview_loading(cache: &mut RightCache, root: &Path, id: &str, highlight: Option<std::ops::Range<u32>>, source: bool) {
     let name = id.rsplit('/').next().unwrap_or(id).to_string();
+    // A fresh open scrolls a rendered preview to its band once (8.3).
+    cache.files_ui.md_band_scrolled.set(false);
     cache.selected.insert(root.to_path_buf(), id.to_string());
     cache.previews.insert(
         root.to_path_buf(),
@@ -1952,7 +2008,10 @@ pub(crate) fn complete_file_preview(
     let name = current.name.clone();
     let language = current.language.clone();
     let highlight = current.highlight.clone();
-    let source = current.source;
+    // docs/90 8.3: a Markdown file opened at a line renders with that
+    // line's block banded; when no block holds the line, it opens as source.
+    let lost = |text: &str| highlight.as_ref().is_some_and(|band| markdown_block(text, band.start).is_none());
+    let mut source = current.source;
     let content = match bytes {
         None => PreviewContent::Card {
             meta: "The file could not be read.".into(),
@@ -1964,11 +2023,11 @@ pub(crate) fn complete_file_preview(
             ),
         },
         Some(bytes) => match String::from_utf8(bytes) {
-            Ok(text) if is_markdown(&name) && !source => PreviewContent::Markdown { text },
-            Ok(code) => PreviewContent::Text {
-                language: language.clone(),
-                code,
-            },
+            Ok(text) if is_markdown(&name) && !source && !lost(&text) => PreviewContent::Markdown { text },
+            Ok(code) => {
+                source |= is_markdown(&name);
+                PreviewContent::Text { language: language.clone(), code }
+            }
             Err(_) => PreviewContent::Card {
                 meta: format!("{} — a binary file", friendly_size(current.size)),
             },

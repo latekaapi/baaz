@@ -1280,6 +1280,28 @@ def _fixture_repo():
 
 
 _REPO_ACME = _fixture_repo()
+
+
+def _brief_folder():
+    """docs/90 8.3: a project holding brief.md, whose line 74 is the
+    "Risks and open questions" heading, deep below the first screen."""
+    root = os.path.join(tempfile.mkdtemp(prefix="uiprobe-brief-"), "acme-plans")
+    os.makedirs(root)
+    lines = ["# Launch brief"]
+    part = 0
+    while len(lines) < 73:
+        part += 1
+        lines += ["", f"## Part {part}", "", f"What part {part} covers, in a sentence or two of plain words."]
+    lines = lines[:73] + ["## Risks and open questions", "",
+                          "- The timeline slips if the review waits on legal.",
+                          "- Nobody owns the rollout yet.", "",
+                          "## Next steps", "", "Agree an owner this week."]
+    with open(os.path.join(root, "brief.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return root
+
+
+_REPO_BRIEF = _brief_folder()
 _POPULATED_SIDEBAR = ["--sidebar-fixture", _p6_sidebar_fixture("populated.json")]
 _FULL = ["--replay", "fixtures/msp/synthetic-full.jsonl"]
 
@@ -1374,6 +1396,9 @@ ENTRIES.update({
     # Scoped views load the fixture checkpoint index, as `changes-scope:`.
     "pane-show-file":          _populated("right-width:440;pane-show:view=file,path=src/lib.rs,line=6", replay=True, workspace=_REPO_ACME),
     "pane-show-files":         _populated("right-width:440;pane-show:view=files", replay=True),
+    # docs/90 8.3 (F-082): brief.md opened at line 74 renders scrolled to
+    # the "Risks and open questions" block, on the band's ground.
+    "right-md-at-line":        _populated("right-width:440;pane-show:view=file,path=brief.md,line=74", replay=True, workspace=_REPO_BRIEF),
     "pane-show-diff":          _populated("right-width:440;pane-show:view=diff,path=crates/baaz/src/right.rs", replay=True),
     "pane-show-diff-last":     _populated("right-width:440;pane-show:view=diff,path=crates/baaz/src/layout.rs,scope=last_turn", replay=True),
     "pane-show-changes-turn":  _populated("right-width:440;pane-show:view=changes,scope=last_turn", replay=True),

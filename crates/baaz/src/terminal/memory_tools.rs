@@ -99,6 +99,8 @@ fn search(params: &Value, root: &str, caller: &str, limit: Option<&Path>) -> Res
             if let Some(preview) = write_preview(&state, result) {
                 value["preview"] = Value::String(preview.to_string_lossy().into_owned());
             }
+            // docs/90 8.5: the words the row's Open lands on in the session.
+            value["find"] = Value::String(baaz_core::session_tools::find_words(&queries, &result.snippet));
             value
         })
         .collect();

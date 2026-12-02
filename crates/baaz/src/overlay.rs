@@ -784,7 +784,7 @@ impl Harness {
         if !crate::layout::Layout::get(cx).right_open {
             return None;
         }
-        if crate::layout::right_kind(crate::layout::Layout::get(cx)) != crate::layout::RightKind::Browser || pane.cache.pushed.contains_key(&2) {
+        if crate::layout::right_kind(crate::layout::Layout::get(cx)) != crate::layout::RightKind::Browser || pane.cache.pushed.contains(2) {
             return None;
         }
         let state = self.existing_browser(cx)?;

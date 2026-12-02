@@ -135,7 +135,7 @@ impl Harness {
 /// live page showed a caret but took no keys).
 pub(crate) fn page_covered(state: &WebviewState, cache: &crate::right::RightCache) -> bool {
     let page_screen = crate::right::screen_index(crate::layout::RightKind::Browser);
-    cache.pushed.contains_key(&page_screen)
+    cache.pushed.contains(page_screen)
         || is_blank(&state.url())
         || state.load_failed().is_some()
         || state.crashed().is_some()

@@ -1,0 +1,213 @@
+//! The pane shows this session's things (docs/90 8.2, F-082, F-034): a view
+//! pushed on a screen (an image, a full output, an outside text copy) is
+//! held for the session it was pushed in, so another session never draws
+//! it; an agent's `pane_show` pops the pushed view on the screen it targets
+//! and answers what the pane now draws.
+
+use super::checkpoints::{cleanup, folder, session_with};
+use super::undo::{pane_call, reply};
+use super::*;
+
+fn files_screen() -> usize {
+    crate::right::screen_index(crate::layout::RightKind::Files)
+}
+
+/// The pushed view the pane would draw on Files now, with fresh facts.
+fn drawn_on_files(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> Option<String> {
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.with_right_pane(cx, |pane, _| match pane.cache.pushed.get(files_screen()) {
+                Some(crate::right_views::Pushed::Image(image)) => Some(image.name.clone()),
+                Some(crate::right_views::Pushed::Output(out)) => Some(out.command.clone()),
+                Some(crate::right_views::Pushed::Markdown { title, .. }) => Some(title.clone()),
+                None => None,
+            })
+        })
+    })
+}
+
+/// F-034: the poster pushed in one session showed in another's pane. A
+/// view pushed in session A is A's: B draws its own screen, A gets its view
+/// back, and deleting A drops it.
+#[gpui::test]
+fn an_image_pushed_in_one_session_is_not_drawn_in_another(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("pane-pushed-per-session");
+    let root = folder(&state.2, true);
+    let (baaz, vc, a) = session_with(cx, &root, scripted_factory());
+    let shot = state.2.join("poster.png");
+    image::RgbaImage::new(4, 3).save(&shot).expect("a picture");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_image(shot.clone(), cx)));
+    assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("poster.png"), "A draws its image");
+
+    let first = vc.update(|_, cx| baaz.read(cx).active.clone()).expect("A is open");
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            let host = crate::session::SessionHost {
+                provider_id: "echo".to_owned(),
+                workspace: root.to_string_lossy().into_owned(),
+                overlays: h.overlays.clone(),
+                capture: crate::runtime::CaptureToken::default(),
+                terminal_host: None,
+            };
+            h.active = Some(cx.new(|cx| SessionView::new("s-b".to_owned(), host, window, cx)));
+        })
+    });
+    assert_eq!(drawn_on_files(&baaz, vc), None, "B never draws A's image");
+
+    vc.update(|_, cx| baaz.update(cx, |h, _| h.active = Some(first)));
+    assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("poster.png"), "back in A, its image is still there");
+
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.forget_terminal_tasks(std::slice::from_ref(&a), cx)));
+    assert_eq!(drawn_on_files(&baaz, vc), None, "A left the list: its pushed view went with it");
+    cleanup(&root, state);
+}
+
+/// F-082: "open brief.md" landed under a text view pushed on Files and
+/// still answered success. `pane_show` pops the pushed view, the preview
+/// is what draws, and the answer names it.
+#[gpui::test]
+fn pane_show_over_a_pushed_view_shows_the_preview_and_says_so(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("pane-show-over-pushed");
+    let root = folder(&state.2, true);
+    std::fs::write(root.join("brief.md"), "# Brief\n\nSome words.\n").expect("brief.md");
+    let (baaz, vc, session) = session_with(cx, &root, scripted_factory());
+    let copy = state.2.join("found-copy.txt");
+    std::fs::write(&copy, "a found session's copy\n").expect("copy");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_right_on(crate::layout::RightKind::Files, cx)));
+    assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_text_file(&copy, cx))), "the copy is pushed");
+    assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("found-copy.txt"), "setup: the copy stands on Files");
+
+    let out = reply(&pane_call(&baaz, vc, &session, &root, "pane_show", serde_json::json!({"view": "file", "path": "brief.md"})));
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["result"]["draws"], "Files: the preview of brief.md", "the answer says what draws: {out}");
+    assert_eq!(drawn_on_files(&baaz, vc), None, "the pushed copy is popped");
+    let preview = vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).map(|p| p.path));
+    assert_eq!(preview.as_deref(), Some("brief.md"), "the preview is what the screen shows");
+
+    // "Show the file tree" over an open preview: the tree, and it says so.
+    let out = reply(&pane_call(&baaz, vc, &session, &root, "pane_show", serde_json::json!({"view": "files"})));
+    assert_eq!(out["result"]["draws"], "Files: the file tree", "{out}");
+    cleanup(&root, state);
+}
+
+/// The pushed views' own bookkeeping: per (session, screen), switching
+/// sessions shows only the shown session's, forgetting drops them.
+#[test]
+fn pushed_views_are_keyed_by_session() {
+    use crate::right_views::{ImagePush, Pushed, PushedViews};
+    let image = |name: &str| Pushed::Image(ImagePush { name: name.into(), path: name.into(), facts: None, actual: false });
+    let mut views = PushedViews::default();
+    assert!(views.show("a"));
+    views.insert(1, image("a.png"));
+    assert!(views.contains(1) && !views.is_empty());
+    assert!(views.show("b"));
+    assert!(!views.contains(1) && views.is_empty(), "b sees none of a's");
+    views.insert(1, image("b.png"));
+    assert!(!views.show("b"), "same session: no change");
+    views.show("a");
+    assert!(matches!(views.get(1), Some(Pushed::Image(i)) if i.name == "a.png"));
+    views.forget_sessions(&["a".to_owned()]);
+    assert!(views.get(1).is_none());
+    views.show("b");
+    assert!(matches!(views.get(1), Some(Pushed::Image(i)) if i.name == "b.png"), "b's own stays");
+}
+
+/// A brief whose line 74 is the "Risks and open questions" heading, deep
+/// enough that it starts well below the first screen.
+fn brief_with_risks_at_74() -> String {
+    let mut lines: Vec<String> = Vec::new();
+    lines.push("# Brief".into());
+    while lines.len() < 73 {
+        let n = lines.len();
+        lines.push(String::new());
+        lines.push(format!("## Part {n}"));
+        lines.push(String::new());
+        lines.push(format!("Words about part {n}, enough to fill a line."));
+    }
+    lines.truncate(73);
+    lines.push("## Risks and open questions".into());
+    lines.push(String::new());
+    lines.push("- The timeline slips.".into());
+    lines.push("- Nobody owns the rollout.".into());
+    lines.join("\n") + "\n"
+}
+
+/// docs/90 8.3 (F-082 part 2): "open brief.md at Risks" opened the
+/// rendered file at its top. Opened at line 74, the block holding it is
+/// banded and scrolled to the top of the preview; a line no block holds
+/// opens the source instead, where the band works.
+#[gpui::test]
+fn a_markdown_file_opened_at_a_line_shows_that_block(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("pane-md-at-line");
+    let root = folder(&state.2, true);
+    let brief = brief_with_risks_at_74();
+    assert_eq!(brief.lines().nth(73), Some("## Risks and open questions"), "setup: line 74");
+    std::fs::write(root.join("brief.md"), &brief).expect("brief.md");
+    let (baaz, vc, session) = session_with(cx, &root, scripted_factory());
+    let out = reply(&pane_call(&baaz, vc, &session, &root, "pane_show", serde_json::json!({"view": "file", "path": "brief.md", "line": 74})));
+    assert_eq!(out["result"]["draws"], "Files: the preview of brief.md", "{out}");
+    vc.run_until_parked();
+    let (markdown, band) = vc.update(|_, cx| {
+        let preview = baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).expect("a preview");
+        (matches!(preview.content, crate::right::PreviewContent::Markdown { .. }), preview.highlight)
+    });
+    assert!(markdown, "it renders");
+    assert_eq!(band, Some(74..75), "the line rides with the preview");
+    assert_eq!(crate::right::markdown_block(&brief, 74), Some(73..74), "the heading is its own block");
+    // Drawn: the banded block sits in the preview's viewport, not below it.
+    vc.update(|window, _| window.refresh());
+    vc.run_until_parked();
+    let (viewport, banded, offset) = vc.update(|_, cx| {
+        let scroll = baaz.read(cx).right_pane.read(cx).cache.files_ui.md_scroll.clone();
+        (scroll.bounds(), scroll.bounds_for_item(1), scroll.offset())
+    });
+    let banded = banded.expect("the banded block is laid out");
+    assert!(offset.y < gpui::px(0.0), "the preview scrolled down to it (offset {offset:?})");
+    assert!(banded.top() + offset.y >= viewport.top() - gpui::px(1.0) && banded.top() + offset.y < viewport.bottom(), "the block is in view: {banded:?} + {offset:?} in {viewport:?}");
+
+    // A line past every block: the source, banded there.
+    let out = reply(&pane_call(&baaz, vc, &session, &root, "pane_show", serde_json::json!({"view": "file", "path": "brief.md", "line": 500})));
+    assert_eq!(out["ok"], true, "{out}");
+    vc.run_until_parked();
+    let (text, source) = vc.update(|_, cx| {
+        let preview = baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).expect("a preview");
+        (matches!(preview.content, crate::right::PreviewContent::Text { .. }), preview.source)
+    });
+    assert!(text && source, "no block holds line 500: the source opens");
+    cleanup(&root, state);
+}
+
+/// docs/90 8.4 (F-037): an agent's `pane_show` of a file outside the
+/// project never hands it to the system opener. An image shows in the
+/// pane's image view, a small text file in its text view; anything else is
+/// refused with the reason.
+#[gpui::test]
+fn pane_show_outside_the_project_stays_in_the_pane(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("pane-show-outside");
+    let root = folder(&state.2, true);
+    let (baaz, vc, session) = session_with(cx, &root, scripted_factory());
+    let outside = state.2.join("outside");
+    std::fs::create_dir_all(&outside).expect("outside");
+    let picture = outside.join("side-by-side.png");
+    image::RgbaImage::new(4, 3).save(&picture).expect("a picture");
+    std::fs::write(outside.join("notes.txt"), "a note\n").expect("text");
+    std::fs::write(outside.join("blob.bin"), [0u8, 159, 146, 150, 255]).expect("binary");
+    let show = |vc: &mut gpui::VisualTestContext, name: &str| {
+        let path = outside.join(name).to_string_lossy().into_owned();
+        reply(&pane_call(&baaz, vc, &session, &root, "pane_show", serde_json::json!({"view": "file", "path": path})))
+    };
+
+    let out = show(vc, "side-by-side.png");
+    assert_eq!(out["result"]["draws"], "Files: the image side-by-side.png", "the image view: {out}");
+    assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("side-by-side.png"));
+
+    let out = show(vc, "notes.txt");
+    assert_eq!(out["result"]["draws"], "Files: the text of notes.txt", "the text view: {out}");
+
+    let out = show(vc, "blob.bin");
+    assert_eq!(out["ok"], false, "refused: {out}");
+    assert!(out["error"]["error"].as_str().unwrap_or_default().contains("the pane cannot show it"), "{out}");
+    // The text view is still what draws: the refusal changed nothing.
+    assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("notes.txt"));
+    cleanup(&root, state);
+}

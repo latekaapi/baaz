@@ -1575,6 +1575,11 @@ impl SessionView {
     /// the new session" does — whichever arm the markdown classified it in.
     pub(crate) fn handle_link(&mut self, target: LinkTarget, cmd: bool, cx: &mut Context<Self>) {
         let (LinkTarget::Url(link) | LinkTarget::Path(link)) = &target;
+        // docs/90 8.5: a `session_search` citation's Open.
+        if let Some(found) = baaz_core::origin::found_of_link(link) {
+            cx.emit(SessionEvent::OpenFound { session: found.session, query: found.query, copy: found.copy.map(PathBuf::from) });
+            return;
+        }
         if let Some(session) = baaz_core::origin::session_of_link(link) {
             cx.emit(SessionEvent::HandoffOpenSession { destination: session.to_owned() });
             return;

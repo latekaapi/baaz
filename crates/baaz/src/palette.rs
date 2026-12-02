@@ -58,14 +58,25 @@ pub(crate) struct ProjectRow {
     pub(crate) count: usize,
 }
 
+/// ⌘K's last row: its id is this prefix and the query; picking it opens
+/// the search palette on the query (docs/90 8.5, F-045: ⌘K said "Nothing
+/// matches" for words the search palette found).
+pub(crate) const SEARCH_ROW: &str = "search:";
+
+/// How many sessions ⌘K lists for a title match: the search palette has
+/// the rest, one row away.
+const COMMAND_SESSIONS: usize = 5;
+
 /// How many recent workspaces the Add section lists.
 const RECENT_WORKSPACES: usize = 12;
 
 /// What the palette lists, pushed by the root.
 pub(crate) enum PaletteRows {
     /// ⌘K: every command the open session's provider offers (every command
-    /// with no session open), narrowed by the query field.
-    Commands(Vec<Command>),
+    /// with no session open), then the sessions (id `s:<id>`, title, detail)
+    /// whose title holds the query, then "Search sessions for '<query>'"
+    /// (docs/90 8.5) — all narrowed by the query field.
+    Commands(Vec<Command>, Vec<(SharedString, SharedString, SharedString)>),
     /// `/resume` and `/fork`: id, label, detail — no query.
     Plain(Vec<(SharedString, SharedString, SharedString)>),
     /// The search palette: session hits then file hits (id, label, detail,
@@ -120,10 +131,14 @@ impl PaletteDelegate {
         let at = *self.matches.get(ix)?;
         let glyph = |name| PaletteIcon::Glyph(name);
         Some(match &self.rows {
-            PaletteRows::Commands(commands) => {
-                let command = commands.get(at)?;
-                (command.slash().into(), command.slash().into(), command.description().into(), None, glyph(IconName::Slash))
-            }
+            PaletteRows::Commands(commands, sessions) => match (commands.get(at), sessions.get(at.wrapping_sub(commands.len()))) {
+                (Some(command), _) => (command.slash().into(), command.slash().into(), command.description().into(), None, glyph(IconName::Slash)),
+                (None, Some((id, label, detail))) => (id.clone(), label.clone(), detail.clone(), None, glyph(IconName::Clock)),
+                (None, None) => {
+                    let query = self.query.trim();
+                    (format!("{SEARCH_ROW}{query}").into(), format!("Search sessions for \u{2018}{query}\u{2019}").into(), "Titles and transcripts".into(), None, glyph(IconName::Search))
+                }
+            },
             PaletteRows::Plain(rows) => {
                 let (id, label, detail) = rows.get(at)?.clone();
                 let icon = if self.kind == PaletteKind::Fork { IconName::Git } else { IconName::Clock };
@@ -176,6 +191,28 @@ pub(crate) fn filter_commands(query: &str, provider: Option<crate::providers::Pr
     command_matches(&offered, query).into_iter().map(|at| offered[at]).collect()
 }
 
+/// ⌘K's rows for `query`: the matching commands, then up to
+/// [`COMMAND_SESSIONS`] sessions whose title holds it, then the search row
+/// (index `commands + sessions`) — sessions and the search row only for a
+/// query. Indexes run commands first, then sessions, then the search row.
+fn command_palette_matches(commands: &[Command], sessions: &[(SharedString, SharedString, SharedString)], query: &str) -> Vec<usize> {
+    let mut out = command_matches(commands, query);
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return out;
+    }
+    out.extend(
+        sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, label, _))| label.to_lowercase().contains(&needle))
+            .take(COMMAND_SESSIONS)
+            .map(|(at, _)| commands.len() + at),
+    );
+    out.push(commands.len() + sessions.len());
+    out
+}
+
 /// The Projects palette's filter: both sections narrowed by name and path,
 /// the Add section to the first [`RECENT_WORKSPACES`] that match.
 fn project_matches(rows: &[ProjectRow], query: &str) -> Vec<usize> {
@@ -209,7 +246,7 @@ impl PickerDelegate for PaletteDelegate {
     fn update_matches(&mut self, query: &str) {
         self.query = query.to_owned();
         self.matches = match &self.rows {
-            PaletteRows::Commands(commands) => command_matches(commands, query),
+            PaletteRows::Commands(commands, sessions) => command_palette_matches(commands, sessions, query),
             PaletteRows::Projects(rows) => project_matches(rows, query),
             PaletteRows::Plain(rows) => (0..rows.len()).collect(),
             PaletteRows::Search { rows, .. } => (0..rows.len()).collect(),
@@ -281,7 +318,23 @@ impl PickerDelegate for PaletteDelegate {
 
     fn render_picker(&self, rows: Vec<PaletteItem>, frame: PickerFrame, _window: &mut Window, cx: &mut Context<PaletteView>) -> AnyElement {
         let (placeholder, sections): (SharedString, Vec<PaletteSection>) = match self.kind {
-            PaletteKind::Commands => ("Every command in this build".into(), vec![PaletteSection::new("Commands", rows)]),
+            PaletteKind::Commands => {
+                // The matches run commands, sessions, then the search row:
+                // the sections keep that order, so the keyboard's row is
+                // the one drawn.
+                let (mut commands, mut sessions, mut search) = (Vec::new(), Vec::new(), Vec::new());
+                for item in rows {
+                    if item.id.starts_with("s:") {
+                        sessions.push(item);
+                    } else if item.id.starts_with(SEARCH_ROW) {
+                        search.push(item);
+                    } else {
+                        commands.push(item);
+                    }
+                }
+                let sections = vec![PaletteSection::new("Commands", commands), PaletteSection::new("Sessions", sessions), PaletteSection::new("Search", search)];
+                ("Every command in this build".into(), sections)
+            }
             PaletteKind::Resume => ("Resume a session in this workspace".into(), vec![PaletteSection::new("Sessions", rows)]),
             PaletteKind::Fork => ("Pick a completed turn to branch from".into(), vec![PaletteSection::new("Fork from", rows)]),
             PaletteKind::Projects => {
@@ -417,6 +470,15 @@ impl Harness {
                         .into_iter()
                         .filter(|command| provider.is_none_or(|id| command.offered_on(id)))
                         .filter(|command| *command != Command::Skills || skills)
+                        .collect(),
+                    // Every session the sidebar lists, newest first: the
+                    // query picks the titles that hold it.
+                    self.visible_sessions(cx)
+                        .iter()
+                        .map(|entry| {
+                            let project = self.badge_of(entry, cx).unwrap_or_default();
+                            (format!("s:{}", entry.id).into(), entry.label.clone().into(), project.into())
+                        })
                         .collect(),
                 )
             }
@@ -628,6 +690,28 @@ pub(crate) fn tilde_root(root: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 8.5 (F-045): ⌘K with "notion" said "Nothing matches" while a
+    /// session's title held it. It lists that session, then "Search
+    /// sessions for ‘notion’"; with no query it lists commands only.
+    #[test]
+    fn the_command_palette_lists_matching_sessions_then_search() {
+        let commands = vec![Command::Compact, Command::RightBrowser];
+        let sessions: Vec<(SharedString, SharedString, SharedString)> = vec![
+            ("s:a".into(), "Open Source Notion Alternatives".into(), "notes".into()),
+            ("s:b".into(), "Git rebase vs merge".into(), "notes".into()),
+        ];
+        let rows = PaletteRows::Commands(commands.clone(), sessions.clone());
+        let mut delegate = PaletteDelegate::new(PaletteKind::Commands, rows, false);
+        delegate.update_matches("notion");
+        let ids: Vec<String> = delegate.ids().iter().map(|id| id.to_string()).collect();
+        assert_eq!(ids, ["s:a", "search:notion"], "the titled session, then the search row");
+        let (_, label, ..) = delegate.row(1).expect("the search row");
+        assert_eq!(label.as_ref(), "Search sessions for \u{2018}notion\u{2019}");
+        delegate.update_matches("");
+        assert_eq!(delegate.match_count(), commands.len(), "no query: commands only");
+        assert_eq!(command_palette_matches(&commands, &sessions, "  "), vec![0, 1]);
+    }
 
     fn project(id: &str, add: bool, name: &str) -> ProjectRow {
         ProjectRow { id: id.into(), add, name: name.into(), path: format!("/w/{name}"), context: format!("/w/{name}"), count: 0 }

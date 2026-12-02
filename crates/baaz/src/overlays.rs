@@ -293,6 +293,10 @@ pub struct Overlays {
     /// the session it searches ([`crate::session::find`]). `None` while
     /// closed — the transcript's frame then reads no marks at all.
     pub(crate) transcript_find: Option<gpui::Entity<crate::session::find::TranscriptFind>>,
+    /// A search pick's query waiting for its session to land (docs/90 8.5):
+    /// (session id, query). The landing seeds that session's find bar; a
+    /// later pick replaces it, and the session leaving the list drops it.
+    pub(crate) pending_find: Option<(String, String)>,
 }
 
 /// A shell menu's anchor ([`Overlays::note_anchor`]).
