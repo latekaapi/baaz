@@ -191,7 +191,7 @@ pub(crate) struct OwnFiles {
     /// What changed since the session began: "Also changed", unticked.
     pub also: Vec<String>,
     /// What was changed outside the agent's turns: one under "This session"
-    /// says "you also edited this".
+    /// says "your edits too".
     pub both: std::collections::HashSet<String>,
 }
 

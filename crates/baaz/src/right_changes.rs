@@ -1596,7 +1596,7 @@ pub(crate) fn changes_screen(
                     this.toggle_change_row(&r1, &c1, cx);
                 }));
                 if both.contains(&change.path) {
-                    row = row.note("you also edited this");
+                    row = row.note("your edits too");
                 }
                 if change.change != ChangeKind::Deleted {
                     row = row.on_open_file(cx.listener(move |_, _, _, cx| {
