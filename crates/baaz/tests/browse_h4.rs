@@ -157,8 +157,8 @@ fn toolbar_roles_and_labels() {
     // labelled 'Open in Browse' (agentic-ui page.rs), routed here.
     let browser = browser_source();
     assert!(
-        browser.contains("WebviewIntent::OpenInBrowse => self.carry_session_tab_to_browse(window, cx)"),
-        "the page's Open in Browse carries the session's page into Browse"
+        browser.contains("WebviewIntent::OpenInBrowse => self.open_page_in_browse(window, cx)"),
+        "the page's Open in Browse opens its address in Browse (docs/90 12.7)"
     );
 }
 
