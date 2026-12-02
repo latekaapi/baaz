@@ -442,8 +442,6 @@ fn app_is_active() -> bool {
     }
 }
 
-/// Set the Dock icon's badge to `count`, or clear it at zero. Tests and
-/// deterministic captures never touch the Dock.
 /// Ask macOS for permission to post notifications, at launch.
 ///
 /// gpui asks only as it posts the first notification, and macOS drops a
@@ -534,6 +532,8 @@ pub(crate) fn refresh_authorization() {
     }
 }
 
+/// Set the Dock icon's badge to `count`, or clear it at zero. Tests and
+/// deterministic captures never touch the Dock.
 fn set_dock_badge(count: usize) {
     if cfg!(all(test, feature = "probe")) || crate::runtime::captures() {
         return;
