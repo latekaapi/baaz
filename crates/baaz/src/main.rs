@@ -119,6 +119,7 @@ mod resize;
 mod right;
 mod right_changes;
 mod right_files;
+mod agent_checks;
 mod project_run;
 mod right_page;
 mod right_pr;

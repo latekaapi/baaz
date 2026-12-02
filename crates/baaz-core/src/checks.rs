@@ -36,13 +36,19 @@ impl Check {
     }
 }
 
+/// The check the folder's `.baaz/project.toml` declares. Anyone who can
+/// write there decides it, so Baaz shows it to the person before it runs
+/// (docs/90 12.9).
+pub fn declared(folder: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(folder.join(".baaz/project.toml")).ok()?;
+    toml_string(&config, "check").or_else(|| toml_string(&config, "test"))
+}
+
 /// Find the folder's check (see the module doc).
 pub fn detect(folder: &Path) -> Check {
     let read = |name: &str| std::fs::read_to_string(folder.join(name)).ok();
-    if let Some(config) = read(".baaz/project.toml") {
-        if let Some(check) = toml_string(&config, "check").or_else(|| toml_string(&config, "test")) {
-            return Check::Command(check);
-        }
+    if let Some(check) = declared(folder) {
+        return Check::Command(check);
     }
     if let Some(package) = read("package.json") {
         let has_test = serde_json::from_str::<serde_json::Value>(&package)

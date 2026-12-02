@@ -145,7 +145,7 @@ fn a_writer_gets_its_own_worktree_and_its_reviewer_reads_it_read_only(cx: &mut g
     cleanup(&root, state);
 }
 
-fn worker_of(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, task: &str) -> String {
+pub(super) fn worker_of(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, task: &str) -> String {
     vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.iter().find(|(_, t)| t.as_str() == task).map(|(w, _)| w.clone()).expect("a worker"))
 }
 
@@ -163,7 +163,7 @@ pub(super) fn settle(vc: &mut gpui::VisualTestContext) {
     vc.run_until_parked();
 }
 
-fn commit_in(folder: &str, file: &str, text: &str) {
+pub(super) fn commit_in(folder: &str, file: &str, text: &str) {
     let dir = std::path::Path::new(folder);
     std::fs::write(dir.join(file), text).unwrap();
     super::checkpoints::git(dir, &["add", "-A"]);
@@ -182,6 +182,7 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     // The project's own check: always passes once there is a commit.
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
     super::checkpoints::git(&root, &["add", "-A"]);
     super::checkpoints::git(&root, &["commit", "-qm", "check"]);
     let (factory, sent) = recording_factory_numbered(true);
@@ -297,6 +298,7 @@ fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
     super::checkpoints::git(&root, &["add", "-A"]);
     super::checkpoints::git(&root, &["commit", "-qm", "check"]);
     let (factory, sent) = recording_factory_numbered(true);
@@ -578,6 +580,7 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
     super::checkpoints::git(&root, &["add", "-A"]);
     super::checkpoints::git(&root, &["commit", "-qm", "check"]);
     let (factory, sent) = recording_factory_numbered(true);
@@ -664,6 +667,7 @@ fn task_land_merges_passed_work_and_stops_at_a_conflict(cx: &mut gpui::TestAppCo
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
     super::checkpoints::git(&root, &["add", "-A"]);
     super::checkpoints::git(&root, &["commit", "-qm", "check"]);
     let (factory, _) = recording_factory_numbered(true);
@@ -712,6 +716,7 @@ fn task_land_stops_on_the_persons_files_and_can_land_without_them(cx: &mut gpui:
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
     std::fs::write(root.join("style.css"), "base\n").unwrap();
     super::checkpoints::git(&root, &["add", "-A"]);
     super::checkpoints::git(&root, &["commit", "-qm", "check"]);
@@ -793,6 +798,8 @@ fn three_sessions_then_land_and_push(cx: &mut gpui::TestAppContext) {
         vc.run_until_parked();
         sessions.push(opened.borrow_mut().take().expect("opened").expect("a session"));
     }
+    // Full access: the check is not asked about (12.9).
+    super::agent_limits::set_mode(&baaz, vc, &lead, aui_protocol::PermissionMode::AllowAll);
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_watch", serde_json::json!({"sessions": sessions, "check": "true"})));
     let tasks: Vec<String> = out["result"]["watching"].as_array().unwrap().iter().map(|t| t["task"].as_str().unwrap().to_owned()).collect();
     assert_eq!(tasks.len(), 3, "{out}");

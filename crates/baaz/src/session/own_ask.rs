@@ -1,6 +1,7 @@
 //! Baaz's own approval for what an agent sends through Baaz's terminal
 //! tools (docs/90 11.8, F-125; 12.1, A-01), and to other sessions (12.3,
-//! A-03: [`SessionRuntime::ask_message`]).
+//! A-03: [`SessionRuntime::ask_message`]), and for the commands Baaz runs to
+//! check work (12.9: [`crate::agent_checks`]).
 //!
 //! The dock's shell is the person's own: no provider's sandbox, judge or
 //! approval covers what `terminal_run` and `terminal_send` type there. In
@@ -19,7 +20,7 @@ use aui_protocol::{ApprovalBodyKind, ApprovalState, Block, Delta, PermissionMode
 
 use super::*;
 use crate::providers::ExternalApproval;
-use crate::terminal::service::{AskKind, AskReply};
+use crate::terminal::service::{AskKind, AskReply, Runs};
 use provider::shell_guard::Push;
 
 /// The prefix of a Baaz card's approval id: what tells its answer from one
@@ -28,12 +29,17 @@ const OWN_PREFIX: &str = "baaz-ask-";
 
 impl AskKind {
     /// What the card says of `command`.
-    fn question(self, command: &str) -> Question {
+    fn question(self, command: &str, runs: Runs) -> Question {
         let (reason, headline, allows) = match self {
             AskKind::Command => ("Baaz's terminal is your own shell: this runs with your access to this Mac.", "Run a command in the terminal?", Some(Allowed::Command)),
             AskKind::Push(Push::Plain) => (Push::Plain.reason(), "Send work to a remote?", Some(Allowed::Push)),
             AskKind::Push(Push::Force) => (Push::Force.reason(), "Replace or delete work on a remote?", None),
         };
+        if runs == Runs::Check {
+            let reason = if self == AskKind::Command { "Baaz runs this itself to check the agent's work, with your access to this Mac." } else { reason };
+            let headline = if self == AskKind::Command { "Run a command to check the work?" } else { headline };
+            return Question::check(command, reason, headline, allows, "the check was not run and no task was made");
+        }
         Question {
             tool: "terminal_run",
             body: ApprovalBodyKind::Command,
@@ -55,6 +61,16 @@ pub(crate) enum Allowed {
     Push,
     /// Messages to session `to`, while it has `mode`.
     Message { to: String, mode: PermissionMode },
+    /// This command, as a project's declared check: agreed to with Once, for
+    /// the project remembers it ([`crate::project_run::Declared::Check`]).
+    ProjectCheck(String),
+}
+
+impl Allowed {
+    /// Whether one yes stands for the rest, with no "This session" to press.
+    fn by_one_yes(&self) -> bool {
+        matches!(self, Allowed::ProjectCheck(_))
+    }
 }
 
 /// One card of Baaz's own.
@@ -70,6 +86,13 @@ pub(crate) struct Question {
     allows: Option<Allowed>,
     /// What the agent hears did not happen when the answer is no.
     undone: &'static str,
+}
+
+impl Question {
+    /// One about a command Baaz itself would run.
+    fn check(command: &str, reason: &str, headline: &str, allows: Option<Allowed>, undone: &'static str) -> Self {
+        Self { tool: "check", body: ApprovalBodyKind::Command, line: command.trim().to_owned(), reason: reason.to_owned(), headline: headline.to_owned(), allows, undone }
+    }
 }
 
 /// A session's own cards waiting on the person, and what the person allowed
@@ -106,13 +129,20 @@ impl SessionRuntime {
     /// An agent's terminal command: run it, or ask first.
     /// `lead_allows`: the person allowed its lead's terminal commands, which
     /// covers a worker's.
-    pub(crate) fn ask_terminal(&mut self, kind: AskKind, command: &str, lead_allows: bool, reply: AskReply, cx: &mut Context<Self>) {
+    pub(crate) fn ask_terminal(&mut self, kind: AskKind, command: &str, runs: Runs, lead_allows: bool, reply: AskReply, cx: &mut Context<Self>) {
         // A provider with no modes of its own (ACP) asks for every act tool.
         let has_modes = crate::providers::capability_state(self.provider_kind(), provider::Capability::SessionConfig).allows_attempt();
         if self.mode() != PermissionMode::OnRequest || !has_modes || (kind == AskKind::Command && lead_allows) {
             return reply(Ok(None));
         }
-        self.ask_person(kind.question(command), reply, cx);
+        self.ask_person(kind.question(command, runs), reply, cx);
+    }
+
+    /// docs/90 12.9: the check `.baaz/project.toml` declares, new or changed
+    /// since the person agreed to one, whatever the session's mode (F-163).
+    pub(crate) fn ask_declared_check(&mut self, command: &str, reply: AskReply, cx: &mut Context<Self>) {
+        let reason = format!("This is the check {} asks for. Baaz asks once, and again if it changes.", baaz_core::worktrees::PROJECT_FILE);
+        self.ask_person(Question::check(command, &reason, "Run this project's check?", Some(Allowed::ProjectCheck(command.to_owned())), "the check was not run"), reply, cx);
     }
 
     /// docs/90 12.3: an agent's message to the session shown as `title`
@@ -141,7 +171,7 @@ impl SessionRuntime {
         let mut deny = provider::ApprovalAnswer::Deny.choice("deny");
         deny.accepts_feedback = false;
         let mut choices = vec![provider::ApprovalAnswer::Once.choice("once"), deny];
-        if question.allows.is_some() {
+        if question.allows.as_ref().is_some_and(|allows| !allows.by_one_yes()) {
             choices.insert(1, provider::ApprovalAnswer::ThisSession.choice("session"));
         }
         let options = provider::ApprovalOption::of_choices(&choices);
@@ -197,7 +227,8 @@ impl SessionRuntime {
             reply(Err(format!("the person said no to this: {undone}. Ask them before trying it again.")));
         } else {
             let for_session = choice == "session" && allows.is_some();
-            if for_session {
+            let stands = for_session || allows.as_ref().is_some_and(Allowed::by_one_yes);
+            if stands {
                 self.own_asks.allowed.extend(allows.clone());
             }
             self.settle_own_card(approval_id, ApprovalState::Approving, cx);
@@ -218,10 +249,10 @@ impl SessionRuntime {
         }
         cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         // "This session" answers the same question already waiting beside it.
-        if choice == "session" && allows.is_some() {
+        if allows.as_ref().is_some_and(|allows| choice == "session" || (allows.by_one_yes() && choice != "deny")) {
             let same: Vec<String> = self.own_asks.waiting.iter().filter(|(_, other)| other.allows == allows).map(|(id, _)| id.clone()).collect();
             for id in same {
-                self.decide_own(&id, "session", cx);
+                self.decide_own(&id, choice, cx);
             }
         }
         true
@@ -256,6 +287,6 @@ impl crate::app::Harness {
         };
         let leads = std::iter::successors(self.terminal_service.worker_lead(&ask.session), |lead| self.terminal_service.worker_lead(lead));
         let lead_allows = leads.take(baaz_core::tasks::MAX_DEPTH as usize).any(|lead| runtime(&lead, cx).is_some_and(|rt| rt.read(cx).allows_terminal()));
-        caller.update(cx, |rt, cx| rt.ask_terminal(ask.kind, &ask.command, lead_allows, ask.reply, cx));
+        caller.update(cx, |rt, cx| rt.ask_terminal(ask.kind, &ask.command, ask.runs, lead_allows, ask.reply, cx));
     }
 }

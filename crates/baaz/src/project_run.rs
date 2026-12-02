@@ -188,6 +188,8 @@ pub(crate) enum Declared {
     Run,
     /// A new worktree's `setup` (F-163).
     Setup,
+    /// The `check` (or `test`) Baaz runs on finished work (docs/90 12.9).
+    Check,
 }
 
 impl Declared {
@@ -195,6 +197,7 @@ impl Declared {
         crate::store::support_dir().join(match self {
             Self::Run => "run-commands.json",
             Self::Setup => "setup-commands.json",
+            Self::Check => "check-commands.json",
         })
     }
 

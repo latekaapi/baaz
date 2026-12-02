@@ -156,7 +156,35 @@ impl Harness {
         });
     }
 
+    /// Run the goal's check: one the person named at once; the project's,
+    /// which its file may declare, once they have agreed to it (docs/90
+    /// 12.9). Not agreed, the goal needs them.
     fn run_goal_check(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, command: String, workspace: String, cx: &mut Context<Self>) {
+        if !goal.project_check {
+            return self.run_agreed_goal_check(runtime, goal, command, workspace, cx);
+        }
+        let agreed = self.project_check(goal.session.clone(), std::path::PathBuf::from(&workspace), cx);
+        cx.spawn(async move |this, cx| {
+            let agreed = agreed.await;
+            let _ = this.update(cx, |this, cx| {
+                if runtime.read(cx).goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
+                    return;
+                }
+                match agreed {
+                    Ok(baaz_core::checks::Check::Command(command)) => this.run_agreed_goal_check(runtime, goal, command, workspace, cx),
+                    // The check went while the person was asked.
+                    Ok(baaz_core::checks::Check::Parse) => runtime.update(cx, |rt, cx| rt.judge_by_person(cx)),
+                    Err(_) => {
+                        let reason = "The project's check needs your yes before Baaz runs it. Resume to be asked again.".to_owned();
+                        runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Blocked, None, Some(reason), None, cx));
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn run_agreed_goal_check(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, command: String, workspace: String, cx: &mut Context<Self>) {
         let run = command.clone();
         let work = move || baaz_core::checks::run(std::path::Path::new(&workspace), &run, CHECK_DEADLINE);
         self.wire_call(cx, work, move |_, outcome, cx| {

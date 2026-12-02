@@ -4,7 +4,7 @@
 use super::checkpoints::{cleanup, folder, session_with};
 use super::undo::{pane_call, recording_factory_numbered, reply};
 use super::*;
-use crate::terminal::service::{AskKind, TerminalAsk};
+use crate::terminal::service::{AskKind, Runs, TerminalAsk};
 
 type Typed = std::sync::mpsc::Receiver<Result<Option<futures::channel::oneshot::Sender<i32>>, String>>;
 
@@ -30,7 +30,7 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
     let ask = |vc: &mut gpui::VisualTestContext, session: &str, kind: AskKind| -> Typed {
         let (tx, rx) = std::sync::mpsc::channel();
         let reply = Box::new(move |answer| drop(tx.send(answer)));
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.terminal_ask(TerminalAsk { session: session.to_owned(), kind, command: "npm test".into(), reply }, cx)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.terminal_ask(TerminalAsk { session: session.to_owned(), kind, command: "npm test".into(), runs: Runs::Terminal, reply }, cx)));
         vc.run_until_parked();
         rx
     };
@@ -274,4 +274,198 @@ fn an_hour_moves_with_the_clock() {
     assert_eq!(hourly.room(&"another".to_owned(), 1, 0), Ok(()));
     hourly.forget(|key| key == "s");
     assert_eq!(hourly.room(&key, 1, 60 * minute), Ok(()));
+}
+
+fn cards(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Vec<(String, String)> {
+    let runtime = runtime_of(baaz, vc, id);
+    vc.update(|_, cx| runtime.read(cx).pending_external_approvals().iter().map(|ask| (ask.0.clone(), ask.1.clone())).collect())
+}
+
+fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, choice: &str) {
+    let card = cards(baaz, vc, id).first().cloned().expect("a card").0;
+    let runtime = runtime_of(baaz, vc, id);
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(card, choice.into(), None, cx)));
+    vc.run_until_parked();
+}
+
+/// docs/90 12.9 (a): a check an agent supplies is asked about where it was
+/// supplied, before any task is made — as a terminal command is, so a push in
+/// it has a push's card, an install is refused, and "This session" is one
+/// answer for both — and runs for that task without asking again. Full
+/// access asks nothing, and a check nobody runs is not asked about.
+#[gpui::test]
+fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::PermissionMode::{AllowAll, OnRequest};
+    let state = lane_state("agent-check");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    set_mode(&baaz, vc, &lead, OnRequest);
+    let marker = state.2.join("check-ran");
+    let check = format!("echo x >> '{}'", marker.display());
+    let delegate = |vc: &mut gpui::VisualTestContext, check: &str, role: &str| {
+        let waits = pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Build it", "provider": "codex", "role": role, "check": check}));
+        vc.run_until_parked();
+        waits
+    };
+    let tasks = || crate::db::call(crate::db::path(), |db| crate::db::tasks::load_all(&db.conn).unwrap().len()).unwrap();
+    let waits = delegate(vc, &check, "writer");
+    assert_eq!((cards(&baaz, vc, &lead).len(), tasks()), (1, 0), "asked before anything is made");
+    answer(&baaz, vc, &lead, "deny");
+    let why = refusal(&reply(&waits));
+    assert!(why.contains("said no") && why.contains("no task was made"), "{why}");
+    assert_eq!(tasks(), 0);
+    // Installs: refused, nobody asked.
+    let why = refusal(&reply(&delegate(vc, "true && claude --debug plugin install x", "writer")));
+    assert!(why.contains("skills_add") && cards(&baaz, vc, &lead).is_empty(), "{why}");
+    // A reviewer's is never run.
+    assert_eq!(reply(&delegate(vc, &check, "reviewer"))["ok"], true);
+    // Once: for this task, however often it runs.
+    let waits = delegate(vc, &check, "writer");
+    answer(&baaz, vc, &lead, "once");
+    let out = reply(&waits);
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(!marker.exists(), "agreed to, not run yet");
+    let task = out["result"]["task"].as_str().expect("a task").to_owned();
+    super::orchestra::settle(vc);
+    let worker = super::orchestra::worker_of(&baaz, vc, &task);
+    super::orchestra::commit_in(super::orchestra::status_of(&task).worktree.as_deref().expect("a worktree"), "a.txt", "a");
+    let out = reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})));
+    assert_eq!(out["ok"], true, "{out}");
+    super::orchestra::settle(vc);
+    assert_eq!(super::orchestra::status_of(&task).status, baaz_core::tasks::Status::Passed);
+    assert!(marker.exists() && cards(&baaz, vc, &lead).is_empty(), "run, unasked");
+    // Once was that task's; another asks, by session_watch too.
+    let waits = delegate(vc, &check, "writer");
+    assert_eq!(cards(&baaz, vc, &lead).len(), 1);
+    answer(&baaz, vc, &lead, "deny");
+    refusal(&reply(&waits));
+    let peer = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Look", "title": "peer"})))["result"]["session"].as_str().expect("a session").to_owned();
+    vc.run_until_parked();
+    let before = tasks();
+    let watch = |vc: &mut gpui::VisualTestContext, check: &str| {
+        let waits = pane_call(&baaz, vc, &lead, &root, "session_watch", serde_json::json!({"sessions": [peer], "check": check}));
+        vc.run_until_parked();
+        waits
+    };
+    let waits = watch(vc, "make check");
+    assert_eq!((cards(&baaz, vc, &lead).len(), tasks()), (1, before));
+    // This session is the terminal's too, and frees no push.
+    answer(&baaz, vc, &lead, "session");
+    assert_eq!(reply(&waits)["ok"], true);
+    let runtime = runtime_of(&baaz, vc, &lead);
+    assert!(vc.update(|_, cx| runtime.read(cx).allows_terminal()));
+    let waits = watch(vc, "make check && git push --force");
+    assert!(cards(&baaz, vc, &lead)[0].1.contains("remote"), "a push's card: {:?}", cards(&baaz, vc, &lead));
+    answer(&baaz, vc, &lead, "deny");
+    refusal(&reply(&waits));
+    // Full access.
+    set_mode(&baaz, vc, &lead, AllowAll);
+    assert_eq!(reply(&watch(vc, "git push"))["ok"], true, "asks nothing");
+    cleanup(&root, state);
+}
+
+/// docs/90 12.9 (a), F-163: a check `.baaz/project.toml` declares where the
+/// work is — the worker could have written it — is shown to the person once,
+/// in the lead, in any mode; unagreed it does not run and the task says why;
+/// agreed it runs unasked until it changes.
+#[gpui::test]
+fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("declared-check");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    set_mode(&baaz, vc, &lead, aui_protocol::PermissionMode::AllowAll);
+    let marker = state.2.join("declared-ran");
+    let runs = || std::fs::read_to_string(&marker).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    // A worker that writes `says` as the project's check and reports.
+    let work = |vc: &mut gpui::VisualTestContext, says: &str| {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Build it", "provider": "codex"})));
+        let task = out["result"]["task"].as_str().expect("a task").to_owned();
+        super::orchestra::settle(vc);
+        let folder = super::orchestra::status_of(&task).worktree.expect("a worktree");
+        std::fs::create_dir_all(std::path::Path::new(&folder).join(".baaz")).expect("a folder");
+        super::orchestra::commit_in(&folder, ".baaz/project.toml", &format!("check = \"echo {says} >> '{}'\"\n", marker.display()));
+        let worker = super::orchestra::worker_of(&baaz, vc, &task);
+        assert_eq!(reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})))["ok"], true);
+        super::orchestra::settle(vc);
+        task
+    };
+    use baaz_core::tasks::Status;
+    let first = work(vc, "one");
+    assert_eq!(cards(&baaz, vc, &lead).len(), 1, "asked in the lead, in Full access too");
+    answer(&baaz, vc, &lead, "deny");
+    super::orchestra::settle(vc);
+    let task = super::orchestra::status_of(&first);
+    assert_eq!(task.status, Status::NeedsYou);
+    assert!(task.verdict.expect("a verdict")["environment"].as_str().unwrap_or_default().contains("has not agreed"));
+    assert!(runs().is_empty());
+    let second = work(vc, "one");
+    answer(&baaz, vc, &lead, "once");
+    super::orchestra::settle(vc);
+    assert_eq!((super::orchestra::status_of(&second).status, runs()), (Status::Passed, vec!["one".to_owned()]));
+    let third = work(vc, "one");
+    assert_eq!((super::orchestra::status_of(&third).status, runs().len(), cards(&baaz, vc, &lead).len()), (Status::Passed, 2, 0), "agreed to");
+    work(vc, "two");
+    assert_eq!((runs().len(), cards(&baaz, vc, &lead).len()), (2, 1), "changed: asked again");
+    cleanup(&root, state);
+}
+
+/// docs/90 12.9 (b): a session an agent opened opens another in a turn the
+/// person's own message started there, and in no other: not a wake, another
+/// session's message, a goal's turn, or one the provider started itself,
+/// whatever joins it later. The hour's limit counts them.
+#[gpui::test]
+fn an_opened_session_opens_another_when_the_person_asks_there(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Delta, Turn, TurnMeta};
+    let state = lane_state("person-asks-there");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let child = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Look", "title": "child"})))["result"]["session"].as_str().expect("a session").to_owned();
+    vc.run_until_parked();
+    let runtime = runtime_of(&baaz, vc, &child);
+    let fold = |vc: &mut gpui::VisualTestContext, deltas: Vec<Delta>| {
+        let session_id = Some(child.clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id, deltas }], cx)));
+        vc.run_until_parked();
+    };
+    let user = |id: &str, text: &str| Delta::TurnStarted { turn: Turn::User { id: id.into(), text: text.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } };
+    let agent = |id: &str| Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } };
+    let open = |vc: &mut gpui::VisualTestContext| {
+        let out = reply(&pane_call(&baaz, vc, &child, &root, "session_new", serde_json::json!({"prompt": "Part", "title": "part"})));
+        vc.run_until_parked();
+        out
+    };
+    let session = baaz_core::origin::from_session("lead", &lead, "Open three more.");
+    // The turn its prompt started, echoed and over.
+    fold(vc, vec![user("echo", &session), agent("turn-echo"), Delta::TurnFinished { turn_id: "turn-echo".into(), meta: TurnMeta::default() }]);
+    let starts: Vec<(&str, Option<String>, bool)> = vec![
+        ("the person", Some("Open a session for the docs.".into()), true),
+        ("another session", Some(session.clone()), false),
+        ("its lead", Some(baaz_core::origin::from_lead(&lead, "Open three more.")), false),
+        ("a watch's notice", Some(baaz_core::origin::from_baaz("\"x\" finished.")), false),
+        ("a goal", Some("Keep going until the goal is met: all done".into()), false),
+        ("the provider itself", None, false),
+        ("the person again", Some("And one for the tests.".into()), true),
+    ];
+    for (n, (who, text, may)) in starts.into_iter().enumerate() {
+        let id = format!("turn-{n}");
+        let mut deltas: Vec<Delta> = text.iter().map(|text| user(&format!("user-{n}"), text)).collect();
+        deltas.push(agent(&id));
+        deltas.push(Delta::BlockAdded { turn_id: id.clone(), block: aui_protocol::Block::Text { text: "Right.".into(), streaming: false } });
+        fold(vc, deltas);
+        // Someone else joins it: whose turn it is stays.
+        fold(vc, vec![user(&format!("joined-{n}"), if may { &session } else { "Yes, go on." })]);
+        let out = open(vc);
+        assert_eq!(out["ok"], may, "{who}: {out}");
+        fold(vc, vec![agent(&format!("{id}-after")), Delta::TurnFinished { turn_id: format!("{id}-after"), meta: TurnMeta::default() }, Delta::TurnFinished { turn_id: id, meta: TurnMeta::default() }]);
+        assert_eq!(open(vc)["ok"], false, "{who}: no turn runs");
+    }
+    // The hour counts them.
+    fold(vc, vec![user("user-x", "Open many."), agent("turn-x")]);
+    let opened = (0..10).take_while(|_| open(vc)["ok"] == true).count();
+    assert_eq!(opened, crate::orchestra::OPENS_AN_HOUR - 2);
+    assert!(refusal(&open(vc)).contains("in the last hour"));
+    cleanup(&root, state);
 }

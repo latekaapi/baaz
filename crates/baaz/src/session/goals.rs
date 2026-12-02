@@ -83,6 +83,23 @@ pub(crate) fn typed(text: &str) -> Option<Typed> {
 }
 
 impl SessionRuntime {
+    /// docs/90 12.9: whether the running turn was started by the person's own
+    /// message: the one right above its first words — every one, where several
+    /// stand there together — and neither framed as someone else's ([`baaz_core::origin::parse`]: a wake, a notice, a
+    /// lead's or another session's) nor one a goal sends. A turn the provider
+    /// started by itself has none above it. What joins the turn later, from
+    /// anyone, changes nothing.
+    pub(crate) fn turn_is_the_persons(&self) -> bool {
+        let (Some(running), Some(session)) = (&self.running, self.session()) else { return false };
+        let Some(first) = session.turns.iter().position(|turn| turn.id() == running.turn_id) else { return false };
+        let mut above = session.turns[..first].iter().rev().map_while(|turn| match turn {
+            aui_protocol::Turn::User { text, .. } => Some(text),
+            aui_protocol::Turn::Assistant { .. } => None,
+        });
+        let theirs = |text: &String| baaz_core::origin::parse(text).is_none() && !is_goal_message(text);
+        above.next().is_some_and(theirs) && above.all(theirs)
+    }
+
     /// The person's message, sent: an explicit form in the typed words sets
     /// the goal ([`baaz_core::goals::detect`], docs/90 3.1, 12.4), a less
     /// certain one or a possible end offers the chip (15.1). `text` is the

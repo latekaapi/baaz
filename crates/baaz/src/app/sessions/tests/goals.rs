@@ -36,6 +36,7 @@ fn finish_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestConte
 fn with_check(root: &std::path::Path, command: &str) {
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), format!("check = \"{command}\"\n")).unwrap();
+    crate::project_run::Declared::Check.agree(root, command).unwrap();
 }
 
 /// 15.1 + 15.3: "until" sets a native goal naming the check; the first
@@ -1072,4 +1073,40 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
         assert_eq!(pill.check.as_deref(), Some(crate::session::goals::PAUSE_REFUSED));
         cleanup(&root, state);
     }
+}
+
+/// docs/90 12.9: the check a project's file declares is an agent's to
+/// write: the person's goal on "the tests pass" runs it only once they have
+/// agreed to it, and needs them when they say no; a command they name in the
+/// goal themselves runs at once.
+#[gpui::test]
+fn a_goal_asks_about_a_declared_check_and_never_about_the_persons_own(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("goal-declared-check");
+    let root = folder(&state.2, true);
+    with_check(&root, "true");
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, _session) = session_with(cx, &root, factory);
+    let rt = runtime_of(&baaz, vc);
+    // Changed since.
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"touch ran.txt\"\n").unwrap();
+    let waiting = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| rt.read(cx).pending_external_approvals().iter().map(|ask| ask.0.clone()).collect::<Vec<_>>());
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Keep going until the tests pass.".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 1, "Done.");
+    let ask = waiting(vc).pop().expect("a card");
+    assert!(!root.join("ran.txt").exists() && goal_of(&rt, vc).state == GoalState::Running);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.decide_approval(ask, "deny".into(), None, cx)));
+    vc.run_until_parked();
+    assert!(!root.join("ran.txt").exists());
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Blocked, "it needs them");
+    // Their own words name this one.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Keep going until `touch mine.txt` passes.".into(), cx)));
+    vc.run_until_parked();
+    finish_turn(&rt, vc, 2, "Done.");
+    assert!(waiting(vc).is_empty(), "no card for the person's own");
+    assert!(root.join("mine.txt").exists());
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Met);
+    cleanup(&root, state);
 }

@@ -414,7 +414,17 @@ pub struct TerminalAsk {
     pub kind: AskKind,
     /// The command line, as the terminal would run it.
     pub command: String,
+    pub runs: Runs,
     pub reply: AskReply,
+}
+
+/// What would run the command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runs {
+    /// The terminal, as typed there.
+    Terminal,
+    /// Baaz itself, to check an agent's work (docs/90 12.9).
+    Check,
 }
 
 /// The answer to a [`TerminalAsk`]: type it — told the command's exit code
@@ -1872,7 +1882,7 @@ impl TerminalService {
             shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
             let _ = shared.wake.unbounded_send(());
         });
-        hook(cx, TerminalAsk { session, kind, command, reply });
+        hook(cx, TerminalAsk { session, kind, command, runs: Runs::Terminal, reply });
     }
 
     fn close(&self, root: &Path, params: &Value, cx: &mut App) -> Result<Value, String> {
@@ -4410,7 +4420,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(callers, vec!["terminal/service.rs"], "the two tools that type for an agent, nothing else");
+        callers.sort();
+        assert_eq!(callers, ["agent_checks.rs", "agent_checks.rs", "terminal/service.rs"], "what types or runs a check for an agent, nothing else");
         let service = std::fs::read_to_string(src.join("terminal/service.rs")).expect("service reads");
         let body = &service[service.find("    fn execute(").expect("execute")..service.find("    /// What `job` would type").expect("typed_in")];
         assert!(body.contains("self.owner_config_line("), "checked before a tool runs");

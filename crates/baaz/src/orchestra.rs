@@ -60,7 +60,8 @@ pub(crate) struct Orchestra {
     /// when its open lands or fails.
     opening: HashMap<String, Vec<Opened>>,
     /// docs/90 12.3 (A-03): the sessions an agent opened (`session_new`,
-    /// `delegate`), which open none of their own. Rule 10: by session id,
+    /// `delegate`), which open none of their own unless the person asks
+    /// there. Rule 10: by session id,
     /// for the launch; filled at boot from the `opened` and `tasks` tables
     /// ([`Harness::load_branches`]). Never shortened: an archived session
     /// can come back.
@@ -470,8 +471,8 @@ impl Harness {
     /// permission mode. With `draft` the prompt instead waits in its
     /// composer, unsent (a parcel keyed to its id). A toast offers Open.
     ///
-    /// docs/90 12.3 (A-03): a session an agent opened opens none of its own,
-    /// and one session opens at most [`OPENS_AN_HOUR`].
+    /// docs/90 12.3 (A-03): a session an agent opened opens none of its own
+    /// except in a turn the person started there (12.9), and one session opens at most [`OPENS_AN_HOUR`].
     fn session_new_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let Some(prompt) = text(&call.params, "prompt").filter(|p| !p.trim().is_empty()) else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "give the prompt the new session should start from"))));
@@ -490,10 +491,12 @@ impl Harness {
             },
             None => caller_provider,
         };
-        if self.registry.orchestra.agent_opened.contains(&call.session) || self.registry.orchestra.workers.contains_key(&call.session) {
+        // docs/90 12.9 (b): unless the person asks for it here.
+        let opened_by_agent = self.registry.orchestra.agent_opened.contains(&call.session) || self.registry.orchestra.workers.contains_key(&call.session);
+        if opened_by_agent && !caller.read(cx).turn_is_the_persons() {
             return call.answer(Err(refuse(Refusal::new(
                 Code::TooDeep,
-                "an agent opened this session, so it cannot open another: do the work here, or say in your reply what should be started and the person can start it",
+                "an agent opened this session, so it opens another only when the person asks for it here: do the work here, or say in your reply what should be started",
             ))));
         }
         let root = call.root.to_string_lossy().into_owned();
@@ -765,7 +768,12 @@ impl Harness {
             started_at: None,
         };
         let mode = core::child_mode(lead_mode, role);
+        // docs/90 12.9: Baaz runs a writer's check itself.
+        let agreed = self.agree_check(&call.session, &call.root, task.check.clone().filter(|_| role.writes()), cx);
         cx.spawn(async move |this, cx| {
+            if let Err(why) = agreed.await {
+                return call.answer(Err(refuse(Refusal::new(Code::WrongState, why))));
+            }
             // Off the UI thread: the limits read every task.
             let made = cx
                 .background_spawn(async move {
@@ -1487,6 +1495,17 @@ impl Harness {
                 started_at: Some(now()),
             });
         }
+        // docs/90 12.9: Baaz runs the check itself.
+        let agreed = self.agree_check(&call.session, &call.root, text(&call.params, "check"), cx);
+        cx.spawn(async move |this, cx| match agreed.await {
+            Ok(()) => drop(this.update(cx, |this, cx| this.watch_as_tasks(call, tasks, cx))),
+            Err(why) => call.answer(Err(refuse(Refusal::new(Code::WrongState, why)))),
+        })
+        .detach();
+    }
+
+    /// The watched sessions become `call`'s tasks.
+    fn watch_as_tasks(&mut self, call: PaneCall, tasks: Vec<Task>, cx: &mut Context<Self>) {
         for task in &tasks {
             if let Some(worker) = &task.worker_session {
                 self.registry.orchestra.workers.insert(worker.clone(), task.id.clone());
@@ -1708,7 +1727,22 @@ impl Harness {
     pub(crate) fn check_task(&mut self, task: Task, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let lead_root = this.update(cx, |this, cx| this.session_workspace(&task.lead_session, cx)).ok().map(std::path::PathBuf::from);
-            let (task, fixup) = cx.background_spawn(async move { judge(task, lead_root.as_deref()) }).await;
+            // docs/90 12.9: a check the task does not name is the project's,
+            // and the person agrees to one its file declares.
+            let counted = task.clone();
+            let runs = cx.background_spawn(async move { counted.role.writes() && commits_of(&counted) > 0 }).await;
+            let check = match task.check.clone() {
+                Some(command) => Ok(baaz_core::checks::Check::Command(command)),
+                None if runs => {
+                    let dir = std::path::PathBuf::from(task.worktree.clone().unwrap_or_default());
+                    match this.update(cx, |this, cx| this.project_check(task.lead_session.clone(), dir, cx)) {
+                        Ok(asked) => asked.await,
+                        Err(_) => return,
+                    }
+                }
+                None => Ok(baaz_core::checks::Check::Parse),
+            };
+            let (task, fixup) = cx.background_spawn(async move { judge(task, lead_root.as_deref(), check) }).await;
             let saved = task.clone();
             cx.background_spawn(async move {
                 with_db(move |conn| {
@@ -2021,8 +2055,9 @@ fn lead_git(lead: &std::path::Path, args: &[&str]) -> Option<String> {
 /// The verdict on `task` (blocking): the task with its new status and
 /// verdict, and — for the one automatic fix-up — the message to its worker.
 /// Its scope is judged on what the worker itself changed ([`own_changes`];
-/// `lead` is the lead's folder).
-pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Option<String>) {
+/// `lead` is the lead's folder). `check` is what it runs, or why it may not
+/// ([`Harness::project_check`]).
+pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Result<baaz_core::checks::Check, String>) -> (Task, Option<String>) {
     let at = now();
     let _ = task.move_to(Status::Checking, at);
     if !task.role.writes() {
@@ -2039,9 +2074,9 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Op
     let commits = commits_of(&task);
     let dirty = git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     let changed: Vec<String> = git(&["diff", "--name-only", &format!("{base}..HEAD")]).map(|s| s.lines().map(str::to_owned).collect()).unwrap_or_default();
-    let check = match task.check.clone() {
-        Some(command) => baaz_core::checks::Check::Command(command),
-        None => baaz_core::checks::detect(dir),
+    let (check, not_agreed) = match check {
+        Ok(check) => (check, None),
+        Err(why) => (baaz_core::checks::detect(dir), Some(why)),
     };
     let own = own_changes(&task, &base, lead);
     let out_of_scope: Vec<String> = if task.scope.is_empty() { Vec::new() } else { own.iter().filter(|f| !task.scope.iter().any(|s| f.starts_with(s.as_str()))).cloned().collect() };
@@ -2055,6 +2090,8 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>) -> (Task, Op
     }
     let (passed, tail, environment) = if commits == 0 {
         (false, String::new(), None)
+    } else if let Some(why) = not_agreed {
+        (false, String::new(), Some(why))
     } else {
         match &check {
             baaz_core::checks::Check::Command(command) => run_task_check(dir, command, lead),
@@ -2521,7 +2558,13 @@ impl Harness {
         }
         let lead = call.session.clone();
         let root = self.session_workspace(&lead, cx);
+        let agreed = self.project_check(lead.clone(), std::path::PathBuf::from(&root), cx);
         cx.background_spawn(async move {
+            // docs/90 12.9: the check after each land is the project's.
+            let check = match agreed.await {
+                Ok(check) => check,
+                Err(why) => return call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("nothing was landed: {why}. Ask them, then land again"))))),
+            };
             let (ids2, lead2) = (ids.clone(), lead.clone());
             let tasks = with_db(move |conn| ids2.iter().map(|id| crate::db::tasks::load(conn, id).ok().flatten().ok_or_else(|| id.clone())).collect::<Vec<_>>()).unwrap_or_default();
             let mut items = Vec::new();
@@ -2547,7 +2590,6 @@ impl Harness {
                 found.push(task);
             }
             let root_path = std::path::Path::new(&root);
-            let check = baaz_core::checks::detect(root_path);
             let steps = baaz_core::land::land_skipping(&crate::store::support_dir(), root_path, &items, &skip, &check, CHECK_DEADLINE);
             let landed: Vec<String> = steps.iter().filter_map(|s| match s { baaz_core::land::Step::Landed { task_id, .. } | baaz_core::land::Step::LandedWithout { task_id, .. } => Some(task_id.clone()), _ => None }).collect();
             let at = now();
@@ -3417,6 +3459,14 @@ mod needs_you_tests {
     }
 }
 
+/// [`judge`] with the check the task names, else the one its folder has.
+#[cfg(test)]
+fn judge_found(task: Task, lead: Option<&std::path::Path>) -> (Task, Option<String>) {
+    let found = task.check.clone().map(baaz_core::checks::Check::Command);
+    let check = found.unwrap_or_else(|| baaz_core::checks::detect(std::path::Path::new(&task.worktree.clone().unwrap_or_default())));
+    judge(task, lead, Ok(check))
+}
+
 #[cfg(test)]
 mod writer_base_tests {
     use super::*;
@@ -3556,7 +3606,7 @@ mod writer_base_tests {
         std::fs::remove_dir_all(worktree.path.join("node_modules")).unwrap();
         worked(&mut task, &worktree.path);
         task.check = Some("PATH=node_modules/.bin:$PATH faketest".into());
-        let (judged, fixup) = judge(task, Some(&root));
+        let (judged, fixup) = judge_found(task, Some(&root));
         assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
         assert_eq!(fixup, None);
         assert_eq!(git(&worktree.path, &["status", "--porcelain"]), "", "the cloned folder leaves the worktree clean");
@@ -3577,7 +3627,7 @@ mod writer_base_tests {
         let (worktree, _) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
         worked(&mut task, &worktree.path);
         task.check = Some("no-such-tool-baaz-test run".into());
-        let (judged, fixup) = judge(task, Some(&root));
+        let (judged, fixup) = judge_found(task, Some(&root));
         assert_eq!(fixup, None, "nothing goes to the worker");
         assert_eq!(judged.fixups, 0, "its one fix-up turn is still its own");
         assert_eq!(judged.status, Status::NeedsYou);
@@ -3593,7 +3643,7 @@ mod writer_base_tests {
         worked(&mut task, &other.path);
         task.fixups = 0;
         task.check = Some("echo 'FAIL adds'; exit 1".into());
-        let (judged, fixup) = judge(task, Some(&root));
+        let (judged, fixup) = judge_found(task, Some(&root));
         assert!(fixup.is_some_and(|text| text.contains("Fix it")), "a failing test goes back to the worker");
         assert_eq!(judged.status, Status::Running);
         baaz_core::db::close(baaz_core::db::path_in(&state));
@@ -3773,12 +3823,12 @@ mod judge_scope_tests {
         let wt = worker(&dir, &root, &snap);
         std::fs::write(wt.join("src/app.js"), "two\n").unwrap();
         commit(&wt, "work");
-        let (judged, _) = judge(task(&wt, &snap), Some(&root));
+        let (judged, _) = judge_found(task(&wt, &snap), Some(&root));
         assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
         // An out-of-scope edit fails, named.
         std::fs::write(wt.join("README.md"), "mine\n").unwrap();
         commit(&wt, "out of scope");
-        let (judged, _) = judge(task(&wt, &snap), Some(&root));
+        let (judged, _) = judge_found(task(&wt, &snap), Some(&root));
         assert_eq!(judged.status, Status::NeedsYou);
         assert_eq!(failures(&judged), vec!["files outside the task's scope changed: README.md".to_owned()]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3793,7 +3843,7 @@ mod judge_scope_tests {
         std::fs::write(wt.join("plan.md"), "the plan\n").unwrap();
         std::fs::write(wt.join("src/app.js"), "two\n").unwrap();
         commit(&wt, "baseline and work");
-        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        let (judged, _) = judge_found(task(&wt, &head), Some(&root));
         assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
 
         // The lead commits the same baseline after the cut: still a pass,
@@ -3801,19 +3851,19 @@ mod judge_scope_tests {
         git(&root, &["add", "plan.md"]);
         std::fs::write(root.join("notes.md"), "lead's own\n").unwrap();
         commit(&root, "lead commits the baseline");
-        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        let (judged, _) = judge_found(task(&wt, &head), Some(&root));
         assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
         git(&wt, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", "main"]);
-        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        let (judged, _) = judge_found(task(&wt, &head), Some(&root));
         assert_eq!(judged.status, Status::Passed, "the lead's own notes.md came with the merge: {:?}", judged.verdict);
         // The lead moves on again: what came in with the merge is measured
         // from the merge-base, so it still never counts.
         std::fs::write(root.join("notes.md"), "lead's own, later\n").unwrap();
         commit(&root, "lead moves on");
-        let (judged, _) = judge(task(&wt, &head), Some(&root));
+        let (judged, _) = judge_found(task(&wt, &head), Some(&root));
         assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
         // Without the lead's folder the old measure stands: it fails.
-        let (judged, _) = judge(task(&wt, &head), None);
+        let (judged, _) = judge_found(task(&wt, &head), None);
         assert_eq!(judged.status, Status::NeedsYou);
         let _ = std::fs::remove_dir_all(&dir);
     }

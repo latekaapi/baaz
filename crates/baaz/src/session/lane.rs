@@ -2470,7 +2470,7 @@ mod tests {
                 vc.update(|_, cx| {
                     runtime.update(cx, |rt, cx| {
                         rt.store.set_mode(mode);
-                        rt.ask_terminal(kind, line, lead_allows, Box::new(move |answer| drop(tx.send(answer))), cx);
+                        rt.ask_terminal(kind, line, crate::terminal::service::Runs::Terminal, lead_allows, Box::new(move |answer| drop(tx.send(answer))), cx);
                     })
                 });
                 rx
