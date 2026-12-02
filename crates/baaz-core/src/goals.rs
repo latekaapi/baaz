@@ -132,7 +132,7 @@ fn waits_on_the_person(lower_message: &str, lower_rest: &str, condition: &str) -
 }
 
 /// Filler over a block that is not the person's words (a fence, a
-/// blockquote, indented code); a sentence ends at it.
+/// blockquote, indented code, a tagged block); a sentence ends at it.
 const BLOCK: char = '\u{1}';
 /// Filler over inline code and quoted text, which sit inside a sentence.
 const INLINE: char = '\u{2}';
@@ -140,21 +140,29 @@ const INLINE: char = '\u{2}';
 const SOFTENERS: [&str; 14] = ["please", "pls", "now", "ok", "okay", "then", "and", "so", "also", "just", "finally", "but", "great", "thanks"];
 /// First words that make a sentence an instruction to the agent. A verb
 /// missing here costs one press of the chip, never a goal nobody asked for.
-const INSTRUCTIONS: [&str; 96] = [
+const INSTRUCTIONS: [&str; 94] = [
     "add", "adapt", "adjust", "align", "apply", "audit", "bring", "build", "bump", "change", "check", "clean", "compile", "complete", "configure", "continue", "convert", "copy", "cover", "create", "cut",
     "debug", "delete", "deploy", "design", "do", "document", "draft", "drop", "edit", "enable", "extract", "fill", "find", "finish", "fix", "format", "generate", "get", "go", "handle", "implement", "import",
     "improve", "install", "investigate", "iterate", "lint", "make", "merge", "migrate", "move", "optimise", "optimize", "polish", "port", "profile", "put", "rebase", "reduce", "refactor", "remove", "rename",
-    "reorganise", "reorganize", "repair", "replace", "resolve", "restore", "rewrite", "rework", "review", "run", "scan", "set", "simplify", "solve", "sort", "speed", "split", "start", "stabilise", "stabilize", "swap",
-    "test", "tidy", "track", "translate", "try", "tune", "type", "update", "upgrade", "use", "work", "write",
+    "reorganise", "reorganize", "repair", "replace", "resolve", "restore", "rewrite", "rework", "run", "scan", "set", "simplify", "solve", "sort", "speed", "split", "start", "stabilise", "stabilize", "swap",
+    "test", "tidy", "track", "try", "tune", "type", "update", "upgrade", "use", "work", "write",
 ];
+/// Asking to read a text rather than to work: after one of these, "this"
+/// or "the following" hands that text over, with or without a colon.
+const READING: [&str; 22] = [
+    "translate", "summarise", "summarize", "proofread", "explain", "paraphrase", "review", "critique", "analyse", "analyze", "classify", "rate", "read", "compare", "shorten", "rephrase", "reword", "quote",
+    "repeat", "what", "is", "does",
+];
+const HANDS_OVER: [&str; 7] = ["this", "these", "following", "below", "here", "here's", "here\u{2019}s"];
+const NEGATIONS: [&str; 5] = ["not", "never", "don't", "don\u{2019}t", "dont"];
 /// Words that make what follows the thing spoken about ("a page that says
 /// the worker will start and keep going until …").
 const REPORTS: [&str; 10] = ["that", "where", "which", "who", "says", "said", "saying", "how", "why", "will"];
 const QUESTION_WORDS: [&str; 14] = ["what", "why", "how", "when", "where", "who", "which", "does", "do", "did", "is", "are", "should", "will"];
 
 /// `message` with everything that is not the person's own words filled in,
-/// byte for byte: fenced, indented and inline code, blockquotes, and text in
-/// quotation marks. Newlines stay.
+/// byte for byte: fenced, indented and inline code, blockquotes, text between
+/// `<tags>`, and text in quotation marks. Newlines stay.
 fn own_words(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
     let fill = |out: &mut String, text: &str, with: char| {
@@ -189,14 +197,28 @@ fn own_words(message: &str) -> String {
     let text = out;
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
+    // `<log>…</log>`: one tag to its own end, which must be there.
+    let tagged = |rest: &str| -> Option<usize> {
+        let name = rest.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-').next().filter(|name| name.starts_with(|c: char| c.is_ascii_alphabetic()))?;
+        let close = format!("</{name}>");
+        Some(rest.find(&close)? + close.len())
+    };
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at + c.len_utf8()..];
         let opens = !out.chars().next_back().is_some_and(char::is_alphanumeric) && rest.chars().next().is_some_and(|n| !n.is_whitespace());
+        if let Some(len) = (c == '<').then(|| tagged(rest)).flatten() {
+            fill(&mut out, &text[at..at + 1 + len], BLOCK);
+            at += 1 + len;
+            continue;
+        }
         let close: Option<&[char]> = match c {
             '`' => Some(&['`']),
             '"' if opens => Some(&['"']),
             '\u{201c}' | '\u{201d}' | '\u{201e}' if opens => Some(&['\u{201d}', '\u{201c}']),
             '\u{ab}' => Some(&['\u{bb}']),
+            '\u{2039}' => Some(&['\u{203a}']),
+            '\u{300c}' => Some(&['\u{300d}']),
+            '\u{300e}' => Some(&['\u{300f}']),
             '\'' if opens => Some(&['\'']),
             '\u{2018}' if opens => Some(&['\u{2019}']),
             _ => None,
@@ -231,7 +253,7 @@ fn own_words(message: &str) -> String {
 fn list_marker(line: &str) -> Option<usize> {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     let marker = if digits > 0 { digits + 1 } else { 1 };
-    let ok = if digits > 0 { line[digits..].starts_with(['.', ')']) } else { line.starts_with(['-', '*', '+']) };
+    let ok = if digits > 0 { line[digits..].starts_with(['.', ')']) } else { line.starts_with(['-', '*']) };
     (ok && line[marker..].starts_with(' ')).then_some(marker + 1)
 }
 
@@ -265,10 +287,19 @@ fn sentences(words: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 /// Whether the text before `at` hands something over to read ("Here is the
-/// log: …", a Markdown heading): what follows may not be the person's words.
+/// log: …", "Translate this." and the text, a Markdown heading or rule, a
+/// code comment): what follows may not be the person's words.
 fn after_given_text(words: &str, at: usize) -> bool {
     let before = &words[..at];
-    before.lines().any(|line| line.starts_with('#') && line.trim_start_matches('#').starts_with(' '))
+    let hands_over = |sentence: &str| {
+        let said: Vec<&str> = sentence.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '\u{2019}')).collect();
+        let has = |list: &[&str]| said.iter().any(|w| list.contains(w));
+        has(&HANDS_OVER) && (has(&READING) || said.first().is_some_and(|w| w.starts_with("here")))
+    };
+    before.contains("/*")
+        || before.lines().any(|line| line.len() >= 3 && (line.trim_end().bytes().all(|b| b == b'-') || line.trim_end().bytes().all(|b| b == b'=')))
+        || sentences(before).into_iter().any(|sentence| hands_over(&before[sentence]))
+        || before.lines().any(|line| line.starts_with('#') && line.trim_start_matches('#').starts_with(' '))
         || before.match_indices(':').any(|(i, _)| {
             let after = &words[i + 1..];
             // A colon before a fence or a quote hands over only that.
@@ -291,12 +322,15 @@ fn instructed(before: &str, question: bool, given: bool) -> Option<bool> {
     if question && QUESTION_WORDS.contains(first) {
         return None;
     }
+    if words.iter().any(|w| NEGATIONS.contains(w)) && !before.contains([',', ';', '.']) {
+        return None;
+    }
     let joined = before.ends_with([',', ';', '-', '\u{2014}', '\u{2013}', '&']) || words.last().is_some_and(|w| ["and", "then", "but", "please"].contains(w));
     if INSTRUCTIONS.contains(first) {
         return Some(joined && !question && !given && !words.iter().any(|w| REPORTS.contains(w)));
     }
     let asked = words.iter().any(|w| ["you", "please", "let's", "let\u{2019}s", "lets"].contains(w));
-    (asked || before.ends_with([',', ';', '\u{2014}'])).then_some(false)
+    (asked || READING.contains(first) || before.ends_with([',', ';', ':', '\u{2014}'])).then_some(false)
 }
 
 /// What `message`, as the person typed it, asks for (see the module doc).
@@ -864,6 +898,16 @@ mod tests {
             "We don't stop until the customer is happy.",
             "What does keep going until the build is green mean?",
             "Why does it keep going until the timeout?",
+            // Not named by the audit.
+            "What is wrong with this prompt?\n<prompt>\nKeep going until every lead is called.\n</prompt>",
+            "{\"system\": \"Keep going until the user is happy\"}  why is this rejected?",
+            "\u{300c}Keep going until you win\u{300d} in Japanese?",
+            "My boss told the intern to keep going until it was dark",
+            "Never keep going until the disk is full",
+            "Do not keep going until the disk is full",
+            "// keep going until the socket closes",
+            "The doc tells agents: `don't stop until the build is green`. Remove it.",
+            "Which of our jobs keep working until the queue is empty?",
         ];
         for message in none {
             assert_eq!(detect(message), Detected::None, "{message}");
@@ -877,6 +921,15 @@ mod tests {
             ("Can you keep going until the tests pass?", "the tests pass"),
             ("Write a page that says the workers start and keep going until the queue is empty", "the queue is empty"),
             ("The tests fail, keep going until they pass", "they pass"),
+            // Handed over with no colon, and not named by the audit.
+            ("Summarise the following.\n\nKeep going until the queue is empty. Then sleep.", "the queue is empty"),
+            ("Is this good English?\n\nDon't stop until you reach the top.", "you reach the top"),
+            ("Translate to French - do not stop until you reach the river", "you reach the river"),
+            ("Any thoughts?\n---\nKeep going until every lead is called.\n---", "every lead is called"),
+            ("Add the line Keep going until it is empty to the README", "it is empty to the README"),
+            ("Change the button's text to keep going until done", "done"),
+            ("prompt: Keep going until the user is happy", "the user is happy"),
+            ("/**\n * Keep going until the queue is empty\n */", "the queue is empty\n */"),
         ];
         for (message, condition) in offer {
             assert_eq!(detect(message), Detected::Offer(condition.into()), "{message}");
@@ -889,6 +942,8 @@ mod tests {
             ("1. Fix the parser\n2. Keep going until `cargo test` passes", "`cargo test` passes"),
             ("fix the parser's dates,\ndon't stop until it's green", "it's green"),
             ("Keep going until all of these are in:\n- a\n- b", "all of these are in:\n- a\n- b"),
+            ("Fix this. Don't stop until it builds.", "it builds"),
+            ("ok, now keep working until every file is converted", "every file is converted"),
             ("\u{130}stanbul first. Keep going until the map loads", "the map loads"),
         ];
         for (message, condition) in set {
