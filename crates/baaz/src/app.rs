@@ -8734,15 +8734,6 @@ mod tests {
         restore_state(state);
     }
 
-    /// Beginning one divider's drag while the other runs is a no-op: both
-    /// drags are never active at once.
-    #[gpui::test]
-    fn the_two_resize_drags_never_run_together(cx: &mut gpui::TestAppContext) {
-        let state = hermetic_state("drags");
-        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
     /// docs/90 10.1 (F-039): words selected in a rendered Markdown preview
     /// make a comment chip carrying the path, the words and the source lines
     /// of their block; the step verb fails on an empty selection and on

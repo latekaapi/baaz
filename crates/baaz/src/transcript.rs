@@ -3564,26 +3564,6 @@ mod tests {
         assert!(!baaz.iter().any(|l| l.starts_with("Open ")), "Baaz is no session to open: {baaz:?}");
     }
 
-    fn thinking_id() -> ElementId {
-        ElementId::from(SharedString::from("thought"))
-    }
-
-    #[test]
-    fn skill_loads_are_named_but_other_reads_are_not() {
-        use aui_protocol::{ToolBody, ToolStatus};
-        let load = ToolCall {
-            id: "i-1".into(),
-            kind: ToolKind::Read,
-            verb: "Loaded skill".into(),
-            target: "bundled:plan".into(),
-            status: ToolStatus::Success,
-            duration_ms: None,
-            body: ToolBody::None,
-            diff_stat: None,
-        };
-        assert_eq!(skill_load_name(&load), Some("bundled:plan"));
-        let read = ToolCall { verb: "Read".into(), target: "notes.md".into(), ..load.clone() };
-        assert_eq!(skill_load_name(&read), None);
     /// docs/90 10.2 (F-049): a Page note sent with words typed in the
     /// composer draws both on its card — the batch, then the words; a batch
     /// sent alone draws no words row.
@@ -3621,6 +3601,26 @@ mod tests {
         assert_eq!(draw(block.to_owned()), (true, false), "a batch alone draws no words row");
     }
 
+    fn thinking_id() -> ElementId {
+        ElementId::from(SharedString::from("thought"))
+    }
+
+    #[test]
+    fn skill_loads_are_named_but_other_reads_are_not() {
+        use aui_protocol::{ToolBody, ToolStatus};
+        let load = ToolCall {
+            id: "i-1".into(),
+            kind: ToolKind::Read,
+            verb: "Loaded skill".into(),
+            target: "bundled:plan".into(),
+            status: ToolStatus::Success,
+            duration_ms: None,
+            body: ToolBody::None,
+            diff_stat: None,
+        };
+        assert_eq!(skill_load_name(&load), Some("bundled:plan"));
+        let read = ToolCall { verb: "Read".into(), target: "notes.md".into(), ..load.clone() };
+        assert_eq!(skill_load_name(&read), None);
         let blank = ToolCall { target: "  ".into(), ..load.clone() };
         assert_eq!(skill_load_name(&blank), None);
     }

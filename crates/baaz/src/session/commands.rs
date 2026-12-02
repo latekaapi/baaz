@@ -1593,7 +1593,16 @@ mod tests {
             code: Some((lang.into(), n)),
             span: None,
             location: Some(QuoteLocation { path: path.into(), first, last, side }),
+            note: None,
         };
+        // docs/90 10.1: a comment on words in a rendered file rides under
+        // them, with their file and lines.
+        let mut comment = q("Ship the importer", "", 2, "brief.md", 3, 4, QuoteSide::File);
+        comment.note = Some("Who owns it?".into());
+        assert_eq!(
+            super::quoted_prompt(&[comment], "Fix these."),
+            "From brief.md, lines 3–4:\n```\nShip the importer\n```\nComment: Who owns it?\n\nFix these."
+        );
         assert_eq!(
             super::quoted_prompt(&[q("fn a() {}\nfn b() {}", "rust", 2, "src/a.rs", 12, 13, QuoteSide::File)], "Why two?"),
             "From src/a.rs, lines 12–13:\n```rust\nfn a() {}\nfn b() {}\n```\n\nWhy two?"
@@ -1613,16 +1622,7 @@ mod tests {
     /// Open a view on one provider lane: no child, no wire — the catalog
     /// and the pick are what these tests drive, offline throughout.
     fn lane_view(
-            note: None,
         vc: &mut gpui::VisualTestContext,
-        // docs/90 10.1: a comment on words in a rendered file rides under
-        // them, with their file and lines.
-        let mut comment = q("Ship the importer", "", 2, "brief.md", 3, 4, QuoteSide::File);
-        comment.note = Some("Who owns it?".into());
-        assert_eq!(
-            super::quoted_prompt(&[comment], "Fix these."),
-            "From brief.md, lines 3–4:\n```\nShip the importer\n```\nComment: Who owns it?\n\nFix these."
-        );
         provider_id: &str,
         session_id: &str,
     ) -> Entity<SessionView> {

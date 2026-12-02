@@ -384,6 +384,9 @@ pub(crate) struct QuoteDraft {
     /// Lines quoted from the right pane (docs/82 7.1): the file and lines
     /// they came from. None for a quote from the transcript or a hook.
     pub location: Option<QuoteLocation>,
+    /// A comment on the quote (docs/90 10.1): the person's note on words
+    /// selected in a rendered file. It goes out under the quote.
+    pub note: Option<String>,
 }
 
 /// Which numbering a [`QuoteLocation`]'s lines count on.
@@ -403,9 +406,6 @@ pub(crate) enum QuoteSide {
 
 /// Where lines quoted from the right pane came from (docs/82 7.1): the path
 /// relative to the project root and the 1-based lines `first..=last`.
-    /// A comment on the quote (docs/90 10.1): the person's note on words
-    /// selected in a rendered file. It goes out under the quote.
-    pub note: Option<String>,
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QuoteLocation {
     pub path: String,
@@ -2777,6 +2777,7 @@ impl SessionView {
         code: Option<(String, usize)>,
         span: Option<(String, aui::transcript::MessageSelection)>,
         location: Option<QuoteLocation>,
+        note: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2797,7 +2798,6 @@ impl SessionView {
         cx.notify();
     }
 
-        note: Option<String>,
     /// Move the keyboard to the composer.
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.composer.focus_handle(cx), cx);

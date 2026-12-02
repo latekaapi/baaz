@@ -2816,6 +2816,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                         text: quote_block_text(&quote.text, quote.code.is_some()).into(),
                         code: quote.code.clone().map(|(lang, n)| (lang.into(), n)),
                         location: quote.location.as_ref().map(|at| at.label().into()),
+                        note: quote.note.clone().map(Into::into),
                     })
                     .collect(),
             )
@@ -2825,7 +2826,6 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             // The draft's emptiness is a maintained flag, not a copy of the
             // whole draft made once a frame to be trimmed (finding
             // `performance-8`).
-                        note: quote.note.clone().map(Into::into),
             .can_send(
                 !blocked
                     && !self.runtime.read(cx).input_locked
