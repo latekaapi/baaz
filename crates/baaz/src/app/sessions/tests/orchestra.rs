@@ -404,7 +404,7 @@ fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAp
     assert_eq!(out["ok"], true, "{out}");
     settle(vc);
     let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
-    assert!(seen.iter().any(|t| t == "effort:high") && seen.iter().any(|t| t.starts_with("Summarise the README")), "{seen:#?}");
+    assert!(seen.iter().any(|t| t == "effort:high") && seen.iter().any(|t| baaz_core::origin::words(t).starts_with("Summarise the README")), "{seen:#?}");
     cleanup(&root, state);
 }
 
@@ -846,7 +846,11 @@ fn session_new_runs_the_prompt_nested_under_its_opener_or_drafts_it(cx: &mut gpu
     assert!(!is_worker, "no task: nothing checks it");
     assert_eq!(name.as_deref(), Some("Project summary"), "the title names its row");
     assert_eq!(nested_under.as_deref(), Some(lead.as_str()), "it nests under the session that opened it");
-    assert!(sent.lock().unwrap().iter().any(|s| s.0.contains("five bullets")), "the prompt was sent: {:?}", sent.lock().unwrap());
+    let brief = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|s| s.contains("five bullets")).expect("the prompt was sent");
+    // F-145: an agent wrote it, so it is that session's message, not the person's.
+    let (origin, words) = baaz_core::origin::parse(&brief).expect("framed as the opener's");
+    assert!(matches!(&origin, baaz_core::origin::Origin::Session { session: Some(from), .. } if *from == lead), "{origin:?}");
+    assert_eq!(words, prompt);
 
     // A draft waits in the composer, unsent.
     let drafted = "Open google.com in the browser and tell me the page title.";
@@ -1137,5 +1141,33 @@ fn a_delegate_takes_its_brief_from_a_file(cx: &mut gpui::TestAppContext) {
     assert!(error_text(&out).starts_with("[bad_argument]"), "{out}");
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"provider": "codex"})));
     assert!(error_text(&out).starts_with("[bad_argument]"), "neither task nor brief_file: {out}");
+    cleanup(&root, state);
+}
+
+/// docs/90 11.9 (F-138): a long delegated-work summary stays inside the
+/// transcript column — the block over the composer stops at its share of the
+/// window and scrolls, instead of growing up over the session header.
+#[gpui::test]
+fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::TestAppContext) {
+    use aui::transcript::{CriteriaTask, CriterionLine, CriterionState, WorkerRow, WorkerState};
+    let state = lane_state("orchestra-tall-summary");
+    let root = folder(&state.2, true);
+    let (baaz, vc, _lead) = session_with(cx, &root, scripted_factory());
+    vc.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    let line = |n: usize| CriterionLine { text: format!("Criterion {n}").into(), state: CriterionState::Met, by: "the check".into() };
+    vc.update(|_, cx| {
+        let runtime = baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone();
+        runtime.update(cx, |rt, cx| {
+            let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, elapsed: "4m".into(), tasks: Vec::new() };
+            rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..60).map(line).collect() }], cx);
+        })
+    });
+    vc.run_until_parked();
+    let foot = vc.debug_bounds("workers-foot").expect("the block draws");
+    let band = vc.debug_bounds("composer-band").expect("the band draws");
+    assert!(f32::from(foot.size.height) <= 800.0 * 0.4 + 1.0, "{foot:?}");
+    assert!(f32::from(foot.size.height) > 200.0, "it uses its share: {foot:?}");
+    assert!(band.top() <= foot.top() && f32::from(band.top()) > 100.0, "the header is clear of it: {band:?}");
+    assert!(band.bottom() >= foot.bottom(), "the composer stands under it: {band:?} {foot:?}");
     cleanup(&root, state);
 }

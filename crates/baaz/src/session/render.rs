@@ -1103,7 +1103,7 @@ impl SessionView {
                                         .pb(px(tail_h))
                                         .debug_selector(|| "transcript-tail".into());
                                     return match &progress {
-                                        Some(progress) => tail.child(progress.row()).into_any_element(),
+                                        Some(progress) => tail.child(progress.row(cx)).into_any_element(),
                                         None => tail.into_any_element(),
                                     };
                                 }
@@ -2068,6 +2068,17 @@ impl SessionView {
         if self.runtime.read(cx).loading_history || !self.runtime.read(cx).working() || self.runtime.read(cx).retry_countdown().is_some() {
             return None;
         }
+        let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).held.len();
+        let note = (queued > 0).then(|| format!("{queued} queued"));
+        if let Some(silent_ms) = self.waiting_on_provider(cx) {
+            // The registry's label, as the row's own name (rule 14).
+            let phase = format!("Waiting on {}", self.runtime.read(cx).provider_kind().label());
+            let runtime = self.runtime.downgrade();
+            let stop: StopHandler = Rc::new(move |cx| {
+                let _ = runtime.update(cx, |rt, cx| rt.person_interrupt(cx));
+            });
+            return Some(InlineProgress { phase, elapsed: Some(transcript::elapsed(silent_ms)), note, stop: Some(stop) });
+        }
         let phase = self.status_phase(cx);
         if phase.starts_with("Running ") || self.running_text_streams(cx) {
             return None;
@@ -2077,10 +2088,39 @@ impl SessionView {
             // The reminder tail never reaches here: it reads as a finished
             // turn (`working` is false), with its quiet note by the composer.
             let elapsed = (elapsed > 0).then(|| transcript::elapsed(elapsed));
-            let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).held.len();
-            let note = (queued > 0).then(|| format!("{queued} queued"));
-            Some(InlineProgress { phase, elapsed, note })
+            Some(InlineProgress { phase, elapsed, note, stop: None })
         }
+    }
+
+    /// docs/90 11.9 (F-147): how long the provider has said nothing while one
+    /// of its own calls has neither a result nor a question for the person —
+    /// a long command, or an approval the CLI parked on itself — once that
+    /// passes [`SILENT_AFTER_MS`]. `None` while the person is the one waited
+    /// on, and for a call Baaz itself answers (its tools, its terminal).
+    fn waiting_on_provider(&self, cx: &gpui::App) -> Option<u64> {
+        use aui_protocol::{ToolKind, ToolStatus};
+        let rt = self.runtime.read(cx);
+        if rt.running.is_none() || rt.waiting_on_you().is_some() {
+            return None;
+        }
+        let silent_ms = (baaz_core::clock::now_ms() as i64).saturating_sub(rt.last_event_ms);
+        if silent_ms < SILENT_AFTER_MS {
+            return None;
+        }
+        let turn = self.live_cached_turn(cx)?;
+        let asks = turn.blocks().iter().any(|block| {
+            matches!(block, Block::Approval { state: aui_protocol::ApprovalState::Pending, .. } | Block::Question { answer: None, .. })
+        });
+        let open = |call: &aui_protocol::ToolCall| {
+            matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
+                && !matches!(call.kind, ToolKind::Mcp { .. } | ToolKind::Browser | ToolKind::SubAgent)
+                && !transcript::is_terminal_card(call)
+        };
+        let waits = turn.blocks().iter().any(|block| match block {
+            Block::ToolGroup { calls, .. } => calls.iter().any(open),
+            other => other.as_tool_call().is_some_and(|call| open(&call)),
+        });
+        (waits && !asks).then_some(silent_ms as u64)
     }
 
     /// The turn drawing the running work (docs/90 1.4: a steer's live part,
@@ -3301,15 +3341,24 @@ impl SessionView {
 /// The inline progress row's words (see [`SessionView::inline_progress`]).
 #[derive(Clone)]
 pub(super) struct InlineProgress {
-    phase: String,
+    pub(super) phase: String,
     elapsed: Option<SharedString>,
     note: Option<String>,
+    /// The row's own Stop, when the wait may never end by itself.
+    pub(super) stop: Option<StopHandler>,
 }
+
+/// What [`InlineProgress`]'s Stop does.
+type StopHandler = Rc<dyn Fn(&mut gpui::App)>;
+
+/// How long the provider may be silent over an open call before the row says
+/// Baaz is waiting on it.
+const SILENT_AFTER_MS: i64 = 120_000;
 
 impl InlineProgress {
     /// The row: the braille lead and the shimmering phase, then the elapsed
     /// time and what is queued, faint. No key hint — Esc still interrupts.
-    fn row(&self) -> AnyElement {
+    fn row(&self, cx: &gpui::App) -> AnyElement {
         let mut row = status_row("progress", self.phase.clone()).lead(StatusLead::Braille).shimmer(true);
         if let Some(elapsed) = self.elapsed.clone() {
             row = row.elapsed(elapsed);
@@ -3317,7 +3366,16 @@ impl InlineProgress {
         if let Some(note) = self.note.clone() {
             row = row.note(note);
         }
-        row.into_any_element()
+        let Some(stop) = self.stop.clone() else { return row.into_any_element() };
+        h_flex()
+            .items_center()
+            .child(row)
+            .child(
+                aui::workbench::text_action("progress-stop", "Stop", None, scale::H_SM, cx)
+                    .aria_label("Stop this turn")
+                    .on_click(move |_, _, cx| stop(cx)),
+            )
+            .into_any_element()
     }
 }
 

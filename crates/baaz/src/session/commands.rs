@@ -248,6 +248,11 @@ impl SessionRuntime {
             self.send_trace_turns = Some(self.session().map_or(0, |session| session.turns.len()));
         }
         self.append_history(text.clone(), cx);
+        // docs/90 11.9 (F-148): a message that is only a long paste says the
+        // pasted words — its bubble, its title and a retry read them — never
+        // the line that frames them for the model.
+        let typed = text;
+        let text = baaz_core::attachments::said(&typed, &self.files);
         let request_id = provider::new_request_id();
         // The wire never gives the prompt back, so the fold remembers it
         // before the command leaves: `retry_turn` resubmits it from here.
@@ -258,7 +263,7 @@ impl SessionRuntime {
         // goes out as the mention it runs (`$name` on Codex); the bubble
         // keeps what the person typed.
         let wire = self.provider_kind().as_str();
-        let typed = crate::skill_folders::wire_text(wire, &text, || {
+        let typed = crate::skill_folders::wire_text(wire, &typed, || {
             crate::skill_folders::menu_rows(wire, &self.workspace, self.provider_skills.clone())
         });
         let quoted = quoted_prompt(&self.quotes, &typed);
@@ -291,8 +296,17 @@ impl SessionRuntime {
         // The provider echoes the whole model-visible input; the bubble
         // shows what the person typed, including across a restart (the
         // record mirrors the map for replayed histories).
-        self.remember_display_text(model_text.clone(), text.clone());
+        // Files ride ahead of the words in the same input, so they are part
+        // of what comes back.
         let parts = self.provider_parts(model_text);
+        let echoed: String = parts
+            .iter()
+            .filter_map(|part| match part {
+                provider::SubmissionPart::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.remember_display_text(echoed, text.clone());
         let optimistic_id = format!("optimistic-{request_id}");
         let command = ProviderCommand::SubmitInput {
             request_id,
@@ -429,7 +443,7 @@ impl SessionRuntime {
         parts.extend(
             self.files
                 .iter()
-                .map(|file| provider::SubmissionPart::Text(format!("--- file: {} ---\n{}", file.name, file.text))),
+                .map(|file| provider::SubmissionPart::Text(baaz_core::attachments::framed(file))),
         );
         if !text.trim().is_empty() {
             parts.push(provider::SubmissionPart::Text(text));

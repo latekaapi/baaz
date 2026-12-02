@@ -7068,6 +7068,98 @@ mod tests {
         turn_id
     }
 
+    /// docs/90 11.9 (F-148): a message that is only a long paste says the
+    /// pasted words everywhere a person reads it — the bubble, what the
+    /// provider is told to show, the title — while the model still gets the
+    /// line that frames the file.
+    #[gpui::test]
+    fn a_pasted_brief_is_named_and_drawn_by_its_own_words(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-paste", "claude-code", adapter);
+        let brief = "Build habit packs for Tally\nEach pack is a list of habits";
+        vc.update(|_, cx| {
+            view.read(cx).runtime().clone().update(cx, |rt, cx| {
+                rt.files = vec![baaz_core::attachments::pasted_text("p-1", brief)];
+                rt.send_text(String::new(), cx);
+            })
+        });
+        vc.run_until_parked();
+        let (parts, display) = handle
+            .received()
+            .into_iter()
+            .find_map(|command| match command {
+                provider::Command::SubmitInput { parts, display_text, .. } => Some((parts, display_text)),
+                _ => None,
+            })
+            .expect("the message left");
+        assert_eq!(display.as_deref(), Some(brief));
+        assert!(matches!(&parts[0], provider::SubmissionPart::Text(text) if text.starts_with("--- file: Pasted text ---\nBuild habit packs")), "{parts:?}");
+        assert!(!parts.iter().skip(1).any(|part| matches!(part, provider::SubmissionPart::Text(text) if text.contains("habit packs"))), "the words go once: {parts:?}");
+        let (bubble, title) = vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            let bubble = rt.store.session().and_then(|session| session.turns.iter().find_map(|turn| match turn {
+                aui_protocol::Turn::User { text, .. } => Some(text.clone()),
+                _ => None,
+            }));
+            (bubble, rt.first_user_title())
+        });
+        assert_eq!(bubble.as_deref(), Some(brief));
+        assert_eq!(title.as_deref(), Some("Build habit packs for Tally"));
+    }
+
+    /// docs/90 11.9 (F-147): two silent minutes over a provider's own open
+    /// call read "Waiting on <provider>" with Stop; a fresh event, a call
+    /// Baaz itself answers, or a question to the person does not.
+    #[gpui::test]
+    fn a_silent_open_call_says_what_it_waits_on_and_offers_stop(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, ToolBody, ToolKind, ToolStatus};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "muse", adapter);
+        let turn_id = muse_reply_whole(vc, &view, &tx);
+        let call = |kind: ToolKind| Block::ToolCall {
+            id: "c-1".to_owned(),
+            kind,
+            verb: "Running".to_owned(),
+            target: "find ~ -maxdepth 4".to_owned(),
+            status: ToolStatus::Running,
+            duration_ms: None,
+            body: ToolBody::Shell { output_lines: Vec::new(), exit_code: None, live: true },
+            diff_stat: None,
+        };
+        let deltas = |delta: Delta| provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: vec![delta] };
+        tx.unbounded_send(deltas(Delta::BlockAdded { turn_id: turn_id.clone(), block: call(ToolKind::Shell) })).expect("open");
+        vc.run_until_parked();
+        let row = |vc: &mut gpui::VisualTestContext, silent_ms: i64| {
+            vc.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.runtime().clone().update(cx, |rt, _| rt.last_event_ms = baaz_core::clock::now_ms() as i64 - silent_ms);
+                    view.refresh_render_cache(cx);
+                    view.inline_progress(cx)
+                })
+            })
+        };
+        assert!(row(vc, 60_000).is_none(), "the call's own row says it runs");
+        let waiting = row(vc, 121_000).expect("two silent minutes");
+        assert_eq!(waiting.phase, "Waiting on Muse");
+        let stop = waiting.stop.expect("with Stop");
+        vc.update(|_, cx| stop(cx));
+        vc.run_until_parked();
+        assert!(
+            handle.received().iter().any(|command| matches!(command, provider::Command::InterruptTurn { .. })),
+            "Stop stops the turn"
+        );
+        // A call Baaz answers (its tools) is not the provider's silence.
+        let index = vc.update(|_, cx| view.read(cx).rt(cx).store.session().and_then(|s| s.turn(&turn_id)).map(|t| t.blocks().len() - 1)).expect("the call");
+        let mcp = call(ToolKind::Mcp { server: "baaz".into(), tool: "task_wait".into() });
+        tx.unbounded_send(deltas(Delta::BlockUpdated { turn_id, block_index: index, block: mcp })).expect("open");
+        vc.run_until_parked();
+        assert!(row(vc, 121_000).is_none_or(|row| row.stop.is_none()));
+    }
+
     /// Owner 2026-10-30: a Muse reply that is whole reads as a finished
     /// turn while Muse saves memories before `turn/completed` — no working
     /// row, a sendable composer, a quiet note — and the row re-reads.

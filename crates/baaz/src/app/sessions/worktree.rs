@@ -736,6 +736,31 @@ impl Harness {
         }
     }
 
+    /// Whether a session other than `id` that can edit has a turn running in
+    /// `folder`. docs/90 5.5 (F-055, F-107): a Read-only session (a reviewer)
+    /// edits nothing, so it mixes nothing.
+    fn folder_busy_beside(&self, id: &str, folder: &str, cx: &gpui::App) -> bool {
+        self.registry.iter_running(self.active.as_ref(), cx).into_iter().any(|other| {
+            let other = other.read(cx);
+            other.session_id != id && other.workspace_path() == folder && other.mode() != aui_protocol::PermissionMode::DenyUnmatched
+        })
+    }
+
+    /// docs/90 11.9 (F-127): take the shared-folder warning down wherever it
+    /// stands once nobody else works in that folder any more. Run when a turn
+    /// settles.
+    pub(super) fn clear_shared_folder_warnings(&mut self, cx: &mut Context<Self>) {
+        for runtime in self.registry.runtimes(self.active.as_ref(), cx) {
+            let (id, folder, warned) = {
+                let rt = runtime.read(cx);
+                (rt.session_id.clone(), rt.workspace_path().to_owned(), rt.shows_shared_folder())
+            };
+            if warned && !self.folder_busy_beside(&id, &folder, cx) {
+                runtime.update(cx, |rt, cx| rt.dismiss_banner(cx));
+            }
+        }
+    }
+
     /// The shared-folder warning (docs/82 6.2): when `view`'s session
     /// lands in a folder where another session that can edit (not a
     /// Read-only one, docs/90 5.5) has a turn running, it shows one
@@ -750,13 +775,7 @@ impl Harness {
         if folder.is_empty() {
             return;
         }
-        // docs/90 5.5 (F-055, F-107): a Read-only session (a reviewer)
-        // edits nothing, so it mixes nothing.
-        let busy = self.registry.iter_running(self.active.as_ref(), cx).into_iter().any(|other| {
-            let other = other.read(cx);
-            other.session_id != id && other.workspace_path() == folder && other.mode() != aui_protocol::PermissionMode::DenyUnmatched
-        });
-        if !busy {
+        if !self.folder_busy_beside(&id, &folder, cx) {
             return;
         }
         // A draft whose lane is still opening (a new session lands here

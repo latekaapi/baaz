@@ -1332,6 +1332,9 @@ impl ClaudeFold {
                 // streamed stays. A Stop before anything opened a turn
                 // leaves nothing here (the app retracts that ask).
                 if self.stopping {
+                    // A question still waiting can no longer be answered
+                    // (docs/90 11.9, F-146).
+                    self.settle_asks(|_| true);
                     if let Some(turn_id) = self.assistant_turn.clone().or_else(|| self.open.last().cloned()) {
                         self.mark_stopped(&turn_id);
                     }
@@ -1741,15 +1744,32 @@ impl ClaudeFold {
         self.pending.retain(|request| request.request_id != request_id);
         self.pending_unknown.retain(|request| request.request_id != request_id);
         self.resolve_approval_card(request_id, ApprovalState::Cancelled { reason: Some("withdrawn".to_owned()) });
+        self.settle_asks(|ask| ask.request.request_id == request_id);
         self.release_held();
     }
 
-    /// Settle every carded approval nobody can answer any more: denied
+    /// Settle the question cards of every ask `which` names as not answered:
+    /// nothing waits on their answer any more. One already answered keeps its
+    /// answer (docs/90 11.9, F-146).
+    fn settle_asks(&mut self, which: impl Fn(&AskPrompt) -> bool) {
+        let (over, waiting): (Vec<AskPrompt>, Vec<AskPrompt>) = std::mem::take(&mut self.asks).into_iter().partition(which);
+        self.asks = waiting;
+        for ask in over {
+            for (index, question) in ask.questions.iter().enumerate().filter(|(index, _)| !ask.answers.contains_key(index)) {
+                let answer = aui_protocol::Answer { selected: Vec::new(), other: Some(provider::facts::QUESTION_STOPPED_TEXT.to_owned()) };
+                let card = ask_block(&ask.request, index, question, Some(answer));
+                self.builder.question_answered(&ask_block_id(&ask.request.request_id, index), card);
+            }
+        }
+    }
+
+    /// Settle every question and carded approval nobody can answer any more: denied
     /// where the person denied it, else "Not run — `why`" (never a refusal
     /// the person did not make) — and, with `card_turn`, close the story
     /// with a [`CHILD_EXITED_CARD`] naming `reason` there. The answerable
     /// queues empty: a late decision must find nothing to answer.
     fn abandon_asks(&mut self, why: &str, card_turn: Option<&str>, reason: &str) {
+        self.settle_asks(|_| true);
         let settled = self.builder.open_approvals().to_vec();
         let denied = &self.denied;
         self.builder.abandon(card_turn, CHILD_EXITED_CARD, reason, |id| {
@@ -1808,6 +1828,7 @@ impl ClaudeFold {
         if self.open.is_empty() {
             // No turn to card, but nothing the dead child asked survives
             // it either: a late decision must find nothing to answer.
+            self.settle_asks(|_| true);
             self.pending.clear();
             self.pending_unknown.clear();
             return self.builder.take();
@@ -2416,14 +2437,15 @@ impl ClaudeFold {
     }
 
     /// Decline a question card: the whole call is refused with `message`, and
-    /// every card of it settles as declined.
+    /// every card of it settles as the person's Skip (an answer with neither a
+    /// pick nor words, as Muse settles one).
     pub fn dismiss_ask(&mut self, block_id: &str, message: &str) -> Option<AskStep> {
         let at = self.asks.iter().position(|ask| {
             (0..ask.questions.len()).any(|index| ask_block_id(&ask.request.request_id, index) == block_id)
         })?;
         let ask = self.asks.remove(at);
         for (index, question) in ask.questions.iter().enumerate() {
-            let answer = aui_protocol::Answer { selected: Vec::new(), other: Some(String::from("Declined")) };
+            let answer = aui_protocol::Answer::default();
             let card = ask_block(&ask.request, index, question, Some(answer));
             self.builder.question_answered(&ask_block_id(&ask.request.request_id, index), card);
         }
@@ -6791,9 +6813,53 @@ mod tests {
         step_line(&mut fold, &ask_request_line("req-2", two_questions()), &mut |_| {});
         let step = fold.dismiss_ask(&ask_block_id("req-2", 1), "No thanks").unwrap();
         assert_eq!(step.deltas.len(), 2);
+        assert_eq!(ask_answers(&fold), vec![Some(aui_protocol::Answer::default()); 2], "a Skip has neither a pick nor words (F-127)");
         let line: serde_json::Value = serde_json::from_str(step.line.as_deref().unwrap()).unwrap();
         assert_eq!(line["response"]["response"]["behavior"], "deny");
         assert_eq!(line["response"]["response"]["message"], "No thanks");
+    }
+
+    /// Each question card's answer, in transcript order.
+    fn ask_answers(fold: &ClaudeFold) -> Vec<Option<aui_protocol::Answer>> {
+        let blocks = fold.builder.session().turns.iter().flat_map(|turn| turn.blocks().to_vec());
+        blocks.filter_map(|block| match block {
+            Block::Question { answer, .. } => Some(answer),
+            _ => None,
+        }).collect()
+    }
+
+    /// docs/90 11.9 (F-146): whatever ends the turn — the Stop's result, the
+    /// child's own withdrawal, Stop's fallback, a lost child — a question
+    /// still waiting under it settles as not answered, and one already
+    /// answered keeps its answer.
+    #[test]
+    fn a_turn_that_ends_settles_its_waiting_questions() {
+        let not_answered = Some(aui_protocol::Answer { selected: Vec::new(), other: Some(provider::facts::QUESTION_STOPPED_TEXT.to_owned()) });
+        let result = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s","duration_ms":5,"usage":{}}"#;
+        for ending in ["stop", "withdrawn", "fallback", "lost"] {
+            let mut fold = ClaudeFold::new();
+            fold.set_session_id("s");
+            step_line(&mut fold, &ask_request_line("req-1", two_questions()), &mut |_| {});
+            fold.answer_ask(&ask_block_id("req-1", 0), AskReply::Picked(vec!["Postgres".into()])).expect("the first answer");
+            assert_eq!(ask_answers(&fold)[1], None, "the second waits");
+            match ending {
+                "stop" => {
+                    fold.note_stopping();
+                    step_line(&mut fold, result, &mut |_| {});
+                }
+                "withdrawn" => step_line(&mut fold, r#"{"type":"control_cancel_request","request_id":"req-1"}"#, &mut |_| {}),
+                "fallback" => {
+                    fold.interrupt_live_turns();
+                }
+                _ => {
+                    fold.abandon_live_turns("the process exited");
+                }
+            }
+            let answers = ask_answers(&fold);
+            assert_eq!(answers[0].as_ref().map(|answer| answer.other.clone()), Some(None), "{ending}: the pick stays");
+            assert_eq!(answers[1], not_answered, "{ending}");
+            assert!(fold.pending_asks().is_empty(), "{ending}: nothing left to answer");
+        }
     }
 
     /// A call with no questions in it still reaches the person, as an approval.

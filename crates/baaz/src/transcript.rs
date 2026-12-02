@@ -1150,6 +1150,9 @@ pub struct LiveRun {
     /// ticks only then. An all-finished run reads past tense with its
     /// measured total.
     pub running: bool,
+    /// Whether the named call waits on the person (it has not run): the row
+    /// draws neither the spinner nor the done check (docs/90 11.9, F-108).
+    pub waiting: bool,
 }
 
 /// B12: present-tense verb and target naming one tool call on a live row.
@@ -1347,7 +1350,8 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
         }
         // The last call still in flight speaks for the row; all finished
         // reads the last call's settled (past-tense) verb.
-        let (verb, target) = run_verb_target(&live_call.unwrap_or(last));
+        let speaker = live_call.unwrap_or(last);
+        let (verb, target) = run_verb_target(&speaker);
         runs.push(LiveRun {
             earlier: blocks_taken.len() - 1,
             blocks: blocks_taken,
@@ -1355,6 +1359,7 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
             target,
             elapsed_ms: run_ms,
             running,
+            waiting: speaker.status == ToolStatus::Pending,
         });
     };
     for (index, block) in blocks.iter().enumerate() {
@@ -1699,7 +1704,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             // person added to it (docs/90 10.2, F-049); selecting in them
             // reads those words.
             let batch = sent.and_then(|item| item.annotations.as_ref());
-            let words: String = batch.map_or_else(|| text.clone(), |batch| crate::browser::annotation_words(text, batch));
+            let words: String = batch.map_or_else(|| baaz_core::attachments::unframed(text).to_owned(), |batch| crate::browser::annotation_words(text, batch));
             let mut turn = user_turn(SharedString::from(id.clone()), words.clone())
                 .attachments(shown.clone())
                 .annotations(batch.map(annotation_batch));
@@ -1904,7 +1909,9 @@ fn live_run_row(turn_id: &str, run: &LiveRun, tail: Option<String>, open: bool, 
     let id = ElementId::from(SharedString::from(format!("{turn_id}:live:{start}")));
     let toggle = folds.toggle.clone();
     let key = live_key(turn_id, start);
-    live_activity_row(id, run.verb.clone(), run.target.clone(), run.earlier, run.elapsed_ms).running(run.running)
+    live_activity_row(id, run.verb.clone(), run.target.clone(), run.earlier, run.elapsed_ms)
+        .running(run.running)
+        .waiting(run.waiting)
         .tail(tail.map(SharedString::from))
         .open(open)
         .on_toggle(move |_, window, cx| toggle(key.clone(), window, cx))
@@ -2846,6 +2853,8 @@ fn settled_row(
         .map(|o| SharedString::from(o.label.clone()))
         .collect();
     let outcome = match (chips.is_empty(), &answer.other) {
+        // The turn ended under it (F-146): nobody answered.
+        (true, Some(text)) if text == provider::facts::QUESTION_STOPPED_TEXT => QuestionOutcome::Interrupted,
         // A settlement with free text and no chosen option is a clarification:
         // the person wrote instead of picking.
         (true, Some(text)) => QuestionOutcome::Clarified(SharedString::from(text.clone())),
@@ -4371,6 +4380,7 @@ mod tests {
         assert_eq!(runs.len(), 1, "the queued call's own row: {:?}", runs.iter().map(|r| &r.verb).collect::<Vec<_>>());
         assert_eq!((runs[0].verb.as_str(), runs[0].target.as_str()), ("Waiting to run", "git fetch"));
         assert!(!runs[0].running, "a waiting row does not spin or tick");
+        assert!(runs[0].waiting, "nor does it wear the done check (F-108)");
         // Both parked: a card each, in arrival order, and no other row.
         lines.push(ask("req_b", "toolu_b", "git fetch"));
         let turn = turn_of(&lines);

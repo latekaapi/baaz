@@ -76,6 +76,36 @@ pub fn pasted_text(id: impl Into<String>, text: &str) -> AttachedFile {
     AttachedFile { id: id.into(), name: PASTED_TEXT.to_owned(), size_bytes: text.len() as u64, text: kept, truncated, path: None }
 }
 
+/// How a file's text travels inside a message: its name on a line of its own
+/// for the model, then the words. [`unframed`] is the other way.
+pub fn framed(file: &AttachedFile) -> String {
+    format!("{FRAME_HEAD}{}{FRAME_TAIL}\n{}", file.name, file.text)
+}
+
+const FRAME_HEAD: &str = "--- file: ";
+const FRAME_TAIL: &str = " ---";
+
+/// `text` without the [`framed`] line it starts with, if it does: the line is
+/// for the model, so no title and no bubble reads it (docs/90 11.9, F-148).
+pub fn unframed(text: &str) -> &str {
+    let Some((head, rest)) = text.split_once('\n') else { return text };
+    if head.starts_with(FRAME_HEAD) && head.trim_end().ends_with(FRAME_TAIL) { rest } else { text }
+}
+
+/// What a message says when the person sent `files` with the words `typed`:
+/// those words, or with none a long paste's own (the brief is the message),
+/// or the files' names. What its bubble, its title and a retry read.
+pub fn said(typed: &str, files: &[AttachedFile]) -> String {
+    if !typed.trim().is_empty() || files.is_empty() {
+        return typed.to_owned();
+    }
+    let pasted: Vec<&str> = files.iter().filter(|file| file.is_pasted()).map(|file| file.text.as_str()).collect();
+    if !pasted.is_empty() {
+        return pasted.join("\n\n");
+    }
+    files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
 /// `1 line`, `53 lines`.
 pub fn lines_label(text: &str) -> String {
     match text.lines().count() {
@@ -297,6 +327,23 @@ fn size_label(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/90 11.9 (F-148): the line that tells the model where a file
+    /// starts is never what the message says.
+    #[test]
+    fn a_message_of_files_says_the_persons_words_never_the_frame() {
+        let paste = pasted_text("p", "Build habit packs\nfor Tally");
+        let sent = framed(&paste);
+        assert_eq!(sent, "--- file: Pasted text ---\nBuild habit packs\nfor Tally");
+        assert_eq!(unframed(&sent), "Build habit packs\nfor Tally");
+        assert_eq!(unframed("--- a diff\n+++ b"), "--- a diff\n+++ b");
+        assert_eq!(unframed("plain words"), "plain words");
+        let doc = AttachedFile { name: "notes.md".into(), path: Some("/w/notes.md".into()), ..paste.clone() };
+        assert_eq!(said("fix this", std::slice::from_ref(&paste)), "fix this");
+        assert_eq!(said("", &[doc.clone(), paste]), "Build habit packs\nfor Tally");
+        assert_eq!(said(" ", &[doc]), "notes.md");
+        assert_eq!(said("", &[]), "");
+    }
 
     /// docs/90 7.4 (F-083, D24): a paste over 20 lines or 2 kB folds into a
     /// "Pasted text · N lines" chip that keeps its words exactly; a short

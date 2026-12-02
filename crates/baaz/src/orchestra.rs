@@ -444,12 +444,17 @@ impl Harness {
                         this.overlays.update(cx, |o, cx| o.toast_open(headline, "Your prompt waits in its composer, unsent.", &id, cx));
                         "opened under yours; the prompt waits in its composer, unsent, for the person to review and send"
                     } else {
+                        // docs/90 11.9 (F-145, rule 35): the agent's words,
+                        // so they go out under its session's name and draw
+                        // as one origin row, never as the person's bubble.
+                        let from = this.session_list.read(cx).sessions.iter().find(|row| row.id == opener).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());
+                        let message = baaz_core::origin::from_session(&from, &opener, &prompt);
                         if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &id, cx) {
                             runtime.update(cx, |rt, cx| {
                                 if effort.is_some() {
                                     rt.set_effort_for_agent(effort, cx);
                                 }
-                                rt.send_or_queue(prompt.clone(), cx);
+                                rt.send_or_queue(message, cx);
                             });
                         }
                         this.overlays.update(cx, |o, cx| o.toast_open(headline, "Working on your prompt.", &id, cx));

@@ -178,6 +178,12 @@ impl Harness {
             SessionEvent::ProviderTurnFinished { session_id, turn_id, meta } => {
                 self.note_memory_uses(runtime.clone(), cx);
                 self.session_turn_settled(session_id, cx);
+                // The folder may be free again (F-127); read once this turn's
+                // own state has settled.
+                let this = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |this, cx| this.clear_shared_folder_warnings(cx));
+                });
                 // docs/90 6.11 (F-143): a browser hand-over the turn asked for
                 // ends with it; the terminal pump's next pass sees the changed
                 // activity print and redraws the line.
@@ -476,6 +482,29 @@ impl Harness {
     /// (titled from the prompt when it carries no name of its own),
     /// the session may earn a generated title, and the record moves
     /// to now — the lane's `turn/started`.
+    /// docs/90 11.9 (F-127): the mode a person's new session starts working in
+    /// is the last one used on its provider, so the next draft there starts in
+    /// it — also when nobody picked it on this provider: a draft switched to
+    /// another provider carries its mode along. Not a worker's or a background
+    /// session's, and not the Ask a model without Auto fell back to.
+    fn note_mode_used(&mut self, runtime: &Entity<SessionRuntime>, cx: &mut Context<Self>) {
+        let drawn = self.active.as_ref().is_some_and(|view| view.read(cx).runtime() == runtime);
+        let (provider, workspace, mode, fell_back) = {
+            let rt = runtime.read(cx);
+            let fell_back = rt.mode() == aui_protocol::PermissionMode::PromptUnmatched && rt.mode_unavailable(aui_protocol::PermissionMode::OnRequest).is_some();
+            (rt.provider_kind(), rt.workspace_path().to_owned(), rt.mode(), fell_back)
+        };
+        if !drawn || fell_back || self.args.approval_mode.is_some() {
+            return;
+        }
+        let projects = &self.session_list.read(cx).projects;
+        if projects.picks(projects.resolve(Some(&workspace), None)).mode_for(provider.as_str()).unwrap_or_default() == mode {
+            return;
+        }
+        self.session_list.update(cx, |list, _| list.projects.note_mode(Some(&workspace), provider.as_str(), mode));
+        crate::projects::write(&self.session_list.read(cx).projects);
+    }
+
     fn on_turn_accepted(&mut self, runtime: Entity<SessionRuntime>, session_id: &str, prompt: &str, turn_id: &str, cx: &mut Context<Self>) {
         // Every provider's turn, Muse's included (docs/70): rows,
         // titles and drafts follow the view's own lane.
@@ -484,6 +513,9 @@ impl Harness {
             (session_id.to_owned(), prompt.to_owned(), turn_id.to_owned());
         // A turn that started is a session made real: it is no
         // draft any more, whether it already had a row or not.
+        if self.open_state.unsent.contains(&session_id) {
+            self.note_mode_used(&runtime, cx);
+        }
         self.open_state.admit_turn(&session_id);
         // docs/85 14.9: a settled worker that gets a new message (a
         // comment on its diff, a correction) is working on its task again.

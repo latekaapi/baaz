@@ -91,11 +91,12 @@ pub fn parse(text: &str) -> Option<(Origin, &str)> {
     None
 }
 
-/// `text`'s own words: after its frame when it has one, else all of it.
+/// `text`'s own words: after its frame when it has one — the sender's, or
+/// the line naming an attached file — else all of it.
 /// What a title or a row label reads (a worker's brief is named by its
 /// task, never "From your lead …").
 pub fn words(text: &str) -> &str {
-    parse(text).map_or(text, |(_, body)| body)
+    parse(text).map_or_else(|| crate::attachments::unframed(text), |(_, body)| body)
 }
 
 /// A worker's brief from its lead, the session `lead` (docs/90 5.4).

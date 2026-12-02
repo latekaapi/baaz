@@ -3956,7 +3956,7 @@ impl Harness {
                 let jump = view.update(cx, |view, cx| view.render_jump_pill(cx));
                 // docs/85 14.9: a lead's Workers block rides the band, at the
                 // transcript's foot, above the composer.
-                let workers = view.update(cx, |view, cx| view.render_workers_block(cx));
+                let workers = view.update(cx, |view, cx| view.render_workers_block(window, cx));
                 // docs/85 15.2: the goal pill (or the offer chip), right above
                 // the composer.
                 let goal = view.update(cx, |view, cx| view.render_goal(cx));
@@ -3968,21 +3968,27 @@ impl Harness {
                 // scrolled under the quiet row is hidden — no fade, no
                 // lead-in. The band's painted height goes to the session
                 // view, whose list ends that far up. The corner stack rides
-                // the band: its bottom 8 above the composer.
+                // the band: its bottom 8 above the composer. The band is never
+                // taller than the column (docs/90 11.9, F-138: a long
+                // delegated-work summary drew over the session header): the
+                // Workers block gives way and scrolls.
                 let ground = cx.aui().colors.surface_1;
                 let inset_to = view.downgrade();
-                let band = div()
+                let band = v_flex()
+                    .debug_selector(|| "composer-band".into())
                     .absolute()
                     .left_0()
                     .right_0()
                     .bottom_0()
+                    .max_h(gpui::relative(1.0))
                     .bg(ground)
                     // Measured on the composer itself (and the signed-out
                     // banner riding it), so the list's end, the status stack
                     // and the caret menus clear it (owner 2026-10-15).
                     .child(
-                        div()
+                        v_flex()
                             .w_full()
+                            .min_h_0()
                             .on_children_prepainted(move |bounds, _, cx| {
                                 let height = bounds.first().map(|b| f32::from(b.size.height)).unwrap_or(0.0);
                                 let _ = inset_to.update(cx, |view, cx| view.set_bottom_inset(height, cx));
@@ -3993,6 +3999,7 @@ impl Harness {
                             .child(
                                 v_flex()
                                     .w_full()
+                                    .min_h_0()
                                     .relative()
                                     .children(workers)
                                     .children(goal)

@@ -1289,6 +1289,63 @@ fn a_pick_in_one_project_starts_the_next_session_in_another(cx: &mut gpui::TestA
     lane_restore(state);
 }
 
+/// docs/90 11.9 (F-127): a session whose mode came with it — its draft was
+/// switched from another provider — starts working in Full access; the next
+/// draft on that provider starts in it too, though nobody picked it there.
+#[gpui::test]
+fn a_draft_starts_in_the_mode_last_used_on_its_provider(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("last-used-mode");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let (factory, shared) = y2b2_factory();
+    b2fix_project(vc, &baaz, "claude-code", &[("claude-code", "sonnet")], &[]);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, _| {
+            harness.providers = harness.providers.with_opens_of(&factory);
+            mark_muse_up(harness);
+            harness.active = None;
+        });
+    });
+    let note = |vc: &mut gpui::VisualTestContext, mode: aui_protocol::PermissionMode| {
+        vc.update(|_, cx| {
+            baaz.update(cx, |harness, cx| {
+                let workspace = harness.workspace(cx);
+                harness.session_list.update(cx, |list, _| list.projects.note_mode(Some(&workspace), "claude-code", mode))
+            })
+        })
+    };
+    let stored = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            let h = baaz.read(cx);
+            let workspace = h.workspace(cx);
+            h.provider_open_mode(baaz_core::providers::ProviderId::ClaudeCode, Some(&workspace), None, cx)
+        })
+    };
+    // A draft standing in Full access where the provider's kept mode is
+    // another one: what a switched draft is.
+    note(vc, aui_protocol::PermissionMode::AllowAll);
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+    y2b2_drain_until_opens(vc, &shared, 1);
+    vc.run_until_parked();
+    note(vc, aui_protocol::PermissionMode::DenyUnmatched);
+    let (runtime, id) = vc.update(|_, cx| {
+        let runtime = baaz.read(cx).active.clone().expect("the draft is drawn").read(cx).runtime().clone();
+        let id = runtime.read(cx).session_id.clone();
+        (runtime, id)
+    });
+    assert_eq!(vc.update(|_, cx| runtime.read(cx).draft_settings().0), aui_protocol::PermissionMode::AllowAll);
+    assert_eq!(stored(vc), aui_protocol::PermissionMode::DenyUnmatched, "an unsent draft's mode is nobody's last");
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.open_state.unsent.insert(id.clone());
+            harness.on_session_event(runtime.clone(), &crate::session::SessionEvent::ProviderTurnAccepted { session_id: id.clone(), prompt: "go".into(), turn_id: "t-1".into() }, cx)
+        })
+    });
+    assert_eq!(stored(vc), aui_protocol::PermissionMode::AllowAll);
+    lane_restore(state);
+}
+
 /// A Claude Code draft whose project remembers Haiku and defaults to
 /// Auto opens in Ask — chip, banner and the open's own mode — before
 /// any catalog has answered: Haiku has no Auto, and the CLI was being

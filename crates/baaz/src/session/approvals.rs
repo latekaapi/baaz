@@ -221,6 +221,11 @@ impl SessionRuntime {
         self.shared_folder_warned = false;
     }
 
+    /// Whether the shared-folder warning is the banner up now.
+    pub(crate) fn shows_shared_folder(&self) -> bool {
+        matches!(self.banner_action, Some(BannerAction::SharedFolder { .. }))
+    }
+
     /// Take the banner down without running its action (a banner's
     /// secondary Dismiss).
     pub fn dismiss_banner(&mut self, cx: &mut Context<Self>) {

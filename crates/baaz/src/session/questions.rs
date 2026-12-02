@@ -421,12 +421,18 @@ impl SessionRuntime {
     }
 }
 
+/// How much of the window the Workers block and the delegated work's summary
+/// may take over the composer: the transcript above stays readable.
+const WORKERS_MAX_SHARE: f32 = 0.4;
+
 impl SessionView {
     /// docs/85 14.9: the Workers block pinned at the foot of the transcript
     /// (on the composer band), with the per-criterion summary above it once
     /// every worker has settled (the rows fold then; the summary stays).
-    /// `None` with nothing delegated.
-    pub(crate) fn render_workers_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `None` with nothing delegated. It takes at most
+    /// [`WORKERS_MAX_SHARE`] of the window's height and scrolls past that
+    /// (docs/90 11.9, F-138).
+    pub(crate) fn render_workers_block(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rt = self.runtime.read(cx);
         if rt.workers.is_empty() {
             return None;
@@ -446,7 +452,12 @@ impl SessionView {
         // On the transcript's measure, like the composer under it.
         Some(
             gpui::div()
+                .id("workers-foot")
+                .debug_selector(|| "workers-foot".into())
                 .w_full()
+                .min_h_0()
+                .max_h(window.viewport_size().height * WORKERS_MAX_SHARE)
+                .overflow_y_scroll()
                 .px(gpui::px(TRANSCRIPT_PAD_X))
                 .pb(gpui::px(aui_tokens::scale::SP_2))
                 .child(

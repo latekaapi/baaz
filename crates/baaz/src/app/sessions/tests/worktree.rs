@@ -471,6 +471,46 @@ fn a_session_opened_where_another_is_working_is_warned_once(cx: &mut gpui::TestA
     cleanup(&root, state);
 }
 
+/// docs/90 11.9 (F-127): the shared-folder warning is a fact about now — it
+/// comes down when the other session stops working there.
+#[gpui::test]
+fn the_shared_folder_warning_goes_when_the_other_session_stops(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("shared-folder-free");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+    vc.run_until_parked();
+    send(&baaz, vc, "hello");
+    vc.run_until_parked();
+    let (busy, busy_id) = vc.update(|_, cx| {
+        let runtime = baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone();
+        let id = runtime.read(cx).session_id.clone();
+        (runtime, id)
+    });
+    let event = |vc: &mut gpui::VisualTestContext, event: provider::ProviderEvent| {
+        vc.update(|_, cx| busy.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
+        vc.run_until_parked();
+    };
+    event(vc, provider::ProviderEvent::TurnRunning { session_id: busy_id.clone(), turn_id: "a-9".into() });
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+    vc.run_until_parked();
+    let banner = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).banner_text().map(str::to_owned))
+    };
+    assert_eq!(banner(vc).as_deref(), Some(crate::session::SHARED_FOLDER_TEXT), "the first session works here");
+    let turn = aui::protocol::Turn::Assistant { id: "a-9".into(), blocks: Vec::new(), meta: aui::protocol::TurnMeta::default(), timestamp: None };
+    event(
+        vc,
+        provider::ProviderEvent::Deltas {
+            session_id: Some(busy_id),
+            deltas: vec![aui::protocol::Delta::TurnStarted { turn }, aui::protocol::Delta::TurnFinished { turn_id: "a-9".into(), meta: aui::protocol::TurnMeta::default() }],
+        },
+    );
+    assert_eq!(banner(vc), None, "nobody else works here any more");
+    cleanup(&root, state);
+}
+
 /// A worktree session reopened after a restart (`ResumeSession`) gets its
 /// worktree's variables, as its open did (docs/82 6.2, the 6.1 carry-over).
 #[gpui::test]

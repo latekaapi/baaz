@@ -503,7 +503,8 @@ impl Projects {
     /// Record an approval-mode pick on `provider` made in a session running
     /// in `workspace`: the project holding that folder keeps it for that
     /// provider, and it is the last pick on that provider everywhere else.
-    /// A pick never reaches another provider's entry (docs/82 5.5).
+    /// A pick never reaches another provider's entry (docs/82 5.5). Also the
+    /// mode a person's new session sent its first message in (docs/90 11.9).
     pub fn note_mode(&mut self, workspace: Option<&str>, provider: &str, mode: aui_protocol::PermissionMode) {
         self.last_picks.note_mode(provider, mode);
         let Some(id) = self.resolve(workspace, None).map(|project| project.id.clone()) else { return };
