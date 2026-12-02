@@ -30,8 +30,16 @@ pub fn day_of(ms: i64) -> String {
     chrono::Local.timestamp_millis_opt(ms).single().map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
 
+/// The model key of a turn that ran on its provider's default model and
+/// named none (Muse on its default): `<provider>:default`, which the page
+/// words as "<Provider> default" (docs/90 9.5), never "Unknown".
+pub const DEFAULT_MODEL_SUFFIX: &str = ":default";
+
 /// Bring the roll-up up to date with the ledger as of `now` (ms): all days
-/// when it is empty, else the last two days.
+/// when it is empty, else the last two days. A cost counts as billed only
+/// when the turn's login paid per token; any other reported cost (a
+/// subscription, or a turn from before the billing column) is an
+/// estimate at API prices (docs/90 9.5, F-041).
 pub fn refresh(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     super::check_writer("refresh usage_daily");
     let empty: bool = conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM usage_daily)", [], |row| row.get(0))?;
@@ -40,19 +48,20 @@ pub fn refresh(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     // Cached input is cache_read on Claude Code and cached_tokens on Codex;
     // either counts as cache.
     conn.execute(
-        "INSERT INTO usage_daily(day, provider, model, project, turns, tokens_in, tokens_out, cache_read, cost_usd)
+        "INSERT INTO usage_daily(day, provider, model, project, turns, tokens_in, tokens_out, cache_read, cost_usd, estimate_usd)
          SELECT date(t.finished_at / 1000, 'unixepoch', 'localtime') AS day,
                 COALESCE(NULLIF(t.provider, ''), s.provider_key, '') AS provider,
-                COALESCE(t.model, '') AS model,
+                COALESCE(NULLIF(t.model, ''), COALESCE(NULLIF(t.provider, ''), s.provider_key, '') || ?2) AS model,
                 COALESCE(s.project_id, '') AS project,
                 COUNT(*), COALESCE(SUM(t.tokens_in), 0), COALESCE(SUM(t.tokens_out), 0),
                 COALESCE(SUM(COALESCE(t.cache_read, 0) + COALESCE(t.cached_tokens, 0)), 0),
-                COALESCE(SUM(t.cost_usd), 0)
+                COALESCE(SUM(CASE WHEN t.billing = ?3 THEN t.cost_usd ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(t.billing, '') <> ?3 THEN t.cost_usd ELSE 0 END), 0)
          FROM turn t LEFT JOIN session s ON s.id = t.session_id
          WHERE t.role = 'assistant' AND t.finished_at IS NOT NULL
            AND date(t.finished_at / 1000, 'unixepoch', 'localtime') >= ?1
          GROUP BY 1, 2, 3, 4",
-        params![from],
+        params![from, DEFAULT_MODEL_SUFFIX, provider::BillingMode::PerToken.as_str()],
     )?;
     Ok(())
 }
@@ -74,7 +83,11 @@ pub struct Totals {
     pub tokens_in: i64,
     pub tokens_out: i64,
     pub cache_read: i64,
+    /// What was billed: reported cost of turns whose login pays per token.
     pub cost_usd: f64,
+    /// Reported cost of every other turn — a subscription's — which is an
+    /// estimate at API prices, not money spent (docs/90 9.5).
+    pub estimate_usd: f64,
 }
 
 impl Totals {
@@ -96,11 +109,19 @@ pub fn totals(conn: &Connection, by: By, days: u32, now: i64) -> rusqlite::Resul
         By::Provider => ("provider", "SUM(tokens_in + tokens_out) DESC"),
     };
     let mut stmt = conn.prepare(&format!(
-        "SELECT {key}, SUM(turns), SUM(tokens_in), SUM(tokens_out), SUM(cache_read), SUM(cost_usd)
+        "SELECT {key}, SUM(turns), SUM(tokens_in), SUM(tokens_out), SUM(cache_read), SUM(cost_usd), SUM(estimate_usd)
          FROM usage_daily WHERE day >= ?1 GROUP BY {key} ORDER BY {order}"
     ))?;
     let rows = stmt.query_map(params![from], |row| {
-        Ok(Totals { key: row.get(0)?, turns: row.get(1)?, tokens_in: row.get(2)?, tokens_out: row.get(3)?, cache_read: row.get(4)?, cost_usd: row.get(5)? })
+        Ok(Totals {
+            key: row.get(0)?,
+            turns: row.get(1)?,
+            tokens_in: row.get(2)?,
+            tokens_out: row.get(3)?,
+            cache_read: row.get(4)?,
+            cost_usd: row.get(5)?,
+            estimate_usd: row.get(6)?,
+        })
     })?;
     rows.collect()
 }
@@ -174,14 +195,49 @@ mod tests {
         assert_eq!(by_provider[0].tokens_in, 1500);
         let by_project = totals(&conn, By::Project, 90, now).unwrap();
         let api = by_project.iter().find(|t| t.key == "p-api").unwrap();
-        assert_eq!((api.turns, api.cost_usd), (2, 1.25), "90 days reach the 40-day-old turn");
+        assert_eq!((api.turns, api.cost_usd, api.estimate_usd), (2, 0.0, 1.25), "90 days reach the 40-day-old turn; with no billing mode, a cost is an estimate");
         assert_eq!(totals(&conn, By::Day, 7, now).unwrap().len(), 2, "two days with turns in the last week");
         assert_eq!(totals(&conn, By::Model, 30, now).unwrap()[0].key, "gpt");
         // A later turn today lands on refresh; older days are not rebuilt.
         turn(&conn, "s-a", "t5", now + 1_000, "codex", "gpt", 10, 1, 0, 0.0);
         refresh(&conn, now + 1_000).unwrap();
         assert_eq!(totals(&conn, By::Provider, 7, now).unwrap()[0].turns, 3);
-        assert_eq!(Totals { key: String::new(), turns: 1, tokens_in: 200, tokens_out: 0, cache_read: 600, cost_usd: 0.0 }.cache_pct(), 100);
+        assert_eq!(Totals { key: String::new(), turns: 1, tokens_in: 200, tokens_out: 0, cache_read: 600, cost_usd: 0.0, estimate_usd: 0.0 }.cache_pct(), 100);
         assert_eq!(by_provider[0].cache_pct(), 53);
+    }
+
+    /// docs/90 9.5 (F-041): a cost is billed only when the turn's login
+    /// paid per token; a subscription's reported cost is an estimate at API
+    /// prices; a turn on its provider's default model with no model named
+    /// rolls up as that provider's default, never as an empty key.
+    #[test]
+    fn a_subscription_cost_is_an_estimate_and_a_key_cost_is_billed() {
+        let conn = crate::db::open_memory();
+        conn.execute_batch(
+            "INSERT INTO session(provider_key, provider_session_id, id) VALUES ('claude-code', 'b', 's-b'), ('muse', 'm', 's-m');",
+        )
+        .unwrap();
+        let now = 1_795_600_000_000;
+        for (id, billing, cost) in [("t1", Some("subscription"), 5.55), ("t2", Some("perToken"), 0.40), ("t3", None, 0.10)] {
+            conn.execute(
+                "INSERT INTO turn(session_id, turn_id, finished_at, model, tokens_in, tokens_out, cost_usd, provider, billing)
+                 VALUES ('s-b', ?1, ?2, 'claude-opus-5', 10, 1, ?3, 'claude-code', ?4)",
+                params![id, now, cost, billing],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO turn(session_id, turn_id, finished_at, model, tokens_in, tokens_out, provider)
+             VALUES ('s-m', 'm1', ?1, '', 10, 1, 'muse')",
+            params![now],
+        )
+        .unwrap();
+        refresh(&conn, now).unwrap();
+        let by_model = totals(&conn, By::Model, 7, now).unwrap();
+        let opus = by_model.iter().find(|t| t.key == "claude-opus-5").unwrap();
+        assert!((opus.cost_usd - 0.40).abs() < 1e-9, "only the API-key turn is billed: {}", opus.cost_usd);
+        assert!((opus.estimate_usd - 5.65).abs() < 1e-9, "the subscription's and the unknown turn's are estimates: {}", opus.estimate_usd);
+        assert!(by_model.iter().any(|t| t.key == "muse:default"), "{by_model:?}");
+        assert!(!by_model.iter().any(|t| t.key.is_empty()));
     }
 }

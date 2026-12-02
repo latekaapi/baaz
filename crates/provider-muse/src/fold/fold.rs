@@ -736,6 +736,18 @@ impl Folded {
         )
     }
 
+    /// The model a turn ran on, for its ledger row (docs/90 9.5, F-041):
+    /// the session's model, else the effective selection Muse last
+    /// announced. Empty only when Muse named neither (its default, never
+    /// stated): the usage page words that as the provider's default.
+    fn ran_model(&self) -> String {
+        let header = &self.header().model;
+        if !header.is_empty() {
+            return header.clone();
+        }
+        self.side.model.as_ref().map(|model| model.model_id.clone()).unwrap_or_default()
+    }
+
     fn model_changed(&mut self, params: &Value) {
         if let Some(model_id) = params.get("modelId").and_then(Value::as_str) {
             self.builder.header_mut().model = model_id.to_owned();
@@ -890,7 +902,7 @@ impl Folded {
         self.settle_open_blocks(&turn_id, terminal);
         let usage = self.usage.get(&turn_id).copied().unwrap_or_default();
         let meta = TurnMeta {
-            model: self.header().model.clone(),
+            model: self.ran_model(),
             duration_ms: params.get("durationMs").and_then(Value::as_u64).unwrap_or(0),
             tokens_in: usage.prompt,
             tokens_out: usage.output,

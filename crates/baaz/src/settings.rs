@@ -3132,9 +3132,15 @@ impl Harness {
                 let names = |id: &str| projects.find_available(id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_owned());
                 let signed_in = matches!(self.auth, crate::login::Auth::SignedIn(_));
                 let feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.tier.clone() });
-                let rows = crate::account_usage::usage_rows(&crate::provider_status::live_statuses(), feed, crate::account_usage::now_secs());
+                let statuses = crate::provider_status::live_statuses();
+                let rows = crate::account_usage::usage_rows(&statuses, feed, crate::account_usage::now_secs());
+                let connected: Vec<aui_icons::Provider> = statuses
+                    .iter()
+                    .filter(|status| status.enabled && status.headline() == crate::provider_status::Headline::Connected)
+                    .map(|status| status.provider.icon())
+                    .collect();
                 facts.usage = Some(aui::screens::UsagePageModel {
-                    limits: crate::usage_page::limits(rows),
+                    limits: crate::usage_page::limits(rows, &connected),
                     range,
                     split,
                     lines: crate::usage_page::lines(&totals, &names),

@@ -115,6 +115,11 @@ pub struct UsageRow {
     /// `role = 'compaction'`, so the ledger counts its cost and every
     /// per-turn reader (`role = 'assistant'`) leaves it out.
     pub compaction: bool,
+    /// How the login that ran the turn pays (docs/90 9.5):
+    /// [`provider::BillingMode::as_str`], `""` when not known (rows from
+    /// before the column). Only `perToken` makes a cost "billed"; a
+    /// subscription's reported cost is an estimate at API prices.
+    pub billing: String,
 }
 
 /// Build the row a finished turn writes: the fold's final [`TurnMeta`] for
@@ -149,6 +154,7 @@ pub fn row_from_finished(
         cost_usd: meta.cost_usd,
         provider: String::new(),
         compaction: false,
+        billing: String::new(),
     }
 }
 
@@ -158,6 +164,12 @@ impl UsageRow {
     /// lane tags every row it writes.
     pub fn with_provider(mut self, provider: &str) -> Self {
         self.provider = provider.to_owned();
+        self
+    }
+
+    /// Say how the login that ran the turn pays (docs/90 9.5).
+    pub fn with_billing(mut self, billing: provider::BillingMode) -> Self {
+        self.billing = billing.as_str().to_owned();
         self
     }
 

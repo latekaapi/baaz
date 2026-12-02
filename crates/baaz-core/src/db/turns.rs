@@ -41,30 +41,44 @@ pub fn record_ledger_row(conn: &Connection, row: &UsageRow) -> rusqlite::Result<
 /// a batch resolves each session once, not once per turn (docs/85 10.8).
 fn record_ledger_row_under(conn: &Connection, uuid: &str, row: &UsageRow) -> rusqlite::Result<bool> {
     let (cost, source) = cost_of(row);
-    let changed = super::exec(conn, 
+    // `billing` (version 11) only when the row says one: the version-1 step
+    // copies the old ledger through here before the column exists.
+    let sql = if row.billing.is_empty() {
         "INSERT INTO turn(session_id, turn_id, role, view_cursor, finished_at, model, duration_ms, tokens_in,
             tokens_out, reasoning, cache_read, cache_write, cached_tokens, cost_usd, cost_source, provider)
          VALUES (?1, ?2, ?16, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
-         ON CONFLICT(session_id, turn_id) DO NOTHING",
-        params![
-            uuid,
-            row.turn_id,
-            row.view_cursor,
-            row.finished_at_ms,
-            row.model,
-            row.duration_ms,
-            row.tokens_in,
-            row.tokens_out,
-            row.reasoning_tokens,
-            row.cache_read_tokens,
-            row.cache_write_tokens,
-            row.cached_tokens,
-            cost,
-            source,
-            row.provider,
-            if row.compaction { ROLE_COMPACTION } else { "assistant" },
-        ],
-    )?;
+         ON CONFLICT(session_id, turn_id) DO NOTHING"
+    } else {
+        "INSERT INTO turn(session_id, turn_id, role, view_cursor, finished_at, model, duration_ms, tokens_in,
+            tokens_out, reasoning, cache_read, cache_write, cached_tokens, cost_usd, cost_source, provider, billing)
+         VALUES (?1, ?2, ?16, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?17)
+         ON CONFLICT(session_id, turn_id) DO NOTHING"
+    };
+    let role = if row.compaction { ROLE_COMPACTION } else { "assistant" };
+    let values: [&dyn rusqlite::ToSql; 16] = [
+        &uuid,
+        &row.turn_id,
+        &row.view_cursor,
+        &row.finished_at_ms,
+        &row.model,
+        &row.duration_ms,
+        &row.tokens_in,
+        &row.tokens_out,
+        &row.reasoning_tokens,
+        &row.cache_read_tokens,
+        &row.cache_write_tokens,
+        &row.cached_tokens,
+        &cost,
+        &source,
+        &row.provider,
+        &role,
+    ];
+    let changed = if row.billing.is_empty() {
+        super::exec(conn, sql, rusqlite::params_from_iter(values.iter()))?
+    } else {
+        let billing: &dyn rusqlite::ToSql = &row.billing;
+        super::exec(conn, sql, rusqlite::params_from_iter(values.iter().chain(std::iter::once(&billing))))?
+    };
     Ok(changed == 1)
 }
 
@@ -114,6 +128,7 @@ pub fn find_ledger(conn: &Connection, session_id: &str, turn_id: &str) -> Option
                 cost_usd: row.get::<_, Option<f64>>(12)?.unwrap_or(0.0),
                 provider: row.get(13)?,
                 compaction: false,
+                billing: String::new(),
             })
         },
     )

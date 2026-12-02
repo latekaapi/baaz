@@ -604,11 +604,19 @@ impl Harness {
                     .collect()
             })
             .unwrap_or_default();
+        // How this provider's login pays (docs/90 9.5): a subscription's
+        // reported cost is an estimate at API prices, never "billed".
+        let billing = self
+            .provider_statuses(cx)
+            .iter()
+            .find(|status| status.provider == provider_kind)
+            .map(|status| status.auth.billing_mode())
+            .unwrap_or_default();
         let rows: Vec<_> = turns
             .iter()
             .map(|(turn_id, meta)| {
                 let cursor = cursor.clone().unwrap_or_else(|| turn_id.clone());
-                let row = crate::provider_sessions::ledger_row(&session_id, &provider, &cursor, turn_id, meta);
+                let row = crate::provider_sessions::ledger_row(&session_id, &provider, &cursor, turn_id, meta).with_billing(billing);
                 if compactions.contains(turn_id) { row.as_compaction() } else { row }
             })
             .collect();

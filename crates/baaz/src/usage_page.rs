@@ -30,9 +30,29 @@ pub(crate) fn tokens_words(n: i64) -> String {
     }
 }
 
-/// What a row cost: dollars billed, or "included" on a plan.
-pub(crate) fn cost_words(usd: f64) -> String {
-    if usd >= 0.005 { format!("${usd:.2}") } else { "included".to_owned() }
+/// What a row cost (docs/90 9.5, F-041): dollars billed (an API-key
+/// login), an estimate at API prices (a subscription's reported cost —
+/// nothing was billed per turn), both, or "included" on a plan that
+/// reports no cost.
+pub(crate) fn cost_words(billed: f64, estimate: f64) -> String {
+    match (billed >= 0.005, estimate >= 0.005) {
+        (true, true) => format!("${billed:.2} \u{b7} \u{2248} ${estimate:.2} at API prices"),
+        (true, false) => format!("${billed:.2}"),
+        (false, true) => format!("\u{2248} ${estimate:.2} at API prices"),
+        (false, false) => "included".to_owned(),
+    }
+}
+
+/// A model key as the table words it: a turn on its provider's default
+/// model that named none reads "<Provider> default" (its own row, rule
+/// 14); an empty key — a ledger row from before providers were tagged —
+/// "Unknown".
+fn model_words(key: &str) -> Option<String> {
+    let provider = key.strip_suffix(baaz_core::db::usage_daily::DEFAULT_MODEL_SUFFIX)?;
+    Some(match crate::providers::ProviderId::parse_known(provider) {
+        Some(id) => format!("{} default", id.label()),
+        None => "Unknown".to_owned(),
+    })
 }
 
 /// The table's rows; a project row names its project (`names` maps ids).
@@ -40,20 +60,28 @@ pub(crate) fn lines(totals: &[Totals], names: &dyn Fn(&str) -> String) -> Vec<Us
     totals
         .iter()
         .map(|t| UsageLine {
-            key: if t.key.is_empty() { "Unknown".into() } else { names(&t.key).into() },
+            key: if t.key.is_empty() { "Unknown".into() } else { model_words(&t.key).unwrap_or_else(|| names(&t.key)).into() },
             detail: format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" }).into(),
-            cost: cost_words(t.cost_usd).into(),
+            cost: cost_words(t.cost_usd, t.estimate_usd).into(),
         })
         .collect()
 }
 
-/// The range's total, in one line.
+/// The range's total, in one line: what was billed, and apart from it what
+/// a subscription's turns would cost at API prices.
 pub(crate) fn total_line(totals: &[Totals], days: u32) -> String {
     let tokens: i64 = totals.iter().map(|t| t.tokens_in + t.tokens_out).sum();
     let turns: i64 = totals.iter().map(|t| t.turns).sum();
-    let cost: f64 = totals.iter().map(|t| t.cost_usd).sum();
-    let billed = if cost >= 0.005 { format!(", ${cost:.2} billed") } else { String::new() };
-    format!("{} tokens, {turns} turns{billed} in the last {days} days", tokens_words(tokens))
+    let billed: f64 = totals.iter().map(|t| t.cost_usd).sum();
+    let estimate: f64 = totals.iter().map(|t| t.estimate_usd).sum();
+    let mut cost = String::new();
+    if billed >= 0.005 {
+        cost.push_str(&format!(", ${billed:.2} billed"));
+    }
+    if estimate >= 0.005 {
+        cost.push_str(&format!(", \u{2248} ${estimate:.2} at API prices"));
+    }
+    format!("{} tokens, {turns} turns{cost} in the last {days} days", tokens_words(tokens))
 }
 
 /// The ledger split `by` over `days`, refreshed first; empty when baaz.db
@@ -69,13 +97,23 @@ pub(crate) fn totals(by: By, days: u32) -> Vec<Totals> {
     .unwrap_or_default()
 }
 
-/// Each provider's limits, from the account menu's rows (connected
-/// providers with a reading; the others are left to the Providers page).
-pub(crate) fn limits(rows: Vec<aui::screens::UsageRowData>) -> Vec<UsageLimits> {
+/// Each connected provider's limits, from the account menu's rows (docs/90
+/// 9.5): a card for every connected provider — its windows, or with none
+/// the row's own reason — and none for a provider that is not connected
+/// (the Providers page speaks for those). `connected` is the connected
+/// providers' marks.
+pub(crate) fn limits(rows: Vec<aui::screens::UsageRowData>, connected: &[aui_icons::Provider]) -> Vec<UsageLimits> {
     rows.into_iter()
-        .filter_map(|row| match row.state {
-            UsageRowState::Windows(windows, as_of) if !windows.is_empty() => Some(UsageLimits { provider: row.provider, plan: row.plan, windows, as_of }),
-            _ => None,
+        .filter_map(|row| {
+            let (windows, as_of, note) = match row.state {
+                UsageRowState::Windows(windows, as_of) if !windows.is_empty() => (windows, as_of, None),
+                UsageRowState::Windows(_, as_of) => (Vec::new(), as_of, None),
+                UsageRowState::Unavailable(reason) => (Vec::new(), None, Some(reason)),
+            };
+            if windows.is_empty() && !connected.contains(&row.provider) {
+                return None;
+            }
+            Some(UsageLimits { provider: row.provider, plan: row.plan, windows, as_of, note })
         })
         .collect()
 }
@@ -98,7 +136,7 @@ mod tests {
     use super::*;
 
     fn t(key: &str, tin: i64, tout: i64, cache: i64, turns: i64, cost: f64) -> Totals {
-        Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost }
+        Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost, estimate_usd: 0.0 }
     }
 
     #[test]
@@ -113,5 +151,42 @@ mod tests {
         assert_eq!(total_line(&rows, 30), "5.0M tokens, 213 turns, $0.31 billed in the last 30 days");
         assert_eq!(split_at(0), By::Day);
         assert_eq!(split_at(3), By::Provider);
+    }
+
+    /// docs/90 9.5 (F-041): a subscription's reported cost reads as an
+    /// estimate at API prices, never billed; an API-key login's is billed;
+    /// a turn on Muse's default reads "Muse default", not "Unknown".
+    #[test]
+    fn a_subscription_reads_at_api_prices_and_a_key_reads_billed() {
+        let mut sub = t("claude-opus-5", 8_000_000, 100_000, 0, 28, 0.0);
+        sub.estimate_usd = 5.55;
+        let key = t("claude-haiku-5", 100_000, 1_000, 0, 3, 0.33);
+        let muse = t("muse:default", 1_200_000, 0, 0, 10, 0.0);
+        let out = lines(&[sub.clone(), key.clone(), muse], &|id| id.into());
+        assert_eq!(out[0].cost.as_ref(), "\u{2248} $5.55 at API prices");
+        assert_eq!(out[1].cost.as_ref(), "$0.33");
+        assert_eq!(out[2].key.as_ref(), "Muse default");
+        assert_eq!(out[2].cost.as_ref(), "included");
+        assert_eq!(total_line(&[sub.clone()], 30), "8.1M tokens, 28 turns, \u{2248} $5.55 at API prices in the last 30 days");
+        assert!(!total_line(&[sub.clone()], 30).contains("billed"));
+        assert_eq!(total_line(&[sub, key], 30), "8.2M tokens, 31 turns, $0.33 billed, \u{2248} $5.55 at API prices in the last 30 days");
+    }
+
+    /// docs/90 9.5: every connected provider has a limits card — one with
+    /// no reading carries its reason — and a provider that is not
+    /// connected has none.
+    #[test]
+    fn a_connected_provider_with_no_reading_still_has_a_card() {
+        use aui::screens::{UsageRowData, UsageWindow};
+        use aui_icons::Provider;
+        let rows = vec![
+            UsageRowData::new(Provider::Claude, UsageRowState::Windows(vec![UsageWindow::new("5-hour", 0.5, "1h")], Some("2m ago".into()))),
+            UsageRowData::new(Provider::Codex, UsageRowState::Unavailable("No reading yet".into())),
+            UsageRowData::new(Provider::Muse, UsageRowState::Unavailable("Signed out".into())),
+        ];
+        let cards = limits(rows, &[Provider::Claude, Provider::Codex]);
+        assert_eq!(cards.iter().map(|c| c.provider).collect::<Vec<_>>(), [Provider::Claude, Provider::Codex]);
+        assert_eq!(cards[1].note.as_ref().map(|n| n.as_ref()), Some("No reading yet"));
+        assert!(cards[1].windows.is_empty());
     }
 }

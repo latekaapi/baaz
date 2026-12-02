@@ -58,6 +58,8 @@
 //! * `opened` (version 10, owner 2026-11-28): which session an agent
 //!   opened with `session_new`, and the session that opened it
 //!   ([`super::opened`]).
+//! * Version 11 (docs/90 9.5): `turn.billing`, how the turn's login paid,
+//!   and `usage_daily.estimate_usd`, a subscription's cost at API prices.
 //!
 //! Not here: `projects.json` (projects are not keyed by session, and the
 //! plan row moves only the session stores), the regenerable caches and
@@ -67,7 +69,7 @@
 use rusqlite::{params, Connection, Transaction};
 
 /// The schema this build writes.
-pub const VERSION: i32 = 10;
+pub const VERSION: i32 = 11;
 
 /// Step 1: every table.
 const V1: &str = "
@@ -231,6 +233,29 @@ const V5: &[(&str, &str)] = &[
     ("created_by", "TEXT"),
 ];
 
+/// Version 11 (docs/90 9.5): each turn says how its login paid
+/// (`turn.billing`, [`provider::BillingMode::as_str`]; `NULL` before), and
+/// the roll-up keeps a subscription's reported cost apart from a bill
+/// (`usage_daily.estimate_usd`). The roll-up is emptied so the next refresh
+/// rebuilds every day from the ledger. Added only where missing, so the
+/// step is safe to run again.
+const V11: &[(&str, &str, &str)] = &[("turn", "billing", "TEXT"), ("usage_daily", "estimate_usd", "REAL NOT NULL DEFAULT 0")];
+
+/// Add each `(table, column, kind)` the table lacks.
+fn add_missing_columns(tx: &Transaction, columns: &[(&str, &str, &str)]) -> rusqlite::Result<()> {
+    for (table, column, kind) in columns {
+        let have: bool = tx.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1)"),
+            params![column],
+            |row| row.get(0),
+        )?;
+        if !have {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind};"))?;
+        }
+    }
+    Ok(())
+}
+
 /// Drop the legacy `usage_turns` when nothing in it is missing from `turn`.
 /// A table of an unknown shape fails the check and is kept.
 fn drop_copied_ledger(tx: &Transaction) -> rusqlite::Result<()> {
@@ -341,6 +366,13 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         tx.pragma_update(None, "user_version", 10)?;
         tx.commit()?;
     }
+    if version < 11 {
+        let tx = conn.transaction()?;
+        add_missing_columns(&tx, V11)?;
+        tx.execute_batch("DELETE FROM usage_daily;")?;
+        tx.pragma_update(None, "user_version", 11)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -370,6 +402,7 @@ fn copy_ledger(tx: &Transaction) -> rusqlite::Result<()> {
                 cost_usd: row.get(12)?,
                 provider: row.get(13)?,
                 compaction: false,
+                billing: String::new(),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
