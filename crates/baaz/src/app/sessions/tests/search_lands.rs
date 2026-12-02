@@ -91,3 +91,67 @@ fn a_citations_open_selects_the_session_at_the_hit(cx: &mut gpui::TestAppContext
     assert_eq!(shown.as_deref(), Some("Open Source Notion Alternatives"), "the copy renders as Markdown under its title");
     cleanup(&root, state);
 }
+
+/// 8.11 (F-149, Gate 8 Q6): a search pick of a session far down the
+/// sidebar, opened while the list stands below its project (another
+/// project's session in view), shows its project head above its row — on
+/// the first frame and once the list settles. The activation re-lays the
+/// sidebar out on the render that arms the reveal, so the list's top is
+/// unmeasured there; the reveal fell back to gpui's measured steer, which
+/// put the row on the top edge with "notes" hidden above it.
+#[gpui::test]
+fn a_far_search_pick_keeps_its_project_head_in_view(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("search-far-head");
+    let root = folder(&state.2, false);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    // Twenty-five projects above "notes", fifteen below, four sessions each.
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            for p in 0..41 {
+                let name = match p {
+                    25 => "notes".to_owned(),
+                    p if p < 25 => format!("a{p:02}"),
+                    p => format!("z{p:02}"),
+                };
+                let dir = state.2.join("projects").join(&name);
+                std::fs::create_dir_all(&dir).expect("project folder");
+                let id = h.session_list.update(cx, |list, _| list.projects.add(&dir).id.clone());
+                for s in 0..4 {
+                    let mut entry = chain_muse_entry(&format!("s-{name}-{s}"), &format!("{name} {s}"), 2);
+                    entry.project = Some(id.clone());
+                    entry.updated = crate::clock::now_local() - chrono::Duration::minutes(i64::from(p * 10 + s));
+                    h.session_list.update(cx, |list, _| list.sessions.push(entry));
+                }
+            }
+            h.session_list.update(cx, |list, _| {
+                list.sessions_loaded = true;
+                list.index_loaded = true;
+            });
+            h.invalidate_list(cx);
+        })
+    });
+    let draw = |vc: &mut gpui::VisualTestContext| {
+        vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(1440.), gpui::px(900.)), |_, _| baaz.clone().into_any_element());
+        vc.run_until_parked();
+    };
+    for _ in 0..3 {
+        draw(vc);
+    }
+    // The person stands further down, past "notes".
+    vc.update(|_, cx| baaz.read(cx).sidebar_pane.read(cx).list_state.scroll_by(gpui::px(3000.)));
+    for _ in 0..3 {
+        draw(vc);
+    }
+    let shown = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).sidebar_pane.read(cx).row_and_head_on_screen("s-notes-2"));
+    assert_eq!(shown(vc), Some((false, false)), "the list stands below notes: neither its row nor its head shows");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.open_session_at("s-notes-2", "notes", window, cx)));
+    draw(vc);
+    assert_eq!(shown(vc), Some((true, true)), "the first frame shows the row with its project head");
+    for _ in 0..4 {
+        draw(vc);
+    }
+    assert_eq!(shown(vc), Some((true, true)), "and the settled list still does");
+    let armed = vc.update(|_, cx| baaz.read(cx).sidebar_pane.read(cx).reveal.clone());
+    assert_eq!(armed, None, "the reveal settled");
+    cleanup(&root, state);
+}
