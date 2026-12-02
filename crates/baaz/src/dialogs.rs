@@ -2116,6 +2116,62 @@ mod tests {
         restore_state(state);
     }
 
+    /// docs/90 11.6 (F-038, F-099): the folder panel's answer closes the Add
+    /// project palette it was opened from, and the new project's group stands
+    /// open beside every other project. A click on its label while it is
+    /// empty folds nothing, so its first session opens it again; a project
+    /// with sessions keeps the disclosure it was given.
+    #[gpui::test]
+    fn adding_a_project_closes_the_palette_and_opens_its_group(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("add-project");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (baaz, vc) = cx.add_window_view(|window, cx| {
+            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+        });
+        let dir = |name: &str| {
+            let dir = state.2.join(name);
+            std::fs::create_dir_all(&dir).expect("project dir");
+            dir
+        };
+        let groups = |vc: &mut gpui::VisualTestContext| -> Vec<(String, bool)> {
+            vc.run_until_parked();
+            vc.update(|_, cx| {
+                let grouping = baaz.read(cx).sidebar_pane.read(cx).model(cx).grouping;
+                let aui::nav::Grouping::Project(groups) = grouping.as_ref() else { panic!("grouped by project") };
+                groups
+                    .iter()
+                    .filter(|g| g.name.starts_with("add-"))
+                    .map(|g| (g.name.to_string(), g.open))
+                    .collect()
+            })
+        };
+        let names = ["add-a", "add-b", "add-c", "add-new"];
+        for name in &names[..3] {
+            let dir = dir(name);
+            vc.update(|_, cx| baaz.update(cx, |h, cx| h.adopt_root(&dir, cx)));
+        }
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.open_projects(false, window, cx)));
+        vc.run_until_parked();
+        let palette = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).overlays.read(cx).palette().is_some());
+        assert!(palette(vc));
+        let new = dir("add-new");
+        // What the folder panel's answer runs.
+        let id = vc.update(|_, cx| baaz.update(cx, |h, cx| h.adopt_root(&new, cx)));
+        assert!(!palette(vc), "the palette closes once the folder is added");
+        let all = |open_new: bool| names.iter().map(|n| (n.to_string(), open_new || *n != "add-new")).collect::<Vec<_>>();
+        assert_eq!(groups(vc), all(true), "the new project is open and every other one stays listed");
+        // Its empty label is clicked, then a session starts in it.
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_group(id.clone(), cx)));
+        assert_eq!(groups(vc), all(false));
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.new_session_in(Some(id.clone()), window, cx)));
+        assert_eq!(groups(vc), all(true), "its first session is in sight");
+        // Added again while closed: the same project, open.
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_group(id.clone(), cx)));
+        let again = vc.update(|_, cx| baaz.update(cx, |h, cx| h.adopt_root(&new, cx)));
+        assert_eq!((again, groups(vc)), (id, all(true)));
+        restore_state(state);
+    }
+
     /// A palette with NO query field must keep working: the fix binds the
     /// arrows on `AuiMenu > Input`, and a fix scoped too broadly — or one
     /// that moved the binding off `AuiMenu` — would break these instead.

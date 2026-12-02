@@ -184,6 +184,14 @@ impl Harness {
             self.session_list.update(cx, |list, _| list.projects.current = Some(id.to_owned()));
             self.current_project = Some(id.to_owned());
             projects::write(&self.session_list.read(cx).projects);
+            // Its first session shows where it lands: a click on an empty
+            // project's label closes a group with nothing to fold, and the
+            // sessions started there stayed out of sight (docs/90 11.6). A
+            // project with sessions keeps the disclosure the person gave it.
+            let empty = !self.visible_sessions(cx).iter().any(|row| row.project.as_deref() == Some(id));
+            if empty && self.open_group(id, cx) {
+                self.invalidate_list(cx);
+            }
             // A new session in another project moves the page's root (D55).
             if self.skills_open(cx) {
                 self.relist_skills(cx);

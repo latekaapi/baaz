@@ -768,6 +768,17 @@ impl Harness {
         self.invalidate_list(cx);
     }
 
+    /// Stand a project's group open (its id leaves `closed_groups`): a
+    /// project just added, or one whose first session starts (docs/90 11.6,
+    /// F-038). `true` when it was closed; the caller regroups.
+    pub(crate) fn open_group(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let closed = crate::layout::Layout::get(cx).closed_groups.iter().any(|g| g == id);
+        if closed {
+            crate::layout::Layout::update(cx, |layout| layout.closed_groups.retain(|g| g != id));
+        }
+        closed
+    }
+
     /// Flip a project group's "Show N more": its id moves in or out of
     /// `expanded_groups` (persisted exactly like `closed_groups`) and the
     /// list regroups. The group's own disclosure is untouched — an expanded
