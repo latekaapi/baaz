@@ -907,6 +907,17 @@ impl SessionRuntime {
     /// only when it is the session's model). The per-model effort levels
     /// fold into the effort maps beside the menu, so the effort picker
     /// follows the selected model with no second fetch.
+    /// docs/90 9.7: drop the rows of models the account was refused
+    /// ([`super::refused_models`]) from a catalog already shown.
+    pub(crate) fn drop_refused_models(&mut self, cx: &mut Context<Self>) {
+        let refused = super::refused_models(self.provider_kind());
+        let before = self.models.len();
+        self.models.retain(|row| !refused.contains(&row.model_id));
+        if self.models.len() != before {
+            cx.emit(RuntimeEvent::MenusStale);
+        }
+    }
+
     pub(super) fn apply_model_catalog(
         &mut self,
         rows: Vec<provider::ModelSummary>,
@@ -949,8 +960,11 @@ impl SessionRuntime {
             .map(|row| (row.id.clone(), row.unavailable_modes.clone()))
             .collect();
         let muse = self.provider_kind().has(provider::ProviderTrait::CatalogEfforts);
+        // docs/90 9.7 (F-101): a model the account was refused stays out.
+        let refused = super::refused_models(self.provider_kind());
         self.models = rows
             .into_iter()
+            .filter(|row| !refused.contains(&row.id))
             .map(|row| ModelCatalogEntry {
                 // Muse's own tiers, default and notes ride the row: the
                 // effort menu reads them off it (`muse_effort_options`).

@@ -79,6 +79,21 @@ impl Harness {
             SessionEvent::ProviderTurnOutcome { session_id, failed, error } => {
                 let (session_id, failed, error) = (session_id.clone(), *failed, error.clone());
                 self.record_turn_outcome(&session_id, failed, error.as_deref(), cx);
+                // docs/90 9.7 (F-101): a model the account cannot use leaves
+                // the menu of every session on this provider.
+                let refused = failed.then(|| error.as_deref().and_then(crate::session::refused_model_in)).flatten();
+                if let Some(model) = refused {
+                    let provider = runtime.read(cx).provider_kind();
+                    if crate::session::note_refused_model(provider, &model) {
+                        crate::baaz_log!("model menu: {} refused {model}; it leaves the menu", provider.as_str());
+                        for live in self.registry.live(self.active.as_ref()) {
+                            let rt = live.read(cx).runtime().clone();
+                            if rt.read(cx).provider_kind() == provider {
+                                rt.update(cx, |rt, cx| rt.drop_refused_models(cx));
+                            }
+                        }
+                    }
+                }
                 if failed {
                     self.goal_turn_failed(runtime.clone(), error.as_deref(), cx);
                     // docs/90 5.10 (F-126): a turn that failed on a missing

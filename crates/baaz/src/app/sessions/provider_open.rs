@@ -136,6 +136,28 @@ pub(crate) struct OpenExtras {
     model: Option<String>,
 }
 
+/// The model a new draft on `provider_id` asks for (docs/90 9.7, F-100):
+/// a switch's carried pick only (a restart on a model; a provider switch
+/// carries none, so the new provider starts on its own default), else the
+/// carried pick or the remembered one (`remembered`) — and never the
+/// provider's own name for its default.
+pub(crate) fn draft_start_model(
+    provider_id: ProviderId,
+    switch: bool,
+    carried: Option<String>,
+    remembered: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let model = if switch { carried } else { carried.or_else(remembered) };
+    model.filter(|model| !names_the_default(provider_id, model))
+}
+
+/// Whether `model` is `provider_id`'s name for its own default model —
+/// Claude Code's `default` row — which a fresh thread already runs, so a
+/// start never sends it (docs/90 9.7, F-100).
+pub(crate) fn names_the_default(provider_id: ProviderId, model: &str) -> bool {
+    provider_id == ProviderId::ClaudeCode && model == "default"
+}
+
 /// The model an open on `provider_id` names at its start: `model` when the
 /// provider's thread takes its model there
 /// ([`provider::ProviderTrait::ModelAtThreadStart`] — a later first-turn
@@ -741,7 +763,15 @@ impl Harness {
         } else if let Some(effort) = picks.effort_for(provider_id.as_str()).as_deref().and_then(projects::parse_effort) {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_initial_effort(Some(effort), cx)));
         }
-        let model = carried_model.or_else(|| self.start_model(provider_id, project.as_deref(), cx));
+        // docs/90 9.7 (F-100): a provider switch starts the new provider on
+        // its own default — the old draft's chip never travels, and no pick
+        // waits to be sent to a lane still starting. A restart on a model
+        // (the same provider) carries its pick. A remembered pick that names
+        // the provider's own default is no pick: a fresh thread already runs
+        // it, and sending it timed out against a CLI still starting.
+        let model = draft_start_model(provider_id, switch.is_some(), carried_model, || {
+            self.start_model(provider_id, project.as_deref(), cx)
+        });
         // On a provider whose thread takes its model at its start, the open
         // names it too ([`thread_start_model`]); noted first, so the pick
         // below queues like any other rather than restarting this draft.

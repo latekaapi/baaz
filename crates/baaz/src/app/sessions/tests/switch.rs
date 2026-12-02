@@ -1782,3 +1782,34 @@ fn status_names_the_sessions_own_account() {
     assert_eq!(super::super::events::account_line(&statuses, ProviderId::Codex), "Account: not signed in");
 }
 
+/// docs/90 9.7 (F-100): a draft's provider switch starts the new provider
+/// on its own default — no remembered pick, nothing queued for a lane still
+/// starting; a restart on a model keeps its pick; Claude Code's `default`
+/// is never sent as a model change.
+#[test]
+fn a_provider_switch_sends_no_stale_model() {
+    use crate::app::sessions::provider_open::draft_start_model;
+    let remembered = || Some("gpt-6-astra".to_owned());
+    assert_eq!(draft_start_model(ProviderId::Codex, true, None, remembered), None, "a provider switch: the new provider's default");
+    assert_eq!(draft_start_model(ProviderId::Codex, true, Some("gpt-6.2-sol".into()), remembered).as_deref(), Some("gpt-6.2-sol"), "a restart on a model");
+    assert_eq!(draft_start_model(ProviderId::Codex, false, None, remembered).as_deref(), Some("gpt-6-astra"), "⌘N: the remembered pick");
+    assert_eq!(draft_start_model(ProviderId::ClaudeCode, false, None, || Some("default".into())), None, "Claude's default is no pick");
+    assert_eq!(draft_start_model(ProviderId::ClaudeCode, false, None, || Some("sonnet".into())).as_deref(), Some("sonnet"));
+}
+
+/// docs/90 9.7 (F-101): a model the account cannot use — Muse's "does not
+/// exist or you lack access" — is named from the error and left out of the
+/// provider's menu, with one row saying so.
+#[test]
+fn a_refused_muse_model_leaves_the_menu() {
+    crate::session::clear_refused_models();
+    let error = "model 'muse-ember-1.0' does not exist or you lack access";
+    assert_eq!(crate::session::refused_model_in(error).as_deref(), Some("muse-ember-1.0"));
+    assert_eq!(crate::session::refused_model_in("Model error · model `x-1` does not exist or you lack access").as_deref(), Some("x-1"));
+    assert_eq!(crate::session::refused_model_in("the model was overloaded"), None);
+    assert!(crate::session::note_refused_model(ProviderId::Muse, "muse-ember-1.0"));
+    assert!(!crate::session::note_refused_model(ProviderId::Muse, "muse-ember-1.0"), "once");
+    assert_eq!(crate::session::refused_models(ProviderId::Muse), ["muse-ember-1.0"]);
+    assert!(crate::session::refused_models(ProviderId::Codex).is_empty(), "per provider");
+    crate::session::clear_refused_models();
+}
