@@ -384,6 +384,9 @@ pub(crate) enum QuoteSide {
 
 /// Where lines quoted from the right pane came from (docs/82 7.1): the path
 /// relative to the project root and the 1-based lines `first..=last`.
+    /// A comment on the quote (docs/90 10.1): the person's note on words
+    /// selected in a rendered file. It goes out under the quote.
+    pub note: Option<String>,
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QuoteLocation {
     pub path: String,
@@ -2715,9 +2718,12 @@ impl SessionView {
     /// The quote flow (docs/43 §0): add a quote block above the composer's
     /// text — quoting text already quoted adds nothing — and give the field
     /// the keyboard with the caret after any draft. `location`: lines quoted
-    /// from the right pane (docs/82 7.1).
-    pub(crate) fn add_quote(&mut self, text: String, source: Option<String>, code: Option<(String, usize)>, location: Option<QuoteLocation>, window: &mut Window, cx: &mut Context<Self>) {
-        self.push_quote(text, source, code, None, location, window, cx);
+    /// from the right pane (docs/82 7.1). `note`: the person's comment on
+    /// words selected in a rendered file (docs/90 10.1); it waits with the
+    /// quote and goes out under it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_quote(&mut self, text: String, source: Option<String>, code: Option<(String, usize)>, location: Option<QuoteLocation>, note: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.push_quote(text, source, code, None, location, note, window, cx);
     }
 
     /// [`Self::add_quote`] from the transcript, remembering the selection it
@@ -2731,7 +2737,7 @@ impl SessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.push_quote(text, source, code, span, None, window, cx);
+        self.push_quote(text, source, code, span, None, None, window, cx);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2746,13 +2752,14 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) {
         let text = text.trim_end().to_string();
-        if text.is_empty() || self.runtime.read(cx).quotes.iter().any(|q| q.text == text && q.location == location) {
+        let note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        if text.is_empty() || self.runtime.read(cx).quotes.iter().any(|q| q.text == text && q.location == location && q.note == note) {
             self.focus_composer(window, cx);
             return;
         }
         self.runtime.update(cx, |rt, _| {
             rt.quote_seq += 1;
-            rt.quotes.push(QuoteDraft { id: format!("quote-{}", rt.quote_seq), text, source, code, span, location });
+            rt.quotes.push(QuoteDraft { id: format!("quote-{}", rt.quote_seq), text, source, code, span, location, note });
         });
         let draft = self.draft_text(cx);
         let end = position_of(&draft, draft.len());
@@ -2761,6 +2768,7 @@ impl SessionView {
         cx.notify();
     }
 
+        note: Option<String>,
     /// Move the keyboard to the composer.
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.composer.focus_handle(cx), cx);

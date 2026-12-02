@@ -1506,7 +1506,12 @@ pub(crate) fn quoted_prompt(quotes: &[super::QuoteDraft], text: &str) -> String 
                 }
                 let longest = quote.text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
                 let fence = "`".repeat(longest.max(2) + 1);
-                out.push_str(&format!("{fence}{lang}\n{}\n{fence}\n\n", quote.text));
+                out.push_str(&format!("{fence}{lang}\n{}\n{fence}\n", quote.text));
+                // docs/90 10.1: a comment on the lines rides under them.
+                if let Some(note) = quote.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                    out.push_str(&format!("Comment: {note}\n"));
+                }
+                out.push('\n');
             }
             None => {
                 for line in quote.text.lines() {
@@ -1530,7 +1535,7 @@ mod tests {
     #[test]
     fn quotes_ride_ahead_of_the_typed_words() {
         use super::super::QuoteDraft;
-        let q = |text: &str, code: Option<(&str, usize)>| QuoteDraft { id: "q".into(), text: text.into(), source: Some("t".into()), code: code.map(|(l, n)| (l.into(), n)), span: None, location: None };
+        let q = |text: &str, code: Option<(&str, usize)>| QuoteDraft { id: "q".into(), text: text.into(), source: Some("t".into()), code: code.map(|(l, n)| (l.into(), n)), span: None, location: None, note: None };
         assert_eq!(super::quoted_prompt(&[], "hi"), "hi");
         assert_eq!(
             super::quoted_prompt(&[q("first line\n\nsecond", None)], "Why?"),
@@ -1574,7 +1579,16 @@ mod tests {
     /// Open a view on one provider lane: no child, no wire — the catalog
     /// and the pick are what these tests drive, offline throughout.
     fn lane_view(
+            note: None,
         vc: &mut gpui::VisualTestContext,
+        // docs/90 10.1: a comment on words in a rendered file rides under
+        // them, with their file and lines.
+        let mut comment = q("Ship the importer", "", 2, "brief.md", 3, 4, QuoteSide::File);
+        comment.note = Some("Who owns it?".into());
+        assert_eq!(
+            super::quoted_prompt(&[comment], "Fix these."),
+            "From brief.md, lines 3–4:\n```\nShip the importer\n```\nComment: Who owns it?\n\nFix these."
+        );
         provider_id: &str,
         session_id: &str,
     ) -> Entity<SessionView> {

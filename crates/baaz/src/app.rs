@@ -8734,6 +8734,39 @@ mod tests {
         let vc = cx.add_empty_window();
         let baaz = vc.update(|window, cx| {
             cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+    /// docs/90 10.1 (F-039): words selected in a rendered Markdown preview
+    /// make a comment chip carrying the path, the words and the source lines
+    /// of their block; the step verb fails on an empty selection and on
+    /// words the preview does not draw; with no session open nothing goes.
+    #[gpui::test]
+    fn a_selection_in_a_rendered_markdown_file_names_its_path_words_and_lines(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("md-comment");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        let root = vc
+            .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
+            .expect("the hermetic workspace is adopted at boot");
+        std::fs::write(root.join("brief.md"), "# Brief\n\nShip the importer\nbefore Friday.\n\n- Owner: nobody yet\n").unwrap();
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Files, cx)));
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.open_file_entry(&root, "brief.md", cx))));
+        vc.run_until_parked();
+        let step = |rest: &'static str, vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.step_select_md(rest, cx))));
+        assert!(step("brief.md:", vc).is_err(), "an empty selection is refused");
+        assert!(step("brief.md:not in the file", vc).is_err(), "words the preview does not draw are refused");
+        step("brief.md:importer before", vc).expect("words drawn in one block select");
+        let quote = vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).held_md_quote()).expect("a held selection quotes");
+        assert_eq!(quote.text, "importer before", "the words as drawn (a soft break reads as a space)");
+        assert_eq!((quote.location.path.as_str(), quote.location.first, quote.location.last), ("brief.md", 3, 4), "the paragraph's source lines");
+        assert_eq!(quote.location.label(), "brief.md:3–4");
+        // With no session open the comment has nowhere to go: refused.
+        let sent = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.with_right_pane(cx, |pane, cx| pane.quote_held_words(Some("who owns it?".into()), cx))));
+        assert!(sent.is_err(), "no session, no comment");
+        restore_state(state);
+    }
+
         });
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {

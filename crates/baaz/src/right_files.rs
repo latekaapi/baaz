@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aui::workbench::{
-    code_skeleton, code_view, file_tree, filter_bar, image_facts, image_missing, image_view, markdown_view, pane_action, pushed_row,
+    code_skeleton, code_view, file_tree, filter_bar, image_facts, image_missing, image_view, pane_action, pushed_row,
     secondary_action, skeleton_rows, state_block, FileNode, FileTreeAction,
 };
 use aui_icons::{FileType, IconName};
@@ -401,6 +401,23 @@ fn preview_screen(
             }
         }));
     }
+    // docs/90 10.1: a Markdown file's title row toggles its source.
+    let markdown = !gone && matches!(&preview.content, PreviewContent::Markdown { .. }) || (preview.source && is_markdown_path(&preview.path));
+    if markdown {
+        let (src_root, src_path, showing) = (root.to_path_buf(), preview.path.clone(), preview.source);
+        row = row.action(
+            pane_action("right-file-source", IconName::Braces, if showing { "Show rendered" } else { "Show source" })
+                .toggled(showing)
+                .on_click(cx.listener(move |this: &mut RightPane, _, _, cx| {
+                    this.clear_md_selection(cx);
+                    if showing {
+                        this.begin_file_preview_for(&src_root, &src_path, cx);
+                    } else {
+                        this.begin_file_source_for(&src_root, &src_path, cx);
+                    }
+                })),
+        );
+    }
     let image = crate::right::is_image_path(&preview.name);
     // Whether the preview soft-wraps: `layout.json`'s `codeWrap`.
     let wrap = crate::layout::Layout::get(cx).code_wrap;
@@ -451,7 +468,10 @@ fn preview_screen(
             }
             view.into_any_element()
         }
-        PreviewContent::Markdown { text } => markdown_preview(&cache.files_ui, text, preview.highlight.as_ref(), cx),
+        PreviewContent::Markdown { text } => {
+            let target = crate::right_quote::LineTarget::Preview { root: root.to_path_buf(), path: preview.path.clone() };
+            markdown_preview(cache, &target, text, preview.highlight.as_ref(), cx)
+        }
         PreviewContent::Card { .. } => {
             let open_abs = abs.clone();
             state_block("right-file-notshown", IconName::File, preview.name.clone())
@@ -469,6 +489,8 @@ fn preview_screen(
     let held_here = cache.line_select.range_for(&target).is_some();
     let shown = matches!(&preview.content, PreviewContent::Text { .. }) && !gone && !image;
     let bar = held_here.then(|| crate::right_quote::screen_bar(cache, &target, shown, window, cx)).flatten();
+    let rendered = matches!(&preview.content, PreviewContent::Markdown { .. }) && !gone;
+    let md_bar = rendered.then(|| md_selection_bar(cache, &target, true, window, cx)).flatten();
     let body_cell = cache.line_select.body.clone();
     // ⌥Z flips wrapping, as in VS Code. The preview takes the Files focus
     // so the key lands here; every other key goes on as before.
@@ -489,13 +511,14 @@ fn preview_screen(
             if is_wrap_key(&e.keystroke) && this.code_preview_open() {
                 this.toggle_code_wrap(cx);
                 cx.stop_propagation();
-            } else if e.keystroke.key == "escape" && this.clear_line_selection(cx) {
+            } else if e.keystroke.key == "escape" && (this.clear_line_selection(cx) | this.clear_md_selection(cx)) {
                 cx.stop_propagation();
             }
         }))
         .when(held_here, |d| d.on_prepaint(move |bounds, _, _| body_cell.set(Some(bounds))))
         .child(body)
         .children(bar)
+        .children(md_bar)
         .into_any_element();
     (Some(row.into_any_element()), body)
 }
@@ -506,15 +529,28 @@ fn preview_screen(
 /// ground and the view scrolls it to the top, once per open. The text is
 /// rendered in three runs (before, the block, after), cut at block
 /// boundaries, so each renders as it would whole.
-fn markdown_preview(ui: &FilesUi, text: &str, band: Option<&std::ops::Range<u32>>, cx: &mut Context<RightPane>) -> AnyElement {
+fn markdown_preview(cache: &RightCache, target: &crate::right_quote::LineTarget, text: &str, band: Option<&std::ops::Range<u32>>, cx: &mut Context<RightPane>) -> AnyElement {
+    use crate::right_quote::MdRun;
+    let ui = &cache.files_ui;
+    // docs/90 10.1 (F-039): every run selects; the held span paints in the
+    // run it was made in.
+    let held = cache.line_select.md.held.as_ref().filter(|(t, _, _)| t == target);
+    let run_view = |id: &'static str, run: MdRun, source: String, cx: &mut Context<RightPane>| {
+        let span = held.filter(|(_, r, _)| *r == run).map(|(_, _, span)| span.clone());
+        let weak = cx.weak_entity();
+        let target = target.clone();
+        aui::workbench::selectable_markdown_view(id, source, span.as_ref(), move |event, window, cx| {
+            let _ = weak.update(cx, |this: &mut RightPane, cx| this.md_span_event(target.clone(), run, event, window, cx));
+        }, cx)
+    };
     let scroll = div().id("right-file-md").size_full().overflow_y_scroll().scroll_axis_locked().track_scroll(&ui.md_scroll);
     let block = band.and_then(|band| crate::right::markdown_block(text, band.start));
     let Some(block) = block else {
-        return scroll.child(markdown_view("right-file-md-body", text.to_owned(), cx)).into_any_element();
+        return scroll.child(run_view("right-file-md-body", MdRun::Whole, text.to_owned(), cx)).into_any_element();
     };
     let lines: Vec<&str> = text.lines().collect();
     let before = lines[..block.start].join("\n");
-    let held = lines[block.clone()].join("\n");
+    let banded = lines[block.clone()].join("\n");
     let after = lines[block.end..].join("\n");
     let p = cx.aui().colors;
     let ground = p.overlay_ink(if p.is_dark() { 0.07 } else { 0.05 });
@@ -522,17 +558,85 @@ fn markdown_preview(ui: &FilesUi, text: &str, band: Option<&std::ops::Range<u32>
     if !ui.md_band_scrolled.replace(true) {
         ui.md_scroll.scroll_to_top_of_item(banded_ix);
     }
+    let before_view = (banded_ix == 1).then(|| run_view("right-file-md-before", MdRun::Before, before, cx).pb(px(0.0)));
+    let band_view = run_view("right-file-md-body", MdRun::Band, banded, cx).pt(px(8.0)).pb(px(8.0));
+    let after_view = (!after.trim().is_empty()).then(|| run_view("right-file-md-after", MdRun::After, after, cx).pt(px(8.0)));
     scroll
-        .when(banded_ix == 1, |d| d.child(markdown_view("right-file-md-before", before, cx).pb(px(0.0))))
-        .child(
-            div()
-                .id("right-file-md-band")
-                .bg(ground)
-                .aria_label("The asked-for lines")
-                .child(markdown_view("right-file-md-body", held, cx).pt(px(8.0)).pb(px(8.0))),
-        )
-        .when(!after.trim().is_empty(), |d| d.child(markdown_view("right-file-md-after", after, cx).pt(px(8.0))))
+        .children(before_view)
+        .child(div().id("right-file-md-band").bg(ground).aria_label("The asked-for lines").child(band_view))
+        .children(after_view)
         .into_any_element()
+}
+
+/// The rendered preview's selection bar (docs/90 10.1): Quote and Comment
+/// over the preview's foot while words are held there and a session can
+/// take them; Comment opens the note field above it (the Page note's
+/// popover, docs/43), whose Save — or ⏎ — adds the comment to the
+/// composer.
+fn md_selection_bar(cache: &RightCache, target: &crate::right_quote::LineTarget, shown: bool, window: &mut Window, cx: &mut Context<RightPane>) -> Option<AnyElement> {
+    let md = &cache.line_select.md;
+    let present = shown && cache.line_select.can_quote && md.held.as_ref().is_some_and(|(t, _, _)| t == target);
+    let quote = cx.listener(|this: &mut RightPane, _: &gpui::ClickEvent, _, cx| {
+        if let Err(reason) = this.quote_held_words(None, cx) {
+            crate::baaz_log!("quote words: nothing quoted ({reason})");
+        }
+    });
+    let comment = cx.listener(|this: &mut RightPane, _: &gpui::ClickEvent, window, cx| this.open_md_comment(window, cx));
+    let bar = aui::transcript::selection_bar("right-file-md-bar", present, quote, Some(comment), window, cx);
+    let note = md.note.clone().filter(|_| present).map(|input| {
+        let label = cache_md_label(cache).unwrap_or_default();
+        aui::workbench::note_popover("right-file-md-note", label, "")
+            .input(input.clone())
+            .on_action({
+                let weak = cx.weak_entity();
+                move |action, _, cx| {
+                    let _ = weak.update(cx, |this: &mut RightPane, cx| match action {
+                        aui::workbench::NoteAction::Save => {
+                            let note = input.read(cx).value().to_string();
+                            if let Err(reason) = this.quote_held_words(Some(note), cx) {
+                                crate::baaz_log!("comment: nothing added ({reason})");
+                            }
+                        }
+                        aui::workbench::NoteAction::Cancel => {
+                            this.cache.line_select.md.note = None;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .into_any_element()
+    });
+    if bar.is_none() && note.is_none() {
+        return None;
+    }
+    Some(
+        gpui_kit::base::v_flex()
+            .absolute()
+            .right(px(12.0))
+            .bottom(px(12.0))
+            .items_end()
+            .gap(px(8.0))
+            // A press on the bar or the note is not a press on the page.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(note)
+            .children(bar)
+            .into_any_element(),
+    )
+}
+
+/// `brief.md:40–46`: where the held rendered selection's words are.
+fn cache_md_label(cache: &RightCache) -> Option<String> {
+    let (target, run, span) = cache.line_select.md.held.clone()?;
+    let crate::right_quote::LineTarget::Preview { root, path } = target else { return None };
+    let preview = cache.previews.get(&root).filter(|p| p.path == path)?;
+    let PreviewContent::Markdown { text } = &preview.content else { return None };
+    crate::right_quote::md_selection_quote(&path, text, preview.highlight.as_ref(), run, &span).ok().map(|q| q.location.label())
+}
+
+/// Whether `path` renders as Markdown in the preview.
+fn is_markdown_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown")
 }
 
 /// ⌥Z, VS Code's "Toggle Word Wrap".

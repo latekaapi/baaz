@@ -888,7 +888,7 @@ impl RightPane {
     /// quote (docs/43 §2.6.3, §4), with no draft text — through the root,
     /// which holds the composer.
     pub(crate) fn ask_to_fix_hook(&mut self, lines: &[String], cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::Quote { text: lines.join("\n"), lang: "text".into(), lines: lines.len(), location: None });
+        cx.emit(RightPaneEvent::Quote { text: lines.join("\n"), lang: "text".into(), lines: lines.len(), location: None, note: None });
     }
 
     /// Open the Create PR form: base = the default branch, the title and

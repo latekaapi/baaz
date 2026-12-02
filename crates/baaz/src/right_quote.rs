@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use aui::protocol::Diff;
 use aui::workbench::{diff_quote, diff_rows, selected_lines, DiffSide, LineSelectGeometry};
-use gpui::{AnyElement, Bounds, Context, Pixels, Window};
+use gpui::{AnyElement, AppContext as _, Bounds, Context, Pixels, Window};
 
 use crate::right_pane::{RightPane, RightPaneEvent};
 #[cfg(feature = "probe")]
@@ -53,6 +53,71 @@ pub(crate) struct LineSelectUi {
     /// The Changes screen's keyboard focus while lines are selected there
     /// (Esc clears them); the Files screen uses the pane's own.
     pub focus: Option<gpui::FocusHandle>,
+    /// Words selected in a rendered Markdown preview (docs/90 10.1).
+    pub md: MdSelectUi,
+}
+
+/// Which run of a rendered Markdown preview holds a selection: a preview
+/// opened at a line draws as three runs (docs/90 8.3), each its own view
+/// with its own cells, so a selection names its run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MdRun {
+    /// The whole file, drawn as one view.
+    Whole,
+    /// The lines before the banded block.
+    Before,
+    /// The banded block.
+    Band,
+    /// The lines after it.
+    After,
+}
+
+/// A selection in a rendered Markdown preview and the comment being
+/// written on it (docs/90 10.1, F-039). The selection is the pane's, like
+/// its line selection; a saved comment leaves for the session's composer,
+/// which holds it with its other quotes (rule 9: the composer runtime).
+#[derive(Default)]
+pub(crate) struct MdSelectUi {
+    /// The held span: the preview it is over, the run, the span.
+    pub held: Option<(LineTarget, MdRun, aui::transcript::MessageSelection)>,
+    /// The drag in progress (the library's span fold).
+    pub session: aui::transcript::SpanSession,
+    /// The run the last press landed in: another run's hovers and releases
+    /// never fold into it (their cell keys repeat).
+    pub pressed: Option<MdRun>,
+    /// The comment's field while it stands open over the selection.
+    pub note: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
+}
+
+/// The source text of `run` of a rendered preview of `text` banded at
+/// `band` (8.3's split), and the 0-based line its first line is in the
+/// file. `None` when the run is not drawn.
+pub(crate) fn md_run_source(text: &str, band: Option<&std::ops::Range<u32>>, run: MdRun) -> Option<(String, usize)> {
+    let block = band.and_then(|band| crate::right::markdown_block(text, band.start));
+    let lines: Vec<&str> = text.lines().collect();
+    match (run, block) {
+        (MdRun::Whole, None) => Some((text.to_owned(), 0)),
+        (MdRun::Before, Some(b)) => Some((lines[..b.start].join("\n"), 0)),
+        (MdRun::Band, Some(b)) => Some((lines[b.clone()].join("\n"), b.start)),
+        (MdRun::After, Some(b)) => Some((lines[b.end..].join("\n"), b.end)),
+        _ => None,
+    }
+}
+
+/// The comment chip's payload for `selection` over `run` of the rendered
+/// `path` (docs/90 10.1): the words as drawn, and the source lines of the
+/// blocks they sit in. `Err` on an empty selection.
+pub(crate) fn md_selection_quote(path: &str, text: &str, band: Option<&std::ops::Range<u32>>, run: MdRun, selection: &aui::transcript::MessageSelection) -> Result<LineQuote, String> {
+    let (source, first_line) = md_run_source(text, band, run).ok_or("that part of the preview is not drawn")?;
+    let words = aui::transcript::document_selected_text(&source, selection).filter(|w| !w.trim().is_empty()).ok_or("the selection is empty")?;
+    let (first, last) = aui::transcript::document_source_lines(&source, selection).ok_or("the selection is past the file's end")?;
+    let (first, last) = ((first + first_line) as u32, (last + first_line) as u32);
+    Ok(LineQuote {
+        text: words.trim().to_owned(),
+        lang: String::new(),
+        lines: (last - first + 1) as usize,
+        location: QuoteLocation { path: path.to_string(), first, last, side: QuoteSide::File },
+    })
 }
 
 impl LineSelectUi {
@@ -167,8 +232,130 @@ impl RightPane {
         }
         let quote = self.held_line_quote()?;
         self.clear_line_selection(cx);
-        cx.emit(RightPaneEvent::Quote { text: quote.text, lang: quote.lang, lines: quote.lines, location: Some(quote.location) });
+        cx.emit(RightPaneEvent::Quote { text: quote.text, lang: quote.lang, lines: quote.lines, location: Some(quote.location), note: None });
         Ok(())
+    }
+
+    /// One span event from `run` of the rendered preview of `target`
+    /// (docs/90 10.1): folded through the pane's span session into the
+    /// held selection. A changed selection closes a comment being written.
+    pub(crate) fn md_span_event(&mut self, target: LineTarget, run: MdRun, event: aui::transcript::SpanEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use aui::transcript::SpanEvent;
+        let md = &mut self.cache.line_select.md;
+        match &event {
+            SpanEvent::Press { .. } => md.pressed = Some(run),
+            SpanEvent::Pick { .. } => md.pressed = Some(run),
+            _ if md.pressed != Some(run) => return,
+            _ => {}
+        }
+        let held = md.held.as_ref().filter(|(t, r, _)| *t == target && *r == run).map(|(_, _, s)| s.clone());
+        let next = md.session.apply(held, &event).map(|span| (target, run, span));
+        if next != md.held {
+            md.held = next;
+            md.note = None;
+            cx.notify();
+        }
+        if md.held.is_some() {
+            // Esc clears it from here.
+            window.focus(&self.focus.clone(), cx);
+        }
+    }
+
+    /// Drop the rendered preview's selection and any comment on it;
+    /// whether there was one.
+    pub(crate) fn clear_md_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let md = &mut self.cache.line_select.md;
+        let had = md.held.take().is_some() | md.note.take().is_some();
+        md.session = Default::default();
+        if had {
+            cx.notify();
+        }
+        had
+    }
+
+    /// The held rendered selection as the comment chip's payload.
+    pub(crate) fn held_md_quote(&self) -> Result<LineQuote, String> {
+        let (target, run, span) = self.cache.line_select.md.held.clone().ok_or("no words are selected")?;
+        let LineTarget::Preview { root, path } = target else {
+            return Err("a rendered selection is over a preview".into());
+        };
+        let preview = self.cache.preview_for(&root).filter(|p| p.path == path).ok_or("the preview of those words is closed")?;
+        let crate::right::PreviewContent::Markdown { text } = &preview.content else {
+            return Err("the preview is not rendered".into());
+        };
+        md_selection_quote(&path, text, preview.highlight.as_ref(), run, &span)
+    }
+
+    /// The rendered selection's Quote (`note` none) or a saved Comment:
+    /// the words, their file and lines go to the open session's composer,
+    /// and the selection clears.
+    pub(crate) fn quote_held_words(&mut self, note: Option<String>, cx: &mut Context<Self>) -> Result<(), String> {
+        if !self.can_quote() {
+            return Err("no session is open to quote into".into());
+        }
+        let quote = self.held_md_quote()?;
+        let note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        self.clear_md_selection(cx);
+        cx.emit(RightPaneEvent::Quote { text: quote.text, lang: quote.lang, lines: quote.lines, location: Some(quote.location), note });
+        Ok(())
+    }
+
+    /// The bar's Comment: a field for the note opens over the selection.
+    pub(crate) fn open_md_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cache.line_select.md.held.is_none() {
+            return;
+        }
+        let input = cx.new(|cx| gpui_kit::base::input::InputState::new(window, cx).placeholder("Comment for the agent"));
+        cx.subscribe(&input, |this: &mut Self, input, event: &gpui_kit::base::input::InputEvent, cx| {
+            if let gpui_kit::base::input::InputEvent::PressEnter { .. } = event {
+                let note = input.read(cx).value().to_string();
+                if let Err(reason) = this.quote_held_words(Some(note), cx) {
+                    crate::baaz_log!("comment: nothing added ({reason})");
+                }
+            }
+        })
+        .detach();
+        let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
+        self.cache.line_select.md.note = Some(input);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    #[cfg(feature = "probe")]
+    /// `md-comment:<note>`: the bar's Comment, saved with `note`.
+    pub(crate) fn step_md_comment(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        if rest.trim().is_empty() {
+            return Err("the comment is empty".into());
+        }
+        self.quote_held_words(Some(rest.trim().to_owned()), cx)
+    }
+
+    #[cfg(feature = "probe")]
+    /// `select-md:<path>:<words>`: hold a selection over the first place
+    /// `<words>` are drawn in the open rendered preview of `path`, as a drag
+    /// across them would. Fails, holding nothing, when no rendered preview
+    /// of `path` is open or the words are not drawn in one cell of it.
+    pub(crate) fn step_select_md(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let (path, words) = rest.trim().split_once(':').ok_or("expected <path>:<words>")?;
+        if words.trim().is_empty() {
+            return Err("the selection is empty".into());
+        }
+        let (root, _) = self.facts.project.clone().ok_or("no project for the right pane")?;
+        let preview = self.cache.preview_for(&root).filter(|p| p.path == path).ok_or_else(|| format!("no preview of `{path}` is open"))?;
+        let crate::right::PreviewContent::Markdown { text } = &preview.content else {
+            return Err(format!("the preview of `{path}` is not rendered (yet)"));
+        };
+        let runs: &[MdRun] = if preview.highlight.as_ref().and_then(|b| crate::right::markdown_block(text, b.start)).is_some() { &[MdRun::Before, MdRun::Band, MdRun::After] } else { &[MdRun::Whole] };
+        for run in runs {
+            let Some((source, _)) = md_run_source(text, preview.highlight.as_ref(), *run) else { continue };
+            if let Some(span) = aui::transcript::document_find_selection(&source, words) {
+                self.cache.line_select.md.held = Some((LineTarget::Preview { root: root.clone(), path: path.to_string() }, *run, span));
+                self.cache.line_select.md.note = None;
+                cx.notify();
+                return Ok(());
+            }
+        }
+        Err(format!("`{words}` is not drawn in one block of `{path}`"))
     }
 
     #[cfg(feature = "probe")]

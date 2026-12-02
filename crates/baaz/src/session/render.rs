@@ -2816,6 +2816,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             // The draft's emptiness is a maintained flag, not a copy of the
             // whole draft made once a frame to be trimmed (finding
             // `performance-8`).
+                        note: quote.note.clone().map(Into::into),
             .can_send(
                 !blocked
                     && !self.runtime.read(cx).input_locked
@@ -3880,16 +3881,16 @@ mod tests {
         let at = |path: &str| QuoteLocation { path: path.into(), first: 6, last: 8, side: QuoteSide::File };
         vc.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/lib.rs")), window, cx);
-                view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/lib.rs")), window, cx);
-                view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/main.rs")), window, cx);
+                view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/lib.rs")), None, window, cx);
+                view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/lib.rs")), None, window, cx);
+                view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/main.rs")), None, window, cx);
             });
             let quotes = view.read(cx).rt(cx).quotes.clone();
             assert_eq!(quotes.len(), 2, "the same lines from the same file add nothing");
             assert_eq!(quotes[0].location, Some(at("src/lib.rs")));
             assert_eq!(quotes[0].code, Some(("rust".into(), 3)));
             assert_eq!(quotes[0].source, None);
-            let chip = aui::composer::ComposerQuote { id: "q".into(), text: "a".into(), code: Some(("rust".into(), 3)), location: quotes[0].location.as_ref().map(|l| l.label().into()) };
+            let chip = aui::composer::ComposerQuote { id: "q".into(), text: "a".into(), code: Some(("rust".into(), 3)), location: quotes[0].location.as_ref().map(|l| l.label().into()), note: None };
             assert_eq!(chip.caption().as_deref(), Some("src/lib.rs:6–8 · 3 lines"));
         });
     }
@@ -3917,7 +3918,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 for q in [check.clone(), line.clone()] {
                     // Exactly what the root does with the pane's Quote event.
-                    view.add_quote(q.text, None, Some((q.lang, q.lines)), q.location, window, cx);
+                    view.add_quote(q.text, None, Some((q.lang, q.lines)), q.location, None, window, cx);
                 }
             });
             let quotes = view.read(cx).rt(cx).quotes.clone();

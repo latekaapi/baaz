@@ -114,7 +114,7 @@ impl PrQuote {
     }
 
     fn event(self) -> RightPaneEvent {
-        RightPaneEvent::Quote { text: self.text, lang: self.lang, lines: self.lines, location: self.location }
+        RightPaneEvent::Quote { text: self.text, lang: self.lang, lines: self.lines, location: self.location, note: None }
     }
 }
 

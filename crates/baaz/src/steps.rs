@@ -150,6 +150,8 @@
 //! | `changes-open:<path>` | open that changed file's diff in the Changes pane (idempotent; the path is project-relative, as git reports it); unknown fails the step, free |
 //! | `select-lines:<path>:<a>-<b>` | hold a line selection (docs/82 7.1) over the shown view of `path`: on Files its open preview (file lines `a..=b`), on Changes its open diff (the rows numbered `a..=b` on the new side; `<path>:old:<a>-<b>` for removed rows on the old side); fails, holding nothing, when that view is not open or loaded or no line matches, free |
 //! | `quote-lines` | the pane's selection bar's Quote: the held lines go to the open session's composer as a quote with their path and range; fails when no lines are held, their view closed, or no session is open, free |
+//! | `select-md:<path>:<words>` | hold a selection (docs/90 10.1) over the first place `<words>` are drawn in one block of the open rendered Markdown preview of `path`, as a drag would; fails, holding nothing, on empty words, no rendered preview of `path`, or words not drawn in one block, free |
+//! | `md-comment:<note>` | the selection bar's Comment, saved with `<note>`: the selected words, their file and source lines and the note go to the open session's composer as one chip; fails on an empty note, no held selection, its preview closed, or no session open, free |
 //! | `undo-turn:last` | the confirm for the open session's newest undoable turn (docs/82 6.4), through the session menu's path; a capture (which takes no checkpoints and runs in the owner's repository) puts up the confirm from fixture data — the newest agent turn that edited files — and its button cannot apply; no session, another payload or nothing to undo fails the step, free |
 //! | `revert-file:<path>` | the confirm for that changed file in All changes, back to `HEAD` (docs/82 6.4), through the row's path; a capture puts it up from fixture data and its button cannot apply; no session or project, or no such changed row, fails the step, free |
 //! | `tick:<path>` | tick that changed file for the commit in All changes (docs/82 7.2; a setter, never a toggle); no tree read or no such changed row fails the step, free |
@@ -498,6 +500,8 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "select-lines", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_select_lines(rest, cx)) },
     WindowVerb { verb: "quote-lines", run: |this, _, _, cx| this.with_right_pane(cx, |pane, cx| pane.quote_held_lines(cx)) },
     WindowVerb { verb: "changes-scope", run: |this, rest, _, cx| this.step_changes_scope(rest, cx) },
+    WindowVerb { verb: "select-md", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_select_md(rest, cx)) },
+    WindowVerb { verb: "md-comment", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_md_comment(rest, cx)) },
     WindowVerb { verb: "pane-show", run: |this, rest, _, cx| this.step_pane_show(rest, cx) },
     WindowVerb { verb: "pane-comment", run: |this, rest, _, cx| this.step_pane_comment(rest, cx) },
     WindowVerb { verb: "pane-push-ask", run: |this, rest, _, cx| this.step_pane_push_ask(rest, cx) },

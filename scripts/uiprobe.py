@@ -1412,6 +1412,12 @@ ENTRIES.update({
     "pane-comment":            _populated("right-width:440;pane-comment:path=crates/baaz/src/right.rs,line=12,text=This branch never runs on a capture: worth a test?", replay=True),
     # docs/85 13.4: Baaz's own approval for an agent's push (rule 29).
     "pane-push-ask":           _populated("pane-push-ask:feature/pane-tools", replay=True),
+    # docs/90 10.1 (F-039): a comment on words in the rendered brief.md
+    # (its chip, with the note, waits in the composer), then a second
+    # selection holding the bar's Quote and Comment over the preview's foot.
+    "right-md-comment":        _populated("right-width:440;right:files;files-select:brief.md;wait:800;"
+                                          "select-md:brief.md:What part 2 covers;md-comment:Say who owns part 2.;"
+                                          "select-md:brief.md:What part 3 covers", replay=True, workspace=_REPO_BRIEF),
     # docs/85 14.9: a lead with three workers — nested in the sidebar, the
     # Workers block while work runs, the summary once settled, and a worker
     # open beside its lead.

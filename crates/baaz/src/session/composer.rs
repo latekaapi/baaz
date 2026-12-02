@@ -1462,7 +1462,7 @@ pub(super) fn short_reason(reason: &str) -> String {
 pub(crate) fn quote_attachment(quote: super::QuoteDraft) -> aui_protocol::Attachment {
     use aui_protocol::{Attachment, AttachmentKind, UploadState};
     let location = quote.location.as_ref().map(|at| at.label());
-    let meta = quote.code.map(|(lang, _)| aui::transcript::quote_meta(&lang, location.as_deref()));
+    let meta = quote.code.map(|(lang, _)| aui::transcript::quote_meta_with_note(&lang, location.as_deref(), quote.note.as_deref()));
     Attachment { name: quote.text, kind: AttachmentKind::Quote, size_bytes: None, meta, state: UploadState::Ready, path: None, quote_of: quote.source }
 }
 
@@ -1474,7 +1474,20 @@ mod quote_tests {
     use aui::transcript::{quote_code, quote_location, quote_source_line};
 
     fn draft(code: Option<(&str, usize)>, location: Option<QuoteLocation>) -> QuoteDraft {
-        QuoteDraft { id: "q".into(), text: "x".into(), source: None, code: code.map(|(l, n)| (l.into(), n)), span: None, location }
+        QuoteDraft { id: "q".into(), text: "x".into(), source: None, code: code.map(|(l, n)| (l.into(), n)), span: None, location, note: None }
+    }
+
+    /// docs/90 10.1: a comment's note rides in the sent quote's meta and
+    /// reads back beside its location; a plain quote carries none.
+    #[test]
+    fn a_comment_round_trips_its_note_through_the_bubble_meta() {
+        let at = QuoteLocation { path: "brief.md".into(), first: 3, last: 4, side: QuoteSide::File };
+        let mut comment = draft(Some(("", 2)), Some(at.clone()));
+        comment.note = Some("Who owns it?".into());
+        let a = quote_attachment(comment);
+        assert_eq!(quote_location(&a), Some("brief.md:3–4"));
+        assert_eq!(aui::transcript::quote_note(&a), Some("Who owns it?"));
+        assert_eq!(aui::transcript::quote_note(&quote_attachment(draft(Some(("", 2)), Some(at)))), None);
     }
 
     /// (d) The sent quote's meta carries the location, and reads back.

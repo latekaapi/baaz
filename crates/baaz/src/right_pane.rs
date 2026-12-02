@@ -145,8 +145,9 @@ pub(crate) enum RightPaneEvent {
     /// Quote text into the active session's composer as a code quote in
     /// `lang`, `lines` long: a refused hook's output (no location), or lines
     /// selected in a diff or a preview (docs/82 7.1, with where they came
-    /// from).
-    Quote { text: String, lang: String, lines: usize, location: Option<crate::session::QuoteLocation> },
+    /// from), or words selected in a rendered file with the person's
+    /// comment on them (`note`, docs/90 10.1).
+    Quote { text: String, lang: String, lines: usize, location: Option<crate::session::QuoteLocation>, note: Option<String> },
     /// A new change set wants a commit message drafted on the session's
     /// provider; the pane already marked it drafting.
     CommitDraftWanted { root: PathBuf, files: Vec<aui_protocol::FileChange> },
@@ -1104,8 +1105,8 @@ impl Harness {
             }
             // The visible composer takes it; with none on screen (Browse,
             // Settings), "Add to which session?" (docs/82 8.2).
-            RightPaneEvent::Quote { text, lang, lines, location } => {
-                let quote = crate::browser::Parcel::Quote { text: text.clone(), lang: lang.clone(), lines: *lines, location: location.clone() };
+            RightPaneEvent::Quote { text, lang, lines, location, note } => {
+                let quote = crate::browser::Parcel::Quote { text: text.clone(), lang: lang.clone(), lines: *lines, location: location.clone(), note: note.clone() };
                 self.send_parcel(quote, window, cx);
             }
             RightPaneEvent::CommitDraftWanted { root, files } => self.draft_commit_for_pane(root, files, cx),

@@ -33,7 +33,7 @@ pub(crate) enum Parcel {
     Annotations(Box<NotesParcel>),
     /// Lines quoted from the right pane (a file, a diff, a check, a hook's
     /// output): the composer's quote chip.
-    Quote { text: String, lang: String, lines: usize, location: Option<crate::session::QuoteLocation> },
+    Quote { text: String, lang: String, lines: usize, location: Option<crate::session::QuoteLocation>, note: Option<String> },
     /// A terminal block's Ask: its command and output, quoted in the draft.
     TerminalOutput { command: String, output: String },
     /// A page sent to a session (docs/82 8.3): its title and address, and
@@ -66,6 +66,7 @@ impl Parcel {
             Parcel::Text(_) => "Draft",
             Parcel::Screenshot { .. } => "Screenshot",
             Parcel::Annotations(_) => "Notes",
+            Parcel::Quote { note: Some(_), .. } => "Comment",
             Parcel::Quote { .. } => "Quote",
             Parcel::TerminalOutput { .. } => "Terminal output",
             Parcel::Page { selection: Some(_), .. } => "Selection",
@@ -226,9 +227,10 @@ impl Harness {
                 let next = toolbar::append_draft_line(&existing, &text);
                 view.update(cx, |view, cx| view.set_draft(next, window, cx));
             }
-            Parcel::Quote { text, lang, lines, location } => {
-                // The session owns its quotes and redraws itself.
-                view.update(cx, |view, cx| view.add_quote(text, None, Some((lang, lines)), location, window, cx));
+            Parcel::Quote { text, lang, lines, location, note } => {
+                // The session owns its quotes and redraws itself; a comment
+                // (docs/90 10.1) is a quote with the person's note.
+                view.update(cx, |view, cx| view.add_quote(text, None, Some((lang, lines)), location, note, window, cx));
             }
             Parcel::Page { title, url, selection } => {
                 let block = super::tab_moves::page_draft(&title, &url, selection.as_deref());
