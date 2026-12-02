@@ -421,7 +421,9 @@ fn preview_screen(
     let image = crate::right::is_image_path(&preview.name);
     // Whether the preview soft-wraps: `layout.json`'s `codeWrap`.
     let wrap = crate::layout::Layout::get(cx).code_wrap;
-    if matches!(&preview.content, PreviewContent::Text { .. }) && !gone {
+    // The row holds two actions: a Markdown file's source view keeps Open
+    // and the Source toggle (⌥Z still wraps it).
+    if matches!(&preview.content, PreviewContent::Text { .. }) && !gone && !markdown {
         row = row.action(
             pane_action("right-file-wrap", IconName::Wrap, if wrap { "Don't wrap lines (⌥Z)" } else { "Wrap lines (⌥Z)" })
                 .toggled(wrap)

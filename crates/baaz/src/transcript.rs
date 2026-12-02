@@ -3570,7 +3570,7 @@ mod tests {
     #[gpui::test]
     fn a_pinned_note_sent_with_composer_text_shows_both_on_its_card(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let mut vc = cx.add_empty_window();
+        let vc = cx.add_empty_window();
         let batch = crate::sent::SentAnnotations {
             screenshot: None,
             size: (800.0, 600.0),
