@@ -181,13 +181,41 @@ fn project_config(folder: &Path, project_root: &Path) -> ProjectConfig {
     config
 }
 
-/// Where the commands the person ran are kept: project root → command.
-fn run_commands_file() -> PathBuf {
-    crate::store::support_dir().join("run-commands.json")
+/// A command a project's file declares that the person agrees to once.
+/// Each kind has a file in the state folder: project root → command.
+#[derive(Clone, Copy)]
+pub(crate) enum Declared {
+    Run,
+    /// A new worktree's `setup` (F-163).
+    Setup,
 }
 
-fn run_commands() -> std::collections::BTreeMap<String, String> {
-    std::fs::read_to_string(run_commands_file()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+impl Declared {
+    fn file(self) -> PathBuf {
+        crate::store::support_dir().join(match self {
+            Self::Run => "run-commands.json",
+            Self::Setup => "setup-commands.json",
+        })
+    }
+
+    fn all(self) -> std::collections::BTreeMap<String, String> {
+        std::fs::read_to_string(self.file()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    /// The command the person agreed to in `project_root`.
+    pub(crate) fn agreed(self, project_root: &Path) -> Option<String> {
+        self.all().remove(&*project_root.to_string_lossy())
+    }
+
+    /// The person agreed to `command` in `project_root`.
+    pub(crate) fn agree(self, project_root: &Path, command: &str) -> Result<(), String> {
+        let mut commands = self.all();
+        commands.insert(project_root.to_string_lossy().into_owned(), command.to_owned());
+        serde_json::to_vec_pretty(&commands)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| provider::child_env::write_private_atomic(&self.file(), &bytes).map_err(|e| e.to_string()))
+            .map_err(|why| format!("the command could not be remembered ({why}), so it was not run"))
+    }
 }
 
 /// The open session's Run facts: its id, its folder, the root its
@@ -229,7 +257,7 @@ impl Harness {
     pub(crate) fn press_run(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let target = self.run_target(cx).ok_or("no session is open")?;
         let command = target.config.run.clone().ok_or_else(|| format!("{} declares no run", worktrees::PROJECT_FILE))?;
-        let known = run_commands().get(&*target.project_root.to_string_lossy()) == Some(&command);
+        let known = Declared::Run.agreed(&target.project_root).as_ref() == Some(&command);
         if known || self.terminal_host(cx).read(cx).tasks.running_run(&target.session).is_some() {
             return self.run_project(cx).map(|_| ());
         }
@@ -248,14 +276,7 @@ impl Harness {
     /// since is shown again rather than run.
     pub(crate) fn confirm_run(&mut self, command: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let target = self.run_target(cx).ok_or("no session is open")?;
-        let mut commands = run_commands();
-        commands.insert(target.project_root.to_string_lossy().into_owned(), command.to_owned());
-        let kept = serde_json::to_vec_pretty(&commands).map_err(|e| e.to_string()).and_then(|bytes| {
-            provider::child_env::write_private_atomic(&run_commands_file(), &bytes).map_err(|e| e.to_string())
-        });
-        if let Err(why) = kept {
-            return Err(format!("the command could not be remembered ({why}), so it was not run"));
-        }
+        Declared::Run.agree(&target.project_root, command)?;
         self.press_run(cx)
     }
 

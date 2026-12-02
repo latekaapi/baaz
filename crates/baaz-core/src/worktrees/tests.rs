@@ -193,9 +193,16 @@ fn setup_runs_once_in_the_worktree_with_its_env() {
     let state = scratch.state();
     let worktree = create(&spec(&state, &root, None)).expect("created");
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    assert_eq!(run_setup_once(&state, &worktree, &env, SETUP_TIMEOUT), SetupOutcome::Ran);
+    let declared = read_project_config(&worktree.path, &root).setup.expect("declared");
+    // F-163: only the command the person agreed to runs, and asking is not
+    // running: the stamp stays unset.
+    for agreed in [None, Some("echo something else")] {
+        assert_eq!(run_setup_once(&state, &worktree, agreed, &env, SETUP_TIMEOUT), SetupOutcome::NotAgreed(declared.clone()));
+    }
+    assert!(!out.exists(), "nothing ran unasked");
+    assert_eq!(run_setup_once(&state, &worktree, Some(&declared), &env, SETUP_TIMEOUT), SetupOutcome::Ran);
     assert_eq!(
-        run_setup_once(&state, &worktree, &env, SETUP_TIMEOUT),
+        run_setup_once(&state, &worktree, Some(&declared), &env, SETUP_TIMEOUT),
         SetupOutcome::AlreadyRan,
         "a second open never runs it again"
     );
@@ -223,7 +230,7 @@ fn a_failing_setup_keeps_the_worktree_and_says_why() {
     std::fs::write(root.join(".baaz/project.toml"), "setup = \"echo broken >&2; exit 3\"\n").expect("toml");
     let state = scratch.state();
     let worktree = create(&spec(&state, &root, None)).expect("created");
-    let outcome = run_setup_once(&state, &worktree, &[], SETUP_TIMEOUT);
+    let outcome = run_setup_once(&state, &worktree, Some("echo broken >&2; exit 3"), &[], SETUP_TIMEOUT);
     assert_eq!(outcome, SetupOutcome::Failed("exit 3".into()));
     assert!(worktree.path.join("a.txt").exists(), "the worktree stays");
     assert!(std::fs::read_to_string(worktree.setup_log()).expect("log").contains("broken"), "stderr is logged");
@@ -236,7 +243,7 @@ fn a_failing_setup_keeps_the_worktree_and_says_why() {
         crate::db::worktrees::reserve(&db.conn, &Worktree { id, ..row }).expect("row")
     });
     let started = Instant::now();
-    let timed = run_setup_once(&state, &slow, &[], Duration::from_millis(300));
+    let timed = run_setup_once(&state, &slow, Some("sleep 30"), &[], Duration::from_millis(300));
     assert!(matches!(timed, SetupOutcome::Failed(ref why) if why.contains("ran past")), "{timed:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
 }

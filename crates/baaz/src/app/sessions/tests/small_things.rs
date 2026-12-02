@@ -143,3 +143,55 @@ fn a_new_run_command_is_shown_before_it_runs(cx: &mut gpui::TestAppContext) {
     assert!(!runs(vc));
     cleanup(&root, state);
 }
+
+/// F-163: a new worktree's `setup` comes from the same file, so one the
+/// person has not agreed to is shown first. Skip runs nothing; Run setup
+/// runs it and is remembered for the project's next worktree; a dialog
+/// already up is not replaced.
+#[gpui::test]
+fn a_new_setup_command_is_shown_before_it_runs(cx: &mut gpui::TestAppContext) {
+    use baaz_core::worktrees;
+    let state = lane_state("setup-shown");
+    let root = folder(&state.2, true);
+    std::fs::create_dir_all(root.join(".baaz")).expect("dir");
+    std::fs::write(root.join(".baaz/project.toml"), "setup = \"touch set-up\"\n").expect("toml");
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, _lead) = session_with(cx, &root, factory);
+    let state_dir = crate::store::support_dir();
+    let tree = |_: &mut gpui::VisualTestContext| {
+        worktrees::create_from(&worktrees::CreateSpec { state_dir: &state_dir, project_root: &root, project_id: None, branch_prefix: "baaz/", name: None, base: None }).expect("made").0
+    };
+    let start = |vc: &mut gpui::VisualTestContext, tree: &worktrees::Worktree| {
+        let tree = tree.clone();
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.run_worktree_setup_for(tree, cx)));
+    };
+    let until = |vc: &mut gpui::VisualTestContext, what: &str, done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !done(vc) {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            vc.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let up = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).overlays.read(cx).dialog().map(|d| (d.action, d.detail.contains("touch set-up"), d.archive_target.clone())));
+    let first = tree(vc);
+    start(vc, &first);
+    until(vc, "asked", &|vc| up(vc).is_some());
+    let (action, shown, target) = up(vc).expect("a dialog");
+    assert!(action == crate::overlays::DialogAction::SetupWorktree && shown, "the command is shown");
+    assert!(!first.path.join("set-up").exists(), "nothing ran unasked");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.close_dialog(cx)));
+    vc.run_until_parked();
+    assert!(!first.path.join("set-up").exists(), "skipped");
+    // The person agreed to another command than the file now holds: shown again.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.confirm_worktree_setup(Some(&format!("{}\ntrue", first.path.display())), cx)));
+    until(vc, "asked again", &|vc| up(vc).is_some());
+    assert!(!first.path.join("set-up").exists());
+    vc.update(|_, cx| baaz.update(cx, |h, cx| { h.close_dialog(cx); h.confirm_worktree_setup(target.as_deref(), cx) }));
+    until(vc, "it ran", &|_| first.path.join("set-up").exists());
+    let second = tree(vc);
+    start(vc, &second);
+    until(vc, "agreed once for the project", &|_| second.path.join("set-up").exists());
+    assert!(up(vc).is_none());
+    cleanup(&root, state);
+}

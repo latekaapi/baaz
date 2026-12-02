@@ -838,6 +838,9 @@ pub enum SetupOutcome {
     NotDeclared,
     /// It ran before, for this worktree: never twice.
     AlreadyRan,
+    /// It is not the command the person agreed to for this project: what it
+    /// says now. Nothing ran and the worktree's stamp is unset.
+    NotAgreed(String),
     /// It ran and exited 0.
     Ran,
     /// It ran and failed (or timed out, or would not start): why, for the
@@ -849,10 +852,13 @@ pub enum SetupOutcome {
 /// whether it already ran, and is set before the script starts (a setup
 /// that crashed Baaz is not run again on the next open). `base_env` is
 /// what the script inherits before [`Worktree::env`]; `timeout` bounds it,
-/// after which its whole group is killed. Blocks; off the UI thread.
+/// after which its whole group is killed. Anyone who can write the project's
+/// file, an agent too, decides what `setup` says, so only the command the
+/// person agreed to (`agreed`) runs (F-163). Blocks; off the UI thread.
 pub fn run_setup_once(
     state_dir: &Path,
     worktree: &Worktree,
+    agreed: Option<&str>,
     base_env: &[(OsString, OsString)],
     timeout: Duration,
 ) -> SetupOutcome {
@@ -866,6 +872,9 @@ pub fn run_setup_once(
         Some(Ok(true)) => return SetupOutcome::AlreadyRan,
         Some(Err(error)) => return SetupOutcome::Failed(format!("the worktree's row did not read ({error})")),
         None => return SetupOutcome::Failed("Baaz's database is not available".to_owned()),
+    }
+    if agreed != Some(setup.as_str()) {
+        return SetupOutcome::NotAgreed(setup);
     }
     let id = worktree.id.clone();
     let _ = crate::db::call(db_path, move |db| crate::db::worktrees::mark_setup(&db.conn, &id));

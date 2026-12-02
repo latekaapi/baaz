@@ -29,6 +29,8 @@ use super::*;
 
 use baaz_core::worktrees;
 
+use crate::project_run::Declared;
+
 use super::open::is_local_draft;
 
 /// The environment a worktree's setup script inherits before its own
@@ -189,18 +191,61 @@ impl Harness {
     }
 
     /// The project's `setup` script, once, in the background: the lane is
-    /// not held for it. A failure keeps the worktree and says so.
+    /// not held for it. One the person has not agreed to in this project is
+    /// shown first (F-163). A failure keeps the worktree and says so.
     fn run_worktree_setup(&mut self, worktree: worktrees::Worktree, cx: &mut Context<Self>) {
         let state_dir = crate::store::support_dir();
         let work = move || {
-            worktrees::run_setup_once(&state_dir, &worktree, &setup_base_env(), worktrees::SETUP_TIMEOUT)
+            let agreed = Declared::Setup.agreed(&worktree.project_root);
+            let outcome = worktrees::run_setup_once(&state_dir, &worktree, agreed.as_deref(), &setup_base_env(), worktrees::SETUP_TIMEOUT);
+            (worktree.path, outcome)
         };
-        self.wire_call_in(cx, work, |this, outcome, _, cx| {
-            if let worktrees::SetupOutcome::Failed(why) = outcome {
+        self.wire_call_in(cx, work, |this, (folder, outcome), _, cx| match outcome {
+            worktrees::SetupOutcome::Failed(why) => {
                 let body = format!("The project's setup script failed ({why}). The worktree is kept.");
                 this.overlays.update(cx, |overlays, cx| overlays.toast("Setup failed", body, cx));
             }
+            worktrees::SetupOutcome::NotAgreed(command) => this.ask_worktree_setup(&folder, &command, cx),
+            _ => {}
         });
+    }
+
+    /// Show the `setup` a new worktree would run. A dialog already up is
+    /// never replaced: the setup is skipped, and a toast says so.
+    fn ask_worktree_setup(&mut self, folder: &std::path::Path, command: &str, cx: &mut Context<Self>) {
+        if self.overlays.read(cx).dialog().is_some() {
+            let body = format!("{} has a setup command you have not agreed to yet. It was not run in the new worktree.", worktrees::PROJECT_FILE);
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Setup skipped", body, cx));
+            return;
+        }
+        self.set_dialog(cx, crate::overlays::Dialog {
+            title: "Run this project's setup?".into(),
+            detail: format!(
+                "{} asks for this in every new worktree:\n\n{}\n\nBaaz asks once, and again if the command changes.",
+                worktrees::PROJECT_FILE,
+                command.trim()
+            ),
+            kind: aui::overlay::DialogKind::Warning,
+            primary: "Run setup",
+            action: crate::overlays::DialogAction::SetupWorktree,
+            archive_target: Some(format!("{}\n{command}", folder.display())),
+        });
+    }
+
+    /// The confirm's Run setup, for the folder and command it showed. One
+    /// that changed since is shown again rather than run.
+    pub(crate) fn confirm_worktree_setup(&mut self, target: Option<&str>, cx: &mut Context<Self>) {
+        let Some((folder, command)) = target.and_then(|target| target.split_once('\n')) else { return };
+        let Some(worktree) = worktrees::by_path(&crate::store::support_dir(), std::path::Path::new(folder)) else {
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Setup not run", "Its worktree is gone.", cx));
+            return;
+        };
+        match Declared::Setup.agree(&worktree.project_root, command) {
+            Ok(()) => self.run_worktree_setup(worktree, cx),
+            Err(why) => {
+                self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't run setup", why, cx));
+            }
+        }
     }
 
     /// A session landed in `workspace`: when that is one of Baaz's

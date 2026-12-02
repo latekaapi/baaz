@@ -108,6 +108,9 @@ pub enum DialogAction {
     /// `archive_target`, so only this button, on the command it shows, runs
     /// it; dismissing any other way runs nothing.
     RunProject,
+    /// Run a new worktree's `setup`, which the dialog showed (F-163): the
+    /// worktree's folder, a line break and the command ride the dialog.
+    SetupWorktree,
     /// An agent's `changes_commit {push: true}` (docs/85 13.4, rule 29):
     /// Baaz's own approval for the push. The ask's number rides
     /// `archive_target`; dismissing any other way pushes nothing.

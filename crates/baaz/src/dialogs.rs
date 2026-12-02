@@ -261,6 +261,7 @@ impl Render for DialogView {
             // re-asks next launch instead of stranding sessions.
             (false, DialogAction::MigrateSessions) => Some("Not now"),
             (false, DialogAction::RunProject) => Some("Cancel"),
+            (false, DialogAction::SetupWorktree) => Some("Skip"),
             (false, _) => Some("Dismiss"),
         };
         // Critical errors (`DialogKind::Error`) lead the library dialog with
@@ -1040,6 +1041,12 @@ impl Harness {
             }
             return;
         }
+        // A new worktree's setup (F-163): its folder and command rode it.
+        if action == DialogAction::SetupWorktree {
+            self.close_dialog(cx);
+            self.confirm_worktree_setup(target.as_deref(), cx);
+            return;
+        }
         // An agent's push (docs/85 13.4): the ask's number rode the dialog.
         if action == DialogAction::AgentPush {
             self.close_dialog(cx);
@@ -1096,6 +1103,7 @@ impl Harness {
             | DialogAction::UndoChanges
             | DialogAction::AgentPush
             | DialogAction::RunProject
+            | DialogAction::SetupWorktree
             | DialogAction::HandoffConfirm => {}
         }
     }
