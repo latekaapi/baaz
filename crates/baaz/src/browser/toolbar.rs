@@ -1,7 +1,7 @@
 //! The Browse toolbar's pure model (B2a-H4): the address states, the
 //! Enter-to-URL-or-search decision, the omnibox ranking and the new-tab
 //! pick-up rows (back and forward are the engine's own history, docs/82
-//! 8.6, read off the page). No gpui types here,
+//! 8.6, read off the page). Only [`typed_url`] reads the app's settings,
 //! so the gate's unit tests pin every decision without a window.
 //!
 //! The address badge reads the library's [`PageSecurity`](aui_webview::PageSecurity)
@@ -11,8 +11,9 @@
 //! NotSecure, File and Internal correctly. A real engine's verdict is never
 //! overridden: only `Unknown` falls back.
 
-pub(crate) use baaz_core::browser_prefs::SearchEngine;
+use crate::layout::LayoutGlobal as _;
 
+pub(crate) use baaz_core::browser_prefs::SearchEngine;
 
 /// What Enter on the address field means: navigate, or search.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +119,12 @@ pub(crate) fn classify_address_input_with(text: &str, engine: SearchEngine) -> N
         return NavTarget::Search(String::new());
     }
     let search = |query: &str| NavTarget::Search(engine.search_url(query));
+    // A file by its path, as every browser takes it (F-219).
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = typed.strip_prefix("~/").map(|rest| format!("{home}/{rest}")).or_else(|| (typed.starts_with('/') && !typed.starts_with("//")).then(|| typed.to_owned()));
+    if let Some(path) = path {
+        return NavTarget::Url(crate::right::file_url(std::path::Path::new(&path)));
+    }
     if let Some((scheme, _)) = typed.split_once("://") {
         if NAV_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str()) {
             return NavTarget::Url(typed.to_owned());
@@ -156,8 +163,15 @@ pub(crate) fn classify_address_input_with(text: &str, engine: SearchEngine) -> N
     search(typed)
 }
 
-
-
+/// Where Enter on `text` in an address field goes, with the person's search
+/// engine; `None` for nothing typed. The Page pane's field and its own use it
+/// too ([`aui_webview::AddressResolver`]).
+pub(crate) fn typed_url(text: &str, cx: &gpui::App) -> Option<String> {
+    match classify_address_input_with(text, crate::layout::Layout::get(cx).search_engine) {
+        NavTarget::Search(query) if query.is_empty() => None,
+        NavTarget::Url(url) | NavTarget::Search(url) => Some(url),
+    }
+}
 
 /// Split `after` (the text after `://`) into authority and path: the
 /// authority ends at the first `/`, `\`, `?` or `#` — the WHATWG rule the
@@ -693,6 +707,7 @@ mod tests {
             ("HTTP://example.com/a", NavTarget::Url("HTTP://example.com/a".to_owned())),
             ("https://example.com", NavTarget::Url("https://example.com".to_owned())),
             ("file:///tmp/a.html", NavTarget::Url("file:///tmp/a.html".to_owned())),
+            ("/tmp/my notes/a.html", NavTarget::Url("file:///tmp/my%20notes/a.html".to_owned())),
             ("about:blank", NavTarget::Url("about:blank".to_owned())),
             ("About:Blank", NavTarget::Url("About:Blank".to_owned())),
             ("chrome://version", NavTarget::Url("chrome://version".to_owned())),

@@ -115,6 +115,7 @@ impl Harness {
             return;
         }
         crate::baaz_log!("adopting {} dropped folder{}", dirs.len(), if dirs.len() == 1 { "" } else { "s" });
+        let had_session = self.session_holds_project(cx);
         let mut first: Option<String> = None;
         for root in &dirs {
             let id = self.adopt_root(root, cx);
@@ -124,7 +125,7 @@ impl Harness {
         }
         // `adopt_root` leaves the last adoption current; the drop's first
         // folder is the one the person aimed at.
-        if let Some(id) = first {
+        if let Some(id) = first.filter(|_| !had_session) {
             self.session_list.update(cx, |list, _| list.projects.current = Some(id.clone()));
             self.current_project = Some(id);
             projects::write(&self.session_list.read(cx).projects);
@@ -132,15 +133,26 @@ impl Harness {
         }
     }
 
-    /// Adopt `root` into the sidebar and make it current, without starting
-    /// a session there: adopting is not opening. Its group stands open, and
+    /// An open session holds the current project: its panes, its search and
+    /// its window title read that folder, so a folder added beside it does
+    /// not take its place (F-213).
+    fn session_holds_project(&self, cx: &gpui::App) -> bool {
+        self.active.is_some()
+            && self.current_project.as_deref().is_some_and(|id| self.session_list.read(cx).projects.find_available(id).is_some())
+    }
+
+    /// Adopt `root` into the sidebar, and make it current when no session is
+    /// open, without starting a session there: adopting is not opening. Its group stands open, and
     /// the Projects palette it was added from closes: what it asked for is
     /// done (docs/90 11.6, F-038). Returns the project id.
     pub(crate) fn adopt_root(&mut self, root: &std::path::Path, cx: &mut Context<Self>) -> String {
         let id = self.session_list.update(cx, |list, _| list.projects.add(root).id.clone());
         self.session_list.update(cx, |list, _| list.projects.touch(&id));
-        self.session_list.update(cx, |list, _| list.projects.current = Some(id.clone()));
-        self.current_project = Some(id.clone());
+        let held = self.session_holds_project(cx);
+        if !held {
+            self.session_list.update(cx, |list, _| list.projects.current = Some(id.clone()));
+            self.current_project = Some(id.clone());
+        }
         projects::write(&self.session_list.read(cx).projects);
         self.open_group(&id, cx);
         self.overlays.update(cx, |overlays, cx| {
@@ -148,7 +160,9 @@ impl Harness {
                 overlays.close_palette(cx);
             }
         });
-        self.note_project_changed(cx);
+        if !held {
+            self.note_project_changed(cx);
+        }
         self.rejoin(cx);
         self.invalidate_list(cx);
         id

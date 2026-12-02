@@ -202,6 +202,10 @@ impl Skill {
         if self.is_virtual() {
             return None;
         }
+        // Muse writes the home folder as `$HOME` (F-211).
+        if let Some(rest) = path.strip_prefix("$HOME/") {
+            return std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(rest));
+        }
         let candidate = std::path::PathBuf::from(path);
         if candidate.is_absolute() {
             return Some(candidate);

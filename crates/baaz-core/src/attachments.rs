@@ -19,7 +19,7 @@ pub const MAX_FILE_BYTES: usize = 64 * 1024;
 pub const MAX_FILES: usize = 8;
 
 /// One file ready to be sent, and to be drawn as a composer chip.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachedFile {
     /// Stable id for the chip and its remove button.
     pub id: String,

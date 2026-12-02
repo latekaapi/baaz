@@ -89,33 +89,34 @@ pub static REGISTRATION: provider::Registration = provider::Registration {
 /// Muse's modes are MSP's own four. Read-only refuses an unmatched MCP
 /// call, but a tool the owner "always allowed" matches a persistent allow
 /// rule, and its protocol lets a client select a profile, never add a
-/// session deny — the line says so.
+/// session deny — the line says so. Ask is Muse's own `:ask-me`, whose
+/// profile may write in the project unasked (F-216, seen live on 1.4.25).
 static MODES: [ModeDescriptor; 4] = [
     ModeDescriptor {
         id: PermissionMode::AllowAll,
         label: "Full access",
-        description: "Nothing is gated; every action runs.",
+        description: "Edits files and runs any command without asking.",
         asks: false,
         sandbox: None,
     },
     ModeDescriptor {
         id: PermissionMode::OnRequest,
         label: "Auto",
-        description: "Policy decides; unmatched actions ask only when the agent requests it.",
+        description: "Works in the project on its own and asks before riskier steps.",
         asks: true,
         sandbox: None,
     },
     ModeDescriptor {
         id: PermissionMode::PromptUnmatched,
         label: "Ask",
-        description: "Anything without a matching rule raises an approval card.",
+        description: "Asks before commands, and before edits outside the project. Files in the project are edited without asking.",
         asks: true,
         sandbox: None,
     },
     ModeDescriptor {
         id: PermissionMode::DenyUnmatched,
         label: "Read-only",
-        description: "Anything without a matching rule is refused. MCP tools you always allowed in Muse still run.",
+        description: "Reads only; everything else is refused. MCP tools you always allowed in Muse still run.",
         asks: false,
         sandbox: None,
     },

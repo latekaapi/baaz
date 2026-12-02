@@ -95,6 +95,13 @@ impl SessionRegistry {
         self.parked.iter().any(|parked| parked.view.as_ref() == Some(view))
     }
 
+    /// The parked sessions whose composer holds something unsent: closing
+    /// such a view to stay under the cap would lose it (F-207).
+    pub(crate) fn parked_with_words(&self, cx: &App) -> HashSet<String> {
+        let holds = |view: &Entity<SessionView>| !view.read(cx).draft_content_empty(cx);
+        self.parked.iter().filter(|parked| parked.view.as_ref().is_some_and(holds)).map(|parked| parked.id.clone()).collect()
+    }
+
     /// The parked ids, most recent first.
     pub(crate) fn parked_ids(&self) -> Vec<String> {
         self.parked.iter().map(|parked| parked.id.clone()).collect()

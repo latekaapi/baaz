@@ -36,5 +36,5 @@ pub mod tool;
 
 pub use builder::TranscriptBuilder;
 pub use tool::{
-    is_terminal_tool, wall_ms_since, ToolEvent, Verbs, PERSON_SAID_NO, TERMINAL_RAN_VERB, TERMINAL_RUNNING_VERB,
+    is_terminal_tool, wall_ms_since, ToolEvent, Verbs, PERSON_DENIED, PERSON_SAID_NO, TERMINAL_RAN_VERB, TERMINAL_RUNNING_VERB,
 };

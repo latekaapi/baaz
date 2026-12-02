@@ -396,15 +396,20 @@ impl SessionRuntime {
     ///
     /// The bubbles of the history it was cut from come along too (F-184):
     /// without them a message read as the agent got it, files and Baaz's
-    /// notices included.
+    /// notices included; and what each was sent with, so a comment keeps
+    /// the lines it was about (F-224).
     pub(crate) fn show_branch_origin(&mut self, origin: &crate::session::ForkOrigin, cx: &mut Context<Self>) {
         let (provider, source, branch) = (self.provider_id.clone(), origin.source.clone(), self.session_id.clone());
         crate::db::run(crate::db::path(), move |db| {
             if let Err(why) = baaz_core::db::turns::copy_displays(&db.conn, &provider, &source, &branch) {
                 crate::baaz_log!("branch: the source's bubble texts were not copied ({why})");
             }
+            if let Err(why) = baaz_core::db::attachments::copy_to_branch(&mut db.conn, &provider, &source, &branch) {
+                crate::baaz_log!("branch: what the source was sent with was not copied ({why})");
+            }
         });
         self.display_overrides = None;
+        self.sent_items = crate::sent::load(&self.provider_id, &self.session_id);
         if self.handoff_divider.is_some() {
             return;
         }

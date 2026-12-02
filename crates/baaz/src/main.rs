@@ -1105,6 +1105,7 @@ fn main() {
         crate::layout::Layout::init(cx);
         // 2. One call does gpui_kit::init, the fonts, the themes and the keymap.
         aui::init(crate::settings::boot_theme(theme, cx), cx);
+        cx.set_global(aui_webview::AddressResolver(crate::browser::toolbar::typed_url));
         // 2b. Every provider mark carries its provider's own label.
         crate::providers::name_marks();
         crate::settings::boot_type(cx);
@@ -1188,6 +1189,7 @@ fn main() {
                                             // A goal's time and tokens, before
                                             // its turn is cut (docs/90 11.8).
                                             this.save_goals_at_quit(cx);
+                                            this.keep_drafts_at_quit(cx);
                                             this.shutdown_provider_views(cx);
                                             // R4: the Peek's page belongs to no
                                             // tab; close it while Chromium still

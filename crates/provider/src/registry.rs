@@ -228,29 +228,29 @@ pub enum PlanMode {
     Skill,
 }
 
-/// The four neutral modes with the protocol's own words, for an adapter
-/// whose modes mean exactly what the protocol says; `deny_unmatched`
+/// The four neutral modes in plain words, for an adapter whose modes mean
+/// exactly what the protocol says; `deny_unmatched`
 /// replaces Read-only's line where the provider lets more through.
 pub const fn protocol_modes(deny_unmatched: &'static str, read_only_sandbox: Option<&'static str>) -> [ModeDescriptor; 4] {
     [
         ModeDescriptor {
             id: PermissionMode::AllowAll,
             label: "Full access",
-            description: "Nothing is gated; every action runs.",
+            description: "Edits files and runs any command without asking.",
             asks: false,
             sandbox: None,
         },
         ModeDescriptor {
             id: PermissionMode::OnRequest,
             label: "Auto",
-            description: "Policy decides; unmatched actions ask only when the agent requests it.",
+            description: "Works in the project on its own and asks before riskier steps.",
             asks: true,
             sandbox: None,
         },
         ModeDescriptor {
             id: PermissionMode::PromptUnmatched,
             label: "Ask",
-            description: "Anything without a matching rule raises an approval card.",
+            description: "Asks before each edit and command.",
             asks: true,
             sandbox: None,
         },
@@ -622,7 +622,7 @@ mod tests {
         own_mcp_note: None,
         mcp_listing: None,
         utility_models: &[],
-        modes: &protocol_modes("Anything without a matching rule is refused.", None),
+        modes: &protocol_modes("Reads only; everything else is refused.", None),
         plan: crate::PlanMode::None,
         routes: &["plain-route"],
         traits: &[ProviderTrait::ModelsLimitModes],

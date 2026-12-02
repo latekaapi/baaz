@@ -1214,8 +1214,11 @@ fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppCo
     let out = land(vc, "deny");
     assert!(out["ok"] == false && out.to_string().contains("nothing was landed"), "{out}");
     assert!(!root.join("notes.txt").exists());
+    // The project's own check fails too (F-210): the yes covers it.
+    std::fs::write(root.join("package.json"), r#"{"scripts":{"test":"exit 1"}}"#).unwrap();
+    assert!(matches!(baaz_core::checks::detect(&root), baaz_core::checks::Check::Command(_)), "{:?}", baaz_core::checks::detect(&root));
     let out = land(vc, "once");
-    assert!(out["result"]["steps"][0]["landed"].is_string(), "{out}");
+    assert!(out["result"]["steps"][0]["landed"].is_string() && out["result"]["steps"][0]["note"].is_string(), "{out}");
     assert!(root.join("notes.txt").exists());
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
     cleanup(&root, state);

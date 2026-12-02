@@ -100,7 +100,12 @@ fn library_row(skill: &skill_packs::PackSkill, ticked: bool) -> ImportRow {
         ImportStatus::Replaces => LibraryImportStatus::Replaces,
         ImportStatus::Installed => LibraryImportStatus::Installed,
     };
-    let row = ImportRow::new(skill.name.clone(), skill.name.clone(), format!("{licence}{scripts} · {words}"), status, format_tokens(skill.tokens), skill.tokens).excerpt(skill.first_lines.clone());
+    let line = match status {
+        // Its box is dead: the line says why (F-221).
+        LibraryImportStatus::Installed => "Already in your skills, the same as here.".to_owned(),
+        _ => format!("{licence}{scripts} · {words}"),
+    };
+    let row = ImportRow::new(skill.name.clone(), skill.name.clone(), line, status, format_tokens(skill.tokens), skill.tokens).excerpt(skill.first_lines.clone());
     if ticked { row } else { row.unchecked() }
 }
 
@@ -310,8 +315,9 @@ impl Harness {
 
     /// The sheet for a `source` already checked; the call waits on it.
     pub(crate) fn open_link_ask(&mut self, call: PaneCall, source: String, cx: &mut Context<Self>) {
-        if self.session_in_front(cx).as_deref() != Some(call.session.as_str()) {
-            return call.answer(Err(format!("the person is looking at another session, so the sheet was not opened. Ask them to add it themselves: Skills › Add skill › {TITLE}, with {source}")));
+        let browsing = <crate::layout::Layout as crate::layout::LayoutGlobal>::get(cx).mode == crate::layout::Mode::Browse;
+        if browsing || self.session_in_front(cx).as_deref() != Some(call.session.as_str()) {
+            return call.answer(Err(format!("the person is looking at something else, so the sheet was not opened. Ask them to add it themselves: Skills › Add skill › {TITLE}, with {source}")));
         }
         let busy = self.skills_page.read(cx).link_ask.is_some();
         if busy {

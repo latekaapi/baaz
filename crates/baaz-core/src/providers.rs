@@ -1306,20 +1306,21 @@ mod tests {
         assert!(STAND_IN_REFUSES.iter().all(|(refused, _)| *refused != Capability::SessionConfig));
     }
 
-    /// Read-only's detail line names what each backend still lets through
-    /// on the owner's own MCP tools; every other line is the protocol's.
+    /// A mode's detail line claims no more than its backend enforces:
+    /// Read-only names the owner's own MCP tools where they still run, and
+    /// Muse's Ask the project files it edits unasked (F-216).
     #[test]
-    fn read_only_detail_never_claims_more_than_the_provider_enforces() {
+    fn a_modes_detail_never_claims_more_than_the_provider_enforces() {
         use aui_protocol::PermissionMode;
         let line = |id: ProviderId, mode: PermissionMode| id.descriptor().mode(mode).expect("declared").description;
         let read_only = PermissionMode::DenyUnmatched;
-        assert_eq!(line(ProviderId::ClaudeCode, read_only), read_only.description());
+        assert_eq!(line(ProviderId::ClaudeCode, read_only), "Reads only; everything else is refused.");
         assert!(line(ProviderId::Codex, read_only).contains("MCP tools your Codex config auto-approves still run"));
         assert!(line(ProviderId::Muse, read_only).contains("MCP tools you always allowed in Muse still run"));
-        for id in [ProviderId::ClaudeCode, ProviderId::Codex, ProviderId::Muse] {
-            for mode in [PermissionMode::AllowAll, PermissionMode::OnRequest, PermissionMode::PromptUnmatched] {
-                assert_eq!(line(id, mode), mode.description());
-            }
+        let ask = PermissionMode::PromptUnmatched;
+        assert!(line(ProviderId::Muse, ask).contains("Files in the project are edited without asking"));
+        for id in [ProviderId::ClaudeCode, ProviderId::Codex] {
+            assert_eq!(line(id, ask), "Asks before each edit and command.");
         }
     }
 

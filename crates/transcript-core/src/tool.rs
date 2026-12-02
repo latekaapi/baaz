@@ -21,6 +21,24 @@ pub const DENIED_VERB: &str = "Denied";
 /// [`DENIED_VERB`], as a card the provider itself asked with does (F-197).
 pub const PERSON_SAID_NO: &str = "the person said no to this: ";
 
+/// What Baaz has a provider tell its agent when the person pressed Deny on
+/// the provider's own card; their words, when they gave any, follow after
+/// "They said: ". The provider keeps it as the call's failed result, so a
+/// session read back from its history finds it there (F-206).
+pub const PERSON_DENIED: &str = "The user denied this tool call.";
+
+/// The person's words after [`PERSON_DENIED`] in a failed result: `None`
+/// when the text is no denial, `Some(None)` when they gave none.
+fn denial_words(body: &ToolBody) -> Option<Option<String>> {
+    let text = match body {
+        ToolBody::Shell { output_lines, .. } => output_lines.join("\n"),
+        ToolBody::Mcp { result_json, .. } => result_json.clone(),
+        _ => return None,
+    };
+    let words = text.trim().strip_prefix(PERSON_DENIED)?.trim();
+    Some((!words.is_empty()).then(|| words.to_owned()))
+}
+
 /// Whether `tool` is one of the baaz terminal tools (`docs/14-terminal.md`
 /// §4), by its bare name. A call to one folds to a shell card with
 /// terminal verbs (D51) — the command in the header, the run's output as
@@ -181,6 +199,12 @@ impl ToolEvent {
         if refused {
             self.status = ToolStatus::Cancelled;
             self.body = ToolBody::None;
+        } else if let Some(words) = (self.status == ToolStatus::Error).then(|| denial_words(&self.body)).flatten() {
+            self.status = ToolStatus::Cancelled;
+            self.body = match words {
+                Some(words) => ToolBody::Shell { output_lines: split_lines(&words), exit_code: None, live: false },
+                None => ToolBody::None,
+            };
         }
         Block::ToolCall {
             id: self.id,
@@ -291,6 +315,15 @@ mod tests {
             Block::ToolCall { verb, status, body, .. } => assert_eq!((verb.as_str(), status, body), ("Denied", ToolStatus::Cancelled, ToolBody::None)),
             other => panic!("{other:?}"),
         }
+        // F-206: a denial read back from a provider's history, with the
+        // person's words and without.
+        match card(&format!("{PERSON_DENIED} They said: No force pushes")) {
+            Block::ToolCall { verb, status, body: ToolBody::Shell { output_lines, .. }, .. } => {
+                assert_eq!((verb.as_str(), status, output_lines), ("Denied", ToolStatus::Cancelled, vec!["They said: No force pushes".to_owned()]));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(card(PERSON_DENIED), Block::ToolCall { status: ToolStatus::Cancelled, body: ToolBody::None, .. }));
         assert!(matches!(card("no such tab"), Block::ToolCall { status: ToolStatus::Error, body: ToolBody::Mcp { .. }, .. }));
     }
 

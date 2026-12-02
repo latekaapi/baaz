@@ -554,6 +554,28 @@ fn a_branch_keeps_its_sources_bubble_texts() {
     super::turns::copy_displays(&conn, "muse", "nobody", "c").unwrap();
 }
 
+/// F-224: a branch shows what its source's messages were sent with, paired
+/// by their words, once however often it is opened.
+#[test]
+fn a_branch_takes_what_its_source_was_sent_with() {
+    let mut conn = super::open_memory();
+    let dir = temp("branch-sent");
+    let attachment = serde_json::from_value(serde_json::json!({"name": "calc.py", "kind": "file", "size_bytes": 3, "meta": null, "state": {"kind": "ready"}, "path": null, "quote_of": null})).unwrap();
+    let item = crate::sent::SentItem { text: "swap them".into(), attachments: vec![attachment], annotations: None, turn_id: Some("u-1".into()) };
+    super::attachments::append(&mut conn, "codex", "s", &item, &dir).unwrap();
+    for _ in 0..2 {
+        super::attachments::copy_to_branch(&mut conn, "codex", "s", "b").unwrap();
+    }
+    super::attachments::copy_to_branch(&mut conn, "codex", "b", "b-2").unwrap();
+    let turns = vec![std::rc::Rc::new(aui_protocol::Turn::User { id: "other-id".into(), text: "swap them".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None })];
+    for branch in ["b", "b-2"] {
+        let items = super::attachments::load(&conn, "codex", branch).unwrap();
+        assert_eq!(items.len(), 1, "{branch}");
+        assert_eq!(crate::sent::pair(&turns, &items)["other-id"].attachments[0].name, "calc.py");
+    }
+    super::attachments::copy_to_branch(&mut conn, "codex", "nobody", "c").unwrap();
+}
+
 /// D-8: forgetting a session removes its sent files and its hand-off
 /// snapshot and offers the transcript in Baaz's own home — only that, and
 /// never an imported session's (it lives in the person's home). The

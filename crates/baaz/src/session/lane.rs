@@ -1439,9 +1439,11 @@ impl SessionRuntime {
     /// turn); a part still empty at the finish leaves. An empty open turn is
     /// `reconcile_optimistic`'s case and is left to it.
     ///
-    /// Only the running turn splits (or one this live batch opened): a
-    /// replayed history, and a provider whose finished turns carry no
-    /// finish delta (Muse settles by lifecycle event), never do.
+    /// Only the running turn splits, or one this batch opened — in a
+    /// replayed history, one whose finish comes later in the same batch, so
+    /// a reopened session keeps the order it had live (F-209). A provider
+    /// whose finished turns carry no finish delta (Muse settles by lifecycle
+    /// event) never does.
     fn split_steers(&mut self, deltas: Vec<Delta>, replaying: bool) -> Vec<Delta> {
         let has_work = deltas.iter().any(|delta| matches!(delta, Delta::TurnStarted { turn: Turn::User { .. } }))
             || !self.steer_splits.is_empty();
@@ -1480,8 +1482,17 @@ impl SessionRuntime {
                 _ => None,
             })
             .collect();
+        // Where each turn finishes in this batch.
+        let finishes: HashMap<String, usize> = deltas
+            .iter()
+            .enumerate()
+            .filter_map(|(at, delta)| match delta {
+                Delta::TurnFinished { turn_id, .. } => Some((turn_id.clone(), at)),
+                _ => None,
+            })
+            .collect();
         let mut out = Vec::with_capacity(deltas.len() + 2);
-        for delta in deltas {
+        for (at, delta) in deltas.into_iter().enumerate() {
             match delta {
                 Delta::TurnStarted { turn: Turn::Assistant { ref id, .. } } => {
                     counts.entry(id.clone()).or_default();
@@ -1491,7 +1502,7 @@ impl SessionRuntime {
                 }
                 Delta::TurnStarted { turn: Turn::User { .. } } => {
                     let live_open = open.clone().filter(|id| {
-                        let live = running.as_deref() == Some(id.as_str()) || (!replaying && started_here.contains(id));
+                        let live = running.as_deref() == Some(id.as_str()) || (started_here.contains(id) && (!replaying || finishes.get(id).is_some_and(|finish| *finish > at)));
                         live && !finished.contains(id) && !self.completed_turns.contains(id)
                     });
                     // Still empty (Codex draws nothing until an item
@@ -5084,9 +5095,9 @@ mod tests {
                     Command::Compact => supported(id, C::CompactSession),
                     Command::Fork => supported(id, C::ForkSession),
                     Command::Plan => descriptor.plan != PlanMode::None,
-                    // The Skills page runs the provider that manages
-                    // skills, not the session's: the menus gate it on that
-                    // provider being set up (`skills_page::skills_offered`).
+                    // The Skills page is the window's, not the session's: the
+                    // menus gate it on a provider being set up
+                    // (`skills_page::skills_offered`).
                     Command::Skills => true,
                     Command::Logout => descriptor.has(T::AccountOnConnection),
                     Command::Mode => supported(id, C::SessionConfig) && !descriptor.modes.is_empty(),
@@ -6645,8 +6656,9 @@ mod tests {
     }
 
     /// docs/90 1.4: no split where nothing is running — a new message after
-    /// a finished turn, a replayed history, a Muse turn settled with no
-    /// finish delta — and an empty part leaves at the turn's finish.
+    /// a finished turn, a Muse turn settled with no finish delta — and an
+    /// empty part leaves at the turn's finish. A steer inside a replayed turn
+    /// splits it as it did live (F-209).
     #[gpui::test]
     fn only_the_running_turn_splits_on_an_echo(cx: &mut gpui::TestAppContext) {
         use aui_protocol::{Block, Delta, Turn, TurnMeta};
@@ -6660,7 +6672,7 @@ mod tests {
         let assistant = |id: &str| Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } };
         let user = |id: &str| Delta::TurnStarted { turn: Turn::User { id: id.into(), text: "next".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } };
         let text = |turn: &str| Delta::BlockAdded { turn_id: turn.into(), block: Block::Text { text: "done".into(), streaming: false } };
-        // A replayed history in one batch: a steer inside it splits nothing.
+        // A replayed history in one batch: the steer splits its turn.
         send(vec![assistant("h-1"), text("h-1"), user("hu-1"), text("h-1"), Delta::TurnFinished { turn_id: "h-1".into(), meta: TurnMeta::default() }]);
         vc.run_until_parked();
         // A finished live turn, then the next message: no split either.
@@ -6682,7 +6694,7 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             let order: Vec<String> = view.read(cx).rt(cx).session().expect("session").turns.iter().map(|t| t.id().to_owned()).collect();
-            assert_eq!(order, vec!["h-1", "hu-1", "a-1", "u-2", "a-3", "u-3"], "no parts but none needed: {order:?}");
+            assert_eq!(order, vec!["h-1", "hu-1", "h-1~steer-1", "a-1", "u-2", "a-3", "u-3"], "only the replayed steer has a part: {order:?}");
         });
     }
 

@@ -15,10 +15,10 @@
 //! Entry points: the sidebar's "Skills" nav row (with the on-count), ⌘K
 //! "Skills" ([`Command::Skills`](crate::overlays::Command)), and `/skills`
 //! typed as a whole draft in the composer — intercepted, never sent. Esc or
-//! selecting a session returns. All three show only while the provider
-//! that manages skills is set up ([`skills_offered`], rule 13), on any
-//! session's provider: the page runs that provider's CLI, not the
-//! session's.
+//! selecting a session returns. All three show while any provider is set up
+//! ([`skills_offered`], rule 13). The managed provider's list, and the Add
+//! rows that run its CLI, are left out where that provider is not
+//! ([`managed_missing`], F-226).
 //!
 //! The list, sections, meter, rows and detail pane are the K1 library
 //! components (`aui::skills`): this file owns state and intents only.
@@ -329,6 +329,8 @@ pub enum SkillsDialog {
         /// Personal removes through `uninstall`; project rows move to the
         /// Trash. Bundled and plugin rows never open this dialog.
         personal: bool,
+        /// A skill for every agent: the folder that moves to the Trash.
+        folder: Option<std::path::PathBuf>,
     },
 }
 
@@ -411,42 +413,57 @@ pub(crate) enum SkillsPageEvent {
     AskMuseToWrite,
 }
 
-/// The Skills page: its state, its fields and its background CLI calls. The
-/// library components are stateless and read it each frame.
-/// Whether the Skills page works here (docs/07 §1a, Skill; rule 13): the
-/// provider that manages skills ([`provider::ProviderTrait::ManagedSkills`])
-/// is set up — installed and switched on. Not yet probed, not installed or
-/// off: no Skills row, no ⌘K "Skills", no `/skills`, whatever provider the
-/// open session runs on.
+/// Whether the Skills page works here (docs/07 §1a, Skill; rule 13): any
+/// provider is installed and switched on, since a skill folder reaches every
+/// agent. Not yet probed: no Skills row, no ⌘K "Skills", no `/skills`.
 pub(crate) fn skills_set_up(statuses: &[crate::provider_status::ProviderStatus]) -> bool {
+    statuses.iter().any(|status| status.enabled && matches!(status.installed, crate::provider_status::Installed::Yes { .. }))
+}
+
+/// Whether the provider that manages skills
+/// ([`provider::ProviderTrait::ManagedSkills`]) is known not to be here: not
+/// installed, or switched off. False before its probe lands, so its part of
+/// the page never blinks.
+fn managed_is_missing(statuses: &[crate::provider_status::ProviderStatus]) -> bool {
     statuses.iter().any(|status| {
         status.provider.has(provider::ProviderTrait::ManagedSkills)
-            && status.enabled
-            && matches!(status.installed, crate::provider_status::Installed::Yes { .. })
+            && (!status.enabled || matches!(status.installed, crate::provider_status::Installed::No))
     })
 }
 
-/// [`skills_set_up`] over the window's statuses, published by their one
-/// owner ([`crate::provider_model::ProviderStatusModel`]) each time they
-/// change, so a session's `/` menu reads it without the root.
-struct SkillsOffered(bool);
+/// [`skills_set_up`] and [`managed_is_missing`] over the window's statuses,
+/// published by their one owner
+/// ([`crate::provider_model::ProviderStatusModel`]) each time they change, so
+/// a session's `/` menu reads it without the root.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(crate) struct SkillsOffered {
+    pub(crate) offered: bool,
+    pub(crate) managed_missing: bool,
+}
 
 impl gpui::Global for SkillsOffered {}
 
-/// Publish whether the Skills page is offered, from `statuses`.
+/// Publish what of the Skills page is offered, from `statuses`.
 pub(crate) fn note_statuses(statuses: &[crate::provider_status::ProviderStatus], cx: &mut gpui::App) {
-    let offered = skills_set_up(statuses);
-    if cx.try_global::<SkillsOffered>().map(|g| g.0) != Some(offered) {
-        cx.set_global(SkillsOffered(offered));
+    let now = SkillsOffered { offered: skills_set_up(statuses), managed_missing: managed_is_missing(statuses) };
+    if cx.try_global::<SkillsOffered>() != Some(&now) {
+        cx.set_global(now);
     }
 }
 
 /// Whether the Skills page is offered now ([`note_statuses`]); false until
 /// the statuses are first published.
 pub(crate) fn skills_offered(cx: &gpui::App) -> bool {
-    cx.try_global::<SkillsOffered>().is_some_and(|offered| offered.0)
+    cx.try_global::<SkillsOffered>().is_some_and(|now| now.offered)
 }
 
+/// Whether the page leaves the managed provider's part out.
+pub(crate) fn managed_missing(cx: &gpui::App) -> bool {
+    cx.try_global::<SkillsOffered>().is_some_and(|now| now.managed_missing)
+}
+
+/// The Skills page: its state, its fields and its background CLI calls. The
+/// library components are stateless and read it each frame.
 pub(crate) struct SkillsPage {
     /// Whether the centre column shows the page instead of the transcript.
     pub(crate) open: bool,
@@ -859,6 +876,12 @@ impl SkillsPage {
     /// the new one lands. A failed run keeps the rows and sets the banner.
     pub(crate) fn relist_skills(&mut self, cx: &mut Context<Self>) {
         crate::skill_folders::forget();
+        if managed_missing(cx) {
+            // No CLI to ask: the page is the folders' list.
+            self.catalog = SkillsCatalog::empty(&self.root());
+            self.error = None;
+            return;
+        }
         if self.loading {
             return;
         }
@@ -979,6 +1002,16 @@ impl SkillsPage {
                 self.catalog.overridden.get(*index).map(|o| format!("overridden:{}", o.name)).unwrap_or_default()
             }
         }
+    }
+
+    /// The list's plain keys are its own only while no sheet is up: in a
+    /// sheet they are typing, and go on to its field (F-218).
+    fn keys_are_the_lists(&self, cx: &mut Context<Self>) -> bool {
+        let free = matches!(self.dialog, SkillsDialog::Closed);
+        if !free {
+            cx.propagate();
+        }
+        free
     }
 
     /// Space on a list row: on/off (D57). Dimmed rows have no switch.
@@ -1505,14 +1538,23 @@ impl SkillsPage {
             headline,
             detail,
             personal,
+            folder: None,
         }, cx);
+    }
+
+    /// Remove… on a skill for every agent (F-211): its folder goes to the
+    /// Trash, for every agent at once.
+    fn open_remove_folder(&mut self, skill: &baaz_core::skill_catalog::CatalogSkill, folder: std::path::PathBuf, cx: &mut Context<Self>) {
+        let headline = format!("Remove {} for every agent?", skill.name);
+        let detail = format!("Moves {} to the Trash.", folder.display());
+        self.set_dialog(SkillsDialog::Remove { key: skill.name.clone(), name: skill.name.clone(), headline, detail, personal: false, folder: Some(folder) }, cx);
     }
 
     /// Run the confirmed Remove (A6): Personal uninstalls through the CLI;
     /// project rows move the folder to the Trash, never `rm`. Then re-list.
     pub(crate) fn confirm_remove(&mut self, cx: &mut Context<Self>) {
-        let (key, name, personal) = match &self.dialog {
-            SkillsDialog::Remove { key, name, personal, .. } => (key.clone(), name.clone(), *personal),
+        let (key, name, personal, folder) = match &self.dialog {
+            SkillsDialog::Remove { key, name, personal, folder, .. } => (key.clone(), name.clone(), *personal, folder.clone()),
             _ => return,
         };
         self.dialog = SkillsDialog::Closed;
@@ -1542,26 +1584,20 @@ impl SkillsPage {
             );
             self.loading = true;
         } else {
-            let dir = self
-                .catalog
-                .find(&name)
-                .and_then(|row| row.disk_path(&root))
-                .and_then(|file| file.parent().map(|dir| dir.to_path_buf()))
+            let dir = folder
+                .or_else(|| self.catalog.find(&name)?.disk_path(&root)?.parent().map(|dir| dir.to_path_buf()))
                 .unwrap_or_else(|| skills::project_skill_dir(&root, &name));
             match skills::move_to_trash_dir(&dir, &skills::trash_dir()) {
                 Ok(_) => {
                     self.overlays.update(cx, |overlays, cx| {
                         overlays.toast("Skill removed", format!("`{name}` moved to the Trash."), cx);
                     });
+                    self.relist_skills(cx);
                 }
-                Err(message) => {
-                    self.overlays.update(cx, |overlays, cx| {
-                        overlays.toast("Remove failed", message, cx);
-                    });
-                    return;
-                }
+                Err(message) => self.overlays.update(cx, |overlays, cx| {
+                    overlays.toast("Remove failed", message, cx);
+                }),
             }
-            self.relist_skills(cx);
         }
         cx.notify();
     }
@@ -1718,7 +1754,8 @@ impl SkillsPage {
         // every row. It leads the scrolling column; the managed provider's
         // own list (its meter, filter and rows) follows under its name.
         let mut scrolled = v_flex().w_full().child(self.render_folder_skills(cx));
-        if let Some(managed) = crate::providers::ProviderId::with(provider::ProviderTrait::ManagedSkills) {
+        let managed = crate::providers::ProviderId::with(provider::ProviderTrait::ManagedSkills).filter(|_| !managed_missing(cx));
+        if let Some(managed) = managed {
             scrolled = scrolled.child(
                 v_flex()
                     .w_full()
@@ -1757,7 +1794,9 @@ impl SkillsPage {
                 CostSegment::new(format!("{} {}", section.label(), format_tokens(*tokens as u32)), *tokens as f32, level)
             })
             .collect();
-        scrolled = scrolled.child(div().flex_none().w_full().pt(px(scale::SP_3)).child(cost_meter(total, caption, segments)));
+        if managed.is_some() {
+            scrolled = scrolled.child(div().flex_none().w_full().pt(px(scale::SP_3)).child(cost_meter(total, caption, segments)));
+        }
 
         // The filter row: segments with counts, the Hide off switch.
         let labels: Vec<SharedString> =
@@ -1790,11 +1829,15 @@ impl SkillsPage {
                     .accessibility_label("Hide off")
                     .on_intent(move |intent, window, cx| flip_hide(&intent, window, cx)),
             );
-        scrolled = scrolled.child(filter_row);
+        if managed.is_some() {
+            scrolled = scrolled.child(filter_row);
+        }
 
         // The body: the list beside the 460 px detail pane.
         let mut list = v_flex().w_full().pb(px(scale::SP_6));
-        if rows.is_empty() {
+        if managed.is_none() {
+            // The folders' list is the whole page.
+        } else if rows.is_empty() {
             list = list.child(self.render_skills_empty(window, cx));
         } else {
             for section in ScopeSection::ALL {
@@ -1947,10 +1990,17 @@ impl SkillsPage {
             root = root.child(overlay);
         }
         root.key_context(SKILLS_CONTEXT)
-            .on_action(cx.listener(|this, _: &SkillsUp, _, cx| this.skills_move(-1, cx)))
-            .on_action(cx.listener(|this, _: &SkillsDown, _, cx| this.skills_move(1, cx)))
-            .on_action(cx.listener(|this, _: &SkillsToggle, _, cx| this.skills_toggle_selected(cx)))
-            .on_action(cx.listener(|this, _: &SkillsEnter, _, cx| this.skills_focus_detail(cx)))
+            .on_action(cx.listener(|this, _: &SkillsUp, _, cx| if this.keys_are_the_lists(cx) { this.skills_move(-1, cx) }))
+            .on_action(cx.listener(|this, _: &SkillsDown, _, cx| if this.keys_are_the_lists(cx) { this.skills_move(1, cx) }))
+            .on_action(cx.listener(|this, _: &SkillsToggle, window, cx| {
+                // A space typed in the search field is a space.
+                if this.query.focus_handle(cx).is_focused(window) {
+                    cx.propagate();
+                } else if this.keys_are_the_lists(cx) {
+                    this.skills_toggle_selected(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SkillsEnter, _, cx| if this.keys_are_the_lists(cx) { this.skills_focus_detail(cx) }))
             .on_action(cx.listener(|this, _: &SkillsFind, window, cx| this.skills_focus_search(window, cx)))
             .on_action(cx.listener(|this, _: &SkillsClose, _, cx| this.close_skills(cx)))
             .into_any_element()
@@ -1977,6 +2027,9 @@ impl SkillsPage {
         let folders = crate::skill_folders::catalog(&self.root());
         let p = cx.aui().colors;
         let switches = provider::skill_switches::load(&provider::child_env::state_dir());
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        // The two folders Baaz itself puts skills in.
+        let ours = [baaz_core::skill_packs::skills_dir(&home), std::path::Path::new(&self.root()).join(".agents/skills")];
         let mut list = v_flex().w_full();
         for (i, skill) in folders.iter().enumerate() {
             let providers: Vec<aui::skills::CatalogProvider> = crate::providers::ProviderId::all()
@@ -2014,6 +2067,17 @@ impl SkillsPage {
                 // The page's own re-list redraws it (no notify of its own).
                 let _ = page.update(cx, |page, cx| page.relist_skills(cx));
             });
+            // Only a folder of its own, right inside one of them.
+            let folder = skill.path.parent().filter(|folder| folder.parent().is_some_and(|parent| ours.iter().any(|dir| dir == parent))).map(std::path::Path::to_path_buf);
+            let row = match folder {
+                Some(folder) => {
+                    let (page, found) = (cx.entity().downgrade(), skill.clone());
+                    row.on_remove(move |_, _, cx| {
+                        let _ = page.update(cx, |page, cx| page.open_remove_folder(&found, folder.clone(), cx));
+                    })
+                }
+                None => row,
+            };
             list = list.child(div().w_full().px(px(SKILLS_ROW_INSET)).when(i > 0, |d| d.border_t_1().border_color(p.line)).child(row));
         }
         if folders.is_empty() {
@@ -2063,7 +2127,7 @@ impl SkillsPage {
             .enumerate()
             .map(|(index, pack)| {
                 let update = update.clone();
-                menu_row_two_line(("skills-add-update", index), IconName::Refresh, format!("Update from {}", pack.label), format!("Added at {}", pack.commit.get(..7).unwrap_or("a folder")))
+                menu_row_two_line(("skills-add-update", index), IconName::Refresh, format!("Update from {}", pack.label), pack.commit.get(..7).map_or_else(|| "Added from a folder".to_owned(), |commit| format!("Added at commit {commit}")))
                     .key(pack.link)
                     .on_activate(move |link, window, cx| update(link, window, cx))
                     .into_any_element()
@@ -2088,12 +2152,15 @@ impl SkillsPage {
         let muse_connected = crate::connect::connected_choices(&crate::provider_status::live_statuses())
             .iter()
             .any(|id| id.has(provider::ProviderTrait::ManagedSkills));
+        // New, Install and Import run the managed provider's CLI too; the
+        // link sheet is Baaz's own and takes a folder as well (F-226).
+        let managed = !managed_missing(cx);
         let card = v_flex()
                     .id("skills-add-menu")
                     .w_full()
                     .role(gpui::Role::Menu)
                     .aria_label("Add skill")
-                    .child(
+                    .when(managed, |card| card.child(
                         menu_row_two_line(
                             "skills-add-new",
                             IconName::Plus,
@@ -2102,8 +2169,7 @@ impl SkillsPage {
                         )
                         .key("new")
                         .on_activate(move |key, window, cx| new(key, window, cx)),
-                    )
-                    .child(
+                    ).child(
                         menu_row_two_line(
                             "skills-add-install",
                             IconName::Folder,
@@ -2112,7 +2178,7 @@ impl SkillsPage {
                         )
                         .key("install")
                         .on_activate(move |key, window, cx| install(key, window, cx)),
-                    )
+                    ))
                     .child(
                         menu_row_two_line(
                             "skills-add-link",
@@ -2124,8 +2190,7 @@ impl SkillsPage {
                         .on_activate(move |key, window, cx| link(key, window, cx)),
                     )
                     .children(packs)
-                    .child(dropdown_separator(cx))
-                    .child(
+                    .when(managed, |card| card.child(dropdown_separator(cx)).child(
                         menu_row_two_line(
                             "skills-add-import-claude",
                             IconName::Copy,
@@ -2148,7 +2213,7 @@ impl SkillsPage {
                         .subtitle_mono()
                         .trailing(self.add_menu_trail(skills::ImportSource::Codex))
                         .on_activate(move |key, window, cx| import_codex(key, window, cx)),
-                    )
+                    ))
                     .when(muse_connected, |card| {
                         card.child(dropdown_separator(cx)).child(
                             menu_row_two_line(
@@ -2995,10 +3060,6 @@ fn skill_scope_chip(skill: &Skill) -> String {
 #[cfg(test)]
 mod tests {
 
-    /// The Skills page is offered only while the provider that manages
-    /// skills is installed and on (docs/82 8.9, rule 13): not before its
-    /// probe lands, not when missing, not when switched off; the other
-    /// providers' statuses never offer it.
     /// F-196: the CLI's own row and the folder's row are one skill when they
     /// are one file.
     #[test]
@@ -3009,8 +3070,9 @@ mod tests {
         assert_eq!(super::listed_path("/x/SKILL.md", "/h", "/r"), Path::new("/x/SKILL.md"));
     }
 
+    /// docs/82 8.9, rule 13, F-226.
     #[test]
-    fn skills_are_offered_only_while_their_provider_is_set_up() {
+    fn skills_are_offered_with_any_provider_and_the_managed_part_with_its_own() {
         use crate::provider_status::{Installed, ProviderStatus};
         use crate::providers::ProviderId;
         let with = |id: ProviderId, installed: Installed, enabled: bool| {
@@ -3024,10 +3086,13 @@ mod tests {
         assert!(!super::skills_set_up(&[with(ProviderId::Muse, yes(), false)]), "switched off");
         assert!(!super::skills_set_up(&[with(ProviderId::Muse, Installed::No, true)]), "not installed");
         assert!(!super::skills_set_up(&[with(ProviderId::Muse, Installed::Unknown, true)]), "not probed yet");
-        assert!(
-            !super::skills_set_up(&[with(ProviderId::ClaudeCode, yes(), true), with(ProviderId::Codex, yes(), true)]),
-            "another provider set up offers nothing"
-        );
+        // F-226: skill folders reach every agent, so any provider offers the
+        // page; the managed provider's part stands only where it is.
+        let without = [with(ProviderId::Codex, yes(), true), with(ProviderId::Muse, Installed::No, true)];
+        assert!(super::skills_set_up(&without) && super::managed_is_missing(&without));
+        assert!(super::managed_is_missing(&[with(ProviderId::Muse, yes(), false)]), "switched off");
+        assert!(!super::managed_is_missing(&[with(ProviderId::Muse, Installed::Unknown, true)]), "not probed yet");
+        assert!(!super::managed_is_missing(&[with(ProviderId::Muse, yes(), true)]));
     }
     use super::*;
 

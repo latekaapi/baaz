@@ -374,7 +374,7 @@ pub(crate) const QUOTE_FLASH: std::time::Duration = std::time::Duration::from_mi
 
 /// One quotation in the composer (D4): the words and their source turn,
 /// or, for lines quoted from the right pane, the file and lines (docs/82 7.1).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct QuoteDraft {
     /// The block's id.
     pub id: String,
@@ -387,6 +387,8 @@ pub(crate) struct QuoteDraft {
     /// The selection it was quoted from and the span owner holding it (the
     /// turn, or a tool output's owner), so the sent quote can flash its
     /// source span when clicked (docs/43 §0). None for a hook's output.
+    /// Not kept over a quit: the quote then flashes nothing.
+    #[serde(skip)]
     pub span: Option<(String, aui::transcript::MessageSelection)>,
     /// Lines quoted from the right pane (docs/82 7.1): the file and lines
     /// they came from. None for a quote from the transcript or a hook.
@@ -397,7 +399,7 @@ pub(crate) struct QuoteDraft {
 }
 
 /// Which numbering a [`QuoteLocation`]'s lines count on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum QuoteSide {
     /// A file preview's lines.
     File,
@@ -413,7 +415,7 @@ pub(crate) enum QuoteSide {
 
 /// Where lines quoted from the right pane came from (docs/82 7.1): the path
 /// relative to the project root and the 1-based lines `first..=last`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct QuoteLocation {
     pub path: String,
     pub first: u32,
@@ -454,14 +456,18 @@ impl QuoteLocation {
     }
 }
 
-/// An unsent composer's content: the text plus the images and files waiting
-/// to go out with the next turn. One project's draft moved into another's
-/// session travels as one of these.
-#[derive(Clone, Default)]
+/// An unsent composer's content: the text plus the quotes, images and files
+/// waiting to go out with the next turn. One project's draft moved into
+/// another's session travels as one of these, and one kept over a quit
+/// (F-207) is its JSON, without the images.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Draft {
     /// The composer's text, verbatim.
     pub text: String,
+    /// Quotes and comments waiting to go out with the next turn.
+    pub quotes: Vec<QuoteDraft>,
     /// Images waiting to go out with the next turn.
+    #[serde(skip)]
     pub images: Vec<images::Image>,
     /// Files waiting to go out with the next turn, as extracted text.
     pub files: Vec<attachments::AttachedFile>,
@@ -2690,6 +2696,7 @@ impl SessionView {
     pub(crate) fn take_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Draft {
         let draft = Draft {
             text: self.composer.read(cx).value().to_string(),
+            quotes: self.runtime.update(cx, |rt, _| std::mem::take(&mut rt.quotes)),
             images: self.runtime.update(cx, |rt, _| std::mem::take(&mut rt.images)),
             files: self.runtime.update(cx, |rt, _| std::mem::take(&mut rt.files)),
         };
@@ -2701,6 +2708,13 @@ impl SessionView {
     /// Receive a moved-in draft. The images and files land first so the
     /// composer's own write sees the state the next send will read.
     pub(crate) fn put_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        self.runtime.update(cx, |rt, _| {
+            rt.quotes = draft.quotes;
+            for quote in &mut rt.quotes {
+                rt.quote_seq += 1;
+                quote.id = format!("quote-{}", rt.quote_seq);
+            }
+        });
         self.runtime.as_mut(cx).images = draft.images;
         self.runtime.as_mut(cx).files = draft.files;
         self.set_draft(draft.text, window, cx);
@@ -2745,11 +2759,20 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// Whether this view holds no movable content: nothing typed, nothing
+    /// The draft as it is kept over a quit ([`Draft`]'s JSON), read without
+    /// taking it out. `None` when the composer holds nothing that is kept.
+    pub(crate) fn draft_to_keep(&self, cx: &gpui::App) -> Option<String> {
+        let rt = self.runtime.read(cx);
+        let draft = Draft { text: self.words_in_hand(cx), quotes: rt.quotes.clone(), images: Vec::new(), files: rt.files.clone() };
+        let empty = draft.text.trim().is_empty() && draft.quotes.is_empty() && draft.files.is_empty();
+        (!empty).then(|| serde_json::to_string(&draft).ok()).flatten()
+    }
+
+    /// Whether this view holds no movable content: nothing typed, quoted or
     /// attached. What decides a retargeted draft may land here without
     /// clobbering anything.
     pub(crate) fn draft_content_empty(&self, cx: &gpui::App) -> bool {
-        self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() && self.composer.read(cx).value().trim().is_empty()
+        self.runtime.read(cx).quotes.is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() && self.composer.read(cx).value().trim().is_empty()
     }
 
     /// The composer's current text, for hosts that append to the draft

@@ -2637,13 +2637,14 @@ impl Harness {
                 };
                 let worktree = baaz_core::worktrees::by_path(&crate::store::support_dir(), std::path::Path::new(&folder));
                 let branch = worktree.as_ref().map(|w| w.branch.clone()).or_else(|| baaz_core::git_ops::read_tree(std::path::Path::new(&folder)).map(|g| g.branch)).unwrap_or_default();
-                items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base: task.base.clone(), worktree });
+                items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base: task.base.clone(), worktree, accepted: taken.contains(&task.id) });
                 found.push(task);
             }
             let root_path = std::path::Path::new(&root);
             let steps = baaz_core::land::land_skipping(&crate::store::support_dir(), root_path, &items, &skip, &check, CHECK_DEADLINE);
             let landed: Vec<String> = steps.iter().filter_map(|s| match s { baaz_core::land::Step::Landed { task_id, .. } | baaz_core::land::Step::LandedWithout { task_id, .. } => Some(task_id.clone()), _ => None }).collect();
             let at = now();
+            let unproven = taken.clone();
             with_db(move |conn| {
                 for mut task in found.into_iter().filter(|t| landed.contains(&t.id)) {
                     if task.watched && task.status == Status::Reported || taken.contains(&task.id) {
@@ -2656,6 +2657,9 @@ impl Harness {
             let rows: Vec<Value> = steps
                 .iter()
                 .map(|step| match step {
+                    baaz_core::land::Step::Landed { task_id, branch, saved } if unproven.contains(task_id) => {
+                        json!({"task": task_id, "landed": branch, "saved_as": saved, "note": "the person landed it though its check had not passed; say so, and never call it checked"})
+                    }
                     baaz_core::land::Step::Landed { task_id, branch, saved } => json!({"task": task_id, "landed": branch, "saved_as": saved}),
                     baaz_core::land::Step::LandedWithout { task_id, branch, saved, skipped } => json!({"task": task_id, "landed": branch, "saved_as": saved, "left_on_branch": skipped, "note": format!("landed without {}: the worker's change to those files stays on {branch}; the person's edits there are untouched", skipped.join(", "))}),
                     baaz_core::land::Step::Overlap { task_id, paths } => land_overlap(task_id, paths),

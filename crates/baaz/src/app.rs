@@ -1902,6 +1902,9 @@ impl Harness {
             return;
         }
         layout::Layout::stage(cx, |layout| layout.mode = mode);
+        // The Skills page stands in the Sessions centre: the web page the
+        // person switched to is what shows (F-222).
+        self.leave_skills(cx);
         // One sidebar for both modes (owner, 2026-10-12): the switch lives
         // in the chrome row, so a mode change never opens or closes the
         // column on its own.
@@ -5097,7 +5100,7 @@ impl Render for Harness {
                     // that starts nothing keeps the page.
                     this.new_session(window, cx)
                 }))
-                .on_action(cx.listener(|this, _: &AddProject, window, cx| this.open_projects(false, window, cx)))
+                .on_action(cx.listener(|this, _: &AddProject, window, cx| this.add_project_key(window, cx)))
                 .on_action(cx.listener(|this, _: &Interrupt, _, cx| this.interrupt(cx)))
                 .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
                 .on_action(cx.listener(|this, _: &FocusSearch, window, cx| this.open_search(window, cx)))
@@ -7175,10 +7178,18 @@ mod tests {
             assert_eq!(crate::layout::Layout::get(cx).right_kind, Some(RightKind::Files), "on its kind");
             assert_eq!(h.browser.read(cx).browse_centre_shown(cx), None, "Sessions shows no centre page");
         });
+        // F-222: the Skills page gives way to the page, and opening it from
+        // Browse goes to Sessions.
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_skills(cx)));
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(Mode::Browse, window, cx)));
         vc.update(|_, cx| {
+            assert!(!baaz.read(cx).skills_open(cx), "Skills stands aside");
             assert_eq!(baaz.read(cx).browser.read(cx).browse_centre_shown(cx), Some(carried), "the shown tab survives the trip");
         });
+        vc.update(|_, cx| cx.set_global(crate::skills_page::SkillsOffered { offered: true, managed_missing: false }));
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.run_window_command(crate::overlays::Command::Skills, window, cx)));
+        vc.update(|_, cx| assert_eq!(crate::layout::Layout::get(cx).mode, Mode::Sessions));
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(Mode::Browse, window, cx)));
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_tab_new("https://a.example/", window, cx)))
             .expect("the tab opens");
         vc.update(|_, cx| {

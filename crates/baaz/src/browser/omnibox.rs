@@ -209,15 +209,9 @@ impl Harness {
         let Some(id) = self.browser.read(cx).browse_centre_shown(cx) else {
             return;
         };
-        match toolbar::classify_address_input_with(&typed, crate::layout::Layout::get(cx).search_engine) {
-            toolbar::NavTarget::Url(url) => self.open_field_url(id, &url, gesture, window, cx),
-            toolbar::NavTarget::Search(url) => {
-                if !url.is_empty() {
-                    self.open_field_url(id, &url, gesture, window, cx);
-                } else {
-                    cx.notify();
-                }
-            }
+        match toolbar::typed_url(&typed, cx) {
+            Some(url) => self.open_field_url(id, &url, gesture, window, cx),
+            None => cx.notify(),
         }
     }
 

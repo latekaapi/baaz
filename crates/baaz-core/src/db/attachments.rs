@@ -142,6 +142,28 @@ pub fn bind_turn(conn: &Connection, provider: &str, session_id: &str, from: &str
     )
 }
 
+/// Give `branch` what `source`, the session it was cut from, was sent with:
+/// its history holds those turns under ids of its own, so they are kept to
+/// pair by text ([`crate::sent::pair_from`]). Done again on a reopen, it
+/// changes nothing.
+pub fn copy_to_branch(conn: &mut Connection, provider: &str, source: &str, branch: &str) -> rusqlite::Result<()> {
+    super::check_writer("copy sent turns");
+    let copied = format!("{}branch-", crate::sent::OPTIMISTIC_PREFIX);
+    let tx = conn.transaction()?;
+    let Some(from) = super::sessions::read_row(&tx, provider, source)? else { return Ok(()) };
+    let to = super::sessions::ensure_session(&tx, provider, branch, super::sessions::ORIGIN_LISTED)?;
+    let next = next_ordinal(&tx, &to)?;
+    super::exec(
+        &tx,
+        "INSERT INTO attachment(id, session_id, turn_id, ordinal, position, sent_text, kind, file_rel_path, body)
+         SELECT lower(hex(randomblob(16))), ?2, ?3 || ordinal, ordinal + ?4, position, sent_text, kind, file_rel_path, body
+         FROM attachment WHERE session_id = ?1
+           AND NOT EXISTS (SELECT 1 FROM attachment WHERE session_id = ?2 AND substr(turn_id, 1, length(?3)) = ?3)",
+        params![from, to, copied, next],
+    )?;
+    tx.commit()
+}
+
 /// A session's id changed (a provider draft took the id its child
 /// minted): what was sent under `old` joins what `new` holds, after it.
 pub fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str) -> rusqlite::Result<()> {

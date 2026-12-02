@@ -948,7 +948,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
     // (it ran or was attempted), so the header stays honest; it takes
     // no folded or visible row, settled or live.
     let covers = approval_pairs(blocks);
-    let covered: HashSet<usize> = covers.iter().map(|(_, call)| *call).collect();
+    let covered = covered_blocks(blocks);
     // An approval whose call then failed stays out of the fold: the call
     // itself is hidden, so the card is the only place the failure shows.
     let failed_cards: HashSet<usize> = covers
@@ -1021,6 +1021,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
                     }
                 }
             }
+            Block::Approval { .. } if covered.contains(&index) => {}
             Block::Approval { state, .. } => {
                 if approval_folds(state) && !failed_cards.contains(&index) {
                     plan.folded.push(index);
@@ -1246,48 +1247,66 @@ fn approval_covers(approval_command: &str, target: &str) -> bool {
     approval_command.trim() == target
 }
 
-/// Whether `block` is a shell call an approval for `command` stands for.
-fn shell_call_for(block: Option<&Block>, command: &str) -> bool {
-    block.and_then(|block| block.as_tool_call()).is_some_and(|call| {
-        call.kind == ToolKind::Shell && approval_covers(command, &call.target)
-    })
+/// Whether the approval card `card` asked for the call in `block`: the same
+/// id (Codex files both under the item), the same command, or the same file
+/// for an edit.
+fn asked_for(card: &Block, block: Option<&Block>) -> bool {
+    let Block::Approval { id, tool, command, body_kind, .. } = card else { return false };
+    let Some(call) = block.and_then(|block| block.as_tool_call()) else { return false };
+    if !id.is_empty() && *id == call.id {
+        return true;
+    }
+    match &call.kind {
+        ToolKind::Shell => approval_covers(command, &call.target),
+        ToolKind::Edit | ToolKind::Write => *body_kind == aui_protocol::ApprovalBodyKind::FileWrite && same_file(command, &call.target),
+        // A card names the tool in its CLI's own spelling: `baaz/browser_run`,
+        // `mcp__baaz__browser_run`, or the tool alone.
+        ToolKind::Mcp { tool: called, .. } => {
+            tool.strip_suffix(called.as_str()).is_some_and(|head| head.is_empty() || head.ends_with('/') || head.ends_with("__"))
+        }
+        _ => false,
+    }
 }
 
-/// Q1b: the block indices of shell calls an approval card already shows —
-/// one call per approval, never more. Each approval covers a single call:
-/// the nearest matching call at or before the card (the live wire cards
-/// the `tool_use` before its `can_use_tool`) else the first matching call
-/// after it. A later re-run of the same command matches no unconsumed
-/// approval, so it keeps its own row. The protocol's approval block
-/// carries no tool-use id, so the text join is the whole join — but the
-/// 1:1 consumption is what stops the duplicates.
-fn covered_tool_blocks(blocks: &[Block]) -> HashSet<usize> {
-    approval_pairs(blocks).into_iter().map(|(_, call)| call).collect()
+/// Whether two ways of writing a path name one file: the same words, or one
+/// is the other's end.
+fn same_file(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    let ends = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|head| head.ends_with('/'));
+    !a.is_empty() && !b.is_empty() && (a == b || ends(a, b) || ends(b, a))
 }
 
-/// [`covered_tool_blocks`] as `(approval index, covered call index)` pairs,
-/// so the fold can tell which card stands for which call.
+/// Q1b: the block indices an approval and its call leave out, one of each
+/// pair: a call and the card that asked for it are one row. The card
+/// stands for the call, except that an allowed edit or tool is its own row,
+/// with its changed lines or its result, and the card goes (F-215).
+///
+/// Each approval covers a single call: the nearest matching call at or
+/// before the card (the live wire cards the `tool_use` before its
+/// `can_use_tool`) else the first matching call after it. A later re-run of
+/// the same command matches no unconsumed approval, so it keeps its own row.
+fn covered_blocks(blocks: &[Block]) -> HashSet<usize> {
+    approval_pairs(blocks).into_iter().map(|(card, call)| if call_shows(blocks, card, call) { card } else { call }).collect()
+}
+
+/// Whether the pair is an edit or a tool the person (or a rule) allowed.
+fn call_shows(blocks: &[Block], card: usize, call: usize) -> bool {
+    matches!(&blocks[card], Block::Approval { state, .. } if approval_folds(state))
+        && blocks[call].as_tool_call().is_some_and(|call| matches!(call.kind, ToolKind::Edit | ToolKind::Write | ToolKind::Mcp { .. }))
+}
+
+/// [`covered_blocks`]'s `(approval index, call index)` pairs, so the fold
+/// can tell which card stands for which call.
 fn approval_pairs(blocks: &[Block]) -> Vec<(usize, usize)> {
-    let approvals: Vec<(usize, &str)> = blocks
-        .iter()
-        .enumerate()
-        .filter_map(|(index, block)| match block {
-            Block::Approval { command, .. } => Some((index, command.as_str())),
-            _ => None,
-        })
-        .collect();
-    let mut covered = HashSet::new();
+    let mut taken = HashSet::new();
     let mut pairs = Vec::new();
-    for (at, command) in approvals {
-        let hit = (0..=at)
+    for (at, card) in blocks.iter().enumerate().filter(|(_, block)| matches!(block, Block::Approval { .. })) {
+        let hit = (0..at)
             .rev()
-            .find(|index| !covered.contains(index) && shell_call_for(blocks.get(*index), command))
-            .or_else(|| {
-                ((at + 1)..blocks.len())
-                    .find(|index| !covered.contains(index) && shell_call_for(blocks.get(*index), command))
-            });
+            .chain(at + 1..blocks.len())
+            .find(|index| !taken.contains(index) && asked_for(card, blocks.get(*index)));
         if let Some(index) = hit {
-            covered.insert(index);
+            taken.insert(index);
             pairs.push((at, index));
         }
     }
@@ -1305,7 +1324,7 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
     // Q1b: one covered call per approval card, hidden outright — the card
     // is the row, never a second card beside it, and the hidden call
     // splits no run around itself.
-    let covered = covered_tool_blocks(blocks);
+    let covered = covered_blocks(blocks);
     let mut runs = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let flush = |current: &mut Vec<usize>, runs: &mut Vec<LiveRun>| {
@@ -1418,7 +1437,7 @@ pub enum TurnSlot {
 /// for it in every state (live, settled-folded, settled-expanded, and
 /// folding off), so it takes no row or card anywhere.
 fn shown_indices(blocks: &[Block]) -> Vec<usize> {
-    let covered = covered_tool_blocks(blocks);
+    let covered = covered_blocks(blocks);
     blocks
         .iter()
         .enumerate()
@@ -2381,7 +2400,12 @@ fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElemen
     };
     let mut card = approval_card(id, tool.clone(), command.clone(), state.clone())
         .title(approval_title(*body_kind, tool))
-        .subtitle(approval_subtitle(*body_kind, tool, &folds.workspace_root))
+        // Baaz's own card says why it asks, which no provider's does (F-210).
+        .subtitle(if approval_id.starts_with(crate::session::own_ask::OWN_PREFIX) && !reason.is_empty() {
+            reason.clone()
+        } else {
+            approval_subtitle(*body_kind, tool, &folds.workspace_root)
+        })
         .reason(reason.clone())
         .cwd(cwd.clone())
         .body_kind(*body_kind)
@@ -4443,7 +4467,7 @@ mod tests {
             timestamp: Some(1_000),
         };
         if let Turn::Assistant { blocks, .. } = &turn {
-            assert_eq!(covered_tool_blocks(blocks), HashSet::from([0]));
+            assert_eq!(covered_blocks(blocks), HashSet::from([0]));
         } else {
             panic!("an assistant turn");
         }
@@ -4466,7 +4490,7 @@ mod tests {
             timestamp: Some(1_000),
         };
         if let Turn::Assistant { blocks, .. } = &turn {
-            assert_eq!(covered_tool_blocks(blocks), HashSet::from([1]));
+            assert_eq!(covered_blocks(blocks), HashSet::from([1]));
         } else {
             panic!("an assistant turn");
         }
@@ -4487,6 +4511,45 @@ mod tests {
         let runs = live_runs(&turn, 8_000, &HashMap::new());
         assert_eq!(runs.len(), 1, "one run flows around the hidden call");
         assert_eq!(runs[0].blocks, vec![0, 2]);
+    }
+
+    /// F-215: an edit and the card that asked for it are one row: the card
+    /// while it stands, the changed lines once allowed, the refusal when
+    /// denied. A read Codex asked about is joined by its item.
+    #[test]
+    fn an_edit_or_a_read_and_its_card_are_one_row() {
+        let card = |id: &str, command: &str, kind, state| {
+            let mut card = Block::approval(id, "Edit", command, "", "/w", Vec::new(), aui_protocol::ApprovalScope::ThisCommand, state, None);
+            let Block::Approval { body_kind, .. } = &mut card else { unreachable!() };
+            *body_kind = kind;
+            card
+        };
+        let edit = |id: &str| {
+            let mut call = shell_call("Edit", "calc.py");
+            call.id = id.to_owned();
+            call.kind = ToolKind::Edit;
+            Block::tool_call(call)
+        };
+        let file = aui_protocol::ApprovalBodyKind::FileWrite;
+        let allowed = ApprovalState::AllowedOnce { exit_code: 0, duration_ms: 1 };
+        for (state, hidden) in [(ApprovalState::Pending, 0), (ApprovalState::Denied, 0), (allowed.clone(), 1)] {
+            let blocks = [edit("c-1"), card("req-9", "/w/calc.py", file, state)];
+            assert_eq!(covered_blocks(&blocks), HashSet::from([hidden]));
+        }
+        let other = [edit("c-1"), card("req-9", "/w/other_calc.py", file, allowed.clone())];
+        assert!(covered_blocks(&other).is_empty(), "another file's card");
+        let mut read = read_call("/w/calc.py").as_tool_call().expect("a call");
+        read.id = "item-3".into();
+        let blocks = [Block::tool_call(read), card("item-3", "nl -ba calc.py", aui_protocol::ApprovalBodyKind::Command, allowed)];
+        assert_eq!(covered_blocks(&blocks), HashSet::from([0]));
+        let mut run = shell_call("Use", "browser_run");
+        run.kind = ToolKind::Mcp { server: "baaz".into(), tool: "browser_run".into() };
+        for (named, hidden) in [("baaz/browser_run", Some(1)), ("mcp__baaz__browser_run", Some(1)), ("baaz/my_browser_run", None)] {
+            let mut asked = card("req-4", "tab: 9", aui_protocol::ApprovalBodyKind::Other, ApprovalState::AllowedOnce { exit_code: 0, duration_ms: 1 });
+            let Block::Approval { tool, .. } = &mut asked else { unreachable!() };
+            *tool = named.into();
+            assert_eq!(covered_blocks(&[Block::tool_call(run.clone()), asked]), hidden.into_iter().collect::<HashSet<_>>(), "{named}");
+        }
     }
 
     /// Q1c: every row the count promises resolves, and no row past it

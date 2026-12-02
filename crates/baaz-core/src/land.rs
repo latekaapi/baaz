@@ -49,6 +49,9 @@ pub struct Item {
     pub base: Option<String>,
     /// Its worktree, when one of Baaz's.
     pub worktree: Option<crate::worktrees::Worktree>,
+    /// The person said to take it though its check did not pass (F-199): the
+    /// check after the land does not take it back either.
+    pub accepted: bool,
 }
 
 /// What happened to one item. The run stops at the first that is not
@@ -241,7 +244,9 @@ pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[Stri
                 Err(why) => (false, why),
             },
         };
-        if !passed {
+        // The person's yes to work that did not pass covers this check too
+        // (F-210): the same missing tool would refuse it again here.
+        if !passed && !item.accepted {
             put_back(root, &paths, &existed);
             out.push(Step::CheckFailed { task_id: item.task_id.clone(), tail });
             return out;
@@ -292,7 +297,7 @@ mod tests {
     }
 
     fn item(id: &str, branch: &str) -> Item {
-        Item { task_id: id.into(), branch: branch.into(), base: None, worktree: None }
+        Item { task_id: id.into(), branch: branch.into(), base: None, worktree: None, accepted: false }
     }
 
     /// docs/85 14.8 on a temp repository: two branches land one at a time
@@ -363,7 +368,7 @@ mod tests {
         git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qm", "worker"]).unwrap();
         git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
 
-        let w1 = Item { task_id: "w1".into(), branch: "baaz/w1".into(), base: Some(lead.commit.clone()), worktree: None };
+        let w1 = Item { task_id: "w1".into(), branch: "baaz/w1".into(), base: Some(lead.commit.clone()), worktree: None, accepted: false };
         let steps = land(&state, &dir, &[w1], &Check::Parse, Duration::from_secs(30));
         assert!(matches!(&steps[0], Step::Landed { .. }), "{steps:?}");
         assert_eq!(git(&dir, &["rev-parse", "HEAD~1"]).unwrap(), before, "one commit");
@@ -380,7 +385,7 @@ mod tests {
         git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qam", "worker"]).unwrap();
         git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
-        let w2 = Item { task_id: "w2".into(), branch: "baaz/w2".into(), base: Some(lead.commit), worktree: None };
+        let w2 = Item { task_id: "w2".into(), branch: "baaz/w2".into(), base: Some(lead.commit), worktree: None, accepted: false };
         let steps = land(&state, &dir, &[w2], &Check::Parse, Duration::from_secs(30));
         assert!(matches!(&steps[0], Step::Overlap { paths, .. } if paths == &["a.txt".to_owned()]), "{steps:?}");
         assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), head, "nothing committed");
@@ -411,7 +416,7 @@ mod tests {
         git(&wt, &["add", "-A"]).unwrap();
         git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qm", "worker"]).unwrap();
         git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
-        let s1 = || Item { task_id: "s1".into(), branch: "baaz/s1".into(), base: Some(lead.commit.clone()), worktree: None };
+        let s1 = || Item { task_id: "s1".into(), branch: "baaz/s1".into(), base: Some(lead.commit.clone()), worktree: None, accepted: false };
         let person = std::fs::read(dir.join("style.css")).unwrap();
 
         let steps = land(&state, &dir, &[s1()], &Check::Parse, Duration::from_secs(30));

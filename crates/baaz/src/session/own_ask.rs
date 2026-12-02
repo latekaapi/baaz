@@ -25,7 +25,7 @@ use provider::shell_guard::Push;
 
 /// The prefix of a Baaz card's approval id: what tells its answer from one
 /// a provider waits on.
-const OWN_PREFIX: &str = "baaz-ask-";
+pub(crate) const OWN_PREFIX: &str = "baaz-ask-";
 
 impl AskKind {
     /// What the card says of `command`.

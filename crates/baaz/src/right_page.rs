@@ -14,7 +14,6 @@ use gpui_kit::base::input::{Input, InputEvent, InputState};
 use crate::app::Harness;
 use crate::right_pane::RightPane;
 use crate::right::BrowserPane;
-use crate::layout::LayoutGlobal as _;
 
 /// A page with nothing in it yet.
 pub(crate) fn is_blank(url: &str) -> bool {
@@ -51,12 +50,7 @@ impl RightPane {
         cx.subscribe(&input, |_: &mut Self, input, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 let text = input.read(cx).value().to_string();
-                let engine = crate::layout::Layout::get(cx).search_engine;
-                let url = match crate::browser::toolbar::classify_address_input_with(&text, engine) {
-                    crate::browser::toolbar::NavTarget::Url(url) => url,
-                    crate::browser::toolbar::NavTarget::Search(q) if q.is_empty() => return,
-                    crate::browser::toolbar::NavTarget::Search(q) => engine.search_url(&q),
-                };
+                let Some(url) = crate::browser::toolbar::typed_url(&text, cx) else { return };
                 cx.emit(crate::right_pane::RightPaneEvent::OpenUrl(url));
             }
         })

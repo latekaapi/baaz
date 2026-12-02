@@ -978,9 +978,10 @@ impl Folded {
         for (index, mut block) in blocks.into_iter().enumerate() {
             let changed = match &mut block {
                 Block::ToolCall { id, status, verb, kind, body, .. } if open(status) => {
-                    *status = settled_status;
-                    *verb = Verbs::retense(kind, verb, settled_status);
-                    self.note_returned(id, settled_status);
+                    let settled = if has_printed(body) && settled_status == ToolStatus::Cancelled { ToolStatus::Error } else { settled_status };
+                    *status = settled;
+                    *verb = Verbs::retense(kind, verb, settled);
+                    self.note_returned(id, settled);
                     settle_body(body);
                     true
                 }
@@ -988,9 +989,10 @@ impl Folded {
                     if *state == ActivityState::Working || calls.iter().any(|call| open(&call.status)) =>
                 {
                     for call in calls.iter_mut().filter(|call| open(&call.status)) {
-                        call.status = settled_status;
-                        call.verb = Verbs::retense(&call.kind, &call.verb, settled_status);
-                        self.note_returned(&call.id, settled_status);
+                        let settled = if has_printed(&call.body) && settled_status == ToolStatus::Cancelled { ToolStatus::Error } else { settled_status };
+                        call.status = settled;
+                        call.verb = Verbs::retense(&call.kind, &call.verb, settled);
+                        self.note_returned(&call.id, settled);
                         settle_body(&mut call.body);
                     }
                     *state = if terminal == "completed" { ActivityState::Done } else { ActivityState::Failed };
@@ -2030,6 +2032,12 @@ fn not_answered() -> Answer {
     Answer { selected: Vec::new(), other: Some(provider::facts::QUESTION_STOPPED_TEXT.to_owned()) }
 }
 
+/// Whether a command's card holds output: it ran, so stopping it never makes
+/// it "Denied" (F-208).
+fn has_printed(body: &ToolBody) -> bool {
+    matches!(body, ToolBody::Shell { output_lines, .. } if !output_lines.is_empty())
+}
+
 /// A settled call's body takes no more output.
 fn settle_body(body: &mut ToolBody) {
     if let ToolBody::Shell { live, .. } = body {
@@ -2824,7 +2832,9 @@ fn envelope_status(
     }
     for state in [exec_state, terminal_status].into_iter().flatten() {
         match state.to_ascii_lowercase().as_str() {
-            "cancelled" | "canceled" => return ToolStatus::Cancelled,
+            // The envelope is a run's own report, so what it calls cancelled
+            // was stopped while it ran: "Ran", never "Denied" (F-208).
+            "cancelled" | "canceled" => return ToolStatus::Error,
             "failed" | "failure" | "error" | "timedout" => return ToolStatus::Error,
             "completed" | "complete" | "done" | "exited" => return ToolStatus::Success,
             _ => {}

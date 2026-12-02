@@ -1591,3 +1591,50 @@ fn a_second_new_while_a_switch_is_in_flight_starts_nothing(cx: &mut gpui::TestAp
     });
     lane_restore(state);
 }
+
+/// F-207: words, a comment on lines and a pasted text left in a session's
+/// composer are there when the session opens after a quit — once — and
+/// switching through more sessions than the cap keeps never loses them.
+#[gpui::test]
+fn unsent_words_outlive_the_cap_and_a_quit(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("unsent-words");
+    let (factory, _commands) = recording_resumable_factory();
+    let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
+    let location = crate::session::QuoteLocation { path: "calc.py".into(), first: 13, last: 14, side: crate::session::QuoteSide::File };
+    let open = |harness: &mut Harness, id: &str, window: &mut gpui::Window, cx: &mut gpui::Context<Harness>| {
+        let host = SessionHost {
+            provider_id: ProviderId::Codex.as_str().to_owned(),
+            workspace: harness.workspace(cx),
+            overlays: harness.overlays.clone(),
+            capture: crate::runtime::CaptureToken::default(),
+            terminal_host: None,
+        };
+        let view = cx.new(|cx| SessionView::new(id.to_owned(), host, window, cx));
+        harness.activate(view.clone(), false, window, cx);
+        view
+    };
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            let view = open(harness, "s-words", window, cx);
+            view.update(cx, |view, cx| {
+                view.set_draft("swap them".into(), window, cx);
+                view.add_quote("return b / a".into(), None, None, Some(location.clone()), Some("wrong order".into()), window, cx);
+            });
+            for n in 0..=SESSION_CACHE_LIMIT {
+                open(harness, &format!("s-other-{n}"), window, cx);
+            }
+            assert!(harness.registry.parked("s-words").is_some(), "the view holding the words is kept past the cap");
+            harness.keep_drafts_at_quit(cx);
+            // The next launch: nothing is open, the facts come from the store.
+            harness.registry.forget_where(|_| true);
+            harness.active = None;
+            let view = open(harness, "s-words", window, cx);
+            assert_eq!(view.read(cx).draft_text(cx), "swap them");
+            let rt = view.read(cx).rt(cx);
+            let quotes = rt.waiting_quotes();
+            assert_eq!(quotes.len(), 1);
+            assert_eq!((quotes[0].location.as_ref(), quotes[0].note.as_deref()), (Some(&location), Some("wrong order")));
+            assert!(harness.session_list.read(cx).overrides["s-words"].draft.is_none(), "taken out: sent words never come back");
+        });
+    });
+}

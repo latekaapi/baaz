@@ -133,3 +133,30 @@ fn the_link_sheet_takes_typing_and_enter_continues(cx: &mut gpui::TestAppContext
     assert_eq!(sheet(&baaz, vc).map(|(names, _)| names), Some(vec!["alpha".to_owned()]));
     cleanup(&root, state);
 }
+
+/// F-218: spaces and arrows typed in a sheet are the sheet's. The list
+/// behind it took them, and a space flipped the selected skill's switch.
+#[gpui::test]
+fn a_sheet_keeps_the_keys_typed_in_it(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("skills-sheet-keys");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, _lead) = session_with(cx, &root, factory);
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| {
+        harness.open_skills(cx);
+        harness.skills_page.update(cx, |page, cx| page.open_new_dialog(window, cx));
+    }));
+    vc.run_until_parked();
+    vc.simulate_input("zebra");
+    vc.simulate_keystrokes("tab");
+    for word in ["Use", "when", "asked"] {
+        vc.simulate_input(word);
+        vc.simulate_keystrokes("space");
+    }
+    let typed = vc.update(|_, cx| {
+        let page = baaz.read(cx).skills_page.read(cx);
+        (page.new_name.read(cx).value().to_string(), page.new_desc.read(cx).value().to_string())
+    });
+    assert_eq!(typed, ("zebra".to_owned(), "Use when asked ".to_owned()));
+    cleanup(&root, state);
+}

@@ -639,7 +639,7 @@ pub fn encode_control_allow_with(request_id: &str, updated_input: serde_json::Va
 }
 
 /// The deny message sent when the person gave no reason.
-pub const DENY_WITHOUT_REASON: &str = "The user denied this tool call.";
+pub const DENY_WITHOUT_REASON: &str = transcript_core::PERSON_DENIED;
 
 /// One host→child `control_response` line answering `request_id` with a
 /// deny, carrying the human's reason.

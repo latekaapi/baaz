@@ -156,7 +156,7 @@ impl PaletteDelegate {
         })
     }
 
-    /// Whether row `ix` of the matches is a recent workspace (Add section).
+    /// Whether row `ix` of the matches is a folder worked in, not a project yet.
     fn adds(&self, ix: usize) -> bool {
         match &self.rows {
             PaletteRows::Projects(rows) => self.matches.get(ix).and_then(|at| rows.get(*at)).is_some_and(|row| row.add),
@@ -339,12 +339,11 @@ impl PickerDelegate for PaletteDelegate {
             PaletteKind::Resume => ("Resume a session in this workspace".into(), vec![PaletteSection::new("Sessions", rows)]),
             PaletteKind::Fork => ("Pick a completed turn to branch from".into(), vec![PaletteSection::new("Fork from", rows)]),
             PaletteKind::Projects => {
-                // The sections only partition the rows. The Add section
-                // always shows: its lead is the library's folder card, the
-                // first thing under "ADD" above the recent workspaces, so a
-                // click chooses through the system panel and a drop adopts
-                // every dropped directory. It is not a row — the keyboard
-                // walks past it.
+                // The sections only partition the rows. The folder card
+                // stands first, whatever number of projects there is
+                // (F-217): a click chooses through the system panel and a
+                // drop adopts every dropped directory. It is not a row — the
+                // keyboard walks past it.
                 let me = cx.entity().downgrade();
                 let choose = move |window: &mut Window, cx: &mut App| {
                     let _ = me.update(cx, |picker, cx| picker.pick(PalettePick::ChooseFolder, window, cx));
@@ -363,8 +362,12 @@ impl PickerDelegate for PaletteDelegate {
                     }
                 }
                 // A section with no rows draws nothing (the library drops
-                // it); the Add section keeps its card.
-                let sections = vec![PaletteSection::new("Projects", adopted), PaletteSection::new("Add", adding).lead(lead)];
+                // it), except the card's.
+                let sections = vec![
+                    PaletteSection::new("Add a folder", Vec::new()).lead(lead),
+                    PaletteSection::new("Projects", adopted),
+                    PaletteSection::new("Folders you worked in", adding),
+                ];
                 ("Add or switch project".into(), sections)
             }
             PaletteKind::Search => {
@@ -556,6 +559,16 @@ impl Harness {
         }
     }
 
+    /// ⌘⇧O with the palette up opens the folder panel: the card in it names
+    /// that key (F-212).
+    pub(crate) fn add_project_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let up = self.overlays.read(cx).palette().is_some_and(|palette| palette.kind == PaletteKind::Projects);
+        match up {
+            true => self.choose_project_folder(cx),
+            false => self.open_projects(false, window, cx),
+        }
+    }
+
     /// Open the Projects palette: adopted projects to start a session in,
     /// then the folder card and the shown sessions' unfiled folders to adopt. Picking a
     /// project starts a session there (and makes it current); adopting only
@@ -575,9 +588,9 @@ impl Harness {
 
     /// The Projects palette's candidates, in the order it lists them.
     /// Section "Projects" holds every adoption in sidebar order (the root
-    /// with `~` for home, the visible session count); section "Add" holds
-    /// the folders shown sessions ran in that no project holds (docs/90
-    /// 9.1, [`crate::sidebar::shown_workspaces`]) — minus adopted roots and
+    /// with `~` for home, the visible session count); section "Folders
+    /// you worked in" holds the folders shown sessions ran in that no
+    /// project holds (docs/90 9.1, [`crate::sidebar::shown_workspaces`]) — minus adopted roots and
     /// Baaz's own state, only paths that still exist as directories, newest
     /// first, badged with their session count. The palette's query narrows
     /// both and keeps the first twelve recent ones that match.

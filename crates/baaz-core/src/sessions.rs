@@ -184,6 +184,10 @@ pub struct SessionMeta {
     /// [`crate::sidebar::UNNAMED`] before the auto-title lands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_prompt: Option<String>,
+    /// What the session's composer held, unsent, when Baaz quit (F-207): the
+    /// app's own JSON. Taken out when the session opens again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 impl SessionMeta {

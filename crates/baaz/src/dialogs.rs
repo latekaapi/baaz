@@ -516,21 +516,16 @@ impl Harness {
     /// the panel answered. They stay because this will regress.
     pub(crate) fn choose_project_folder(&mut self, cx: &mut Context<Self>) {
         crate::baaz_log!("choose_project_folder: opening the folder panel");
-        let paths = crate::file_panel::pick_paths(false, true, false, Some("Add"), cx);
+        let paths = crate::file_panel::pick_paths(false, true, true, Some("Add"), cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
-            let Some(root) = paths.await.and_then(|paths| paths.into_iter().next()) else {
+            let Some(roots) = paths.await.filter(|paths| !paths.is_empty()) else {
                 crate::baaz_log!("choose_project_folder: panel cancelled");
                 return;
             };
-            crate::baaz_log!("choose_project_folder: panel chose {}", root.display());
-            let _ = this.update(cx, |this, cx| this.adopt_root(&root, cx));
+            crate::baaz_log!("choose_project_folder: panel chose {}", roots.len());
+            let _ = this.update(cx, |this, cx| this.adopt_dropped(roots, cx));
         }));
     }
-
-
-
-
-
 
     /// Run one palette row by its id.
     ///
@@ -624,9 +619,9 @@ impl Harness {
     pub(crate) fn run_window_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match command {
             Command::Skills => {
-                let _ = window;
                 // Typed `/skills` reaches here even where no menu lists it.
                 if crate::skills_page::skills_offered(cx) {
+                    self.set_mode(crate::layout::Mode::Sessions, window, cx);
                     self.open_skills(cx);
                 } else {
                     self.overlays.update(cx, |overlays, cx| {
@@ -2175,7 +2170,18 @@ mod tests {
         // Added again while closed: the same project, open.
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_group(id.clone(), cx)));
         let again = vc.update(|_, cx| baaz.update(cx, |h, cx| h.adopt_root(&new, cx)));
-        assert_eq!((again, groups(vc)), (id, all(true)));
+        assert_eq!((again, groups(vc)), (id.clone(), all(true)));
+        // A folder added beside an open session leaves that session its own
+        // (F-213): its panes read the current project.
+        let beside = dir("beside");
+        let current = vc.update(|_, cx| {
+            baaz.update(cx, |h, cx| {
+                assert!(h.active.is_some());
+                h.adopt_dropped(vec![beside.clone()], cx);
+                h.current_project_id()
+            })
+        });
+        assert_eq!(current, Some(id));
         restore_state(state);
     }
 
