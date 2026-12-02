@@ -414,12 +414,12 @@ impl RightPane {
         }
     }
 
-    /// The active session's own files — the Changes pane's "This session"
-    /// section: its checkpoint diff
-    /// ([`crate::right_scopes::ScopeState::session_paths`]), else the targets
+    /// The active session's files — the Changes pane's "This session" and
+    /// "Also changed" sections: its checkpoints' word
+    /// ([`crate::right_scopes::ScopeState::own_files`]), else the targets
     /// of its edit calls, oldest first, from the view's cache keyed by its
     /// turns, so a steady frame scans nothing. Empty with no session.
-    pub(crate) fn session_edits(&self, cx: &mut Context<Self>) -> Vec<String> {
+    pub(crate) fn own_files(&self, cx: &mut Context<Self>) -> crate::right_scopes::OwnFiles {
         let edits = self
             .facts
             .session
@@ -431,9 +431,9 @@ impl RightPane {
             .unwrap_or_default();
         let shown = self.facts.project.as_ref().is_some_and(|(root, _)| self.cache.changes.root.as_deref() == Some(root.as_path()));
         if !shown {
-            return edits;
+            return crate::right_scopes::OwnFiles { agent: edits, ..Default::default() };
         }
-        self.cache.changes.scopes.session_paths(self.scope_session_id(cx).as_deref(), self.cache.git_generation, edits)
+        self.cache.changes.scopes.own_files(self.scope_session_id(cx).as_deref(), self.cache.changes.root.as_deref(), edits)
     }
 
     // ── refresh ─────────────────────────────────────────────────────────
@@ -988,12 +988,12 @@ impl Render for RightPane {
             }
             // B8c: "This session" is computed only while the pane shows
             // Changes (the walk is O(all blocks), so every other kind skips it).
-            let session_edits = if right_open && body_kind == RightKind::Changes { self.session_edits(cx) } else { Vec::new() };
+            let own = if right_open && body_kind == RightKind::Changes { self.own_files(cx) } else { Default::default() };
             let body = right::render(
                 body_kind,
                 &self.cache,
                 project,
-                &session_edits,
+                &own,
                 right::BrowserPane { state: None, window: &mut *window, offers: Default::default() },
                 &self.terminal,
                 right_open,
@@ -1080,13 +1080,13 @@ impl RightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let edits = if kind == RightKind::Changes { self.session_edits(cx) } else { Vec::new() };
+        let own = if kind == RightKind::Changes { self.own_files(cx) } else { Default::default() };
         let width = self.shown_width(window);
         right::render_screen(
             kind,
             &self.cache,
             self.facts.project.clone(),
-            &edits,
+            &own,
             right::BrowserPane { state: page, window, offers: self.facts.page_offers },
             &self.terminal,
             right_open,

@@ -8382,7 +8382,7 @@ mod tests {
                             kind,
                             &pane.cache,
                             project.clone(),
-                            &[],
+                            &Default::default(),
                             crate::right::BrowserPane { state: None, window: &mut *window, offers: Default::default() },
                             &terminal,
                             true,

@@ -407,9 +407,12 @@ impl Harness {
         let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
             return call.answer(Err("this session is not open in Baaz".into()));
         };
-        let (mode, agent) = {
+        let named = call.params.get("files").and_then(Value::as_array).map(|files| files.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
+        let (mode, agent, ask) = {
             let rt = runtime.read(cx);
-            (rt.mode(), rt.provider_kind().label().to_owned())
+            let edits = rt.session().map(|session| crate::transcript::session_edited_paths(&session.turns)).unwrap_or_default();
+            let ask = crate::right_changes::AgentCommit { message, named, facts: crate::right_scopes::SessionFacts::of(rt), edits };
+            (rt.mode(), rt.provider_kind().label().to_owned(), ask)
         };
         if mode == aui_protocol::PermissionMode::DenyUnmatched {
             return call.answer(Err("this session is Read-only: it commits nothing".into()));
@@ -417,7 +420,7 @@ impl Harness {
         let in_front = self.session_in_front(cx).as_deref() == Some(call.session.as_str());
         let (done, committed) = futures::channel::oneshot::channel();
         let root = call.root.clone();
-        self.with_right_pane(cx, |pane, cx| pane.commit_for_agent(&root, message, in_front, done, cx));
+        self.with_right_pane(cx, |pane, cx| pane.commit_for_agent(&root, ask, in_front, done, cx));
         cx.spawn(async move |this, cx| {
             let committed = committed.await.unwrap_or_else(|_| Err("the commit never answered".into()));
             let commit = match committed {

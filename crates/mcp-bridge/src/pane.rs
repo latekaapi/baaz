@@ -80,11 +80,12 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         def(
             "changes_commit",
             "Commit — use this instead of running git commit or git push yourself, so the person's Changes pane and pull \
-             request card stay in step: the files ticked in the commit box (by default what this session changed), with your \
+             request card stay in step: what you changed and what the person ticked, never the rest of their own edits, with your \
              message, then push when push is true (the person approves a push unless the session has full access). Use for \
              \"commit this\", \"commit and push this\", \"commit with the message X\".",
             json!({"type": "object", "properties": {
                 "message": {"type": "string", "description": "The commit message. Default: the one in the box."},
+                "files": {"type": "array", "items": {"type": "string"}, "description": "Commit exactly these changed files. Only when the person asked for others than yours."},
                 "push": {"type": "boolean", "description": "Push the branch after committing."},
             }}),
         ),

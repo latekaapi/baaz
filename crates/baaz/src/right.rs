@@ -612,7 +612,7 @@ pub(crate) fn render(
     kind: RightKind,
     cache: &RightCache,
     project: Option<(PathBuf, String)>,
-    session_edits: &[String],
+    own: &crate::right_scopes::OwnFiles,
     browser: BrowserPane<'_>,
     terminal: &Entity<crate::terminal::TerminalDock>,
     pane_open: bool,
@@ -637,7 +637,7 @@ pub(crate) fn render(
             BrowserPlaceholder::Closed => closed_browser_state(),
         },
         RightKind::Changes => match project {
-            Some((root, _)) => crate::right_changes::changes_screen(cache, &root, cache.git_for(&root), session_edits, width, agent, base_menu, browser.window, cx).1,
+            Some((root, _)) => crate::right_changes::changes_screen(cache, &root, cache.git_for(&root), own, width, agent, base_menu, browser.window, cx).1,
             None => empty_state("right-changes-empty", "Changes", "No project is open", "Open or adopt a project and its uncommitted changes will be listed here."),
         },
         RightKind::Files => {
@@ -716,7 +716,7 @@ pub(crate) fn render_screen(
     kind: RightKind,
     cache: &RightCache,
     project: Option<(PathBuf, String)>,
-    session_edits: &[String],
+    own: &crate::right_scopes::OwnFiles,
     browser: BrowserPane<'_>,
     terminal: &Entity<crate::terminal::TerminalDock>,
     pane_open: bool,
@@ -758,7 +758,7 @@ pub(crate) fn render_screen(
     } else {
         match (kind, project) {
             (RightKind::Changes, Some((root, _))) => {
-                let (row, body) = crate::right_changes::changes_screen(cache, &root, cache.git_for(&root), session_edits, width, agent, base_menu, browser.window, cx);
+                let (row, body) = crate::right_changes::changes_screen(cache, &root, cache.git_for(&root), own, width, agent, base_menu, browser.window, cx);
                 let pushed = row.is_some();
                 (row, body, pushed)
             }
@@ -1220,7 +1220,7 @@ fn empty_state(
 /// (fold targets may be absolute while `git status` paths are root-relative).
 /// Whole paths only: a root-level `a.rs` never claims an edit to
 /// `/work/src/a.rs` — the old `ends_with("/<status path>")` did.
-fn edit_covers(status_path: &str, edit: &str, root: &Path) -> bool {
+pub(crate) fn edit_covers(status_path: &str, edit: &str, root: &Path) -> bool {
     if status_path == edit {
         return true;
     }
@@ -1273,6 +1273,14 @@ pub(crate) fn partition_session_files(
         }
     }
     (session, other)
+}
+
+/// All changes' three sections (docs/90 12.6): the agent's own, what else
+/// changed since the session began, and what was changed before it.
+pub(crate) fn changes_sections(files: &[FileChange], own: &crate::right_scopes::OwnFiles, root: &Path) -> (ChangeFiles, ChangeFiles, ChangeFiles) {
+    let (agent, rest) = partition_session_files(files, &own.agent, root);
+    let (also, other) = partition_session_files(&rest, &own.also, root);
+    (agent, also, other)
 }
 
 /// One handler per component, each a thin call to [`inert`] — except the

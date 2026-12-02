@@ -2,7 +2,9 @@
 //!
 //! * **All changes** — the working tree against `HEAD` (the default, and the
 //!   only scope the commit box, Push and the PR act in). Its "This session"
-//!   section is This session's own diff (docs/90 11.7).
+//!   section is what the agent changed ([`crate::checkpoints::authors`]);
+//!   what else changed since the session began stands under "Also changed",
+//!   unticked (docs/90 11.7, 12.6).
 //! * **This session** — the session's first pre-turn checkpoint against the
 //!   folder as it is now (written as a tree through a temporary index, so
 //!   untracked files count).
@@ -144,17 +146,87 @@ pub(crate) struct ScopedList {
     pub generation: u64,
 }
 
-/// The files the open session's first checkpoint differs from the folder in:
-/// All changes' "This session" section (docs/90 11.7), the same diff the
-/// This session scope lists.
+/// The files the open session's first checkpoint differs from the folder in
+/// (docs/90 11.7), and who changed them (12.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SessionFiles {
-    pub session_id: String,
-    /// The first pre-turn checkpoint.
-    pub from: String,
+    /// The turns it was read from, with the session's id.
+    pub index: CheckpointIndex,
+    /// The last turn was running.
+    pub running: bool,
     pub paths: Vec<String>,
+    pub authors: crate::checkpoints::Authors,
     /// The working tree's generation it was read at.
     pub generation: u64,
+}
+
+impl SessionFiles {
+    /// Read them from the folder as it is now. Blocks on git. `None` when
+    /// the session has no checkpoint or git could not be read.
+    fn read(dir: &Path, index: CheckpointIndex, running: bool, generation: u64, cache: &crate::checkpoints::SpanCache) -> Option<Self> {
+        let (from, _) = index.ends(&ChangesScope::Session)?;
+        let now = crate::checkpoints::write_tree(dir).ok()?;
+        let paths = crate::checkpoints::diff_files(dir, &from, &now)?.into_iter().map(|file| file.path).collect();
+        let turns: Vec<crate::checkpoints::TurnRefs> = index.turns.iter().map(|turn| crate::checkpoints::TurnRefs { pre: turn.pre.clone(), post: turn.post.clone() }).collect();
+        let authors = crate::checkpoints::authors(dir, &crate::checkpoints::spans(&turns, &now, running), &now, cache)?;
+        Some(Self { index, running, paths, authors, generation })
+    }
+
+    /// Whose each file is, with the targets of the session's edit calls: one
+    /// is the agent's too (a turn may have no checkpoint), unless its change
+    /// was committed or undone since.
+    fn own(&self, root: &Path, edits: Vec<String>) -> OwnFiles {
+        let edits = edits.into_iter().filter(|edit| !self.authors.settled.iter().any(|path| crate::right::edit_covers(path, edit.trim(), root)));
+        let agent: Vec<String> = self.authors.agent.iter().cloned().chain(edits).collect();
+        OwnFiles { agent, also: self.paths.clone(), both: self.authors.person.iter().cloned().collect() }
+    }
+}
+
+/// All changes' files by section (docs/90 12.6). A path under `agent` is not
+/// also listed under `also` ([`crate::right::changes_sections`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OwnFiles {
+    /// What the agent changed: "This session", ticked.
+    pub agent: Vec<String>,
+    /// What changed since the session began: "Also changed", unticked.
+    pub also: Vec<String>,
+    /// What was changed outside the agent's turns: one under "This session"
+    /// says "you also edited this".
+    pub both: std::collections::HashSet<String>,
+}
+
+/// What a read of a session's checkpoints needs from it.
+#[derive(Clone, Debug)]
+pub(crate) struct SessionFacts {
+    pub id: String,
+    pub provider: String,
+    /// Its agent turns, in order.
+    pub order: Vec<String>,
+    pub running: bool,
+}
+
+impl SessionFacts {
+    pub(crate) fn of(rt: &crate::session::SessionRuntime) -> Self {
+        Self { id: rt.session_id.clone(), provider: rt.provider_kind().as_str().to_owned(), order: rt.assistant_turn_ids(), running: rt.turn_running() }
+    }
+
+    /// The session's checkpoints in the repository of `dir`. Blocks.
+    fn index(&self, dir: &Path) -> CheckpointIndex {
+        let (provider, id) = (self.provider.clone(), self.id.clone());
+        let state = crate::store::support_dir();
+        let key = crate::db::read(crate::db::path_in(&state), move |db| crate::db::sessions::read_row(&db.conn, &provider, &id).ok().flatten()).flatten();
+        let refs = key.and_then(|key| crate::checkpoints::session_refs(dir, &key)).unwrap_or_default();
+        CheckpointIndex::from_refs(&self.id, &self.order, &refs)
+    }
+
+    /// What the agent changed in `dir` as it is now, for its own commit
+    /// (docs/90 12.6): read fresh, whatever the pane shows. Blocks.
+    pub(crate) fn own_files(&self, dir: &Path, edits: Vec<String>, cache: &crate::checkpoints::SpanCache) -> OwnFiles {
+        match SessionFiles::read(dir, self.index(dir), self.running, 0, cache) {
+            Some(read) => read.own(dir, edits),
+            None => OwnFiles { agent: edits, ..Default::default() },
+        }
+    }
 }
 
 /// The scope state the Changes screen keeps (in its `ChangesUi`, so it
@@ -168,9 +240,11 @@ pub(crate) struct ScopeState {
     index_stale: bool,
     pub scoped: Option<ScopedList>,
     scoped_reading: bool,
-    /// All changes' "This session" files, when the session has a checkpoint.
+    /// All changes' session files, when the session has a checkpoint.
     pub session_files: Option<SessionFiles>,
     session_files_reading: bool,
+    /// The turns' raw diffs, read once each.
+    pub spans: crate::checkpoints::SpanCache,
     /// The chip's turn and files, waiting on a fresh index.
     chip: Option<(String, Vec<String>)>,
     /// Files the chip opens once the turn's list lands.
@@ -216,17 +290,16 @@ impl ScopeState {
         Some((turn.turn_id.clone(), turn.number, turn.pre.clone()?, turn.post.clone()?))
     }
 
-    /// The open session's own files in this folder (docs/90 11.7): its
-    /// checkpoint diff when that is read — what `edits`, the targets of its
-    /// Edit and Write calls, miss (a shell edit, an MCP tool) is in it — and
-    /// `edits` alone for a session with no checkpoint. While the tree is
-    /// newer than the diff the two are joined, so a file just written does
+    /// The open session's files in this folder (docs/90 11.7, 12.6): what
+    /// its checkpoints say when they are read — `edits`, the targets of its
+    /// Edit and Write calls, miss a shell edit or an MCP tool's, and do not
+    /// know the person's — and `edits` alone for a session with none. The
+    /// edits count beside the checkpoints too, so a file just written does
     /// not stand under "Other changes" until the next read lands.
-    pub(crate) fn session_paths(&self, session_id: Option<&str>, generation: u64, edits: Vec<String>) -> Vec<String> {
-        match self.session_files.as_ref().filter(|read| Some(read.session_id.as_str()) == session_id) {
-            Some(read) if read.generation == generation => read.paths.clone(),
-            Some(read) => read.paths.iter().cloned().chain(edits).collect(),
-            None => edits,
+    pub(crate) fn own_files(&self, session_id: Option<&str>, root: Option<&Path>, edits: Vec<String>) -> OwnFiles {
+        match self.session_files.as_ref().filter(|read| Some(read.index.session_id.as_str()) == session_id) {
+            Some(read) => read.own(root.unwrap_or(Path::new("")), edits),
+            None => OwnFiles { agent: edits, ..Default::default() },
         }
     }
 
@@ -255,13 +328,6 @@ pub(crate) enum Landed {
     Gap { path: String, hunk: usize, lines: Vec<String>, key: DiffKey },
 }
 
-/// What the background index read needs from the session.
-struct SessionFacts {
-    id: String,
-    provider: String,
-    order: Vec<String>,
-}
-
 /// The fixture index a probe step loads: two finished turns.
 #[cfg(feature = "probe")]
 fn fixture_index(session_id: &str, order: &[String]) -> CheckpointIndex {
@@ -287,8 +353,7 @@ fn fixture_files(scope: &ChangesScope, all: &[FileChange]) -> Vec<FileChange> {
 impl RightPane {
     fn session_facts(&self, cx: &Context<Self>) -> Option<SessionFacts> {
         let view = self.facts.session.as_ref()?;
-        let rt = view.read(cx).rt(cx);
-        Some(SessionFacts { id: rt.session_id.clone(), provider: rt.provider_kind().as_str().to_owned(), order: rt.assistant_turn_ids() })
+        Some(SessionFacts::of(view.read(cx).rt(cx)))
     }
 
     /// Whether a Changes row offers "Revert" (docs/82 6.4): the open
@@ -330,33 +395,31 @@ impl RightPane {
         self.read_session_files(root, cx);
     }
 
-    /// Read All changes' "This session" files in the background when the
-    /// session has a checkpoint and they are missing or older than the tree
-    /// (docs/90 11.7). Nothing in the other scopes, which do not draw them.
+    /// Read All changes' session files in the background when the session
+    /// has a checkpoint and they are missing or older than the tree, the
+    /// checkpoints or the turn's end (docs/90 11.7, 12.6). Nothing in the other scopes, which do not draw them.
     fn read_session_files(&mut self, root: &Path, cx: &mut Context<Self>) {
         if crate::runtime::captures() {
             return;
         }
         let generation = self.cache.git_generation;
+        let running = self.facts.session.as_ref().is_some_and(|view| view.read(cx).rt(cx).turn_running());
         let state = &mut self.changes_ui(root).scopes;
         if state.scope != ChangesScope::All || state.session_files_reading {
             return;
         }
-        let Some((session_id, from)) = state.index.as_ref().and_then(|index| Some((index.session_id.clone(), index.ends(&ChangesScope::Session)?.0))) else { return };
-        if state.session_files.as_ref().is_some_and(|read| read.session_id == session_id && read.from == from && read.generation == generation) {
+        let Some(index) = state.index.clone().filter(|index| index.ends(&ChangesScope::Session).is_some()) else { return };
+        if state.session_files.as_ref().is_some_and(|read| read.index == index && read.running == running && read.generation == generation) {
             return;
         }
         state.session_files_reading = true;
+        let cache = state.spans.clone();
         let root_buf = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let dir = root_buf.clone();
             let read = cx
                 .background_executor()
-                .spawn(async move {
-                    let to = crate::checkpoints::write_tree(&dir).ok()?;
-                    let files = crate::checkpoints::diff_files(&dir, &from, &to)?;
-                    Some(SessionFiles { session_id, from, paths: files.into_iter().map(|file| file.path).collect(), generation })
-                })
+                .spawn(async move { SessionFiles::read(&dir, index, running, generation, &cache) })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| this.land(&root_buf, Landed::SessionFiles(read), cx));
         })
@@ -402,13 +465,7 @@ impl RightPane {
             let dir = root_buf.clone();
             let index = cx
                 .background_executor()
-                .spawn(async move {
-                    let (provider, id) = (facts.provider.clone(), facts.id.clone());
-                    let state = crate::store::support_dir();
-                    let key = crate::db::read(crate::db::path_in(&state), move |db| crate::db::sessions::read_row(&db.conn, &provider, &id).ok().flatten()).flatten();
-                    let refs = key.and_then(|key| crate::checkpoints::session_refs(&dir, &key)).unwrap_or_default();
-                    CheckpointIndex::from_refs(&facts.id, &facts.order, &refs)
-                })
+                .spawn(async move { facts.index(&dir) })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| this.land(&root_buf, Landed::IndexRead(index), cx));
         })
@@ -714,3 +771,27 @@ impl ScopeState {
     }
 }
 
+
+#[cfg(test)]
+mod own_files_tests {
+    use super::*;
+
+    /// docs/90 12.6: an Edit call makes its file the agent's where a turn has
+    /// no checkpoint, and no longer once that change was committed (what
+    /// stands there now is the person's).
+    #[test]
+    fn an_old_edit_call_does_not_claim_a_committed_file() {
+        let read = SessionFiles {
+            paths: vec!["done.rs".into(), "shell.rs".into(), "src/done.rs".into()],
+            authors: crate::checkpoints::Authors { agent: vec!["shell.rs".into()], person: vec!["done.rs".into()], settled: vec!["done.rs".into()] },
+            ..Default::default()
+        };
+        let own = read.own(Path::new("/work"), vec!["/work/done.rs".into(), "/work/src/done.rs".into(), "/work/new.rs".into()]);
+        assert_eq!(own.agent, ["shell.rs", "/work/src/done.rs", "/work/new.rs"]);
+        assert_eq!(own.also, read.paths);
+        assert!(own.both.contains("done.rs"));
+        // Nothing read yet: the edit calls alone.
+        let none = ScopeState::default().own_files(Some("s"), None, vec!["a.rs".into()]);
+        assert_eq!(none, OwnFiles { agent: vec!["a.rs".into()], ..Default::default() });
+    }
+}

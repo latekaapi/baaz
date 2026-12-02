@@ -472,6 +472,62 @@ fn the_agents_revert_waits_for_the_confirm_and_answers_what_happened(cx: &mut gp
     cleanup(&root, state);
 }
 
+/// docs/90 12.6 (A-11): an agent's commit takes what its turns changed —
+/// a shell edit in a running turn too — and leaves what the person changed,
+/// for the session on screen and for one in the background; a file it
+/// committed and the person then edited is the person's. Files it names are
+/// taken as named.
+#[gpui::test]
+fn the_agents_commit_leaves_what_the_person_changed(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("pane-commit-own");
+    let root = folder(&state.2, true);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, id) = session_with(cx, &root, factory);
+    let commit = |vc: &mut gpui::VisualTestContext, session: &str, params: serde_json::Value| reply(&pane_call(&baaz, vc, session, &root, "changes_commit", params));
+
+    std::fs::write(root.join("before.txt"), "the person's\n").expect("dirty before");
+    super::checkpoints::turn(&baaz, vc, &id, "o-1", || std::fs::write(root.join("a.txt"), "one\nTWO\n").expect("sed -i"));
+    std::fs::write(root.join("mine.txt"), "x\n").expect("the person's editor");
+    let out = commit(vc, &id, serde_json::json!({"message": "Agent"}));
+    assert_eq!(out["result"]["committed"], serde_json::json!(["a.txt"]), "{out}");
+    assert_eq!(out["result"]["left"], serde_json::json!(["before.txt", "mine.txt"]), "and it is told so");
+    assert_eq!(git(&root, &["show", "--name-only", "--format=", "HEAD"]), "a.txt");
+
+    // Committed, then edited by the person: theirs now.
+    std::fs::write(root.join("a.txt"), "one\nTWO\nthree\n").expect("the person's editor");
+    super::checkpoints::turn(&baaz, vc, &id, "o-2", || ());
+    let out = commit(vc, &id, serde_json::json!({"message": "Agent again"}));
+    assert!(out["error"]["error"].as_str().unwrap_or_default().contains("the person's"), "{out}");
+
+    // Another session of the folder changed nothing: it takes nothing.
+    let other = reply(&pane_call(&baaz, vc, &id, &root, "session_new", serde_json::json!({"prompt": "Look", "title": "other"})));
+    let other = other["result"]["session"].as_str().expect("a session").to_owned();
+    vc.run_until_parked();
+    let out = commit(vc, &other, serde_json::json!({"message": "Background"}));
+    assert!(out["error"]["error"].as_str().unwrap_or_default().contains("the person's"), "{out}");
+
+    // Inside a running turn: its shell edit is already the agent's.
+    let rt = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
+    let event = |vc: &mut gpui::VisualTestContext, event: provider::ProviderEvent| {
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
+        vc.run_until_parked();
+    };
+    event(vc, provider::ProviderEvent::TurnRunning { session_id: id.clone(), turn_id: "o-3".into() });
+    let started = aui::protocol::Turn::Assistant { id: "o-3".into(), blocks: Vec::new(), meta: aui::protocol::TurnMeta::default(), timestamp: None };
+    event(vc, provider::ProviderEvent::Deltas { session_id: Some(id.clone()), deltas: vec![aui::protocol::Delta::TurnStarted { turn: started }] });
+    std::fs::write(root.join("shell.txt"), "s\n").expect("cat >");
+    let out = commit(vc, &id, serde_json::json!({"message": "Mid-turn"}));
+    assert_eq!(out["result"]["committed"], serde_json::json!(["shell.txt"]), "{out}");
+
+    // Named, it takes exactly those; a name that is no changed file, nothing.
+    let out = commit(vc, &id, serde_json::json!({"message": "Asked", "files": ["mine.txt", "nothing.txt"]}));
+    assert!(out["error"]["error"].as_str().unwrap_or_default().contains("nothing.txt is not a changed file"), "{out}");
+    let out = commit(vc, &id, serde_json::json!({"message": "Asked", "files": [root.join("mine.txt").to_string_lossy()]}));
+    assert_eq!(out["result"]["committed"], serde_json::json!(["mine.txt"]), "{out}");
+    assert!(git(&root, &["status", "--short"]).contains("before.txt"));
+    cleanup(&root, state);
+}
+
 /// docs/85 13.4: `changes_commit` commits through the commit box's flow
 /// in a temp repository; `push: true` raises Baaz's own approval (the
 /// session is not in Full access, rule 29) and pushes to a local bare
@@ -488,7 +544,7 @@ fn the_agents_commit_goes_through_the_box_and_its_push_waits_for_the_person(cx: 
     let (baaz, vc, id) = session_with(cx, &root, factory);
 
     // A commit alone: the message given, the changed file in it.
-    std::fs::write(root.join("a.txt"), "one\nTWO\n").expect("edit");
+    super::checkpoints::turn(&baaz, vc, &id, "c-1", || std::fs::write(root.join("a.txt"), "one\nTWO\n").expect("edit"));
     let out = reply(&pane_call(&baaz, vc, &id, &root, "changes_commit", serde_json::json!({"message": "Shout two"})));
     assert_eq!(out["ok"], true, "{out}");
     assert_eq!(out["result"]["committed"], serde_json::json!(["a.txt"]));
@@ -496,7 +552,7 @@ fn the_agents_commit_goes_through_the_box_and_its_push_waits_for_the_person(cx: 
     assert!(dialog(&baaz, vc).is_none(), "no push asked, no approval");
 
     // A commit and push: the approval is Baaz's own; Push pushes.
-    std::fs::write(root.join("b.txt"), "b\n").expect("new file");
+    super::checkpoints::turn(&baaz, vc, &id, "c-2", || std::fs::write(root.join("b.txt"), "b\n").expect("new file"));
     let rx = pane_call(&baaz, vc, &id, &root, "changes_commit", serde_json::json!({"message": "Add b", "push": true}));
     let (title, _, primary, action, target) = dialog(&baaz, vc).expect("the push approval is up");
     assert_eq!((title.as_str(), primary, action), ("Push main?", "Push", DialogAction::AgentPush));
@@ -511,7 +567,7 @@ fn the_agents_commit_goes_through_the_box_and_its_push_waits_for_the_person(cx: 
     assert_eq!(git(&bare, &["log", "-1", "--format=%s", "main"]), "Add b");
 
     // Dismissed: committed, not pushed.
-    std::fs::write(root.join("c.txt"), "c\n").expect("another");
+    super::checkpoints::turn(&baaz, vc, &id, "c-3", || std::fs::write(root.join("c.txt"), "c\n").expect("another"));
     let rx = pane_call(&baaz, vc, &id, &root, "changes_commit", serde_json::json!({"message": "Add c", "push": true}));
     let (.., target) = dialog(&baaz, vc).expect("up");
     vc.update(|_, cx| baaz.update(cx, |harness, cx| {

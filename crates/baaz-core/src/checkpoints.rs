@@ -281,6 +281,146 @@ pub fn read_lines_at(dir: &Path, rev: &str, path: &str, range: std::ops::Range<u
     text.lines().skip(range.start.saturating_sub(1) as usize).take((range.end - range.start) as usize).map(str::to_owned).collect()
 }
 
+// --------------------------------------------------------------- authors
+
+/// Between two snapshots, who could change the folder: the agent (inside one
+/// of its turns) or somebody else (between two).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub from: String,
+    pub to: String,
+    pub agent: bool,
+}
+
+/// The spans of a session's `turns` (in order) up to `now`, the folder
+/// written as a tree. A turn's own pair is the agent's, what lies between
+/// two pairs is not; the last turn reaches `now` while it is `running`. A
+/// turn with no end (Baaz quit in it) says nothing about who changed what.
+pub fn spans(turns: &[TurnRefs], now: &str, running: bool) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut settled: Option<&str> = None;
+    let mut push = |from: &str, to: &str, agent: bool| {
+        if from != to {
+            out.push(Span { from: from.to_owned(), to: to.to_owned(), agent });
+        }
+    };
+    for (i, turn) in turns.iter().enumerate() {
+        if let (Some(end), Some(pre)) = (settled, turn.pre.as_deref()) {
+            push(end, pre, false);
+        }
+        settled = turn.post.as_deref();
+        match (turn.pre.as_deref(), settled) {
+            (Some(pre), Some(post)) => push(pre, post, true),
+            (Some(pre), None) if running && i + 1 == turns.len() => push(pre, now, true),
+            _ => {}
+        }
+    }
+    if let Some(end) = settled {
+        push(end, now, false);
+    }
+    out
+}
+
+/// Who a changed folder's files are by (docs/90 12.6): paths that differ
+/// from `HEAD`, as git names them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Authors {
+    /// Changed in one of the agent's turns since they were last committed.
+    pub agent: Vec<String>,
+    /// Changed outside them since then (a file can be in both).
+    pub person: Vec<String>,
+    /// The agent's change to them is in `HEAD` or gone: an old edit call of
+    /// its own no longer makes one the agent's.
+    pub settled: Vec<String>,
+}
+
+/// One path's two sides in a raw diff, as "mode object".
+type RawChange = (String, String, String);
+
+/// Raw diffs between commits, which never change: kept so a long session
+/// reads each turn once.
+pub type SpanCache = std::sync::Arc<std::sync::Mutex<HashMap<(String, String), std::sync::Arc<Vec<RawChange>>>>>;
+
+/// The empty tree, an unborn branch's `HEAD`.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+fn raw_changes(dir: &Path, from: &str, to: &str) -> Option<Vec<RawChange>> {
+    let raw = git_read(dir, &["diff", "--raw", "--no-renames", "--no-abbrev", "-z", "--no-color", "--no-ext-diff", from, to])?;
+    let mut fields = raw.split('\0');
+    let mut out = Vec::new();
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        // ":100644 100644 <old> <new> M"
+        let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+        let [old_mode, new_mode, old, new, _] = parts.as_slice() else { return None };
+        out.push((path.to_owned(), format!("{old_mode} {old}"), format!("{new_mode} {new}")));
+    }
+    Some(out)
+}
+
+/// The commit each of `snapshots` was taken on (its parent; none on an
+/// unborn branch).
+fn bases(dir: &Path, snapshots: &HashSet<&str>) -> Option<HashMap<String, String>> {
+    if snapshots.is_empty() {
+        return Some(HashMap::new());
+    }
+    let mut args = vec!["rev-list", "--no-walk", "--parents"];
+    args.extend(snapshots.iter().copied());
+    let raw = git_read(dir, &args)?;
+    Some(raw.lines().map(|line| line.split_once(' ').map_or((line.to_owned(), String::new()), |(commit, parent)| (commit.to_owned(), parent.to_owned()))).collect())
+}
+
+/// Who changed what still differs from `HEAD` in `now` (a tree). A change
+/// that was committed meanwhile counts for nobody: one that stood as `HEAD`
+/// has the file, and one made before the last commit that touched the file
+/// (known from the commit each snapshot was taken on). `None` when git could
+/// not be read.
+pub fn authors(dir: &Path, spans: &[Span], now: &str, cache: &SpanCache) -> Option<Authors> {
+    let head = head(dir).unwrap_or_else(|| EMPTY_TREE.to_owned());
+    // Per path: as HEAD has it, the agent's, the person's, settled.
+    let mut files: std::collections::BTreeMap<String, (String, bool, bool, bool)> = raw_changes(dir, &head, now)?.into_iter().map(|(path, at_head, _)| (path, (at_head, false, false, false))).collect();
+    let between = |from: &str, to: &str| -> Option<std::sync::Arc<Vec<RawChange>>> {
+        let key = (from.to_owned(), to.to_owned());
+        if let Some(held) = cache.lock().ok()?.get(&key) {
+            return Some(held.clone());
+        }
+        let read = std::sync::Arc::new(raw_changes(dir, from, to)?);
+        if to != now {
+            cache.lock().ok()?.insert(key, read.clone());
+        }
+        Some(read)
+    };
+    let bases = bases(dir, &spans.iter().map(|span| span.to.as_str()).filter(|to| *to != now).collect())?;
+    let mut committed_since: HashMap<&str, HashSet<String>> = HashMap::new();
+    for span in spans {
+        let base = bases.get(&span.to).map(|base| if base.is_empty() { EMPTY_TREE } else { base.as_str() });
+        if let Some(base) = base.filter(|base| *base != head && !committed_since.contains_key(base)) {
+            committed_since.insert(base, between(base, &head)?.iter().map(|(path, ..)| path.clone()).collect());
+        }
+        let committed = base.and_then(|base| committed_since.get(base));
+        for (path, _, new) in between(&span.from, &span.to)?.iter() {
+            let Some((at_head, agent, person, settled)) = files.get_mut(path) else { continue };
+            if span.agent { *agent = true } else { *person = true }
+            if new == at_head || committed.is_some_and(|paths| paths.contains(path)) {
+                *settled |= *agent;
+                (*agent, *person) = (false, false);
+            }
+        }
+    }
+    let mut out = Authors::default();
+    for (path, (_, agent, person, settled)) in files {
+        if settled && !agent {
+            out.settled.push(path.clone());
+        }
+        if agent {
+            out.agent.push(path.clone());
+        }
+        if person {
+            out.person.push(path);
+        }
+    }
+    Some(out)
+}
+
 // -------------------------------------------------------------- recorder
 
 /// Which end of a turn a job snapshots.
@@ -465,4 +605,85 @@ impl Recorder {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    /// docs/90 12.6: which snapshots say what. A turn's own pair is the
+    /// agent's, what lies between two is not, the running turn reaches now,
+    /// and a turn that never ended says nothing.
+    #[test]
+    fn spans_are_the_agents_only_inside_its_turns() {
+        let turn = |pre: &str, post: &str| TurnRefs { pre: Some(pre.into()), post: (!post.is_empty()).then(|| post.into()) };
+        let of = |turns: &[TurnRefs], running| spans(turns, "now", running).into_iter().map(|s| format!("{}{}{}", s.from, if s.agent { "=" } else { "-" }, s.to)).collect::<Vec<_>>();
+        assert_eq!(of(&[turn("a", "b"), turn("b", "c"), turn("d", "e")], false), ["a=b", "b=c", "c-d", "d=e", "e-now"]);
+        assert_eq!(of(&[turn("a", "b"), turn("c", "")], true), ["a=b", "b-c", "c=now"]);
+        assert_eq!(of(&[turn("a", "b"), turn("c", "")], false), ["a=b", "b-c"]);
+        assert_eq!(of(&[turn("a", ""), turn("c", "d")], true), ["c=d", "d-now"], "only the last turn can be running");
+    }
+
+    /// docs/90 12.6: whose a changed file is, over a real repository: the
+    /// agent's inside a turn (written, deleted, made executable), the
+    /// person's between two, both, nobody's when it was changed before the
+    /// session; a change committed since counts for nobody, so what the
+    /// person does to the agent's committed file is theirs alone.
+    #[test]
+    fn a_change_is_whose_turn_it_was_made_in_until_it_is_committed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("baaz-authors-{}-{}", std::process::id(), uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).expect("temp");
+        let git = |args: &[&str]| git_ok(&dir, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).expect("git");
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).expect("written");
+        let snap = || {
+            let tree = write_tree(&dir).expect("tree");
+            commit_tree(&dir, &tree, head(&dir).as_deref(), "t").expect("commit")
+        };
+        let cache = SpanCache::default();
+        let whose = |turns: &[TurnRefs], running: bool| {
+            let now = write_tree(&dir).expect("tree");
+            let found = authors(&dir, &spans(turns, &now, running), &now, &cache).expect("read");
+            (found.agent.join(" "), found.person.join(" "), found.settled.join(" "))
+        };
+        let turn = |pre: &str, post: &str| TurnRefs { pre: Some(pre.into()), post: Some(post.into()) };
+        git(&["init", "-q", "-b", "main"]);
+        write("before", "1");
+        let a = snap();
+        write("new", "1");
+        let b = snap();
+        assert_eq!(whose(&[turn(&a, &b)], false), ("new".into(), "".into(), "".into()), "a branch with no commit yet");
+        for name in ["gone", "run", "both", "old"] {
+            write(name, "1");
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "one"]);
+
+        write("before", "2");
+        let pre = snap();
+        std::fs::remove_file(dir.join("gone")).expect("rm");
+        std::fs::set_permissions(dir.join("run"), std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        write("both", "agent");
+        let post = snap();
+        write("both", "agent and person");
+        write("mine", "person");
+        let turns = [turn(&pre, &post)];
+        assert_eq!(whose(&turns, false), ("both gone run".into(), "both mine".into(), "".into()));
+
+        // Committed: nobody's. Edited after by the person: theirs alone, and
+        // settled for the agent. The running turn's edit is the agent's.
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "two"]);
+        assert_eq!(whose(&turns, false), ("".into(), "".into(), "".into()));
+        write("both", "person again");
+        assert_eq!(whose(&turns, false), ("".into(), "both".into(), "both".into()));
+        let pre = snap();
+        write("old", "agent");
+        let turns = [turns[0].clone(), TurnRefs { pre: Some(pre), post: None }];
+        assert_eq!(whose(&turns, true), ("old".into(), "both".into(), "both".into()));
+
+        // Edited and committed inside the turn, then edited by the person.
+        git(&["commit", "-qm", "three", "--", "old"]);
+        let turns = [turns[0].clone(), turn(turns[1].pre.as_deref().expect("pre"), &snap())];
+        write("old", "person");
+        assert_eq!(whose(&turns, false), ("".into(), "both old".into(), "both old".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

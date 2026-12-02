@@ -202,7 +202,8 @@ fn a_turn_end_checkpoints_and_its_chip_opens_that_turns_own_diff(cx: &mut gpui::
 /// 11.7 (F-058): All changes' "This session" section is the session's own
 /// checkpoint diff: a file no Edit call names (a shell edit, a sub-agent's)
 /// is in it, a file that was already changed before the session is not, and
-/// the list follows the tree.
+/// the list follows the tree: what changes after the turn is nobody's of the
+/// agent's (docs/90 12.6).
 #[gpui::test]
 fn all_changes_lists_a_shell_edit_under_this_session(cx: &mut gpui::TestAppContext) {
     let state = lane_state("checkpoints-this-session");
@@ -221,12 +222,12 @@ fn all_changes_lists_a_shell_edit_under_this_session(cx: &mut gpui::TestAppConte
     let sections = |vc: &mut gpui::VisualTestContext| {
         vc.update(|_, cx| {
             pane.update(cx, |pane, cx| {
-                let edits = pane.session_edits(cx);
+                let own = pane.own_files(cx);
                 let tree = pane.cache.git_for(&root).flatten().expect("the tree was read");
                 assert_eq!(pane.changes_ui(&root).scopes.scope, ChangesScope::All);
                 let names = |files: Vec<aui::protocol::FileChange>| files.into_iter().map(|f| f.path).collect::<Vec<_>>();
-                let (session, other) = crate::right::partition_session_files(&tree.files, &edits, &root);
-                (names(session), names(other))
+                let (session, also, other) = crate::right::changes_sections(&tree.files, &own, &root);
+                (names(session), names(also), names(other))
             })
         })
     };
@@ -234,11 +235,16 @@ fn all_changes_lists_a_shell_edit_under_this_session(cx: &mut gpui::TestAppConte
     vc.run_until_parked();
     vc.update(|_, cx| pane.update(cx, |pane, cx| pane.set_scope(&root, ChangesScope::All, cx))).expect("All changes");
     refresh(vc);
-    assert_eq!(sections(vc), (vec!["a.txt".into(), "heredoc.txt".into()], vec!["before.txt".into()]));
-    // The agent's next shell edit moves over on the next read of the tree.
-    std::fs::write(root.join("second.txt"), "y\n").expect("cat >");
+    assert_eq!(sections(vc), (vec!["a.txt".into(), "heredoc.txt".into()], vec![], vec!["before.txt".into()]));
+    std::fs::write(root.join("second.txt"), "y\n").expect("the person's editor");
     refresh(vc);
-    assert_eq!(sections(vc), (vec!["a.txt".into(), "heredoc.txt".into(), "second.txt".into()], vec!["before.txt".into()]));
+    assert_eq!(sections(vc), (vec!["a.txt".into(), "heredoc.txt".into()], vec!["second.txt".into()], vec!["before.txt".into()]));
+    // The next turn's shell edit takes that file over.
+    turn(&baaz, vc, &id, "a-2", || std::fs::write(root.join("second.txt"), "y\nz\n").expect("sed -i"));
+    refresh(vc);
+    assert_eq!(sections(vc).0, ["a.txt", "heredoc.txt", "second.txt"]);
+    let own = vc.update(|_, cx| pane.update(cx, |pane, cx| pane.own_files(cx)));
+    assert!(own.both.contains("second.txt") && !own.both.contains("a.txt"), "and says both did: {own:?}");
     cleanup(&root, state);
 }
 

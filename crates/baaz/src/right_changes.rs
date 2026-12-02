@@ -200,13 +200,52 @@ pub(crate) fn foot_for(tree: &GitTree, ui: &ChangesUi) -> Foot {
 
 /// What the commit box commits (docs/82 7.2): the ticked files, in tree
 /// order. A path's tick is the person's when they set one, else the
-/// default — the open session's own files when it touched any (docs/81
-/// F E3), else every file.
-pub(crate) fn ticked_paths(files: &[FileChange], session_edits: &[String], root: &Path, ticks: &std::collections::HashMap<String, bool>) -> Vec<String> {
-    let (session, _) = crate::right::partition_session_files(files, session_edits, root);
-    let session: std::collections::HashSet<&str> = session.iter().map(|f| f.path.as_str()).collect();
-    let by_default = |path: &str| session.is_empty() || session.contains(path);
+/// default — what the agent changed (docs/81 F E3, docs/90 12.6), or every
+/// file when nothing at all changed since the session began.
+pub(crate) fn ticked_paths(files: &[FileChange], own: &crate::right_scopes::OwnFiles, root: &Path, ticks: &std::collections::HashMap<String, bool>) -> Vec<String> {
+    let (agent, also, _) = crate::right::changes_sections(files, own, root);
+    let every = agent.is_empty() && also.is_empty();
+    ticked_or(files, &agent, every, ticks)
+}
+
+/// What an agent's `changes_commit` takes (docs/90 12.6): the files it names,
+/// else the person's ticks and the agent's own files — never "every file".
+/// `Err` says why there is nothing to take.
+fn agents_paths(files: &[FileChange], own: &crate::right_scopes::OwnFiles, root: &Path, ticks: &std::collections::HashMap<String, bool>, named: &[String]) -> Result<Vec<String>, String> {
+    if files.is_empty() {
+        return Err("nothing to commit: no changed file".to_owned());
+    }
+    if !named.is_empty() {
+        let (taken, _) = crate::right::partition_session_files(files, named, root);
+        if let Some(unknown) = named.iter().find(|name| crate::right::partition_session_files(files, std::slice::from_ref(name), root).0.is_empty()) {
+            return Err(format!("{unknown} is not a changed file here, so nothing was committed"));
+        }
+        return Ok(taken.into_iter().map(|file| file.path).collect());
+    }
+    let (agent, ..) = crate::right::changes_sections(files, own, root);
+    let paths = ticked_or(files, &agent, false, ticks);
+    if paths.is_empty() {
+        return Err("nothing to commit: no changed file is yours or ticked. The changed files are the person's; if they want some committed, name them in files".to_owned());
+    }
+    Ok(paths)
+}
+
+/// `files` by the person's tick, else ticked when `agent` has it or `every`.
+fn ticked_or(files: &[FileChange], agent: &[FileChange], every: bool, ticks: &std::collections::HashMap<String, bool>) -> Vec<String> {
+    let agent: std::collections::HashSet<&str> = agent.iter().map(|f| f.path.as_str()).collect();
+    let by_default = |path: &str| every || agent.contains(path);
     files.iter().filter(|f| ticks.get(&f.path).copied().unwrap_or_else(|| by_default(&f.path))).map(|f| f.path.clone()).collect()
+}
+
+/// An agent's `changes_commit`: its message and files, and what its session
+/// says of itself.
+pub(crate) struct AgentCommit {
+    pub message: Option<String>,
+    /// The files it named; empty takes its own and the ticked ones.
+    pub named: Vec<String>,
+    pub facts: crate::right_scopes::SessionFacts,
+    /// The targets of the session's edit calls.
+    pub edits: Vec<String>,
 }
 
 /// Ticks for paths no longer in the tree go: a path that comes back takes
@@ -577,10 +616,10 @@ impl RightPane {
     /// rewrites the message alone).
     pub(crate) fn commit_changes(&mut self, root: &Path, cx: &mut Context<Self>) {
         self.settle_commit_message(root, cx);
-        let session_edits = self.session_edits(cx);
+        let own = self.own_files(cx);
         let tree = self.cache.git_for(root).flatten();
         let ui = self.changes_ui(root);
-        let paths = tree.as_ref().map(|tree| ticked_paths(&tree.files, &session_edits, root, &ui.ticks)).unwrap_or_default();
+        let paths = tree.as_ref().map(|tree| ticked_paths(&tree.files, &own, root, &ui.ticks)).unwrap_or_default();
         let message = ui.message.trim().to_string();
         let amend = ui.amend && ui.amendable;
         if message.is_empty() || ui.busy.is_some() || (paths.is_empty() && !amend) {
@@ -798,13 +837,13 @@ impl RightPane {
     }
 
     /// docs/85 13.4: `changes_commit`'s pane half — the commit box's flow
-    /// for an agent: the files the box would commit (its ticks and its
-    /// default, for the session on screen; every changed file for one in
-    /// the background), `message` or the box's own, the box cleared after
-    /// as a person's commit clears it. `done` hears the outcome. The tree is
-    /// read fresh (the pane may never have read this root). Never in a
-    /// capture.
-    pub(crate) fn commit_for_agent(&mut self, root: &Path, message: Option<String>, in_front: bool, done: futures::channel::oneshot::Sender<Result<serde_json::Value, String>>, cx: &mut Context<Self>) {
+    /// for an agent: the files it names, else what it changed itself and
+    /// (for the session on screen) what the person ticked ([`agents_paths`],
+    /// docs/90 12.6), `message` or the box's own, the box cleared after
+    /// as a person's commit clears it. `done` hears the outcome. The tree
+    /// and whose each file is are read fresh (the pane may never have read
+    /// this root). Never in a capture.
+    pub(crate) fn commit_for_agent(&mut self, root: &Path, ask: AgentCommit, in_front: bool, done: futures::channel::oneshot::Sender<Result<serde_json::Value, String>>, cx: &mut Context<Self>) {
         if crate::runtime::captures() {
             let _ = done.send(Err("a capture commits nothing".into()));
             return;
@@ -815,13 +854,14 @@ impl RightPane {
             let _ = done.send(Err("a git operation is already running in Changes; try again when it ends".into()));
             return;
         }
+        let AgentCommit { message, named, facts, edits } = ask;
         let message = message.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()).unwrap_or_else(|| ui.message.trim().to_owned());
         if message.is_empty() {
             let _ = done.send(Err("give a commit message (the commit box is empty)".into()));
             return;
         }
         let ticks = if in_front { ui.ticks.clone() } else { Default::default() };
-        let session_edits = if in_front { self.session_edits(cx) } else { Vec::new() };
+        let cache = ui.scopes.spans.clone();
         self.set_git_busy(root, Some(GitBusy::Committing), cx);
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
@@ -830,17 +870,16 @@ impl RightPane {
                 .background_executor()
                 .spawn(async move {
                     let tree = git_ops::read_tree(&r).ok_or_else(|| "this folder is not a git checkout".to_owned())?;
-                    let paths = ticked_paths(&tree.files, &session_edits, &r, &ticks);
-                    if paths.is_empty() {
-                        return Err("nothing to commit: no changed file".to_owned());
-                    }
-                    Ok((git_ops::commit_paths(&r, &words, &paths), paths, tree.branch))
+                    let own = facts.own_files(&r, edits, &cache);
+                    let paths = agents_paths(&tree.files, &own, &r, &ticks, &named)?;
+                    let left: Vec<String> = tree.files.iter().map(|file| file.path.clone()).filter(|path| !paths.contains(path)).take(50).collect();
+                    Ok((git_ops::commit_paths(&r, &words, &paths), paths, left, tree.branch))
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 let answer = match outcome {
                     Err(why) => Err(why),
-                    Ok((CommitOutcome::Done, paths, branch)) => {
+                    Ok((CommitOutcome::Done, paths, left, branch)) => {
                         let ui = this.changes_ui(&root);
                         ui.message.clear();
                         ui.message_edited = false;
@@ -848,7 +887,12 @@ impl RightPane {
                         ui.unpushed_without_upstream = None;
                         ui.ticks.clear();
                         ui.hook_failure = None;
-                        Ok(serde_json::json!({"committed": paths, "message": message, "branch": branch}))
+                        let mut answer = serde_json::json!({"committed": paths, "message": message, "branch": branch});
+                        if !left.is_empty() {
+                            answer["left"] = serde_json::json!(left);
+                            answer["note"] = serde_json::json!("left: changed files that are not yours or were not ticked");
+                        }
+                        Ok(answer)
                     }
                     Ok((CommitOutcome::HookFailed(lines), ..)) => {
                         let tail: Vec<String> = lines.iter().rev().take(20).rev().cloned().collect();
@@ -1126,12 +1170,12 @@ impl RightPane {
             return Err("no commit message".into());
         }
         let tree = self.cache.git_for(root).flatten().ok_or("no git tree read for the Changes pane")?;
-        let session_edits = self.session_edits(cx);
+        let own = self.own_files(cx);
         let ui = self.changes_ui(root);
         if ui.busy.is_some() {
             return Err("a git operation is already running".into());
         }
-        if ticked_paths(&tree.files, &session_edits, root, &ui.ticks).is_empty() && !(ui.amend && ui.amendable) {
+        if ticked_paths(&tree.files, &own, root, &ui.ticks).is_empty() && !(ui.amend && ui.amendable) {
             return Err("no ticked file to commit".into());
         }
         ui.editor = None;
@@ -1415,7 +1459,7 @@ pub(crate) fn changes_screen(
     cache: &crate::right::RightCache,
     root: &Path,
     tree: Option<Option<GitTree>>,
-    session_edits: &[String],
+    own: &crate::right_scopes::OwnFiles,
     width: f32,
     agent: &str,
     base_menu: bool,
@@ -1456,10 +1500,12 @@ pub(crate) fn changes_screen(
     }
     let scoped = scoped.flatten();
     let scope_label = scopes.index.as_ref().map(|index| index.label(&scopes.scope)).unwrap_or_default();
-    let (session, other) = match scoped {
-        Some(_) => (Vec::new(), Vec::new()),
-        None => crate::right::partition_session_files(&tree.files, session_edits, root),
+    let (session, also, other) = match scoped {
+        Some(_) => (Vec::new(), Vec::new(), Vec::new()),
+        None => crate::right::changes_sections(&tree.files, own, root),
     };
+    // docs/90 12.6: one of the agent's files the person edited too.
+    let both: std::collections::HashSet<String> = session.iter().filter(|file| own.both.contains(&file.path)).map(|file| file.path.clone()).collect();
     let flash = ui.flash.as_ref().filter(|(at, _)| at.elapsed() < FLASH).map(|(at, files)| (1.0 - at.elapsed().as_secs_f32() / FLASH.as_secs_f32(), files.clone()));
     if flash.is_some() {
         aui_motion::request_frame(window);
@@ -1479,7 +1525,7 @@ pub(crate) fn changes_screen(
 
     // docs/82 7.2: in All changes each row and section caption carries a
     // tick for the commit; the other scopes have no commit box.
-    let ticked: Option<std::collections::HashSet<String>> = scoped.is_none().then(|| ticked_paths(&tree.files, session_edits, root, &ui.ticks).into_iter().collect());
+    let ticked: Option<std::collections::HashSet<String>> = scoped.is_none().then(|| ticked_paths(&tree.files, own, root, &ui.ticks).into_iter().collect());
 
     let mut list = row_list("right-changes-list").gap(Pixels::ZERO).label("Changes");
     let mut ix = 0usize;
@@ -1489,8 +1535,11 @@ pub(crate) fn changes_screen(
             sections.push((scope_label.clone(), list.files.clone()));
         }
     } else {
-        if !session.is_empty() || !session_edits.is_empty() {
+        if !session.is_empty() || !own.agent.is_empty() {
             sections.push(("This session".into(), session));
+        }
+        if !also.is_empty() {
+            sections.push(("Also changed".into(), also));
         }
         if !other.is_empty() {
             sections.push(("Other changes".into(), other));
@@ -1546,6 +1595,9 @@ pub(crate) fn changes_screen(
                 let mut row = change_row(id, change.clone(), open).width(px(width)).flash(flash_amount).on_toggle(cx.listener(move |this, _, _, cx| {
                     this.toggle_change_row(&r1, &c1, cx);
                 }));
+                if both.contains(&change.path) {
+                    row = row.note("you also edited this");
+                }
                 if change.change != ChangeKind::Deleted {
                     row = row.on_open_file(cx.listener(move |_, _, _, cx| {
                         cx.emit(RightPaneEvent::Reveal { root: r2.clone(), abs: a2.clone() });
@@ -2159,24 +2211,28 @@ mod tests {
         let files = vec![change("src/a.rs"), change("src/b.rs"), change("README.md")];
         let root = Path::new("/repo");
         let mut ticks = std::collections::HashMap::new();
-        assert_eq!(ticked_paths(&files, &["src/a.rs".to_owned()], root, &ticks), vec!["src/a.rs".to_owned()], "the session's own");
-        assert_eq!(ticked_paths(&files, &[], root, &ticks).len(), 3, "no session edit: every file");
+        let by_agent = |paths: &[&str]| crate::right_scopes::OwnFiles { agent: paths.iter().map(|p| (*p).to_owned()).collect(), ..Default::default() };
+        assert_eq!(ticked_paths(&files, &by_agent(&["src/a.rs"]), root, &ticks), vec!["src/a.rs".to_owned()], "the agent's own");
+        // docs/90 12.6: what only the person changed is listed, never ticked.
+        let also = crate::right_scopes::OwnFiles { also: vec!["README.md".into()], ..Default::default() };
+        assert!(ticked_paths(&files, &also, root, &ticks).is_empty());
+        assert_eq!(ticked_paths(&files, &by_agent(&[]), root, &ticks).len(), 3, "no session edit: every file");
         // The person ticks another file and unticks the session's.
         ticks.insert("README.md".to_owned(), true);
         ticks.insert("src/a.rs".to_owned(), false);
-        assert_eq!(ticked_paths(&files, &["src/a.rs".to_owned()], root, &ticks), vec!["README.md".to_owned()]);
+        assert_eq!(ticked_paths(&files, &by_agent(&["src/a.rs"]), root, &ticks), vec!["README.md".to_owned()]);
         // Without a session edit the unticked one stays out, the rest default in.
-        assert_eq!(ticked_paths(&files, &[], root, &ticks), vec!["src/b.rs".to_owned(), "README.md".to_owned()]);
+        assert_eq!(ticked_paths(&files, &by_agent(&[]), root, &ticks), vec!["src/b.rs".to_owned(), "README.md".to_owned()]);
         // A path that leaves the tree drops its tick; back, it takes the default.
         let mut kept = ticks.clone();
         keep_ticks_in(&mut kept, &files[1..]);
         assert!(!kept.contains_key("src/a.rs") && kept.contains_key("README.md"));
-        assert_eq!(ticked_paths(&files, &["src/a.rs".to_owned()], root, &kept), vec!["src/a.rs".to_owned(), "README.md".to_owned()]);
+        assert_eq!(ticked_paths(&files, &by_agent(&["src/a.rs"]), root, &kept), vec!["src/a.rs".to_owned(), "README.md".to_owned()]);
         // Nothing ticked: Commit takes nothing (its button is disabled).
         for f in &files {
             ticks.insert(f.path.clone(), false);
         }
-        assert!(ticked_paths(&files, &[], root, &ticks).is_empty());
+        assert!(ticked_paths(&files, &by_agent(&[]), root, &ticks).is_empty());
     }
 
     #[test]
