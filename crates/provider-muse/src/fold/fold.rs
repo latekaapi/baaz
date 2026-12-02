@@ -2120,7 +2120,9 @@ fn cancellation_text(reason: &str) -> String {
     // docs/90 7.1: the person's own Stop reads the same on every provider.
     // Live, Muse words it by where the turn was: "cancelled during model
     // step" (seen 2 Dec, 1.4.x session log; F-146).
-    if matches!(reason, "interrupt:user" | "cancel:user") || reason.starts_with("cancelled during ") {
+    // "cancelled after tool result reconciliation" is one that waited on a card
+    // (Gate 12, F-179).
+    if matches!(reason, "interrupt:user" | "cancel:user") || reason.starts_with("cancelled during ") || reason.starts_with("cancelled after ") {
         return provider::facts::STOPPED_TEXT.to_owned();
     }
     if let Some(sentence) = crate::fold::failure::reason_sentence(reason) {
@@ -2495,10 +2497,16 @@ fn tool_shape(tool: &str, args: Option<&str>) -> (ToolKind, Verbs, String) {
     // shell card (D51): the existing tool-card rendering carries the
     // command, the exit pill, the duration and the output — a generic MCP
     // card would paint the raw request/response JSON instead.
-    if is_terminal_tool(tool) {
+    let (server, bare) = approval::mcp_name(tool);
+    if is_terminal_tool(bare) && matches!(server, "" | "baaz") {
         let target =
             field("command").or_else(|| field("tab")).filter(|text| !text.trim().is_empty()).unwrap_or_else(|| tool.to_owned());
         return (ToolKind::Shell, Verbs::TERMINAL, target);
+    }
+    // Another server's tool, or one of Baaz's: the card every provider draws.
+    if !server.is_empty() {
+        let kind = ToolKind::Mcp { server: server.to_owned(), tool: bare.to_owned() };
+        return (kind, Verbs::of(&ToolKind::Mcp { server: String::new(), tool: String::new() }), format!("{server} \u{b7} {bare}"));
     }
     match tool {
         "bash" | "shell" => (ToolKind::Shell, Verbs::of(&ToolKind::Shell), field("command").unwrap_or_else(raw)),
@@ -2671,9 +2679,13 @@ fn tool_presentation(
             return (verbs.verb(status).to_owned(), target, status, body);
         }
     }
-    let status = tool_status(&item.status);
+    let status = if visible.starts_with("tool denied:") { ToolStatus::Cancelled } else { tool_status(&item.status) };
     let lines = split_lines(visible);
     let body = match kind {
+        ToolKind::Mcp { server, .. } if server != "muse" => ToolBody::Mcp {
+            params: mcp_params(item.args.as_deref()),
+            result_json: pretty_json_object(visible).unwrap_or_else(|| visible.to_owned()),
+        },
         ToolKind::Read => ToolBody::Read { lines: lines.len(), output_lines: lines },
         ToolKind::Search => match search_hits(&lines) {
             Some(hits) => ToolBody::Search { hits },
@@ -4270,6 +4282,31 @@ mod tests {
             }),
         ));
         deltas
+    }
+
+    /// F-179: an MCP call is the card every provider draws, a terminal run a
+    /// terminal row, and a refusal no failure.
+    #[test]
+    fn an_mcp_call_is_drawn_by_its_tool_and_arguments() {
+        let drawn = |tool: &str, args: Value, status: &str, visible: &str| {
+            let deltas = notify(
+                &mut MuseFold::new(),
+                "item/completed",
+                serde_json::json!({"item": {"itemId": "i-1", "turnId": "t-1", "kind": "toolCall", "status": status, "revision": 1,
+                    "tool": tool, "args": args.to_string(), "visibleOutput": visible}}),
+            );
+            deltas.into_iter().find_map(|delta| match delta {
+                Delta::BlockAdded { block: Block::ToolCall { kind, verb, target, status, body, .. }, .. } => Some((kind, verb, target, status, body)),
+                _ => None,
+            }).expect("a card")
+        };
+        let (kind, _, target, status, body) = drawn("mcp__baaz__tool_search", serde_json::json!({"query": "notes"}), "failed", "tool denied: approval aborted");
+        assert_eq!(kind, ToolKind::Mcp { server: "baaz".into(), tool: "tool_search".into() });
+        assert_eq!((target.as_str(), status), ("baaz \u{b7} tool_search", ToolStatus::Cancelled));
+        assert!(matches!(body, ToolBody::Mcp { params, .. } if params == [("query".to_owned(), "notes".to_owned())]));
+        let (kind, verb, target, ..) = drawn("mcp__baaz__terminal_run", serde_json::json!({"command": "ls"}), "completed", "{\"output\":\"a\",\"exit_code\":0}");
+        assert_eq!((kind, verb.as_str(), target.as_str()), (ToolKind::Shell, TERMINAL_RAN_VERB, "ls"));
+        assert_eq!(cancellation_text("cancelled after tool result reconciliation"), provider::facts::STOPPED_TEXT);
     }
 
     /// F-174: an MCP tool's request names nothing in its subject; the card

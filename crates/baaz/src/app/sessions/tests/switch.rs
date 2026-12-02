@@ -1567,7 +1567,9 @@ fn quit_ends_the_shared_child_and_its_whole_group(cx: &mut gpui::TestAppContext)
     let pids_file = state.2.join("muse-stand-in.pids");
     let hub = provider_muse::MuseHub::spawn_stand_in(&script, vec![pids_file.display().to_string()]).expect("the stand-in spawns");
     vc.update(|_, cx| baaz.update(cx, |harness, _| harness.providers.install_test_hub(hub)));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // macOS checks a new script on its first run; on a busy machine that alone
+    // took over five seconds.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let pids = loop {
         if let Ok(text) = std::fs::read_to_string(&pids_file) {
             break text;

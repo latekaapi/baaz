@@ -221,7 +221,10 @@ impl Harness {
         self.current_project = Some(id.clone());
         projects::write(&self.session_list.read(cx).projects);
         self.note_project_changed(cx);
-        self.rename.update(cx, |state, cx| state.set_value(project.name, window, cx));
+        self.rename.update(cx, |state, cx| {
+            state.set_placeholder("Name this project", window, cx);
+            state.set_value(project.name, window, cx);
+        });
         let entry = Self::rename_entry(crate::overlay_stack::Layer::RenameProject(id));
         self.overlays.update(cx, |o, cx| o.push(entry, cx));
         window.focus(&self.rename.focus_handle(cx), cx);

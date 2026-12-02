@@ -711,8 +711,28 @@ pub fn fold_page(
     Ok((deltas, page.next_cursor))
 }
 
-/// `model/list`'s rows as the seam carries them.
+/// The model the person's own Muse settings name
+/// (`~/.config/muse/settings.json`), which a session started with none runs.
+fn configured_model() -> Option<String> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")))?;
+    let text = std::fs::read_to_string(base.join("muse").join("settings.json")).ok()?;
+    let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+    settings.get("model")?.as_str().map(str::to_owned)
+}
+
+/// `model/list`'s rows as the seam carries them. The default is the model a
+/// session with no pick runs: the one the person's settings name, when the
+/// list has it, over the catalog's own (F-180).
 pub fn model_summaries(models: &[crate::client::schema::ModelCatalogEntry]) -> Vec<ModelSummary> {
+    summaries(models, configured_model().as_deref())
+}
+
+fn summaries(models: &[crate::client::schema::ModelCatalogEntry], configured: Option<&str>) -> Vec<ModelSummary> {
+    // A contributor account's setting names a twin the list leaves out; the
+    // wire reports such a session under the plain name too.
+    let configured = configured.map(|id| id.strip_suffix("-contributor").unwrap_or(id)).filter(|id| models.iter().any(|model| model.model_id == *id));
     models
         .iter()
         .map(|model| ModelSummary {
@@ -725,7 +745,7 @@ pub fn model_summaries(models: &[crate::client::schema::ModelCatalogEntry]) -> V
             id: model.model_id.clone(),
             label: model.display_label.clone(),
             active: model.is_active,
-            is_default: model.is_default,
+            is_default: configured.map_or(model.is_default, |id| model.model_id == id),
             description: model.description.clone(),
             default_effort: model.default_reasoning_effort.clone(),
             effort_notes: model
@@ -748,6 +768,21 @@ pub fn page_direction(backward: bool) -> Option<ViewPageDirection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F-180: the chip named the catalog's default while Muse ran the model
+    /// the person's own settings name.
+    #[test]
+    fn the_default_model_is_the_one_a_session_with_no_pick_runs() {
+        let rows: Vec<crate::client::schema::ModelCatalogEntry> = ["muse-wonder-1.0", "muse-spark-1.3"]
+            .map(|id| serde_json::json!({"modelId": id, "displayLabel": id, "providerId": "meta", "isActive": false, "isDefault": id == "muse-wonder-1.0"}))
+            .map(|row| serde_json::from_value(row).expect("a catalog row"))
+            .into();
+        let default = |configured| summaries(&rows, configured).into_iter().find(|row| row.is_default).map(|row| row.id);
+        assert_eq!(default(None).as_deref(), Some("muse-wonder-1.0"));
+        assert_eq!(default(Some("muse-spark-1.3-contributor")).as_deref(), Some("muse-spark-1.3"));
+        assert_eq!(default(Some("muse-spark-1.3")).as_deref(), Some("muse-spark-1.3"));
+        assert_eq!(default(Some("gone")).as_deref(), Some("muse-wonder-1.0"), "not listed");
+    }
 
     /// docs/90 3.8: Baaz's set, pause, resume and stop reach Muse's own
     /// goal as its verbs.

@@ -238,7 +238,10 @@ impl Harness {
             .and_then(|m| m.name.clone())
             .or_else(|| self.session_list.read(cx).sessions.iter().find(|e| e.id == session_id).map(|e| e.label.clone()))
             .unwrap_or_default();
-        self.rename.update(cx, |state, cx| state.set_value(current, window, cx));
+        self.rename.update(cx, |state, cx| {
+            state.set_placeholder("Name this session", window, cx);
+            state.set_value(current, window, cx);
+        });
         let entry = Self::rename_entry(crate::overlay_stack::Layer::RenameSession(session_id));
         self.overlays.update(cx, |o, cx| o.push(entry, cx));
         window.focus(&self.rename.focus_handle(cx), cx);

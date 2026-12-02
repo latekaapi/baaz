@@ -204,8 +204,8 @@ impl Harness {
     /// What an open on `provider_id` carries beyond its workspace
     /// ([`OpenExtras`]). A provider that routes a model vendor through the
     /// open ([`provider::ProviderTrait::RoutesModelVendor`]) names it — the
-    /// new-session pick's own spelling when it is this provider (`echo` in
-    /// a scripted run), else the provider's id — and starts in the host's
+    /// new-session pick's own spelling when that is a vendor (`echo` in a
+    /// scripted run), else none, its own choice — and starts in the host's
     /// default posture unless a mode was picked; every other provider
     /// carries `mode`, the mode the chip stands on.
     fn open_extras(
@@ -217,16 +217,15 @@ impl Harness {
         if !provider_id.has(provider::ProviderTrait::RoutesModelVendor) {
             return OpenExtras { model_provider: None, mode: Some(mode), model: None };
         }
-        let model_provider = if self.new_provider_id(cx) == Some(provider_id) {
-            self.new_provider(cx).to_owned()
-        } else {
-            provider_id.as_str().to_owned()
-        };
+        // Baaz's own name for the provider is no route of its: named one it
+        // does not know, Muse reports no model for the session (F-180).
+        let model_provider =
+            Some(self.new_provider(cx)).filter(|name| self.new_provider_id(cx) == Some(provider_id) && *name != provider_id.as_str()).map(str::to_owned);
         let mode = self.args.approval_mode.or_else(|| {
             let list = self.session_list.read(cx);
             list.projects.picks(list.projects.resolve(workspace, project)).mode_for(provider_id.as_str())
         });
-        OpenExtras { model_provider: Some(model_provider), mode, model: None }
+        OpenExtras { model_provider, mode, model: None }
     }
 
     /// The mode a new `provider_id` session opens in: the flag, else that
