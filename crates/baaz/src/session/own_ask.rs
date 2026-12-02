@@ -233,6 +233,7 @@ impl SessionRuntime {
             badges: Default::default(),
             feedback: None,
             resolved_by: None,
+            changes: Vec::new(),
         };
         let landed = self.append_client_block(&id, card);
         self.announce_landed(&landed, cx);

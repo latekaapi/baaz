@@ -62,6 +62,7 @@ fn approval(id: &str, state: ApprovalState) -> Block {
         badges: Default::default(),
         feedback: None,
         resolved_by: None,
+        changes: Vec::new(),
     }
 }
 

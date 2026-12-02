@@ -65,7 +65,7 @@
               "id": "ca7cec6e-8f5d-4c28-9fac-2249d27aca46",
               "tool": "Write",
               "command": "/private/tmp/w4b/work/greet.txt",
-              "reason": "/private/tmp/w4b/work/greet.txt\nhi there",
+              "reason": "/private/tmp/w4b/work/greet.txt",
               "cwd": "/private/tmp/w4b/work",
               "capabilities": [],
               "scope": "this_command",
@@ -95,7 +95,27 @@
               "badges": {
                 "protected_write": false,
                 "judge_escalated": false
-              }
+              },
+              "changes": [
+                {
+                  "path": "/private/tmp/w4b/work/greet.txt",
+                  "hunks": [
+                    {
+                      "header": "",
+                      "lines": [
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 1,
+                          "text": "hi there"
+                        }
+                      ]
+                    }
+                  ],
+                  "added": 1,
+                  "removed": 0
+                }
+              ]
             },
             {
               "kind": "tool_call",
@@ -151,7 +171,7 @@
               "id": "7400ac9d-2da3-4547-a6a5-3de28dc862fc",
               "tool": "Edit",
               "command": "/private/tmp/w4b/work/greet.txt",
-              "reason": "/private/tmp/w4b/work/greet.txt\n- hi there\n+ hello there\n+ bye",
+              "reason": "/private/tmp/w4b/work/greet.txt",
               "cwd": "/private/tmp/w4b/work",
               "capabilities": [],
               "scope": "this_command",
@@ -181,7 +201,39 @@
               "badges": {
                 "protected_write": false,
                 "judge_escalated": false
-              }
+              },
+              "changes": [
+                {
+                  "path": "/private/tmp/w4b/work/greet.txt",
+                  "hunks": [
+                    {
+                      "header": "",
+                      "lines": [
+                        {
+                          "kind": "del",
+                          "old_no": 1,
+                          "new_no": null,
+                          "text": "hi there"
+                        },
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 1,
+                          "text": "hello there"
+                        },
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 2,
+                          "text": "bye"
+                        }
+                      ]
+                    }
+                  ],
+                  "added": 2,
+                  "removed": 1
+                }
+              ]
             },
             {
               "kind": "text",
@@ -210,13 +262,13 @@
     "8:d081647045eb0f5f",
     "9:d2daf0a92a17bf30",
     "10:7adb1db02652c82e",
-    "11:5bf94853b52aaec6",
-    "16:ca2a30614f7beb96",
-    "20:0f0f361e38dc7afd",
-    "21:7263153caeb88da1",
-    "24:b089091fe564f008",
-    "28:c05db005ca7e8b4f",
-    "30:5627da94169c5ca7"
+    "11:cd29dfe64adca09b",
+    "16:617fc288086e358d",
+    "20:ea3bbcedd60ba568",
+    "21:1fb73ac0fd8e33b3",
+    "24:893eff9802564926",
+    "28:a117e9c38c9e7edd",
+    "30:ae59c4e270508e85"
   ],
   "abandon": [
     "1:ffdc458af9e37b66",
@@ -249,66 +301,66 @@
     "10:cfdbaffbd881a5db",
     "10:a0b320d41891e5f5",
     "10:7adb1db02652c82e",
-    "11:d5ed99eda1102fb9",
-    "11:a99dfbe3ee4a6a68",
-    "11:231bb2c2dd9a9a85",
-    "12:d5ed99eda1102fb9",
-    "12:a99dfbe3ee4a6a68",
-    "12:231bb2c2dd9a9a85",
-    "13:d5ed99eda1102fb9",
-    "13:a99dfbe3ee4a6a68",
-    "13:231bb2c2dd9a9a85",
-    "14:d5ed99eda1102fb9",
-    "14:a99dfbe3ee4a6a68",
-    "14:231bb2c2dd9a9a85",
-    "15:d5ed99eda1102fb9",
-    "15:a99dfbe3ee4a6a68",
-    "15:231bb2c2dd9a9a85",
-    "16:c1156e360442a003",
-    "16:384ca4affbe4474d",
-    "16:ca2a30614f7beb96",
-    "17:c1156e360442a003",
-    "17:384ca4affbe4474d",
-    "17:ca2a30614f7beb96",
-    "18:c1156e360442a003",
-    "18:384ca4affbe4474d",
-    "18:ca2a30614f7beb96",
-    "19:62685ec7ab7a9266",
-    "19:39d91a55d29996ec",
-    "19:ca2a30614f7beb96",
-    "20:eaaa8b5ed67dc549",
-    "20:6b838a706345bcd5",
-    "20:0f0f361e38dc7afd",
-    "21:580db521645c1a6d",
-    "21:6a1b1e678424e046",
-    "21:f6eff022bdfad89c",
-    "22:580db521645c1a6d",
-    "22:6a1b1e678424e046",
-    "22:f6eff022bdfad89c",
-    "23:580db521645c1a6d",
-    "23:6a1b1e678424e046",
-    "23:f6eff022bdfad89c",
-    "24:84e15981fb704628",
-    "24:eed5fdec08ff9992",
-    "24:b089091fe564f008",
-    "25:84e15981fb704628",
-    "25:eed5fdec08ff9992",
-    "25:b089091fe564f008",
-    "26:84e15981fb704628",
-    "26:eed5fdec08ff9992",
-    "26:b089091fe564f008",
-    "27:06fc7c7f6f305112",
-    "27:e2602f3872d7a5ec",
-    "27:b089091fe564f008",
-    "28:4bcd68e23dd5a44f",
-    "28:116354f425264ddf",
-    "28:c05db005ca7e8b4f",
-    "29:4bcd68e23dd5a44f",
-    "29:116354f425264ddf",
-    "29:c05db005ca7e8b4f",
-    "30:5627da94169c5ca7",
-    "30:5627da94169c5ca7",
-    "30:5627da94169c5ca7",
-    "30:5627da94169c5ca7"
+    "11:22435a89989479ba",
+    "11:8c558a3fadf2bcf3",
+    "11:b13d98e467d85d4c",
+    "12:22435a89989479ba",
+    "12:8c558a3fadf2bcf3",
+    "12:b13d98e467d85d4c",
+    "13:22435a89989479ba",
+    "13:8c558a3fadf2bcf3",
+    "13:b13d98e467d85d4c",
+    "14:22435a89989479ba",
+    "14:8c558a3fadf2bcf3",
+    "14:b13d98e467d85d4c",
+    "15:22435a89989479ba",
+    "15:8c558a3fadf2bcf3",
+    "15:b13d98e467d85d4c",
+    "16:5a762efcf12924e4",
+    "16:c8b6b0983c97c538",
+    "16:617fc288086e358d",
+    "17:5a762efcf12924e4",
+    "17:c8b6b0983c97c538",
+    "17:617fc288086e358d",
+    "18:5a762efcf12924e4",
+    "18:c8b6b0983c97c538",
+    "18:617fc288086e358d",
+    "19:b61a0651a09e0e79",
+    "19:567b52776414c925",
+    "19:617fc288086e358d",
+    "20:096c9a49759122c8",
+    "20:1f2079542cdf50b2",
+    "20:ea3bbcedd60ba568",
+    "21:0edfbc9716ca2d01",
+    "21:712ece7065bb7a44",
+    "21:aa8ce15a747318ee",
+    "22:0edfbc9716ca2d01",
+    "22:712ece7065bb7a44",
+    "22:aa8ce15a747318ee",
+    "23:0edfbc9716ca2d01",
+    "23:712ece7065bb7a44",
+    "23:aa8ce15a747318ee",
+    "24:e95118ead4521116",
+    "24:7bb67120dcd3593c",
+    "24:893eff9802564926",
+    "25:e95118ead4521116",
+    "25:7bb67120dcd3593c",
+    "25:893eff9802564926",
+    "26:e95118ead4521116",
+    "26:7bb67120dcd3593c",
+    "26:893eff9802564926",
+    "27:67cfc40700ef04e0",
+    "27:f296817260959a66",
+    "27:893eff9802564926",
+    "28:f98a0a1ca3c0edcd",
+    "28:162cf6a3be52e399",
+    "28:a117e9c38c9e7edd",
+    "29:f98a0a1ca3c0edcd",
+    "29:162cf6a3be52e399",
+    "29:a117e9c38c9e7edd",
+    "30:ae59c4e270508e85",
+    "30:ae59c4e270508e85",
+    "30:ae59c4e270508e85",
+    "30:ae59c4e270508e85"
   ]
 }

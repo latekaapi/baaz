@@ -535,6 +535,25 @@ fn display_texts_are_keyed_by_turn() {
     assert!(displays.by_text.is_empty(), "a keyed row never answers by text");
 }
 
+/// F-184: a branch shows its source's bubbles, and only by their text: the
+/// same turns have other ids there. A second copy changes nothing.
+#[test]
+fn a_branch_keeps_its_sources_bubble_texts() {
+    let conn = super::open_memory();
+    super::turns::note_display(&conn, "muse", "s", "u-1", "hi\n\n<baaz-notice>\nx\n</baaz-notice>", "hi").unwrap();
+    for _ in 0..2 {
+        super::turns::copy_displays(&conn, "muse", "s", "b").unwrap();
+    }
+    super::turns::copy_displays(&conn, "muse", "b", "b-2").unwrap();
+    for branch in ["b", "b-2"] {
+        let displays = super::turns::displays(&conn, "muse", branch).unwrap();
+        assert_eq!(displays.by_text.len(), 1, "{branch}");
+        assert_eq!(displays.by_text["hi\n\n<baaz-notice>\nx\n</baaz-notice>"], "hi");
+        assert!(displays.by_turn.is_empty());
+    }
+    super::turns::copy_displays(&conn, "muse", "nobody", "c").unwrap();
+}
+
 /// D-8: forgetting a session removes its sent files and its hand-off
 /// snapshot and offers the transcript in Baaz's own home — only that, and
 /// never an imported session's (it lives in the person's home). The

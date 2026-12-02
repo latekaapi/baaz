@@ -65,7 +65,7 @@
               "id": "f5fa3a50-8c80-4754-a1b5-3d977e150461",
               "tool": "Write",
               "command": "/tmp/w4b/outside-claude.txt",
-              "reason": "/tmp/w4b/outside-claude.txt\nAPPROVED\nPath is outside allowed working directories",
+              "reason": "/tmp/w4b/outside-claude.txt\nPath is outside allowed working directories",
               "cwd": "/private/tmp/w4b/work",
               "capabilities": [],
               "scope": "this_command",
@@ -95,7 +95,27 @@
               "badges": {
                 "protected_write": false,
                 "judge_escalated": false
-              }
+              },
+              "changes": [
+                {
+                  "path": "/tmp/w4b/outside-claude.txt",
+                  "hunks": [
+                    {
+                      "header": "",
+                      "lines": [
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 1,
+                          "text": "APPROVED"
+                        }
+                      ]
+                    }
+                  ],
+                  "added": 1,
+                  "removed": 0
+                }
+              ]
             },
             {
               "kind": "text",
@@ -123,10 +143,10 @@
     "9:7f62b619203c3678",
     "10:88f9ae023d05efb2",
     "11:617fc1f373b8f63e",
-    "12:497f77d82076d688",
-    "17:b352f807601bbb30",
-    "19:f7f446e84feeafbf",
-    "21:7903361270fea23e"
+    "12:93ba9cc063eba41e",
+    "17:0a9b394bdeaa1d14",
+    "19:92d811d07a0991b3",
+    "21:6f321f4ba6b0c04a"
   ],
   "abandon": [
     "1:ffdc458af9e37b66",
@@ -162,36 +182,36 @@
     "11:544502bf3e974e33",
     "11:55968a8b416c1a15",
     "11:617fc1f373b8f63e",
-    "12:cf70a738460cc0cf",
-    "12:90cf49ccf6756282",
-    "12:8c85428bb990421f",
-    "13:cf70a738460cc0cf",
-    "13:90cf49ccf6756282",
-    "13:8c85428bb990421f",
-    "14:cf70a738460cc0cf",
-    "14:90cf49ccf6756282",
-    "14:8c85428bb990421f",
-    "15:cf70a738460cc0cf",
-    "15:90cf49ccf6756282",
-    "15:8c85428bb990421f",
-    "16:cf70a738460cc0cf",
-    "16:90cf49ccf6756282",
-    "16:8c85428bb990421f",
-    "17:f762dae952c221dd",
-    "17:2401e35e1d1dc3e3",
-    "17:b352f807601bbb30",
-    "18:fff311bd4a60026e",
-    "18:db3b20702eed2754",
-    "18:b352f807601bbb30",
-    "19:97a58dcd3bccf61d",
-    "19:7d97a24457c4b811",
-    "19:f7f446e84feeafbf",
-    "20:97a58dcd3bccf61d",
-    "20:7d97a24457c4b811",
-    "20:f7f446e84feeafbf",
-    "21:7903361270fea23e",
-    "21:7903361270fea23e",
-    "21:7903361270fea23e",
-    "21:7903361270fea23e"
+    "12:b62ed14ebcb7badf",
+    "12:9810be64eeb66cb4",
+    "12:8f2d6bf087b2d97d",
+    "13:b62ed14ebcb7badf",
+    "13:9810be64eeb66cb4",
+    "13:8f2d6bf087b2d97d",
+    "14:b62ed14ebcb7badf",
+    "14:9810be64eeb66cb4",
+    "14:8f2d6bf087b2d97d",
+    "15:b62ed14ebcb7badf",
+    "15:9810be64eeb66cb4",
+    "15:8f2d6bf087b2d97d",
+    "16:b62ed14ebcb7badf",
+    "16:9810be64eeb66cb4",
+    "16:8f2d6bf087b2d97d",
+    "17:e4efedbf4edb4931",
+    "17:45de420b9abbae6f",
+    "17:0a9b394bdeaa1d14",
+    "18:b8ab1fe492fe800a",
+    "18:e57a1e3f3e900618",
+    "18:0a9b394bdeaa1d14",
+    "19:98060f152ccd2859",
+    "19:f8c474d6eb05c595",
+    "19:92d811d07a0991b3",
+    "20:98060f152ccd2859",
+    "20:f8c474d6eb05c595",
+    "20:92d811d07a0991b3",
+    "21:6f321f4ba6b0c04a",
+    "21:6f321f4ba6b0c04a",
+    "21:6f321f4ba6b0c04a",
+    "21:6f321f4ba6b0c04a"
   ]
 }

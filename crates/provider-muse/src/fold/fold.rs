@@ -8,7 +8,7 @@ use transcript_core::{approval, wall_ms_since, TranscriptBuilder, Verbs};
 
 use aui_protocol::{
     ActivityState, ApprovalBadges, ApprovalBodyKind, ApprovalChoice, ApprovalScope, ApprovalStage,
-    ApprovalState, Answer, Block, Delta, DiffStat, MarkerKind, PermissionMode, Provider,
+    ApprovalState, Answer, Block, Delta, Diff, DiffStat, MarkerKind, PermissionMode, Provider,
     QuestionOption, QuestionPreview, ResolvedBy, SearchHit, Session, ThinkingState, ToolBody,
     ToolCall, ToolKind, ToolStatus, TodoItem, TodoState, Turn, TurnMeta,
 };
@@ -3077,6 +3077,20 @@ fn approval_block(
         },
         feedback,
         resolved_by,
+        changes: pending_changes(request),
+    }
+}
+
+/// What a `write_file` or `edit_file` ask would do to its file, from the
+/// call's own arguments; nothing for any other tool.
+fn pending_changes(request: &msp::ApprovalRequestParams) -> Vec<Diff> {
+    let args: Value = serde_json::from_str(&request.raw_args).unwrap_or(Value::Null);
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let path = text("path").or(request.subject.path.as_deref()).unwrap_or_default();
+    match (request.tool_name.as_str(), text("content"), text("find"), text("replace")) {
+        ("write_file", Some(content), ..) => vec![transcript_core::diff::pending(path, &[(None, content)])],
+        ("edit_file", _, Some(find), replace) => vec![transcript_core::diff::pending(path, &[(Some(find), replace.unwrap_or_default())])],
+        _ => Vec::new(),
     }
 }
 
@@ -4338,6 +4352,24 @@ mod tests {
             shown("mcp__baaz__tool_search", serde_json::json!({"query": "notes"})),
             Some(("baaz \u{b7} tool_search\nquery: notes".into(), ApprovalBodyKind::Other))
         );
+    }
+
+    /// F-187: a file ask says what it would change, not only where.
+    #[test]
+    fn a_file_ask_carries_its_change() {
+        let changes = |tool: &str, args: Value| {
+            let request = msp::ApprovalRequestParams::deserialize(serde_json::json!({
+                "approvalId": "ap-1", "availableChoices": [], "currentRequirementId": {"approvalId": "ap-1", "sourceIndex": 0},
+                "itemId": "i-1", "judgeEscalated": false, "protectedWrite": false, "rawArgs": args.to_string(), "sessionId": "s",
+                "sourceRange": approval_cursor(), "subject": {"kind": "fileAccess", "path": "a.py"}, "taskId": "task-1", "toolCallId": "c-1",
+                "toolName": tool, "turnId": "t-1", "viewCursor": "c1",
+            }))
+            .expect("a request");
+            pending_changes(&request).iter().map(|diff| (diff.path.clone(), diff.added, diff.removed)).collect::<Vec<_>>()
+        };
+        assert_eq!(changes("edit_file", serde_json::json!({"path": "a.py", "find": "x\ny", "replace": "x\nz\nw"})), [("a.py".to_owned(), 2, 1)]);
+        assert_eq!(changes("write_file", serde_json::json!({"content": "one\ntwo"})), [("a.py".to_owned(), 2, 0)]);
+        assert!(changes("bash", serde_json::json!({"command": "ls"})).is_empty());
     }
 
     /// docs/90 11.8 (F-121): a turn a quit cut off says so once, whichever of

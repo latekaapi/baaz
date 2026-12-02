@@ -1,6 +1,6 @@
 //! Diff rows and their `+N/−N` chip, one way for every provider.
 
-use aui_protocol::{DiffKind, DiffLine, DiffStat};
+use aui_protocol::{Diff, DiffKind, DiffLine, DiffStat, Hunk};
 
 /// The display rows of one unified-diff hunk body: `+` adds, `-` deletes,
 /// anything else context (its leading space dropped), numbered from
@@ -55,6 +55,40 @@ pub fn addition_lines(content: &str) -> Vec<DiffLine> {
             text: line.to_owned(),
         })
         .collect()
+}
+
+/// `old` → `new` as display rows: the unchanged head and tail as context,
+/// the middle as one deletion and one addition run. For a provider that
+/// gives two texts and no hunks; the honest minimum without a diff library.
+pub fn changed_rows(old: &str, new: &str) -> Vec<DiffLine> {
+    let old_lines: Vec<&str> = old.lines().collect();
+    let new_lines: Vec<&str> = new.lines().collect();
+    let head = old_lines.iter().zip(&new_lines).take_while(|(a, b)| a == b).count();
+    let tail = old_lines[head..].iter().rev().zip(new_lines[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (mut old_no, mut new_no) = (1, 1);
+    let mut rows = Vec::new();
+    let mut push = |kind, text: &str| {
+        let (old_side, new_side) = (kind != DiffKind::Add, kind != DiffKind::Del);
+        rows.push(DiffLine { kind, old_no: old_side.then_some(old_no), new_no: new_side.then_some(new_no), text: text.to_owned() });
+        old_no += u32::from(old_side);
+        new_no += u32::from(new_side);
+    };
+    old_lines[..head].iter().for_each(|line| push(DiffKind::Context, line));
+    old_lines[head..old_lines.len() - tail].iter().for_each(|line| push(DiffKind::Del, line));
+    new_lines[head..new_lines.len() - tail].iter().for_each(|line| push(DiffKind::Add, line));
+    old_lines[old_lines.len() - tail..].iter().for_each(|line| push(DiffKind::Context, line));
+    rows
+}
+
+/// What a file write or edit would do to `path`, from the texts its call
+/// carries: each `(old, new)` pair is one hunk, a new file's `old` is none.
+pub fn pending(path: &str, edits: &[(Option<&str>, &str)]) -> Diff {
+    let hunks: Vec<Hunk> = edits
+        .iter()
+        .map(|(old, new)| Hunk { header: String::new(), lines: old.map_or_else(|| addition_lines(new), |old| changed_rows(old, new)) })
+        .collect();
+    let stat = stat(hunks.iter().map(|hunk| hunk.lines.as_slice()), 1);
+    Diff { path: path.to_owned(), hunks, added: stat.added as u32, removed: stat.removed as u32 }
 }
 
 /// `(added, removed)` over display rows.

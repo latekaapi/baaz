@@ -69,7 +69,7 @@ use std::time::Instant;
 
 use aui_protocol::{
     ApprovalBodyKind, ApprovalState, Attachment, AttachmentKind,
-    Block, Delta, Diff, DiffKind, DiffStat, Hunk, MarkerKind, PermissionMode, Provider, ThinkingState, TodoItem,
+    Block, Delta, Diff, DiffStat, Hunk, MarkerKind, PermissionMode, Provider, ThinkingState, TodoItem,
     ToolBody, ToolKind, ToolStatus, Turn, TurnMeta, UploadState,
 };
 use provider::ProviderEvent;
@@ -405,21 +405,36 @@ fn parse_shell_word(input: &str) -> Option<(String, &str)> {
     Some((word, rest))
 }
 
-/// One display hunk per `fileChange` entry: `add` content as all-addition
-/// rows, unified diffs parsed into add/del/context rows (line numbers run
-/// from 1 within the entry — display order, not file offsets).
+/// A `fileChange`'s display hunks: `add` content as all-addition rows, a
+/// unified diff one hunk per `@@` header, numbered from it (a diff without
+/// one from 1).
 fn file_change_hunks(changes: &[FileChangeEntry]) -> Vec<Hunk> {
-    changes
-        .iter()
-        .map(|change| Hunk {
-            header: format!("@@ {} @@", change.path),
-            lines: if change.kind == "add" {
-                diff::addition_lines(&change.diff)
-            } else {
-                diff::hunk_lines(change.diff.lines(), 1, 1, false)
-            },
-        })
-        .collect()
+    let mut hunks = Vec::new();
+    for change in changes {
+        let header = format!("@@ {} @@", change.path);
+        if change.kind == "add" {
+            hunks.push(Hunk { header, lines: diff::addition_lines(&change.diff) });
+            continue;
+        }
+        let lines: Vec<&str> = change.diff.lines().collect();
+        let mut starts: Vec<usize> = (0..lines.len()).filter(|&i| hunk_starts(lines[i]).is_some()).collect();
+        if starts.first() != Some(&0) {
+            starts.insert(0, 0);
+        }
+        for (n, &from) in starts.iter().enumerate() {
+            let to = starts.get(n + 1).copied().unwrap_or(lines.len());
+            let (skip, old, new) = lines.get(from).and_then(|line| hunk_starts(line)).map_or((0, 1, 1), |(old, new)| (1, old, new));
+            hunks.push(Hunk { header: header.clone(), lines: diff::hunk_lines(lines[from + skip..to].iter().copied(), old, new, false) });
+        }
+    }
+    hunks
+}
+
+/// The `(old, new)` first lines a `@@ -a,b +c,d @@` header names.
+fn hunk_starts(line: &str) -> Option<(u32, u32)> {
+    let (old, new) = line.strip_prefix("@@ -")?.split_once(" +")?;
+    let first = |side: &str| side.split([',', ' ']).next()?.parse().ok();
+    Some((first(old)?, first(new)?))
 }
 
 /// The `+N/−N` chip over one `fileChange` item's own change entries.
@@ -436,41 +451,9 @@ fn file_change_diff(path: &str, changes: &[FileChangeEntry]) -> Diff {
     Diff { path: path.to_owned(), hunks, added: stat.added as u32, removed: stat.removed as u32 }
 }
 
-/// The most preview lines a `fileChange` approval card carries: one
-/// per-file stat line plus its diff rows, across all files. Anything
-/// past the cap folds into a "… N more lines" tail.
-const FILE_CHANGE_APPROVAL_PREVIEW_LINES: usize = 40;
-
-/// The text preview of remembered `fileChange` changes for an approval
-/// card: first one `<path> (+A/−R)` stat line per file — every path always
-/// listed, no matter how long the diff — then the diff rows as
-/// `+`/`-`/context text: the same numbers and rows the completing
-/// `ToolCall` card renders, flattened because [`Block::Approval`] has no
-/// structured diff field. The cap ([`FILE_CHANGE_APPROVAL_PREVIEW_LINES`]
-/// total lines) cuts diff rows only, folding the hidden ones into a
-/// "… N more lines" tail after the last kept row.
-fn file_change_approval_preview(changes: &[FileChangeEntry]) -> String {
-    let mut lines = Vec::new();
-    let mut body = Vec::new();
-    for (change, hunk) in changes.iter().zip(file_change_hunks(changes)) {
-        let (added, removed) = diff::counts(&hunk.lines);
-        lines.push(format!("{} (+{added}/−{removed})", change.path));
-        for line in &hunk.lines {
-            body.push(match line.kind {
-                DiffKind::Add => format!("+ {}", line.text),
-                DiffKind::Del => format!("- {}", line.text),
-                DiffKind::Context => format!("  {}", line.text),
-            });
-        }
-    }
-    let room = FILE_CHANGE_APPROVAL_PREVIEW_LINES.saturating_sub(lines.len());
-    if body.len() > room {
-        let hidden = body.len() - room;
-        body.truncate(room);
-        body.push(format!("… {hidden} more lines"));
-    }
-    lines.extend(body);
-    lines.join("\n")
+/// What a `fileChange` ask would change, one diff per file.
+fn file_change_diffs(changes: &[FileChangeEntry]) -> Vec<Diff> {
+    changes.iter().map(|change| file_change_diff(&change.path, std::slice::from_ref(change))).collect()
 }
 
 /// A pending MCP tool-call elicitation's card, keyed by the gated call's
@@ -1537,9 +1520,8 @@ impl CodexFold {
     /// `item/fileChange/requestApproval`: the request itself names no path
     /// and no diff — both rode the item's `item/started`, remembered by
     /// item id — so the pending card faces with the path (one file) or
-    /// "N files" (several, paths listed in the reason) plus the model's
-    /// reason when it gave one, then the per-file stat and a bounded
-    /// diff preview. An ask for an item never seen keeps the honest
+    /// "N files" (several) plus the model's reason when it gave one, and
+    /// carries each file's diff. An ask for an item never seen keeps the honest
     /// text: the reason, or that the model said nothing.
     fn apply_file_change_approval(&mut self, params: &Value, request_id: &Value) {
         let decoded = FileChangeApprovalParams::decode(params);
@@ -1552,6 +1534,7 @@ impl CodexFold {
         let grant = decoded.as_ref().and_then(|decoded| decoded.grant_root.clone()).unwrap_or_default();
         let grant = grant.trim();
         let remembered = self.file_changes.get(&item_id).filter(|changes| !changes.is_empty()).cloned();
+        let mut shown = Vec::new();
         let (command, reason) = match remembered {
             Some(changes) => {
                 let command =
@@ -1562,7 +1545,7 @@ impl CodexFold {
                 } else if !grant.is_empty() {
                     parts.push(format!("Write access under {grant}"));
                 }
-                parts.push(file_change_approval_preview(&changes));
+                shown = file_change_diffs(&changes);
                 (command, parts.join("\n"))
             }
             None => {
@@ -1577,7 +1560,7 @@ impl CodexFold {
         };
         let card =
             approval::card(&item_id, "Edit", command, reason, "", ApprovalBodyKind::FileWrite, codex_choices(true));
-        self.card_approval(params, request_id, &turn_id, card);
+        self.card_approval(params, request_id, &turn_id, approval::with_changes(card, shown));
     }
 
     /// `item/permissions/requestApproval`: the lane takes no `decision`
@@ -3658,10 +3641,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_unified_diff_is_numbered_from_its_own_headers() {
+        let change = FileChangeEntry { path: "a.rs".into(), kind: "update".into(), diff: "@@ -3,2 +3,2 @@\n keep\n-old\n+new\n@@ -20 +20,2 @@ fn x\n keep\n+more\n".into() };
+        let hunks = file_change_hunks(&[change]);
+        assert_eq!(hunks.len(), 2);
+        assert_eq!((hunks[0].lines.len(), hunks[0].lines[1].old_no), (3, Some(4)), "no header row: {hunks:?}");
+        assert_eq!(hunks[1].lines[1].new_no, Some(21));
+    }
+
     /// `edit.jsonl`: the `fileChange` request itself names no path and
     /// no diff, but its item's `item/started` arrived first with both —
-    /// so the pending card faces with the path and a bounded diff
-    /// preview, and the completing change settles it to allowed with the
+    /// so the pending card faces with the path and carries the
+    /// diff, and the completing change settles it to allowed with the
     /// path and the diff on the card below. An ask for an item never
     /// seen keeps the honest reasonless text.
     #[test]
@@ -3669,7 +3661,7 @@ mod tests {
         let lines = fixture_lines("edit.jsonl");
         let (mut fold, ask, rest_at) = fold_until_approval(&lines, 1);
         match added_approval(&ask) {
-            Block::Approval { tool, command, reason, state, choices, body_kind, .. } => {
+            Block::Approval { tool, command, reason, state, choices, body_kind, changes, .. } => {
                 assert_eq!(tool, "Edit");
                 assert_eq!(body_kind, ApprovalBodyKind::FileWrite, "a file-change ask reads as a file write");
                 assert_eq!(state, ApprovalState::Pending);
@@ -3677,14 +3669,8 @@ mod tests {
                     command.ends_with("greet-codex.txt"),
                     "the remembered path faces the card: {command}"
                 );
-                assert!(
-                    reason.contains("greet-codex.txt (+2/−0)"),
-                    "the per-file stat rides the reason: {reason}"
-                );
-                assert!(
-                    reason.contains("+ hello there"),
-                    "the remembered diff previews in the reason: {reason}"
-                );
+                assert_eq!((changes.len(), changes[0].added, changes[0].removed), (1, 2, 0), "the card carries the change");
+                assert!(changes[0].hunks[0].lines.iter().any(|line| line.text == "hello there"), "{changes:?}");
                 assert!(
                     !reason.contains("did not say why"),
                     "a previewed ask no longer pleads ignorance: {reason}"
@@ -3715,13 +3701,12 @@ mod tests {
         );
     }
 
-    /// Two remembered files face as "2 files" with both paths listed, and
-    /// a 50-line addition caps at 40 preview lines with a "… N more
-    /// lines" tail. Without the `item/started` memory the same ask would
+    /// Two remembered files face as "2 files" and carry both diffs whole
+    /// (the card folds a long one). Without the `item/started` memory the same ask would
     /// card a bare "File change" — that is the assertion that fails
     /// before the change.
     #[test]
-    fn file_change_approval_lists_two_files_and_caps_a_long_diff() {
+    fn file_change_approval_carries_each_files_diff() {
         let long_add: String =
             (1..=50).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
         let started = serde_json::json!({
@@ -3755,23 +3740,11 @@ mod tests {
             deltas.extend(fold.apply(&frame));
         }
         match added_approval(&deltas) {
-            Block::Approval { command, reason, .. } => {
+            Block::Approval { command, reason, changes, .. } => {
                 assert_eq!(command, "2 files", "two files face as a count: {command}");
-                assert!(reason.starts_with("Please?\n"), "the model reason heads: {reason}");
-                assert!(
-                    reason.contains("/tmp/w/a.txt (+50/−0)"),
-                    "the first path lists with its stat: {reason}"
-                );
-                assert!(
-                    reason.contains("/tmp/w/b.txt (+1/−1)"),
-                    "the second path lists with its stat: {reason}"
-                );
-                assert!(
-                    reason.contains("… 16 more lines"),
-                    "51 + 5 preview lines cap at 40 with the tail: {reason}"
-                );
-                // The reason head plus 40 capped lines plus the tail.
-                assert_eq!(reason.lines().count(), 42, "the cap holds: {reason}");
+                assert_eq!(reason, "Please?", "the model's reason alone");
+                let files: Vec<_> = changes.iter().map(|diff| (diff.path.as_str(), diff.added, diff.removed)).collect();
+                assert_eq!(files, [("/tmp/w/a.txt", 50, 0), ("/tmp/w/b.txt", 1, 1)]);
             }
             other => panic!("an approval card, got {other:?}"),
         }

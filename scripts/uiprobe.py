@@ -1209,6 +1209,11 @@ ENTRIES.update({
                                          "--replay", "fixtures/claude-code/synthetic-plan-approval.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-plan-card-state-")}},
+    # F-187: a waiting file edit shows the lines it would change.
+    "approval-edit":           {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/claude-code/synthetic-edit-approval.jsonl",
+                                         "--steps", "wait:1500;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-edit-card-state-")}},
 })
 
 # docs/90 7.9 (F-067): an agent's screenshot in the transcript — Baaz's own

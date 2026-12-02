@@ -2368,6 +2368,7 @@ fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElemen
         badges,
         feedback,
         resolved_by,
+        changes,
         ..
     } = block
     else {
@@ -2383,7 +2384,11 @@ fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElemen
         .choices(choices.clone())
         .stages(stages.clone(), *current_stage)
         .badges(*badges)
-        .resolved_by(*resolved_by);
+        .resolved_by(*resolved_by)
+        .changes(changes.iter().cloned().map(|mut diff| {
+            diff.path = display_path(&diff.path, &folds.workspace_root, &home_dir());
+            diff
+        }).collect());
     if folds.at_rest {
         card = card.at_rest();
     }

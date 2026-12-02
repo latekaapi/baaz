@@ -169,8 +169,9 @@ pub struct Displays {
     pub by_text: HashMap<String, String>,
 }
 
-/// The prefix of a turn id that stands for no real turn: a display text
-/// imported from before turns were known.
+/// The prefix of a turn id that stands for no real turn of its session: a
+/// display text imported from before turns were known, or a branch's copy of
+/// its source's ([`copy_displays`]).
 pub const LEGACY_TURN_PREFIX: &str = "legacy-display-";
 
 /// Record the bubble text `display` for the user turn `turn_id`, whose
@@ -191,6 +192,25 @@ pub fn note_display(
          ON CONFLICT(session_id, turn_id) DO UPDATE SET input_text = excluded.input_text,
             display_text = excluded.display_text",
         params![uuid, turn_id, input_text, display, super::now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Give `branch` the bubble texts of `source`, the session it was cut from:
+/// its history holds the source's inputs, under turn ids of its own, so they
+/// are kept by text. Done again on a reopen, it changes nothing.
+pub fn copy_displays(conn: &Connection, provider: &str, source: &str, branch: &str) -> rusqlite::Result<()> {
+    super::check_writer("copy display texts");
+    let Some(from) = super::sessions::read_row(conn, provider, source)? else { return Ok(()) };
+    let to = super::sessions::ensure_session(conn, provider, branch, super::sessions::ORIGIN_LISTED)?;
+    super::exec(
+        conn,
+        "INSERT INTO turn(session_id, turn_id, role, input_text, display_text, finished_at)
+         SELECT ?2, CASE WHEN substr(turn_id, 1, length(?3)) = ?3 THEN turn_id ELSE ?3 || turn_id END,
+                role, input_text, display_text, finished_at
+         FROM turn WHERE session_id = ?1 AND role = 'user' AND input_text IS NOT NULL AND display_text IS NOT NULL
+         ON CONFLICT(session_id, turn_id) DO NOTHING",
+        params![from, to, LEGACY_TURN_PREFIX],
     )?;
     Ok(())
 }

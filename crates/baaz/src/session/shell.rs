@@ -393,7 +393,18 @@ impl SessionRuntime {
     /// <turn>", linking back — drawn above its history as the view-side
     /// divider a hand-off uses (the `ForkedFrom` marker; the transcript
     /// joins in the source's title). A hand-off's divider is left alone.
+    ///
+    /// The bubbles of the history it was cut from come along too (F-184):
+    /// without them a message read as the agent got it, files and Baaz's
+    /// notices included.
     pub(crate) fn show_branch_origin(&mut self, origin: &crate::session::ForkOrigin, cx: &mut Context<Self>) {
+        let (provider, source, branch) = (self.provider_id.clone(), origin.source.clone(), self.session_id.clone());
+        crate::db::run(crate::db::path(), move |db| {
+            if let Err(why) = baaz_core::db::turns::copy_displays(&db.conn, &provider, &source, &branch) {
+                crate::baaz_log!("branch: the source's bubble texts were not copied ({why})");
+            }
+        });
+        self.display_overrides = None;
         if self.handoff_divider.is_some() {
             return;
         }

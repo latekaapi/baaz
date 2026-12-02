@@ -69,7 +69,7 @@
               "id": "exec-7f092120-662b-4927-bbbb-66afc78942a0",
               "tool": "Edit",
               "command": "/tmp/w4b/work/greet-codex.txt",
-              "reason": "/tmp/w4b/work/greet-codex.txt (+2/−0)\n+ hello there\n+ bye",
+              "reason": "",
               "cwd": "",
               "capabilities": [],
               "scope": "this_command",
@@ -106,7 +106,33 @@
               "badges": {
                 "protected_write": false,
                 "judge_escalated": false
-              }
+              },
+              "changes": [
+                {
+                  "path": "/tmp/w4b/work/greet-codex.txt",
+                  "hunks": [
+                    {
+                      "header": "@@ /tmp/w4b/work/greet-codex.txt @@",
+                      "lines": [
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 1,
+                          "text": "hello there"
+                        },
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 2,
+                          "text": "bye"
+                        }
+                      ]
+                    }
+                  ],
+                  "added": 2,
+                  "removed": 0
+                }
+              ]
             },
             {
               "kind": "tool_call",
@@ -163,12 +189,12 @@
     "27:214e059825bb9eb0",
     "42:81ca3c0aae274ed8",
     "43:50685c69fc22c7c8",
-    "45:29a86f8261657f1b",
-    "49:eee394ae0f29620b",
-    "56:1d7ca824e56571c3",
-    "57:cb44d8f3fdededae",
-    "63:422f2d2a68e2e8e9",
-    "68:0cb08a3e9b8328e3"
+    "45:a71601455d5ab8dc",
+    "49:551a293fb894c11a",
+    "56:027a8ffa3ca72384",
+    "57:40a4afabff5be049",
+    "63:d8d55db8772237d2",
+    "68:3451f9c1ea36b4fa"
   ],
   "abandon": [
     "1:c11f324e035c08d3",
@@ -215,29 +241,29 @@
     "42:ef8288ebdaefcafc",
     "43:a23a2bb5b1410d5a",
     "44:a23a2bb5b1410d5a",
-    "45:fcdd3ed15abc4167",
-    "46:fcdd3ed15abc4167",
-    "47:fcdd3ed15abc4167",
-    "48:fcdd3ed15abc4167",
-    "49:dd0e6454cabdae59",
-    "50:dd0e6454cabdae59",
-    "51:623da96afafdfea6",
-    "52:623da96afafdfea6",
-    "53:623da96afafdfea6",
-    "54:623da96afafdfea6",
-    "55:623da96afafdfea6",
-    "56:92a96ef4c319bb39",
-    "57:9c0c1e00ff4e12ab",
-    "58:3f81d9d9c5c0c3b6",
-    "59:3f81d9d9c5c0c3b6",
-    "60:3f81d9d9c5c0c3b6",
-    "61:3f81d9d9c5c0c3b6",
-    "62:1f7545fd2f7e70eb",
-    "63:02e9ed63fbf63e31",
-    "64:37581ddca78e0c3d",
-    "65:37581ddca78e0c3d",
-    "66:37581ddca78e0c3d",
-    "67:37581ddca78e0c3d",
-    "68:0cb08a3e9b8328e3"
+    "45:791b6cb8265a7260",
+    "46:791b6cb8265a7260",
+    "47:791b6cb8265a7260",
+    "48:791b6cb8265a7260",
+    "49:b4afee056663d7da",
+    "50:b4afee056663d7da",
+    "51:798283c850428447",
+    "52:798283c850428447",
+    "53:798283c850428447",
+    "54:798283c850428447",
+    "55:798283c850428447",
+    "56:3e8d03d06a210266",
+    "57:c5771d1e02233e74",
+    "58:32e025859fc4c3d1",
+    "59:32e025859fc4c3d1",
+    "60:32e025859fc4c3d1",
+    "61:32e025859fc4c3d1",
+    "62:46ec1a953c456098",
+    "63:c1bc9ecf7f1c54ca",
+    "64:18a88679a2a5ada2",
+    "65:18a88679a2a5ada2",
+    "66:18a88679a2a5ada2",
+    "67:18a88679a2a5ada2",
+    "68:3451f9c1ea36b4fa"
   ]
 }

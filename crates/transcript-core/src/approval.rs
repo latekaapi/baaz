@@ -73,7 +73,16 @@ pub fn card(
         badges: ApprovalBadges::default(),
         feedback: None,
         resolved_by: None,
+        changes: Vec::new(),
     }
+}
+
+/// `card` with what it would change (none keeps it as it is).
+pub fn with_changes(mut card: Block, shown: Vec<aui_protocol::Diff>) -> Block {
+    if let Block::Approval { changes, .. } = &mut card {
+        *changes = shown;
+    }
+    card
 }
 
 /// How a card nobody can answer any more settles: [`ApprovalState::Denied`]

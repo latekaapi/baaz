@@ -5668,6 +5668,7 @@ mod tests {
             badges: ApprovalBadges::default(),
             feedback: None,
             resolved_by: None,
+            changes: Vec::new(),
         }
     }
 
@@ -6490,6 +6491,7 @@ mod tests {
                     badges: aui_protocol::ApprovalBadges::default(),
                     feedback: None,
                     resolved_by: None,
+                    changes: Vec::new(),
                 },
             },
         ]);
@@ -6711,6 +6713,7 @@ mod tests {
                 badges: aui_protocol::ApprovalBadges::default(),
                 feedback: None,
                 resolved_by: None,
+                changes: Vec::new(),
             },
         }]))
         .expect("open");

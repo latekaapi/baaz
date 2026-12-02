@@ -314,7 +314,7 @@ fn tool_search_target(name: &str, target: &str, result: &ToolResult) -> String {
                 .next()
         })
         .unwrap_or(0);
-    if count == 0 { target.to_owned() } else { format!("{target} · {count} tools") }
+    if count == 0 { target.to_owned() } else { format!("{target} · {count} {}", if count == 1 { "tool" } else { "tools" }) }
 }
 
 /// B12: the generic card's text: the result's first line, capped — the
@@ -2752,62 +2752,6 @@ fn compact_args(request: &ApprovalRequest, skip: &[&str]) -> String {
     pairs.join(", ")
 }
 
-/// A content preview: the first lines of a `Write`, capped so a big file
-/// does not become a big card.
-fn content_preview(content: &str) -> String {
-    const MAX_LINES: usize = 5;
-    const MAX_CHARS: usize = 300;
-    let lines: Vec<&str> = content.lines().take(MAX_LINES).collect();
-    let mut preview = lines.join("\n");
-    if content.lines().count() > MAX_LINES || preview.chars().count() > MAX_CHARS {
-        preview = preview.chars().take(MAX_CHARS).collect::<String>();
-        preview.push('…');
-    }
-    preview
-}
-
-/// A small line diff of one edit: common leading/trailing lines trimmed,
-/// the changed middle shown as `-`/`+` lines, capped. Plain text, not a
-/// patch object — the card's reason line, not a file.
-fn mini_diff(old: &str, new: &str) -> String {
-    const MAX_EACH: usize = 8;
-    let old_lines: Vec<&str> = old.lines().collect();
-    let new_lines: Vec<&str> = new.lines().collect();
-    let mut prefix = 0;
-    while prefix < old_lines.len()
-        && prefix < new_lines.len()
-        && old_lines[prefix] == new_lines[prefix]
-    {
-        prefix += 1;
-    }
-    let mut suffix = 0;
-    while suffix < old_lines.len() - prefix
-        && suffix < new_lines.len() - prefix
-        && old_lines[old_lines.len() - 1 - suffix] == new_lines[new_lines.len() - 1 - suffix]
-    {
-        suffix += 1;
-    }
-    let removed = &old_lines[prefix..old_lines.len() - suffix];
-    let added = &new_lines[prefix..new_lines.len() - suffix];
-    let mut out = Vec::new();
-    for line in removed.iter().take(MAX_EACH) {
-        out.push(format!("- {line}"));
-    }
-    if removed.len() > MAX_EACH {
-        out.push(format!("… {} more removed", removed.len() - MAX_EACH));
-    }
-    for line in added.iter().take(MAX_EACH) {
-        out.push(format!("+ {line}"));
-    }
-    if added.len() > MAX_EACH {
-        out.push(format!("… {} more added", added.len() - MAX_EACH));
-    }
-    if out.is_empty() {
-        out.push("(no visible change)".to_owned());
-    }
-    out.join("\n")
-}
-
 /// The child's ask (`decision_reason`) appended under a face that already
 /// says what: why the child is asking, when it said why.
 fn with_ask(mut face: String, request: &ApprovalRequest) -> String {
@@ -2821,8 +2765,8 @@ fn with_ask(mut face: String, request: &ApprovalRequest) -> String {
 }
 
 /// The `(command, reason, cwd)` face of a `can_use_tool` request, per tool:
-/// Bash names the command and where it would run; Write names the path
-/// with a content preview; Edit names the path with the diff; fetchers
+/// Bash names the command and where it would run; the file tools name the
+/// path ([`approval_changes`] carries what would change); fetchers
 /// name the URL; MCP tools name server/tool with compact args. The
 /// fallback names the child's own description with compact args — still
 /// never the raw input JSON, and never a wire id.
@@ -2841,44 +2785,10 @@ fn approval_face(request: &ApprovalRequest, session_cwd: &str) -> (String, Strin
             let reason = with_ask(command.clone(), request);
             (command, reason, cwd)
         }
-        "Write" => {
+        "Write" | "Edit" | "MultiEdit" => {
             let path = approval_field(request, "file_path");
             let path = if path.trim().is_empty() { fallback_command.clone() } else { path };
-            let content = approval_field(request, "content");
-            let reason = if content.is_empty() {
-                with_ask(path.clone(), request)
-            } else {
-                with_ask(format!("{path}\n{}", content_preview(&content)), request)
-            };
-            (path, reason, cwd)
-        }
-        "Edit" | "MultiEdit" => {
-            let path = approval_field(request, "file_path");
-            let path = if path.trim().is_empty() { fallback_command.clone() } else { path };
-            let mut diffs = Vec::new();
-            if request.tool_name == "MultiEdit" {
-                if let Some(edits) = request.input.get("edits").and_then(|edits| edits.as_array()) {
-                    for edit in edits.iter().take(3) {
-                        let old = edit.get("old_string").and_then(|v| v.as_str()).unwrap_or("");
-                        let new = edit.get("new_string").and_then(|v| v.as_str()).unwrap_or("");
-                        if !old.is_empty() || !new.is_empty() {
-                            diffs.push(mini_diff(old, new));
-                        }
-                    }
-                }
-            } else {
-                let old = approval_field(request, "old_string");
-                let new = approval_field(request, "new_string");
-                if !old.is_empty() || !new.is_empty() {
-                    diffs.push(mini_diff(&old, &new));
-                }
-            }
-            let reason = if diffs.is_empty() {
-                with_ask(path.clone(), request)
-            } else {
-                with_ask(format!("{path}\n{}", diffs.join("\n")), request)
-            };
-            (path, reason, cwd)
+            (path.clone(), with_ask(path, request), cwd)
         }
         "Read" => {
             let path = approval_field(request, "file_path");
@@ -2936,6 +2846,24 @@ fn approval_face(request: &ApprovalRequest, session_cwd: &str) -> (String, Strin
             }
         }
     }
+}
+
+/// What a Write, Edit or MultiEdit ask would do to its file, from its own
+/// input; nothing for any other tool.
+fn approval_changes(request: &ApprovalRequest) -> Vec<Diff> {
+    let path = approval_field(request, "file_path");
+    let edit = |of: &serde_json::Value| {
+        let text = |key: &str| of.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        (text("old_string"), text("new_string"))
+    };
+    let edits = match request.tool_name.as_str() {
+        "Write" => return vec![diff::pending(&path, &[(None, &approval_field(request, "content"))])],
+        "Edit" => vec![edit(&request.input)],
+        "MultiEdit" => request.input.get("edits").and_then(|edits| edits.as_array()).into_iter().flatten().map(edit).collect(),
+        _ => return Vec::new(),
+    };
+    let edits: Vec<(Option<&str>, &str)> = edits.iter().map(|(old, new)| (Some(old.as_str()), new.as_str())).collect();
+    vec![diff::pending(&path, &edits)]
 }
 
 /// The card's body kind, from the tool on the wire: Bash (and the terminal
@@ -3014,7 +2942,7 @@ fn approval_card(request: &ApprovalRequest, session_cwd: &str) -> Block {
         *rule = capabilities.first().cloned();
         *slot = capabilities;
     }
-    card
+    approval::with_changes(card, approval_changes(request))
 }
 
 struct ToolCard {
@@ -3239,8 +3167,15 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
         // B12: one-line search cards instead of the generic dump: the
         // header names the query and the body stays header-only (chevron),
         // never the result listing.
-        "Grep" | "Glob" | "ToolSearch" => {
+        "Grep" | "Glob" => {
             (ToolKind::Search, Verbs::of(&ToolKind::Search), field(&["pattern", "query"]), ToolBody::None)
+        }
+        // The CLI's lookup of its own tools; `select:A,B` is its query for
+        // tools by name, which the row lists plainly.
+        "ToolSearch" => {
+            let query = field(&["query"]);
+            let target = query.strip_prefix("select:").map(|names| names.split(',').map(str::trim).collect::<Vec<_>>().join(", "));
+            (ToolKind::Search, Verbs::fixed("Looked up tools"), target.unwrap_or(query), ToolBody::None)
         }
         // B12: one-line web cards: the header names the URL or query, and
         // the page text never inlines — it opens in the pane on demand.
@@ -4636,7 +4571,7 @@ mod tests {
             .collect();
         assert_eq!(approvals.len(), 1, "one asked approval, one card");
         match &approvals[0] {
-            Block::Approval { tool, state, choices, command, reason, cwd, body_kind, .. } => {
+            Block::Approval { tool, state, choices, command, reason, cwd, body_kind, changes, .. } => {
                 assert_eq!(tool, "Write");
                 assert_eq!(*body_kind, ApprovalBodyKind::FileWrite, "a Write ask reads as a file write");
                 assert_eq!(*state, ApprovalState::Pending);
@@ -4645,11 +4580,11 @@ mod tests {
                         && choices.iter().any(|choice| choice.id == "deny"),
                     "the card's own choices"
                 );
-                // The Write face names the path with a content preview —
+                // The Write face names the path and carries the content —
                 // never the raw input JSON, never a wire id — and where it
                 // would run.
                 assert_eq!(command, "/tmp/w4b/outside-claude.txt", "the path, not JSON");
-                assert!(reason.contains("APPROVED"), "the content preview: {reason}");
+                assert!(changes[0].hunks[0].lines.iter().any(|line| line.text.contains("APPROVED")), "the content: {changes:?}");
                 assert!(!reason.contains("toolu_"), "no wire ids: {reason}");
                 assert!(!reason.contains('{'), "no raw JSON: {reason}");
                 assert!(!cwd.is_empty(), "the card names where the tool would run");

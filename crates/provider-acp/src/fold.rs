@@ -193,7 +193,7 @@ impl Tool {
                 Some((path, old, new)) => {
                     let path = relative(&path, cwd);
                     let rows = match &old {
-                        Some(old) => changed_rows(old, &new),
+                        Some(old) => transcript_core::diff::changed_rows(old, &new),
                         None => transcript_core::diff::addition_lines(&new),
                     };
                     let (added, removed) = transcript_core::diff::counts(&rows);
@@ -246,23 +246,6 @@ fn relative(path: &str, cwd: &str) -> String {
         Some(rest) if !cwd.is_empty() && !rest.is_empty() => rest.to_owned(),
         _ => path.to_owned(),
     }
-}
-
-/// `old` → `new` as display rows: the unchanged head and tail as context,
-/// the middle as one deletion and one addition run. An ACP diff carries
-/// whole texts, not hunks; this is the honest minimum without a diff
-/// library.
-fn changed_rows(old: &str, new: &str) -> Vec<aui_protocol::DiffLine> {
-    let old_lines: Vec<&str> = old.lines().collect();
-    let new_lines: Vec<&str> = new.lines().collect();
-    let head = old_lines.iter().zip(&new_lines).take_while(|(a, b)| a == b).count();
-    let tail = old_lines[head..].iter().rev().zip(new_lines[head..].iter().rev()).take_while(|(a, b)| a == b).count();
-    let mut lines: Vec<String> = Vec::new();
-    lines.extend(old_lines[..head].iter().map(|line| format!(" {line}")));
-    lines.extend(old_lines[head..old_lines.len() - tail].iter().map(|line| format!("-{line}")));
-    lines.extend(new_lines[head..new_lines.len() - tail].iter().map(|line| format!("+{line}")));
-    lines.extend(old_lines[old_lines.len() - tail..].iter().map(|line| format!(" {line}")));
-    transcript_core::diff::hunk_lines(lines.iter().map(String::as_str), 1, 1, true)
 }
 
 /// An object's fields as the MCP card's definition list.
@@ -672,7 +655,14 @@ impl AcpFold {
         };
         let reason = if command == title { String::new() } else { title.clone() };
         let choices = offered.iter().map(|option| option.answer.choice(option.choice.clone())).collect();
+        let changes = match tool.diff() {
+            Some((path, old, new)) if body_kind == ApprovalBodyKind::FileWrite => {
+                vec![transcript_core::diff::pending(&relative(&path, &self.cwd), &[(old.as_deref(), &new)])]
+            }
+            _ => Vec::new(),
+        };
         let card = transcript_core::approval::card(approval_id, tool.noun(), command, reason, self.cwd.clone(), body_kind, choices);
+        let card = transcript_core::approval::with_changes(card, changes);
         self.builder.approval_raised(&turn, card);
         self.asks.insert(approval_id.to_owned(), Ask { tool: tool_id, options, raised: Instant::now() });
         Some((title, offered))

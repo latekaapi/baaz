@@ -1,0 +1,166 @@
+{
+  "final": {
+    "claude": {
+      "id": "claude",
+      "agent": "claude",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "assistant",
+          "id": "msg_synthetic_edit_1",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "The header row comes from the report. I will order it by the stored setting.",
+              "streaming": false
+            },
+            {
+              "kind": "tool_call",
+              "id": "toolu_synthetic_edit",
+              "tool_kind": {
+                "kind": "edit"
+              },
+              "verb": "Edit",
+              "target": "/work/export/csv.rs",
+              "status": "pending",
+              "duration_ms": null,
+              "body": {
+                "kind": "none"
+              }
+            },
+            {
+              "kind": "approval",
+              "id": "3f2e1d0c-9b8a-4c7d-8e6f-5a4b3c2d1e0f",
+              "tool": "Edit",
+              "command": "/work/export/csv.rs",
+              "reason": "/work/export/csv.rs",
+              "cwd": "/work",
+              "capabilities": [],
+              "scope": "this_command",
+              "body_kind": "file_write",
+              "state": {
+                "kind": "pending"
+              },
+              "rule": null,
+              "choices": [
+                {
+                  "id": "allow",
+                  "label": "Once",
+                  "decision": "once",
+                  "scope": "this_command",
+                  "accepts_feedback": false
+                },
+                {
+                  "id": "deny",
+                  "label": "Deny",
+                  "decision": "deny",
+                  "scope": "this_command",
+                  "accepts_feedback": true
+                }
+              ],
+              "badges": {
+                "protected_write": false,
+                "judge_escalated": false
+              },
+              "changes": [
+                {
+                  "path": "/work/export/csv.rs",
+                  "hunks": [
+                    {
+                      "header": "",
+                      "lines": [
+                        {
+                          "kind": "context",
+                          "old_no": 1,
+                          "new_no": 1,
+                          "text": "    let mut out = csv::Writer::from_writer(Vec::new());"
+                        },
+                        {
+                          "kind": "context",
+                          "old_no": 2,
+                          "new_no": 2,
+                          "text": "    let settings = store.settings();"
+                        },
+                        {
+                          "kind": "del",
+                          "old_no": 3,
+                          "new_no": null,
+                          "text": "    let columns = report.columns();"
+                        },
+                        {
+                          "kind": "del",
+                          "old_no": 4,
+                          "new_no": null,
+                          "text": "    out.write_record(columns.iter().map(|c| &c.name))?;"
+                        },
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 3,
+                          "text": "    let columns = ordered(report.columns(), &settings.column_order);"
+                        },
+                        {
+                          "kind": "add",
+                          "old_no": null,
+                          "new_no": 4,
+                          "text": "    out.write_record(columns.iter().map(|c| &c.title))?;"
+                        },
+                        {
+                          "kind": "context",
+                          "old_no": 5,
+                          "new_no": 5,
+                          "text": "    for row in report.rows() {"
+                        }
+                      ]
+                    }
+                  ],
+                  "added": 2,
+                  "removed": 2
+                }
+              ]
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          },
+          "timestamp": "set"
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:ffdc458af9e37b66",
+    "3:452ef7bb0fbf1387",
+    "4:dd108b57c2951f47"
+  ],
+  "abandon": [
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "2:ffdc458af9e37b66",
+    "3:d30efee148454a27",
+    "3:d8a7e90c1b73e747",
+    "3:452ef7bb0fbf1387",
+    "4:5d0ae4fd6260f46b",
+    "4:ceaa15e6d7659e3e",
+    "4:95ce29957c8eb7b0",
+    "4:93c873b18705e08f"
+  ]
+}
