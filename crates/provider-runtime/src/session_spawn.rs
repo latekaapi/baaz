@@ -114,7 +114,21 @@ pub fn spawn_in_new_session(
                 }
             }
         }
-        libc::posix_spawnattr_setflags(&mut attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT);
+        // F-351: a child starts with no signal blocked and none ignored, as
+        // `Command`'s do. It would otherwise inherit the calling thread's
+        // mask — a system worker thread has every signal blocked, so a CLI
+        // never heard that its own commands ended — and the Rust runtime's
+        // ignored SIGPIPE, which every shell under it would keep.
+        let mut none: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut none);
+        libc::posix_spawnattr_setsigmask(&mut attr, &none);
+        let mut all: libc::sigset_t = std::mem::zeroed();
+        libc::sigfillset(&mut all);
+        libc::sigdelset(&mut all, libc::SIGKILL);
+        libc::sigdelset(&mut all, libc::SIGSTOP);
+        libc::posix_spawnattr_setsigdefault(&mut attr, &all);
+        let signals = (libc::POSIX_SPAWN_SETSIGMASK | libc::POSIX_SPAWN_SETSIGDEF) as libc::c_short;
+        libc::posix_spawnattr_setflags(&mut attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | signals);
         let rc = libc::posix_spawnp(&mut pid, program.as_ptr(), &actions, &attr, argv.as_ptr(), envp.as_ptr());
         libc::posix_spawn_file_actions_destroy(&mut actions);
         libc::posix_spawnattr_destroy(&mut attr);
@@ -151,6 +165,34 @@ mod tests {
 
     /// The child leads its own session and group, gets the env it was given,
     /// and its stdout lands where the file actions put it.
+    /// F-351: a spawn from a thread with its signals blocked, in a process
+    /// that ignores SIGPIPE: the child has neither.
+    #[test]
+    fn a_child_starts_with_its_signals_as_a_shell_expects() {
+        let status_of = |signal: &str| {
+            let script = format!("kill -{signal} $$; exit 7");
+            std::thread::spawn(move || {
+                // SAFETY: this thread's own mask, set from a filled set.
+                unsafe {
+                    let mut all: libc::sigset_t = std::mem::zeroed();
+                    libc::sigfillset(&mut all);
+                    libc::pthread_sigmask(libc::SIG_BLOCK, &all, std::ptr::null_mut());
+                }
+                let pid = run(&script, &[]);
+                let mut status = 0;
+                // SAFETY: reaps the child just spawned.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                status
+            })
+            .join()
+            .unwrap()
+        };
+        for (name, signal) in [("TERM", libc::SIGTERM), ("PIPE", libc::SIGPIPE)] {
+            let status = status_of(name);
+            assert!(libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == signal, "{name}: {status:#x}");
+        }
+    }
+
     #[test]
     fn the_child_leads_a_new_session_with_its_own_fds() {
         let dir = std::env::temp_dir().join(format!("baaz-session-spawn-{}", std::process::id()));

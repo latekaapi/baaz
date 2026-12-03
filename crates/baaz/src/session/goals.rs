@@ -280,7 +280,8 @@ impl SessionRuntime {
     /// is `goal/pause` alone: it ends Muse's goal turn itself (probed), and
     /// a stop beside it once retracted that turn and released the
     /// person's queued message. A goal not set on Muse yet (its message's
-    /// turn still runs) sends nothing. Elsewhere the running turn ends
+    /// turn still runs) has no goal turn to pause: that turn is stopped
+    /// (F-350: the pill said Paused while it worked on). So it is elsewhere,
     /// without a retract.
     pub(crate) fn pause_goal(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
         let running_turn = self.running.as_ref().map(|r| r.turn_id.clone());
@@ -298,7 +299,7 @@ impl SessionRuntime {
         if provider.has(provider::ProviderTrait::GoalCommand) && !held {
             self.send_pause_command(native, cx);
         }
-        if self.turn_running() && !provider.has(provider::ProviderTrait::GoalQueuesMessages) {
+        if self.turn_running() && (held || !provider.has(provider::ProviderTrait::GoalQueuesMessages)) {
             self.stop_turn_without_retract(cx);
         }
         cx.emit(RuntimeEvent::BannerChanged);

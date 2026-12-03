@@ -918,20 +918,20 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
     assert_eq!(goal_lines(&sent).last().map(String::as_str), Some("goal:clear"));
     assert!(!goal_lines(&sent).iter().any(|s| s.starts_with("interrupt:")), "{:#?}", goal_lines(&sent));
     assert_eq!(submitted(&sent), 1);
-    // A Pause, then a Stop, while the message's own turn runs: Muse never
-    // had the goal, so nothing at all is sent and the turn runs on.
+    // F-350: a Pause while the message's own turn runs. Muse never had the
+    // goal, so no goal verb goes, but the work stops — the words stay — and a
+    // Stop then leaves nothing to set.
     let before = goal_lines(&sent).len();
     let again = "Tidy it and keep going until the README lists every script";
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal(again.into(), cx)));
     vc.run_until_parked();
     muse_turn(&rt, vc, &session, "t-msg-3", None);
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.pause_goal(Some("Paused by you.".into()), cx)));
-    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
     vc.run_until_parked();
-    assert_eq!(goal_lines(&sent).len(), before, "nothing for a goal Muse never had: {:#?}", goal_lines(&sent));
-    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "the person's turn runs on");
+    assert_eq!(goal_lines(&sent)[before..], ["interrupt:false".to_owned()], "the turn stopped, its words kept");
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
     muse_turn(&rt, vc, &session, "t-msg-3", Some("Listed."));
-    assert_eq!(goal_lines(&sent).len(), before, "a stopped goal is never set");
+    assert_eq!(goal_lines(&sent).len(), before + 1, "a stopped goal is never set: {:#?}", goal_lines(&sent));
     cleanup(&root, state);
 }
 
