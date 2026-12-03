@@ -2114,6 +2114,16 @@ for line in sys.stdin:
                               "availableDecisions": ["accept", "cancel"]}})
             if os.environ.get("FAKE_CODEX_ASK_ON_TURN") == "withdraw":
                 write({"method": "serverRequest/resolved", "params": {"threadId": "thread-1", "requestId": 900}})
+        # FAKE_CODEX_CUT_OFF: the turn says a few words and is stopped.
+        if method == "turn/start" and os.environ.get("FAKE_CODEX_CUT_OFF"):
+            turn = answer["result"]["turn"]["id"]
+            write({"method": "turn/started", "params": {"threadId": "thread-1",
+                   "turn": {"id": turn, "status": "inProgress", "items": []}}})
+            for words in ("one two ", "three"):
+                write({"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": turn,
+                       "itemId": "msg-1", "delta": words}})
+            write({"method": "turn/completed", "params": {"threadId": "thread-1",
+                   "turn": {"id": turn, "status": "interrupted", "items": []}}})
 "#;
         let script = seed_executable_in(&dir, "fake-codex", body);
         (script, log)
@@ -2158,6 +2168,59 @@ for line in sys.stdin:
             .expect_err("a resume with no rollout is refused");
         std::env::remove_var("FAKE_CODEX_RESUME_ERROR");
         assert_eq!(error.hint(), provider::RefusalHint::HistoryMissing, "typed: {error:?}");
+        adapter.shutdown();
+    }
+
+    /// docs/90 F-257: a Stop mid-reply hands the words it cut off back to the
+    /// thread as the assistant's, so "continue from where you stopped" can.
+    #[test]
+    fn a_stopped_reply_is_given_back_to_the_thread() {
+        let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::remove_var("FAKE_CODEX_MODELS_DELAY");
+        let (script, log) = scripted_effort_server();
+        std::env::set_var("FAKE_CODEX_LOG", &log);
+        std::env::set_var("FAKE_CODEX_CUT_OFF", "1");
+        let scratch = script.parent().expect("temp dir").join("homes");
+        let owner_home = scratch.join("owner-home");
+        std::fs::create_dir_all(owner_home.join(".codex")).expect("temp owner home");
+        let mut adapter = CodexAdapter::new(&script.to_string_lossy()).with_home(owner_home);
+        adapter.set_state_dir(scratch.join("state"));
+        adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
+        adapter
+            .dispatch(Command::OpenSession {
+                request_id: "r-open".into(),
+                workspace: Some(scratch.to_string_lossy().into_owned()),
+                model: Some("gpt-test".into()),
+                model_provider: None,
+                mode: None,
+                env: Vec::new(),
+            })
+            .expect("opens");
+        adapter
+            .dispatch(Command::SubmitInput {
+                request_id: "r-turn".into(),
+                session_id: "sess-1".into(),
+                parts: vec![SubmissionPart::Text("count in words".into())],
+                effort: None,
+                display_text: None,
+            })
+            .expect("the turn starts");
+        std::env::remove_var("FAKE_CODEX_CUT_OFF");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let given = loop {
+            let seen = std::fs::read_to_string(&log).unwrap_or_default();
+            let frames: Vec<serde_json::Value> = seen.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+            if let Some(frame) = method_frames(&frames, "thread/inject_items").first() {
+                break (*frame).clone();
+            }
+            assert!(std::time::Instant::now() < deadline, "the words never came back: {seen}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert_eq!(given["params"]["threadId"], "thread-1");
+        assert_eq!(
+            given["params"]["items"],
+            serde_json::json!([{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "one two three"}]}])
+        );
         adapter.shutdown();
     }
 

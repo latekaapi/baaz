@@ -110,7 +110,15 @@ pub(crate) struct TranscriptFind {
     /// loads until it has one. Cleared by that landing, or by the person
     /// typing.
     seeded: bool,
+    /// Frames left to look again at where the current match landed. A row
+    /// not on screen has no height yet, so the first scroll can only bring
+    /// its top: in a long answer the match itself was still below the fold
+    /// (docs/90 F-262). Once the row is drawn the match is brought in.
+    landing: u8,
 }
+
+/// How many frames a landing waits for its row to be drawn.
+const LANDING_FRAMES: u8 = 4;
 
 /// The views a transcript draws as text, in order: every user bubble (but
 /// one drawn as an annotation batch, `annotated`), and every assistant text
@@ -297,6 +305,7 @@ impl SessionView {
             searched: None,
             generation: 0,
             seeded: false,
+            landing: 0,
         };
         let find = cx.new(|_| find);
         self.overlays.as_mut(cx).transcript_find = Some(find);
@@ -422,7 +431,37 @@ impl SessionView {
             find.current = current;
         }
         if let Some(target) = target {
-            self.scroll_to_find_match(&target);
+            self.land_on(&target, cx);
+        }
+    }
+
+    /// Scroll to `target`, and look again next frame when its row had no
+    /// height to place the match by.
+    fn land_on(&mut self, target: &FindMatch, cx: &mut Context<Self>) {
+        let placed = self.scroll_to_find_match(target);
+        if let Some(entity) = self.find_entity(cx) {
+            entity.as_mut(cx).landing = if placed { 0 } else { LANDING_FRAMES };
+        }
+    }
+
+    /// The second look ([`TranscriptFind::landing`]), from the bar's own
+    /// render: the row the match is in has been drawn since, or is waited
+    /// for a few frames more.
+    fn finish_landing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = self.find_state(cx).filter(|find| find.landing > 0) else { return };
+        let left = find.landing - 1;
+        let target = find.current.and_then(|at| find.matches.get(at).cloned());
+        let drawn = target.filter(|found| scroll_item(&self.rows, found).is_some_and(|ix| self.list_state.bounds_for_item(ix).is_some()));
+        let Some(entity) = self.find_entity(cx) else { return };
+        match drawn {
+            Some(target) => {
+                entity.as_mut(cx).landing = 0;
+                self.scroll_to_find_match(&target);
+            }
+            None => {
+                entity.update(cx, |find, _| find.landing = left);
+                window.on_next_frame(|window, _| window.refresh());
+            }
         }
     }
 
@@ -449,7 +488,7 @@ impl SessionView {
             find.current = Some(next);
             find.marks = Rc::new(build_marks(&matches, Some(next)));
         }
-        self.scroll_to_find_match(&target);
+        self.land_on(&target, cx);
         true
     }
 
@@ -468,15 +507,16 @@ impl SessionView {
     /// otherwise its row at the list's top (a message taller than the
     /// viewport: scrolled so the match sits a third of the way down). The
     /// bar stands above the list, never over it, so the row's top is clear.
-    fn scroll_to_find_match(&mut self, found: &FindMatch) {
-        let Some(ix) = scroll_item(&self.rows, found) else { return };
+    /// `false` when the row has no height yet, so only its top was brought.
+    fn scroll_to_find_match(&mut self, found: &FindMatch) -> bool {
+        let Some(ix) = scroll_item(&self.rows, found) else { return true };
         let viewport = self.list_state.viewport_bounds();
         let height = self.list_state.bounds_for_item(ix).map(|b| (f32::from(b.top()), f32::from(b.size.height)));
         if let Some((top, h)) = height {
             let y = top + found.position * h;
             let visible_bottom = f32::from(viewport.bottom()) - self.bottom_inset - self.stack_h.get();
             if viewport.size.height > px(0.0) && y >= f32::from(viewport.top()) && y + scale::SP_6 <= visible_bottom {
-                return;
+                return true;
             }
         }
         let view_h = f32::from(viewport.size.height).max(1.0);
@@ -492,6 +532,7 @@ impl SessionView {
         // last height makes that layout a first measurement, not a change.
         self.list_height = None;
         self.list_state.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(inner) });
+        height.is_some()
     }
 
     /// The find bar above the transcript: the field, "3 of 12", ↑ ↓, Match
@@ -506,6 +547,7 @@ impl SessionView {
             let query = self.find_state(cx).map(|find| find.query.clone()).unwrap_or_default();
             self.run_find(query, true, cx);
         }
+        self.finish_landing(window, cx);
         let find = self.find_state(cx)?;
         let p = cx.aui().colors;
         let input = find.input.clone();

@@ -238,6 +238,7 @@ impl Harness {
         self.rename.update(cx, |state, cx| {
             state.set_placeholder("Name this project", window, cx);
             state.set_value(project.name, window, cx);
+            state.select_all(window, cx);
         });
         let entry = Self::rename_entry(crate::overlay_stack::Layer::RenameProject(id));
         self.overlays.update(cx, |o, cx| o.push(entry, cx));

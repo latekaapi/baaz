@@ -962,7 +962,7 @@ pub fn effort_label(effort: Option<ReasoningEffort>) -> &'static str {
 /// The one-line description under an effort row.
 pub fn effort_detail(effort: Option<ReasoningEffort>) -> &'static str {
     match effort {
-        None => "Leave it to the provider; the field is omitted.",
+        None => "Leave it to the provider.",
         Some(ReasoningEffort::None) => "No reasoning at all.",
         Some(ReasoningEffort::Minimal) => "The smallest budget the provider offers.",
         Some(ReasoningEffort::Low) => "A short budget.",

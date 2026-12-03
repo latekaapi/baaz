@@ -1009,7 +1009,7 @@ pub struct SessionView {
     /// Virtualized transcript list (gpui `list()`, top-aligned, one item
     /// per turn) and the item count it was last synced to. Only visible rows
     /// are built and laid out per frame; `splice` keeps indices stable across
-    /// folds (C1). Tail-follow rides `is_scrolled_to_end`/`scroll_to_end`,
+    /// folds (C1). Tail-follow rides `at_transcript_end`/`scroll_to_end`,
     /// gated by the `follow` flag each fold change sets.
     list_state: ListState,
     list_len: usize,
@@ -2512,7 +2512,7 @@ impl SessionView {
     /// notify is also deferred to the end of the effect cycle, outside the
     /// draw, where it marks the view dirty and asks for a frame.
     fn keep_end_through(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Self)) {
-        let at_end = self.list_state.is_scrolled_to_end().unwrap_or(true);
+        let at_end = self.at_transcript_end();
         change(self);
         if at_end {
             self.follow = true;
@@ -2526,10 +2526,24 @@ impl SessionView {
     }
 
     /// Whether the transcript stands at its end — the person can see the
-    /// newest turn. An unmeasured list counts as at its end, like
-    /// everywhere else that asks.
+    /// newest turn. A list never laid out counts as there.
+    ///
+    /// gpui answers only when every row's height is known. Rows added since
+    /// the last fill have none until they are on screen, so a long running
+    /// turn often has some above the reader; its "unknown" was read as "at
+    /// the end", and a reader who scrolled up while a reply streamed was
+    /// snapped back by the next chunk (docs/90 F-256). What is on screen
+    /// settles it then: the last row's foot is in the viewport, or not.
     pub(crate) fn at_transcript_end(&self) -> bool {
-        self.list_state.is_scrolled_to_end().unwrap_or(true)
+        if let Some(at_end) = self.list_state.is_scrolled_to_end() {
+            return at_end;
+        }
+        let viewport = self.list_state.viewport_bounds();
+        let count = self.list_state.item_count();
+        if viewport.size.height <= px(0.0) || self.list_state.logical_scroll_top().item_ix >= count {
+            return true;
+        }
+        self.list_state.bounds_for_item(count - 1).is_some_and(|last| last.bottom() <= viewport.bottom() + px(1.0))
     }
 }
 
@@ -2689,11 +2703,9 @@ impl SessionView {
     #[cfg(feature = "probe")]
     /// Whether the transcript list is pinned at its tail, sampled with the
     /// offset above: a wheel event that leaves the position unchanged *at*
-    /// the limit is clamped, not stalled. Mirrors the app's own follow
-    /// logic (`sync_virtual_list`, `render_needs_you`), which treats the
-    /// unknown-height `None` as at the tail.
+    /// the limit is clamped, not stalled. The app's own answer.
     pub fn bench_list_end(&self) -> bool {
-        self.list_state.is_scrolled_to_end().unwrap_or(true)
+        self.at_transcript_end()
     }
 
     /// An unsent composer's movable content: the text plus whatever is waiting
@@ -3996,9 +4008,8 @@ mod tests {
 
     #[test]
     fn an_unlaid_list_reports_no_tail_state() {
-        // What `bench_list_end` unwraps: before the first layout there are
-        // no bounds, so the tail state is unknown — and the app treats
-        // unknown as at the tail (`sync_virtual_list`, `render_needs_you`).
+        // Before the first layout there are no bounds, so the tail state is
+        // unknown: `at_transcript_end` reads a list never laid out as there.
         let fresh = ListState::new(0, ListAlignment::Top, px(crate::WINDOW_H));
         assert_eq!(fresh.is_scrolled_to_end(), None);
     }

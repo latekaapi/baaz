@@ -1,44 +1,38 @@
-//! Decoded frames into render-ready deltas: one primary lane plus a fallback,
-//! and the reason.
+//! Decoded frames into render-ready deltas.
 //!
-//! RENDERING LANES: **`item/completed` frames are the primary lane.**
-//! `item/agentMessage/delta` frames are decoded and accumulated per
-//! `(turn_id, item_id)` as a fallback lane; they emit no deltas on arrival.
-//! When an `item/completed` closes an item, its buffered deltas are dropped
-//! (the completed text renders whole). When a turn ends with buffered deltas
-//! still open — the interrupted path, where `item/completed` never arrives
-//! for the streamed message — `turn/completed` flushes them so the streamed
-//! text survives. `item/started` is carried, not rendered — except a
-//! `commandExecution` start, which opens the command's running shell card
-//! so the wait reads as running, never hung; the completion updates that
-//! same card in place.
+//! RENDERING LANES: **`item/agentMessage/delta` grows the message while it is
+//! written; `item/completed` is its last word** (docs/90 F-255: a 2000-word
+//! answer used to be a minute of "Working…" and then the whole text at once).
+//! Both address one block, filed under the item's id ([`message_key`]), so
+//! there is no second lane to double-render: the completed item replaces the
+//! streamed block with its whole `text`, in place.
 //!
-//! Why `item/completed` stays primary:
+//! What a message without a completion leaves:
 //!
-//! * `basic.jsonl` — a turn whose single `READY` arrives as one delta plus
-//!   one completed item — renders its whole message through `item/completed`
-//!   alone. The completed lane closes every message on the normal path; the
-//!   interrupted path (`interrupt.jsonl`) never sends `item/completed` for
-//!   the streamed message, so the delta fallback is what renders it there.
-//! * `item/completed` carries whole `item.text`, so the fold needs no
-//!   cross-frame assembly state on the normal path: no chunk bookkeeping,
-//!   nothing to disagree about.
-//! * The trap this task exists to avoid is folding both lanes and
-//!   double-rendering every message. The fallback renders only text no
-//!   completed item ever closed — rather than "deduplicating" two lanes with
-//!   a heuristic — so there is no seam where the two paths can disagree on
-//!   the normal path. The agreement test proves it: folding `basic.jsonl` or
-//!   `approval.jsonl` with its `item/agentMessage/delta` lines stripped
-//!   yields deltas identical to folding it whole, and a dedicated test proves
-//!   the interrupted turn's streamed text still survives.
+//! * the turn was interrupted (`interrupt.jsonl`): the streamed text stays,
+//!   settled as written;
+//! * a steer made Codex abandon it and answer again under a new item id
+//!   (`steer.jsonl`): it leaves when the new answer starts, or when the turn
+//!   completes having closed another answer. Codex keeps no trace of it
+//!   either, so a reopened session reads the same.
+//!
+//! `item/started` is carried, not rendered — except a `commandExecution`
+//! start, which opens the command's running shell card so the wait reads as
+//! running, never hung; the completion updates that same card in place.
+//!
+//! The agreement test: folding a fixture with its `item/agentMessage/delta`
+//! lines stripped ends on the same transcript as folding it whole, and a
+//! dedicated test proves the interrupted turn's streamed text survives.
 //!
 //! What the fold emits, per frame (every block through the shared
 //! [`TranscriptBuilder`], which owns positions: a card is addressed by the
 //! wire's item id, never by an index this fold keeps):
 //!
-//! * `item/completed` with an `agentMessage` (non-empty text): one
-//!   [`Delta::TurnStarted`] per unseen turn id, then one [`Delta::BlockAdded`]
-//!   with a complete [`Block::Text`] (`streaming: false`).
+//! * `item/agentMessage/delta`: one [`Delta::TurnStarted`] per unseen turn
+//!   id, a [`Block::Text`] (`streaming: true`) for the first chunk and a
+//!   [`Delta::TextDelta`] for each later one.
+//! * `item/completed` with an `agentMessage` (non-empty text): that block
+//!   with its complete text (`streaming: false`), added when no chunk came.
 //! * `item/completed` with a `userMessage`: one [`Delta::TurnStarted`] with a
 //!   [`Turn::User`] per unseen item id.
 //! * `item/completed` with `reasoning` (non-empty): a [`Block::Thinking`].
@@ -577,6 +571,13 @@ const CODEX_WITHDREW: &str = "Codex withdrew it";
 /// Why an unanswered card of a stopped turn reads "Not run — …".
 const TURN_STOPPED: &str = "Turn stopped";
 
+/// The key one message's block is filed under, from its first chunk to its
+/// completion: the turn and the item, as a replayed history may number its
+/// items per turn.
+fn message_key(turn_id: &str, item_id: &str) -> String {
+    format!("message:{turn_id}:{item_id}")
+}
+
 /// The key the turn's plan card is filed under.
 fn plan_key(turn_id: &str) -> String {
     format!("plan:{turn_id}")
@@ -614,12 +615,12 @@ pub struct CodexFold {
     permission_mode: Option<PermissionMode>,
     /// The transcript: positions, open cards, open approvals.
     builder: TranscriptBuilder,
-    /// The fallback lane: streamed `item/agentMessage/delta` text per
-    /// `(turn_id, item_id)`, in first-seen order. Dropped when an
-    /// `item/completed` closes the item; flushed at `turn/completed` when
-    /// the turn was interrupted before any completed frame arrived.
-    delta_text: HashMap<(String, String), String>,
-    delta_order: Vec<(String, String)>,
+    /// The messages still being written, as `(turn_id, item_id)`: a chunk
+    /// drew them and no `item/completed` has closed them yet.
+    open_messages: Vec<(String, String)>,
+    /// What the person's Stop cut off, as `(thread_id, text)`, until the pump
+    /// hands it back to Codex ([`Self::take_cut_off`], docs/90 F-257).
+    cut_off: Option<(String, String)>,
     /// Full submitted text → the bubble text (`SubmitInput.display_text`):
     /// the provider echoes the whole input, so the user turn shows the
     /// short text instead. Recorded before `turn/start` is written, so an
@@ -632,9 +633,9 @@ pub struct CodexFold {
     /// `userMessage` item completes (live and `thread/resume` alike).
     display_by_turn: HashMap<String, String>,
     /// Turns that already closed an `agentMessage` through `item/completed`
-    /// (docs/90 F-096): their still-open delta buffers at a normal
-    /// `turn/completed` are text Codex abandoned (a steer restarted the
-    /// answer under the same item id), never text to flush.
+    /// (docs/90 F-096): a message still open at a normal `turn/completed` is
+    /// text Codex abandoned (a steer restarted the answer), never text to
+    /// keep.
     answered_turns: std::collections::HashSet<String>,
     /// Per `(thread, turn)`: the thread's total before the turn's first
     /// usage update, and its total at the latest one. The turn's figure is
@@ -946,6 +947,13 @@ impl CodexFold {
             );
         }
         self.builder.take()
+    }
+
+    /// The message a Stop cut off, once. Codex records only that the turn was
+    /// aborted, never the words it had said (docs/90 F-257): "continue from
+    /// where you stopped" started the essay again until they are handed back.
+    pub(crate) fn take_cut_off(&mut self) -> Option<(String, String)> {
+        self.cut_off.take()
     }
 
     /// Remember the effective model (from `model/list` or the turn params):
@@ -1755,7 +1763,7 @@ impl CodexFold {
             Notification::ItemCompleted { .. } => self.apply_item(notification),
             Notification::PlanUpdated { .. } => self.apply_plan(notification),
             Notification::AgentMessageDelta { turn_id, item_id, delta, .. } => {
-                self.push_delta(turn_id, item_id, delta);
+                self.grow_message(turn_id, item_id, delta);
             }
             Notification::TurnCompleted { .. } => self.finish_turn(notification, true),
             // Status, MCP, error, warning, resolved, and unknown kinds move
@@ -1785,34 +1793,50 @@ impl CodexFold {
         }
     }
 
-    /// Accumulate one streamed chunk on the fallback lane. Nothing renders
-    /// here: the text only survives if `turn/completed` finds it still open.
-    fn push_delta(&mut self, turn_id: &str, item_id: &str, delta: &str) {
+    /// One streamed chunk of a message: its block appears with the first and
+    /// grows with the rest. The first chunk of a new message takes out one
+    /// the same turn left unfinished: a steer made Codex start over.
+    fn grow_message(&mut self, turn_id: &str, item_id: &str, delta: &str) {
         if delta.is_empty() {
             return;
         }
-        let key = (turn_id.to_owned(), item_id.to_owned());
-        if !self.delta_text.contains_key(&key) {
-            self.delta_order.push(key.clone());
+        let key = message_key(turn_id, item_id);
+        if self.open_messages.iter().any(|(turn, item)| turn == turn_id && item == item_id) {
+            self.builder.append(&key, transcript_core::builder::Stream::Text, delta);
+            return;
         }
-        self.delta_text.entry(key).or_default().push_str(delta);
+        // A chunk after its message closed says nothing new.
+        if self.builder.block(&key).is_some() {
+            return;
+        }
+        self.drop_open_messages(turn_id);
+        self.open_messages.push((turn_id.to_owned(), item_id.to_owned()));
+        self.builder.open_turn(turn_id, None);
+        self.builder.add(turn_id, Some(&key), Block::Text { text: delta.to_owned(), streaming: true });
     }
 
-    /// Forget one item's buffered deltas: an `item/completed` closed it, so
-    /// the completed text renders whole and the fallback must not repeat it.
-    fn drop_delta(&mut self, turn_id: &str, item_id: &str) {
-        self.delta_text.remove(&(turn_id.to_owned(), item_id.to_owned()));
-        self.delta_order.retain(|key| !(key.0 == turn_id && key.1 == item_id));
-    }
-
-    /// Drain every still-open buffer for `turn_id`, oldest item first. Items
-    /// a completed frame already closed were dropped, so this is exactly the
-    /// text no completed frame ever carried.
-    fn take_pending_delta_text(&mut self, turn_id: &str) -> Vec<String> {
+    /// `turn_id`'s messages still being written, taken off the open list.
+    fn take_open_messages(&mut self, turn_id: &str) -> Vec<String> {
         let (mine, kept): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.delta_order).into_iter().partition(|key| key.0 == turn_id);
-        self.delta_order = kept;
-        mine.iter().filter_map(|key| self.delta_text.remove(key)).filter(|text| !text.is_empty()).collect()
+            std::mem::take(&mut self.open_messages).into_iter().partition(|(turn, _)| turn == turn_id);
+        self.open_messages = kept;
+        mine.into_iter().map(|(turn, item)| message_key(&turn, &item)).collect()
+    }
+
+    /// Take out the messages `turn_id` started and abandoned.
+    fn drop_open_messages(&mut self, turn_id: &str) {
+        for key in self.take_open_messages(turn_id) {
+            self.builder.remove(&key);
+        }
+    }
+
+    /// End the block under `key` as written.
+    fn settle_message(&mut self, key: &str) {
+        self.builder.modify(key, |block| {
+            if let Block::Text { streaming, .. } = block {
+                *streaming = false;
+            }
+        });
     }
 
     /// Whether `item_id`'s command card is open and running.
@@ -1879,16 +1903,20 @@ impl CodexFold {
                 self.builder.add(turn_id, None, Block::Marker { kind: MarkerKind::ContextCompacted, text });
             }
             "agentMessage" => {
-                self.drop_delta(turn_id, item.id());
+                let key = message_key(turn_id, item.id());
+                self.open_messages.retain(|(turn, open)| !(turn == turn_id && open == item.id()));
                 if item.text().is_empty() {
+                    self.settle_message(&key);
                     return;
                 }
+                // Whatever the turn left unfinished before this answer.
+                self.drop_open_messages(turn_id);
                 if self.answered_turns.len() >= 256 {
                     self.answered_turns.clear();
                 }
                 self.answered_turns.insert(turn_id.to_owned());
                 self.builder.open_turn(turn_id, None);
-                self.builder.add(turn_id, None, Block::Text { text: item.text().to_owned(), streaming: false });
+                self.builder.upsert(turn_id, &key, Block::Text { text: item.text().to_owned(), streaming: false });
             }
             "userMessage" => {
                 // The echo carries the whole submitted input; a submit
@@ -2160,21 +2188,25 @@ impl CodexFold {
             self.decisions.remove(&id);
             self.resolve_approval(&id, ApprovalState::AllowedOnce { exit_code: 1, duration_ms: 0 });
         }
-        // The interrupted path never sends `item/completed` for the streamed
-        // message, so flush whatever the delta lane still holds: without this
-        // the whole turn folds to zero deltas — not even a `TurnFinished`.
-        // Items a completed frame already closed were dropped from the
-        // buffer, so this cannot double-render the normal path.
-        let pending = self.take_pending_delta_text(turn_id);
-        // docs/90 F-096: a turn that completed normally and already closed
-        // its answer flushes nothing — what is left is the stream a steer
-        // made Codex abandon (recorded: `steer.jsonl`), which Codex itself
-        // never kept. The interrupted path (no completed answer) flushes.
+        // Messages no `item/completed` closed. The interrupted path never
+        // sends one for the message being written: it stays, as written.
+        // docs/90 F-096: a turn that completed normally and closed its
+        // answer leaves only a stream a steer made Codex abandon (recorded:
+        // `steer.jsonl`), which Codex itself never kept.
         let answered = self.answered_turns.remove(turn_id);
-        let abandoned = answered && notification.completed_status() == Some("completed");
-        for text in pending.into_iter().filter(|_| !abandoned) {
-            self.builder.open_turn(turn_id, None);
-            self.builder.add(turn_id, None, Block::Text { text, streaming: false });
+        if answered && notification.completed_status() == Some("completed") {
+            self.drop_open_messages(turn_id);
+        }
+        let stopped = from_wire && matches!(notification.completed_status(), Some("interrupted" | "cancelled"));
+        let mut cut_off = Vec::new();
+        for key in self.take_open_messages(turn_id) {
+            self.settle_message(&key);
+            if let Some(Block::Text { text, .. }) = self.builder.block(&key) {
+                cut_off.push(text.clone());
+            }
+        }
+        if let (true, true, Some(thread)) = (stopped && was_live, !cut_off.is_empty(), notification.thread_id()) {
+            self.cut_off = Some((thread.to_owned(), cut_off.join("\n\n")));
         }
         // A failed turn cards its failure — a rate limit included — so the
         // transcript shows it and offers Retry (docs/82 5.5), even on a turn
@@ -2190,7 +2222,6 @@ impl CodexFold {
         // something keeps it and ends on one "Stopped" row; a live turn
         // stopped before anything came back is retracted — its ask leaves
         // and the words go back to the composer.
-        let stopped = from_wire && matches!(notification.completed_status(), Some("interrupted" | "cancelled"));
         if stopped {
             let spoke = matches!(self.builder.session().turn(turn_id), Some(Turn::Assistant { blocks, .. }) if !blocks.is_empty());
             if spoke {
@@ -2519,11 +2550,21 @@ mod tests {
         assert_eq!(stopped_rows(&fold), 0, "a lost child is not a Stop");
     }
 
-    fn texts(deltas: &[Delta]) -> Vec<&str> {
-        deltas
+    /// The words on screen once `deltas` have landed: streamed chunks joined,
+    /// abandoned messages gone.
+    fn texts(deltas: &[Delta]) -> Vec<String> {
+        let mut landed = TranscriptBuilder::new(Provider::Codex);
+        for delta in deltas {
+            landed.push(delta.clone());
+        }
+        landed
+            .session()
+            .turns
             .iter()
-            .filter_map(|delta| match delta {
-                Delta::BlockAdded { block: Block::Text { text, .. }, .. } => Some(text.as_str()),
+            .filter(|turn| matches!(turn, Turn::Assistant { .. }))
+            .flat_map(|turn| turn.blocks())
+            .filter_map(|block| match block {
+                Block::Text { text, streaming: false } => Some(text.clone()),
                 _ => None,
             })
             .collect()
@@ -2567,11 +2608,6 @@ mod tests {
             "the server-minted session id is stored, never assumed"
         );
         assert_eq!(texts(&deltas), ["READY"], "the turn renders its whole message once");
-        for delta in &deltas {
-            if let Delta::BlockAdded { block: Block::Text { streaming, .. }, .. } = delta {
-                assert!(!streaming, "completed-lane blocks are whole, never streaming");
-            }
-        }
         let started = deltas.iter().filter(|d| matches!(d, Delta::TurnStarted { .. })).count();
         assert_eq!(started, 2, "one user turn plus one assistant turn");
         let finished: Vec<&TurnMeta> = deltas
@@ -2592,10 +2628,10 @@ mod tests {
 
     /// THE AGREEMENT TEST. The normal-path fixtures carry both lanes
     /// (incremental deltas plus completed repeats); folding one with its
-    /// `item/agentMessage/delta` lines stripped must yield deltas identical
-    /// to folding it whole — the fallback lane changes nothing there. That is
-    /// "agree modulo streaming granularity": the two lanes describe the same
-    /// content, and the fold renders it once.
+    /// `item/agentMessage/delta` lines stripped must end on the transcript
+    /// folding it whole ends on. That is "agree modulo streaming
+    /// granularity": the two lanes describe the same content, and the fold
+    /// renders it once.
     ///
     /// `interrupt.jsonl` is deliberately NOT in this loop: its streamed text
     /// exists ONLY on the delta lane (no `item/completed` ever closes the
@@ -2617,7 +2653,7 @@ mod tests {
             "resume.jsonl",
         ] {
             let lines = fixture_lines(name);
-            let (_, whole) = replay(name);
+            let (whole, _) = replay(name);
             let stripped: Vec<String> =
                 lines.iter().filter(|line| !is_agent_delta(line)).cloned().collect();
             assert!(
@@ -2625,14 +2661,14 @@ mod tests {
                 "{name} must actually contain delta lines"
             );
             let mut fold = CodexFold::new();
-            let mut without_deltas = Vec::new();
             for line in &stripped {
                 let (_, frame) = decode_envelope(line).expect("fixture decodes");
-                without_deltas.extend(fold.apply(&frame));
+                fold.apply(&frame);
             }
             assert_eq!(
-                whole, without_deltas,
-                "{name}: the delta lane must not change the transcript"
+                whole.builder.session().turns,
+                fold.builder.session().turns,
+                "{name}: the chunks must not change the finished transcript"
             );
         }
     }
@@ -2642,7 +2678,7 @@ mod tests {
     #[test]
     fn each_completed_message_renders_exactly_once() {
         let (_, deltas) = replay("basic.jsonl");
-        let readies = texts(&deltas).iter().filter(|text| **text == "READY").count();
+        let readies = texts(&deltas).iter().filter(|text| *text == "READY").count();
         assert_eq!(readies, 1, "READY renders exactly once");
     }
 
@@ -2677,6 +2713,40 @@ mod tests {
         assert_eq!(deltas.iter().filter(|d| matches!(d, Delta::TurnFinished { .. })).count(), 1);
     }
 
+    /// docs/90 F-255 (Phase 6, live: a 2000-word answer read "Working…" for
+    /// a minute and landed whole): the message is on screen from its first
+    /// chunk, grows with each one, and its completion settles that same
+    /// block. A steer's new answer takes the abandoned one's place as soon
+    /// as it starts.
+    #[test]
+    fn a_message_is_drawn_as_it_is_written() {
+        let mut fold = CodexFold::new();
+        let mut deltas = Vec::new();
+        let (mut grew, mut replaced, mut settled) = (0, 0, 0);
+        for line in fixture_lines("steer.jsonl") {
+            let (_, frame) = decode_envelope(&line).expect("fixture decodes");
+            let step = fold.apply(&frame);
+            for delta in &step {
+                match delta {
+                    Delta::BlockAdded { block: Block::Text { streaming, .. }, .. } => assert!(streaming, "a message starts streaming"),
+                    Delta::TextDelta { .. } => grew += 1,
+                    Delta::BlockRemoved { .. } => replaced += 1,
+                    Delta::BlockUpdated { block: Block::Text { streaming: false, .. }, .. } => settled += 1,
+                    _ => {}
+                }
+            }
+            if replaced == 0 && grew == 100 {
+                let shown: Vec<_> = fold.builder.session().turns.iter().flat_map(|turn| turn.blocks()).collect();
+                assert!(matches!(shown.last(), Some(Block::Text { text, streaming: true }) if text.len() > 300), "on screen while it streams: {shown:?}");
+            }
+            deltas.extend(step);
+        }
+        assert!(grew > 600, "each later chunk grows the block: {grew}");
+        assert_eq!((replaced, settled), (1, 1), "the abandoned message leaves; the answer settles in place");
+        assert!(fold.open_messages.is_empty());
+        assert_eq!(texts(&deltas).len(), 1);
+    }
+
     /// THE INTERRUPTION TEST. `interrupt.jsonl` streams 374 delta chunks of
     /// real text and then ends at `turn/completed` with `status:"interrupted"`
     /// — no `item/completed` ever closes the assistant message. The turn must
@@ -2701,6 +2771,28 @@ mod tests {
         let started =
             deltas.iter().filter(|d| matches!(d, Delta::TurnStarted { .. })).count();
         assert_eq!(started, 2, "one user turn plus one assistant turn");
+    }
+
+    /// docs/90 F-257: the words a Stop cut off are offered once for Codex,
+    /// with the thread they belong to; a lost child's settle and a turn that
+    /// ended by itself offer nothing.
+    #[test]
+    fn the_words_a_stop_cut_off_are_offered_once() {
+        let (mut fold, deltas) = replay("interrupt.jsonl");
+        let (thread, words) = fold.take_cut_off().expect("a stopped reply");
+        assert_eq!(Some(thread.as_str()), fold.session_id());
+        assert_eq!(texts(&deltas).last(), Some(&words));
+        assert!(fold.take_cut_off().is_none(), "once");
+        for name in ["basic.jsonl", "steer.jsonl"] {
+            assert!(replay(name).0.take_cut_off().is_none(), "{name}: nothing was cut off");
+        }
+        let lines = fixture_lines("interrupt.jsonl");
+        let mut lost = CodexFold::new();
+        for line in &lines[..lines.len() - 1] {
+            lost.apply(&decode_envelope(line).expect("fixture decodes").1);
+        }
+        lost.abandon_live_turn("the session child exited");
+        assert!(lost.take_cut_off().is_none(), "there is no child to hand them to");
     }
 
     /// Stripping the delta lane from the interrupted turn provably loses its
@@ -3038,7 +3130,7 @@ mod tests {
     }
 
     fn assistant_texts(deltas: &[Delta]) -> Vec<String> {
-        texts(deltas).iter().map(|text| (*text).to_owned()).collect()
+        texts(deltas)
     }
 
     /// Defects 2 and 3, pinned on `read-search.jsonl`: the card titles

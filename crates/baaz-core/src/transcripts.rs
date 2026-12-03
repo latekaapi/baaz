@@ -66,13 +66,19 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
              seq INTEGER NOT NULL,
              turn_id TEXT NOT NULL,
              body TEXT NOT NULL,
-             PRIMARY KEY(provider, session_id, seq)) WITHOUT ROWID;",
+             PRIMARY KEY(provider, session_id, seq)) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS stopped(
+             provider TEXT NOT NULL,
+             session_id TEXT NOT NULL,
+             turn_id TEXT NOT NULL,
+             body TEXT NOT NULL,
+             PRIMARY KEY(provider, session_id, turn_id)) WITHOUT ROWID;",
     )?;
     let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
     let stamped: Option<String> =
         conn.query_row("SELECT value FROM meta WHERE key = 'format'", [], |row| row.get(0)).optional()?;
     if stamped.as_deref() != Some(&FORMAT.to_string()) {
-        conn.execute_batch("DELETE FROM turn; DELETE FROM session;")?;
+        conn.execute_batch("DELETE FROM turn; DELETE FROM session; DELETE FROM stopped;")?;
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('format', ?1)", params![FORMAT.to_string()])?;
     }
     Ok(conn)
@@ -150,6 +156,10 @@ pub fn write_tail(
         for (offset, turn) in tail.iter().enumerate() {
             let body = serde_json::to_string(turn).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
             insert.execute(params![provider, session_id, (start + offset) as i64, turn.id(), body])?;
+            if was_stopped_midway(turn) {
+                tx.prepare_cached("INSERT OR REPLACE INTO stopped(provider, session_id, turn_id, body) VALUES (?1, ?2, ?3, ?4)")?
+                    .execute(params![provider, session_id, turn.id(), body])?;
+            }
         }
     }
     tx.prepare_cached(
@@ -158,6 +168,28 @@ pub fn write_tail(
     )?
     .execute(params![provider, session_id, source, (start + tail.len()) as i64, crate::usage::now_ms()])?;
     tx.commit()
+}
+
+/// A reply that had said or done something when it was stopped.
+fn was_stopped_midway(turn: &aui_protocol::Turn) -> bool {
+    use aui_protocol::{Block, MarkerKind};
+    let blocks = turn.blocks();
+    blocks.len() > 1 && blocks.iter().any(|block| matches!(block, Block::Marker { kind: MarkerKind::TurnCancelled, .. }))
+}
+
+/// docs/90 F-267: the session's stopped replies as Baaz showed them. A
+/// provider need not keep what had streamed when it was stopped (Muse and
+/// Codex do not), so a history it sends back has the "Stopped" row and not
+/// the words. They outlive a row that went stale or was copied as text
+/// ([`LITE`]). Blocking.
+pub fn stopped_turns(state: &Path, provider: &str, session_id: &str) -> Vec<aui_protocol::Turn> {
+    with_store(state, |conn| -> rusqlite::Result<Vec<aui_protocol::Turn>> {
+        let mut statement = conn.prepare_cached("SELECT body FROM stopped WHERE provider = ?1 AND session_id = ?2")?;
+        let rows = statement.query_map(params![provider, session_id], |row| row.get::<_, String>(0))?;
+        Ok(rows.filter_map(|body| serde_json::from_str(&body.ok()?).ok()).collect())
+    })
+    .and_then(|turns| turns)
+    .unwrap_or_default()
 }
 
 /// What a settled turn (or a reopen's replayed history) writes: the
@@ -502,6 +534,7 @@ pub fn prune_archived(state: &Path, sessions: &[(String, String, Option<i64>)]) 
         let mut pruned = 0;
         for (provider, id, _) in reopenable {
             if stored(conn, provider, id).ok().flatten().is_some() && forget(conn, provider, id).is_ok() {
+                let _ = conn.execute("DELETE FROM stopped WHERE provider = ?1 AND session_id = ?2", params![provider, id]);
                 pruned += 1;
             }
         }
@@ -801,6 +834,21 @@ mod tests {
         let at = std::time::Instant::now();
         assert_eq!(read(&conn, "claude-code", "long").unwrap().map(|t| t.len()), Some(1000));
         eprintln!("read 1,000 turns in {:?}", at.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// docs/90 F-267: what a stopped reply had said outlives the row it was
+    /// in: a history without it, and the text copy search makes.
+    #[test]
+    fn a_stopped_reply_keeps_its_words() {
+        let dir = temp("stopped");
+        let marker = Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, text: "Stopped".into() };
+        let reply = |blocks: Vec<Block>| Turn::Assistant { id: "a1".into(), blocks, meta: TurnMeta::default(), timestamp: None };
+        let said = reply(vec![Block::text("Ink was first"), marker.clone()]);
+        record_settled(&dir, "muse", "m-1", Some(1), 0, &[turn(0), said.clone()]);
+        record_settled(&dir, "muse", "m-1", Some(2), 0, &[turn(0), reply(vec![marker])]);
+        assert_eq!(stopped_turns(&dir, "muse", "m-1"), vec![said]);
+        assert!(stopped_turns(&dir, "muse", "m-2").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

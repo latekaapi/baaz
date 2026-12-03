@@ -241,6 +241,8 @@ impl Harness {
         self.rename.update(cx, |state, cx| {
             state.set_placeholder("Name this session", window, cx);
             state.set_value(current, window, cx);
+            // Typing replaces the old name, as everywhere on the Mac (F-261).
+            state.select_all(window, cx);
         });
         let entry = Self::rename_entry(crate::overlay_stack::Layer::RenameSession(session_id));
         self.overlays.update(cx, |o, cx| o.push(entry, cx));

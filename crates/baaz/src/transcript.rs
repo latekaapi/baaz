@@ -923,6 +923,13 @@ fn shows_screenshot(call: &ToolCall) -> bool {
     matches!(&call.body, ToolBody::Browser { screenshot: Some(_), .. })
 }
 
+/// docs/90 F-259: a `!` line is the person's own and they asked to see what
+/// it printed: never counted as the agent's work, never folded. `$` is the
+/// face both Muse's session shell and Baaz's own line take.
+fn persons_shell_line(call: &ToolCall) -> bool {
+    matches!(call.kind, ToolKind::Shell) && call.verb == "$"
+}
+
 /// docs/85 12.3: a memory note saved or removed, or past sessions found,
 /// is an outcome the person should see: its row stays out of the fold.
 fn memory_outcome(call: &ToolCall) -> bool {
@@ -982,8 +989,10 @@ fn recovered_failure(blocks: &[Block], index: usize, call: &ToolCall) -> bool {
 /// answer before kept-visible blocks that came after it.
 pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
     let Turn::Assistant { blocks, meta, .. } = turn else { return None };
-    if !blocks.iter().any(|block| {
-        matches!(block, Block::ToolCall { .. } | Block::ToolGroup { .. })
+    if !blocks.iter().any(|block| match block {
+        Block::ToolCall { .. } => block.as_tool_call().is_some_and(|call| !persons_shell_line(&call)),
+        Block::ToolGroup { .. } => true,
+        _ => false,
     }) {
         return None;
     }
@@ -1043,6 +1052,10 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
         match block {
             Block::ToolCall { .. } => {
                 let call = block.as_tool_call().expect("matched ToolCall");
+                if persons_shell_line(&call) {
+                    plan.visible.push(index);
+                    continue;
+                }
                 count_call(&mut plan, &call);
                 if covered.contains(&index) {
                     continue;
@@ -3995,6 +4008,26 @@ mod tests {
         assert_eq!(turn_mapped_rows(&turn, true, &open, true), 8);
         // Off: every block keeps its row.
         assert_eq!(turn_mapped_rows(&turn, true, &empty_toggled(), false), 7);
+    }
+
+    /// docs/90 F-259: the person's own `!` line shows what it printed, alone
+    /// or beside the agent's work, and is not counted as the agent's.
+    #[test]
+    fn a_persons_shell_line_never_folds() {
+        let line = || Block::ToolCall {
+            id: "baaz-shell-1".to_owned(),
+            kind: ToolKind::Shell,
+            verb: "$".to_owned(),
+            target: "ls".to_owned(),
+            status: ToolStatus::Success,
+            duration_ms: Some(8),
+            body: ToolBody::Shell { output_lines: vec!["brief.md".into()], exit_code: Some(0), live: false },
+            diff_stat: None,
+        };
+        let turn = |blocks| Turn::Assistant { id: "turn-line".to_owned(), blocks, meta: TurnMeta::default(), timestamp: None };
+        assert!(fold_plan(&turn(vec![line()])).is_none(), "no fold row over the person's own line");
+        let plan = fold_plan(&turn(vec![read_call("a.rs"), line()])).expect("the agent's read folds");
+        assert_eq!((plan.folded, plan.visible, plan.commands), (vec![0], vec![1], 0));
     }
 
     /// B12: the final answer is outside the fold: the closed mapping

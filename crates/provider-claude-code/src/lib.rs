@@ -2660,16 +2660,26 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 })
             }
             Command::AnswerQuestion { session_id, question, answers, .. } => {
-                let answer = answers.into_iter().next().ok_or_else(|| ProviderError::Rejected {
-                    reason: format!("no answer given for {question}"),
-                })?;
-                let reply = match (answer.selected_labels, answer.selected_label, answer.free_text) {
-                    (Some(labels), _, _) if !labels.is_empty() => fold::AskReply::Picked(labels),
-                    (_, Some(label), _) => fold::AskReply::Picked(vec![label]),
-                    (_, _, Some(text)) if !text.trim().is_empty() => fold::AskReply::Text(text),
-                    _ => return Err(ProviderError::Rejected { reason: format!("an empty answer for {question}") }),
-                };
-                self.settle_ask(&session_id, &question, |fold| fold.answer_ask(&question, reply))
+                // Each question is a card of its own here; an answer names
+                // the card it is for, and several come together (F-264).
+                let mut replies = Vec::new();
+                for answer in answers {
+                    let card = if answer.question_id.is_empty() { question.clone() } else { answer.question_id };
+                    let reply = match (answer.selected_labels, answer.selected_label, answer.free_text) {
+                        (Some(labels), _, _) if !labels.is_empty() => fold::AskReply::Picked(labels),
+                        (_, Some(label), _) => fold::AskReply::Picked(vec![label]),
+                        (_, _, Some(text)) if !text.trim().is_empty() => fold::AskReply::Text(text),
+                        _ => return Err(ProviderError::Rejected { reason: format!("an empty answer for {card}") }),
+                    };
+                    replies.push((card, reply));
+                }
+                if replies.is_empty() {
+                    return Err(ProviderError::Rejected { reason: format!("no answer given for {question}") });
+                }
+                for (card, reply) in replies {
+                    self.settle_ask(&session_id, &card, |fold| fold.answer_ask(&card, reply))?;
+                }
+                Ok(Ack::Accepted)
             }
             Command::DismissQuestion { session_id, question, reason, .. } => {
                 let message = reason.unwrap_or_else(|| String::from("The user chose not to answer."));

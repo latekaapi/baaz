@@ -39,6 +39,9 @@ impl SessionView {
     }
 }
 
+/// The title of a card that asks several questions, one at a time.
+const QUESTIONS_TITLE: &str = "Questions";
+
 impl SessionRuntime {
     /// The wizard steps of every pending several-question prompt (D4), by
     /// block id: which question it is, of how many, and whether it is the
@@ -54,16 +57,62 @@ impl SessionRuntime {
             }
             let gathered = self.answers.get(input_id);
             let current = request.questions.iter().position(|q| !gathered.is_some_and(|g| g.contains_key(&q.id)));
-            // The wire names no topic for a prompt: the first question's
-            // header stands in, and the line under it says how many.
-            let topic = request.questions.iter().find_map(|q| (!q.header.trim().is_empty()).then(|| q.header.clone())).unwrap_or_else(|| "Questions".to_owned());
+            // The wire names no topic for a prompt, and each question shows
+            // its own header under this title.
             let why = format!("{agent} needs {total} answers");
             for (index, question) in request.questions.iter().enumerate() {
-                let wizard = aui::transcript::Wizard { topic: topic.clone().into(), why: why.clone().into(), index, total };
+                let wizard = aui::transcript::Wizard { topic: QUESTIONS_TITLE.into(), why: why.clone().into(), index, total };
                 out.insert(format!("{input_id}:{}", question.id), (wizard, current == Some(index)));
             }
         }
+        // A provider that asks in cards alone (Claude Code) reports no
+        // prompt beside the transcript: its cards are the prompt (F-264).
+        let cards = self.carded_questions();
+        let total = cards.len();
+        if total > 1 {
+            // Any prompt's gathered answers: as the sent ones settle one by
+            // one the first card, their key, is already gone.
+            let current = cards.iter().position(|(id, _)| !self.answers.values().any(|gathered| gathered.contains_key(*id)));
+            let why = format!("{agent} needs {total} answers");
+            for (index, (id, _)) in cards.iter().enumerate() {
+                let wizard = aui::transcript::Wizard { topic: QUESTIONS_TITLE.into(), why: why.clone().into(), index, total };
+                out.insert((*id).to_owned(), (wizard, current == Some(index)));
+            }
+        }
         out
+    }
+
+    /// The question cards the running turn waits on that are no prompt the
+    /// provider reports beside the transcript and no worker's escalation:
+    /// each card's id and header, in order. Only the newest turns are read:
+    /// an older one waits for nothing.
+    pub(super) fn carded_questions(&self) -> Vec<(&str, &str)> {
+        if self.running.is_none() {
+            return Vec::new();
+        }
+        let Some(session) = self.session() else { return Vec::new() };
+        let mut found = Vec::new();
+        for turn in session.turns.iter().rev().take(3).rev() {
+            let Turn::Assistant { blocks, .. } = turn else { continue };
+            for block in blocks {
+                if let Block::Question { id, header, answer: None, .. } = block {
+                    if self.question(id).is_none() && self.escalation_of(id).is_none() {
+                        found.push((id.as_str(), header.as_str()));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The prompt `block_id` belongs to: the key its answers gather under,
+    /// and its questions in order, as their answers are keyed.
+    fn prompt_of(&self, block_id: &str) -> Option<(String, Vec<String>)> {
+        if let Some((input_id, request)) = block_id.split_once(':').and_then(|(input_id, _)| Some((input_id, self.store.side().pending_prompts.get(input_id)?))) {
+            return Some((input_id.to_owned(), request.questions.iter().map(|q| q.id.clone()).collect()));
+        }
+        let cards: Vec<String> = self.carded_questions().into_iter().map(|(id, _)| id.to_owned()).collect();
+        Some((cards.first()?.clone(), cards))
     }
 }
 
@@ -71,14 +120,13 @@ impl SessionView {
     /// "Back" in a wizard: the previous question's gathered answer is taken
     /// back, so it shows again with its pick.
     pub fn wizard_back(&mut self, block_id: String, cx: &mut Context<Self>) {
-        let Some((input_id, question_id)) = block_id.split_once(':') else { return };
-        let Some(request) = self.runtime.read(cx).store.side().pending_prompts.get(input_id) else { return };
-        let Some(at) = request.questions.iter().position(|q| q.id == question_id) else { return };
-        let Some(previous) = at.checked_sub(1).and_then(|i| request.questions.get(i)).map(|q| q.id.clone()) else { return };
+        let Some((input_id, questions)) = self.runtime.read(cx).prompt_of(&block_id) else { return };
+        let Some(at) = questions.iter().position(|id| *id == block_id || block_id.strip_prefix(&format!("{input_id}:")) == Some(id)) else { return };
+        let Some(previous) = at.checked_sub(1).and_then(|i| questions.get(i)) else { return };
         // The borrow notifies the runtime as it drops, which this view
         // observes: the card redraws with the pick shown again.
-        if let Some(gathered) = self.runtime.as_mut(cx).answers.get_mut(input_id) {
-            gathered.remove(&previous);
+        if let Some(gathered) = self.runtime.as_mut(cx).answers.get_mut(&input_id) {
+            gathered.remove(previous);
         }
     }
 
@@ -123,18 +171,22 @@ impl SessionRuntime {
         if let Some(pending) = self.question(block_id) {
             return Some(pending);
         }
+        let cards = self.carded_questions();
         let session = self.session()?;
         for turn in session.turns.iter() {
             let Turn::Assistant { blocks, .. } = turn else { continue };
             for block in blocks {
                 if let Block::Question { id, multi, options, .. } = block {
                     if id == block_id || block_id.split(':').next_back() == Some(id.as_str()) {
+                        // One of several cards gathers with the others.
+                        let of = if cards.iter().any(|(card, _)| card == id) { cards.len() } else { 1 };
+                        let first = cards.first().filter(|_| of > 1).map_or(id.as_str(), |(card, _)| *card);
                         return Some(Pending {
-                            input_id: id.clone(),
+                            input_id: first.to_owned(),
                             question_id: id.clone(),
                             multi: *multi,
                             labels: options.iter().map(|o| o.label.clone()).collect(),
-                            questions: 1,
+                            questions: of,
                         });
                     }
                 }
@@ -214,8 +266,11 @@ impl SessionRuntime {
             cx.emit(RuntimeEvent::QuestionsChanged);
             return;
         }
-        let answers: Vec<provider::QuestionAnswer> =
-            self.answers.remove(&input_id).unwrap_or_default().into_values().collect();
+        // Kept until the cards settle: with every question answered none
+        // shows, where forgetting them here drew the first one again.
+        let mut answers: Vec<provider::QuestionAnswer> = gathered.values().cloned().collect();
+        let order = self.prompt_of(&format!("{input_id}:")).map(|(_, questions)| questions).unwrap_or_default();
+        answers.sort_by_key(|answer| order.iter().position(|id| *id == answer.question_id));
         let command = ProviderCommand::AnswerQuestion {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
@@ -314,11 +369,11 @@ impl SessionRuntime {
             return;
         }
         let Some(pending) = self.provider_question(&block_id) else { return };
-        let input_id = pending.input_id.clone();
+        let question = if self.question(&block_id).is_some() { pending.input_id.clone() } else { pending.question_id.clone() };
         let command = ProviderCommand::DismissQuestion {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
-            question: input_id,
+            question,
             reason: Some("The person declined to answer.".to_owned()),
         };
         self.answers.remove(&pending.input_id);
@@ -371,6 +426,13 @@ impl SessionView {
         }
         self.clarify_open = None;
         self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
+        // One of several cards: the person's own words are its answer, and
+        // the next question shows.
+        if pending.questions > 1 && self.runtime.read(cx).question(block_id).is_none() {
+            let answer = provider::QuestionAnswer { question_id: pending.question_id.clone(), selected_label: None, selected_labels: None, free_text: Some(content), note: None };
+            self.runtime.update(cx, |rt, cx| rt.gather_answer(pending.input_id.clone(), pending.questions, answer, cx));
+            return;
+        }
         let command = ProviderCommand::ClarifyQuestion {
             request_id: provider::new_request_id(),
             session_id: self.runtime.read(cx).session_id.clone(),
@@ -399,7 +461,11 @@ impl SessionRuntime {
                 let agent = self.provider_kind().label();
                 self.set_banner(&format!("{agent} refused that answer; pick again."), None, cx);
             }
-            _ => self.report_provider_error(error, cx),
+            _ => {
+                // The answers never arrived: the cards ask again.
+                self.answers.remove(input_id);
+                self.report_provider_error(error, cx);
+            }
         }
     }
 }

@@ -534,7 +534,7 @@ impl SessionRuntime {
                 // A replayed history echoes whole inputs the live adapter
                 // already substituted: show the recorded bubble text (the
                 // handoff summary, a plan-mode prompt) instead of the pack.
-                let deltas = rest
+                let deltas: Vec<Delta> = rest
                     .into_iter()
                     .map(|delta| match delta {
                         Delta::TurnStarted { turn: Turn::User { id, text, attachments, mentions, timestamp } } => {
@@ -552,10 +552,12 @@ impl SessionRuntime {
                 // session's stored turns as one batch). Its finishes settle
                 // once, together (docs/81 A F14).
                 let replaying = self.running.is_none() && !self.submitting && self.pending_optimistic.is_empty();
+                self.note_steers_read(&deltas);
                 let deltas = self.reconcile_optimistic(deltas);
                 let deltas = self.split_steers(deltas, replaying);
                 let landed = self.store.apply_deltas(deltas);
                 if !landed.is_empty() {
+                    self.restore_stopped_turns(cx);
                     self.announce_landed(&landed, cx);
                     self.note_provider_deltas(&landed, replaying, cx);
                     // A block that opens after the reply (a tool call the
@@ -679,8 +681,8 @@ impl SessionRuntime {
                 if session_id != self.session_id {
                     return;
                 }
-                if self.plan_turn.as_deref() == Some(accepted.as_str()) {
-                    self.plan_turn = Some(turn_id.clone());
+                if self.plan_turns.remove(&accepted) {
+                    self.plan_turns.insert(turn_id.clone());
                 }
                 // The words the ack's id was kept under follow the turn, so
                 // its failure card can offer Retry (docs/82 5.5).
@@ -1433,6 +1435,46 @@ impl SessionRuntime {
         )
     }
 
+    /// docs/90 F-267: a history that comes back with a stopped reply's
+    /// "Stopped" row but not all it had said gets the reply Baaz showed.
+    fn restore_stopped_turns(&mut self, cx: &mut Context<Self>) {
+        if self.stopped_turns.is_empty() {
+            return;
+        }
+        let Some(session) = self.store.session() else { return };
+        let stopped = |turn: &Turn| turn.blocks().iter().any(|block| matches!(block, Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, .. }));
+        let thinner: HashSet<String> = session
+            .turns
+            .iter()
+            .filter(|turn| self.stopped_turns.iter().any(|kept| kept.id() == turn.id() && stopped(turn) && kept.blocks().len() > turn.blocks().len()))
+            .map(|turn| turn.id().to_owned())
+            .collect();
+        if thinner.is_empty() {
+            return;
+        }
+        let (back, rest) = std::mem::take(&mut self.stopped_turns).into_iter().partition(|kept: &Turn| thinner.contains(kept.id()));
+        self.stopped_turns = rest;
+        let landed = self.store.apply_deltas(Vec::from_iter(back).into_iter().map(|turn| Delta::TurnReplaced { turn }).collect());
+        self.announce_landed(&landed, cx);
+    }
+
+    /// docs/90 F-266: each echoed message takes its "sent" row away.
+    fn note_steers_read(&mut self, deltas: &[Delta]) {
+        for delta in deltas {
+            let Delta::TurnStarted { turn: Turn::User { text, .. } } = delta else { continue };
+            let text = text.trim();
+            if let Some(at) = self.unread_steers.iter().position(|steer| steer.shown.trim() == text || steer.wire.trim() == text) {
+                self.unread_steers.remove(at);
+            }
+        }
+    }
+
+    /// The messages steered into the turn that is running and not read yet.
+    pub(super) fn unread_steers(&self) -> impl Iterator<Item = &str> {
+        let running = self.running.as_ref().map(|running| running.turn_id.as_str());
+        self.unread_steers.iter().filter(move |steer| running == Some(steer.turn_id.as_str())).map(|steer| steer.shown.as_str())
+    }
+
     /// docs/90 1.4 (F-073, F-019): a user turn the provider echoes while
     /// one of its assistant turns is still open and already holds work (a
     /// Codex steer echoed as a `userMessage` of the same turn; any provider
@@ -1517,8 +1559,8 @@ impl SessionRuntime {
                         let live = running.as_deref() == Some(id.as_str()) || (started_here.contains(id) && (!replaying || finishes.get(id).is_some_and(|finish| *finish > at)));
                         live && !finished.contains(id) && !self.completed_turns.contains(id)
                     });
-                    // Still empty (Codex draws nothing until an item
-                    // completes): the turn itself moves below the echo — the
+                    // Still empty (Codex has said and done nothing
+                    // yet): the turn itself moves below the echo — the
                     // same move `reconcile_optimistic` makes when it is the
                     // last turn, here when a sent bubble already sits below
                     // it (F-019's "steer drawn after the answer").
@@ -2003,7 +2045,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
         let (view, tx) = open_lane_view_as(vc, "s-1", "claude-code");
-        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan_turn = Some("r-1".to_owned())));
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan_turns.insert("r-1".to_owned())));
         vc.update(|_, _| {
             tx.unbounded_send(provider::ProviderEvent::TurnIdentified {
                 session_id: "s-1".to_owned(),
@@ -2015,7 +2057,7 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             let view = view.read(cx);
-            assert_eq!(view.rt(cx).plan_turn.as_deref(), Some("msg-1"), "the plan turn re-keys");
+            assert!(view.rt(cx).plan_turns.contains("msg-1"), "the plan turn re-keys");
             assert_eq!(view.rt(cx).streamed_turn_id("r-1"), "msg-1");
             assert_eq!(view.rt(cx).streamed_turn_id("r-other"), "r-other", "an unaliased ack is its own id");
             assert!(!view.rt(cx).provider_turn_finished("r-1"), "not finished yet");
@@ -3930,6 +3972,58 @@ mod tests {
             }
             other => panic!("an answer must travel as AnswerQuestion, travelled as {other:?}"),
         }
+    }
+
+    /// docs/90 F-264: a provider that asks several questions in cards alone
+    /// (Claude Code) gets the one-at-a-time card and the needs-you banner a
+    /// reported prompt gets: a pick goes on, Back comes back, typed words
+    /// answer too, and the answers leave together, each naming its card.
+    #[gpui::test]
+    fn several_question_cards_are_one_card_a_step_at_a_time(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+        let mut deltas = question_deltas();
+        let card = deltas.remove(1);
+        for at in 0..3 {
+            let mut card = card.clone();
+            if let aui_protocol::Delta::BlockAdded { block: aui_protocol::Block::Question { id, .. }, .. } = &mut card {
+                *id = format!("ask-req-{at}");
+            }
+            deltas.push(card);
+        }
+        vc.update(|_, _| tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("open"));
+        vc.run_until_parked();
+        let showing = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| {
+                let wizards = view.read(cx).rt(cx).wizards();
+                assert!(wizards.len() == 3 && wizards.values().all(|(wizard, _)| wizard.total == 3), "three steps of one card");
+                wizards.into_iter().find(|(_, (_, current))| *current).map(|(id, _)| id)
+            })
+        };
+        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).waiting_on_you()), Some((0, 1)), "one prompt waits");
+        assert_eq!(showing(vc).as_deref(), Some("ask-req-0"));
+        vc.update(|_, cx| view.update(cx, |view, cx| view.select_option("ask-req-0".to_owned(), 1, cx)));
+        assert_eq!(showing(vc).as_deref(), Some("ask-req-1"), "a pick goes on to the next");
+        vc.update(|_, cx| view.update(cx, |view, cx| view.wizard_back("ask-req-1".to_owned(), cx)));
+        assert_eq!(showing(vc).as_deref(), Some("ask-req-0"), "Back shows the one before");
+        vc.update(|_, cx| view.update(cx, |view, cx| view.select_option("ask-req-0".to_owned(), 0, cx)));
+        vc.update(|_, cx| view.update(cx, |view, cx| view.select_option("ask-req-1".to_owned(), 1, cx)));
+        assert!(handle.question_commands().is_empty(), "nothing leaves before the last answer");
+        vc.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.clarify_question("ask-req-2".to_owned(), window, cx);
+                view.clarify.update(cx, |state, cx| state.set_value("somewhere warm", window, cx));
+                view.clarify_question("ask-req-2".to_owned(), window, cx);
+            });
+        });
+        vc.run_until_parked();
+        let sent = handle.question_commands();
+        let [provider::Command::AnswerQuestion { answers, .. }] = &sent[..] else { panic!("one command, drew {sent:?}") };
+        let said: Vec<_> = answers.iter().map(|a| (a.question_id.as_str(), a.selected_label.as_deref().or(a.free_text.as_deref()))).collect();
+        assert_eq!(said, [("ask-req-0", Some("fast")), ("ask-req-1", Some("safe")), ("ask-req-2", Some("somewhere warm"))]);
+        assert_eq!(showing(vc), None, "answered: no step shows while the cards settle");
     }
 
     #[gpui::test]
@@ -6578,6 +6672,186 @@ mod tests {
         });
     }
 
+    /// docs/90 F-267 (Phase 6, B3 live on Muse): a stopped reply keeps its
+    /// words through a reopen whose history has only its "Stopped" row.
+    #[gpui::test]
+    fn a_reopened_stopped_reply_gets_its_words_back(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, MarkerKind, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let marker = || Block::Marker { kind: MarkerKind::TurnCancelled, text: "Stopped".into() };
+        let reply = |id: &str, blocks: Vec<Block>| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
+        let kept = reply("a-1", vec![Block::text("Ink was first"), marker()]);
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![kept.clone()])));
+        let history = vec![
+            Delta::TurnStarted { turn: reply("a-1", vec![marker()]) },
+            Delta::TurnStarted { turn: reply("a-2", vec![Block::text("Done")]) },
+        ];
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: history }).expect("lane open");
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert_eq!(rt.session().expect("session").turns, vec![kept.clone(), reply("a-2", vec![Block::text("Done")])]);
+            assert!(rt.stopped_turns.is_empty(), "used once");
+        });
+    }
+
+    /// docs/90 F-266 (Phase 6, B4 live on Muse): a message sent into a running
+    /// turn shows above the composer until the provider echoes it, and only
+    /// while that turn runs.
+    #[gpui::test]
+    fn a_steered_message_shows_until_the_provider_reads_it(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Delta, Turn, TurnMeta};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let send = |deltas: Vec<Delta>| {
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+        };
+        send(vec![Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }]);
+        vc.run_until_parked();
+        let steer = |vc: &mut gpui::VisualTestContext, words: &str| {
+            vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, cx| rt.steer_text(words.to_owned(), cx))));
+            vc.run_until_parked();
+        };
+        let waiting = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).rt(cx).unread_steers().map(str::to_owned).collect::<Vec<_>>());
+        steer(vc, "use British spelling");
+        steer(vc, "and keep it short");
+        assert_eq!(waiting(vc), ["use British spelling", "and keep it short"]);
+        vc.update(|_, cx| assert!(view.update(cx, |view, cx| view.render_queue(cx).is_some()), "the strip shows them"));
+        send(vec![Delta::TurnStarted {
+            turn: Turn::User { id: "u-1".into(), text: "use British spelling".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None },
+        }]);
+        vc.run_until_parked();
+        assert_eq!(waiting(vc), ["and keep it short"], "the read one is its bubble now");
+        send(vec![Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() }]);
+        vc.run_until_parked();
+        assert!(waiting(vc).is_empty(), "nothing waits on a turn that ended");
+    }
+
+    /// docs/90 F-256 (Phase 6, B2 live): scrolling up while a reply streams
+    /// keeps the place read — the next chunk used to snap the transcript back
+    /// to its end — on a reply longer than the list measures at once and with
+    /// a row added under the reader. Scrolling back to the end follows again.
+    #[gpui::test]
+    fn a_reader_who_scrolls_up_stays_there_while_the_reply_streams(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        use gpui::{ParentElement as _, Styled as _};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let draw = |vc: &mut gpui::VisualTestContext| {
+            vc.run_until_parked();
+            for _ in 0..3 {
+                let shown = view.clone();
+                vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(900.), gpui::px(700.)), move |_, _| gpui::div().size_full().child(shown));
+                vc.run_until_parked();
+            }
+        };
+        let send = |deltas: Vec<Delta>| {
+            tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+        };
+        let assistant = |id: &str| Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } };
+        let para = "A press is a frame, a bed and a screw, and the rest is patience. ".repeat(8) + "\n\n";
+        let text = |words: String, streaming: bool| Block::Text { text: words, streaming };
+        send(vec![assistant("t-1")]);
+        for _ in 0..12 {
+            send(vec![Delta::BlockAdded { turn_id: "t-1".into(), block: text(para.repeat(4), false) }]);
+            draw(vc);
+        }
+        send(vec![Delta::BlockAdded { turn_id: "t-1".into(), block: text(para.repeat(6), true) }]);
+        draw(vc);
+        let top = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).list_state.logical_scroll_top());
+        let at_end = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).at_transcript_end());
+        let pill = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.update(cx, |view, cx| view.render_jump_pill(cx).is_some()));
+        assert!(at_end(vc), "a running reply is read at its end");
+        assert!(!pill(vc), "nothing to jump to from the end");
+        let wheel = |vc: &mut gpui::VisualTestContext, dy: f32| {
+            vc.update(|_, cx| view.update(cx, |view, _| view.push_wheel(gpui::px(dy))));
+        };
+        wheel(vc, 400.0);
+        draw(vc);
+        let read_at = top(vc);
+        assert!(!at_end(vc), "the reader went up");
+        // The gesture lapses; the reply goes on, in its block and in new ones.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        for _ in 0..4 {
+            send(vec![Delta::TextDelta { turn_id: "t-1".into(), block_index: 12, text: para.clone() }]);
+            draw(vc);
+            assert_eq!(top(vc), read_at, "a chunk never moves the reader");
+            assert!(pill(vc), "and the way back is offered while the reply grows (docs/90 F-258)");
+        }
+        send(vec![Delta::BlockAdded { turn_id: "t-1".into(), block: text(para.repeat(3), true) }]);
+        draw(vc);
+        assert_eq!(top(vc), read_at, "a new row under the reader never moves them");
+        assert!(!at_end(vc));
+        // Back down to the end: the reply is followed again.
+        wheel(vc, -40_000.0);
+        draw(vc);
+        assert!(at_end(vc), "back at the end");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        send(vec![Delta::TextDelta { turn_id: "t-1".into(), block_index: 13, text: para.repeat(3) }]);
+        draw(vc);
+        assert!(at_end(vc), "and followed from there");
+        // Sending from further up shows the person their own message (F-263).
+        wheel(vc, 900.0);
+        draw(vc);
+        assert!(!at_end(vc));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        vc.update(|window, cx| view.update(cx, |view, cx| view.dispatch_text("and in one line?".to_owned(), window, cx)));
+        draw(vc);
+        assert!(at_end(vc), "a send goes to the end");
+    }
+
+    /// docs/90 F-262: a search lands on its match, not on the top of the
+    /// long answer the match is in. The answer is above the viewport, so it
+    /// has no height until the first scroll has drawn it.
+    #[gpui::test]
+    fn a_search_lands_on_its_match_deep_in_a_long_answer(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        use gpui::{ParentElement as _, Styled as _};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let draw = |vc: &mut gpui::VisualTestContext| {
+            vc.run_until_parked();
+            for _ in 0..5 {
+                let shown = view.clone();
+                vc.update(|window, cx| view.update(cx, |view, cx| drop(view.render_find_bar(window, cx))));
+                vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(900.), gpui::px(700.)), move |_, _| gpui::div().size_full().child(shown));
+                vc.run_until_parked();
+            }
+        };
+        let para = "A press is a frame, a bed and a screw, and the rest is patience. ".repeat(8) + "\n\n";
+        let answer = |id: &str, text: String| {
+            vec![
+                Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+                Delta::BlockAdded { turn_id: id.into(), block: Block::Text { text, streaming: false } },
+                Delta::TurnFinished { turn_id: id.into(), meta: TurnMeta::default() },
+            ]
+        };
+        let long = format!("{}The needle is here.\n\n{}", para.repeat(20), para.repeat(10));
+        let deltas = [answer("t-1", long), answer("t-2", para.repeat(20)), answer("t-3", para.repeat(20))].concat();
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+        draw(vc);
+        vc.update(|window, cx| view.update(cx, |view, cx| view.seed_find("needle", window, cx)));
+        draw(vc);
+        vc.update(|_, cx| {
+            let view = view.read(cx);
+            let row = view.rows.iter().position(|r| *r == (0, 0)).expect("the answer's row");
+            let drawn = view.list_state.bounds_for_item(row).expect("the answer is on screen");
+            // The match is two thirds of the way down the answer.
+            let at = drawn.top() + drawn.size.height * 0.67;
+            let seen = view.list_state.viewport_bounds();
+            assert!(at > seen.top() && at < seen.bottom(), "the match is on screen: {at:?} in {seen:?}");
+        });
+    }
+
     /// docs/90 5.5 (F-084): the person's Stop on a running turn tells the
     /// window it was theirs (a worker's task stops with it); Stop with no
     /// turn running, and Baaz's own interrupt, say nothing.
@@ -6649,9 +6923,9 @@ mod tests {
         }
     }
 
-    /// docs/90 1.4, F-019 (live, Gate 1): Codex draws nothing of a turn
-    /// until an item completes, so when the person steers, the running turn
-    /// is still empty and their sent bubble already sits below it. The
+    /// docs/90 1.4, F-019 (live, Gate 1): Codex may think a while
+    /// before its first words or work, so when the person steers, the running
+    /// turn is still empty and their sent bubble already sits below it. The
     /// steer's echo moves the empty turn below the steer, and the answer
     /// Codex then finishes lands after the steer — not above it.
     #[gpui::test]
@@ -7519,6 +7793,41 @@ mod tests {
             assert!(!view.rt(cx).saving_memories());
             assert!(view.rt(cx).pending_optimistic.is_empty(), "no bubble left waiting");
         });
+    }
+
+    /// docs/90 F-268 (Phase 6, B8 live on Muse): a plan asked for while
+    /// another turn runs waits for a turn of its own, and one queued behind
+    /// the tail is still a plan: both end on the plan card.
+    #[gpui::test]
+    fn a_plan_asked_for_before_the_last_turn_ended_is_still_a_plan(cx: &mut gpui::TestAppContext) {
+        // Its own state: the shown words are kept by session and turn id.
+        let _sandbox = crate::providers::TestEnvSandbox::enter("plan-before-turn-end");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        handle.queue_while_open();
+        let (view, tx) = open_recording_view(vc, "s-1", "muse", adapter);
+        let ask = |vc: &mut gpui::VisualTestContext, words: &str| {
+            vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.submit_or_steer(words.to_owned(), cx))));
+            vc.run_until_parked();
+            drain_recording(&view, &tx, vc);
+        };
+        muse_reply_whole(vc, &view, &tx);
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan = true));
+        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).enter_hint()), Some("\u{23ce} queues for the next turn"));
+        ask(vc, "plan one");
+        assert!(handle.commands_of("steer-input").is_empty(), "a plan is not added to the running turn");
+        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).held.len()), 1, "it waits in the strip");
+        handle.complete_open_turn();
+        drain_recording(&view, &tx, vc);
+        assert_eq!(submitted_texts(&handle).len(), 2, "and goes out as its own turn");
+        drain_recording(&view, &tx, vc);
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).plan_turns.len(), 1, "a plan turn"));
+        // The reply is whole and Muse saves memories: a second one queues.
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.submit_on_provider("plan two".to_owned(), cx))));
+        vc.run_until_parked();
+        drain_recording(&view, &tx, vc);
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).plan_turns.len(), 2, "both are plans"));
     }
 
     // ------------------------------------- task 4.1: the layout global

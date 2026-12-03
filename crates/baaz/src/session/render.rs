@@ -54,6 +54,29 @@ impl gpui::Render for SessionView {
     }
 }
 
+/// docs/90 F-266: a message sent into the running turn, until the provider
+/// reads it: the queued row's look, with nothing to press (it has left).
+fn sent_row(at: usize, text: &str, cx: &gpui::App) -> AnyElement {
+    let p = cx.aui().colors;
+    h_flex()
+        .id(("sent-steer", at))
+        .role(gpui::Role::Status)
+        .aria_label(format!("Sent, not read yet: {text}"))
+        .w_full()
+        .h(aui_tokens::Metrics::active().control)
+        .gap(px(scale::SP_3))
+        .px(px(scale::SP_4))
+        .rounded(px(scale::SP_2))
+        .border_1()
+        .border_color(p.line)
+        .bg(p.surface_1)
+        .ui(TextRole::Caption)
+        .text_color(p.ink)
+        .child(div().flex_none().text_color(p.fg_muted).child("Sent, not read yet"))
+        .child(div().flex_1().min_w(px(0.0)).truncate().child(text.replace('\n', " ")))
+        .into_any_element()
+}
+
 impl SessionView {
     // ----------------------------------------------------------------- render
 
@@ -169,7 +192,7 @@ impl SessionView {
     /// band, the signed-out banner included; the session's own stack floats
     /// right above that and reports its height.
     pub fn render_jump_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.list_state.is_scrolled_to_end().unwrap_or(true) || self.cached_turns.is_empty() || self.runtime.read(cx).waiting_on_you().is_some() {
+        if self.at_transcript_end() || self.cached_turns.is_empty() || self.runtime.read(cx).waiting_on_you().is_some() {
             return None;
         }
         let jump = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.jump_list(super::ListJump::Tail, cx));
@@ -812,7 +835,15 @@ impl SessionView {
             // what the list was last synced to; everything before it is
             // unchanged and stays measured.
             let same = same_rows;
-            let from: usize = counts.iter().take(same).map(|(_, n)| n).sum();
+            let mut from: usize = counts.iter().take(same).map(|(_, n)| n).sum();
+            // A turn that only gained rows keeps the ones it had: replacing
+            // the row a reader stands in throws them to the turn's top
+            // (F-256). Visible rows are laid out afresh every frame anyway.
+            if let (Some((id, rows)), Some((old_id, old_rows))) = (counts.get(same), self.synced_counts.get(same)) {
+                if id == old_id && rows > old_rows {
+                    from += old_rows;
+                }
+            }
             self.list_len = count;
             self.synced_counts.truncate(same);
             self.synced_counts.extend_from_slice(&counts[same..]);
@@ -846,7 +877,10 @@ impl SessionView {
         // Tail-follow re-engages only at the end, and never under a gesture:
         // a downward flick the reader started stays theirs until it lapses.
         // A swallowed `follow` is re-raised by the next fold change.
-        if std::mem::take(&mut self.follow) && !gesture && self.list_state.is_scrolled_to_end().unwrap_or(true) {
+        // Where the list stood before this sync (`transcript_list` reads it
+        // first): a splice above leaves rows of unknown height, and asking
+        // after it reads every reader as at the end (F-256).
+        if std::mem::take(&mut self.follow) && !gesture && self.at_end_before {
             self.list_state.scroll_to_end();
         }
     }
@@ -863,7 +897,7 @@ impl SessionView {
     /// only `reset_with_uniform_height` can hint at all. Per-kind estimates
     /// would need a gpui fork, which the round rules out.
     fn rehint_rows(&mut self, count: usize) {
-        let at_end = self.list_state.is_scrolled_to_end().unwrap_or(true);
+        let at_end = self.at_end_before;
         let top = self.list_state.logical_scroll_top();
         self.list_state.reset_with_uniform_height(count, px(ROW_HEIGHT_HINT));
         if at_end {
@@ -924,7 +958,7 @@ impl SessionView {
     /// for the same deferred draw: it runs in a render, and a cached column
     /// is rendered only when something asks.
     pub(super) fn note_end_after_layout(&mut self, cx: &mut Context<Self>) {
-        if self.rehint || self.list_state.is_scrolled_to_end().unwrap_or(true) != self.at_end_before {
+        if self.rehint || self.at_transcript_end() != self.at_end_before {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = view.update(cx, |_, cx| cx.notify());
@@ -944,7 +978,7 @@ impl SessionView {
         // event made inside it would ride the same lost-effect path as an
         // in-draw notify).
         let was_at_end = self.at_end_before;
-        self.at_end_before = self.list_state.is_scrolled_to_end().unwrap_or(true);
+        self.at_end_before = self.at_transcript_end();
         if self.at_end_before && !was_at_end && !self.runtime.read(cx).loading_history {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
@@ -2053,7 +2087,9 @@ impl SessionView {
                 .w_full()
                 .px(px(TRANSCRIPT_PAD_X))
                 .pb(px(scale::SP_4))
-                .child(centred(row))
+                // The transcript scrolls under this row: its words never mix
+                // with the line's.
+                .child(centred(div().w_full().bg(cx.aui().colors.surface_1).child(row)))
                 .into_any_element(),
         )
     }
@@ -2420,7 +2456,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// a card the reader is already reading is noise.
     pub(super) fn render_needs_you(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (approvals, questions) = self.runtime.read(cx).waiting_on_you()?;
-        let at_tail = self.list_state.is_scrolled_to_end().unwrap_or(true);
+        let at_tail = self.at_transcript_end();
         // A card with its field open is the one being answered: the reader
         // is at it, and the band would only cover its send row.
         if at_tail || self.card_field_open() {
@@ -2449,11 +2485,13 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
 
     /// The queued strip: exactly what `SideState::queued` holds, in server
     /// order, then the messages Baaz holds for the next turn (docs/90 7.3).
+    /// Above them, what was sent into the running turn and is not read yet.
     pub(super) fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let side = self.runtime.read(cx).store.side();
         let held = &self.runtime.read(cx).held;
+        let sent: Vec<AnyElement> = self.runtime.read(cx).unread_steers().enumerate().map(|(at, text)| sent_row(at, text, cx)).collect();
         // A tail send's row is drawn as its bubble instead.
-        if held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).tail_queued.contains_key(&q.turn_id)) {
+        if sent.is_empty() && held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).tail_queued.contains_key(&q.turn_id)) {
             return None;
         }
         let editing = self.runtime.read(cx).unqueueing.clone();
@@ -2506,9 +2544,15 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 .w_full()
                 .px(px(TRANSCRIPT_PAD_X))
                 .pb(px(scale::SP_3))
-                .child(centred(queue_strip("queue", rows).on_intent(move |id, i, window, cx| {
-                    intent(&(id.clone(), i), window, cx)
-                })))
+                .child(centred(
+                    v_flex()
+                        .w_full()
+                        .gap(px(scale::SP_2))
+                        .children(sent)
+                        .when(!rows.is_empty(), |strip| {
+                            strip.child(queue_strip("queue", rows).on_intent(move |id, i, window, cx| intent(&(id.clone(), i), window, cx)))
+                        }),
+                ))
                 .into_any_element(),
         )
     }

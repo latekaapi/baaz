@@ -17,7 +17,7 @@
 //! enter presence never lands on the same frame twice.
 
 use aui::feedback::ToastKind;
-use aui::keys::Cancel;
+use aui::keys::{Cancel, Confirm};
 use aui::nav::{view_menu, MenuRow};
 use aui::overlay::{
     anchored_menu, dialog, popover_layer, DialogKind, MenuAlign, MenuSide,
@@ -193,6 +193,14 @@ impl DialogView {
                 .key_context(aui::keys::MENU_CONTEXT)
                 .track_focus(&self.focus)
                 .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(gpui::DismissEvent)))
+                // ⏎ presses the only button there is (F-261). A dialog that
+                // would do something waits for its own button, and an error
+                // that came up while the person typed is not closed unread.
+                .on_action(cx.listener(|this, _: &Confirm, _, cx| {
+                    if this.dialog.action == DialogAction::Dismiss && this.dialog.kind == aui::overlay::DialogKind::Info {
+                        cx.emit(gpui::DismissEvent);
+                    }
+                }))
                 .child(card),
         )
         .into_any_element()
@@ -319,6 +327,16 @@ impl Harness {
             })
             .keep(pressed);
         self.push_overlay_view(entry, &view, cx);
+        // A modal takes the keyboard: left in the composer, what the person
+        // typed went to a field they could not reach and Return sent it
+        // (F-261). In Browse the panel that hosts it takes it itself.
+        if !self.modal_overlay_wanted(cx) {
+            self.run_on_main(cx, |this, window, cx| {
+                if let Some(focus) = this.dialog_focus(cx) {
+                    window.focus(&focus, cx);
+                }
+            });
+        }
     }
 
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
@@ -2568,6 +2586,22 @@ mod tests {
         vc.run_until_parked();
         assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).dialog().is_none()), "the second Escape closed the dialog");
         assert!(composer_focused(vc, &view), "the dialog gave the keyboard back to the composer");
+        // ⏎ presses the only button a dialog like this has, and no other's.
+        let shown = |vc: &mut gpui::VisualTestContext, action| {
+            vc.update(|_, cx| baaz.update(cx, |h, cx| {
+                let dialog = crate::overlays::Dialog { title: "Status".into(), detail: "Fine.".into(), kind: aui::overlay::DialogKind::Info, primary: "Done", action, archive_target: None };
+                h.set_dialog(cx, dialog);
+            }));
+            vc.run_until_parked();
+            let focus = vc.update(|_, cx| baaz.read(cx).dialog_focus(cx)).expect("the dialog is up");
+            assert!(vc.update(|window, _| focus.is_focused(window)), "the dialog has the keyboard");
+            vc.simulate_keystrokes("enter");
+            vc.run_until_parked();
+            vc.update(|_, cx| baaz.read(cx).overlays.read(cx).dialog().is_some())
+        };
+        assert!(!shown(vc, DialogAction::Dismiss), "Return pressed Done");
+        assert!(composer_focused(vc, &view), "and the composer has the keyboard again");
+        assert!(shown(vc, DialogAction::ClearHistory), "Return never confirms an action");
         restore_state(state);
     }
 

@@ -248,7 +248,10 @@ impl Harness {
                 });
                 // `/usage` is a person asking; take the reading again behind
                 // the dialog rather than serving a cache they just doubted.
-                self.probe_tier(true, cx);
+                // Only where the plan line is this provider's (F-260).
+                if provider.has(provider::ProviderTrait::BillingTier) {
+                    self.probe_tier(true, cx);
+                }
             }
             // The hold's "Check again" (docs/85 11.6): the provider with a
             // billing tier re-runs its probe; any other re-reads its sign-in.
@@ -378,8 +381,14 @@ impl Harness {
                 }));
             }
             SessionEvent::ToggleEmpty => {
-                self.session_list.update(cx, |list, _| list.show_empty = !list.show_empty);
+                let shown = self.session_list.update(cx, |list, _| {
+                    list.show_empty = !list.show_empty;
+                    list.show_empty
+                });
                 self.invalidate_list(cx);
+                // With none to show the sidebar looks the same either way.
+                let word = if shown { "Empty sessions are shown" } else { "Empty sessions are hidden" };
+                self.overlays.update(cx, |overlays, cx| overlays.toast(word, "Type /empty again to switch back.", cx));
             }
             SessionEvent::Resume => self.open_palette(PaletteKind::Resume, cx),
             SessionEvent::ForkPicker => self.open_palette(PaletteKind::Fork, cx),

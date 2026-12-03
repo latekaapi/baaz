@@ -671,6 +671,22 @@ pub fn thread_goal_clear_request(id: u64, thread_id: &str) -> Value {
     json!({"id": id, "method": "thread/goal/clear", "params": {"threadId": thread_id}})
 }
 
+/// The `thread/inject_items` call giving a stopped reply back to the thread
+/// as the assistant message it was (docs/90 F-257; probed live,
+/// `docs/90-evidence/p6/probes/codex_inject_partial.py`: with it "continue
+/// from where you stopped" goes on at the next word, without it Codex starts
+/// over; `thread/resume` lists no item for it). Nobody waits for the answer.
+fn cut_off_request(thread_id: &str, words: &str) -> Value {
+    json!({
+        "id": format!("baaz-cut-off-{}", provider::new_request_id()),
+        "method": "thread/inject_items",
+        "params": {
+            "threadId": thread_id,
+            "items": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": words}]}],
+        }
+    })
+}
+
 /// The `turn/interrupt` call stopping the named turn.
 pub fn turn_interrupt_request(id: u64, thread_id: &str, turn_id: &str) -> Value {
     json!({
@@ -1409,9 +1425,16 @@ impl RunningChild {
                         }
                     }
                     let Ok(mut fold) = pump_fold.lock() else { return Flow::Stop };
-                    step_line(&mut fold, &line, &mut |event| {
+                    let mut events = Vec::new();
+                    step_line(&mut fold, &line, &mut |event| events.push(event));
+                    // Before the app hears the turn ended: whatever it sends
+                    // next comes after these words.
+                    if let Some((thread_id, words)) = fold.take_cut_off() {
+                        let _ = write_value(&pump_stdin, &cut_off_request(&thread_id, &words), None);
+                    }
+                    for event in events {
                         let _ = pump_events.send(event);
-                    });
+                    }
                 }
             }
             Flow::Continue

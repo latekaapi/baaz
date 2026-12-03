@@ -27,6 +27,18 @@
 
 use super::*;
 
+/// One message steered into a turn, not read by the provider yet.
+pub(super) struct UnreadSteer {
+    /// The command it went out on.
+    pub(super) command_id: String,
+    /// The turn it went to.
+    pub(super) turn_id: String,
+    /// The words as the person sees them.
+    pub(super) shown: String,
+    /// The words as they were sent, which a provider may echo instead.
+    pub(super) wire: String,
+}
+
 /// One session's model and its provider lane. See the module doc.
 pub struct SessionRuntime {
     /// The session id this runtime follows.
@@ -103,6 +115,15 @@ pub struct SessionRuntime {
     /// held by this runtime only — dropped with it (delete, archive), never
     /// copied to a fork, emptied when the session is handed off.
     pub(super) held: Vec<super::HeldSend>,
+    /// docs/90 F-266: messages steered into the running turn the provider has
+    /// not read yet. It echoes one only when it next pauses, so until then the
+    /// strip above the composer is the only sign of it. Rule 10: per session,
+    /// held by this runtime only; a turn that ends takes its own with it.
+    pub(super) unread_steers: Vec<UnreadSteer>,
+    /// docs/90 F-267: the stopped replies Baaz kept, for a reopened history
+    /// that comes back without their words
+    /// ([`SessionRuntime::restore_stopped_turns`]). Emptied as they are used.
+    pub(crate) stopped_turns: Vec<aui_protocol::Turn>,
     /// docs/90 10.4: what each `!` line Baaz ran since the last message
     /// printed, for the next message to carry
     /// ([`Self::take_shell_notes`]). Rule 10: per session, held by this
@@ -287,8 +308,9 @@ pub struct SessionRuntime {
     pub(super) plan: bool,
     /// The approval mode plan mode displaced, restored on Accept or Reject.
     pub(super) plan_previous_mode: Option<PermissionMode>,
-    /// The turn started in plan mode, whose reply becomes a `Block::Plan`.
-    pub(super) plan_turn: Option<String>,
+    /// The turns sent in plan mode, whose replies become a `Block::Plan`
+    /// each: one may wait behind another's tail.
+    pub(super) plan_turns: HashSet<String>,
     /// Monotonic id source for the client-authored plan turns.
     pub(super) plan_seq: u64,
     /// Images waiting to go out with the next turn.
@@ -541,6 +563,8 @@ impl SessionRuntime {
             submitting: false,
             pending_optimistic: Vec::new(),
             held: Vec::new(),
+            unread_steers: Vec::new(),
+            stopped_turns: Vec::new(),
             shell_notes: Vec::new(),
             own_asks: Default::default(),
             reply_done: None,
@@ -592,7 +616,7 @@ impl SessionRuntime {
             effort: None,
             plan: false,
             plan_previous_mode: None,
-            plan_turn: None,
+            plan_turns: HashSet::new(),
             plan_seq: 0,
             images: Vec::new(),
             image_seq: 0,

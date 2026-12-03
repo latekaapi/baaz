@@ -77,7 +77,8 @@ impl SessionRuntime {
         // The side's pending approvals and the taps the lane parked can name
         // the same approval (Muse sends both): count each id once.
         let side = self.store.side();
-        let questions = side.pending_prompts.len();
+        // Cards that are the whole prompt count as the one prompt they are.
+        let questions = side.pending_prompts.len() + usize::from(!self.carded_questions().is_empty());
         let mut ids: HashSet<&str> = side.pending_approvals.keys().map(String::as_str).collect();
         let external = self.external_approvals.pending();
         ids.extend(external.iter().map(|approval| approval.id.as_str()));

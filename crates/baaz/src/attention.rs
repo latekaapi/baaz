@@ -341,7 +341,10 @@ impl Harness {
         let visible = self.visible_sessions(cx);
         let order: Vec<String> = waiting(visible.iter()).into_iter().map(|row| row.id.clone()).collect();
         let current = self.active_id(cx);
-        let Some(next) = next_waiting(&order, current.as_deref()) else { return };
+        let Some(next) = next_waiting(&order, current.as_deref()) else {
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Nothing needs you", "No session is waiting for an answer.", cx));
+            return;
+        };
         if crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse {
             self.set_mode(crate::layout::Mode::Sessions, window, cx);
         }

@@ -581,7 +581,7 @@ pub struct ClaudeFold {
     todo_tool_ids: HashSet<String>,
     /// `AskUserQuestion` tool uses held back from the transcript: the live
     /// question cards say it. Tool-use id → (turn id, input), so a call that
-    /// never got cards (a stored history) still draws its tool card at the
+    /// never got cards (a stored history) draws its settled questions at the
     /// result.
     ask_tool_uses: HashMap<String, (String, serde_json::Value)>,
     /// Tool-use ids whose questions got live cards.
@@ -1782,7 +1782,7 @@ impl ClaudeFold {
         for ask in over {
             for (index, question) in ask.questions.iter().enumerate().filter(|(index, _)| !ask.answers.contains_key(index)) {
                 let answer = aui_protocol::Answer { selected: Vec::new(), other: Some(provider::facts::QUESTION_STOPPED_TEXT.to_owned()) };
-                let card = ask_block(&ask.request, index, question, Some(answer));
+                let card = ask_block(&ask.request.request_id, index, question, Some(answer));
                 self.builder.question_answered(&ask_block_id(&ask.request.request_id, index), card);
             }
         }
@@ -1997,7 +1997,17 @@ impl ClaudeFold {
             if self.carded_asks.remove(&result.tool_use_id) {
                 return;
             }
-            // No live cards (a stored history): the plain tool card, settled.
+            // No live cards (a stored history): the questions as they were
+            // answered, skipped or stopped (docs/90 F-265).
+            let questions = ask_questions(&input);
+            if !questions.is_empty() {
+                let answers = stored_answers(&questions, result);
+                for (index, (question, answer)) in questions.iter().zip(answers).enumerate() {
+                    let id = ask_block_id(&result.tool_use_id, index);
+                    self.builder.question_raised(&turn_id, &id, ask_block(&result.tool_use_id, index, question, Some(answer)));
+                }
+                return;
+            }
             self.add_tool_site(&turn_id, &result.tool_use_id, ASK_TOOL, &input);
             return self.apply_result(result);
         }
@@ -2404,7 +2414,7 @@ impl ClaudeFold {
         let turn_id = self.control_turn(&request.request_id);
         for (index, question) in questions.iter().enumerate() {
             let id = ask_block_id(&request.request_id, index);
-            self.builder.question_raised(&turn_id, &id, ask_block(request, index, question, None));
+            self.builder.question_raised(&turn_id, &id, ask_block(&request.request_id, index, question, None));
         }
         self.carded_asks.insert(request.tool_use_id.clone());
         self.asks.push(AskPrompt { request: request.clone(), questions, answers: BTreeMap::new() });
@@ -2444,7 +2454,7 @@ impl ClaudeFold {
             AskReply::Text(words) => (words.clone(), aui_protocol::Answer { selected: Vec::new(), other: Some(words) }),
         };
         ask.answers.insert(index, text);
-        let card = ask_block(&ask.request, index, &question, Some(answer));
+        let card = ask_block(&ask.request.request_id, index, &question, Some(answer));
         let mut step = AskStep::default();
         if ask.answers.len() == ask.questions.len() {
             let ask = self.asks.remove(at);
@@ -2475,7 +2485,7 @@ impl ClaudeFold {
         let ask = self.asks.remove(at);
         for (index, question) in ask.questions.iter().enumerate() {
             let answer = aui_protocol::Answer::default();
-            let card = ask_block(&ask.request, index, question, Some(answer));
+            let card = ask_block(&ask.request.request_id, index, question, Some(answer));
             self.builder.question_answered(&ask_block_id(&ask.request.request_id, index), card);
         }
         let line = Some(crate::frame::encode_control_deny(&ask.request.request_id, message));
@@ -2605,6 +2615,35 @@ pub fn ask_questions(input: &serde_json::Value) -> Vec<AskQuestion> {
         .unwrap_or_default()
 }
 
+/// What a stored `AskUserQuestion` result says the person did, one answer per
+/// question. The CLI reads the answers back as `"<question>"="<answer>"`,
+/// comma separated; a refused call was skipped on the card, or stopped under
+/// it when the CLI's own refusal is there instead of Baaz's.
+fn stored_answers(questions: &[AskQuestion], result: &ToolResult) -> Vec<aui_protocol::Answer> {
+    if result.is_error {
+        let stopped = result.text.starts_with("The user doesn't want to proceed");
+        let other = stopped.then(|| provider::facts::QUESTION_STOPPED_TEXT.to_owned());
+        return questions.iter().map(|_| aui_protocol::Answer { selected: Vec::new(), other: other.clone() }).collect();
+    }
+    let marks: Vec<String> = questions.iter().map(|question| format!("\"{}\"=\"", question.text)).collect();
+    questions
+        .iter()
+        .zip(&marks)
+        .map(|(question, mark)| {
+            let Some(from) = result.text.find(mark.as_str()).map(|at| at + mark.len()) else { return aui_protocol::Answer::default() };
+            let rest = &result.text[from..];
+            let next = marks.iter().filter_map(|mark| rest.find(&format!("\", {mark}"))).min();
+            let words = &rest[..next.or_else(|| rest.rfind("\". ")).or_else(|| rest.rfind('"')).unwrap_or(rest.len())];
+            let pick = |label: &str| question.options.iter().position(|(option, _)| option == label);
+            let picked = pick(words).map(|at| vec![at]).or_else(|| words.split(", ").map(pick).collect());
+            match picked {
+                Some(selected) => aui_protocol::Answer { selected, other: None },
+                None => aui_protocol::Answer { selected: Vec::new(), other: Some(words.to_owned()) },
+            }
+        })
+        .collect()
+}
+
 /// What the person gave for one question card.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AskReply {
@@ -2624,9 +2663,9 @@ pub struct AskStep {
 }
 
 /// One question card of an `AskUserQuestion` call.
-fn ask_block(request: &ApprovalRequest, index: usize, question: &AskQuestion, answer: Option<aui_protocol::Answer>) -> Block {
+fn ask_block(request_id: &str, index: usize, question: &AskQuestion, answer: Option<aui_protocol::Answer>) -> Block {
     Block::Question {
-        id: ask_block_id(&request.request_id, index),
+        id: ask_block_id(request_id, index),
         header: question.header.clone(),
         prompt: question.text.clone(),
         subtitle: String::new(),
@@ -6717,31 +6756,45 @@ mod tests {
         assert_eq!(fold.pending_asks().len(), 2);
     }
 
-    /// A stored history has no control request, so no cards: the call keeps
-    /// its plain tool card, settled by its result.
+    /// docs/90 F-265: a stored history has no control request. The call comes
+    /// back as the questions and what the person did with them, never a tool
+    /// card with nothing on it.
     #[test]
-    fn an_ask_without_live_cards_keeps_its_tool_card() {
+    fn a_stored_ask_comes_back_as_its_answered_questions() {
         let mut fold = ClaudeFold::new();
         let mut blocks = Vec::new();
-        let mut updated = 0;
         for line in fixture_lines("ask-user-question.jsonl") {
             if line.contains("\"control_request\"") || line.contains("\"control_response\"") {
                 continue;
             }
             step_line(&mut fold, &line, &mut |event| {
                 if let ProviderEvent::Deltas { deltas, .. } = event {
-                    for delta in deltas {
-                        match delta {
-                            Delta::BlockAdded { block, .. } => blocks.push(block),
-                            Delta::BlockUpdated { .. } => updated += 1,
-                            _ => {}
-                        }
-                    }
+                    blocks.extend(deltas.into_iter().filter_map(|delta| match delta {
+                        Delta::BlockAdded { block, .. } => Some(block),
+                        _ => None,
+                    }));
                 }
             });
         }
-        assert!(matches!(&blocks[0], Block::Generic { kind, .. } if kind == ASK_TOOL), "{blocks:?}");
-        assert!(updated >= 1, "the result settles the card");
+        assert!(
+            matches!(&blocks[0], Block::Question { prompt, answer: Some(answer), .. } if prompt == "Which colour do you prefer?" && answer.selected == [1]),
+            "{blocks:?}"
+        );
+        assert!(fold.pending_asks().is_empty(), "nothing waits");
+
+        let questions = ask_questions(&serde_json::json!({ "questions": two_questions() }));
+        let result = |text: &str, is_error| ToolResult { tool_use_id: "t".into(), text: text.into(), is_error, detail: None };
+        let read = |text: &str, is_error| stored_answers(&questions, &result(text, is_error));
+        let answers = read(
+            "Your questions have been answered: \"Which database?\"=\"a \"fast\" one, small\", \"Which extras?\"=\"Auth, Search\". You can now continue with these answers in mind.",
+            false,
+        );
+        assert_eq!(answers[0].other.as_deref(), Some("a \"fast\" one, small"));
+        assert_eq!(answers[1].selected, [0, 1]);
+        let skipped = read("The person skipped this.", true);
+        assert!(skipped.iter().all(|answer| *answer == aui_protocol::Answer::default()), "{skipped:?}");
+        let stopped = read("The user doesn't want to proceed with this tool use.", true);
+        assert!(stopped.iter().all(|answer| answer.other.as_deref() == Some(provider::facts::QUESTION_STOPPED_TEXT)), "{stopped:?}");
     }
 
     /// The live record (claude 2.1.276, 7 Nov 2026, `ask-user-question.jsonl`):

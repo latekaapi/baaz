@@ -153,7 +153,10 @@ impl LibraryPage {
 
     fn start_rename(&mut self, id: i64, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
-        field.update(cx, |field, cx| field.set_value(title.to_owned(), window, cx));
+        field.update(cx, |field, cx| {
+            field.set_value(title.to_owned(), window, cx);
+            field.select_all(window, cx);
+        });
         let commit = cx.subscribe(&field, move |this: &mut Self, field, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 let title = field.read(cx).value().trim().to_owned();

@@ -37,6 +37,9 @@ struct ProviderOpen {
     /// a fresh copy (docs/85 11.1): the view shows these, and the provider
     /// resumed without sending history.
     stored_turns: Option<Vec<aui_protocol::Turn>>,
+    /// The stopped replies Baaz kept (docs/90 F-267), when the provider
+    /// sends the history itself: it may not have their words.
+    stopped_turns: Vec<aui_protocol::Turn>,
     /// The model a fresh open started its thread on, for a provider whose
     /// thread takes its model at its start
     /// ([`provider::ProviderTrait::ModelAtThreadStart`]): the landing notes
@@ -130,7 +133,7 @@ fn provider_open_work(
             title,
             epoch,
             lease_held: false,
-            stored_turns: None,
+            stored_turns: None, stopped_turns: Vec::new(),
             fresh_thread_model,
             origin: None,
             resumed_in: None,
@@ -478,7 +481,7 @@ impl Harness {
             #[cfg(feature = "probe")]
             #[cfg(test)]
             let (provider, events) = conn::gate_sync(provider);
-            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, stored_turns: None, fresh_thread_model: None, origin: None, resumed_in: Some(mode) })
+            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, stored_turns: None, stopped_turns: Vec::new(), fresh_thread_model: None, origin: None, resumed_in: Some(mode) })
         };
         self.run_open(inline, work, move |this, result, window, cx| match result {
             Ok(open) => {
@@ -556,7 +559,7 @@ impl Harness {
     /// row, and the centre pane with the composer focused — so it becomes
     /// the visible session.
     fn finish_provider_open(&mut self, open: ProviderOpen, window: &mut Window, cx: &mut Context<Self>) {
-        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, stored_turns, fresh_thread_model, origin, resumed_in } =
+        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, stored_turns, stopped_turns, fresh_thread_model, origin, resumed_in } =
             open;
         // Last ask wins: an earlier open finishing after a newer one was
         // asked for never steals focus or the send — its child is shut
@@ -632,6 +635,7 @@ impl Harness {
         // history (Muse) attached without it: an existing session's turns
         // page in now.
         let from_store = stored_turns.is_some();
+        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.stopped_turns = stopped_turns));
         if let Some(turns) = stored_turns {
             crate::baaz_log!("reopen from the transcript store: session={session_id} turns={}", turns.len());
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.load_stored_turns(turns, cx)));
@@ -1382,6 +1386,10 @@ impl Harness {
                 // Baaz's own store first (docs/85 11.1): a fresh copy is
                 // shown as it is and the provider resumes without history.
                 let stored_turns = crate::transcripts::kept_if_fresh(&state, &record.provider, &record.session_id, muse_stamp);
+                let stopped_turns = match stored_turns {
+                    Some(_) => Vec::new(),
+                    None => crate::transcripts::stopped_turns(&state, &record.provider, &record.session_id),
+                };
                 crate::log::trace_mark(if stored_turns.is_some() { "reopen from store" } else { "reopen from provider" });
                 let (session_id, lease_held) =
                     match crate::provider_sessions::send_resume(&provider, &record, &provider::new_request_id(), Some(mode), env, stored_turns.is_some()) {
@@ -1416,6 +1424,7 @@ impl Harness {
                     epoch,
                     lease_held,
                     stored_turns,
+                    stopped_turns,
                     fresh_thread_model: None,
                     origin: recorded_origin(&state, &record.session_id),
                     resumed_in: (!lease_held).then_some(mode),
@@ -1658,7 +1667,7 @@ impl Harness {
                     title,
                     epoch,
                     lease_held: false,
-                    stored_turns: None,
+                    stored_turns: None, stopped_turns: Vec::new(),
                     fresh_thread_model: None,
                     origin: Some(landing),
                     resumed_in: Some(mode),

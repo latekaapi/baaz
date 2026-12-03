@@ -81,6 +81,7 @@ impl SessionView {
         if let Some(command) = text.strip_prefix('!') {
             let command = command.trim().to_owned();
             if !command.is_empty() {
+                self.jump_list(super::ListJump::Tail, cx);
                 if crate::providers::offers(provider_kind, provider::Capability::SessionShell) {
                     self.runtime.update(cx, |rt, cx| rt.run_user_shell(command, cx));
                 } else {
@@ -98,6 +99,9 @@ impl SessionView {
             self.run_command_with(command, argument.to_owned(), window, cx);
             return;
         }
+        // The person's own words are where they look next, wherever they
+        // were reading (docs/90 F-263).
+        self.jump_list(super::ListJump::Tail, cx);
         // docs/85 15.1: a clear end in the message sets a goal, a typed
         // `/goal` is one.
         self.runtime.update(cx, |rt, cx| rt.send_with_goal(text, cx));
@@ -278,7 +282,7 @@ impl SessionRuntime {
         let quoted = quoted_prompt(&self.quotes, &typed);
         // Only a plan skill is reached through the prompt; a native plan
         // mode is the provider's own state, and the words go as typed.
-        let skill_plan = self.plan && self.plan_support() == provider::PlanMode::Skill;
+        let skill_plan = self.asks_for_a_plan();
         let model_text = if skill_plan { plan::prefix(&quoted) } else { quoted };
         // Undo (docs/82 6.4): what the person put back since the last
         // message rides this one's wire text — after it, through the one
@@ -349,7 +353,7 @@ impl SessionRuntime {
         self.pending_optimistic.push(PendingOptimistic { id: optimistic_id.clone(), text: text.clone() });
         // Only a plan skill's reply becomes a plan card: a native plan mode
         // presents its plan through the provider's own approval.
-        let planning = self.plan && self.plan_support() == provider::PlanMode::Skill;
+        let planning = self.asks_for_a_plan();
         // A send while the reply is done but the turn still open (Muse
         // saving memories): the provider queues it behind the tail, and its
         // bubble stands from now on, so nothing looks lost.
@@ -378,6 +382,9 @@ impl SessionRuntime {
         cx: &mut Context<Self>,
     ) {
         crate::log::send_mark("ack");
+        if let (true, Ok(provider::Ack::TurnAccepted { turn_id, queued: true })) = (planning, &result) {
+            self.plan_turns.insert(turn_id.clone());
+        }
         match result {
             // Queued behind a finished reply's tail: the turn reads done, so
             // the words read sent — the bubble stays (no queue-strip row)
@@ -419,7 +426,7 @@ impl SessionRuntime {
                     turn_id: turn_id.clone(),
                 });
                 if planning {
-                    self.plan_turn = Some(turn_id);
+                    self.plan_turns.insert(turn_id);
                 }
             }
             Ok(_) => {
@@ -490,9 +497,10 @@ impl SessionRuntime {
         // tail) is not a turn to steer: the send queues behind the tail as
         // before (`submit_on_provider`'s tail path).
         if self.running.is_some() && !self.saving_memories() {
+            let words_only = !self.carries_a_message() && self.quotes.is_empty();
             match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
-                provider::CapabilityState::Native => return self.steer_text(text, cx),
-                provider::CapabilityState::Emulated { .. } if !self.carries_a_message() && self.quotes.is_empty() => {
+                provider::CapabilityState::Native if !self.asks_for_a_plan() => return self.steer_text(text, cx),
+                provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } if words_only => {
                     self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text });
                     cx.emit(SessionEvent::DraftChanged);
                     cx.emit(RuntimeEvent::TurnChanged);
@@ -504,6 +512,13 @@ impl SessionRuntime {
         self.submit(text, cx);
     }
 
+    /// docs/90 F-268: plan mode through a plan skill is asked for in the
+    /// message itself and answered with the plan card, so it needs a turn of
+    /// its own: what is sent while another runs waits for it.
+    fn asks_for_a_plan(&self) -> bool {
+        self.plan && self.plan_support() == provider::PlanMode::Skill
+    }
+
     /// docs/90 7.3: what ⏎ does now, said in the empty composer while a turn
     /// runs — `None` when nothing runs (the provider's own placeholder).
     pub(crate) fn enter_hint(&self) -> Option<&'static str> {
@@ -511,8 +526,8 @@ impl SessionRuntime {
             return None;
         }
         match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
-            provider::CapabilityState::Native => Some("\u{23ce} adds to this turn"),
-            provider::CapabilityState::Emulated { .. } => Some("\u{23ce} queues for the next turn"),
+            provider::CapabilityState::Native if !self.asks_for_a_plan() => Some("\u{23ce} adds to this turn"),
+            provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } => Some("\u{23ce} queues for the next turn"),
             _ => None,
         }
     }
@@ -631,21 +646,26 @@ impl SessionRuntime {
         let wire = quoted_prompt(&quotes, &self.mention_text(&text));
         self.remember_command(&command_id, &shown);
         if wire != shown {
-            self.remember_display_text(wire.clone(), shown);
+            self.remember_display_text(wire.clone(), shown.clone());
         }
+        let steer_id = command_id.clone();
         // The provider lane steers with `expected_turn`, the race guard
         // that keeps input for turn A out of turn B.
         let command = ProviderCommand::SteerInput {
             request_id: command_id,
             session_id: self.session_id.clone(),
-            expected_turn: turn_id,
-            parts: self.provider_parts(wire),
+            expected_turn: turn_id.clone(),
+            parts: self.provider_parts(wire.clone()),
             effort: crate::projects::effort_string(self.effort),
         };
         self.images.clear();
         self.files.clear();
+        self.unread_steers.retain(|steer| steer.turn_id == turn_id);
+        let steer = super::runtime::UnreadSteer { command_id: steer_id.clone(), turn_id, shown, wire };
+        self.unread_steers.push(steer);
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
+                this.unread_steers.retain(|steer| steer.command_id != steer_id);
                 // The steer never landed: the banner says why, and the
                 // words go back in the composer instead of evaporating.
                 this.report_provider_error(&error, cx);
@@ -1455,10 +1475,9 @@ impl SessionRuntime {
 
     /// The plan turn finished: append the plan card built from its reply.
     pub(super) fn plan_completed(&mut self, turn_id: &str, cx: &mut Context<Self>) {
-        if self.plan_turn.as_deref() != Some(turn_id) {
+        if !self.plan_turns.remove(turn_id) {
             return;
         }
-        self.plan_turn = None;
         let Some(reply) = self.last_assistant_text() else { return };
         let (items, sections) = plan::steps(&reply);
         if items.is_empty() {
