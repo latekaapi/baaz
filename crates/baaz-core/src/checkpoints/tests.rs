@@ -295,6 +295,29 @@ fn refs_wait_for_the_session_uuid() {
     assert!(refs["t1"].pre.is_some() && refs["t1"].post.is_some());
 }
 
+/// F-247: a reopened session's turns are seen again by a new recorder.
+#[test]
+fn a_turns_checkpoints_are_never_taken_again() {
+    let scratch = Scratch::new("once");
+    let root = repo(&scratch);
+    let mut recorder = Recorder::new(Some(root.clone()));
+    let job = recorder.turn_started("t1");
+    drain(&mut recorder, job, "key");
+    std::fs::write(root.join("a.txt"), "the turn's edit\n").expect("edit");
+    let job = recorder.turn_ended("t1");
+    drain(&mut recorder, job, "key");
+    let first = session_refs(&root, "key").expect("refs")["t1"].clone();
+    assert_ne!(first.pre, first.post);
+
+    std::fs::write(root.join("a.txt"), "the person's, later\n").expect("edit");
+    let mut again = Recorder::new(Some(root.clone()));
+    let job = again.turn_started("t1");
+    drain(&mut again, job, "key");
+    let job = again.turn_ended("t1");
+    drain(&mut again, job, "key");
+    assert_eq!(session_refs(&root, "key").expect("refs")["t1"], first);
+}
+
 #[test]
 fn a_turn_id_becomes_one_safe_ref_component() {
     assert_eq!(component("msg_01ABC-x"), "msg_01ABC-x");

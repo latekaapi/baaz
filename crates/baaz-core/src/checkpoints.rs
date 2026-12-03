@@ -202,6 +202,16 @@ pub fn set_ref(dir: &Path, name: &str, commit: &str) -> Result<(), String> {
     git_ok(dir, &["update-ref", name, commit]).map(drop)
 }
 
+/// Point `name` at `commit` unless it points somewhere already: a turn's
+/// checkpoint is taken once, and one seen again later (a reopened session's
+/// turns) must not become what the folder is now (F-247). Whether it was new.
+fn set_new_ref(dir: &Path, name: &str, commit: &str) -> Result<bool, String> {
+    if git_ok(dir, &["rev-parse", "--verify", "--quiet", name]).is_ok() {
+        return Ok(false);
+    }
+    git_ok(dir, &["update-ref", name, commit, ""]).map(|_| true)
+}
+
 /// One turn's two checkpoints, as commits.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnRefs {
@@ -551,9 +561,11 @@ pub fn run_job(job: Job, lookup_key: impl FnOnce() -> Option<String>) -> JobDone
                 Moment::Pre => pre_ref(key, turn),
                 Moment::Post => turn_ref(key, turn),
             };
-            match set_ref(&job.folder, &name, commit) {
-                Ok(()) => {
-                    written.push(name);
+            match set_new_ref(&job.folder, &name, commit) {
+                Ok(new) => {
+                    if new {
+                        written.push(name);
+                    }
                     false
                 }
                 Err(error) => {

@@ -589,12 +589,17 @@ impl RightPane {
     }
 
     /// The message editor: put the drawn message into a textarea and focus
-    /// it (⌘⏎ commits).
+    /// it (⌘⏎ commits). A suggestion nobody has touched opens selected, so
+    /// typing replaces it (F-245: a message typed as the suggestion landed
+    /// was committed with the suggestion on its end); other words open with
+    /// the caret after them.
     pub(crate) fn edit_commit_message(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.changes_ui(root).message.clone();
+        let ui = self.changes_ui(root);
+        let (text, suggested) = (ui.message.clone(), !ui.message_edited && !ui.amend);
         let editor = cx.new(|cx| {
             let mut state = aui::composer::composer_state_rows("Describe the change", 2, 8, window, cx);
             state.set_value(&text, window, cx);
+            state.set_selected_range(if suggested { 0 } else { text.len() }..text.len(), cx);
             state
         });
         let focus = gpui::Focusable::focus_handle(editor.read(cx), cx);

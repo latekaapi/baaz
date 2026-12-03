@@ -2445,13 +2445,17 @@ pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, works
 
 /// Why a card asks, when Baaz knows: its own says it (F-210), and one a
 /// provider put up for a push Baaz stopped carries Baaz's words among its own
-/// (F-240).
-fn why_it_asks(approval_id: &str, reason: &str) -> Option<String> {
+/// (F-240). One the provider asks for itself says nothing of it, so the
+/// command is read; only Baaz's own cards can say "every time".
+fn why_it_asks(approval_id: &str, reason: &str, command: &str) -> Option<String> {
     use provider::shell_guard::Push;
     if approval_id.starts_with(crate::session::own_ask::OWN_PREFIX) {
         return (!reason.is_empty()).then(|| reason.to_owned());
     }
-    [Push::Force, Push::Plain].into_iter().map(Push::reason).find(|why| reason.contains(why)).map(str::to_owned)
+    [Push::Force, Push::Plain].into_iter().map(Push::reason).find(|why| reason.contains(why)).map(str::to_owned).or_else(|| {
+        let why = provider::shell_guard::push_in(command, &|_| None)?.reason();
+        Some(why.split_inclusive('.').next().unwrap_or(why).to_owned())
+    })
 }
 
 /// One approval, with whatever the app has decided about it: the open
@@ -2480,7 +2484,7 @@ fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElemen
     };
     let mut card = approval_card(id, tool.clone(), command.clone(), state.clone())
         .title(approval_title(*body_kind, tool))
-        .subtitle(why_it_asks(approval_id, reason).unwrap_or_else(|| approval_subtitle(*body_kind, tool, &folds.workspace_root)))
+        .subtitle(why_it_asks(approval_id, reason, if *body_kind == aui_protocol::ApprovalBodyKind::Command { command.as_ref() } else { "" }).unwrap_or_else(|| approval_subtitle(*body_kind, tool, &folds.workspace_root)))
         .reason(reason.clone())
         .cwd(cwd.clone())
         .body_kind(*body_kind)
@@ -3176,9 +3180,11 @@ mod tests {
     fn a_push_card_says_it_is_a_push_on_any_provider() {
         use provider::shell_guard::Push;
         let told = format!("Bash: {}", Push::Plain.reason());
-        assert_eq!(super::why_it_asks("toolu_1", &told).as_deref(), Some(Push::Plain.reason()));
-        assert_eq!(super::why_it_asks("toolu_1", Push::Force.reason()).as_deref(), Some(Push::Force.reason()));
-        assert_eq!(super::why_it_asks("toolu_1", "the model says it is safe"), None);
+        assert_eq!(super::why_it_asks("toolu_1", &told, "").as_deref(), Some(Push::Plain.reason()));
+        assert_eq!(super::why_it_asks("toolu_1", Push::Force.reason(), "").as_deref(), Some(Push::Force.reason()));
+        assert_eq!(super::why_it_asks("toolu_1", "the model says it is safe", "ls"), None);
+        assert_eq!(super::why_it_asks("codex-1", "", "git commit -m x && git push").as_deref(), Some(Push::Plain.reason()));
+        assert_eq!(super::why_it_asks("codex-1", "", "git push -f").as_deref(), Some("This replaces or deletes work on a remote."));
     }
 
     #[test]

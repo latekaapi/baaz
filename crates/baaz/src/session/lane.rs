@@ -1195,6 +1195,15 @@ impl SessionRuntime {
         let mut removed: Vec<String> = Vec::new();
         let mut started: Vec<String> = Vec::new();
         let mut replayed: Vec<(String, aui_protocol::TurnMeta)> = Vec::new();
+        // A turn that starts and ends in one batch is history: the folder as
+        // it is now is neither its before nor its after (F-247).
+        let over: HashSet<&str> = landed
+            .iter()
+            .filter_map(|delta| match delta {
+                Delta::TurnFinished { turn_id, .. } => Some(turn_id.as_str()),
+                _ => None,
+            })
+            .collect();
         for delta in landed {
             match delta {
                 Delta::TurnStarted { turn } => match turn {
@@ -1212,7 +1221,9 @@ impl SessionRuntime {
                         // running turn; the provider still finishes the turn
                         // itself, so the part never takes `running`.
                         if !self.completed_turns.contains(id) && !id.contains(STEER_PART_MARK) && !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
-                            self.checkpoint_turn_started(id, cx);
+                            if !over.contains(id.as_str()) {
+                                self.checkpoint_turn_started(id, cx);
+                            }
                             self.running = Some(super::Running {
                                 turn_id: id.clone(),
                                 started: crate::clock::now_instant(),

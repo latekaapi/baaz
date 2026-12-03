@@ -3317,6 +3317,32 @@ mod tests {
     /// library's `webview_pane`. What this pins is the data contract the pane
     /// renders: navigating the state moves the URL the nav row shows, and the
     /// scripted backend (what tests and captures run on) is never native.
+    /// F-245: what is typed over a suggested commit message replaces it; the
+    /// person's own words are gone on with.
+    #[gpui::test]
+    fn a_suggested_commit_message_is_typed_over(cx: &mut TestAppContext) {
+        let state = hermetic_harness_dir("commit-suggestion");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (baaz, vc) = cx.add_window_view(|window, cx| {
+            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+        });
+        let root = state.2.clone();
+        let mut opened_with = |message: &str, edited: bool| {
+            vc.update(|window, cx| {
+                let pane = baaz.read(cx).right_pane.clone();
+                pane.update(cx, |pane, cx| {
+                    let ui = pane.changes_ui(&root);
+                    ui.message = message.to_owned();
+                    ui.message_edited = edited;
+                    pane.edit_commit_message(&root, window, cx);
+                    pane.changes_ui(&root).editor.clone().expect("the box opened").read(cx).selected_range()
+                })
+            })
+        };
+        assert_eq!(opened_with("Add a function", false), 0..14);
+        assert_eq!(opened_with("My own words", true), 12..12);
+    }
+
     #[gpui::test]
     fn browser_pane_state_drives_the_nav_row(cx: &mut TestAppContext) {
         let vc = cx.add_empty_window();

@@ -133,6 +133,31 @@ pub(super) fn turn(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContex
     assert!(idle, "every checkpoint job landed");
 }
 
+/// A reopened session's turns start and end in one batch: they take no
+/// checkpoint of the folder as it is now (F-247).
+#[gpui::test]
+fn a_replayed_turn_takes_no_checkpoint(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("checkpoints-replayed");
+    let root = folder(&state.2, true);
+    let (baaz, vc, id) = session_in(cx, &root);
+    turn(&baaz, vc, &id, "a-1", || std::fs::write(root.join("a.txt"), "one\n").expect("edit"));
+    let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
+    vc.update(|_, cx| {
+        runtime.update(cx, |rt, cx| {
+            let old = |turn_id: &str| aui::protocol::Turn::Assistant { id: turn_id.to_owned(), blocks: vec![ran(turn_id)], meta: Default::default(), timestamp: None };
+            let deltas = ["h-1", "h-2"]
+                .into_iter()
+                .flat_map(|id| [aui::protocol::Delta::TurnStarted { turn: old(id) }, aui::protocol::Delta::TurnFinished { turn_id: id.to_owned(), meta: Default::default() }])
+                .collect();
+            rt.test_provider_event(provider::ProviderEvent::Deltas { session_id: Some(id.clone()), deltas }, cx)
+        })
+    });
+    vc.run_until_parked();
+    let refs = git(&root, &["for-each-ref", "--format=%(refname)", "refs/baaz"]);
+    assert!(refs.contains("a-1") && !refs.contains("h-1") && !refs.contains("h-2"), "{refs}");
+    cleanup(&root, state);
+}
+
 pub(super) fn session_uuid(id: &str) -> String {
     session_uuid_on(id, "codex")
 }
