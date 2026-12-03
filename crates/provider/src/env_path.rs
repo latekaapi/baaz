@@ -51,8 +51,33 @@ const SHELL_PROBE: &str = "printf '\n__BAAZ_PATH__%s__BAAZ_PATH__\n' \"$PATH\"";
 /// known install dirs, de-duplicated, order preserved. Computed once per
 /// process.
 pub fn login_path() -> &'static OsStr {
-    static CACHED: OnceLock<OsString> = OnceLock::new();
-    CACHED.get_or_init(login_path_uncached)
+    LOGIN_PATH.get_or_init(login_path_uncached)
+}
+
+static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
+
+/// A command Baaz runs itself — `git`, `gh`, a project's check through the
+/// shell — with the tools the person's own terminal finds (F-348). Opened
+/// from the Dock, Baaz inherits only the system's four folders, so `gh`,
+/// `npm` and what a git hook calls were not there. The program is named by
+/// its whole path: a bare name beside a changed `PATH` makes `Command` fork
+/// rather than `posix_spawn`.
+///
+/// `git` is read on the UI's way in, so it never waits for the login shell:
+/// until that has answered it goes by the inherited `PATH`.
+pub fn tool(name: &str) -> std::process::Command {
+    if name == "git" && LOGIN_PATH.get().is_none() {
+        return std::process::Command::new(name);
+    }
+    let program = if name.contains('/') { Some(PathBuf::from(name)) } else { find_program(name) };
+    match program {
+        Some(program) => {
+            let mut command = std::process::Command::new(program);
+            command.env("PATH", login_path());
+            command
+        }
+        None => std::process::Command::new(name),
+    }
 }
 
 /// The same merge as [`login_path`], recomputed on every call so tests can
@@ -443,6 +468,21 @@ mod tests {
     /// started running. The fake shell backgrounds a long `sleep`, records
     /// its pid and never prints the markers; after the timeout the sleep
     /// must be gone too.
+    /// F-348: what Baaz runs itself carries the login `PATH`, and is named by
+    /// its whole path once that is known.
+    #[test]
+    fn a_command_baaz_runs_itself_finds_what_a_terminal_finds() {
+        let path_of = |command: &std::process::Command| {
+            command.get_envs().find(|(key, _)| *key == "PATH").and_then(|(_, value)| value.map(OsStr::to_owned))
+        };
+        let shell = tool("/bin/sh");
+        assert_eq!(path_of(&shell).as_deref(), Some(login_path()));
+        let git = tool("git");
+        assert!(Path::new(git.get_program()).is_absolute(), "{git:?}");
+        assert_eq!(path_of(&git).as_deref(), Some(login_path()));
+        assert_eq!(path_of(&tool("no-such-tool-anywhere")), None);
+    }
+
     #[test]
     fn a_timeout_kills_what_the_rc_started() {
         use std::os::unix::fs::PermissionsExt as _;

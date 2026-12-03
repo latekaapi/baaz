@@ -37,7 +37,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use crate::checks::Check;
@@ -78,7 +78,7 @@ pub enum Step {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").current_dir(dir).args(args).output().map_err(|e| e.to_string())?;
+    let out = provider::env_path::tool("git").current_dir(dir).args(args).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     } else {
@@ -92,7 +92,7 @@ fn git_fed(dir: &Path, args: &[&str], input: &[u8]) -> Result<(), String> {
 }
 
 fn git_fed_env(dir: &Path, args: &[&str], input: &[u8], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
-    let mut child = Command::new("git").current_dir(dir).args(args).envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let mut child = provider::env_path::tool("git").current_dir(dir).args(args).envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(input).map_err(|e| e.to_string())?;
     }
@@ -107,7 +107,7 @@ fn nul_list(text: &str) -> Vec<String> {
 /// The paths the lead folder holds uncommitted work in: tracked changes,
 /// staged or not, and untracked files (not ignored ones).
 pub fn dirty_paths(root: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("git").current_dir(root).args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]).output().map_err(|e| e.to_string())?;
+    let out = provider::env_path::tool("git").current_dir(root).args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
@@ -174,7 +174,7 @@ impl Landed {
 
 /// `path` as `commit` (or a tree) has it.
 fn blob(root: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
-    let out = Command::new("git").current_dir(root).args(["cat-file", "blob", &format!("{commit}:{path}")]).output().ok()?;
+    let out = provider::env_path::tool("git").current_dir(root).args(["cat-file", "blob", &format!("{commit}:{path}")]).output().ok()?;
     out.status.success().then_some(out.stdout)
 }
 
@@ -185,7 +185,7 @@ fn without_change(now: &Path, landed: &[u8], before: &[u8]) -> Option<Vec<u8>> {
     std::fs::create_dir_all(&dir).ok()?;
     let (base, other) = (dir.join("landed"), dir.join("before"));
     let merged = (std::fs::write(&base, landed).is_ok() && std::fs::write(&other, before).is_ok())
-        .then(|| Command::new("git").args(["merge-file", "-p"]).args([now, &base, &other]).output().ok())
+        .then(|| provider::env_path::tool("git").args(["merge-file", "-p"]).args([now, &base, &other]).output().ok())
         .flatten();
     let _ = std::fs::remove_dir_all(&dir);
     merged.filter(|out| out.status.success()).map(|out| out.stdout)
@@ -317,7 +317,7 @@ pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[Stri
             diff.extend(["--", ":/"]);
             diff.extend(excluded.iter().map(String::as_str));
         }
-        let patch = match Command::new("git").current_dir(root).args(&diff).output() {
+        let patch = match provider::env_path::tool("git").current_dir(root).args(&diff).output() {
             Ok(o) if o.status.success() => o.stdout,
             Ok(o) => {
                 out.push(refused(format!("git could not read its change: {}", String::from_utf8_lossy(&o.stderr).trim())));
@@ -520,7 +520,7 @@ mod tests {
     }
 
     fn status(dir: &Path) -> Vec<String> {
-        let out = Command::new("git").current_dir(dir).args(["status", "--porcelain", "--untracked-files=all"]).output().unwrap();
+        let out = std::process::Command::new("git").current_dir(dir).args(["status", "--porcelain", "--untracked-files=all"]).output().unwrap();
         String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect()
     }
 

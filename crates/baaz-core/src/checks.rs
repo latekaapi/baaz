@@ -102,7 +102,7 @@ pub fn missing_tool(check: &Check, folder: &Path) -> Option<String> {
         return None;
     }
     let tool = command.split_whitespace().next()?;
-    let found = std::process::Command::new("/bin/sh").args(["-c", "command -v \"$0\" >/dev/null 2>&1", tool]).current_dir(folder).status();
+    let found = provider::env_path::tool("/bin/sh").args(["-c", "command -v \"$0\" >/dev/null 2>&1", tool]).current_dir(folder).status();
     matches!(found, Ok(status) if !status.success()).then(|| tool.to_owned())
 }
 
@@ -134,7 +134,7 @@ pub const TAIL_LINES: usize = 60;
 /// run under test against a real project: tests point it at temp folders.
 pub fn run(folder: &Path, command: &str, deadline: Duration) -> Outcome {
     let started = Instant::now();
-    let child = std::process::Command::new("/bin/sh")
+    let child = provider::env_path::tool("/bin/sh")
         .arg("-c")
         .arg(format!("{command} 2>&1"))
         .current_dir(folder)
@@ -199,7 +199,7 @@ pub fn environment_cause(outcome: &Outcome) -> Option<String> {
 /// repository's common git folder, so the project folder and every
 /// worktree of it agree; the folder itself outside git.
 pub fn project_key(folder: &Path) -> std::path::PathBuf {
-    std::process::Command::new("git")
+    provider::env_path::tool("git")
         .current_dir(folder)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .output()

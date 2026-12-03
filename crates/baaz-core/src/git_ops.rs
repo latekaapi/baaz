@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use aui_protocol::{ChangeKind, Diff, DiffKind, DiffLine, FileChange, Hunk};
@@ -153,7 +153,7 @@ pub fn spawn_with_env(
     merge_stderr: bool,
     env: &[(&str, &std::ffi::OsStr)],
 ) -> Option<Job> {
-    let mut command = Command::new(program);
+    let mut command = provider::env_path::tool(program);
     command.envs(env.iter().copied());
     if program == "git" {
         command.arg("--no-optional-locks");
@@ -1039,7 +1039,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("baaz-no-zombies-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a plain folder");
         let zombies = || {
-            let out = Command::new("ps").args(["-o", "stat=", "-o", "ppid="]).arg("-A").output().expect("ps");
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-o", "ppid="]).arg("-A").output().expect("ps");
             let me = std::process::id().to_string();
             String::from_utf8_lossy(&out.stdout)
                 .lines()
@@ -1292,7 +1292,7 @@ mod tests {
     fn scratch_repo() -> Scratch {
         let dir = Scratch::new("repo");
         let run = |args: &[&str]| {
-            let ok = Command::new("git").current_dir(dir.path()).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success();
+            let ok = std::process::Command::new("git").current_dir(dir.path()).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success();
             assert!(ok, "git {args:?}");
         };
         run(&["init", "-q", "-b", "main"]);
@@ -1340,7 +1340,7 @@ mod tests {
         std::fs::remove_file(root.join(".gitignore")).unwrap();
         // Something someone staged by hand, outside the set.
         std::fs::write(root.join("staged.txt"), "staged\n").unwrap();
-        let ok = Command::new("git").current_dir(root).args(["add", "staged.txt"]).status().unwrap().success();
+        let ok = std::process::Command::new("git").current_dir(root).args(["add", "staged.txt"]).status().unwrap().success();
         assert!(ok);
         let set = vec!["a.txt".to_owned(), "mine-new.txt".to_owned(), ".gitignore".to_owned()];
         assert_eq!(commit_paths(root, "Mine only", &set), CommitOutcome::Done);
@@ -1370,7 +1370,7 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
+        let out = std::process::Command::new("git")
             .current_dir(dir)
             .args(args)
             .env("GIT_AUTHOR_NAME", "T")

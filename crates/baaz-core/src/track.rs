@@ -12,7 +12,7 @@
 //! thread.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The generated `.gitignore`'s rules, named (review P2-12): dependencies,
 /// secrets, macOS litter and build output.
@@ -74,7 +74,7 @@ pub fn size_words(bytes: u64) -> String {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").current_dir(dir).args(args).stdin(Stdio::null()).output().map_err(|e| format!("git did not run: {e}"))?;
+    let out = provider::env_path::tool("git").current_dir(dir).args(args).stdin(Stdio::null()).output().map_err(|e| format!("git did not run: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {

@@ -83,6 +83,7 @@ impl SessionRuntime {
         let command = command_text.clone();
         let run = cx.background_spawn(async move {
             let env: Vec<_> = std::env::vars_os().collect();
+            let command = baaz_core::shell_line::with_path(&command, provider::env_path::login_path());
             baaz_core::shell_line::run(&shell_program(), &command, &folder, &env, baaz_core::shell_line::TIMEOUT)
         });
         cx.spawn(async move |this, cx| {

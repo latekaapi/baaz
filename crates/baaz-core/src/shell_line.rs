@@ -54,6 +54,17 @@ pub fn login_shell() -> OsString {
     std::env::var_os("SHELL").filter(|shell| Path::new(shell).is_absolute()).unwrap_or_else(|| OsString::from("/bin/zsh"))
 }
 
+/// `command` with `path` as its `PATH`, set after the login files ran
+/// (F-348): those rebuild it without what `.zshrc` adds — nvm's `node`,
+/// for one — while a terminal tab has it. As it was when a folder's name
+/// would need quoting inside the quotes.
+pub fn with_path(command: &str, path: &OsStr) -> String {
+    match path.to_str().filter(|path| !path.is_empty() && !path.contains('\'')) {
+        Some(path) => format!("export PATH='{path}'; {command}"),
+        None => command.to_owned(),
+    }
+}
+
 /// Run `command` in `cwd` through `shell -l -c` with `env`, stopping it after `timeout`. Blocks: call it off the
 /// UI thread.
 pub fn run(shell: &OsStr, command: &str, cwd: &Path, env: &[(OsString, OsString)], timeout: Duration) -> ShellRun {
@@ -162,6 +173,17 @@ mod tests {
     fn sh(command: &str, cwd: &Path, timeout: Duration) -> ShellRun {
         // `/bin/sh -l` reads only /etc/profile: the test never depends on the person's dotfiles.
         run(OsStr::new("/bin/sh"), command, cwd, &std::env::vars_os().collect::<Vec<_>>(), timeout)
+    }
+
+    /// F-348: a line finds the tools a terminal tab finds, whatever the login
+    /// files made of `PATH`.
+    #[test]
+    fn a_line_runs_with_the_path_it_is_given() {
+        let dir = folder();
+        let line = with_path("echo \"$PATH\"", OsStr::new("/nvm/bin:/a folder/bin:/bin"));
+        assert_eq!(sh(&line, &dir, TIMEOUT).stdout.trim(), "/nvm/bin:/a folder/bin:/bin");
+        assert_eq!(with_path("ls", OsStr::new("/it's/bin")), "ls", "never broken quotes");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
