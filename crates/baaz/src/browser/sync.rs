@@ -650,13 +650,12 @@ impl BrowserView {
         }
         let shown = self.occlusion.shown();
         let now = tabs::now_ms();
-        let timeout = tabs::discard_timeout_secs() * 1000;
         let next = self
             .states
             .keys()
             .filter(|id| Some(**id) != shown.pane && Some(**id) != shown.centre)
             .filter_map(|id| self.tabs.get(*id)?.last_shown)
-            .map(|last| (last + timeout + 1_000).saturating_sub(now))
+            .map(|last| tabs::discard_wait(now, last))
             .min();
         let Some(wait) = next else { return };
         self.discard_timer = Some(cx.spawn(async move |this, cx| {

@@ -936,6 +936,15 @@ pub fn discard_due(now_ms: u64, last_shown_ms: Option<u64>) -> bool {
     }
 }
 
+/// How long until a hidden page is looked at again, in ms: just past its timeout, or a minute when it is past it already. A page past it
+/// that still lives was spared (pinned, playing, an agent's), and looking again at once would never stop (F-244).
+pub fn discard_wait(now_ms: u64, last_shown_ms: u64) -> u64 {
+    match (last_shown_ms + discard_timeout_secs() * 1000 + 1_000).saturating_sub(now_ms) {
+        0 => 60_000,
+        wait => wait,
+    }
+}
+
 /// Whether a hidden tab's page should be discarded: idle past the timeout,
 /// audibly silent, and not the agent's active tab. Pinned tabs are
 /// spared by the caller, which reads the pin.
@@ -1008,6 +1017,14 @@ mod tests {
     /// Owner screenshot 2026-10-11: a tab DevTools took over stored the
     /// front end's address; reopened it was a dead DevTools page. Loading
     /// turns it back into a blank tab and forgets closed ones.
+    #[test]
+    fn a_spared_page_is_looked_at_once_a_minute_not_without_end() {
+        let timeout = super::discard_timeout_secs() * 1000;
+        assert_eq!(super::discard_wait(10, 10), timeout + 1_000);
+        assert_eq!(super::discard_wait(10 + timeout + 1_000, 10), 60_000);
+        assert_eq!(super::discard_wait(10 + timeout * 9, 10), 60_000);
+    }
+
     #[test]
     fn loading_forgets_devtools_pages() {
         let mut model = tabs();
