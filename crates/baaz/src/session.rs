@@ -2168,6 +2168,18 @@ impl SessionRuntime {
         self.completed_turns.contains(turn_id)
     }
 
+    /// Whether `turn` ended on questions it leaves to the person (F-338): the
+    /// newest turn, complete, with none of its questions answered. A stopped
+    /// or failed one asks nothing more.
+    pub(crate) fn ended_on_questions(&self, turn: &aui_protocol::Turn) -> bool {
+        self.running.is_none()
+            && self.store.session().and_then(|session| session.turns.last()).is_some_and(|last| last.id() == turn.id())
+            && turn.blocks().iter().any(|block| matches!(block, Block::Question { answer: None, .. }))
+            && !turn.blocks().iter().any(|block| {
+                matches!(block, Block::Error { .. } | Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, .. })
+            })
+    }
+
     pub fn row_pending(&self) -> (Option<String>, Option<String>) {
         use aui_protocol::ApprovalState;
         let mut approval: Option<String> = None;
@@ -2179,11 +2191,15 @@ impl SessionRuntime {
                 // and a cancelled turn (Codex "Deny and stop") can end with
                 // no echo — its card would read Pending forever, pinning
                 // the row on "Needs approval" (B3b).
-                if self.turn_over(turn.id()) {
+                let over = self.turn_over(turn.id());
+                if over && !self.ended_on_questions(turn) {
                     continue;
                 }
                 for block in turn.blocks() {
                     match block {
+                        // Its questions are still the person's; an approval
+                        // is not.
+                        Block::Approval { .. } if over => {}
                         Block::Approval { command, state: ApprovalState::Pending, .. } => {
                             approval = Some(command.clone());
                         }

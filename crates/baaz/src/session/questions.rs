@@ -46,7 +46,7 @@ impl SessionRuntime {
     /// The wizard steps of every pending several-question prompt (D4), by
     /// block id: which question it is, of how many, and whether it is the
     /// one showing — the first whose answer is not yet gathered.
-    pub(super) fn wizards(&self) -> HashMap<String, (aui::transcript::Wizard, bool)> {
+    pub(crate) fn wizards(&self) -> HashMap<String, (aui::transcript::Wizard, bool)> {
         let mut out = HashMap::new();
         let side = self.store.side();
         let agent = self.provider_kind().label();
@@ -82,15 +82,16 @@ impl SessionRuntime {
         out
     }
 
-    /// The question cards the running turn waits on that are no prompt the
+    /// The question cards the running turn waits on, or the newest one ended
+    /// on ([`Self::ended_on_questions`]), that are no prompt the
     /// provider reports beside the transcript and no worker's escalation:
     /// each card's id and header, in order. Only the newest turns are read:
     /// an older one waits for nothing.
     pub(super) fn carded_questions(&self) -> Vec<(&str, &str)> {
-        if self.running.is_none() {
+        let Some(session) = self.session() else { return Vec::new() };
+        if self.running.is_none() && !session.turns.last().is_some_and(|turn| self.ended_on_questions(turn)) {
             return Vec::new();
         }
-        let Some(session) = self.session() else { return Vec::new() };
         let mut found = Vec::new();
         for turn in session.turns.iter().rev().take(3).rev() {
             let Turn::Assistant { blocks, .. } = turn else { continue };

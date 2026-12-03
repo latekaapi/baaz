@@ -113,5 +113,23 @@ fn a_waiting_question_marks_its_row_until_answered_or_its_turn_ends(cx: &mut gpu
     event(vc, &runtime, deltas(&deploy, vec![aui::protocol::Delta::TurnFinished { turn_id: "t-2".into(), meta: aui::protocol::TurnMeta::default() }]));
     let (state_now, _, count) = row_of(&baaz, vc, &deploy);
     assert!(!matches!(state_now, SessionState::NeedsYou(_)) && count == 0, "the turn ended: nothing waits any more: {state_now:?}");
+
+    // F-338: a turn that ends on cards still waits on them, as one prompt of
+    // two steps; a stopped one waits for nothing.
+    for (turn, stopped) in [("t-3", false), ("t-4", true)] {
+        event(vc, &runtime, provider::ProviderEvent::TurnRunning { session_id: deploy.clone(), turn_id: turn.into() });
+        let mut blocks = vec![question(&format!("{turn}-a"), None), question(&format!("{turn}-b"), None)];
+        if stopped {
+            blocks.push(aui::protocol::Block::Marker { kind: aui::protocol::MarkerKind::TurnCancelled, text: "Stopped".into() });
+        }
+        let mut all = vec![aui::protocol::Delta::TurnStarted { turn: aui::protocol::Turn::Assistant { id: turn.into(), blocks: Vec::new(), meta: aui::protocol::TurnMeta::default(), timestamp: None } }];
+        all.extend(blocks.into_iter().map(|block| aui::protocol::Delta::BlockAdded { turn_id: turn.into(), block }));
+        all.push(aui::protocol::Delta::TurnFinished { turn_id: turn.into(), meta: aui::protocol::TurnMeta::default() });
+        event(vc, &runtime, deltas(&deploy, all));
+        let (state_now, _, count) = row_of(&baaz, vc, &deploy);
+        assert_eq!((matches!(state_now, SessionState::NeedsYou(NeedKind::Question)), count), (!stopped, usize::from(!stopped)), "{turn}: {state_now:?}");
+        let steps = vc.update(|_, cx| runtime.read(cx).wizards().len());
+        assert_eq!(steps, if stopped { 0 } else { 2 }, "{turn}");
+    }
     cleanup(&root, state);
 }
