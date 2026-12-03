@@ -990,7 +990,8 @@ pub fn send_title<'a>(session_id: &str, prompt: Option<&'a str>, overrides: &cra
         .and_then(|m| m.generated_title.as_deref())
         .map(str::trim)
         .is_some_and(|s| !s.is_empty());
-    prompt.filter(|_| !generated)
+    // A worker's brief names its row by its task, never by its frame.
+    prompt.filter(|_| !generated).map(crate::origin::words)
 }
 
 /// What `turn/started` does to a session's row that already existed with no
@@ -2263,6 +2264,12 @@ pub mod tests {
     /// zero-turn wire row (`local: false`) before its first send, so
     /// `turn/started` finds it via `find(...)` rather than needing to insert
     /// one. It is noise (`is_empty`) until `first_send_update` runs.
+    #[test]
+    fn a_workers_first_row_is_named_by_its_task() {
+        let brief = crate::origin::lead_brief("s-lead", "Price a SaaS for agencies");
+        assert_eq!(send_title("s-1", Some(&brief), &Default::default()), Some("Price a SaaS for agencies"));
+    }
+
     #[test]
     fn first_send_update_reveals_a_wire_zero_turn_entry() {
         let now = Local::now();
