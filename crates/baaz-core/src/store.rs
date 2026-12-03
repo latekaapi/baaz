@@ -57,7 +57,7 @@ pub fn storage_size_cached() -> Option<StorageSize> {
         cache.1 = Some(std::time::Instant::now());
         let dir = support_dir();
         std::thread::spawn(move || {
-            let measured = StorageSize { total: folder_bytes(&dir), search: crate::transcripts::store_bytes(&dir) };
+            let measured = StorageSize { total: folder_bytes(&dir) + folder_bytes(&crate::worktrees::worktrees_root(&dir)), search: crate::transcripts::store_bytes(&dir) };
             CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0 = Some(measured);
         });
     }

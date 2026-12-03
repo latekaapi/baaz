@@ -320,9 +320,9 @@ pub enum ProviderTrait {
     /// A stored session resumes in the folder the app names
     /// (`ResumeSession.workspace`) rather than one its own store keeps, so
     /// the app can move a session to another folder (docs/82 6.2, "Move
-    /// back to the project folder"). The others resume where their CLI
-    /// recorded the session: Claude Code's transcript store is keyed by
-    /// the folder, Codex's thread and Muse's session keep their own.
+    /// back to the project folder"). Muse's session keeps its own folder;
+    /// Claude Code and Codex go where the app names too (docs/90 F-321,
+    /// F-325), but come back to the project by landing, not by this row.
     ResumesInNamedFolder,
     /// It holds a goal natively and takes it as a command
     /// ([`crate::Command::SetGoal`]): it keeps working toward it and

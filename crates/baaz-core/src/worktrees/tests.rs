@@ -871,3 +871,16 @@ fn a_worktree_gets_its_own_clone_of_the_leads_dependencies_and_leaves_no_ref_for
     let archived = archive(&state, &other, "task-own").expect("archived");
     assert_eq!(archived.snapshot.expect("archived").reference.as_deref(), Some("refs/baaz/preserved/task-own"));
 }
+
+/// docs/90 F-324: the app's own worktrees have no space in their path, and
+/// the ones made before that are still Baaz's.
+#[test]
+fn the_apps_worktrees_live_where_no_path_has_a_space() {
+    let state = Path::new("/Users/ada/Library/Application Support/baaz");
+    let root = worktrees_root(state);
+    assert_eq!(root, Path::new("/Users/ada/Library/Baaz/baaz/worktrees"));
+    assert!(is_worktree_folder(state, &root.join("p/s-1")));
+    assert!(is_worktree_folder(state, &state.join("worktrees/p/s-1")));
+    assert!(!is_worktree_folder(state, &root) && !is_worktree_folder(state, Path::new("/Users/ada/Projects/x")));
+    assert_eq!(worktrees_root(Path::new("/tmp/state")), Path::new("/tmp/state/worktrees"));
+}

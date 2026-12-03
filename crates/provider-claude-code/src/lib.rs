@@ -1335,8 +1335,8 @@ impl ClaudeCodeAdapter {
 
     /// Start the fork [`Command::ForkSession`] pinned for `branch`: the
     /// source resumed with `--fork-session` under the branch's id, cut at
-    /// `cut` when the branch names a turn, in the source's own folder. The
-    /// branch has no transcript of its own until its first turn, so the
+    /// `cut` when the branch names a turn, in `here` (its own worktree), or
+    /// in the source's folder when the host names none. The branch has no transcript of its own until its first turn, so the
     /// view is shown the source's history through the cut.
     fn spawn_pinned_fork(
         &self,
@@ -1345,13 +1345,16 @@ impl ClaudeCodeAdapter {
         cut: Option<&str>,
         mode: Option<PermissionMode>,
         metadata_only: bool,
+        here: Option<String>,
     ) -> Result<Ack, ProviderError> {
         let path = self.stored_anywhere(source);
         let mut launch = self.launch_for_fork(branch, source)?;
         if let Some(cut) = cut {
             launch = argv::with_resume_at(launch, cut);
         }
-        if launch.cwd.is_none() {
+        if here.is_some() {
+            launch.cwd = here;
+        } else if launch.cwd.is_none() {
             launch.cwd = path.as_deref().and_then(history::transcript_cwd).filter(|cwd| std::path::Path::new(cwd).is_dir());
         }
         let ack = self.spawn_launch(&argv::with_permission_mode(launch, mode))?;
@@ -2201,13 +2204,19 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 // The resumed lane's children carry the session's variables
                 // as an opened one's do (docs/82 6.2).
                 *self.session_env.lock().expect("session env mutex") = env;
+                // The folder the host keeps the session in, over the one its
+                // transcript began in (docs/90 F-321, F-325): a branch's own
+                // worktree, the project folder after a landing. The CLI finds
+                // a session by its id from any folder and goes on in the
+                // same file (probed 4 Dec 2026, 2.1.276).
+                let here = workspace.filter(|folder| std::path::Path::new(folder).is_dir());
                 // No transcript anywhere under the config dir: `--resume`
                 // can only die on it ("No conversation found"), which read
                 // as a lost child and promised to "pick up where it left
                 // off" over an empty view (QA 2026-10-30). Refused typed
                 // instead, before any spawn.
                 if let Some((source, cut)) = crate::home::take_fork(&session_id) {
-                    return self.spawn_pinned_fork(&session_id, &source, cut.as_deref(), mode, metadata_only);
+                    return self.spawn_pinned_fork(&session_id, &source, cut.as_deref(), mode, metadata_only, here);
                 }
                 if !self.transcript_exists_anywhere(&session_id) {
                     return Err(ProviderError::launch_refusal(
@@ -2217,12 +2226,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     ));
                 }
                 let launch = argv::with_permission_mode(self.launch_for_resume(&session_id)?, mode);
-                let mut launch = self.with_resume_cwd(launch);
-                // Its own folder is gone (a landed worktree): the one the
-                // host keeps it in now (docs/90 F-321).
-                if launch.cwd.is_none() {
-                    launch.cwd = workspace.filter(|folder| std::path::Path::new(folder).is_dir());
-                }
+                let launch = self.with_resume_cwd(SessionLaunch { cwd: here.or(launch.cwd.clone()), ..launch });
                 let ack = self.spawn_launch(&launch)?;
                 // Best-effort resume seeding (see `seed_history_echoes`):
                 // history already shown must not bubble again off the
@@ -3954,6 +3958,61 @@ mod tests {
         let error = resume(&adapter, &missing).expect_err("nothing to resume");
         crate::home::clear_legacy_resume(&missing);
         assert_eq!(error.hint(), provider::RefusalHint::HistoryMissing, "typed: {error:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// docs/90 F-325 (found live 4 Dec): a branch ran in its source
+    /// session's worktree, where it could have changed the source's files.
+    /// The folder the host names wins over the one the transcript began
+    /// in, for a fork and for a plain resume; a folder that is gone does not.
+    #[test]
+    fn a_fork_and_a_resume_run_in_the_folder_the_host_names() {
+        let root = scratch_dir("named-folder");
+        let (config, source_tree, own_tree) = (root.join("home"), root.join("source"), root.join("branch"));
+        let source = format!("named-{}", std::process::id());
+        std::fs::create_dir_all(&source_tree).expect("source tree");
+        std::fs::create_dir_all(&own_tree).expect("own tree");
+        let slug = config.join("projects").join(history::slug_for_cwd(&source_tree));
+        std::fs::create_dir_all(&slug).expect("slug dir");
+        std::fs::write(
+            slug.join(format!("{source}.jsonl")),
+            format!(
+                "{{\"type\":\"user\",\"cwd\":\"{}\",\"sessionId\":\"{source}\",\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n",
+                source_tree.display()
+            ),
+        )
+        .expect("transcript");
+        let ran_in = |tag: &str, session: &str, workspace: &std::path::Path| {
+            let (script, out) = recording_claude(tag);
+            let adapter = ClaudeCodeAdapter::new(&script.to_string_lossy()).with_config_dir(config.clone());
+            let ack = adapter.dispatch(Command::ResumeSession {
+                request_id: "r".into(),
+                session_id: session.into(),
+                cursor: None,
+                metadata_only: false,
+                mode: None,
+                workspace: Some(workspace.to_string_lossy().into_owned()),
+                env: Vec::new(),
+            });
+            assert!(matches!(ack, Ok(Ack::Session { .. })), "started: {ack:?}");
+            std::path::PathBuf::from(seen_by(&out).0)
+        };
+        let real = |path: &std::path::Path| path.canonicalize().expect("folder");
+
+        let branch = format!("named-branch-{}", std::process::id());
+        let forker = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(config.clone());
+        let ack = forker.dispatch(Command::ForkSession {
+            request_id: branch.clone(),
+            session_id: source.clone(),
+            through_turn: None,
+            metadata_only: false,
+            mode: None,
+            workspace: None,
+        });
+        assert!(ack.is_ok(), "pinned: {ack:?}");
+        assert_eq!(ran_in("named-fork", &branch, &own_tree), real(&own_tree), "the branch runs in its own folder");
+        assert_eq!(ran_in("named-resume", &source, &own_tree), real(&own_tree), "a resume runs where the host keeps it");
+        assert_eq!(ran_in("named-gone", &source, &root.join("gone")), real(&source_tree), "a missing folder is not used");
         let _ = std::fs::remove_dir_all(&root);
     }
 

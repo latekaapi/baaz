@@ -1,7 +1,7 @@
 //! A worktree per session (docs/82 6.1; design input docs/26b).
 //!
 //! A session that opts in runs in its own `git worktree`, made under
-//! `<state>/worktrees/<project>/<name>` on a new branch `<prefix><name>`
+//! `<worktrees root>/<project>/<name>` ([`worktrees_root`]) on a new branch `<prefix><name>`
 //! (prefix from Settings, [`DEFAULT_BRANCH_PREFIX`] by default), cut from
 //! the project's fetched default branch, or the local one when it is ahead
 //! ([`resolve_base`]). Its row in
@@ -130,15 +130,28 @@ impl Worktree {
     }
 }
 
-/// `<state>/worktrees`: every worktree Baaz made lives under it.
+/// Every worktree Baaz makes lives under here: `<state>/worktrees`, or for
+/// a state folder under "Application Support" `~/Library/Baaz/<its
+/// name>/worktrees`. No space in it (docs/90 F-324): Claude Code asked
+/// before every `ls` of such a folder, and links into it are not markdown.
+/// No dot folder either, which file watchers skip.
 pub fn worktrees_root(state_dir: &Path) -> PathBuf {
+    let support = state_dir.parent().filter(|parent| parent.file_name().is_some_and(|name| name == "Application Support"));
+    match (support.and_then(Path::parent), state_dir.file_name()) {
+        (Some(library), Some(name)) => library.join("Baaz").join(name).join(WORKTREES_DIR),
+        _ => old_worktrees_root(state_dir),
+    }
+}
+
+/// Where they lived before F-324; the ones made there stay.
+fn old_worktrees_root(state_dir: &Path) -> PathBuf {
     state_dir.join(WORKTREES_DIR)
 }
 
 /// Whether `folder` is one of Baaz's worktrees (lies under
-/// [`worktrees_root`]). Pure: reads no disk.
+/// [`worktrees_root`], or where they lived before). Pure: reads no disk.
 pub fn is_worktree_folder(state_dir: &Path, folder: &Path) -> bool {
-    folder.starts_with(worktrees_root(state_dir)) && folder != worktrees_root(state_dir)
+    [worktrees_root(state_dir), old_worktrees_root(state_dir)].iter().any(|root| folder != root && folder.starts_with(root))
 }
 
 /// Whether `folder` lies in a git repository: it or an ancestor holds a

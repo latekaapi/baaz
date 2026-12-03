@@ -429,8 +429,9 @@ impl Harness {
     /// Whether "Move back to the project folder" is offered on the open
     /// session (rule 13): it runs in one of Baaz's worktrees, has no turn
     /// running, and its provider resumes a session in a folder the app
-    /// names ([`provider::ProviderTrait::ResumesInNamedFolder`]) — the
-    /// others resume only where their own store recorded it.
+    /// names ([`provider::ProviderTrait::ResumesInNamedFolder`]). Claude
+    /// Code and Codex follow a landed session to the project folder too
+    /// (docs/90 F-321), but landing is their way back: it is not offered.
     pub(crate) fn move_back_offered(&self, cx: &gpui::App) -> bool {
         self.active.as_ref().is_some_and(|view| {
             let rt = view.read(cx).rt(cx);
