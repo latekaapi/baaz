@@ -93,6 +93,19 @@ pub fn detect(folder: &Path) -> Check {
     Check::Parse
 }
 
+/// The tool a check Baaz found by itself needs and this Mac does not have
+/// ("pytest"); `None` when it is here, or when the project's file names the
+/// command. Such a check says nothing about the work (F-251). Runs a shell.
+pub fn missing_tool(check: &Check, folder: &Path) -> Option<String> {
+    let Check::Command(command) = check else { return None };
+    if declared(folder).is_some_and(|named| named == *command) {
+        return None;
+    }
+    let tool = command.split_whitespace().next()?;
+    let found = std::process::Command::new("/bin/sh").args(["-c", "command -v \"$0\" >/dev/null 2>&1", tool]).current_dir(folder).status();
+    matches!(found, Ok(status) if !status.success()).then(|| tool.to_owned())
+}
+
 /// A `key = "value"` line in a small TOML file (the project file keeps
 /// strings only).
 fn toml_string(text: &str, key: &str) -> Option<String> {
@@ -261,6 +274,17 @@ mod tests {
     }
 
     /// docs/85 14.5b: detection on fixture repos.
+    #[test]
+    fn a_found_check_whose_tool_is_not_here_is_told_apart() {
+        let dir = fixture(&[("a.txt", "a")]);
+        let command = |line: &str| Check::Command(line.to_owned());
+        assert_eq!(missing_tool(&command("baaz-no-such-tool -q"), &dir).as_deref(), Some("baaz-no-such-tool"));
+        assert_eq!(missing_tool(&command("git status"), &dir), None);
+        assert_eq!(missing_tool(&Check::Parse, &dir), None);
+        let dir = fixture(&[(".baaz/project.toml", "check = \"baaz-no-such-tool -q\"\n")]);
+        assert_eq!(missing_tool(&command("baaz-no-such-tool -q"), &dir), None, "the project's own word stands");
+    }
+
     #[test]
     fn the_check_is_found_in_each_kind_of_project() {
         let cases: Vec<(Vec<(&str, &str)>, Check)> = vec![

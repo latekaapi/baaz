@@ -201,10 +201,11 @@ pub(crate) fn foot_for(tree: &GitTree, ui: &ChangesUi) -> Foot {
 /// What the commit box commits (docs/82 7.2): the ticked files, in tree
 /// order. A path's tick is the person's when they set one, else the
 /// default — what the agent changed (docs/81 F E3, docs/90 12.6), or every
-/// file when nothing at all changed since the session began.
+/// file in a session whose agent has changed none: with its work committed
+/// or undone, the person's own is not ticked in its place (F-249).
 pub(crate) fn ticked_paths(files: &[FileChange], own: &crate::right_scopes::OwnFiles, root: &Path, ticks: &std::collections::HashMap<String, bool>) -> Vec<String> {
     let (agent, also, _) = crate::right::changes_sections(files, own, root);
-    let every = agent.is_empty() && also.is_empty();
+    let every = !own.wrote && agent.is_empty() && also.is_empty();
     ticked_or(files, &agent, every, ticks)
 }
 
@@ -2272,6 +2273,8 @@ mod tests {
         let also = crate::right_scopes::OwnFiles { also: vec!["README.md".into()], ..Default::default() };
         assert!(ticked_paths(&files, &also, root, &ticks).is_empty());
         assert_eq!(ticked_paths(&files, &by_agent(&[]), root, &ticks).len(), 3, "no session edit: every file");
+        let settled = crate::right_scopes::OwnFiles { wrote: true, ..Default::default() };
+        assert!(ticked_paths(&files, &settled, root, &ticks).is_empty(), "the agent's work is committed or undone");
         // The person ticks another file and unticks the session's.
         ticks.insert("README.md".to_owned(), true);
         ticks.insert("src/a.rs".to_owned(), false);

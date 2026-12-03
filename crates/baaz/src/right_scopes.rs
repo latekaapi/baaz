@@ -183,9 +183,10 @@ impl SessionFiles {
     /// is the agent's too (a turn may have no checkpoint), unless its change
     /// was committed or undone since.
     fn own(&self, root: &Path, edits: Vec<String>) -> OwnFiles {
+        let wrote = !edits.is_empty() || !self.authors.settled.is_empty() || !self.authors.agent.is_empty();
         let edits = edits.into_iter().filter(|edit| !self.authors.settled.iter().any(|path| crate::right::edit_covers(path, edit.trim(), root)));
         let agent: Vec<String> = self.authors.agent.iter().cloned().chain(edits).collect();
-        OwnFiles { agent, also: self.paths.clone(), both: self.authors.person.iter().cloned().collect() }
+        OwnFiles { agent, also: self.paths.clone(), both: self.authors.person.iter().cloned().collect(), wrote }
     }
 }
 
@@ -213,6 +214,9 @@ pub(crate) struct OwnFiles {
     /// What was changed outside the agent's turns: one under "This session"
     /// says "your edits too".
     pub both: std::collections::HashSet<String>,
+    /// The agent changed files here, though none may be left: committed or
+    /// undone since.
+    pub wrote: bool,
 }
 
 /// What a read of a session's checkpoints needs from it.

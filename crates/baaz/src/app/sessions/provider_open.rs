@@ -273,7 +273,7 @@ impl Harness {
         })
     }
 
-    fn kept_standing(&self, session_id: &str, cx: &gpui::App) -> Option<(aui_protocol::PermissionMode, bool)> {
+    pub(super) fn kept_standing(&self, session_id: &str, cx: &gpui::App) -> Option<(aui_protocol::PermissionMode, bool)> {
         self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_standing(meta.mode.as_deref()?))
     }
 

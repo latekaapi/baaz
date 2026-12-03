@@ -2652,6 +2652,10 @@ impl Harness {
                 found.push(task);
             }
             let root_path = std::path::Path::new(&root);
+            // A check Baaz found by itself whose tool is not on this Mac
+            // would refuse every land (F-251): each task passed its own.
+            let missing = baaz_core::checks::missing_tool(&check, root_path);
+            let check = if missing.is_some() { baaz_core::checks::Check::Parse } else { check };
             let steps = baaz_core::land::land_skipping(&crate::store::support_dir(), root_path, &items, &skip, &check, CHECK_DEADLINE);
             let landed: Vec<String> = steps.iter().filter_map(|s| match s { baaz_core::land::Step::Landed { task_id, .. } | baaz_core::land::Step::LandedWithout { task_id, .. } => Some(task_id.clone()), _ => None }).collect();
             let at = now();
@@ -2680,7 +2684,11 @@ impl Harness {
                     baaz_core::land::Step::Refused { task_id, why } => json!({"task": task_id, "refused": why}),
                 })
                 .collect();
-            call.answer(Ok(json!({"steps": rows, "check": check.describe()})));
+            let mut answer = json!({"steps": rows, "check": check.describe()});
+            if let Some(tool) = missing {
+                answer["check_note"] = json!(format!("{tool} is not installed here, so the project's own tests did not run after the land; say so"));
+            }
+            call.answer(Ok(answer));
         })
         .detach();
     }
