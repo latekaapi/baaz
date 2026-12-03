@@ -1919,10 +1919,12 @@ impl CodexFold {
     }
 
     /// The message that answers every waiting question, and the turn it
-    /// steers into; `None` when `card` is none of them. `answers` are keyed
-    /// by card id; a question without one is a skip.
-    pub fn answer_message(&self, card: &str, answers: &[(String, String)]) -> Option<(String, String)> {
+    /// steers into: `None` for one that ended on its questions, whose answer
+    /// starts the next turn. Nothing when `card` is none of them. `answers`
+    /// are keyed by card id; a question without one is a skip.
+    pub fn answer_message(&self, card: &str, answers: &[(String, String)]) -> Option<(Option<String>, String)> {
         let turn = self.asks.iter().find(|ask| ask.has_card(card))?.turn_id.clone();
+        let turn = (self.live_turn.as_deref() == Some(turn.as_str())).then_some(turn);
         let asked: Vec<(&str, Option<&str>)> = self
             .asks
             .iter()
@@ -1936,7 +1938,8 @@ impl CodexFold {
     }
 
     /// The answer `words` is on its way: the cards settle as what was given,
-    /// and its echo draws nothing.
+    /// and its echo draws nothing (an answer that starts a turn has no turn
+    /// to be read in but its cards').
     pub fn answered_asks(&mut self, answers: &[(String, String)], words: &str) -> Vec<Delta> {
         for ask in std::mem::take(&mut self.asks) {
             for (index, question) in ask.questions.iter().enumerate() {
@@ -1955,13 +1958,11 @@ impl CodexFold {
         self.builder.take()
     }
 
-    /// Nobody answers `turn_id`'s questions on their cards any more: each
+    /// Nobody answers the waiting questions on their cards any more: each
     /// message stands as the text it came with. A card settles first, so
     /// whoever counts waiting cards hears it.
-    fn dissolve_asks(&mut self, turn_id: &str) {
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.asks).into_iter().partition(|ask| ask.turn_id == turn_id);
-        self.asks = kept;
-        for ask in gone {
+    fn dissolve_asks(&mut self) {
+        for ask in std::mem::take(&mut self.asks) {
             for index in (0..ask.questions.len()).rev() {
                 let id = ask.card_id(index);
                 self.builder.question_answered(&id, ask.card(index, Some(Answer::default())));
@@ -2085,7 +2086,7 @@ impl CodexFold {
                 // The person wrote instead of answering on the cards: their
                 // message is the answer.
                 if self.live_turn.as_deref() == Some(turn_id) {
-                    self.dissolve_asks(turn_id);
+                    self.dissolve_asks();
                 }
                 // docs/90 F-095: the submit's bubble text names the turn's
                 // first echo only — a steer echoed later in the same turn
@@ -2318,8 +2319,14 @@ impl CodexFold {
     /// a lost child's settle.
     fn finish_turn(&mut self, notification: &Notification, from_wire: bool) {
         let Some(turn_id) = notification.turn_id() else { return };
-        self.dissolve_asks(turn_id);
         let was_live = self.live_turn.as_deref() == Some(turn_id);
+        // A turn that ends on its questions leaves them to answer (AT-J1:
+        // "grill me"): the answer is the next message. Stopped or failed, it
+        // asks nothing more.
+        let ended = from_wire && notification.completed_status() == Some("completed");
+        if !ended && self.asks.iter().any(|ask| ask.turn_id == turn_id) {
+            self.dissolve_asks();
+        }
         if was_live {
             self.live_turn = None;
         }
@@ -2933,6 +2940,26 @@ mod tests {
         let given: Vec<_> = cards(&shown(&asked)).into_iter().map(|(_, _, answer)| answer).collect();
         assert_eq!(given, [Some(Answer { selected: vec![1], other: None }), Some(Answer { selected: Vec::new(), other: Some("Kite".to_owned()) })]);
         assert!(asked.answer_message(first, &answers).is_none(), "answered once");
+
+        // The turn ends on them (AT-J1): still cards, and the answer is the
+        // next message instead of a steer. A message written in the composer
+        // after that answers them too.
+        let done = r#"{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"TURN","status":"completed","items":[]}}}"#;
+        let mut ended = CodexFold::new();
+        for line in &lines[..steered] {
+            step_line(&mut ended, line, &mut |_| {});
+        }
+        let (Some(turn), _) = ended.answer_message(first, &answers).expect("waiting") else { panic!("a live turn is steered") };
+        step_line(&mut ended, &done.replace("TURN", &turn), &mut |_| {});
+        assert_eq!(cards(&shown(&ended)).len(), 2);
+        assert_eq!(ended.answer_message(first, &answers), Some((None, words.clone())), "nothing left to steer");
+        for line in [
+            r#"{"method":"turn/started","params":{"threadId":"th","turn":{"id":"t-next","status":"inProgress","items":[]}}}"#,
+            r#"{"method":"item/completed","params":{"threadId":"th","turnId":"t-next","item":{"type":"userMessage","id":"u-next","clientId":null,"content":[{"type":"text","text":"red, and call it Kite","text_elements":[]}]}}}"#,
+        ] {
+            step_line(&mut ended, line, &mut |_| {});
+        }
+        assert!(cards(&shown(&ended)).is_empty() && ended.pending_asks().is_empty(), "written instead");
 
         // Answered in the composer, or never: the message stands as text.
         let (_, deltas) = replay("async-questions.jsonl");

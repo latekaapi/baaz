@@ -1009,9 +1009,10 @@ impl CodexAdapter {
         (text, images)
     }
 
-    /// Answer the questions a running turn asked (`request_user_input_async`):
-    /// the answer is the person's next message, steered into that turn
-    /// (probed live 3 Dec 2026, codex-cli 0.172.0).
+    /// Answer the questions a turn asked (`request_user_input_async`): the
+    /// answer is the person's next message, steered into that turn (probed
+    /// live 3 Dec 2026, codex-cli 0.172.0) or, when it ended on them, sent
+    /// as the next one.
     fn answer_ask(&self, session_id: &str, question: &str, answers: &[(String, String)]) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
         let (thread_id, _) = self.thread_and_model()?;
@@ -1021,6 +1022,10 @@ impl CodexAdapter {
         };
         // Recorded before it leaves: the echo may beat this thread.
         let deltas = self.fold.lock().expect("fold mutex").answered_asks(answers, &words);
+        let Some(turn) = turn else {
+            let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
+            return self.submit_text(session_id, &words, &[], None, None);
+        };
         self.with_child(|running| running.send_frame(turn_steer_request(running.next_request_id(), &thread_id, &turn, &words)))?.map_err(Self::unavailable)?;
         let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
         Ok(Ack::Accepted)
