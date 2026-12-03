@@ -1228,14 +1228,15 @@ impl Harness {
         // once the window has its sessions (a short wait for the boot's own
         // opens; never in a capture or a test that drives it itself).
         if !cfg!(all(test, feature = "probe")) {
+            // docs/85 16.3: branches and workers nest under their sources
+            // again, at once: later, the rows would move under the pointer.
+            this.load_branches(cx);
             this.tasks.push(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
                 let _ = this.update(cx, |this, cx| {
                     this.reconcile_tasks_on_open(cx);
                     // docs/85 15.6: goals the last run left running.
                     this.resume_goals_on_open(cx);
-                    // docs/85 16.3: branches nest under their sources again.
-                    this.load_branches(cx);
                 });
             }));
             // docs/85 14.7: the stall rules, once a minute.

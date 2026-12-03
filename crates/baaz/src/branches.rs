@@ -108,7 +108,7 @@ impl Harness {
     /// At boot: every recorded branch nests under its source again, and
     /// each source's counts are kept for its view; every session an agent
     /// opened with `session_new` nests under its opener again (the
-    /// `opened` table).
+    /// `opened` table), and every worker under its lead.
     pub(crate) fn load_branches(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let rows = cx
@@ -122,12 +122,12 @@ impl Harness {
                             sources.into_iter().map(|s| { let c = baaz_core::db::branches::counts(&opened.conn, &s).unwrap_or_default(); (s, c) }).collect()
                         };
                         let opened_rows = baaz_core::db::opened::all(&opened.conn).unwrap_or_default();
-                        // docs/90 12.3: the workers of every task, ended too.
-                        let workers: Vec<String> = crate::db::tasks::load_all(&opened.conn)
+                        // docs/90 12.3: the workers of every task, ended too,
+                        // each with its lead and whether an agent opened it.
+                        let workers: Vec<(String, String, bool)> = crate::db::tasks::load_all(&opened.conn)
                             .unwrap_or_default()
                             .into_iter()
-                            .filter(|task| !task.watched)
-                            .filter_map(|task| task.worker_session)
+                            .filter_map(|task| Some((task.worker_session?, task.lead_session, !task.watched)))
                             .collect();
                         (all, counts, opened_rows, workers)
                     })
@@ -136,12 +136,12 @@ impl Harness {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let (all, counts, opened_rows, workers) = rows;
-                this.registry.orchestra.agent_opened.extend(opened_rows.iter().map(|(session, _)| session.clone()).chain(workers));
+                this.registry.orchestra.agent_opened.extend(opened_rows.iter().map(|(session, _)| session.clone()).chain(workers.iter().filter(|(_, _, made)| *made).map(|(worker, ..)| worker.clone())));
                 this.session_list.update(cx, |list, cx| {
                     for (source, per) in counts {
                         list.branch_counts.insert(source, per.into_iter().collect());
                     }
-                    for (branch, source) in all.into_iter().chain(opened_rows) {
+                    for (branch, source) in all.into_iter().chain(opened_rows).chain(workers.into_iter().map(|(worker, lead, _)| (worker, lead))) {
                         list.set_worker_lead(&branch, &source, cx);
                     }
                 });
