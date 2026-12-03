@@ -1565,10 +1565,11 @@ mod tests {
         assert!(gate(ProviderId::ClaudeCode, Capability::SteerTurn).is_none());
         assert!(gate(ProviderId::Codex, Capability::SteerTurn).is_none());
         assert!(gate(ProviderId::Codex, Capability::TurnControl).is_none());
-        // Questions: Native on Claude Code (AskUserQuestion, executed live),
-        // refused by the Codex adapter — never averaged into one.
+        // SessionShell: refused by the Codex adapter — never averaged into one.
+        assert_eq!(gate(ProviderId::Codex, Capability::SessionShell).as_deref(), Some("Not available in Codex."));
+        // Questions: both ask and both take an answer (docs/90 F-274).
         assert!(gate(ProviderId::ClaudeCode, Capability::Questions).is_none());
-        assert_eq!(gate(ProviderId::Codex, Capability::Questions).as_deref(), Some("Not available in Codex."));
+        assert!(gate(ProviderId::Codex, Capability::Questions).is_none());
     }
 
     /// docs/82 0.7: one capability truth. A control is offered only where
@@ -1585,14 +1586,13 @@ mod tests {
         assert!(offered(ProviderId::ClaudeCode, C::ForkSession));
         assert!(offered(ProviderId::ClaudeCode, C::SteerTurn));
         assert!(offered(ProviderId::ClaudeCode, C::ImageInput));
-        // Codex: the adapter refuses shell and question answers;
+        // Codex: the adapter refuses the out-of-turn shell; questions,
         // compact (`thread/compact/start`, docs/85 10.4), fork
         // (`thread/fork`, docs/85 16.3), steer and stop are native.
         assert!(offered(ProviderId::Codex, C::CompactSession));
         assert!(offered(ProviderId::Codex, C::ForkSession));
-        for c in [C::SessionShell, C::Questions] {
-            assert!(!offered(ProviderId::Codex, c), "{c:?} on Codex");
-        }
+        assert!(!offered(ProviderId::Codex, C::SessionShell));
+        assert!(offered(ProviderId::Codex, C::Questions));
         assert!(offered(ProviderId::Codex, C::SteerTurn));
         assert!(offered(ProviderId::Codex, C::ImageInput));
         assert!(offered(ProviderId::Codex, C::TurnControl));

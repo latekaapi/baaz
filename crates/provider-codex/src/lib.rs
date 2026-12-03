@@ -999,6 +999,23 @@ impl CodexAdapter {
         (text, images)
     }
 
+    /// Answer the questions a running turn asked (`request_user_input_async`):
+    /// the answer is the person's next message, steered into that turn
+    /// (probed live 3 Dec 2026, codex-cli 0.172.0).
+    fn answer_ask(&self, session_id: &str, question: &str, answers: &[(String, String)]) -> Result<Ack, ProviderError> {
+        self.check_session(session_id)?;
+        let (thread_id, _) = self.thread_and_model()?;
+        let message = self.fold.lock().expect("fold mutex").answer_message(question, answers);
+        let Some((turn, words)) = message else {
+            return Err(ProviderError::Rejected { reason: format!("no question is waiting on {question}") });
+        };
+        // Recorded before it leaves: the echo may beat this thread.
+        let deltas = self.fold.lock().expect("fold mutex").answered_asks(answers, &words);
+        self.with_child(|running| running.send_frame(turn_steer_request(running.next_request_id(), &thread_id, &turn, &words)))?.map_err(Self::unavailable)?;
+        let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
+        Ok(Ack::Accepted)
+    }
+
     fn submit_text(
         &self,
         session_id: &str,
@@ -1600,6 +1617,7 @@ impl ProviderAdapter for CodexAdapter {
                 let (approvals, questions) = self.with_child(|running| {
                     (running.pending_approvals(), running.pending_questions())
                 })?;
+                let asked = self.fold.lock().expect("fold mutex").pending_asks();
                 Ok(Ack::PendingWork {
                     approvals: approvals
                         .into_iter()
@@ -1617,14 +1635,26 @@ impl ProviderAdapter for CodexAdapter {
                             session_id: view.thread_id,
                             headline: view.headline,
                         })
+                        .chain(asked.into_iter().map(|(id, headline)| PendingQuestion { id, session_id: session_id.clone(), headline }))
                         .collect(),
                 })
             }
-            Command::AnswerQuestion { .. }
-            | Command::DismissQuestion { .. }
-            | Command::ClarifyQuestion { .. } => Err(ProviderError::Rejected {
-                reason: "question answer shapes were never captured; not answered blind".into(),
-            }),
+            Command::AnswerQuestion { session_id, question, answers, .. } => {
+                let answers: Vec<(String, String)> = answers
+                    .into_iter()
+                    .map(|answer| {
+                        let card = if answer.question_id.is_empty() { question.clone() } else { answer.question_id };
+                        let words = answer.free_text.or(answer.selected_label).or_else(|| answer.selected_labels.map(|labels| labels.join(", "))).unwrap_or_default();
+                        (card, words)
+                    })
+                    .collect();
+                self.answer_ask(&session_id, &question, &answers)
+            }
+            Command::DismissQuestion { session_id, question, .. } => self.answer_ask(&session_id, &question, &[]),
+            Command::ClarifyQuestion { session_id, question, text, .. } => {
+                let answers = [(question.clone(), text)];
+                self.answer_ask(&session_id, &question, &answers)
+            }
             Command::PageTranscript { .. } => Err(ProviderError::Rejected {
                 reason: "thread/read was never captured; follow the live session instead".into(),
             }),

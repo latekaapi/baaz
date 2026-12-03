@@ -1,0 +1,117 @@
+{
+  "final": {
+    "codex": {
+      "id": "codex",
+      "agent": "codex",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "assistant",
+          "id": "01a23bd5-1b94-7e22-bf81-5765efad195d",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "Which colour should I use: red or blue?\n- Red\n- Blue\n\nWhat name should I use for the app?",
+              "streaming": false
+            },
+            {
+              "kind": "text",
+              "text": "Use blue for the Kite app.",
+              "streaming": false
+            }
+          ],
+          "meta": {
+            "model": "golden-model",
+            "duration_ms": 13098,
+            "tokens_in": 56345,
+            "tokens_out": 143,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 50816
+          }
+        },
+        {
+          "kind": "user",
+          "id": "01a23bd5-244b-7d32-a19a-af05280379f6",
+          "text": "Use request_user_input_async once to ask me two questions: which colour (red, blue) and what name for the app (free text). Then use clock sleep for 20 seconds. When my answer arrives, reply with one line that uses it. If nothing arrives after the sleep, say so and stop.",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "user",
+          "id": "01a23bd5-49b8-7683-8ae3-eae065991b2b",
+          "text": "Which colour? Blue\nName: Kite",
+          "attachments": [],
+          "mentions": []
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:08f44b07b5901a25",
+    "6:c11f324e035c08d3",
+    "11:0a23725cdd6cad40",
+    "14:2950192d0d0aa974",
+    "17:4527be00aa69faba",
+    "26:e00fa869cc4396e6",
+    "28:541126e6875e16e9",
+    "29:e53dc4d1930f48f3",
+    "30:bd1a693bee160498",
+    "31:88e4883123a28177",
+    "32:b0419e2a508aef36",
+    "33:e300ebf7da675f25",
+    "34:40a9ecd2e7a76f11",
+    "35:96b565303a6cb9ec",
+    "39:7c6c3d87eae97c2d"
+  ],
+  "abandon": [
+    "1:c11f324e035c08d3",
+    "2:c11f324e035c08d3",
+    "3:c11f324e035c08d3",
+    "4:c11f324e035c08d3",
+    "5:c11f324e035c08d3",
+    "6:c11f324e035c08d3",
+    "7:c11f324e035c08d3",
+    "8:c11f324e035c08d3",
+    "9:c11f324e035c08d3",
+    "10:c11f324e035c08d3",
+    "11:e1ef1128dda3851e",
+    "12:e1ef1128dda3851e",
+    "13:e1ef1128dda3851e",
+    "14:59422d6b03ffabba",
+    "15:c6fc99cb4728cb43",
+    "16:c6fc99cb4728cb43",
+    "17:a46ad87a357bc4de",
+    "18:13c741ea3d5069f9",
+    "19:13c741ea3d5069f9",
+    "20:13c741ea3d5069f9",
+    "21:13c741ea3d5069f9",
+    "22:13c741ea3d5069f9",
+    "23:13c741ea3d5069f9",
+    "24:26ab7713b02d9c4e",
+    "25:26ab7713b02d9c4e",
+    "26:bebe86e67d688b9b",
+    "27:bebe86e67d688b9b",
+    "28:b6bf09f2120c4a39",
+    "29:2994fc645473fb2b",
+    "30:a25853fe011131d8",
+    "31:b0cfb6d5b20ba71f",
+    "32:f4e1676074525c76",
+    "33:c77aa627c0c5e225",
+    "34:d4e0a09977ff8231",
+    "35:d4e0a09977ff8231",
+    "36:5fc0be19c534a267",
+    "37:5fc0be19c534a267",
+    "38:5fc0be19c534a267",
+    "39:7c6c3d87eae97c2d"
+  ]
+}

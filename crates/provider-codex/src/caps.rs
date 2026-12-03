@@ -75,14 +75,11 @@ pub fn capabilities() -> CapabilitySet {
         // recorded those two requests, and no permissions answer was ever
         // executed live.
         (Capability::Approvals, CapabilityState::Native),
-        // item/tool/requestUserInput exists; no probe ever settled one.
-        (
-            Capability::Questions,
-            CapabilityState::Unavailable {
-                reason: "question answer shapes were never captured; not answered blind"
-                    .into(),
-            },
-        ),
+        // Questions the turn asks while it goes on working come on an agent
+        // message and are answered by steering (probed live 3 Dec 2026).
+        // item/tool/requestUserInput, the blocking form, was never settled
+        // by a probe.
+        (Capability::Questions, CapabilityState::Native),
         // Following the live stream works ("Retry now" revives the child
         // through FollowSession); paging rides thread/read, never captured,
         // and the app never pages a Codex session (`pages_history`).
@@ -128,9 +125,8 @@ mod tests {
         assert_eq!(set.state(C::TurnControl), &S::Native);
         assert_eq!(set.state(C::ModelCatalog), &S::Native);
         assert_eq!(set.state(C::Approvals), &S::Native);
-        // NOT Native: the shape was read, never executed. Do not upgrade
-        // without a fixture.
-        assert!(matches!(set.state(C::Questions), S::Unavailable { .. }));
+        // `async-questions.jsonl`: asked on a message, answered by steering.
+        assert_eq!(set.state(C::Questions), &S::Native);
         assert!(matches!(set.state(C::Transcript), S::Emulated { .. }));
         assert_eq!(set.state(C::ImageInput), &S::Native);
         assert_eq!(set.state(C::Account), &S::Native);

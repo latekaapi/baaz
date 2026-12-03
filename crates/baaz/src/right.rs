@@ -1062,6 +1062,9 @@ impl Harness {
         self.with_right_pane(cx, |pane, cx| pane.mark_reveal(root, &rel, is_dir, cx));
         self.select_right(RightKind::Files, cx);
         if !is_dir {
+            // Line 1 is how Codex links a whole file (`report.md:1`): the
+            // file opens at its top, with no band over its title.
+            let highlight = highlight.filter(|lines| *lines != (1..2));
             self.with_right_pane(cx, |pane, cx| pane.begin_file_preview_for_line(root, &rel, highlight, cx));
         }
     }

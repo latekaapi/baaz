@@ -18,6 +18,10 @@
 use super::*;
 use crate::layout::LayoutGlobal as _;
 
+/// How many pages of the sessions' own tabs stay alive at once
+/// ([`Harness::sleep_old_session_pages`]).
+pub(crate) const LIVE_SESSION_PAGES: usize = 12;
+
 impl Harness {
 
     /// Whether the centre's tab itself is blank (its stored URL): a tab
@@ -141,6 +145,40 @@ impl Harness {
         }
         for key in stale {
             self.terminal_service.unregister_browser(&key);
+        }
+    }
+
+    /// F-273: keep at most [`LIVE_SESSION_PAGES`] of the sessions' own pages
+    /// alive. One research turn opened 129, each a process of its own: 14 GB.
+    /// The ones unused longest go to sleep; their tabs stay, and a tool that
+    /// names one, or the person opening it, builds it again at its address.
+    /// A page on screen, making sound, pinned, a session's current one or one
+    /// a tool is at work on is never put to sleep.
+    pub(super) fn sleep_old_session_pages(&mut self, cx: &mut Context<Self>) {
+        let shown = self.browser.read(cx).occlusion.shown();
+        let dropped = {
+            let browser = self.browser.read(cx);
+            let current: HashSet<TabId> = browser.agent_tabs.values().copied().collect();
+            let mut live = 0usize;
+            let mut idle: Vec<(Option<std::time::Instant>, TabId)> = Vec::new();
+            for (id, state) in &browser.states {
+                let Some(tab) = browser.tabs.get(*id).filter(|tab| matches!(tab.owner, Owner::Session(_))) else { continue };
+                live += 1;
+                let kept = Some(*id) == shown.pane || Some(*id) == shown.centre || tab.pinned || current.contains(id);
+                if !kept && !state.read(cx).audible() && !self.terminal_service.tab_busy(id.0) {
+                    idle.push((self.terminal_service.tab_used(id.0), *id));
+                }
+            }
+            idle.sort_by_key(|(used, id)| (*used, id.0));
+            idle.truncate(live.saturating_sub(LIVE_SESSION_PAGES));
+            idle.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+        };
+        if dropped.is_empty() {
+            return;
+        }
+        self.browser.update(cx, |browser, _| browser.drop_pages(&dropped));
+        for id in &dropped {
+            self.terminal_service.unregister_tab_page(id.0);
         }
     }
 
@@ -589,6 +627,15 @@ impl BrowserView {
         state.update(cx, |state, _| state.eval_with_result(request, &js));
     }
 
+    /// Let these tabs' pages go; the tabs stay.
+    fn drop_pages(&mut self, ids: &[TabId]) {
+        for id in ids {
+            self.states.remove(id);
+            self.page_watch.remove(id);
+            self.page_signins.remove(id);
+        }
+    }
+
     /// Drop hidden pages idle past the timeout (or all hidden pages when
     /// `force`), sparing the shown tabs, audible and pinned pages and the
     /// agent's tabs (see [`Harness::discard_hidden_tabs`]). Answers the
@@ -624,11 +671,7 @@ impl BrowserView {
                 dropped.push(id);
             }
         }
-        for id in &dropped {
-            self.states.remove(id);
-            self.page_watch.remove(id);
-            self.page_signins.remove(id);
-        }
+        self.drop_pages(&dropped);
         // A discarded page can never stay registered with the agent tools:
         // agent tabs are spared above, so this fires only if that ever
         // stops holding — and then the registration dies with the page.

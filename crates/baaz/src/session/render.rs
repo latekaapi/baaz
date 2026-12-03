@@ -1980,7 +1980,8 @@ impl SessionView {
                 )
                 .into_any_element()
         });
-        let clarify_slot = self.clarify_open.is_some().then(|| {
+        let clarify_open = self.open_clarify(cx);
+        let clarify_slot = clarify_open.is_some().then(|| {
             aui::data::field_frame("question-clarify-field", &self.clarify, window, cx)
                 .w_full()
                 .child(
@@ -2005,7 +2006,7 @@ impl SessionView {
             answer: Rc::new(move |id, window, cx| answer(&id, window, cx)),
             skip: Rc::new(move |id, window, cx| skip(&id, window, cx)),
             clarify: Rc::new(move |id, window, cx| clarify(&id, window, cx)),
-            clarify_open: self.clarify_open.clone(),
+            clarify_open,
             clarify_slot: std::cell::RefCell::new(clarify_slot),
             countdowns: self.runtime.read(cx).countdowns(),
             wizard: self.runtime.read(cx).wizards(),

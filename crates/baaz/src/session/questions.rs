@@ -105,6 +105,14 @@ impl SessionRuntime {
         found
     }
 
+    /// The question showing, when only words answer it: its card carries the
+    /// text field from the start (docs/90 F-274).
+    fn typed_question(&self) -> Option<String> {
+        let cards = self.carded_questions();
+        let (current, _) = cards.iter().find(|(id, _)| !self.answers.values().any(|gathered| gathered.contains_key(*id)))?;
+        self.provider_question(current).filter(|pending| pending.labels.is_empty()).map(|_| (*current).to_owned())
+    }
+
     /// The prompt `block_id` belongs to: the key its answers gather under,
     /// and its questions in order, as their answers are keyed.
     fn prompt_of(&self, block_id: &str) -> Option<(String, Vec<String>)> {
@@ -388,9 +396,15 @@ impl SessionRuntime {
 }
 
 impl SessionView {
+    /// The question whose text field shows: the one the person opened, else
+    /// the one showing that has nothing to pick.
+    pub(crate) fn open_clarify(&self, cx: &gpui::App) -> Option<String> {
+        self.clarify_open.clone().or_else(|| self.runtime.read(cx).typed_question())
+    }
+
     /// "Explain instead": open the field, or send what is in it.
     pub fn clarify_question(&mut self, block_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.clarify_open.as_deref() == Some(block_id.as_str()) {
+        if self.open_clarify(cx).as_deref() == Some(block_id.as_str()) {
             self.send_clarification(&block_id, window, cx);
             return;
         }

@@ -62,7 +62,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use aui_protocol::{
-    ApprovalBodyKind, ApprovalState, Attachment, AttachmentKind,
+    Answer, ApprovalBodyKind, ApprovalState, Attachment, AttachmentKind,
     Block, Delta, Diff, DiffStat, Hunk, MarkerKind, PermissionMode, Provider, ThinkingState, TodoItem,
     ToolBody, ToolKind, ToolStatus, Turn, TurnMeta, UploadState,
 };
@@ -78,7 +78,7 @@ use crate::child::{
     ApprovalKind, FileChangeApprovalParams, MCP_ELICITATION_ID_PREFIX,
     PermissionsApprovalParams, elicitation_is_tool_approval, permission_mode_from_codex,
 };
-use crate::frame::{decode_thread_item, FileChangeEntry, Frame, Item, Notification, TokenCounts};
+use crate::frame::{decode_thread_item, AsyncQuestion, FileChangeEntry, Frame, Item, Notification, TokenCounts};
 pub use transcript_core::{TERMINAL_RAN_VERB, TERMINAL_RUNNING_VERB};
 
 /// The model's command out of an `mcpToolCall`'s arguments: the `command`
@@ -615,6 +615,12 @@ pub struct CodexFold {
     permission_mode: Option<PermissionMode>,
     /// The transcript: positions, open cards, open approvals.
     builder: TranscriptBuilder,
+    /// The questions the live turn asked and still waits on, by message
+    /// (docs/90 F-274), the one to tell the app about, and the answers on
+    /// their way: their echoes are the cards' own words.
+    asks: Vec<AsyncAsk>,
+    raised_ask: Option<(String, String)>,
+    answer_echoes: Vec<String>,
     /// The messages still being written, as `(turn_id, item_id)`: a chunk
     /// drew them and no `item/completed` has closed them yet.
     open_messages: Vec<(String, String)>,
@@ -787,6 +793,52 @@ fn collab_label(tool: &str) -> String {
 /// (F-016), a file change and an MCP call as their own cards, and a kind
 /// this build does not know under its own type name with its best words.
 /// `None` for an item that draws no card (a nameless one).
+/// The words `answers` gives the card `id`, if any.
+fn given<'a>(answers: &'a [(String, String)], id: &str) -> Option<&'a str> {
+    answers.iter().find(|(card, _)| card == id).map(|(_, words)| words.trim()).filter(|words| !words.is_empty())
+}
+
+/// A message of the live turn that asks the person something and goes on
+/// working: its turn, its text and its questions.
+#[derive(Clone, Debug)]
+struct AsyncAsk {
+    turn_id: String,
+    item_id: String,
+    text: String,
+    questions: Vec<AsyncQuestion>,
+}
+
+impl AsyncAsk {
+    /// No `:`: the app splits block keys on it.
+    fn card_id(&self, index: usize) -> String {
+        format!("ask-{}-{index}", self.item_id.replace(':', "_"))
+    }
+
+    fn has_card(&self, card: &str) -> bool {
+        (0..self.questions.len()).any(|index| self.card_id(index) == card)
+    }
+
+    fn card(&self, index: usize, answer: Option<Answer>) -> Block {
+        let question = &self.questions[index];
+        Block::Question {
+            id: self.card_id(index),
+            header: String::new(),
+            prompt: question.title.clone(),
+            subtitle: String::new(),
+            options: question
+                .options
+                .iter()
+                .enumerate()
+                .map(|(at, label)| aui_protocol::QuestionOption { label: label.clone(), description: String::new(), key: (at + 1).to_string(), preview: None })
+                .collect(),
+            multi: false,
+            allow_other: false,
+            answer,
+            timeout_ms: None,
+        }
+    }
+}
+
 fn item_card(item: &Item, running: bool) -> Option<Block> {
     match item.kind() {
         "webSearch" => {
@@ -1830,6 +1882,88 @@ impl CodexFold {
         }
     }
 
+    /// Card the questions one message asks, one card each.
+    fn raise_ask(&mut self, turn_id: &str, item_id: &str, text: &str, questions: &[AsyncQuestion]) {
+        if self.asks.iter().any(|ask| ask.item_id == item_id) {
+            return;
+        }
+        let ask = AsyncAsk { turn_id: turn_id.to_owned(), item_id: item_id.to_owned(), text: text.to_owned(), questions: questions.to_vec() };
+        self.builder.open_turn(turn_id, None);
+        for index in 0..ask.questions.len() {
+            self.builder.question_raised(turn_id, &ask.card_id(index), ask.card(index, None));
+        }
+        self.raised_ask = Some((ask.card_id(0), ask.questions[0].title.clone()));
+        self.asks.push(ask);
+    }
+
+    /// The first card and question of a message just carded, once.
+    pub fn take_raised_ask(&mut self) -> Option<(String, String)> {
+        self.raised_ask.take()
+    }
+
+    /// The question cards still waiting, as `(card id, question)`.
+    pub fn pending_asks(&self) -> Vec<(String, String)> {
+        self.asks
+            .iter()
+            .flat_map(|ask| ask.questions.iter().enumerate().map(|(index, question)| (ask.card_id(index), question.title.clone())))
+            .collect()
+    }
+
+    /// The message that answers every waiting question, and the turn it
+    /// steers into; `None` when `card` is none of them. `answers` are keyed
+    /// by card id; a question without one is a skip.
+    pub fn answer_message(&self, card: &str, answers: &[(String, String)]) -> Option<(String, String)> {
+        let turn = self.asks.iter().find(|ask| ask.has_card(card))?.turn_id.clone();
+        let asked: Vec<(&str, Option<&str>)> = self
+            .asks
+            .iter()
+            .flat_map(|ask| ask.questions.iter().enumerate().map(|(index, question)| (question.title.as_str(), given(answers, &ask.card_id(index)))))
+            .collect();
+        if asked.iter().all(|(_, words)| words.is_none()) {
+            return Some((turn, "I'd rather not answer that. Use your best judgement and carry on.".to_owned()));
+        }
+        let words = asked.iter().map(|(title, words)| format!("{title}\n{}", words.unwrap_or("(skipped: use your judgement)"))).collect::<Vec<_>>();
+        Some((turn, words.join("\n\n")))
+    }
+
+    /// The answer `words` is on its way: the cards settle as what was given,
+    /// and its echo draws nothing.
+    pub fn answered_asks(&mut self, answers: &[(String, String)], words: &str) -> Vec<Delta> {
+        for ask in std::mem::take(&mut self.asks) {
+            for (index, question) in ask.questions.iter().enumerate() {
+                let id = ask.card_id(index);
+                let answer = match given(answers, &id) {
+                    Some(words) => match question.options.iter().position(|option| option == words) {
+                        Some(picked) => Answer { selected: vec![picked], other: None },
+                        None => Answer { selected: Vec::new(), other: Some(words.to_owned()) },
+                    },
+                    None => Answer::default(),
+                };
+                self.builder.question_answered(&id, ask.card(index, Some(answer)));
+            }
+        }
+        self.answer_echoes.push(words.to_owned());
+        self.builder.take()
+    }
+
+    /// Nobody answers `turn_id`'s questions on their cards any more: each
+    /// message stands as the text it came with. A card settles first, so
+    /// whoever counts waiting cards hears it.
+    fn dissolve_asks(&mut self, turn_id: &str) {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.asks).into_iter().partition(|ask| ask.turn_id == turn_id);
+        self.asks = kept;
+        for ask in gone {
+            for index in (0..ask.questions.len()).rev() {
+                let id = ask.card_id(index);
+                self.builder.question_answered(&id, ask.card(index, Some(Answer::default())));
+                match index {
+                    0 => self.builder.update(&transcript_core::builder::question_key(&id), Block::Text { text: ask.text.clone(), streaming: false }),
+                    _ => self.builder.remove(&transcript_core::builder::question_key(&id)),
+                };
+            }
+        }
+    }
+
     /// End the block under `key` as written.
     fn settle_message(&mut self, key: &str) {
         self.builder.modify(key, |block| {
@@ -1874,7 +2008,7 @@ impl CodexFold {
             "reasoning" if self.reasoning_started.len() < 64 => {
                 self.reasoning_started.insert(item.id().to_owned(), Instant::now());
             }
-            "agentMessage" | "userMessage" | "reasoning" | "contextCompaction" | "subAgentActivity" | "collabAgentToolCall" => {}
+            "agentMessage" | "userMessage" | "reasoning" | "contextCompaction" | "subAgentActivity" | "collabAgentToolCall" | "sleep" => {}
             _ => {
                 if self.builder.block(&tool_key(item.id())).is_none() {
                     if let Some(card) = item_card(item, true) {
@@ -1889,6 +2023,9 @@ impl CodexFold {
     fn apply_item(&mut self, notification: &Notification) {
         let (Some(turn_id), Some(item)) = (notification.turn_id(), notification.item()) else { return };
         match item.kind() {
+            // Codex waiting on the clock, most often for an answer: the
+            // turn's "Working…" says as much.
+            "sleep" => {}
             // `thread/compact/start`'s one item (probed live 25 Nov 2026,
             // docs/85-evidence/10.4): one row on its turn, "Context
             // compacted · 13k → 4.9k" — before from the previous turn's
@@ -1911,6 +2048,12 @@ impl CodexFold {
                 }
                 // Whatever the turn left unfinished before this answer.
                 self.drop_open_messages(turn_id);
+                // Questions the live turn asks are cards; stored ones, and
+                // ones nobody answers on their cards, are the message's text.
+                if !item.questions().is_empty() && self.live_turn.as_deref() == Some(turn_id) {
+                    self.raise_ask(turn_id, item.id(), item.text(), item.questions());
+                    return;
+                }
                 if self.answered_turns.len() >= 256 {
                     self.answered_turns.clear();
                 }
@@ -1926,6 +2069,15 @@ impl CodexFold {
                     return;
                 }
                 let full = item.text();
+                if let Some(at) = self.answer_echoes.iter().position(|sent| sent == full) {
+                    self.answer_echoes.remove(at);
+                    return;
+                }
+                // The person wrote instead of answering on the cards: their
+                // message is the answer.
+                if self.live_turn.as_deref() == Some(turn_id) {
+                    self.dissolve_asks(turn_id);
+                }
                 // docs/90 F-095: the submit's bubble text names the turn's
                 // first echo only — a steer echoed later in the same turn
                 // shows its own words (or its own recorded display text).
@@ -2157,6 +2309,7 @@ impl CodexFold {
     /// a lost child's settle.
     fn finish_turn(&mut self, notification: &Notification, from_wire: bool) {
         let Some(turn_id) = notification.turn_id() else { return };
+        self.dissolve_asks(turn_id);
         let was_live = self.live_turn.as_deref() == Some(turn_id);
         if was_live {
             self.live_turn = None;
@@ -2325,6 +2478,9 @@ pub fn step_line(fold: &mut CodexFold, line: &str, emit: &mut impl FnMut(Provide
     let deltas = fold.apply(&frame);
     if !deltas.is_empty() {
         emit(ProviderEvent::Deltas { session_id: session_id.clone(), deltas });
+    }
+    if let (Some((question_id, headline)), Some(session_id)) = (fold.take_raised_ask(), session_id.clone()) {
+        emit(ProviderEvent::QuestionRaised { session_id, question_id, headline });
     }
     // docs/90 7.1: a Stop before the first reply retracted its ask.
     if let (Some(text), Some(session_id)) = (fold.take_restored_prompt(), session_id.clone()) {
@@ -2711,6 +2867,75 @@ mod tests {
         assert_eq!(answers.len(), 1, "one answer, not the abandoned stream too: {answers:?}");
         assert!(answers[0].starts_with("# More Trees, Better Streets"), "the finished bullet answer");
         assert_eq!(deltas.iter().filter(|d| matches!(d, Delta::TurnFinished { .. })).count(), 1);
+    }
+
+    /// docs/90 F-274 (recorded live 3 Dec 2026, codex-cli 0.172.0,
+    /// `async-questions.jsonl`): Codex asks two questions and goes on
+    /// working. Each is a card the app can answer; the answer is one message
+    /// that steers the turn, drawn once, as the cards. F-275: the `sleep` it
+    /// waits in draws nothing.
+    #[test]
+    fn questions_a_turn_goes_on_past_are_cards_until_answered() {
+        let shown = |fold: &CodexFold| fold.builder.session().turns.iter().flat_map(|turn| turn.blocks()).cloned().collect::<Vec<_>>();
+        let cards = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Question { prompt, options, answer, .. } => Some((prompt.clone(), options.iter().map(|o| o.label.clone()).collect::<Vec<_>>(), answer.clone())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let lines: Vec<String> = fixture_lines("async-questions.jsonl")
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).expect("json")["frame"].to_string())
+            .collect();
+        let steered = lines.iter().position(|line| line.contains("userMessage") && line.contains("Name: Kite")).expect("the person's answer");
+        let mut asked = CodexFold::new();
+        let mut events = Vec::new();
+        for line in &lines[..steered] {
+            step_line(&mut asked, line, &mut |event| events.push(event));
+        }
+        let raised: Vec<_> = events.iter().filter_map(|event| match event { ProviderEvent::QuestionRaised { question_id, headline, .. } => Some((question_id.clone(), headline.clone())), _ => None }).collect();
+        let [(first, headline)] = &raised[..] else { panic!("told once: {raised:?}") };
+        assert!(!first.contains(':'), "the app splits block keys on it");
+        assert_eq!(headline, "Which colour should I use: red or blue?");
+        let blocks = shown(&asked);
+        assert_eq!(cards(&blocks), [
+            ("Which colour should I use: red or blue?".to_owned(), vec!["Red".to_owned(), "Blue".to_owned()], None),
+            ("What name should I use for the app?".to_owned(), Vec::new(), None),
+        ]);
+        assert_eq!(blocks.len(), 2, "no text beside the cards and no card for the wait: {blocks:?}");
+        let pending = asked.pending_asks();
+        assert_eq!(pending.len(), 2);
+
+        // Answered on the cards: one message, and no bubble for its echo.
+        let answers = [(pending[0].0.clone(), "Blue".to_owned()), (pending[1].0.clone(), "Kite".to_owned())];
+        let (_, words) = asked.answer_message(first, &answers).expect("waiting");
+        assert_eq!(words, "Which colour should I use: red or blue?\nBlue\n\nWhat name should I use for the app?\nKite");
+        asked.answered_asks(&answers, &words);
+        let echo = lines[steered].replace("Which colour? Blue\\nName: Kite", &words.replace('\n', "\\n"));
+        assert_ne!(echo, lines[steered]);
+        let users = asked.builder.session().turns.iter().filter(|turn| matches!(turn, Turn::User { .. })).count();
+        for line in std::iter::once(&echo).chain(&lines[steered + 2..]) {
+            step_line(&mut asked, line, &mut |_| {});
+        }
+        assert_eq!(asked.builder.session().turns.iter().filter(|turn| matches!(turn, Turn::User { .. })).count(), users, "the cards are the answer");
+        let given: Vec<_> = cards(&shown(&asked)).into_iter().map(|(_, _, answer)| answer).collect();
+        assert_eq!(given, [Some(Answer { selected: vec![1], other: None }), Some(Answer { selected: Vec::new(), other: Some("Kite".to_owned()) })]);
+        assert!(asked.answer_message(first, &answers).is_none(), "answered once");
+
+        // Answered in the composer, or never: the message stands as text.
+        let (_, deltas) = replay("async-questions.jsonl");
+        assert!(deltas.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::Question { answer: Some(_), .. }, .. })), "the app hears it no longer waits");
+        let mut written = CodexFold::new();
+        for line in &lines {
+            step_line(&mut written, line, &mut |_| {});
+        }
+        let blocks = shown(&written);
+        assert!(cards(&blocks).is_empty(), "{blocks:?}");
+        assert!(blocks.iter().any(|block| matches!(block, Block::Text { text, streaming: false } if text.starts_with("Which colour should I use") && text.ends_with("for the app?"))), "{blocks:?}");
+        assert!(written.pending_asks().is_empty());
     }
 
     /// docs/90 F-255 (Phase 6, live: a 2000-word answer read "Working…" for

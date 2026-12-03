@@ -87,6 +87,8 @@ pub(crate) use permissions::PermissionAnswer;
 #[cfg(feature = "probe")]
 mod steps;
 mod sync;
+#[cfg(all(test, feature = "probe"))]
+pub(crate) use sync::LIVE_SESSION_PAGES;
 mod tabs_actions;
 pub(crate) use baaz_browser_core::tabs;
 pub(crate) mod toolbar;

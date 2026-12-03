@@ -455,3 +455,40 @@ fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestApp
     assert_eq!(row(vc).question_text(), None, "answered, it no longer waits");
     lane_restore(state);
 }
+
+/// F-273: a session's old pages go to sleep past the limit and keep their
+/// tabs; a page tool that names one wakes it, and the session's current page
+/// stays the current one.
+#[gpui::test]
+fn a_sessions_old_pages_sleep_and_wake_for_a_tool(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("pages-sleep");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let first = session_with_a_page(vc, &baaz, &state.2, "https://example.com/0");
+    vc.update(|window, cx| baaz.update(cx, |h, _| h.window_sync.handle = Some(window.window_handle())));
+    let call = |vc: &mut gpui::VisualTestContext, params: serde_json::Value| -> serde_json::Value {
+        let (reply, answers) = std::sync::mpsc::channel();
+        let call = crate::terminal::service::TabsCall { session: "s-1".into(), params, id: serde_json::json!(1), reply };
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.agent_tabs_call(call, cx)));
+        vc.run_until_parked();
+        serde_json::from_str(&answers.recv().expect("an answer")).expect("json")
+    };
+    let mut last = first;
+    for n in 1..30 {
+        let answer = call(vc, serde_json::json!({"op": "open", "url": format!("https://example.com/{n}")}));
+        last = TabId(answer["result"]["tab"].as_u64().unwrap_or_else(|| panic!("{answer}")));
+    }
+    let live = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.keys().copied().collect::<Vec<_>>());
+    let pages = live(vc);
+    assert_eq!(pages.len(), crate::browser::LIVE_SESSION_PAGES);
+    assert!(pages.contains(&last) && !pages.contains(&first), "the newest live, the oldest asleep");
+    let tabs = call(vc, serde_json::json!({"op": "list"}));
+    assert_eq!(tabs["result"]["tabs"].as_array().map(Vec::len), Some(30), "every tab stays");
+    call(vc, serde_json::json!({"op": crate::terminal::service::WAKE_TAB, "tab": first.0}));
+    let pages = live(vc);
+    assert!(pages.contains(&first), "woken");
+    assert_eq!(pages.len(), crate::browser::LIVE_SESSION_PAGES);
+    let current = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_tabs.get("s-1").copied());
+    assert_eq!(current, Some(last), "waking one is not opening it");
+}

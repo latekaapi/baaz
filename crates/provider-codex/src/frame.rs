@@ -176,6 +176,16 @@ fn command_actions_from(item: &Value) -> Vec<CommandAction> {
         .unwrap_or_default()
 }
 
+/// One question of an `agentMessage` that asks and goes on working. Any
+/// answer is the person's next message; the options are suggestions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AsyncQuestion {
+    /// The question, whole.
+    pub title: String,
+    /// Suggested answers, the recommended one first.
+    pub options: Vec<String>,
+}
+
 /// One transcript item carried by `item/started` / `item/completed`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -185,6 +195,10 @@ pub enum Item {
         id: String,
         /// The complete text (empty while still streaming).
         text: String,
+        /// What it asks the person while the turn goes on
+        /// (`request_user_input_async`, codex-cli 0.172.0); `text` carries
+        /// the same questions as prose. Empty on an ordinary message.
+        questions: Vec<AsyncQuestion>,
     },
     /// A `userMessage`: the submitted prompt, as joined text parts.
     UserMessage {
@@ -638,7 +652,28 @@ fn decode_item(item: &Value) -> Item {
     let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
     let id = str_field(item, "id");
     match item_type {
-        "agentMessage" => Item::AgentMessage { id, text: str_field(item, "text") },
+        "agentMessage" => Item::AgentMessage {
+            id,
+            text: str_field(item, "text"),
+            questions: item
+                .get("questions")
+                .and_then(Value::as_array)
+                .map(|questions| {
+                    questions
+                        .iter()
+                        .map(|question| AsyncQuestion {
+                            title: str_field(question, "title"),
+                            options: question
+                                .get("options")
+                                .and_then(Value::as_array)
+                                .map(|options| options.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                                .unwrap_or_default(),
+                        })
+                        .filter(|question| !question.title.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
         "userMessage" => Item::UserMessage {
             id,
             text: item.get("content").map(text_parts).unwrap_or_default(),
@@ -1034,6 +1069,14 @@ impl Item {
             Item::ContextCompaction { .. } => "contextCompaction",
             Item::WebSearch { .. } => "webSearch",
             Item::Other { item_type, .. } => item_type,
+        }
+    }
+
+    /// What an agent message asks the person, when it asks something.
+    pub fn questions(&self) -> &[AsyncQuestion] {
+        match self {
+            Item::AgentMessage { questions, .. } => questions,
+            _ => &[],
         }
     }
 

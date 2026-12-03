@@ -61,7 +61,7 @@ impl SessionView {
             self.focus_composer(window, cx);
             return true;
         }
-        if let Some(block_id) = self.clarify_open.clone() {
+        if let Some(block_id) = self.open_clarify(cx) {
             self.send_clarification(&block_id, window, cx);
             return true;
         }

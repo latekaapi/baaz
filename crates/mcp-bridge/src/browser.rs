@@ -63,7 +63,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     vec![
         def(
             "browser_tabs",
-            "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. A tab you open here opens in front of the person and becomes your current tab. In a browser chat they are the person's tabs you were given: the one you were asked in, and the ones you open here. A coding session's tabs are its own task folder in Browse, and its current tab shows in the session's Page. To follow a link on the page, click it with browser_act; to open it in a new tab, open its address (from browser_snapshot) here.",
+            "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. A tab you open here opens in front of the person and becomes your current tab. In a browser chat they are the person's tabs you were given: the one you were asked in, and the ones you open here. A coding session's tabs are its own task folder in Browse, and its current tab shows in the session's Page. To follow a link on the page, click it with browser_act; to open it in a new tab, open its address (from browser_snapshot) here. Close tabs you are done with; one left unused may reload when you return to it.",
             json!({"type": "object", "required": ["op"], "properties": {
                 "op": {"type": "string", "enum": ["list", "open", "close", "activate", "name"]},
                 "tab": {"type": "integer"},

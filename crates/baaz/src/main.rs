@@ -1211,12 +1211,18 @@ fn main() {
             }
             // Pages close and Chromium shuts down before the process goes.
             #[cfg(feature = "cef")]
-            aui_cef::shutdown(std::time::Duration::from_secs(3));
-            async {
-                crate::tier::cleanup_probes();
-                crate::browser::cleanup_screenshots();
-                crate::store::remove_capture_state();
+            let closed = aui_cef::shutdown(std::time::Duration::from_secs(3));
+            crate::tier::cleanup_probes();
+            crate::browser::cleanup_screenshots();
+            crate::store::remove_capture_state();
+            // Pages that would not close: everything is saved, and returning
+            // into Chromium's own teardown crashes (docs/90 F-276).
+            #[cfg(feature = "cef")]
+            if !closed {
+                // SAFETY: ends the process, running nothing more.
+                unsafe { libc::_exit(0) };
             }
+            async {}
         })
         .detach();
         #[cfg(feature = "probe")]

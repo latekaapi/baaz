@@ -285,6 +285,9 @@ struct Shared {
     /// A tab belongs to the session stored with it; another session's id is
     /// refused.
     tab_pages: Mutex<HashMap<u64, (String, Entity<WebviewState>)>>,
+    /// When each of those pages was last used, so the oldest sleep first
+    /// (F-273).
+    tab_used: Mutex<HashMap<u64, Instant>>,
     /// Tabs a session may use although it does not own them (docs/27 §6.2,
     /// R3): the person's page a browser chat was asked about. By tab id:
     /// `(session, page, read_only)`. A read-only grant reads and never acts.
@@ -467,7 +470,15 @@ struct RunningJob {
     in_flight: Option<u64>,
     /// What the person is being asked, while they are.
     asking: Option<PersonAsk>,
+    /// The named tab's page was asleep: the harness's answer to the wake,
+    /// and when its page came up (F-273).
+    waking: Option<(mpsc::Receiver<String>, Option<Instant>)>,
 }
+
+/// How long a woken page gets before its first call when it says it is not
+/// loading, and at most when it still is.
+const WAKE_SETTLE: Duration = Duration::from_millis(800);
+const WAKE_LOAD: Duration = Duration::from_secs(15);
 
 /// Builds a [`PageJob`] once its page exists.
 type JobStart = Box<dyn FnOnce(TabHandle) -> PageJob>;
@@ -594,6 +605,7 @@ impl TerminalService {
             browser_timeout: Mutex::new(BROWSER_TIMEOUT),
             browser_open: Mutex::new(None),
             tab_pages: Mutex::new(HashMap::new()),
+            tab_used: Mutex::new(HashMap::new()),
             tab_grants: Mutex::new(HashMap::new()),
             browser_tabs: Mutex::new(None),
             pane: Mutex::new(None),
@@ -716,11 +728,23 @@ impl TerminalService {
     /// Remembers the page of `session`'s tab `tab`, for the tools' `tab` argument.
     pub fn register_tab_page(&self, session: &str, tab: u64, state: Entity<WebviewState>) {
         self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(tab, (session.to_owned(), state));
+        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(tab, Instant::now());
+    }
+
+    /// When tab `tab`'s page was last used by a tool, or made.
+    pub fn tab_used(&self, tab: u64) -> Option<Instant> {
+        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&tab).copied()
+    }
+
+    /// Whether a tool is at work on tab `tab`.
+    pub fn tab_busy(&self, tab: u64) -> bool {
+        self.jobs.borrow().iter().any(|job| job.tab == Some(tab))
     }
 
     /// Forgets a closed tab's page, and every grant on it.
     pub fn unregister_tab_page(&self, tab: u64) {
         self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
+        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
         self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
     }
 
@@ -2004,6 +2028,7 @@ impl TerminalService {
             view: Some(view.clone()),
             in_flight: None,
             asking: None,
+            waking: None,
         });
     }
 
@@ -2139,6 +2164,7 @@ impl TerminalService {
             view: None,
             in_flight: None,
             asking: None,
+            waking: None,
         });
     }
 
@@ -2152,6 +2178,7 @@ impl TerminalService {
             let pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some((owner, state)) = pages.get(&tab) {
                 if *owner == key {
+                    self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(tab, Instant::now());
                     return Ok(Some(state.clone()));
                 }
             }
@@ -2221,6 +2248,16 @@ impl TerminalService {
         };
         if running.view.is_none() {
             match self.page_for(&running.session, running.tab) {
+                // A page that was just woken loads before it is read.
+                Ok(Some(view)) if running.waking.is_some() => {
+                    let since = running.waking.as_mut().map(|(_, up)| up.get_or_insert(now).elapsed()).unwrap_or_default();
+                    if since < WAKE_SETTLE || (since < WAKE_LOAD && view.read(cx).loading()) {
+                        return false;
+                    }
+                    running.deadline = now + self.job_timeout();
+                    running.waking = None;
+                    running.view = Some(view);
+                }
                 Ok(Some(view)) => running.view = Some(view),
                 Ok(None) => {
                     if now >= running.deadline {
@@ -2230,6 +2267,14 @@ impl TerminalService {
                     return false;
                 }
                 Err(error) => {
+                    // Asleep: the harness is building it, unless it said the
+                    // tab is not this session's.
+                    if let Some((answer, _)) = &running.waking {
+                        let refused = answer.try_recv().is_ok_and(|text| text.contains("\"error\""));
+                        if !refused && now < running.deadline {
+                            return false;
+                        }
+                    }
                     respond(running, Err(error));
                     return true;
                 }
@@ -2426,7 +2471,17 @@ impl TerminalService {
             send(&reply, job_id, false, json!({"error": "the page in front is the person's and read-only for you (Settings › Browser › Agents): read it, never act on it"}));
             return;
         }
-        if tool != "browser_navigate" {
+        // A tab of the session's whose page sleeps (F-273) is woken, and the
+        // call waits for it.
+        let mut waking = None;
+        if let Some(named) = tab.filter(|_| self.page_for(session, tab).is_err()) {
+            if let Some(hook) = self.shared.browser_tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+                let (answer, woken) = mpsc::channel();
+                hook(cx, TabsCall { session: session.to_owned(), params: json!({"op": WAKE_TAB, "tab": named}), id: job_id.clone(), reply: answer });
+                waking = Some((woken, None));
+            }
+        }
+        if tool != "browser_navigate" && waking.is_none() {
             match self.page_for(session, tab) {
                 Ok(Some(_)) => {}
                 Ok(None) => {
@@ -2445,8 +2500,15 @@ impl TerminalService {
             }
         }
         self.start_job(session, tab, label, job_id, reply, start);
+        if let Some(job) = self.jobs.borrow_mut().last_mut() {
+            job.waking = waking;
+        }
     }
 }
+
+/// The `browser_tabs` op the service itself sends: build the page of a
+/// sleeping tab.
+pub(crate) const WAKE_TAB: &str = "wake";
 
 /// Whether `tool` only reads a page: what a read-only tab grant allows.
 pub(crate) fn read_only_tool(tool: &str) -> bool {

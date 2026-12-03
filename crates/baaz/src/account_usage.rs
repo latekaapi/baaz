@@ -90,6 +90,13 @@ fn usage_rows_with(
     rows
 }
 
+/// A plan as a row names it: a wire's id for one reads "Subscription", and
+/// the row already names the provider.
+fn plan_shown(plan: &str) -> String {
+    let name = resolve_plan_name(plan, None);
+    name.strip_prefix("Muse Code ").unwrap_or(&name).to_owned()
+}
+
 /// A provider's row while its usage read is in flight: the in-place
 /// "Refreshing…" line, keeping the plan beside it when one is known.
 fn refreshing_row(status: &ProviderStatus) -> UsageRowData {
@@ -100,7 +107,7 @@ fn refreshing_row(status: &ProviderStatus) -> UsageRowData {
     if let Some(plan) =
         status.usage.as_ref().and_then(|snapshot| snapshot.plan.clone()).or_else(|| auth_plan(status))
     {
-        row = row.plan(plan);
+        row = row.plan(plan_shown(&plan));
     }
     row
 }
@@ -134,8 +141,7 @@ fn muse_row(status: &ProviderStatus, feed: &TierFeed, now: i64, muse_stale: bool
         Some(Tier::Subscription { plan, current_pct, weekly_pct, resets, usage_unavailable, .. }) => {
             // The wire may carry a numeric tier id, never a name: resolve it
             // before it reaches the row, exactly as the header does.
-            let shown = resolve_plan_name(plan, None);
-            let plan = shown.strip_prefix("Muse Code ").unwrap_or(&shown).to_owned();
+            let plan = plan_shown(plan);
             if *usage_unavailable {
                 return UsageRowData::new(
                     AuiProvider::Muse,
@@ -304,7 +310,7 @@ fn connected_row(status: &ProviderStatus, now: i64, stale: bool) -> UsageRowData
         .collect();
     let mut row = UsageRowData::new(provider, UsageRowState::Windows(bars, as_of));
     if let Some(plan) = snapshot.and_then(|snapshot| snapshot.plan.clone()).or_else(|| auth_plan(status)) {
-        row = row.plan(plan);
+        row = row.plan(plan_shown(&plan));
     }
     row
 }
@@ -491,6 +497,16 @@ mod tests {
         let signed_out_rows = usage_rows(&[signed_out], None, 1700000000);
         assert_eq!(signed_out_rows.len(), 1);
         assert_eq!(unavailable_text(&signed_out_rows[0]), "Signed out");
+    }
+
+    /// F-271: a snapshot kept from a Muse turn carries the wire's id for the
+    /// plan; the page never shows it.
+    #[test]
+    fn a_plan_id_reads_as_a_subscription() {
+        let mut muse = status(ProviderId::Muse);
+        muse.usage = Some(UsageSnapshot { plan: Some("1234567890123456".into()), ..snapshot("muse", 1700000000) });
+        let rows = usage_rows(&[muse], None, 1700000000);
+        assert_eq!(rows[0].plan.as_ref().map(|plan| plan.to_string()).as_deref(), Some("Subscription"));
     }
 
     #[test]

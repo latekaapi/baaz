@@ -3974,6 +3974,42 @@ mod tests {
         }
     }
 
+    /// docs/90 F-274: a question with nothing to pick shows its text field
+    /// from the start, takes no keys from the composer, and its button sends
+    /// the words.
+    #[gpui::test]
+    fn a_question_with_no_options_is_a_field_to_type_in(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+        let mut deltas = question_deltas();
+        if let Some(aui_protocol::Delta::BlockAdded { block: aui_protocol::Block::Question { id, options, multi, .. }, .. }) = deltas.get_mut(1) {
+            *id = "ask-1".to_owned();
+            options.clear();
+            *multi = false;
+        }
+        vc.update(|_, _| tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("open"));
+        vc.run_until_parked();
+        vc.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.open_clarify(cx).as_deref(), Some("ask-1"));
+                assert!(!view.card_field_open(), "nobody opened it: the composer and Escape work as ever");
+                view.clarify_question("ask-1".to_owned(), window, cx);
+            });
+        });
+        vc.run_until_parked();
+        assert!(handle.question_commands().is_empty(), "nothing typed, nothing sent");
+        vc.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.clarify.update(cx, |state, cx| state.set_value("Kite", window, cx));
+                view.clarify_question("ask-1".to_owned(), window, cx);
+            });
+        });
+        vc.run_until_parked();
+        assert!(matches!(&handle.question_commands()[..], [provider::Command::ClarifyQuestion { text, .. }] if text == "Kite"));
+    }
+
     /// docs/90 F-264: a provider that asks several questions in cards alone
     /// (Claude Code) gets the one-at-a-time card and the needs-you banner a
     /// reported prompt gets: a pick goes on, Back comes back, typed words

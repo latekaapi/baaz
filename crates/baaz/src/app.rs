@@ -4216,7 +4216,7 @@ impl Harness {
             context.push_str(" menu");
         }
         if let Some(view) = &self.active {
-            if view.read(cx).card_field_open() {
+            if view.read(cx).card_field_open() || view.read(cx).open_clarify(cx).is_some() {
                 context.push_str(" field");
             }
             // The library binds 1–9 in its own approval context; naming that
@@ -8690,6 +8690,14 @@ mod tests {
                 "the file's parent stands open"
             );
         });
+        // F-272: an agent links a whole file as its first line; that opens
+        // the file as it is, from its top.
+        vc.update(|_, cx| {
+            let runtime = view.read(cx).runtime().clone();
+            baaz.update(cx, |harness, cx| harness.on_session_event(runtime, &crate::session::SessionEvent::RevealPath { abs: abs.clone(), highlight: Some(1..2) }, cx))
+        });
+        vc.run_until_parked();
+        vc.update(|_, cx| assert_eq!(baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).expect("a preview").highlight, None));
         restore_state(state);
     }
 

@@ -97,6 +97,7 @@ impl Harness {
                                     browser.tabs_changed(cx);
                                 });
                                 this.show_browser_for_agent(&key, cx);
+                                this.sleep_old_session_pages(cx);
                             });
                         });
                     });
@@ -122,11 +123,38 @@ impl Harness {
                 }
                 Some(id) => {
                     self.browser.update(cx, |browser, _| browser.tabs.activate(id));
-                    if let Some(state) = self.browser.read(cx).states.get(&id).cloned() {
-                        self.register_tab_page(&session, id, &state, cx);
-                    }
                     self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
+                    let key = session.clone();
+                    self.run_on_main(cx, move |this, window, cx| {
+                        this.ensure_tab_page(&key, id, window, cx);
+                        this.sleep_old_session_pages(cx);
+                    });
                     Ok(json!({"current": id.0}))
+                }
+                None => Err(refused(self)),
+            },
+            // The service's own op: a page tool named a tab whose page sleeps.
+            crate::terminal::service::WAKE_TAB => match tab_id.filter(|id| mine(self, *id)) {
+                Some(id) => {
+                    let key = if chat { super::HOME_KEY.to_owned() } else { session.clone() };
+                    let agent = session.clone();
+                    self.run_on_main(cx, move |this, window, cx| {
+                        if chat {
+                            this.ensure_tab_page(&key, id, window, cx);
+                            this.bind_chat_tab(&agent, id, false, cx);
+                            return;
+                        }
+                        // It wakes where it is: the session's current page stays.
+                        let current = this.browser.read(cx).agent_tabs.get(&key).copied();
+                        this.ensure_tab_page(&key, id, window, cx);
+                        if let Some(current) = current.filter(|current| *current != id) {
+                            if let Some(state) = this.browser.read(cx).states.get(&current).cloned() {
+                                this.register_tab_page(&key, current, &state, cx);
+                            }
+                        }
+                        this.sleep_old_session_pages(cx);
+                    });
+                    Ok(json!({"waking": id.0}))
                 }
                 None => Err(refused(self)),
             },

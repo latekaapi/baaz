@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use gpui::App;
 
-/// Long enough for `aui_cef::shutdown`'s own 3 s budget plus its settle.
-const QUIT_BUDGET: Duration = Duration::from_secs(8);
+/// Long enough for `aui_cef::shutdown`'s own 15 s cap plus its settle.
+const QUIT_BUDGET: Duration = Duration::from_secs(20);
 /// How long after launch handlers are re-checked; the first page's lazy CEF
 /// start lands well inside this (`warm_up_soon` runs a second after the window).
 const GUARD_FOR: Duration = Duration::from_secs(60);
