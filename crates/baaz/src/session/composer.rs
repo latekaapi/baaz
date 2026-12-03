@@ -24,10 +24,10 @@ impl SessionView {
         let (draft, caret) = self.draft_and_caret(cx);
         let token = caret_token(&draft, caret);
         let composer = self.composer_focus_handle(cx);
-        let caret_menu = matches!(self.overlays.read(cx).menu().map(|m| m.kind), Some(MenuKind::Command) | Some(MenuKind::Mention));
+        let caret_menu = matches!(self.own_menu(cx).map(|m| m.kind), Some(MenuKind::Command) | Some(MenuKind::Mention));
         match token {
             Some((kind, at, filter)) => {
-                let same = self.overlays.read(cx).menu().is_some_and(|m| m.kind == kind && m.at == at);
+                let same = self.own_menu(cx).is_some_and(|m| m.kind == kind && m.at == at);
                 if same {
                     // The `@` picker narrows to what is typed, its selection
                     // back on the head; the `/` menu keeps its own.
@@ -49,7 +49,7 @@ impl SessionView {
                 } else if kind == MenuKind::Mention {
                     self.open_mention_picker(at, filter, cx);
                 } else {
-                    let mut menu = Menu::caret(kind, at);
+                    let mut menu = Menu::caret(kind, at).of(self.composer.entity_id());
                     menu.filter = filter;
                     self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
                 }
@@ -58,9 +58,7 @@ impl SessionView {
             None => {}
         }
         if let Some(filter) = self
-            .overlays
-            .read(cx)
-            .menu()
+            .own_menu(cx)
             .filter(|menu| menu.kind == MenuKind::Mention)
             .map(|menu| menu.filter.clone())
         {
@@ -81,14 +79,15 @@ impl SessionView {
             self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
         } else {
             let composer = self.composer_focus_handle(cx);
-            self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(Menu::picker(MenuKind::Plus, 0), composer, cx));
+            let menu = Menu::picker(MenuKind::Plus, 0).of(self.composer.entity_id());
+            self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
         }
         cx.notify();
     }
 
     /// Open (or close) one of the chip pickers.
     pub fn toggle_picker(&mut self, kind: MenuKind, cx: &mut Context<Self>) {
-        let open = self.overlays.read(cx).is_open(kind);
+        let open = self.own_menu(cx).is_some_and(|menu| menu.kind == kind);
         if open {
             self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
             cx.notify();
@@ -121,7 +120,8 @@ impl SessionView {
             self.open_model_picker(selected, cx);
         } else {
             let composer = self.composer_focus_handle(cx);
-            self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(Menu::picker(kind, selected), composer, cx));
+            let menu = Menu::picker(kind, selected).of(self.composer.entity_id());
+            self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
         }
         cx.notify();
     }
@@ -138,7 +138,7 @@ impl SessionView {
         if let Some(picker) = self.folder_picker(cx) {
             return Some(picker.read(cx).selected());
         }
-        self.overlays.read(cx).menu().map(|menu| menu.selected)
+        self.own_menu(cx).map(|menu| menu.selected)
     }
 
     /// ↑ / ↓ in the open composer menu, wrapping over the rows it has.
@@ -164,8 +164,8 @@ impl SessionView {
     /// An unanswerable catalog still counts its reason row: zero rows is a
     /// failure, not an empty state, and Enter must land somewhere that acts.
     pub fn menu_rows(&self, cx: &gpui::App) -> usize {
-        let overlays = self.overlays.read(cx);
-        match overlays.menu().map(|m| m.kind) {
+        let menu = self.own_menu(cx);
+        match menu.map(|m| m.kind) {
             Some(MenuKind::Model) if self.runtime.read(cx).models.is_empty() && self.runtime.read(cx).models_error.is_some() => 1,
             Some(MenuKind::Model) => self.runtime.read(cx).models.len(),
             Some(MenuKind::Effort) => match self.runtime.read(cx).effort_options().options() {
@@ -179,12 +179,12 @@ impl SessionView {
                 SessionRuntime::provider_rows(self.runtime.read(cx).provider_kind(), self.runtime.read(cx).has_turns()).len()
             }
             Some(MenuKind::Command) => {
-                let filter = overlays.menu().map(|m| m.filter.clone()).unwrap_or_default();
+                let filter = menu.map(|m| m.filter.clone()).unwrap_or_default();
                 let (commands, skill_rows) = self.command_rows(&filter, cx);
                 commands.len() + skill_rows.len()
             }
             Some(MenuKind::Mention) => {
-                let filter = overlays.menu().map(|m| m.filter.clone()).unwrap_or_default();
+                let filter = menu.map(|m| m.filter.clone()).unwrap_or_default();
                 self.mention_rows(&filter, cx).len()
             }
             Some(MenuKind::Folder) => self.folder_picker(cx).map_or(0, |picker| picker.read(cx).delegate.rows.len()),
@@ -206,9 +206,7 @@ impl SessionView {
     /// Enter on the open menu.
     pub fn confirm_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((kind, selected, filter)) = self
-            .overlays
-            .read(cx)
-            .menu()
+            .own_menu(cx)
             .map(|m| (m.kind, m.selected, m.filter.clone()))
         else {
             return;
@@ -545,7 +543,7 @@ impl SessionRuntime {
 impl SessionView {
     /// ← / → in the open menu (D4): the effort slider steps a level.
     pub fn menu_sideways(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.overlays.read(cx).menu().map(|m| m.kind) != Some(MenuKind::Effort) {
+        if self.own_menu(cx).map(|m| m.kind) != Some(MenuKind::Effort) {
             return;
         }
         let levels = self.runtime.read(cx).effort_levels();
@@ -743,6 +741,9 @@ impl SessionView {
     /// chip no longer names.
     pub(super) fn sync_mode_menu_check(&mut self, cx: &mut Context<Self>) {
         let checked = self.runtime.read(cx).modes().iter().position(|mode| *mode == self.runtime.read(cx).mode()).unwrap_or(0);
+        if self.own_menu(cx).is_none() {
+            return;
+        }
         self.overlays.update(cx, |overlays, cx| {
             overlays.edit_menu(Some(MenuKind::Mode), |menu| std::mem::replace(&mut menu.selected, checked) != checked, cx);
         });
@@ -888,7 +889,7 @@ impl SessionView {
     /// Open the provider menu (never a toggle): the row menu's Continue
     /// in… on this session (docs/82 8.5).
     pub(crate) fn open_provider_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.overlays.read(cx).is_open(MenuKind::Provider) {
+        if self.own_menu(cx).is_none_or(|menu| menu.kind != MenuKind::Provider) {
             self.toggle_picker(MenuKind::Provider, cx);
         }
     }
@@ -912,7 +913,14 @@ impl SessionView {
     /// Whether the `+` menu stands open (the overlay stack's
     /// [`MenuKind::Plus`]).
     pub(crate) fn plus_open(&self, cx: &gpui::App) -> bool {
-        self.overlays.read(cx).is_open(MenuKind::Plus)
+        self.own_menu(cx).is_some_and(|menu| menu.kind == MenuKind::Plus)
+    }
+
+    /// The open menu, unless it is another composer's (F-341): a worker
+    /// beside its lead opened its model menu in both.
+    pub(crate) fn own_menu<'a>(&self, cx: &'a gpui::App) -> Option<&'a Menu> {
+        let mine = self.composer.entity_id();
+        self.overlays.read(cx).menu().filter(|menu| menu.composer.is_none_or(|composer| composer == mine))
     }
 }
 
@@ -971,7 +979,7 @@ impl SessionView {
         // docs/90 3.7: `/goal` with nothing after it (a menu row, or typed
         // alone) waits in the composer for its condition or verb.
         if command == Command::Goal && argument.trim().is_empty() {
-            if self.overlays.read(cx).menu().is_some() {
+            if self.own_menu(cx).is_some() {
                 self.replace_token("/goal ", window, cx);
             } else {
                 self.composer.update(cx, |state, cx| state.set_value("/goal ", window, cx));
@@ -1012,7 +1020,8 @@ impl SessionView {
             }
             Command::Help => {
                 let composer = self.composer_focus_handle(cx);
-                self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(Menu::caret(MenuKind::Command, 0), composer, cx));
+                let menu = Menu::caret(MenuKind::Command, 0).of(self.composer.entity_id());
+                self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
                 cx.notify();
             }
             // `/fork` with nothing named opens the turn picker; `/fork <n>`
@@ -1105,7 +1114,7 @@ impl SessionRuntime {
 impl SessionView {
     /// Replace the `/…` or `@…` token the caret is in with `insertion`.
     pub(super) fn replace_token(&mut self, insertion: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.overlays.read(cx).menu().map(|m| m.at) else { return };
+        let Some(at) = self.own_menu(cx).map(|m| m.at) else { return };
         let (draft, caret) = self.draft_and_caret(cx);
         if at > draft.len() || caret > draft.len() || at > caret {
             self.close_menu(cx);

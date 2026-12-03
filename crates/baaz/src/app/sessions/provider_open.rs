@@ -188,6 +188,30 @@ fn thread_start_model(provider_id: ProviderId, model: Option<String>) -> Option<
     model.filter(|model| !model.is_empty() && provider_id.has(provider::ProviderTrait::ModelAtThreadStart))
 }
 
+/// F-340: the model an agent named for a session just opened, as the id
+/// this provider takes. The catalog is the open session's own, so a word
+/// nobody could check before ("wonder", with no such session open yet) is
+/// checked before the first send; one it does not have fails the open with
+/// the list. A thread that took its model at its start keeps the word, and
+/// so does Claude Code, which takes ids its list leaves out.
+fn name_model(open: Result<ProviderOpen, crate::app::OpenFailed>, model: Option<String>) -> (Result<ProviderOpen, crate::app::OpenFailed>, Option<String>) {
+    let (mut open, word) = match (open, model) {
+        (Ok(open), Some(word)) if !open.provider_id.has(provider::ProviderTrait::ModelAtThreadStart) && open.provider_id != ProviderId::ClaudeCode => (open, word),
+        other => return other,
+    };
+    let listed: Vec<(String, String)> = match open.provider.send(provider::Command::ListModels { session: Some(open.session_id.clone()) }) {
+        Ok(provider::Ack::ModelCatalog { models, .. }) => models.into_iter().map(|m| (m.id, m.label)).collect(),
+        _ => Vec::new(),
+    };
+    match crate::orchestra::check_model(open.provider_id.label(), &word, &listed) {
+        Ok(id) => (Ok(open), Some(id)),
+        Err(refusal) => {
+            open.provider.shutdown();
+            (Err(provider::ProviderError::Rejected { reason: refusal.message }.into()), None)
+        }
+    }
+}
+
 /// A branch's name: its source's and "(branch)", numbered from the second
 /// on, so two branches of one session are told apart in the list.
 pub(super) fn branch_name(source: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -432,7 +456,7 @@ impl Harness {
         let (workspace_bg, model_bg) = (workspace.clone(), model.clone());
         let work = move || {
             let open = provider_open_work(factory, provider_id, request_id, workspace_bg, extras, project, workspace, 0, None);
-            (open, model_bg)
+            name_model(open, model_bg)
         };
         self.run_open(inline, work, move |this, (result, model), window, cx| match result {
             Ok(open) => {

@@ -264,6 +264,34 @@ pub(crate) fn check_effort(provider: &str, word: &str, listed: &[String]) -> Res
     Ok(effort)
 }
 
+/// F-340: `word` as a model of `provider` (its label), in the id the
+/// provider takes. A person says "wonder" for `muse-wonder-1.0`, and an
+/// agent passes the word on: it matches an id or name whole, else the first
+/// listed model with all of its words. With nothing listed it passes as it
+/// is; a word no listed model has is refused with the list.
+pub(crate) fn check_model(provider: &str, word: &str, listed: &[(String, String)]) -> Result<String, Refusal> {
+    let word = word.trim();
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '.').filter(|w| !w.is_empty()).map(str::to_owned).collect()
+    };
+    let asked = words(word);
+    if listed.is_empty() || asked.is_empty() {
+        return Ok(word.to_owned());
+    }
+    let whole = listed.iter().find(|(id, name)| id == word || words(id) == asked || words(name) == asked);
+    let part = || listed.iter().find(|(id, name)| {
+        let has = [words(id), words(name)].concat();
+        asked.iter().all(|w| has.contains(w))
+    });
+    match whole.or_else(part) {
+        Some((id, _)) => Ok(id.clone()),
+        None => Err(Refusal::new(
+            Code::BadArgument,
+            format!("{provider} has no model `{word}`; it has {} (omit model for its default)", listed.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", ")),
+        )),
+    }
+}
+
 /// A refusal as the tool's error text: its code first, so a lead can act
 /// on the kind.
 fn refuse(refusal: Refusal) -> String {
@@ -512,7 +540,10 @@ impl Harness {
         let root = call.root.to_string_lossy().into_owned();
         let project = self.session_list.read(cx).projects.resolve(Some(&root), None).map(|p| p.id.clone());
         let title = text(&call.params, "title").filter(|t| !t.trim().is_empty());
-        let model = text(&call.params, "model");
+        let model = match text(&call.params, "model").map(|word| self.model_for(provider_id, &word, cx)).transpose() {
+            Ok(model) => model,
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
         // docs/90 5.7: an asked effort, checked as delegate's is.
         let effort = match text(&call.params, "effort") {
             None => None,
@@ -640,6 +671,20 @@ impl Harness {
         check_effort(id.label(), word, &self.efforts_for(id, cx))
     }
 
+    /// F-340: `word` as a model id of `id` ([`check_model`]). Claude Code
+    /// takes ids its aliases do not list, so a word it does not know passes.
+    fn model_for(&self, id: crate::providers::ProviderId, word: &str, cx: &gpui::App) -> Result<String, Refusal> {
+        let listed: Vec<(String, String)> = self
+            .models_for(id, cx)
+            .iter()
+            .filter_map(|row| {
+                let id = row["id"].as_str()?;
+                Some((id.to_owned(), row["name"].as_str().unwrap_or(id).to_owned()))
+            })
+            .collect();
+        check_model(id.label(), word, &listed).or_else(|refusal| if id == crate::providers::ProviderId::ClaudeCode { Ok(word.to_owned()) } else { Err(refusal) })
+    }
+
     /// `agents_available`: per provider, whether it can take a task now.
     fn agents_available(&self, cx: &mut Context<Self>) -> Value {
         use baaz_core::provider_status::{Auth, Installed};
@@ -725,6 +770,10 @@ impl Harness {
                 Err(refusal) => return call.answer(Err(refuse(refusal))),
             },
         };
+        let model = match text(&params, "model").map(|word| self.model_for(provider_id, &word, cx)).transpose() {
+            Ok(model) => model,
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
         let Some(lead) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
             return call.answer(Err(refuse(Refusal::new(Code::NotFound, "this session is not open in Baaz"))));
         };
@@ -748,7 +797,7 @@ impl Harness {
             lead_provider,
             worker_session: None,
             provider: provider_id.as_str().to_owned(),
-            model: text(&params, "model"),
+            model,
             parent: None,
             depth: 1,
             role,
@@ -2197,16 +2246,26 @@ fn commits_of(task: &Task) -> u32 {
 /// Baaz's prod. Its last reply (`reply`) is its report and goes through the
 /// same check ([`judge`]); a writer with no commit stops instead, "Stopped
 /// without reporting" — never read as Reported. `Some(task)` with the check
-/// still to run (status Reported), or the settled task (Stopped). Blocking.
-pub(crate) fn settle_unreported(mut task: Task, reply: Option<String>, at: i64) -> Task {
+/// still to run (status Reported), or the settled task (Stopped). F-340: a
+/// worker whose turns failed needs the person, with the reason, and a
+/// reviewer that said nothing stopped: an empty reply was taken as its
+/// report, and a review that never ran read "Passed". Blocking.
+pub(crate) fn settle_unreported(mut task: Task, ended: Ended, at: i64) -> Task {
     task.prodded = None;
-    if task.role.writes() && commits_of(&task) == 0 {
+    if let Some(error) = ended.failed {
+        task.verdict = Some(json!({"needs_you": format!("the worker's turns failed: {}", error.lines().next().unwrap_or_default())}));
+        let _ = task.move_to(Status::NeedsYou, at);
+        return task;
+    }
+    let reply = ended.reply.unwrap_or_default();
+    let nothing = if task.role.writes() { (commits_of(&task) == 0).then_some("it stopped without calling report, and made no commit") } else { reply.trim().is_empty().then_some("it stopped without calling report, and said nothing") };
+    if let Some(why) = nothing {
         let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None, None)).collect();
-        task.verdict = Some(json!({"passed": false, "stopped_without_reporting": true, "failures": ["it stopped without calling report, and made no commit"], "criteria": lines}));
+        task.verdict = Some(json!({"passed": false, "stopped_without_reporting": true, "failures": [why], "criteria": lines}));
         let _ = task.move_to(Status::Stopped, at);
         return task;
     }
-    task.report = Some(json!({"result": reply.unwrap_or_default(), "criteria": [], "taken_from_reply": true}));
+    task.report = Some(json!({"result": reply, "criteria": [], "taken_from_reply": true}));
     let _ = task.move_to(Status::Reported, at);
     task
 }
@@ -2453,13 +2512,16 @@ impl Harness {
         if workers.is_empty() {
             return;
         }
-        let heard: Vec<(String, i64, Option<Option<String>>)> = workers
+        let heard: Vec<(String, i64, Option<Ended>)> = workers
             .iter()
             .filter_map(|(w, _)| {
                 let rt = self.registry.find_runtime(self.active.as_ref(), w, cx)?;
                 let rt = rt.read(cx);
-                // `Some(reply)` when no turn is in flight: the turn ended.
-                let idle = (!rt.is_sending()).then(|| rt.last_assistant_text());
+                // `Some` when no turn is in flight: the turn ended.
+                let idle = (!rt.is_sending()).then(|| Ended {
+                    reply: rt.last_assistant_text(),
+                    failed: self.session_list.read(cx).overrides.get(w).and_then(|meta| meta.last_error.clone()),
+                });
                 Some((w.clone(), rt.last_event_ms, idle))
             })
             .collect();
@@ -2474,14 +2536,14 @@ impl Harness {
                                 continue;
                             }
                             let step = match idle {
-                                Some(reply) => match core::idle_step(task.prodded, last) {
+                                Some(ended) => match core::idle_step(task.prodded, last) {
                                     core::IdleStep::Wait => continue,
                                     core::IdleStep::Prod => {
                                         task.prodded = Some(now);
                                         Tick::Prod
                                     }
                                     core::IdleStep::Settle => {
-                                        task = settle_unreported(task, reply, now);
+                                        task = settle_unreported(task, ended, now);
                                         Tick::Settle
                                     }
                                 },
@@ -2556,6 +2618,16 @@ fn unproven_why(task: &core::Task) -> Option<String> {
     // The last line a failed check printed is what went wrong in it.
     why.extend(verdict["tail"].as_str().and_then(|tail| tail.lines().rev().map(str::trim).find(|line| !line.is_empty())).map(str::to_owned));
     Some(if why.is_empty() { "Its check did not pass.".to_owned() } else { why.join(". ") })
+}
+
+/// How a worker's last turn ended: its last words, and why it failed when
+/// it did.
+#[derive(Default)]
+pub(crate) struct Ended {
+    /// The last text it wrote.
+    pub reply: Option<String>,
+    /// The turn's error.
+    pub failed: Option<String>,
 }
 
 /// What one [`Harness::stall_tick`] did for one worker.

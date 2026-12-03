@@ -204,16 +204,19 @@ impl PickerDelegate for MentionDelegate {
 impl SessionView {
     /// The open model picker.
     pub(crate) fn model_picker(&self, cx: &gpui::App) -> Option<Entity<ModelPicker>> {
+        self.own_menu(cx)?;
         self.overlays.read(cx).stack.view_as::<ModelPicker>(crate::overlay_stack::LayerKind::Menu)
     }
 
     /// The open folder picker.
     pub(crate) fn folder_picker(&self, cx: &gpui::App) -> Option<Entity<FolderPicker>> {
+        self.own_menu(cx)?;
         self.overlays.read(cx).stack.view_as::<FolderPicker>(crate::overlay_stack::LayerKind::Menu)
     }
 
     /// The open `@` picker.
     pub(crate) fn mention_picker(&self, cx: &gpui::App) -> Option<Entity<MentionPicker>> {
+        self.own_menu(cx)?;
         self.overlays.read(cx).stack.view_as::<MentionPicker>(crate::overlay_stack::LayerKind::Menu)
     }
 
@@ -224,7 +227,7 @@ impl SessionView {
         let composer = self.composer_focus_handle(cx);
         let owner = cx.entity_id();
         let dismissed = cx.subscribe(&picker, |this: &mut Self, _, _: &gpui::DismissEvent, cx| this.close_menu(cx));
-        let entry = crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::Menu(menu))
+        let entry = crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::Menu(menu.of(self.composer.entity_id())))
             .restore_to(composer)
             .owner(owner)
             .view(picker.into())
@@ -262,7 +265,7 @@ impl SessionView {
     /// The folder control: closes its picker when open, else asks the
     /// window for the rows (it owns the projects).
     pub(crate) fn toggle_folder_picker(&mut self, cx: &mut Context<Self>) {
-        if self.overlays.read(cx).is_open(MenuKind::Folder) {
+        if self.own_menu(cx).is_some_and(|menu| menu.kind == MenuKind::Folder) {
             self.close_menu(cx);
         } else if self.runtime.read(cx).new_row().is_some() && !self.runtime.read(cx).is_moving() {
             cx.emit(SessionEvent::FolderMenu);
@@ -279,7 +282,7 @@ impl SessionView {
         if self.runtime.read(cx).is_moving() {
             return Err("the draft is already moving".into());
         }
-        if self.overlays.read(cx).is_open(MenuKind::Folder) {
+        if self.own_menu(cx).is_some_and(|menu| menu.kind == MenuKind::Folder) {
             return Err("the folder picker is already open".into());
         }
         cx.emit(SessionEvent::FolderMenu);

@@ -1012,13 +1012,14 @@ impl Harness {
         // never focused, so the person's keyboard stays where it was while
         // they watch (`reveal_terminal_for_agent`).
         let activity_harness = cx.entity().downgrade();
-        this.terminal_service.set_activity_hook(move |cx: &mut App| {
+        this.terminal_service.set_activity_hook(move |cx: &mut App, session: Option<&str>| {
             // Deferred to the end of the effect cycle, so it lands after the
             // `drain` (run inside a Harness update) that reported the
             // activity.
             let harness = activity_harness.clone();
+            let session = session.map(str::to_owned);
             cx.defer(move |cx| {
-                let _ = harness.update(cx, |harness, cx| harness.reveal_terminal_for_agent(cx));
+                let _ = harness.update(cx, |harness, cx| harness.reveal_terminal_for_agent(session.as_deref(), cx));
             });
         });
         // The service's requests queue on socket threads; this pump runs

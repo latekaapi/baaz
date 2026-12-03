@@ -90,7 +90,14 @@ impl Harness {
     /// the person's keyboard stays where it was while they watch. At the
     /// bottom the dock opens; in the pane it opens below what the person is
     /// looking at ([`crate::layout::Layout::reveal_terminal_in_pane`]).
-    pub(crate) fn reveal_terminal_for_agent(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// Only for the chat in front (F-339): a worker's run opened the dock
+    /// under its lead's chat, which has no tab of the worker's to show.
+    pub(crate) fn reveal_terminal_for_agent(&mut self, session: Option<&str>, cx: &mut Context<Self>) {
+        let front = self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone());
+        if front.is_some() && session.is_some() && session != front.as_deref() {
+            return;
+        }
         match crate::layout::Layout::get(cx).terminal_place {
             TerminalPlace::Bottom => crate::layout::Layout::update(cx, |layout| layout.terminal_open = true),
             TerminalPlace::Pane => {

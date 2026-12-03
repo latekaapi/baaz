@@ -133,3 +133,23 @@ fn a_waiting_question_marks_its_row_until_answered_or_its_turn_ends(cx: &mut gpu
     }
     cleanup(&root, state);
 }
+
+/// F-339: a worker's command opened the terminal dock under its lead's
+/// chat, empty, since the worker's tabs are its own folder's. The dock
+/// opens for the chat in front only.
+#[gpui::test]
+fn the_terminal_opens_only_for_the_chat_in_front(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("terminal-front");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let open = |vc: &mut gpui::VisualTestContext, id: &str| {
+        vc.update(|_, cx| {
+            crate::layout::Layout::update(cx, |layout| layout.terminal_open = false);
+            baaz.update(cx, |h, cx| h.reveal_terminal_for_agent(Some(id), cx));
+            crate::layout::Layout::get(cx).terminal_open
+        })
+    };
+    assert!(!open(vc, "a-worker"), "another session's run leaves this chat's dock shut");
+    assert!(open(vc, &lead), "the chat in front shows its own");
+}

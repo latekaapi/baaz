@@ -114,7 +114,9 @@ pub fn humanize(kind: &str, message: &str, reason: Option<&str>) -> Failure {
             None if looks_like_code(reason) => None,
             None => Some(reason),
         };
-        if let Some(words) = words {
+        // The message said it already: a model error carries the same words
+        // twice, and the card read them twice.
+        if let Some(words) = words.filter(|words| !detail.contains(words)) {
             if !detail.is_empty() {
                 detail.push('\n');
             }
@@ -130,6 +132,12 @@ pub fn humanize(kind: &str, message: &str, reason: Option<&str>) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_the_message_already_said_are_said_once() {
+        let gone = "model `x` does not exist or you lack access";
+        assert_eq!(humanize("modelError", gone, Some(gone)).detail, gone);
+    }
 
     #[test]
     fn every_known_kind_has_a_sentence_of_a_title() {

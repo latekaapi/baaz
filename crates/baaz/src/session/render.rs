@@ -2581,8 +2581,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
 
     /// The `/` menu and the `@` picker, floating above the composer.
     pub(super) fn render_caret_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let overlays = self.overlays.read(cx);
-        let menu = overlays.menu()?;
+        let menu = self.own_menu(cx)?;
         let (kind, selected, filter) = (menu.kind, menu.selected, menu.filter.clone());
         // The rows' cap: the room above the composer, under the centre
         // header, less the panel's padding and footer — so the whole
@@ -3021,7 +3020,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     }
 
     pub(super) fn render_pickers(&self, cx: &mut Context<Self>) -> Vec<(ComposerChipAnchor, AnyElement)> {
-        let Some((kind, selected)) = self.overlays.read(cx).menu().map(|m| (m.kind, m.selected)) else {
+        let Some((kind, selected)) = self.own_menu(cx).map(|m| (m.kind, m.selected)) else {
             return Vec::new();
         };
         let close = cx.listener(|this: &mut Self, _: &(), _, cx| this.close_menu(cx));

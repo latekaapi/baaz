@@ -338,7 +338,7 @@ struct Shared {
 /// with `cx.defer`, which runs at the end of the effect cycle with the
 /// entity off the stack. A hook that updates the draining entity re-enters
 /// it and aborts the app.
-type ActivityHook = Box<dyn Fn(&mut App) + Send + Sync>;
+type ActivityHook = Box<dyn Fn(&mut App, Option<&str>) + Send + Sync>;
 
 /// What the harness does when the agent opens a URL: open the right pane
 /// on the Browser kind for that session. Same re-entrancy rule as
@@ -709,12 +709,13 @@ impl TerminalService {
     }
 
     /// What the harness runs on the UI thread when the agent starts
-    /// something (show the terminal, unfocused). Test hooks observe it instead.
+    /// something, with the session that started it (show the terminal,
+    /// unfocused). Test hooks observe it instead.
     ///
     /// The hook fires inside [`drain`][TerminalService::drain], inside the
     /// draining entity's update: it must defer entity work with `cx.defer`
     /// rather than updating the draining entity inline (see [`ActivityHook`]).
-    pub fn set_activity_hook(&self, hook: impl Fn(&mut App) + Send + Sync + 'static) {
+    pub fn set_activity_hook(&self, hook: impl Fn(&mut App, Option<&str>) + Send + Sync + 'static) {
         *self.shared.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
@@ -1465,9 +1466,10 @@ impl TerminalService {
         if let Some(session) = origin.as_deref() {
             self.host().update(cx, |host, cx| host.record_task(session, &command, &id, before, cx));
         }
-        // The person watches the agent work: the dock opens, unfocused.
+        // The person watches the agent work: the dock opens, unfocused, when
+        // its chat is the one in front.
         if let Some(hook) = self.shared.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-            hook(cx);
+            hook(cx, origin.as_deref());
         }
 
         let cursor = self
@@ -3138,7 +3140,8 @@ mod tests {
         let fx = fixture(cx, "s1");
         let hooks = Arc::new(AtomicU64::new(0));
         let seen = hooks.clone();
-        fx.service.set_activity_hook(move |_| {
+        fx.service.set_activity_hook(move |_, session| {
+            assert_eq!(session, Some("s1"), "the hook names whose run it is");
             seen.fetch_add(1, Ordering::Relaxed);
         });
         open_responding(

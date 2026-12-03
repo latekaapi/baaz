@@ -654,6 +654,17 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     assert_eq!(b.status, baaz_core::tasks::Status::Passed, "{:?}", b.verdict);
     assert_eq!(b.verdict.as_ref().unwrap()["check"], "`true` exits 0", "the check ran: {:?}", b.verdict);
     assert_eq!(prods(&sent), 3);
+
+    // F-340: a reviewer whose turns failed never ran: the person is asked,
+    // with the reason, where an empty reply read "Passed".
+    let failed = delegate(vc, serde_json::json!({"task": "Review it again", "provider": "codex", "role": "reviewer", "criteria": ["it is sound"]}));
+    settle(vc);
+    let ended = crate::orchestra::Ended { reply: None, failed: Some("model `x` does not exist\nmore".into()) };
+    let f = crate::orchestra::settle_unreported(status_of(&failed), ended, crate::orchestra::now());
+    assert_eq!(f.status, baaz_core::tasks::Status::NeedsYou);
+    assert_eq!(f.verdict.unwrap()["needs_you"], "the worker's turns failed: model `x` does not exist");
+    let silent = crate::orchestra::settle_unreported(status_of(&failed), crate::orchestra::Ended::default(), crate::orchestra::now());
+    assert!(crate::orchestra::stopped_without_reporting(&silent), "a reviewer that said nothing did not review");
     cleanup(&root, state);
 }
 
@@ -964,6 +975,22 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
 
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_worker_beside(&worker, cx)));
     settle(vc);
+    // F-341: two
+    // composers on screen, and only the one that opened a menu has it.
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        let (lead_view, worker_view) = (h.active.clone().expect("the lead"), h.right_pane.read(cx).worker.clone().expect("beside").0);
+        for kind in [crate::overlays::MenuKind::Model, crate::overlays::MenuKind::Effort, crate::overlays::MenuKind::Mode] {
+            worker_view.update(cx, |v, cx| v.toggle_picker(kind, cx));
+            assert_eq!(worker_view.read(cx).own_menu(cx).map(|m| m.kind), Some(kind));
+            assert!(lead_view.read(cx).own_menu(cx).is_none(), "the lead's composer does not draw it");
+            lead_view.update(cx, |v, cx| v.toggle_picker(kind, cx));
+            assert!(worker_view.read(cx).own_menu(cx).is_none(), "its own chip opens its own menu");
+            assert_eq!(lead_view.read(cx).own_menu(cx).map(|m| m.kind), Some(kind));
+            lead_view.update(cx, |v, cx| v.toggle_picker(kind, cx));
+            assert!(lead_view.read(cx).own_menu(cx).is_none());
+        }
+    });
     vc.update(|_, cx| {
         let harness = baaz.read(cx);
         let beside = harness.right_pane.read(cx).worker.as_ref().map(|(view, title)| (view.read(cx).rt(cx).session_id.clone(), title.clone()));
@@ -1234,4 +1261,18 @@ fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppCo
     let states = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap().read(cx).workers.iter().map(|w| w.state).collect::<Vec<_>>());
     assert_eq!(states, [aui::transcript::WorkerState::Landed]);
     cleanup(&root, state);
+}
+
+/// F-340: the model word a person says, as the id the provider takes.
+#[test]
+fn a_spoken_model_name_is_the_providers_id() {
+    let listed: Vec<(String, String)> = [("muse-wonder-1.0", "Muse Wonder 1.0"), ("muse-spark-1.3", "Muse Spark 1.3"), ("muse-spark-1.2", "Muse Spark 1.2")].map(|(id, name)| (id.into(), name.into())).to_vec();
+    let check = |word: &str| crate::orchestra::check_model("Muse", word, &listed);
+    assert_eq!(check("wonder").unwrap(), "muse-wonder-1.0");
+    assert_eq!(check("Muse Wonder").unwrap(), "muse-wonder-1.0");
+    assert_eq!(check("muse-spark-1.2").unwrap(), "muse-spark-1.2");
+    assert_eq!(check("spark").unwrap(), "muse-spark-1.3", "the first listed");
+    let refused = check("sonnet").unwrap_err().message;
+    assert!(refused.starts_with("Muse has no model `sonnet`; it has muse-wonder-1.0, "), "{refused}");
+    assert_eq!(crate::orchestra::check_model("Muse", "wonder", &[]).unwrap(), "wonder", "nothing read yet");
 }

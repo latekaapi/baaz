@@ -190,9 +190,19 @@ pub struct Menu {
     /// in window coordinates — the menu stands there. `None`: under the
     /// row's `⋯` (docs/82 8.5).
     pub point: Option<gpui::Point<gpui::Pixels>>,
+    /// For the composer's own menus: whose composer it is (the field's
+    /// entity). Two composers can be on screen — a worker beside its lead —
+    /// and only this one draws and drives the menu (F-341).
+    pub composer: Option<gpui::EntityId>,
 }
 
 impl Menu {
+    /// This menu, opened from `composer`.
+    pub(crate) fn of(mut self, composer: gpui::EntityId) -> Self {
+        self.composer = Some(composer);
+        self
+    }
+
     /// Move the selection by `delta` rows within `count`, wrapping; whether
     /// it moved.
     pub fn step(&mut self, delta: isize, count: usize) -> bool {
@@ -208,17 +218,17 @@ impl Menu {
 
     /// A chip picker with the selection on `selected`.
     pub fn picker(kind: MenuKind, selected: usize) -> Self {
-        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, sub_open: false, session: None, point: None }
+        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, sub_open: false, session: None, point: None, composer: None }
     }
 
     /// A caret popover that started at byte `at` in the draft.
     pub fn caret(kind: MenuKind, at: usize) -> Self {
-        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, sub_open: false, session: None, point: None }
+        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, sub_open: false, session: None, point: None, composer: None }
     }
 
     /// A project menu for `project` (`None` is Unfiled).
     pub fn project(project: Option<String>, from_header: bool) -> Self {
-        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, sub_open: false, session: None, point: None }
+        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, sub_open: false, session: None, point: None, composer: None }
     }
 
     /// A sidebar session row's `⋯` menu for `session`.
