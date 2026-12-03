@@ -22,6 +22,9 @@
 //! * the person's own shell aliases and functions (`gp`), `gh` aliases, and
 //!   a git alias set through the environment or held only by a folder the
 //!   line, or the terminal before it, moved into;
+//! * a word that a loop or positional parameters make (`for c in push; do
+//!   git $c`, `set -- push; git "$@"`), and a release tool that needs no
+//!   word for it (`npx np`, `npx semantic-release`);
 //! * other ways out: `scp`, `rsync`, `curl --data-binary @file`, `ssh`, a
 //!   deploy CLI (`vercel`, `fly deploy`), a database;
 //! * a CLI's config written as a file (`~/.claude/settings.json`,
@@ -64,7 +67,7 @@ pub const OWNER_CONFIG_PREFIXES: &[&[&[&str]]] = &[
 /// Code the slash command that does the same (`claude -p '/plugin …'`).
 pub fn refuses_owner_config(script: &str) -> bool {
     if script.len() > MOST_SCRIPT {
-        return ["claude plugin", "codex plugin", "mcp add"].iter().any(|words| script.contains(words));
+        return ["claude plugin", "codex plugin", "muse plugin", "mcp add", "skills add", "/plugin"].iter().any(|words| script.contains(words));
     }
     let mut found = false;
     each_command(script, &mut |command| found |= installs(command));
@@ -82,8 +85,15 @@ fn installs(command: &Command) -> bool {
         // Past an option any word may be its value, so look at every one.
         at(&plain) || (options && (1..plain.len()).any(|from| at(&plain[from..])))
     });
+    // Not a command of the two CLIs, so not on the list their own rules are
+    // made from: the same thing done for Muse, and by the skills package.
+    let other = match program.as_str() {
+        "muse" => plain.windows(2).any(|words| matches!(words, ["plugin" | "plugins", "install" | "add"] | ["mcp", "add"])),
+        "skills" => matches!(plain.first(), Some(&("add" | "a" | "install" | "i"))),
+        _ => false,
+    };
     let slash = |text: &str| text.split_whitespace().next().is_some_and(|word| matches!(word, "/plugin" | "/plugins"));
-    listed || (program == "claude" && args.iter().map(String::as_str).chain(command.stdin.as_deref()).any(slash))
+    listed || other || (program == "claude" && args.iter().map(String::as_str).chain(command.stdin.as_deref()).any(slash))
 }
 
 /// Why a push asks, on the card and to the agent (docs/90 11.8, F-125).
@@ -121,7 +131,7 @@ impl Push {
 /// in the folder the line runs in ([`git_alias`]).
 pub fn push_in(script: &str, alias: &dyn Fn(&str) -> Option<String>) -> Option<Push> {
     if script.len() > MOST_SCRIPT {
-        return script.contains("push").then_some(Push::Plain);
+        return ["push", "publish", "gh ", "glab ", "deploy", "upload"].iter().any(|word| script.contains(word)).then_some(Push::Force);
     }
     push_at(script, alias, &mut HashMap::new(), 0)
 }
@@ -219,6 +229,9 @@ fn tool_sends(program: &str, words: &[&str]) -> Option<Push> {
         "hg" | "sl" | "bzr" | "fossil" | "dvc" | "helm" | "oras" | "crane" | "gem" => (*verb == "push" && !dry).then_some(Push::Plain),
         "svn" => matches!(*verb, "commit" | "ci" | "import").then_some(Push::Plain),
         "twine" => (*verb == "upload").then_some(Push::Plain),
+        "goreleaser" => (*verb == "release" && !args.iter().any(|arg| matches!(*arg, "--snapshot" | "--skip=publish"))).then_some(Push::Plain),
+        "mvn" | "mvnw" => words.contains(&"deploy").then_some(Push::Plain),
+        "pod" => (*verb == "trunk" && under().any(|(verb, _)| *verb == "push")).then_some(Push::Plain),
         "docker" | "podman" | "nerdctl" => match *verb {
             "push" => Some(Push::Plain),
             "image" | "manifest" | "compose" => under().any(|(verb, _)| *verb == "push").then_some(Push::Plain),
@@ -230,7 +243,7 @@ fn tool_sends(program: &str, words: &[&str]) -> Option<Push> {
             "publish" => Some(Push::Plain),
             "unpublish" => Some(Push::Force),
             "deprecate" | "yank" => Some(Push::Plain),
-            "dist-tag" | "access" | "owner" | "team" => args.first().is_some_and(|verb| !matches!(*verb, "ls" | "list" | "get")).then_some(Push::Plain),
+            "dist-tag" | "access" | "owner" | "team" => args.first().is_some_and(|verb| !matches!(*verb, "ls" | "list" | "get" | "--list" | "-l")).then_some(Push::Plain),
             // `yarn npm publish`, `yarn workspace web npm publish`, `cargo +nightly publish`.
             "npm" | "recursive" | "m" | "workspaces" | "foreach" if matches!(program, "yarn" | "pnpm") => subcommands(args).filter_map(|words| tool_sends(program, words)).max(),
             "workspace" if program == "yarn" => tool_sends(program, args.get(1..)?),
@@ -276,6 +289,8 @@ fn git_sends(rest: &[String], alias: &dyn Fn(&str) -> Option<String>, made: &mut
         "lfs" => (words.first() == Some(&"push") && !words.contains(&"--dry-run")).then_some(Push::Plain),
         "subtree" => words.contains(&"push").then_some(Push::Plain),
         "svn" => words.contains(&"dcommit").then_some(Push::Plain),
+        // `hub`'s own.
+        "pull-request" => Some(Push::Plain),
         "config" => {
             // `git config [set] alias.p push`: for a later `git p`.
             if let Some(at) = words.iter().position(|word| word.starts_with("alias.")) {
@@ -324,12 +339,16 @@ fn git_push(args: &[&str]) -> Option<Push> {
             force |= arg.starts_with('+') || (arg.starts_with(':') && arg.len() > 1);
         } else if arg == "--" {
             refs_only = true;
-        } else if matches!(arg, "-o" | "--push-option" | "--receive-pack" | "--exec" | "--repo") {
+        } else if matches!(arg, "-o" | "--exec") {
             at += 1;
         } else if let Some(long) = arg.strip_prefix("--") {
             // Git takes any unambiguous beginning of a long option.
+            if [("push-option", 2), ("receive-pack", 3), ("repo", 3)].iter().any(|(name, least)| long.len() >= *least && name.starts_with(long)) {
+                at += 1;
+                continue;
+            }
             dry = (dry || "dry-run".starts_with(long)) && long != "no-dry-run";
-            force |= ["for", "mir", "pru", "de"].iter().any(|start| long.starts_with(start));
+            force |= ["for", "m", "pru", "de"].iter().any(|start| long.starts_with(start));
         } else {
             let letters = arg.split('o').next().unwrap_or(arg);
             dry |= letters.contains('n');
@@ -371,8 +390,14 @@ fn forge_verb(words: &[&str], writes: &[&str], deletes: &[&str]) -> Option<Push>
     }
     // `gh project item-add`, `field-delete`.
     let verb = verb.strip_prefix("item-").or_else(|| verb.strip_prefix("field-")).unwrap_or(verb);
-    let deletes_branch = verb == "merge" && args.iter().any(|arg| matches!(*arg, "-d" | "--delete-branch" | "--remove-source-branch"));
-    if deletes.contains(&verb) || deletes_branch {
+    // `-sd`: short options may stand together, up to one that takes a value.
+    let short_d = |arg: &str| arg.starts_with('-') && !arg.starts_with("--") && arg.split(['A', 'b', 'c', 'F', 't', 'R']).next().is_some_and(|flags| flags.contains('d'));
+    let deletes_branch = matches!(verb, "merge" | "close") && args.iter().any(|arg| short_d(arg) || matches!(*arg, "--delete-branch" | "--remove-source-branch"));
+    let replaces = verb == "sync" && args.contains(&"--force");
+    if verb == "develop" && args.iter().any(|arg| matches!(*arg, "--list" | "-l")) {
+        return None;
+    }
+    if deletes.contains(&verb) || deletes_branch || replaces {
         Some(Push::Force)
     } else {
         writes.contains(&verb).then_some(Push::Plain)
@@ -402,6 +427,7 @@ fn api_sends(args: &[&str]) -> Option<Push> {
     match method.as_deref() {
         Some("GET" | "HEAD") => None,
         Some("DELETE") => Some(Push::Force),
+        Some(_) if args.iter().any(|arg| arg.contains("force=true")) => Some(Push::Force),
         Some(_) => Some(Push::Plain),
         None => body.then_some(Push::Plain),
     }
@@ -466,9 +492,9 @@ fn each_command(script: &str, visit: &mut dyn FnMut(&Command)) {
 /// How long a text the line makes is followed.
 const MOST_TEXT: usize = 16 * 1024;
 
-/// The longest script that is read; a longer one is judged by whether it
-/// says the words at all.
-const MOST_SCRIPT: usize = 64 * 1024;
+/// The longest script that is read. A longer one is judged by whether it
+/// says the words at all, and then asks every time.
+const MOST_SCRIPT: usize = 256 * 1024;
 
 /// Run `script`'s commands past `visit`; what it writes, where the line
 /// itself says it.
@@ -595,8 +621,8 @@ fn run_words(mut words: Vec<String>, stdin: Option<String>, vars: &mut HashMap<S
 /// The programs whose words say something to the two checks, or who read
 /// what they are given: where a wrapper's own words end.
 const GUARDED: &[&str] = &[
-    "bun", "bzr", "cargo", "changeset", "claude", "codex", "crane", "deno", "docker", "dvc", "flit", "fossil", "gem", "gh", "git", "glab", "gradle",
-    "gradlew", "hatch", "helm", "hg", "hub", "jj", "jsr", "lerna", "nerdctl", "npm", "oras", "ovsx", "pdm", "pnpm", "podman", "poetry", "sl", "svn",
+    "bun", "bzr", "cargo", "changeset", "claude", "codex", "crane", "deno", "docker", "dvc", "flit", "fossil", "gem", "gh", "git", "glab", "goreleaser", "gradle",
+    "gradlew", "hatch", "helm", "hg", "hub", "jj", "jsr", "lerna", "mvn", "mvnw", "nerdctl", "npm", "oras", "ovsx", "pdm", "pnpm", "pod", "podman", "poetry", "skills", "sl", "svn",
     "twine", "uv", "vsce", "yarn",
 ];
 
@@ -769,18 +795,24 @@ impl Lexer<'_> {
     /// one that is `end`.
     fn heredoc(&mut self, end: &str) -> String {
         let from = self.chars[self.at.min(self.chars.len())..].iter().position(|c| *c == '\n').map_or(self.chars.len(), |n| self.at + n + 1);
-        let (mut at, mut text) = (from, String::new());
+        let (mut at, mut text, mut ended) = (from, String::new(), false);
         while at < self.chars.len() {
             let stop = self.chars[at..].iter().position(|c| *c == '\n').map_or(self.chars.len(), |n| at + n);
             let line: String = self.chars[at..stop].iter().collect();
             at = (stop + 1).min(self.chars.len());
             if line.trim_end_matches('\r').trim_start_matches('\t') == end {
+                ended = true;
                 break;
             }
             text.push_str(&line);
             text.push('\n');
         }
         self.chars.drain(from..at);
+        // No end to it: perhaps no heredoc (`((x = 1 << 2))`), and what
+        // follows is the script's.
+        if !ended {
+            run_script(&text, self.vars, self.depth + 1, self.visit);
+        }
         text
     }
 
@@ -906,6 +938,10 @@ impl Lexer<'_> {
             // `${GIT:-git}`.
             let rest: String = self.chars[rest..self.at].iter().collect();
             fallback = rest.strip_prefix(':').unwrap_or(&rest).strip_prefix(['-', '=']).map(str::to_owned);
+            if rest.contains("$(") || rest.contains('`') {
+                let said = self.expanded(&rest);
+                fallback = fallback.map(|_| said.trim_start_matches([':', '-', '=']).to_owned());
+            }
             self.at += 1;
         }
         self.vars.get(&name).cloned().or(fallback).unwrap_or(format!("${name}"))
@@ -953,26 +989,140 @@ impl Lexer<'_> {
     }
 
     /// The commands up to the closing `end`, visited; what they write,
-    /// where the line says it.
+    /// where the line says it. One that never closes as this reads it may
+    /// close as a shell does, so what follows is judged piece by piece too.
     fn substitution(&mut self, end: char) -> String {
-        let (from, mut open, mut quote) = (self.at, 0, None);
-        while let Some(c) = self.peek(0) {
-            match quote {
-                _ if c == '\\' && quote != Some('\'') => self.at += 1,
-                Some(q) if c == q => quote = None,
-                Some(_) => {}
-                None if c == end && open == 0 => break,
-                None if c == '\'' || c == '"' => quote = Some(c),
-                None if c == '(' => open += 1,
-                None if c == ')' => open -= 1,
-                None => {}
-            }
-            self.at += 1;
+        let from = self.at.min(self.chars.len());
+        let close = if end == '`' { self.unescaped('`', from) } else { self.closing(from) };
+        let to = close.unwrap_or(self.chars.len());
+        let mut script: String = self.chars[from..to].iter().collect();
+        if end == '`' {
+            script = script.replace("\\`", "`");
         }
-        let to = self.at.min(self.chars.len());
-        let script: String = self.chars[from.min(to)..to].iter().collect();
-        self.at += 1;
+        self.at = to + 1;
+        if close.is_none() {
+            self.pieces(&script);
+        }
         run_script(&script, self.vars, self.depth + 1, self.visit).trim_end().to_owned()
+    }
+
+    /// Every piece of `text` a shell might take for a command of its own.
+    fn pieces(&mut self, text: &str) {
+        let pieces: Vec<&str> = text.split(['\n', ';', '&', '|']).filter(|piece| !piece.trim().is_empty()).collect();
+        if pieces.len() > 1 {
+            for piece in pieces {
+                run_script(piece, self.vars, self.depth + 1, self.visit);
+            }
+        }
+    }
+
+    /// Where the next `quote` no backslash stands before is, from `at` on.
+    fn unescaped(&self, quote: char, mut at: usize) -> Option<usize> {
+        while let Some(c) = self.chars.get(at) {
+            match *c {
+                '\\' => at += 2,
+                c if c == quote => return Some(at),
+                _ => at += 1,
+            }
+        }
+        None
+    }
+
+    /// The `)` that ends the `$(` before `at`: past quotes, the text of
+    /// heredocs (an apostrophe in it opens nothing), comments, brackets and
+    /// the patterns of a `case`.
+    fn closing(&self, mut at: usize) -> Option<usize> {
+        // `$((1 << 2))` has no heredoc.
+        let sum = self.chars.get(at) == Some(&'(');
+        // What is open, innermost last: `)` or `"`, with the `case`s in it.
+        let mut open = vec![(')', 0usize)];
+        let mut texts: Vec<String> = Vec::new();
+        while let Some(c) = self.chars.get(at).copied() {
+            let (inside, cases) = *open.last()?;
+            let starts = at.checked_sub(1).is_none_or(|before| self.chars[before].is_whitespace() || matches!(self.chars[before], ';' | '&' | '|' | '('));
+            match c {
+                '\\' => at += 1,
+                '"' if inside == '"' => drop(open.pop()),
+                '$' if self.chars.get(at + 1) == Some(&'(') => {
+                    open.push((')', 0));
+                    at += 1;
+                }
+                '`' => at = self.unescaped('`', at + 1)?,
+                _ if inside == '"' => {}
+                '"' => open.push(('"', 0)),
+                '\'' if at > 0 && self.chars[at - 1] == '$' => at = self.unescaped('\'', at + 1)?,
+                '\'' => at += 1 + self.chars[at + 1..].iter().position(|c| *c == '\'')?,
+                '(' => open.push((')', 0)),
+                ')' if cases == 0 => {
+                    open.pop();
+                    if open.is_empty() {
+                        return Some(at);
+                    }
+                }
+                '#' if starts => {
+                    if let Some(line) = self.chars[at..].iter().position(|c| *c == '\n') {
+                        at += line;
+                        continue;
+                    }
+                }
+                '<' if self.chars.get(at + 1) == Some(&'<') => {
+                    if self.chars.get(at + 2) == Some(&'<') || sum {
+                        at += 2;
+                    } else {
+                        at += 2;
+                        while self.chars.get(at).is_some_and(|c| matches!(c, '-' | ' ' | '\t')) {
+                            at += 1;
+                        }
+                        let from = at;
+                        while self.chars.get(at).is_some_and(|c| !c.is_whitespace() && !matches!(c, ';' | '&' | '|' | '(' | ')' | '<' | '>')) {
+                            at += 1;
+                        }
+                        texts.push(self.chars[from..at].iter().filter(|c| !matches!(c, '\'' | '"' | '\\')).collect());
+                        continue;
+                    }
+                }
+                '\n' => {
+                    for end in texts.drain(..) {
+                        at = self.past_text(at + 1, &end)?;
+                    }
+                    if self.chars.get(at) != Some(&'\n') {
+                        continue;
+                    }
+                }
+                'c' | 'e' if starts => {
+                    let word: String = self.chars[at..].iter().take(5).take_while(|c| c.is_alphanumeric()).collect();
+                    let cases = &mut open.last_mut()?.1;
+                    match word.as_str() {
+                        "case" if self.chars[at..].iter().take_while(|c| **c != '\n').collect::<String>().contains(" in") => *cases += 1,
+                        "esac" => *cases = cases.saturating_sub(1),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// Where the script goes on after a heredoc's text that starts at `at`:
+    /// the end of the line that is `end`, or the `)` right after it there.
+    fn past_text(&self, mut at: usize, end: &str) -> Option<usize> {
+        while at < self.chars.len() {
+            let stop = self.chars[at..].iter().position(|c| *c == '\n').map_or(self.chars.len(), |n| at + n);
+            let line: String = self.chars[at..stop].iter().collect();
+            let tabs = line.len() - line.trim_start_matches('\t').len();
+            if let Some(after) = line[tabs..].strip_prefix(end) {
+                if after.trim().is_empty() {
+                    return Some(stop);
+                }
+                if after.trim_start().starts_with(')') {
+                    return Some(at + tabs + end.chars().count());
+                }
+            }
+            at = stop + 1;
+        }
+        None
     }
 }
 
@@ -1261,6 +1411,68 @@ mod tests {
         }
         assert_eq!(pushes("git push -o -n"), Some(Push::Plain), "an option's value is no dry run");
         assert!(Push::Force > Push::Plain && Push::Force.reason() != Push::Plain.reason());
+    }
+
+    /// The second audit's B-01: how an agent writes a commit message. What
+    /// the message says opens and closes nothing in the line around it.
+    #[test]
+    fn what_a_commit_message_says_never_hides_what_follows_it() {
+        for said in [
+            "Don't panic when the list is empty", "It's done :)", "the 5\" screen", "a (half open", "1) first", "a `tick", "'", "a # 'note", "case closed in May)",
+            "cost: $(", "${", "two 'quotes' and don't", "<<EOF is a heredoc", "back\\slash \\",
+        ] {
+            for (from, to) in [("<<'EOF'\n", "\nEOF\n"), ("<<\"EOF\"\n", "\nEOF\n"), ("<<-'EOF'\n", "\n\tEOF\n"), ("<<'EOF'\n", "\nEOF")] {
+                for (open, close) in [("\"$(cat ", ")\""), ("$(cat ", ")")] {
+                    let line = |then: &str| format!("git commit -m {open}{from}{said}{to}{close} && {then}");
+                    assert_eq!(pushes(&line("git push")), Some(Push::Plain), "{}", line("git push"));
+                    assert_eq!(pushes(&line("git push --force")), Some(Push::Force), "{}", line("git push --force"));
+                    assert!(refuses_owner_config(&line("codex plugin add x")), "{}", line("codex plugin add x"));
+                    assert_eq!(pushes(&line("git status")), None, "{}", line("git status"));
+                    assert!(!refuses_owner_config(&line("git status")));
+                }
+            }
+        }
+        for line in [
+            "x=$(# don't stop\necho a); git push",
+            "echo \"$(case $a in x) echo it;; esac)\"; git push",
+            "echo \"$(case $a in x) git push;; esac)\"",
+            "git commit -m \"`echo don't`\"; git push",
+            "echo $((1 << 2)); git push",
+            "(( x = 1 << 2 ))\ngit push",
+            "echo ${x:-$(git push)}",
+            "echo \"$(echo 'a\ngit push",
+        ] {
+            assert_eq!(pushes(line), Some(Push::Plain), "{line}");
+        }
+    }
+
+    /// The second audit's B-11, and its limit on length.
+    #[test]
+    fn the_smaller_ways_round_are_seen() {
+        for line in [
+            "git push --push-opt --dry-run origin main", "hub pull-request -m x", "goreleaser release --clean", "mvn -B clean deploy", "./mvnw deploy", "pod trunk push X.podspec",
+        ] {
+            assert_eq!(pushes(line), Some(Push::Plain), "{line}");
+        }
+        for line in [
+            "gh pr merge 3 -sd", "gh pr close 12 -d", "gh repo sync --force", "gh api -X PATCH repos/a/b/git/refs/heads/x -f sha=1 -F force=true", "git push --mi",
+        ] {
+            assert_eq!(pushes(line), Some(Push::Force), "{line}");
+        }
+        for line in ["gh issue develop --list 3", "cargo owner --list", "gh pr close 3 -c done", "mvn test", "goreleaser release --snapshot", "npm install -D skills", "gh pr close 3 -c 'all done'"] {
+            assert!(pushes(line).is_none_or(|push| push == Push::Plain && line.contains("close")), "{line}");
+            assert!(!refuses_owner_config(line), "{line}");
+        }
+        for line in ["muse plugin install x", "muse --debug plugins add x", "npx skills add a/b", "npx -y skills@latest add a/b -g"] {
+            assert!(refuses_owner_config(line), "{line}");
+        }
+        // Long, and still read; longer, and asked about every time.
+        let long = |most: usize| format!("cat > big.txt <<'EOF'\n{}EOF\n", "some words here\n".repeat(most / 16));
+        assert_eq!(pushes(&(long(100 * 1024) + "git push")), Some(Push::Plain));
+        assert_eq!(pushes(&long(100 * 1024)), None);
+        assert_eq!(pushes(&(long(300 * 1024) + "git push --force")), Some(Push::Force));
+        assert_eq!(pushes(&(long(300 * 1024) + "gh pr merge 3")), Some(Push::Force));
+        assert!(refuses_owner_config(&(long(300 * 1024) + "npx skills add a/b")));
     }
 
     /// docs/90 12.2: everyday commands never ask.

@@ -1574,7 +1574,7 @@ impl SkillsPage {
                         Ok(()) => {
                             this.land_catalog(Ok(catalog), cx);
                             this.overlays.update(cx, |overlays, cx| {
-                                overlays.toast("Skill removed", format!("`{name}` is gone."), cx);
+                                overlays.toast("Skill removed", format!("{name} is gone."), cx);
                             });
                         }
                         Err(message) => this.land_failure("Remove failed", message, cx),

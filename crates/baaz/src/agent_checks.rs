@@ -73,10 +73,10 @@ impl Harness {
                 Ok(check) => return Ok(check),
                 Err(unseen) => unseen,
             };
-            let no = format!("the person has not agreed to `{command}` from {}, which is new or has changed", baaz_core::worktrees::PROJECT_FILE);
             if provider::shell_guard::refuses_owner_config(&command) {
-                return Err(no);
+                return Err(provider::shell_guard::OWNER_CONFIG_REFUSAL.to_owned());
             }
+            let no = format!("the person has not agreed to `{command}` from {}, which is new or has changed", baaz_core::worktrees::PROJECT_FILE);
             let (tx, rx) = oneshot::channel();
             let line = command.clone();
             let _ = this.update(cx, |this, cx| {

@@ -46,6 +46,7 @@ impl SessionView {
             }
             self.composer.update(cx, |state, cx| state.set_value("", window, cx));
             self.note_draft(cx);
+            self.draft_changed(cx);
             self.runtime.update(cx, |rt, cx| rt.queue_start_send(text, cx));
             return;
         }
@@ -62,6 +63,7 @@ impl SessionView {
         }
         self.composer.update(cx, |state, cx| state.set_value("", window, cx));
         self.note_draft(cx);
+        self.draft_changed(cx);
         self.dispatch_text(text, window, cx);
     }
 
@@ -492,6 +494,7 @@ impl SessionRuntime {
                 provider::CapabilityState::Native => return self.steer_text(text, cx),
                 provider::CapabilityState::Emulated { .. } if !self.carries_a_message() && self.quotes.is_empty() => {
                     self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text });
+                    cx.emit(SessionEvent::DraftChanged);
                     cx.emit(RuntimeEvent::TurnChanged);
                     return;
                 }
@@ -521,6 +524,7 @@ impl SessionRuntime {
             return;
         }
         let next = self.held.remove(0);
+        cx.emit(SessionEvent::DraftChanged);
         self.submit(next.text, cx);
     }
 
@@ -530,6 +534,7 @@ impl SessionRuntime {
     pub(crate) fn act_on_held(&mut self, id: &str, edit: bool, steer: bool, cx: &mut Context<Self>) -> bool {
         let Some(at) = self.held.iter().position(|held| held.id == id) else { return false };
         let held = self.held.remove(at);
+        cx.emit(SessionEvent::DraftChanged);
         if steer {
             self.steer_text(held.text, cx);
         } else if edit {
@@ -537,6 +542,17 @@ impl SessionRuntime {
         }
         cx.emit(RuntimeEvent::TurnChanged);
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.held.push(super::HeldSend { id: format!("{}t", super::HELD_ROW_PREFIX), text: text.to_owned() });
+        cx.emit(SessionEvent::DraftChanged);
+    }
+
+    /// Whether messages wait in the queue for this turn to end.
+    pub(crate) fn holds_messages(&self) -> bool {
+        !self.held.is_empty()
     }
 
     /// docs/90 7.3: the held messages leave with the session's turn list
@@ -571,6 +587,7 @@ impl SessionView {
         }
         self.composer.update(cx, |state, cx| state.set_value("", window, cx));
         self.note_draft(cx);
+        self.draft_changed(cx);
         self.runtime.update(cx, |rt, cx| rt.steer_text(text, cx));
     }
 }
@@ -1155,6 +1172,7 @@ impl SessionRuntime {
                     if previous.is_some() {
                         this.restore_unreported_mode(mode, previous);
                     }
+                    cx.emit(SessionEvent::StandingChanged);
                     this.report_provider_error(&error, cx);
                 }
             }
@@ -1362,6 +1380,7 @@ impl SessionRuntime {
         if self.plan == on {
             return;
         }
+        cx.emit(SessionEvent::StandingChanged);
         match self.plan_support() {
             provider::PlanMode::None => {}
             provider::PlanMode::Native => {
@@ -1390,6 +1409,7 @@ impl SessionRuntime {
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
                 this.plan = !on;
+                cx.emit(SessionEvent::StandingChanged);
                 this.report_provider_error(&error, cx);
                 cx.emit(RuntimeEvent::ComposerChanged);
             }
@@ -1425,6 +1445,8 @@ impl SessionRuntime {
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
                 this.plan = !on;
+                this.plan_previous_mode = (!on).then_some(restore);
+                cx.emit(SessionEvent::StandingChanged);
                 this.report_provider_error(&error, cx);
             }
         });

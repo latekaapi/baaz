@@ -667,6 +667,7 @@ impl SessionRuntime {
                 }
                 if self.plan != on {
                     self.plan = on;
+                    cx.emit(super::SessionEvent::StandingChanged);
                     cx.emit(RuntimeEvent::ComposerChanged);
                 }
             }
@@ -2502,7 +2503,13 @@ mod tests {
                 })
             };
             for mode in [PermissionMode::AllowAll, PermissionMode::PromptUnmatched, PermissionMode::DenyUnmatched] {
-                assert!(matches!(ask(vc, mode).try_recv(), Ok(Ok(()))), "{provider} {mode:?}: not Baaz's to ask");
+                let asked = ask(vc, mode);
+                let holds = mode == PermissionMode::PromptUnmatched && kind != AskKind::Command;
+                assert_eq!(asked.try_recv().is_err(), holds, "{provider} {mode:?} {kind:?}: only a push no card of the provider's was answered for");
+                if holds {
+                    let id = card(vc).0;
+                    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "deny".into(), None, cx)));
+                }
             }
             let denied = ask(vc, PermissionMode::OnRequest);
             assert!(denied.try_recv().is_err(), "{provider}: waits for the person");
@@ -2601,6 +2608,20 @@ mod tests {
         say(vc, "mcp__baaz__terminal_run", "ls d", "session");
         assert!(runs(vc, AskKind::Command, "ls d") && runs(vc, AskKind::Command, "ls e"), "this session");
         assert!(!runs(vc, push, "git push"), "never a push");
+        // F-235: the same in Ask, where the provider's "This session" frees
+        // its whole tool: commands run on it, a push has Baaz's card.
+        let in_ask = |vc: &mut gpui::VisualTestContext, kind: AskKind, line: &str| {
+            let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+                rt.store.set_mode(aui_protocol::PermissionMode::PromptUnmatched);
+                rt.ask_terminal(kind, line, Runs::Terminal, false, Box::new(move |answer| drop(tx.send(answer))), cx);
+            }));
+            matches!(rx.try_recv(), Ok(Ok(())))
+        };
+        assert!(in_ask(vc, AskKind::Command, "ls f"));
+        assert!(!in_ask(vc, push, "git push origin main") && !in_ask(vc, AskKind::Push(provider::shell_guard::Push::Force), "git push --force"));
+        say(vc, "mcp__baaz__terminal_run", "git push origin topic", "once");
+        assert!(in_ask(vc, push, "git push origin topic"), "asked once, not twice");
     }
 
     // ------------------------------------------------- W3: actions on the lane

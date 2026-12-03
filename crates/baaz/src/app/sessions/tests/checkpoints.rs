@@ -82,6 +82,21 @@ pub(super) fn session_on<'a>(
     (baaz, vc, id)
 }
 
+/// A command the turn ran, which may have written any file.
+pub(super) fn ran(turn_id: &str) -> aui::protocol::Block {
+    use aui::protocol::{Block, ToolBody, ToolKind, ToolStatus};
+    Block::ToolCall {
+        id: format!("{turn_id}-sh"),
+        kind: ToolKind::Shell,
+        verb: "Ran".into(),
+        target: "make".into(),
+        status: ToolStatus::Success,
+        duration_ms: None,
+        body: ToolBody::Shell { output_lines: Vec::new(), exit_code: Some(0), live: false },
+        diff_stat: None,
+    }
+}
+
 /// Run one turn by hand: it starts, `edit` runs (the agent's work), it
 /// finishes; then every checkpoint job has landed.
 pub(super) fn turn(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, turn_id: &str, edit: impl FnOnce()) {
@@ -97,7 +112,7 @@ pub(super) fn turn(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContex
         runtime.update(cx, |rt, cx| {
             let assistant = aui::protocol::Turn::Assistant {
                 id: turn_id.to_owned(),
-                blocks: Vec::new(),
+                blocks: vec![ran(turn_id)],
                 meta: aui::protocol::TurnMeta::default(),
                 timestamp: None,
             };

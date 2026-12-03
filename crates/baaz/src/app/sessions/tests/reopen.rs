@@ -511,7 +511,8 @@ enum MuseResume {
 }
 
 /// A Muse-shaped double behind the factory: answers the reopen's
-/// `ResumeSession` per `answer`, accepts every `PageTranscript`, lists an
+/// `ResumeSession` per `answer`, accepts every `PageTranscript` and mode but
+/// Full access, lists an
 /// empty catalog and no pending work, and records every command — no
 /// child, no server (docs/70 §6).
 fn muse_resume_factory(
@@ -545,7 +546,7 @@ fn muse_resume_factory(
                 (Capability::SubmitTurn, off()),
                 (Capability::ForkSession, off()),
                 (Capability::CompactSession, off()),
-                (Capability::SessionConfig, off()),
+                (Capability::SessionConfig, native.clone()),
                 (Capability::SessionShell, off()),
                 (Capability::SteerTurn, off()),
                 (Capability::TurnControl, off()),
@@ -572,6 +573,7 @@ fn muse_resume_factory(
                     })),
                 },
                 provider::Command::PageTranscript { .. } => Ok(provider::Ack::Accepted),
+                provider::Command::SelectApprovalMode { mode, .. } if mode != aui_protocol::PermissionMode::AllowAll => Ok(provider::Ack::Accepted),
                 provider::Command::ListModels { .. } => {
                     Ok(provider::Ack::ModelCatalog { models: Vec::new(), provider: "muse".into() })
                 }
@@ -808,9 +810,13 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
         let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("opened").read(cx).runtime().clone());
         (asked, runtime)
     };
+    // F-239: one from before its mode was kept takes the project's last pick,
+    // and no freer one than the provider starts in.
+    last_pick(vc, PermissionMode::DenyUnmatched);
+    assert_eq!(reopen(vc).0, Some(PermissionMode::DenyUnmatched));
     last_pick(vc, PermissionMode::AllowAll);
     let (asked, runtime) = reopen(vc);
-    assert_eq!(asked, Some(PermissionMode::AllowAll), "none kept: the project's last pick");
+    assert_eq!(asked, Some(PermissionMode::OnRequest), "never another session's Full access");
     // The person puts it in Ask, at High.
     vc.update(|_, cx| {
         runtime.update(cx, |rt, cx| {
@@ -819,6 +825,18 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
         });
         baaz.update(cx, |harness, cx| {
             harness.on_session_event(runtime.clone(), &SessionEvent::ModeSelected { mode: PermissionMode::PromptUnmatched }, cx);
+        });
+    });
+    vc.run_until_parked();
+    // A pick the provider refuses is not what it comes back in (F-239).
+    vc.update(|_, cx| {
+        let session_id = runtime.read(cx).session_id.clone();
+        runtime.update(cx, |rt, cx| {
+            rt.test_provider_event(provider::ProviderEvent::ApprovalModeChanged { session_id, mode: PermissionMode::PromptUnmatched }, cx);
+            rt.set_mode(PermissionMode::AllowAll, cx);
+        });
+        baaz.update(cx, |harness, cx| {
+            harness.on_session_event(runtime.clone(), &SessionEvent::ModeSelected { mode: PermissionMode::AllowAll }, cx);
         });
     });
     vc.run_until_parked();
@@ -834,6 +852,22 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
         rt.test_provider_event(provider::ProviderEvent::EffortInForce { session_id, effort: Some("low".into()) }, cx);
     }));
     assert_eq!(vc.update(|_, cx| runtime.read(cx).draft_settings().1), Some(ReasoningEffort::High), "still its own");
+    // F-239: left in plan mode, it comes back in it, over its own mode.
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        let session_id = rt.session_id.clone();
+        rt.test_provider_event(provider::ProviderEvent::ApprovalModeChanged { session_id, mode: PermissionMode::PromptUnmatched }, cx);
+        rt.set_plan(true, cx);
+    }));
+    vc.run_until_parked();
+    drop(runtime);
+    let (asked, runtime) = reopen(vc);
+    assert_eq!(asked, Some(PermissionMode::PromptUnmatched));
+    assert!(vc.update(|_, cx| runtime.read(cx).plan_mode()), "in plan mode again");
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.set_plan(false, cx)));
+    vc.run_until_parked();
+    drop(runtime);
+    let (_, runtime) = reopen(vc);
+    assert!(!vc.update(|_, cx| runtime.read(cx).plan_mode()), "and out of it once it was turned off");
     lane_restore(state);
 }
 

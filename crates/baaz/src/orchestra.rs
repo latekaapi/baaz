@@ -2675,7 +2675,8 @@ impl Harness {
                     baaz_core::land::Step::LandedWithout { task_id, branch, saved, skipped } => json!({"task": task_id, "landed": branch, "saved_as": saved, "left_on_branch": skipped, "note": format!("landed without {}: the worker's change to those files stays on {branch}; the person's edits there are untouched", skipped.join(", "))}),
                     baaz_core::land::Step::Overlap { task_id, paths } => land_overlap(task_id, paths),
                     baaz_core::land::Step::Conflict { task_id, files } => json!({"task": task_id, "conflict": files, "note": "stopped; nothing was resolved and the change stays on the task's branch. Ask the person how to go on; never apply it by hand"}),
-                    baaz_core::land::Step::CheckFailed { task_id, tail } => json!({"task": task_id, "check_failed": check.describe(), "tail": tail}),
+                    baaz_core::land::Step::CheckFailed { task_id, tail, kept } if kept.is_empty() => json!({"task": task_id, "check_failed": check.describe(), "tail": tail}),
+                    baaz_core::land::Step::CheckFailed { task_id, tail, kept } => json!({"task": task_id, "check_failed": check.describe(), "tail": tail, "edited_meanwhile": kept, "note": "nothing was committed. The person edited these files while the check ran, so they were left as they are, with the task's change still in them. Tell the person"}),
                     baaz_core::land::Step::Refused { task_id, why } => json!({"task": task_id, "refused": why}),
                 })
                 .collect();

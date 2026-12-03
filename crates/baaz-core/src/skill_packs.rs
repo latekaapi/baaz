@@ -27,6 +27,8 @@ use crate::skills::ImportStatus;
 
 /// How long a clone may take.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How much of a repository is fetched before a link is given up on.
+const MOST_FETCHED: u64 = 300 * 1024 * 1024;
 /// How deep in a pack a `SKILL.md` is looked for, and how many are listed.
 const DEPTH: usize = 6;
 const MOST: usize = 200;
@@ -261,10 +263,21 @@ fn clone(url: &str, reference: Option<&str>, to: &Path) -> Result<(), String> {
                 let _ = child.wait();
                 return Err(format!("{url} took over {} s to read.", CLONE_TIMEOUT.as_secs()));
             }
+            Ok(None) if fetched(to) > MOST_FETCHED => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{url} is over {} MB, too large for a skills repository.", MOST_FETCHED / (1024 * 1024)));
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(format!("git could not be waited on: {e}")),
         }
     }
+}
+
+/// How many bytes a clone into `to` has fetched so far.
+fn fetched(to: &Path) -> u64 {
+    let packs = std::fs::read_dir(to.join(".git/objects/pack")).into_iter().flatten().flatten();
+    packs.filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum()
 }
 
 /// The commit a folder stands on; empty when it is no repository.

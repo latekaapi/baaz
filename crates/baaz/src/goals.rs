@@ -174,8 +174,13 @@ impl Harness {
                     Ok(baaz_core::checks::Check::Command(command)) => this.run_agreed_goal_check(runtime, goal, command, workspace, cx),
                     // The check went while the person was asked.
                     Ok(baaz_core::checks::Check::Parse) => runtime.update(cx, |rt, cx| rt.judge_by_person(cx)),
-                    Err(_) => {
-                        let reason = "The project's check needs your yes before Baaz runs it. Resume to be asked again.".to_owned();
+                    Err(why) => {
+                        let reason = if why == provider::shell_guard::OWNER_CONFIG_REFUSAL {
+                            "The project's check installs into your own setup, so Baaz does not run it. Start the goal again with a check of its own."
+                        } else {
+                            "The project's check needs your yes before Baaz runs it. Press Resume and Baaz asks you again."
+                        };
+                        let reason = reason.to_owned();
                         runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Blocked, None, Some(reason), None, cx));
                     }
                 }
@@ -430,7 +435,7 @@ impl Harness {
         }
         // The mode the session last stood in (F-227); with none kept, the
         // default, which asks.
-        let mode = self.session_list.read(cx).overrides.get(&session).and_then(|meta| crate::projects::parse_mode(meta.mode.as_deref()?)).unwrap_or_default();
+        let mode = self.session_list.read(cx).overrides.get(&session).and_then(|meta| crate::projects::parse_standing(meta.mode.as_deref()?)).unwrap_or_default().0;
         self.run_on_main(cx, move |this, window, cx| {
             let wanted = session.clone();
             this.reopen_worker(&wanted, mode, move |this, resumed, cx| match resumed {

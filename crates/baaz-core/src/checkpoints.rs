@@ -144,6 +144,11 @@ pub fn commit_tree(dir: &Path, tree: &str, parent: Option<&str>, message: &str) 
     git_in(dir, &args, &identity, None, SNAPSHOT_TIMEOUT)
 }
 
+/// The top of the working tree `dir` is in.
+pub fn top(dir: &Path) -> Option<PathBuf> {
+    git_ok(dir, &["rev-parse", "--show-toplevel"]).ok().map(PathBuf::from)
+}
+
 /// The folder's `HEAD` commit, `None` on an unborn branch.
 pub fn head(dir: &Path) -> Option<String> {
     git_ok(dir, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).ok().filter(|head| !head.is_empty())
@@ -204,6 +209,19 @@ pub struct TurnRefs {
     pub post: Option<String>,
     /// The folder's contents at each, as tree ids.
     pub trees: (String, String),
+    /// What the agent could have changed in it, as its transcript says.
+    pub wrote: Wrote,
+}
+
+/// What an agent could have changed in one turn (F-237).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Wrote {
+    /// It ran something (a command, another server's tool, an agent of its
+    /// own) that says nothing of which files it touches.
+    #[default]
+    Anything,
+    /// Its calls name every file they touch: these, as git names them.
+    Only(Vec<String>),
 }
 
 impl TurnRefs {
@@ -301,39 +319,55 @@ pub fn read_lines_at(dir: &Path, rev: &str, path: &str, range: std::ops::Range<u
 // --------------------------------------------------------------- authors
 
 /// Between two snapshots, who could change the folder: the agent (inside one
-/// of its turns) or somebody else (between two).
+/// of its turns: what it [`Wrote`]) or only somebody else (between two).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     pub from: String,
     pub to: String,
-    pub agent: bool,
+    pub agent: Option<Wrote>,
+}
+
+impl Span {
+    /// The paths of this span's `changes` that are the agent's. A file named
+    /// in a call and gone was moved: where to, the call may not say.
+    fn agents<'a>(&self, changes: &'a [RawChange]) -> HashSet<&'a str> {
+        let all = changes.iter().map(|(path, ..)| path.as_str());
+        match &self.agent {
+            None => HashSet::new(),
+            Some(Wrote::Anything) => all.collect(),
+            Some(Wrote::Only(named)) => {
+                let moved = changes.iter().any(|(path, _, new)| named.contains(path) && new.starts_with("000000"));
+                all.filter(|path| moved || named.iter().any(|name| name == path)).collect()
+            }
+        }
+    }
 }
 
 /// The spans of a session's `turns` (in order) up to `now`, the folder
-/// written as a tree. A turn's own pair is the agent's, what lies between
-/// two pairs is not; the last turn reaches `now` while it is `running`. A
+/// written as a tree. A turn's own pair is the agent's (what its calls can
+/// have written), what lies between two pairs is not; the last turn reaches `now` while it is `running`. A
 /// turn with no end (Baaz quit in it) says nothing about who changed what.
 pub fn spans(turns: &[TurnRefs], now: &str, running: bool) -> Vec<Span> {
     let mut out = Vec::new();
     let mut settled: Option<&str> = None;
-    let mut push = |from: &str, to: &str, agent: bool| {
+    let mut push = |from: &str, to: &str, agent: Option<&Wrote>| {
         if from != to {
-            out.push(Span { from: from.to_owned(), to: to.to_owned(), agent });
+            out.push(Span { from: from.to_owned(), to: to.to_owned(), agent: agent.cloned() });
         }
     };
     for (i, turn) in turns.iter().enumerate() {
         if let (Some(end), Some(pre)) = (settled, turn.pre.as_deref()) {
-            push(end, pre, false);
+            push(end, pre, None);
         }
         settled = turn.post.as_deref();
         match (turn.pre.as_deref(), settled) {
-            (Some(pre), Some(post)) => push(pre, post, true),
-            (Some(pre), None) if running && i + 1 == turns.len() => push(pre, now, true),
+            (Some(pre), Some(post)) => push(pre, post, Some(&turn.wrote)),
+            (Some(pre), None) if running && i + 1 == turns.len() => push(pre, now, Some(&turn.wrote)),
             _ => {}
         }
     }
     if let Some(end) = settled {
-        push(end, now, false);
+        push(end, now, None);
     }
     out
 }
@@ -342,9 +376,10 @@ pub fn spans(turns: &[TurnRefs], now: &str, running: bool) -> Vec<Span> {
 /// from `HEAD`, as git names them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Authors {
-    /// Changed in one of the agent's turns since they were last committed.
+    /// Changed by the agent in one of its turns since they were last
+    /// committed: named by a call of it, or in a turn that ran a command.
     pub agent: Vec<String>,
-    /// Changed outside them since then (a file can be in both), or before
+    /// Changed by anyone else since then (a file can be in both), or before
     /// the session in a file of the agent's.
     pub person: Vec<String>,
     /// The agent's change to them is in `HEAD` or gone: an old edit call of
@@ -416,9 +451,11 @@ pub fn authors(dir: &Path, spans: &[Span], now: &str, cache: &SpanCache) -> Opti
             committed_since.insert(base, between(base, &head)?.iter().map(|(path, ..)| path.clone()).collect());
         }
         let committed = base.and_then(|base| committed_since.get(base));
-        for (path, _, new) in between(&span.from, &span.to)?.iter() {
+        let changes = between(&span.from, &span.to)?;
+        let agents = span.agents(&changes);
+        for (path, _, new) in changes.iter() {
             let Some((at_head, agent, person, settled)) = files.get_mut(path) else { continue };
-            if span.agent { *agent = true } else { *person = true }
+            if agents.contains(path.as_str()) { *agent = true } else { *person = true }
             if new == at_head || committed.is_some_and(|paths| paths.contains(path)) {
                 *settled |= *agent;
                 (*agent, *person) = (false, false);
@@ -634,7 +671,10 @@ impl Recorder {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod author_tests {
     use super::*;
 
     /// docs/90 12.6: which snapshots say what. A turn's own pair is the
@@ -643,7 +683,7 @@ mod tests {
     #[test]
     fn spans_are_the_agents_only_inside_its_turns() {
         let turn = |pre: &str, post: &str| TurnRefs { pre: Some(pre.into()), post: (!post.is_empty()).then(|| post.into()), ..Default::default() };
-        let of = |turns: &[TurnRefs], running| spans(turns, "now", running).into_iter().map(|s| format!("{}{}{}", s.from, if s.agent { "=" } else { "-" }, s.to)).collect::<Vec<_>>();
+        let of = |turns: &[TurnRefs], running| spans(turns, "now", running).into_iter().map(|s| format!("{}{}{}", s.from, if s.agent.is_some() { "=" } else { "-" }, s.to)).collect::<Vec<_>>();
         assert_eq!(of(&[turn("a", "b"), turn("b", "c"), turn("d", "e")], false), ["a=b", "b=c", "c-d", "d=e", "e-now"]);
         assert_eq!(of(&[turn("a", "b"), turn("c", "")], true), ["a=b", "b-c", "c=now"]);
         assert_eq!(of(&[turn("a", "b"), turn("c", "")], false), ["a=b", "b-c"]);
@@ -697,6 +737,14 @@ mod tests {
         write("mine", "person");
         let turns = [turn(&pre, &post)];
         assert_eq!(whose(&turns, false), ("both gone run shared".into(), "both mine shared".into(), "".into()), "shared was the person's before the session (F-170)");
+
+        // F-237: a turn whose calls name what they touch claims no more than
+        // that; what else changed while it ran is the person's. One that
+        // named a file that is gone moved it, so it claims all.
+        let only = |names: &[&str]| vec![TurnRefs { wrote: Wrote::Only(names.iter().map(|name| (*name).to_owned()).collect()), ..turns[0].clone() }];
+        assert_eq!(whose(&only(&["both", "run"]), false), ("both run".into(), "both gone mine shared".into(), "".into()));
+        assert_eq!(whose(&only(&[]), false).0, "");
+        assert_eq!(whose(&only(&["gone"]), false).0, "both gone run shared");
 
         // Committed: nobody's. Edited after by the person: theirs alone, and
         // settled for the agent. The running turn's edit is the agent's.

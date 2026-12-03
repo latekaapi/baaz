@@ -3032,7 +3032,15 @@ pub fn approval_choices(request: &msp::ApprovalRequestParams) -> Vec<ApprovalCho
             accepts_feedback: choice.accepts_feedback.unwrap_or(false),
         })
         .collect();
-    provider::ApprovalAnswer::restate(&native)
+    // Muse's standing answers cover a tool whatever it is called with. One of
+    // Baaz's that acts (a terminal command, a commit) is asked about each
+    // time: a yes to `ls` is none to what runs next (F-235).
+    let args = serde_json::from_str(&request.raw_args).unwrap_or(Value::Null);
+    let acts = mcp_bridge::classes::baaz_tool_named(&request.tool_name)
+        .and_then(|tool| mcp_bridge::classes::entry_for_call(tool, &args))
+        .is_some_and(|entry| entry.class != mcp_bridge::classes::ToolClass::Read);
+    let offered = native.into_iter().filter(|choice| !acts || choice.scope == ApprovalScope::ThisCommand).collect::<Vec<_>>();
+    provider::ApprovalAnswer::restate(&offered)
 }
 
 /// What a tool call with no command, path or target of its own would do:

@@ -57,6 +57,8 @@ pub(crate) struct SessionRegistry {
     subscriptions: Vec<Subscription>,
     /// docs/85 Stage 14: which live sessions are tasks' workers.
     pub(crate) orchestra: crate::orchestra::Orchestra,
+    /// What the store holds of the sessions' unsent words (docs/90 F-238).
+    pub(crate) kept_drafts: super::sessions::KeptDrafts,
 }
 
 impl SessionRegistry {
@@ -95,10 +97,11 @@ impl SessionRegistry {
         self.parked.iter().any(|parked| parked.view.as_ref() == Some(view))
     }
 
-    /// The parked sessions whose composer holds something unsent: closing
+    /// The parked sessions holding something unsent, in the composer or in
+    /// the queue: closing
     /// such a view to stay under the cap would lose it (F-207).
     pub(crate) fn parked_with_words(&self, cx: &App) -> HashSet<String> {
-        let holds = |view: &Entity<SessionView>| !view.read(cx).draft_content_empty(cx);
+        let holds = |view: &Entity<SessionView>| !view.read(cx).draft_content_empty(cx) || view.read(cx).rt(cx).holds_messages();
         self.parked.iter().filter(|parked| parked.view.as_ref().is_some_and(holds)).map(|parked| parked.id.clone()).collect()
     }
 
@@ -263,6 +266,10 @@ impl SessionRegistry {
         self.subscriptions.clear();
         for runtime in self.runtimes(active, cx) {
             self.subscriptions.push(cx.subscribe(&runtime, |this, runtime, event: &SessionEvent, cx| {
+                // Every keystroke: nothing else follows from it.
+                if matches!(event, SessionEvent::DraftChanged) {
+                    return this.draft_changed(cx);
+                }
                 this.on_session_event(runtime, event, cx);
                 this.check_attention(cx);
             }));

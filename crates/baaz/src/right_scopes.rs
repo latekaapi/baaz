@@ -2,7 +2,8 @@
 //!
 //! * **All changes** — the working tree against `HEAD` (the default, and the
 //!   only scope the commit box, Push and the PR act in). Its "This session"
-//!   section is what the agent changed ([`crate::checkpoints::authors`]);
+//!   section is what the agent changed ([`crate::checkpoints::authors`]: what
+//!   its calls name, or all of a turn that ran a command);
 //!   what else changed since the session began stands under "Also changed",
 //!   unticked (docs/90 11.7, 12.6).
 //! * **This session** — the session's first pre-turn checkpoint against the
@@ -163,11 +164,17 @@ pub(crate) struct SessionFiles {
 impl SessionFiles {
     /// Read them from the folder as it is now. Blocks on git. `None` when
     /// the session has no checkpoint or git could not be read.
-    fn read(dir: &Path, index: CheckpointIndex, running: bool, generation: u64, cache: &crate::checkpoints::SpanCache) -> Option<Self> {
+    fn read(dir: &Path, index: CheckpointIndex, calls: &TurnCalls, running: bool, generation: u64, cache: &crate::checkpoints::SpanCache) -> Option<Self> {
         let (from, _) = index.ends(&ChangesScope::Session)?;
         let now = crate::checkpoints::write_tree(dir).ok()?;
         let paths = crate::checkpoints::diff_files(dir, &from, &now)?.into_iter().map(|file| file.path).collect();
-        let turns: Vec<crate::checkpoints::TurnRefs> = index.turns.iter().map(|turn| crate::checkpoints::TurnRefs { pre: turn.pre.clone(), post: turn.post.clone(), ..Default::default() }).collect();
+        let top = crate::checkpoints::top(dir)?;
+        let wrote = |turn: &str| match calls.get(turn) {
+            Some(Some(named)) => crate::checkpoints::Wrote::Only(named.iter().filter_map(|path| git_name(&top, dir, path)).collect()),
+            _ => crate::checkpoints::Wrote::Anything,
+        };
+        let turns: Vec<crate::checkpoints::TurnRefs> =
+            index.turns.iter().map(|turn| crate::checkpoints::TurnRefs { pre: turn.pre.clone(), post: turn.post.clone(), wrote: wrote(&turn.turn_id), ..Default::default() }).collect();
         let authors = crate::checkpoints::authors(dir, &crate::checkpoints::spans(&turns, &now, running), &now, cache)?;
         Some(Self { index, running, paths, authors, generation })
     }
@@ -180,6 +187,19 @@ impl SessionFiles {
         let agent: Vec<String> = self.authors.agent.iter().cloned().chain(edits).collect();
         OwnFiles { agent, also: self.paths.clone(), both: self.authors.person.iter().cloned().collect() }
     }
+}
+
+/// The files each turn's calls name, by turn id; `None` for a turn that ran
+/// something that names none ([`crate::transcript::turn_calls`]).
+pub(crate) type TurnCalls = std::collections::HashMap<String, Option<Vec<String>>>;
+
+/// `path`, as a call in `dir` names it, as git names it under `top`; `None`
+/// outside the repository. A file that is gone is found by its folder.
+fn git_name(top: &Path, dir: &Path, path: &str) -> Option<String> {
+    let path = dir.join(path.trim());
+    let real = path.parent().and_then(|parent| parent.canonicalize().ok()).zip(path.file_name()).map(|(parent, name)| parent.join(name));
+    let inside = real.as_deref().and_then(|real| real.strip_prefix(top).ok()).or_else(|| path.strip_prefix(top).ok())?;
+    Some(inside.to_string_lossy().into_owned())
 }
 
 /// All changes' files by section (docs/90 12.6). A path under `agent` is not
@@ -202,12 +222,13 @@ pub(crate) struct SessionFacts {
     pub provider: String,
     /// Its agent turns, in order.
     pub order: Vec<String>,
+    pub calls: TurnCalls,
     pub running: bool,
 }
 
 impl SessionFacts {
     pub(crate) fn of(rt: &crate::session::SessionRuntime) -> Self {
-        Self { id: rt.session_id.clone(), provider: rt.provider_kind().as_str().to_owned(), order: rt.assistant_turn_ids(), running: rt.turn_running() }
+        Self { id: rt.session_id.clone(), provider: rt.provider_kind().as_str().to_owned(), order: rt.assistant_turn_ids(), calls: rt.session().map(|s| crate::transcript::turn_calls(&s.turns)).unwrap_or_default(), running: rt.turn_running() }
     }
 
     /// The session's checkpoints in the repository of `dir`. Blocks.
@@ -222,7 +243,7 @@ impl SessionFacts {
     /// What the agent changed in `dir` as it is now, for its own commit
     /// (docs/90 12.6): read fresh, whatever the pane shows. Blocks.
     pub(crate) fn own_files(&self, dir: &Path, edits: Vec<String>, cache: &crate::checkpoints::SpanCache) -> OwnFiles {
-        match SessionFiles::read(dir, self.index(dir), self.running, 0, cache) {
+        match SessionFiles::read(dir, self.index(dir), &self.calls, self.running, 0, cache) {
             Some(read) => read.own(dir, edits),
             None => OwnFiles { agent: edits, ..Default::default() },
         }
@@ -404,6 +425,7 @@ impl RightPane {
         }
         let generation = self.cache.git_generation;
         let running = self.facts.session.as_ref().is_some_and(|view| view.read(cx).rt(cx).turn_running());
+        let session = self.facts.session.clone();
         let state = &mut self.changes_ui(root).scopes;
         if state.scope != ChangesScope::All || state.session_files_reading {
             return;
@@ -414,12 +436,13 @@ impl RightPane {
         }
         state.session_files_reading = true;
         let cache = state.spans.clone();
+        let calls = session.and_then(|view| view.read(cx).rt(cx).session().map(|s| crate::transcript::turn_calls(&s.turns))).unwrap_or_default();
         let root_buf = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let dir = root_buf.clone();
             let read = cx
                 .background_executor()
-                .spawn(async move { SessionFiles::read(&dir, index, running, generation, &cache) })
+                .spawn(async move { SessionFiles::read(&dir, index, &calls, running, generation, &cache) })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| this.land(&root_buf, Landed::SessionFiles(read), cx));
         })
@@ -793,5 +816,36 @@ mod own_files_tests {
         // Nothing read yet: the edit calls alone.
         let none = ScopeState::default().own_files(Some("s"), None, vec!["a.rs".into()]);
         assert_eq!(none, OwnFiles { agent: vec!["a.rs".into()], ..Default::default() });
+    }
+
+    /// F-237: in a turn that only edited files the person's own edit is
+    /// theirs, whatever way the calls name the agent's; a project below the
+    /// top of its repository too.
+    #[test]
+    fn an_edit_of_the_persons_made_while_the_agent_works_is_theirs() {
+        let root = std::env::temp_dir().join(format!("baaz-mine-{}", uuid::Uuid::new_v4().simple()));
+        let dir = root.join("app");
+        std::fs::create_dir_all(&dir).expect("temp");
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().expect("git").status.success());
+        git(&["init", "-q", root.to_str().expect("utf-8")]);
+        for name in ["a.rs", "notes.md"] {
+            std::fs::write(dir.join(name), "1").expect("written");
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "one"]);
+        let snap = || crate::checkpoints::snapshot(&dir, None, "t").expect("git").expect("supported").commit;
+        let pre = snap();
+        std::fs::write(dir.join("a.rs"), "agent").expect("written");
+        std::fs::write(dir.join("notes.md"), "person").expect("written");
+        let index = CheckpointIndex { session_id: "s".into(), turns: vec![IndexedTurn { turn_id: "t".into(), number: 1, pre: Some(pre), post: Some(snap()) }] };
+        let whose = |calls: Option<Vec<String>>| {
+            let read = SessionFiles::read(&dir, index.clone(), &TurnCalls::from([("t".to_owned(), calls)]), false, 0, &Default::default()).expect("read");
+            (read.authors.agent.join(" "), read.authors.person.join(" "))
+        };
+        for name in ["a.rs".to_owned(), dir.join("a.rs").display().to_string()] {
+            assert_eq!(whose(Some(vec![name])), ("app/a.rs".into(), "app/notes.md".into()));
+        }
+        assert_eq!(whose(None), ("app/a.rs app/notes.md".into(), "".into()), "a command may have written either");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

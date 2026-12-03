@@ -255,7 +255,9 @@ impl Harness {
 
     /// The mode an existing session opens in again: the flag, else the one
     /// it last stood in (F-227) — never what another session in its project
-    /// was put in since. One with none kept takes [`Self::provider_open_mode`].
+    /// was put in since. One with none kept takes [`Self::provider_open_mode`],
+    /// and never a freer one than the provider starts in (F-239): that pick
+    /// was made for another session.
     pub(crate) fn kept_mode(
         &self,
         session_id: &str,
@@ -264,15 +266,26 @@ impl Harness {
         project: Option<&str>,
         cx: &gpui::App,
     ) -> aui_protocol::PermissionMode {
-        let kept = || self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_mode(meta.mode.as_deref()?));
-        self.args.approval_mode.or_else(kept).unwrap_or_else(|| self.provider_open_mode(provider_id, workspace, project, cx))
+        let kept = || self.kept_standing(session_id, cx).map(|(mode, _)| mode);
+        self.args.approval_mode.or_else(kept).unwrap_or_else(|| {
+            let picked = self.provider_open_mode(provider_id, workspace, project, cx);
+            std::cmp::min_by_key(picked, Default::default(), |mode| baaz_core::tasks::permission_rank(*mode))
+        })
     }
 
-    /// Put an opened session's runtime on the effort it last stood on
-    /// (F-227), whatever level the provider's own thread stood on: a pick
-    /// with no turn after it never reached that thread.
-    fn restore_effort(&self, view: &Entity<SessionView>, session_id: &str, cx: &mut Context<Self>) {
+    fn kept_standing(&self, session_id: &str, cx: &gpui::App) -> Option<(aui_protocol::PermissionMode, bool)> {
+        self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_standing(meta.mode.as_deref()?))
+    }
+
+    /// Put an opened session's runtime back as it last stood beside its mode:
+    /// in plan mode (F-239), and on its effort (F-227), whatever level the
+    /// provider's own thread stood on: a pick with no turn after it never
+    /// reached that thread.
+    fn restore_picks(&self, view: &Entity<SessionView>, session_id: &str, cx: &mut Context<Self>) {
         let kept = self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_effort(meta.effort.as_deref()?));
+        if self.kept_standing(session_id, cx).is_some_and(|(_, plan)| plan) {
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_plan(true, cx)));
+        }
         if let Some(effort) = kept {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.hold_effort(Some(effort), cx)));
         }
@@ -479,7 +492,7 @@ impl Harness {
             terminal_host: Some(self.terminal_host(cx)),
         };
         let view = cx.new(|cx| SessionView::new_on_provider(session_id.clone(), provider, events, host, window, cx));
-        self.restore_effort(&view, &session_id, cx);
+        self.restore_picks(&view, &session_id, cx);
         crate::baaz_log!("worker lane open provider={} session={session_id} workspace={workspace}", provider_id.as_str());
         // A writer's worktree is tied to its worker here too (the record
         // links it, as for any session).
@@ -574,7 +587,7 @@ impl Harness {
         let view = cx.new(|cx| {
             SessionView::new_on_provider(session_id.clone(), provider, events, host, window, cx)
         });
-        self.restore_effort(&view, &session_id, cx);
+        self.restore_picks(&view, &session_id, cx);
         if let Some(started_on) = fresh_thread_model {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.note_fresh_thread(started_on)));
         }

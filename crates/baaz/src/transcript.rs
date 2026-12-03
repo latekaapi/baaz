@@ -66,20 +66,58 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         "WebSearch" => "Search the web".to_owned(),
         "Permissions" => "Change permissions".to_owned(),
         tool if is_terminal_tool_name(tool) => "Run this command in the terminal".to_owned(),
-        "session_send" | "mcp__baaz__session_send" => "Message another session".to_owned(),
         UNPROVEN_LAND => "Bring in work that did not pass its check".to_owned(),
         other => match kind {
             aui_protocol::ApprovalBodyKind::Command => "Run this command".to_owned(),
             aui_protocol::ApprovalBodyKind::FileWrite => "Write this file".to_owned(),
-            aui_protocol::ApprovalBodyKind::Other => format!("Use {}", tool_words(other)),
+            aui_protocol::ApprovalBodyKind::Other => {
+                let does = tool_does(other);
+                does.chars().next().map(|first| first.to_uppercase().collect::<String>() + &does[first.len_utf8()..]).unwrap_or_default()
+            }
         },
     }
 }
 
-/// An MCP tool's wire name (`mcp__server__tool`, or Codex's `server/tool`) as
-/// its name alone; any other name as it is.
-fn tool_words(tool: &str) -> &str {
-    transcript_core::approval::mcp_name(tool).1
+/// What the call of a tool with no command, file or address of its own does,
+/// in words (F-241): one of Baaz's own, or another MCP server's by its name
+/// and whose it is.
+fn tool_does(tool: &str) -> String {
+    let (server, name) = transcript_core::approval::mcp_name(tool);
+    if matches!(server, "baaz" | "") {
+        let own = match name {
+            "browser_act" => "click or type on a web page",
+            "browser_run" => "run a script on a web page",
+            "browser_tabs" | "browser_navigate" => "open a web page",
+            "browser_fetch" => "fetch a web page",
+            "browser_emulate" => "show a web page at another size",
+            "browser_upload" => "upload a file to a web page",
+            "browser_ask" => "ask you on a web page",
+            "memory_save" | "memory_edit" => "change the project's memory",
+            "changes_revert" => "undo changes to files",
+            "changes_comment" => "comment on changes",
+            "changes_commit" => "commit its changes",
+            "skills_add" => "add a skill",
+            "delegate" => "start another agent",
+            "task_send" => "message an agent it started",
+            "task_stop" => "stop an agent it started",
+            "task_land" => "bring in an agent's work",
+            "session_send" => "message another session",
+            "session_watch" => "watch another session",
+            "session_new" => "open a new session",
+            "session_rename" => "rename this session",
+            "session_compact" => "shorten this session's history",
+            "session_archive" => "archive this session",
+            "session_continue_in" => "continue this session elsewhere",
+            "tool_run" | "tool_search" => "use one of Baaz's tools",
+            UNPROVEN_LAND => "use a worker's change",
+            _ => "",
+        };
+        if !own.is_empty() {
+            return own.to_owned();
+        }
+    }
+    let name = name.replace('_', " ");
+    if server.is_empty() { format!("use {name}") } else { format!("use {name} from {server}") }
 }
 
 /// Whether `tool` names a baaz terminal tool on any lane: the muse lane's
@@ -533,6 +571,39 @@ pub fn session_edited_paths(turns: &[Turn]) -> Vec<String> {
         ordered.push(path.to_owned());
     });
     ordered
+}
+
+/// The files each agent turn's calls name, by turn id (F-237): `None` when
+/// one of them may have touched any file — a command, an MCP server's tool,
+/// an agent whose own calls are not here, a patch of several files.
+pub fn turn_calls(turns: &[Turn]) -> crate::right_scopes::TurnCalls {
+    fn call(kind: &ToolKind, target: &str, body: &ToolBody, files: u64, named: &mut Vec<String>) -> bool {
+        match kind {
+            ToolKind::Read | ToolKind::Search | ToolKind::Web | ToolKind::Browser => true,
+            ToolKind::Edit | ToolKind::Write if files <= 1 && !target.trim().is_empty() => {
+                named.push(target.trim().to_owned());
+                true
+            }
+            ToolKind::SubAgent => matches!(body, ToolBody::SubAgent { turns } if !turns.is_empty() && turns.iter().all(|turn| calls(turn, named))),
+            ToolKind::Shell | ToolKind::Edit | ToolKind::Write | ToolKind::Mcp { .. } => false,
+        }
+    }
+    fn calls(turn: &Turn, named: &mut Vec<String>) -> bool {
+        let Turn::Assistant { blocks, .. } = turn else { return true };
+        let files = |stat: &Option<aui::protocol::DiffStat>| stat.as_ref().map_or(1, |stat| stat.files);
+        blocks.iter().all(|block| match block {
+            Block::ToolCall { kind, target, body, diff_stat, .. } => call(kind, target, body, files(diff_stat), named),
+            Block::ToolGroup { calls, .. } => calls.iter().all(|one| call(&one.kind, &one.target, &one.body, files(&one.diff_stat), named)),
+            Block::Activity { .. } => false,
+            _ => true,
+        })
+    }
+    let agents = turns.iter().filter(|turn| matches!(turn, Turn::Assistant { .. }));
+    agents.map(|turn| {
+        let mut named = Vec::new();
+        let all = calls(turn, &mut named);
+        (turn.id().to_owned(), all.then_some(named))
+    }).collect()
 }
 
 /// Z6b: a file-card path for display. Inside the session's workspace
@@ -2361,9 +2432,7 @@ pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, works
     let what = match kind {
         aui_protocol::ApprovalBodyKind::Command => "run a shell command".to_owned(),
         aui_protocol::ApprovalBodyKind::FileWrite => "write a file".to_owned(),
-        aui_protocol::ApprovalBodyKind::Other if tool.ends_with("session_send") => "send a message to another session".to_owned(),
-        aui_protocol::ApprovalBodyKind::Other if tool == UNPROVEN_LAND => "use a worker's change".to_owned(),
-        aui_protocol::ApprovalBodyKind::Other => format!("use {}", tool_words(tool)),
+        aui_protocol::ApprovalBodyKind::Other => tool_does(tool),
     };
     let project = std::path::Path::new(workspace_root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // Which session it is for stands on the card, not this one's folder.
@@ -2372,6 +2441,17 @@ pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, works
     } else {
         format!("{who} wants to {what} in {project}")
     }
+}
+
+/// Why a card asks, when Baaz knows: its own says it (F-210), and one a
+/// provider put up for a push Baaz stopped carries Baaz's words among its own
+/// (F-240).
+fn why_it_asks(approval_id: &str, reason: &str) -> Option<String> {
+    use provider::shell_guard::Push;
+    if approval_id.starts_with(crate::session::own_ask::OWN_PREFIX) {
+        return (!reason.is_empty()).then(|| reason.to_owned());
+    }
+    [Push::Force, Push::Plain].into_iter().map(Push::reason).find(|why| reason.contains(why)).map(str::to_owned)
 }
 
 /// One approval, with whatever the app has decided about it: the open
@@ -2400,12 +2480,7 @@ fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElemen
     };
     let mut card = approval_card(id, tool.clone(), command.clone(), state.clone())
         .title(approval_title(*body_kind, tool))
-        // Baaz's own card says why it asks, which no provider's does (F-210).
-        .subtitle(if approval_id.starts_with(crate::session::own_ask::OWN_PREFIX) && !reason.is_empty() {
-            reason.clone()
-        } else {
-            approval_subtitle(*body_kind, tool, &folds.workspace_root)
-        })
+        .subtitle(why_it_asks(approval_id, reason).unwrap_or_else(|| approval_subtitle(*body_kind, tool, &folds.workspace_root)))
         .reason(reason.clone())
         .cwd(cwd.clone())
         .body_kind(*body_kind)
@@ -3295,6 +3370,34 @@ mod tests {
         assert_ne!(edited_paths_cache_key(&one), edited_paths_cache_key(&two));
     }
 
+    /// F-237: a turn of reads and edits names its files; a command, a patch
+    /// of several files or an agent with no calls of its own may have touched
+    /// any.
+    #[test]
+    fn a_turn_that_only_reads_and_edits_names_its_files() {
+        let call = |kind: ToolKind, target: &str, files: u64, body: ToolBody| Block::ToolCall {
+            id: target.to_owned(),
+            kind,
+            verb: String::new(),
+            target: target.to_owned(),
+            status: aui_protocol::ToolStatus::Success,
+            duration_ms: None,
+            body,
+            diff_stat: Some(aui::protocol::DiffStat { added: 1, removed: 0, files }),
+        };
+        let edit = |target: &str, files| call(ToolKind::Edit, target, files, ToolBody::None);
+        let named = |blocks: Vec<Block>| turn_calls(&[assistant(blocks, 0)]).into_values().next().expect("one turn");
+        let read = call(ToolKind::Read, "b.rs", 0, ToolBody::None);
+        assert_eq!(named(vec![read.clone(), edit("a.rs", 1)]), Some(vec!["a.rs".to_owned()]));
+        assert_eq!(named(vec![read]), Some(Vec::new()));
+        assert_eq!(named(vec![edit("a.rs", 2)]), None);
+        assert_eq!(named(vec![edit("a.rs", 1), call(ToolKind::Shell, "make", 0, ToolBody::None)]), None);
+        let agent = |turns| call(ToolKind::SubAgent, "look", 0, ToolBody::SubAgent { turns });
+        assert_eq!(named(vec![agent(Vec::new())]), None);
+        assert_eq!(named(vec![agent(vec![assistant(vec![edit("c.rs", 1)], 0)])]), Some(vec!["c.rs".to_owned()]));
+        assert_eq!(named(vec![call(ToolKind::Mcp { server: "x".into(), tool: "y".into() }, "y", 0, ToolBody::None)]), None);
+    }
+
     /// B8b: the session's edited files in edit order — two Edit blocks plus
     /// a grouped edit, with reads, shell calls and blanks filtered out and
     /// repeats keeping their first position.
@@ -3520,18 +3623,19 @@ mod tests {
         assert_eq!(approval_title(K::FileWrite, "MultiEdit"), "Edit this file?");
         assert_eq!(approval_title(K::Other, "WebFetch"), "Fetch this URL?");
         assert_eq!(approval_title(K::Other, "Permissions"), "Change permissions?");
-        assert_eq!(approval_title(K::Other, "mcp__server__tool"), "Use tool?");
-        assert_eq!(approval_title(K::Other, "baaz/browser_act"), "Use browser_act?");
+        assert_eq!(approval_title(K::Other, "mcp__docs__find_page"), "Use find page from docs?");
+        assert_eq!(approval_title(K::Other, "baaz/browser_act"), "Click or type on a web page?");
+        assert_eq!(approval_subtitle(K::Other, "mcp__baaz__task_land", "/ws/acme"), "The agent wants to bring in an agent's work in acme");
         assert_eq!(approval_title(K::Command, "mcp__baaz__terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Command, "terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Other, "session_send"), "Message another session?");
-        assert_eq!(approval_subtitle(K::Other, "session_send", "/ws/acme"), "The agent wants to send a message to another session");
+        assert_eq!(approval_subtitle(K::Other, "session_send", "/ws/acme"), "The agent wants to message another session");
         for id in crate::providers::ProviderId::all() {
             assert!(!approval_title(K::Command, "Bash").contains(id.label()), "no provider asks by name");
             assert!(!approval_subtitle(K::Command, "Bash", "/ws/acme").contains(id.label()));
         }
         assert_eq!(approval_subtitle(K::Command, "Bash", "/ws/acme"), "The agent wants to run a shell command in acme");
-        assert_eq!(approval_subtitle(K::Other, "mcp__baaz__tool_search", "/ws/acme"), "The agent wants to use tool_search in acme");
+        assert_eq!(approval_subtitle(K::Other, "mcp__baaz__tool_search", "/ws/acme"), "The agent wants to use one of Baaz's tools in acme");
     }
 
     /// D51: a terminal card is a shell card with the terminal verb — only

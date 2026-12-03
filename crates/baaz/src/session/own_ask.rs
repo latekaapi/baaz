@@ -10,9 +10,9 @@
 //! the session's later commands — and its workers' — but never a push to a
 //! remote ([`provider::shell_guard::push_in`]), which has a card and a "This
 //! session" of its own; one that replaces or deletes there asks every time
-//! (12.2). The other modes are already settled: Full
-//! access asks nothing, in Ask the provider has asked for the tool call
-//! itself, and Read-only refuses the tool.
+//! (12.2). In Ask the provider asks for the tool call itself;
+//! a push no such card was answered for has Baaz's (F-235). Full access asks
+//! nothing, and Read-only refuses the tool.
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,8 +36,12 @@ impl AskKind {
             AskKind::Push(Push::Force) => (Push::Force.reason(), "Replace or delete work on a remote?", None),
         };
         if runs == Runs::Check {
-            let reason = if self == AskKind::Command { "Baaz runs this itself to check the agent's work, with your access to this Mac." } else { reason };
-            let headline = if self == AskKind::Command { "Run a command to check the work?" } else { headline };
+            // One yes covers the check for as long as its work runs.
+            let (reason, headline) = match self {
+                AskKind::Command => ("Baaz runs this itself to check the agent's work, with your access to this Mac.", "Run a command to check the work?"),
+                AskKind::Push(Push::Plain) => ("This check sends work to a remote, each time Baaz runs it for this work.", headline),
+                AskKind::Push(Push::Force) => ("This check replaces or deletes work on a remote, each time Baaz runs it for this work.", headline),
+            };
             return Question::check(command, reason, headline, allows, "the check was not run and no task was made");
         }
         Question {
@@ -167,7 +171,15 @@ impl SessionRuntime {
     pub(crate) fn ask_terminal(&mut self, kind: AskKind, command: &str, runs: Runs, lead_allows: bool, reply: AskReply, cx: &mut Context<Self>) {
         // A provider with no modes of its own (ACP) asks for every act tool.
         let has_modes = crate::providers::capability_state(self.provider_kind(), provider::Capability::SessionConfig).allows_attempt();
-        if self.mode() != PermissionMode::OnRequest || !has_modes || (kind == AskKind::Command && lead_allows) {
+        // In Ask the provider has asked for the call itself, unless a yes the
+        // person gave it earlier stands for the whole tool: a command goes
+        // through on that, a push never does (F-235).
+        let asks = match self.mode() {
+            PermissionMode::OnRequest => kind != AskKind::Command || !lead_allows,
+            PermissionMode::PromptUnmatched => kind != AskKind::Command,
+            PermissionMode::AllowAll | PermissionMode::DenyUnmatched => false,
+        };
+        if !asks || !has_modes {
             return reply(Ok(()));
         }
         if let Some(at) = self.own_asks.said_yes.iter().position(|said| said == command.trim()) {
@@ -228,6 +240,10 @@ impl SessionRuntime {
         let kept = question.allows.as_ref().is_some_and(Allowed::by_one_yes);
         let yes = if kept { provider::ApprovalAnswer::AlwaysHere } else { provider::ApprovalAnswer::Once };
         let mut choices = vec![yes.choice("once"), deny];
+        // A check runs as often as its work needs, on one yes.
+        if question.tool == "check" && !kept {
+            choices[0].label = "Allow".to_owned();
+        }
         if question.allows.is_some() && !kept {
             choices.insert(1, provider::ApprovalAnswer::ThisSession.choice("session"));
         }

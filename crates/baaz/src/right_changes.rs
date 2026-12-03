@@ -1414,6 +1414,16 @@ changed lines show; do not guess a reason, and do not run commands or call tools
     p
 }
 
+/// Whether a file of this name usually holds secrets.
+fn holds_secrets(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with(".env")
+        || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".pypirc", ".netrc", ".pgpass", ".git-credentials", ".htpasswd"].contains(&name.as_str())
+        || [".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfvars", ".tfstate"].iter().any(|end| name.ends_with(end))
+        || (["credentials", "secrets", "service-account", "service_account"].iter().any(|word| name.contains(word)) && [".json", ".yml", ".yaml", ".toml", ".ini"].iter().any(|end| name.ends_with(end)))
+        || name == "credentials"
+}
+
 /// The changed lines a commit draft is written from, cut at
 /// [`DRAFT_LINES_CAP`] bytes; a file that usually holds secrets gives its
 /// name only.
@@ -1422,7 +1432,7 @@ fn drafted_lines(root: &Path, files: &[FileChange]) -> String {
     let mut out = String::new();
     for file in files {
         let name = file.path.rsplit('/').next().unwrap_or_default();
-        if name.starts_with(".env") || [".pem", ".key", ".p12"].iter().any(|end| name.ends_with(end)) {
+        if holds_secrets(name) {
             continue;
         }
         let Some(diff) = git_ops::read_file_diff(root, file) else { continue };
@@ -2282,6 +2292,10 @@ mod tests {
         std::fs::write(dir.join("a.py"), "def div(a, b):\n").expect("a file");
         std::fs::write(dir.join(".env"), "TOKEN=abc\n").expect("a file");
         let added = |path: &str| FileChange { change: ChangeKind::Added, ..change(path) };
+        for secret in ["prod.env", "Service-Account.json", "credentials.yml", "id_rsa", ".npmrc", "main.tfstate", "credentials"] {
+            assert!(holds_secrets(secret), "{secret}");
+        }
+        assert!(!["environment.ts", "credentials.rs", "keys.py", "package.json"].into_iter().any(holds_secrets));
         let files = vec![added("a.py"), added(".env")];
         let prompt = commit_prompt(Some("Calc"), &files, &drafted_lines(&dir, &files));
         let _ = std::fs::remove_dir_all(&dir);

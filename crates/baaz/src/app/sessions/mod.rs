@@ -20,11 +20,13 @@ mod events;
 mod handoff;
 mod worktree;
 mod new_row;
+mod kept_drafts;
 mod undo;
 #[cfg(feature = "probe")]
 mod steps;
 
 pub(crate) use baaz_core::lifecycle::HandoffState;
+pub(crate) use kept_drafts::KeptDrafts;
 /// The open/switch/replace state machine ([`baaz_core::lifecycle`]) over
 /// this app's drafts.
 pub(crate) type OpenState = baaz_core::lifecycle::OpenState<crate::session::Draft>;

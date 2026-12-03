@@ -16,6 +16,7 @@ impl SessionView {
     /// history.
     pub(super) fn on_draft_changed(&mut self, cx: &mut Context<Self>) {
         self.note_draft(cx);
+        self.draft_changed(cx);
         self.runtime.as_mut(cx).auto_compact_typed();
         if self.runtime.read(cx).history.walking() {
             self.runtime.as_mut(cx).history.reset();
@@ -1251,6 +1252,7 @@ impl SessionRuntime {
         }
         self.file_seq += 1;
         self.files.push(attachments::pasted_text(format!("file-{}", self.file_seq), text));
+        cx.emit(SessionEvent::DraftChanged);
         cx.emit(RuntimeEvent::ComposerChanged);
         true
     }
@@ -1259,6 +1261,7 @@ impl SessionRuntime {
     /// Finder. Image extensions attach as images; everything else is extracted
     /// to text by `attachments` (MSP has no file part to carry the bytes).
     pub fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        cx.emit(SessionEvent::DraftChanged);
         for path in paths {
             let ext =
                 path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
@@ -1351,6 +1354,7 @@ impl SessionRuntime {
         self.files.retain(|file| file.id != id);
         self.quotes.retain(|quote| quote.id != id);
         self.failed_chips.retain(|(chip, _, _)| chip != id);
+        cx.emit(SessionEvent::DraftChanged);
         cx.emit(RuntimeEvent::ComposerChanged);
     }
 

@@ -86,6 +86,26 @@ mod tests {
         host_decision(&request(tool, args), mode).map(|decided| decided.choice_id)
     }
 
+    /// F-235: Muse's "this session" and "always" free a tool whatever it is
+    /// called with, so the card of one of Baaz's that acts offers neither.
+    #[test]
+    fn a_card_for_a_baaz_tool_that_acts_offers_no_standing_yes() {
+        let labels = |tool: &str, args: serde_json::Value| {
+            crate::fold::approval_choices(&request(tool, args)).into_iter().map(|choice| choice.label).collect::<Vec<_>>()
+        };
+        for (tool, args) in [
+            ("mcp__baaz__terminal_run", json!({"command": "ls"})),
+            ("mcp__baaz__tool_run", json!({"call": "terminal_send", "arguments": {"text": "x"}})),
+            ("mcp__baaz__tool_run", json!({})),
+            ("mcp__baaz__memory_save", json!({})),
+        ] {
+            assert_eq!(labels(tool, args), ["Once", "Deny"], "{tool}");
+        }
+        for tool in ["mcp__other__terminal_run", "mcp__baaz__session_read"] {
+            assert_eq!(labels(tool, json!({})), ["Once", "This session", "Always here", "Deny"], "{tool}");
+        }
+    }
+
     /// docs/90 2.4 (a): the host answers a Baaz tool by class × mode.
     #[test]
     fn the_host_answers_baaz_tools_by_class_and_mode() {

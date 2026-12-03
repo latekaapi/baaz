@@ -80,6 +80,21 @@ pub fn mode_name(mode: aui_protocol::PermissionMode) -> &'static str {
     }
 }
 
+/// What a session's row keeps of how it stands: its mode, and plan mode over
+/// it. Read back by [`parse_standing`].
+pub fn standing_name(mode: aui_protocol::PermissionMode, plan: bool) -> String {
+    format!("{}{}", if plan { PLAN_OVER } else { "" }, mode_name(mode))
+}
+
+/// The mode a kept standing names, and whether plan mode stood over it.
+pub fn parse_standing(name: &str) -> Option<(aui_protocol::PermissionMode, bool)> {
+    let name = name.trim();
+    let over = name.strip_prefix(PLAN_OVER);
+    Some((parse_mode(over.unwrap_or(name))?, over.is_some()))
+}
+
+const PLAN_OVER: &str = "plan+";
+
 /// The pre-keying shape of [`ProjectDefaults`]: what old `projects.json`
 /// files carry. Never written, only read for migration.
 #[derive(Default, Deserialize)]
@@ -851,6 +866,9 @@ mod tests {
         assert_eq!(written["modes"]["codex"], "promptUnmatched", "written keyed by provider");
         assert!(written.get("approvalMode").is_none(), "the one-for-all key is never written again");
         assert_eq!(parse_mode("DENYUNMATCHED"), Some(aui_protocol::PermissionMode::DenyUnmatched));
+        for (mode, plan) in [(aui_protocol::PermissionMode::OnRequest, false), (aui_protocol::PermissionMode::PromptUnmatched, true)] {
+            assert_eq!(parse_standing(&standing_name(mode, plan)), Some((mode, plan)));
+        }
     }
 
     /// The one mode a pre-5.5 file kept for every provider becomes each

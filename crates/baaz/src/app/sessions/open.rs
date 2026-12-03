@@ -393,7 +393,7 @@ impl Harness {
     /// Land a retargeted draft in its new session: moved content wins an
     /// empty composer, and a composer that already holds something keeps it —
     /// the moved text is dropped rather than clobbering what was there.
-    fn land_moving_draft(
+    pub(super) fn land_moving_draft(
         view: &Entity<SessionView>,
         moving: Option<Draft>,
         window: &mut Window,
@@ -1249,58 +1249,6 @@ impl Harness {
         // one) shows the pane closed.
         self.restore_right_for_session(&session_id, cx);
         cx.notify();
-    }
-
-    /// Keep every open session's unsent words for the next launch (F-207).
-    /// Rule 10: enumerated by `registry.live`, the sessions with a view; one
-    /// without a view has no composer. A new session not sent yet has no
-    /// row to keep them on, so its text goes to the folder's prompt history,
-    /// where ↑ finds it. A browser chat's box is never restored; skipped.
-    pub(crate) fn keep_drafts_at_quit(&mut self, cx: &mut Context<Self>) {
-        let mut kept = Vec::new();
-        for view in self.registry.live(self.active.as_ref()) {
-            let view = view.read(cx);
-            let rt = view.rt(cx);
-            let id = rt.session_id.clone();
-            if rt.is_replay() || self.registry.browser_chat().is_some_and(|chat| chat.read(cx).rt(cx).session_id == id) {
-                continue;
-            }
-            if self.open_state.drafts.values().any(|draft| *draft == id) || rt.is_opening_lane() {
-                let text = view.words_in_hand(cx);
-                if !text.trim().is_empty() {
-                    crate::history::append(rt.workspace_path(), text.trim());
-                }
-            } else if let Some(draft) = view.draft_to_keep(cx) {
-                kept.push((id, draft));
-            }
-        }
-        if kept.is_empty() {
-            return;
-        }
-        crate::baaz_log!("quit: kept unsent words in {} session(s)", kept.len());
-        self.session_list.update(cx, |list, _| {
-            for (id, draft) in kept {
-                list.overrides.entry(id).or_default().draft = Some(draft);
-            }
-            crate::sessions::write(&list.overrides);
-        });
-    }
-
-    /// Put back what [`Self::keep_drafts_at_quit`] kept for the session
-    /// `view` just opened. Taken out of the store first, so words that are
-    /// sent never come back; a composer already holding something wins.
-    fn restore_kept_draft(&mut self, session_id: &str, view: &Entity<SessionView>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kept) = self.session_list.update(cx, |list, _| {
-            let kept = list.overrides.get_mut(session_id)?.draft.take()?;
-            crate::sessions::write(&list.overrides);
-            Some(kept)
-        }) else {
-            return;
-        };
-        match serde_json::from_str::<Draft>(&kept) {
-            Ok(draft) => Self::land_moving_draft(view, Some(draft), window, cx),
-            Err(error) => crate::baaz_log!("the unsent words kept for {session_id} do not read ({error})"),
-        }
     }
 
     /// Park the outgoing view in the MRU: its event subscription drops with

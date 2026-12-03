@@ -4327,6 +4327,22 @@ mod tests {
         assert!(asks.lock().expect("asks").is_empty());
     }
 
+    /// What is asked about several lines at once is the worst of them,
+    /// wherever it stands.
+    #[test]
+    fn the_worst_line_of_a_paste_is_the_one_asked_about() {
+        use provider::shell_guard::Push;
+        let asks = |lines: &[&str]| {
+            let typed = Typed { lines: lines.iter().map(|line| (*line).to_owned()).collect(), enters: true, keys: String::new(), types: true };
+            typed.asks(&HashMap::new())
+        };
+        for lines in [["git push origin main", "git push --force"], ["git push --force", "git push origin main"]] {
+            assert_eq!(asks(&lines), Some((AskKind::Push(Push::Force), "git push --force".to_owned())));
+        }
+        assert_eq!(asks(&["ls", "git push", "make"]), Some((AskKind::Push(Push::Plain), "git push".to_owned())));
+        assert_eq!(asks(&["ls", "make"]), Some((AskKind::Command, "ls".to_owned())));
+    }
+
     /// docs/90 11.8 (F-125): a push through the terminal tools waits for the
     /// harness before anything is typed — run whole, or typed in pieces —
     /// and is typed on a yes, refused on a no. (F-120 addendum) An install

@@ -51,6 +51,43 @@ pub fn append(workspace: &str, text: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// The unsent words of a new session in `workspace` became `now` (`None`:
+/// they were sent, or cleared); `was` is what this last put there for them.
+/// They are one entry, the newest, so a pause in typing leaves no trail. Sent
+/// words stay as the send kept them; an earlier state of those goes.
+pub fn keep_unsent(workspace: &str, was: Option<&str>, now: Option<&str>) {
+    let (workspace, was, now) = (workspace.to_owned(), was.map(str::to_owned), now.map(str::to_owned));
+    let _ = crate::db::call(crate::db::path(), move |db| {
+        let mut entries = crate::db::history::read(&db.conn, &workspace).unwrap_or_default();
+        if with_unsent(&mut entries, was.as_deref(), now.as_deref()) {
+            if let Err(error) = crate::db::history::replace(&mut db.conn, &workspace, &entries) {
+                crate::baaz_log!("db: unsent words not saved ({error})");
+            }
+        }
+    });
+}
+
+/// [`keep_unsent`] on `entries`; whether they changed.
+fn with_unsent(entries: &mut Vec<String>, was: Option<&str>, now: Option<&str>) -> bool {
+    let before = entries.clone();
+    match (was, now) {
+        (was, Some(now)) => {
+            if was.is_some() && entries.last().map(String::as_str) == was {
+                entries.pop();
+            }
+            appended(entries, now);
+        }
+        (Some(was), None) => {
+            let sent = entries.len().checked_sub(2).filter(|at| entries[*at] == was && entries[at + 1].starts_with(was));
+            if let Some(at) = sent {
+                entries.remove(at);
+            }
+        }
+        (None, None) => {}
+    }
+    *entries != before
+}
+
 /// Forget every prompt kept, in every workspace, on the writer
 /// (Settings › Data › Prompt history, docs/82 8.8): what ↑ in a composer
 /// walks. Sessions and their transcripts are untouched. Blocks; returns how
@@ -153,6 +190,23 @@ mod tests {
 
     fn cursor() -> Cursor {
         Cursor::new(vec!["one".into(), "two".into(), "three".into()])
+    }
+
+    /// F-238: a new session's words are one entry while they change, and the
+    /// send leaves one.
+    #[test]
+    fn unsent_words_are_one_entry() {
+        let mut entries = vec!["old".to_owned()];
+        assert!(with_unsent(&mut entries, None, Some("fix")));
+        assert!(with_unsent(&mut entries, Some("fix"), Some("fix the bug")));
+        assert_eq!(entries, ["old", "fix the bug"]);
+        assert!(!with_unsent(&mut entries, Some("fix the bug"), None), "sent as it stood, or cleared: \u{2191} still has it");
+        entries.push("fix the bug in a.rs".to_owned());
+        assert!(with_unsent(&mut entries, Some("fix the bug"), None));
+        assert_eq!(entries, ["old", "fix the bug in a.rs"]);
+        // Something else was sent meanwhile: nothing of it is replaced.
+        with_unsent(&mut entries, Some("gone"), Some("new"));
+        assert_eq!(entries, ["old", "fix the bug in a.rs", "new"]);
     }
 
     #[test]

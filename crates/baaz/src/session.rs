@@ -458,8 +458,8 @@ impl QuoteLocation {
 
 /// An unsent composer's content: the text plus the quotes, images and files
 /// waiting to go out with the next turn. One project's draft moved into
-/// another's session travels as one of these, and one kept over a quit
-/// (F-207) is its JSON, without the images.
+/// another's session travels as one of these, and one kept for the next
+/// launch (F-207) is its JSON, without the images.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Draft {
     /// The composer's text, verbatim.
@@ -481,6 +481,12 @@ pub enum SessionEvent {
     /// docs/85 14.2: the person answered an escalation card (Baaz's own
     /// question, put up for a worker's `escalate`).
     EscalationAnswered { task_id: String, card_id: String, answer: String },
+    /// Plan mode went on or off, or a mode just picked was refused: what the
+    /// session reopens in is what it stands in now (docs/90 F-239).
+    StandingChanged,
+    /// The composer's words, quotes or files changed, or a message joined or
+    /// left the queue: the application keeps them (docs/90 F-238).
+    DraftChanged,
     /// docs/90 5.5 (F-084): the person pressed Stop (or ⌃C / Escape) on a
     /// turn this session was running — never Baaz's own interrupts.
     PersonStopped { session_id: String },
@@ -2759,11 +2765,14 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// The draft as it is kept over a quit ([`Draft`]'s JSON), read without
-    /// taking it out. `None` when the composer holds nothing that is kept.
+    /// The draft as it is kept for the next launch ([`Draft`]'s JSON), read
+    /// without taking it out: the messages waiting in the queue, as unsent
+    /// words, then what the composer holds. `None` when there is neither.
     pub(crate) fn draft_to_keep(&self, cx: &gpui::App) -> Option<String> {
         let rt = self.runtime.read(cx);
-        let draft = Draft { text: self.words_in_hand(cx), quotes: rt.quotes.clone(), images: Vec::new(), files: rt.files.clone() };
+        let held = rt.held.iter().map(|held| held.text.clone());
+        let text = held.chain([self.words_in_hand(cx)]).filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
+        let draft = Draft { text, quotes: rt.quotes.clone(), images: Vec::new(), files: rt.files.clone() };
         let empty = draft.text.trim().is_empty() && draft.quotes.is_empty() && draft.files.is_empty();
         (!empty).then(|| serde_json::to_string(&draft).ok()).flatten()
     }
@@ -2773,6 +2782,11 @@ impl SessionView {
     /// clobbering anything.
     pub(crate) fn draft_content_empty(&self, cx: &gpui::App) -> bool {
         self.runtime.read(cx).quotes.is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() && self.composer.read(cx).value().trim().is_empty()
+    }
+
+    /// Tell the application the draft is not what it was.
+    pub(crate) fn draft_changed(&self, cx: &mut Context<Self>) {
+        self.runtime.update(cx, |_, cx| cx.emit(SessionEvent::DraftChanged));
     }
 
     /// The composer's current text, for hosts that append to the draft
@@ -2848,6 +2862,7 @@ impl SessionView {
             rt.quote_seq += 1;
             rt.quotes.push(QuoteDraft { id: format!("quote-{}", rt.quote_seq), text, source, code, span, location, note });
         });
+        self.draft_changed(cx);
         let draft = self.draft_text(cx);
         let end = position_of(&draft, draft.len());
         self.composer.update(cx, |state, cx| state.set_cursor_position(end, window, cx));

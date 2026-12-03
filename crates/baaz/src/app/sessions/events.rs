@@ -284,6 +284,7 @@ impl Harness {
                 }, cx);
                 self.keep_picks(&runtime, None, cx);
             }
+            SessionEvent::StandingChanged => self.keep_picks(&runtime, None, cx),
             SessionEvent::ModeSelected { mode } => {
                 let (provider, workspace) = {
                     let rt = runtime.read(cx);
@@ -474,6 +475,7 @@ impl Harness {
             SessionEvent::EscalationAnswered { task_id, card_id, answer } => {
                 self.escalation_answered(task_id, card_id, answer, cx);
             }
+            SessionEvent::DraftChanged => self.draft_changed(cx),
             // docs/90 5.5: a person's Stop in a worker stops its task.
             SessionEvent::PersonStopped { session_id } => self.worker_stopped_by_person(session_id, cx),
             // docs/85 15.1: Baaz judges the goal turn; 15.5: keep-awake
@@ -512,7 +514,7 @@ impl Harness {
         crate::projects::write(&self.session_list.read(cx).projects);
     }
 
-    /// F-227: the mode and effort the session stands in, kept on its own row:
+    /// F-227: the mode (with plan mode over it) and effort the session stands in, kept on its own row:
     /// what it reopens in, whatever its project's other sessions are put in
     /// meanwhile. Nothing for an unsent draft: its first turn keeps them.
     /// `picked` is a mode just asked for, which the provider has not reported
@@ -520,7 +522,7 @@ impl Harness {
     pub(super) fn keep_picks(&mut self, runtime: &Entity<SessionRuntime>, picked: Option<aui_protocol::PermissionMode>, cx: &mut Context<Self>) {
         let (id, mode, effort) = {
             let rt = runtime.read(cx);
-            let mode = picked.or_else(|| rt.chosen_mode()).map(|mode| crate::projects::mode_name(mode).to_owned());
+            let mode = picked.or_else(|| rt.chosen_mode()).map(|mode| crate::projects::standing_name(mode, rt.plan_mode()));
             (rt.session_id.clone(), mode, crate::projects::effort_string(rt.draft_settings().1))
         };
         if self.open_state.unsent.contains(&id) {

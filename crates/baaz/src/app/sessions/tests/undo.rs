@@ -513,7 +513,7 @@ fn the_agents_commit_leaves_what_the_person_changed(cx: &mut gpui::TestAppContex
         vc.run_until_parked();
     };
     event(vc, provider::ProviderEvent::TurnRunning { session_id: id.clone(), turn_id: "o-3".into() });
-    let started = aui::protocol::Turn::Assistant { id: "o-3".into(), blocks: Vec::new(), meta: aui::protocol::TurnMeta::default(), timestamp: None };
+    let started = aui::protocol::Turn::Assistant { id: "o-3".into(), blocks: vec![super::checkpoints::ran("o-3")], meta: aui::protocol::TurnMeta::default(), timestamp: None };
     event(vc, provider::ProviderEvent::Deltas { session_id: Some(id.clone()), deltas: vec![aui::protocol::Delta::TurnStarted { turn: started }] });
     std::fs::write(root.join("shell.txt"), "s\n").expect("cat >");
     let out = commit(vc, &id, serde_json::json!({"message": "Mid-turn"}));

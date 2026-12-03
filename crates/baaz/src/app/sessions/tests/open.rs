@@ -1634,7 +1634,52 @@ fn unsent_words_outlive_the_cap_and_a_quit(cx: &mut gpui::TestAppContext) {
             let quotes = rt.waiting_quotes();
             assert_eq!(quotes.len(), 1);
             assert_eq!((quotes[0].location.as_ref(), quotes[0].note.as_deref()), (Some(&location), Some("wrong order")));
-            assert!(harness.session_list.read(cx).overrides["s-words"].draft.is_none(), "taken out: sent words never come back");
+        });
+    });
+    // Sent: the next write clears them, and switching back to the open view
+    // puts nothing in its composer.
+    vc.update(|window, cx| {
+        let view = baaz.read(cx).active.clone().expect("open");
+        assert!(!view.update(cx, |view, cx| view.take_draft(window, cx)).text.is_empty());
+    });
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            let view = harness.active.clone().expect("open");
+            open(harness, "s-aside", window, cx);
+            harness.activate(view.clone(), false, window, cx);
+            assert_eq!(view.read(cx).draft_text(cx), "", "a view takes its kept words once");
+        });
+    });
+    // F-238: written by itself once typing stops, with what waits in the
+    // queue, so a crash keeps them too.
+    let stored = |vc: &mut gpui::VisualTestContext, id: &str| {
+        vc.executor().advance_clock(std::time::Duration::from_secs(1));
+        vc.run_until_parked();
+        let draft = vc.update(|_, cx| baaz.read(cx).session_list.read(cx).overrides.get(id).and_then(|meta| meta.draft.clone()));
+        draft.map(|draft| serde_json::from_str::<crate::session::Draft>(&draft).expect("a draft").text)
+    };
+    assert_eq!(stored(vc, "s-words"), None, "sent words never come back");
+    let view = vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            open(harness, "s-queue", window, cx)
+        })
+    });
+    vc.update(|window, cx| {
+        view.read(cx).runtime().clone().update(cx, |rt, cx| rt.hold_for_test("and fix the footer", cx));
+        view.update(cx, |view, cx| view.set_draft("then th".into(), window, cx));
+    });
+    assert_eq!(stored(vc, "s-queue").as_deref(), Some("and fix the footer\n\nthen th"));
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            for n in 0..=SESSION_CACHE_LIMIT {
+                open(harness, &format!("s-more-{n}"), window, cx);
+            }
+            assert!(harness.registry.parked("s-queue").is_some(), "kept for its queue");
+            harness.registry.forget_where(|_| true);
+            harness.active = None;
+            let again = open(harness, "s-queue", window, cx);
+            assert_ne!(again, view);
+            assert_eq!(again.read(cx).draft_text(cx), "and fix the footer\n\nthen th", "unsent words, not sent by themselves");
         });
     });
 }
