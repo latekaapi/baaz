@@ -77,15 +77,15 @@ impl Harness {
                 crate::baaz_log!("branch: no checkpoint after turn {through}; the branch shares the folder");
                 return Ok(None);
             };
-            baaz_core::worktrees::create(&baaz_core::worktrees::CreateSpec {
+            let spec = baaz_core::worktrees::CreateSpec {
                 state_dir: &state_dir,
                 project_root: &root,
                 project_id: project.as_deref(),
                 branch_prefix: &prefix,
                 name: None,
-                base: Some(&commit),
-            })
-            .map(Some)
+                base: None,
+            };
+            baaz_core::worktrees::create_at_checkpoint(&spec, &commit).map(Some)
         };
         self.wire_call(cx, work, move |this, made, cx| {
             let workspace = match made {

@@ -684,6 +684,30 @@ fn a_writer_starts_from_the_dirty_lead_not_the_remote() {
     assert_eq!((clean.commit.as_str(), clean.carried.len()), (clean.head.as_str(), 0));
 }
 
+/// docs/90 F-327 (found live 4 Dec): a session branch's first commit was
+/// Baaz's own checkpoint, which landing it would have put on `main`. It is
+/// cut from the person's commit, with the checkpoint's work uncommitted.
+#[test]
+fn a_branch_at_a_checkpoint_holds_no_commit_of_baazs() {
+    let scratch = Scratch::new("branch-checkpoint");
+    let root = project(&scratch);
+    let head = run(&root, &["rev-parse", "HEAD"]);
+    std::fs::write(root.join("a.txt"), "edited\n").expect("tracked edit");
+    std::fs::write(root.join("new.txt"), "new\n").expect("untracked");
+    let checkpoint = lead_state(&root).expect("a snapshot commit").commit;
+    run(&root, &["checkout", "-q", "--", "a.txt"]);
+    std::fs::remove_file(root.join("new.txt")).expect("gone");
+
+    let worktree = create_at_checkpoint(&spec(&scratch.state(), &root, Some("branch")), &checkpoint).expect("created");
+    assert_eq!(worktree.base, head);
+    assert_eq!(run(&worktree.path, &["rev-parse", "HEAD"]), head, "no commit of Baaz's on the branch");
+    assert_eq!(run(&worktree.path, &["status", "--porcelain"]), "M a.txt\n?? new.txt", "its work is uncommitted, unstaged");
+    assert_eq!(std::fs::read_to_string(worktree.path.join("a.txt")).ok().as_deref(), Some("edited\n"));
+
+    let clean = create_at_checkpoint(&spec(&scratch.state(), &root, Some("clean")), &crate::checkpoints::commit_tree(&root, &format!("{head}^{{tree}}"), Some(&head), "baaz: checkpoint").expect("empty checkpoint")).expect("created");
+    assert_eq!((run(&clean.path, &["rev-parse", "HEAD"]), run(&clean.path, &["status", "--porcelain"])), (head, String::new()));
+}
+
 /// The worktrees git lists for `root`, beside the main one, and whether
 /// any is locked.
 fn listed_worktrees(root: &Path) -> (usize, bool) {

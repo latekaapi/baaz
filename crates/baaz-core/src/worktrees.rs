@@ -376,8 +376,8 @@ pub struct CreateSpec<'a> {
     pub branch_prefix: &'a str,
     /// The worktree's name, else a fresh `s-xxxxxx`.
     pub name: Option<&'a str>,
-    /// The commit to cut it from, else [`resolve_base`]'s (docs/87 18.9:
-    /// a branch's worktree starts at its turn's checkpoint).
+    /// The commit to cut it from, else [`resolve_base`]'s (a worker's starts
+    /// at its lead's snapshot; a session branch: [`create_at_checkpoint`]).
     pub base: Option<&'a str>,
 }
 
@@ -462,6 +462,22 @@ pub fn create_from(spec: &CreateSpec) -> Result<(Worktree, Base), String> {
         worktree.port + PORT_BLOCK - 1
     );
     Ok((worktree, base))
+}
+
+/// A session branch's worktree, as its turn's `checkpoint` left the files
+/// (docs/90 F-327): cut from the commit the checkpoint was taken on, with
+/// what was uncommitted then uncommitted again. The checkpoint itself is
+/// Baaz's own commit and must never be one the branch lands.
+pub fn create_at_checkpoint(spec: &CreateSpec, checkpoint: &str) -> Result<Worktree, String> {
+    let Ok(head) = git_ok(spec.project_root, &["rev-parse", "--verify", "--quiet", &format!("{checkpoint}^1^{{commit}}")]) else {
+        // Taken before the repository's first commit: there is no other base.
+        return create(&CreateSpec { base: Some(checkpoint), ..*spec });
+    };
+    let worktree = create(&CreateSpec { base: Some(&head), ..*spec })?;
+    if let Some(note) = put_back(&worktree, checkpoint, &head) {
+        crate::baaz_log!("worktree: {}: {note}", worktree.path.display());
+    }
+    Ok(worktree)
 }
 
 /// One line saying what a new worktree was cut from: `From main · 7865768`.

@@ -99,7 +99,7 @@ fn branch_in_worktree(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     let worktree = std::path::PathBuf::from(&fork.1);
     assert!(!fork.1.is_empty() && worktree != root, "the fork names its own folder: {seen:?}");
     assert!(seen.iter().any(|s| s.0.starts_with("resumed:") && s.1 == fork.1), "the branch resumes in the worktree: {seen:?}");
-    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), checkpoint, "cut at the turn's checkpoint");
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), git(&root, &["rev-parse", &format!("{checkpoint}^")]), "cut from the person's commit, never Baaz's checkpoint (docs/90 F-327)");
     assert_eq!(std::fs::read_to_string(worktree.join("a.txt")).expect("worktree file"), "one\ntwo\nthree\n", "the checkpoint's files");
     assert_eq!(std::fs::read_to_string(&file).expect("folder file"), "ONE\ntwo\nthree\n", "the session's own folder is untouched");
     let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force"]).arg(&worktree).output();
