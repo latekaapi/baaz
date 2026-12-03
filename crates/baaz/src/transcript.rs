@@ -3171,6 +3171,16 @@ mod tests {
         }
     }
 
+    /// A provider's own card for a push says it is a push (B-07).
+    #[test]
+    fn a_push_card_says_it_is_a_push_on_any_provider() {
+        use provider::shell_guard::Push;
+        let told = format!("Bash: {}", Push::Plain.reason());
+        assert_eq!(super::why_it_asks("toolu_1", &told).as_deref(), Some(Push::Plain.reason()));
+        assert_eq!(super::why_it_asks("toolu_1", Push::Force.reason()).as_deref(), Some(Push::Force.reason()));
+        assert_eq!(super::why_it_asks("toolu_1", "the model says it is safe"), None);
+    }
+
     #[test]
     fn display_path_without_a_workspace_still_abbreviates_home() {
         // Review finding: an empty root made every path "inside".
