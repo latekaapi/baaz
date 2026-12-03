@@ -2104,6 +2104,10 @@ impl SessionView {
         if self.runtime.read(cx).loading_history || !self.runtime.read(cx).working() || self.runtime.read(cx).retry_countdown().is_some() {
             return None;
         }
+        // "Starting…" stands by the composer until the session is up.
+        if self.runtime.read(cx).start_pending() {
+            return None;
+        }
         let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).held.len();
         let note = (queued > 0).then(|| format!("{queued} queued"));
         if let Some(silent_ms) = self.waiting_on_provider(cx) {

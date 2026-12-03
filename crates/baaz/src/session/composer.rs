@@ -1085,12 +1085,17 @@ impl SessionRuntime {
             Some(pct) => format!("\nCache: {pct}% of input read from cache (Settings › Usage has every session)"),
             None => String::new(),
         };
+        // Rule 13: only where the provider has a plan mode.
+        let plan = match self.plan_support() {
+            provider::PlanMode::None => "",
+            _ if self.plan => "\nPlan mode: on",
+            _ => "\nPlan mode: off",
+        };
         format!(
-            "Model: {}\nApproval mode: {}\nReasoning effort: {}\nPlan mode: {}\nContext: {context}\nSession tokens: {prompt} prompt · {output} output · {total} total{cost}{cache}\nQueued: {queued}\nSession: {}\nWorkspace: {}\nBranch: {branch}",
+            "Model: {}\nApproval mode: {}\nReasoning effort: {}{plan}\nContext: {context}\nSession tokens: {prompt} prompt · {output} output · {total} total{cost}{cache}\nQueued: {queued}\nSession: {}\nWorkspace: {}\nBranch: {branch}",
             self.model(),
             self.mode_label(),
             crate::overlays::effort_label(self.effort),
-            if self.plan { "on" } else { "off" },
             self.session_id,
             self.workspace,
         )
