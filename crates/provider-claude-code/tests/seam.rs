@@ -98,9 +98,8 @@ fn stored_history_serves_read_and_page_but_never_guesses() {
         Some(dir.join("sess-stored.jsonl"))
     );
 
-    // Plant the SAME session id nowhere else, but a DIFFERENT session id
-    // under a DIFFERENT workspace's slug directory: asking for it from
-    // this workspace must answer unavailable, never that other file.
+    // A second session under another folder's slug directory, as a branch
+    // or a landed session is: its own id finds it from here.
     let other_cwd = root.join("other-work");
     std::fs::create_dir_all(&other_cwd).expect("other cwd");
     let other_slug =
@@ -108,10 +107,10 @@ fn stored_history_serves_read_and_page_but_never_guesses() {
     assert_ne!(other_slug, slug, "slugs must differ for this test to mean anything");
     let other_dir = home.join(".claude").join("projects").join(&other_slug);
     std::fs::create_dir_all(&other_dir).expect("other slug dir");
-    std::fs::write(other_dir.join("sess-decoy.jsonl"), &fixture).expect("plant decoy");
+    std::fs::write(other_dir.join("sess-moved.jsonl"), &fixture).expect("plant moved");
 
     let adapter =
-        ClaudeCodeAdapter::new(NO_CLI).with_home(home).with_workspace(cwd);
+        ClaudeCodeAdapter::new(NO_CLI).with_home(home.clone()).with_workspace(cwd);
     let ack = adapter
         .dispatch(Command::ReadSession { session_id: "sess-stored".into(), metadata_only: false })
         .expect("stored session reads");
@@ -138,21 +137,24 @@ fn stored_history_serves_read_and_page_but_never_guesses() {
         .expect_err("absent session must not read");
     assert!(matches!(error, ProviderError::Unavailable { .. }));
 
-    // THE POINT: this file exists, but under another workspace's slug.
-    // A directory scan would serve it; the resolver must not.
-    let error = adapter
-        .dispatch(Command::ReadSession { session_id: "sess-decoy".into(), metadata_only: false })
-        .expect_err("another workspace's file must not read here");
-    assert!(matches!(error, ProviderError::Unavailable { .. }));
-    let error = adapter
-        .dispatch(Command::PageTranscript {
-            session_id: "sess-decoy".into(),
-            after: None,
-            limit: 100,
-            backward: false,
-        })
-        .expect_err("another workspace's file must not page here");
-    assert!(matches!(error, ProviderError::Unavailable { .. }));
+    // A session the app keeps in another folder than its file began in
+    // reads by its exact id (docs/90 F-326).
+    let ack = adapter
+        .dispatch(Command::ReadSession { session_id: "sess-moved".into(), metadata_only: false })
+        .expect("a moved session reads");
+    assert!(matches!(ack, Ack::SessionRead { session_id, .. } if session_id == "sess-moved"));
+
+    // Two files under that id, neither in its own folder: refused.
+    let twin_dir = home.join(".claude").join("projects").join("-elsewhere");
+    std::fs::create_dir_all(&twin_dir).expect("twin dir");
+    std::fs::write(twin_dir.join("sess-moved.jsonl"), &fixture).expect("plant twin");
+    for command in [
+        Command::ReadSession { session_id: "sess-moved".into(), metadata_only: false },
+        Command::PageTranscript { session_id: "sess-moved".into(), after: None, limit: 100, backward: false },
+    ] {
+        let error = adapter.dispatch(command).expect_err("twins are never picked between");
+        assert!(matches!(error, ProviderError::Unavailable { .. }));
+    }
 
     let _ = std::fs::remove_dir_all(&root);
 }

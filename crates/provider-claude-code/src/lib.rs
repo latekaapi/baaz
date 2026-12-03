@@ -1934,25 +1934,18 @@ impl ClaudeCodeAdapter {
     }
 
     fn find_stored(&self, session_id: &str) -> Option<PathBuf> {
-        // The doc §3 rule: resolve the session's own workspace cwd, slug
-        // it, look in that one directory. An unresolvable cwd, an absent
-        // slug directory, or a missing file all degrade to None — the
-        // callers answer honest unavailable. Never scan other directories
-        // when the workspace is known: that would serve one workspace's
-        // transcript inside another.
+        // The session's own folder's slug directory first, then the exact
+        // `<id>.jsonl` under any other: a fork's file is written beside its
+        // source's and a landed session's stays where it began, while the
+        // app holds each in another folder (docs/90 F-326). The id is a
+        // UUID, and none or several matches still refuse, so this never
+        // serves a neighbor's.
         let config = self.config_dir_for(session_id);
         let workspace = self.workspace.lock().expect("workspace mutex").clone();
-        match workspace {
-            Some(workspace) => history::transcript_path_for_config(&workspace, session_id, &config)
-                .filter(|candidate| candidate.is_file()),
-            // A fresh adapter after a restart holds no workspace (resume
-            // carries no cwd): fall back to an exact-id scan over every
-            // slug directory. The session id is a UUID and the match is
-            // the exact `<id>.jsonl` filename — zero or several matches
-            // still refuse — so this locates the session's own file
-            // without ever serving a neighbor's.
-            None => Self::scan_stored(&config, session_id),
-        }
+        workspace
+            .and_then(|workspace| history::transcript_path_for_config(&workspace, session_id, &config))
+            .filter(|candidate| candidate.is_file())
+            .or_else(|| Self::scan_stored(&config, session_id))
     }
 
     /// Whether any `<id>.jsonl` exists for `session_id` under the session's
@@ -3977,7 +3970,7 @@ mod tests {
         std::fs::write(
             slug.join(format!("{source}.jsonl")),
             format!(
-                "{{\"type\":\"user\",\"cwd\":\"{}\",\"sessionId\":\"{source}\",\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n",
+                "{{\"type\":\"user\",\"cwd\":\"{}\",\"sessionId\":\"{source}\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"hi\"}}]}},\"uuid\":\"u-1\"}}\n",
                 source_tree.display()
             ),
         )
@@ -4012,6 +4005,11 @@ mod tests {
         assert!(ack.is_ok(), "pinned: {ack:?}");
         assert_eq!(ran_in("named-fork", &branch, &own_tree), real(&own_tree), "the branch runs in its own folder");
         assert_eq!(ran_in("named-resume", &source, &own_tree), real(&own_tree), "a resume runs where the host keeps it");
+        // Its history is found by the same id, though the file lives under
+        // the folder it began in (docs/90 F-326: it read as an empty chat).
+        let moved = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(config.clone()).with_workspace(own_tree.clone());
+        let (deltas, _) = moved.stored_history(&source).expect("the history is read");
+        assert!(format!("{deltas:?}").contains("hi"), "{deltas:?}");
         assert_eq!(ran_in("named-gone", &source, &root.join("gone")), real(&source_tree), "a missing folder is not used");
         let _ = std::fs::remove_dir_all(&root);
     }
