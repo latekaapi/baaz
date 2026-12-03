@@ -502,6 +502,7 @@ impl SessionRuntime {
                 goal.check.is_none() && !(goal.project_check && baaz_core::goals::project_check_command(std::path::Path::new(&self.workspace)).is_some())
             });
             if unchecked {
+                self.bank_running_turn();
                 self.settle_goal(GoalState::Met, Some("met, by the agent's goal status".into()), None, None, cx);
             }
             return;
@@ -511,8 +512,20 @@ impl SessionRuntime {
         }
         // Plain words: the pill's caption draws no Markdown; no provider
         // name in the copy (rule 14).
+        self.bank_running_turn();
         let reason = "The agent says it is blocked. It needs you: answer it, then Resume.".to_owned();
         self.settle_goal(GoalState::Blocked, None, Some(reason), None, cx);
+    }
+
+    /// The backend settles its goal before the turn that did the work ends,
+    /// and a settled goal counts no turn: that turn is counted here, once
+    /// (F-347).
+    fn bank_running_turn(&mut self) {
+        let turn = self.running.as_ref().map(|r| r.turn_id.clone());
+        let total = self.store.side().totals.total_tokens;
+        if let Some(goal) = self.goal.as_mut() {
+            goal.bank_run(total, turn.as_deref());
+        }
     }
 
     /// The app's verdict on the goal: its new state (met, still running

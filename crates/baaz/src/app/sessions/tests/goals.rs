@@ -581,11 +581,16 @@ fn a_goal_is_judged_by_the_check_found_when_judging_or_the_providers_word(cx: &m
     vc.run_until_parked();
     finish_turn(&rt, vc, 1, "All pages tuned.");
     assert_eq!(goal_of(&rt, vc).state, GoalState::Running, "no turn end meets it, and the folder's check is not its judge");
+    // F-347: it says so inside the turn that did the work, which counts.
+    start_turn(&rt, vc, 2);
     let event = provider::ProviderEvent::GoalStatus { session_id: session.clone(), status: "complete".into() };
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
     vc.run_until_parked();
     let goal = goal_of(&rt, vc);
     assert_eq!((goal.state, goal.last_check.as_deref()), (GoalState::Met, Some("met, by the agent's goal status")));
+    assert_eq!(goal.turns, 2, "{goal:?}");
+    finish_turn(&rt, vc, 2, "All at 100.");
+    assert_eq!(goal_of(&rt, vc).turns, 2, "counted once");
     cleanup(&root, state);
 }
 
