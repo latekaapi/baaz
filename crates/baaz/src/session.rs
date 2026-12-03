@@ -2702,6 +2702,12 @@ impl SessionView {
         self.at_transcript_end()
     }
 
+    /// The composer's words, with any a refused send is handing back.
+    pub(crate) fn unsent_words(&self, cx: &gpui::App) -> String {
+        let draft = self.draft_text(cx);
+        if draft.trim().is_empty() { self.rt(cx).pending_prompt.clone().unwrap_or_default() } else { draft }
+    }
+
     /// An unsent composer's movable content: the text plus whatever is waiting
     /// to go out with the next turn. Moved between sessions when a draft is
     /// retargeted at another project, never cloned.
@@ -3661,6 +3667,12 @@ impl SessionView {
         }
         self.gesture_until = Some(Instant::now() + GESTURE_HORIZON);
         self.note_wheel_event();
+    }
+
+    /// The person is changing the transcript's height themselves: nothing
+    /// re-engages the tail until that settles.
+    pub(crate) fn hold_the_end(&mut self) {
+        self.gesture_until = Some(Instant::now() + GESTURE_HORIZON);
     }
 
     /// Whether a wheel gesture is in flight: an event

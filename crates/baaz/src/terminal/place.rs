@@ -41,6 +41,9 @@ impl Harness {
         let shown = crate::layout::Layout::stage(cx, |layout| layout.toggle_terminal());
         if shown {
             self.with_terminal_dock(cx, |dock, cx| dock.opened(window, cx));
+        } else {
+            // The keys went to the terminal; they go back to the message.
+            self.arm_composer_focus(cx);
         }
         if place == TerminalPlace::Pane {
             self.pane_moved(cx);

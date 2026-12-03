@@ -43,6 +43,7 @@ pub(super) fn recording_factory_counting() -> (crate::providers::Registry, Seen,
             }
             if let provider::Command::ResumeSession { workspace, session_id, .. } = &command {
                 self.seen.lock().expect("seen").push(format!("resume {session_id} in {}", workspace.clone().unwrap_or_default()));
+                return Ok(provider::Ack::Session { session_id: session_id.clone(), title: None });
             }
             self.inner.dispatch(command)
         }
@@ -736,11 +737,15 @@ fn a_session_whose_worktree_landed_and_went_is_rehomed_and_told(cx: &mut gpui::T
     assert_eq!(mark_of(&baaz, vc, &id), None);
     send(&baaz, vc, "anything else?");
     vc.run_until_parked();
-    assert_eq!(mark_of(&baaz, vc, &id), Some(crate::session_list::FolderMark::Landed));
+    assert_eq!(mark_of(&baaz, vc, &id), None, "said on the reopened session, once");
     assert_eq!(record_folder(&baaz, vc, &id).as_deref(), Some(root.to_string_lossy().as_ref()), "re-homed to the project root");
     let (banner, action, _) = banner_of(&baaz, vc);
     assert_eq!(banner.as_deref(), Some(crate::session::LANDED_TEXT));
     assert_eq!(action, Some(crate::session::BannerAction::Landed), "a fact: its button only dismisses");
+    let open_in = vc.update(|_, cx| baaz.read(cx).active.as_ref().expect("still open").read(cx).rt(cx).workspace_path().to_owned());
+    assert_eq!(open_in, root.to_string_lossy(), "and the open session runs there (docs/90 F-321)");
+    let words = vc.update(|_, cx| baaz.read(cx).active.as_ref().expect("still open").read(cx).unsent_words(cx));
+    assert_eq!(words, "anything else?", "the words held while the folder was gone are still there");
     crate::db::flush();
     let rows = crate::db::call(crate::db::path_in(&state.2), |db| crate::db::worktrees::list(&db.conn).expect("list")).expect("db");
     assert!(rows.is_empty(), "the worktree's row went: {rows:?}");
@@ -964,7 +969,7 @@ fn a_worktree_sessions_agent_jobs_show_in_its_dock_and_end_with_its_worktree(cx:
     git(&root, &["worktree", "remove", "--force", &folder.to_string_lossy()]);
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.check_session_folder(&id, cx)));
     vc.run_until_parked();
-    assert_eq!(mark_of(&baaz, vc, &id), Some(crate::session_list::FolderMark::Landed));
+    assert_eq!(record_folder(&baaz, vc, &id).as_deref(), Some(root.to_string_lossy().as_ref()), "landed");
     assert!(!group_alive(vc, agent_group, true), "the agent's job went with its worktree");
     assert!(group_alive(vc, person_group, false), "the person's own job is theirs");
     assert!(group_alive(vc, other_group, false), "another session's job is its own");

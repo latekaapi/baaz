@@ -247,9 +247,23 @@ impl Harness {
     /// one is queued, else the root — never nowhere, or the root actions
     /// stop resolving.
     fn on_focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.restore_overlay_focus(window, cx) && window.focused(cx).is_none() {
-            window.focus(&self.focus_root, cx);
+        if self.restore_overlay_focus(window, cx) {
+            return;
         }
+        let Some(gone) = window.focused(cx) else {
+            window.focus(&self.focus_root, cx);
+            return;
+        };
+        // The window still names a handle the frame did not draw: a closed
+        // terminal dock's, kept alive by its tab (docs/90 F-319). Its
+        // element may mount in the next frame; if not, the root takes the
+        // keyboard.
+        cx.on_next_frame(window, move |this, window, cx| {
+            let still = window.focused(cx).as_ref() == Some(&gone);
+            if still && !this.focus_root.contains_focused(window, cx) {
+                window.focus(&this.focus_root, cx);
+            }
+        });
     }
 
     /// The window was activated or deactivated.

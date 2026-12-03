@@ -346,20 +346,87 @@ async fn press(ctx: &Ctx, key: &Key) -> Result<(), String> {
     Ok(())
 }
 
-/// What the policy needs about `node` (or the focused element, for a key press).
-async fn inspect(ctx: &Ctx, node: Option<i64>, snapshot_name: &str) -> Target {
-    let object = match node {
-        Some(node) => ctx
-            .call("DOM.resolveNode", json!({"backendNodeId": node}))
-            .await
-            .ok()
-            .and_then(|answer| answer.pointer("/object/objectId").and_then(Value::as_str).map(str::to_owned)),
-        None => ctx
-            .call("Runtime.evaluate", json!({"expression": "document.activeElement"}))
-            .await
-            .ok()
-            .and_then(|answer| answer.pointer("/result/objectId").and_then(Value::as_str).map(str::to_owned)),
+/// The page's element under a point, through open shadow roots and the
+/// frames this page may read.
+const ELEMENT_AT: &str = r#"((x, y) => {
+  let el = document.elementFromPoint(x, y);
+  for (let n = 0; el && n < 8; n++) {
+    let inner = el.shadowRoot ? el.shadowRoot.elementFromPoint(x, y) : null;
+    if (!inner && /^i?frame$/.test(el.localName)) {
+      let doc = null;
+      try { doc = el.contentDocument; } catch (e) {}
+      const box = el.getBoundingClientRect();
+      x -= box.left + el.clientLeft;
+      y -= box.top + el.clientTop;
+      inner = doc ? doc.elementFromPoint(x, y) : null;
+    }
+    if (!inner || inner === el) break;
+    el = inner;
+  }
+  return el;
+})"#;
+
+/// The element an action is on: `node`; the one under `point` for a click
+/// there (docs/90 F-323: it was judged by whatever had the focus, so a Pay
+/// button pressed by its place asked nobody); else the focused one.
+async fn object_of(ctx: &Ctx, node: Option<i64>, point: Option<(f64, f64)>) -> Option<String> {
+    let (answer, at) = match (node, point) {
+        (Some(node), _) => (ctx.call("DOM.resolveNode", json!({"backendNodeId": node})).await, "/object/objectId"),
+        (None, Some((x, y))) => {
+            (ctx.call("Runtime.evaluate", json!({"expression": format!("{ELEMENT_AT}({x}, {y})")})).await, "/result/objectId")
+        }
+        (None, None) => (ctx.call("Runtime.evaluate", json!({"expression": "document.activeElement"})).await, "/result/objectId"),
     };
+    answer.ok().and_then(|answer| answer.pointer(at).and_then(Value::as_str).map(str::to_owned))
+}
+
+/// What a key does in a closed dropdown, done in the page; with no such key,
+/// only its options. Answers the options and what stands chosen.
+const DROPDOWN: &str = r#"function (key) {
+  const all = Array.from(this.options);
+  const at = this.selectedIndex;
+  const walk = (i, step) => { while (all[i] && all[i].disabled) i += step; return all[i] ? i : at; };
+  let to = at;
+  if (key === 'ArrowDown' || key === 'ArrowRight') to = walk(at + 1, 1);
+  else if (key === 'ArrowUp' || key === 'ArrowLeft') to = walk(at - 1, -1);
+  else if (key === 'Home') to = walk(0, 1);
+  else if (key === 'End') to = walk(all.length - 1, -1);
+  else if (key && key.length === 1) {
+    const next = all.map((_, i) => (at + 1 + i) % all.length)
+      .find((i) => !all[i].disabled && all[i].label.trim().toLowerCase().startsWith(key.toLowerCase()));
+    if (next !== undefined) to = next;
+  }
+  this.focus();
+  if (to !== at) {
+    this.selectedIndex = to;
+    this.dispatchEvent(new Event('input', {bubbles: true}));
+    this.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  return {chosen: all[to] ? all[to].label : '', options: all.slice(0, 40).map((o) => o.label + (o.value === o.label ? '' : ' (value ' + o.value + ')'))};
+}"#;
+
+/// A click or a key on a closed dropdown (docs/90 F-322): opening it puts up
+/// a menu of macOS's own that only the person can close, and the page
+/// answers nothing until they do. A key that moves the choice moves it in
+/// the page (`None`: go on and read what changed); one that would open the
+/// list, and a click, answer its options instead.
+async fn on_dropdown(ctx: &Ctx, object: &str, key: Option<&Key>) -> Result<Option<Value>, String> {
+    let moving = key.map(|key| key.name.as_str()).filter(|name| name.chars().count() == 1 || matches!(*name, "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight" | "Home" | "End"));
+    let answer = ctx
+        .call("Runtime.callFunctionOn", json!({"objectId": object, "arguments": [{"value": moving}], "functionDeclaration": DROPDOWN, "returnByValue": true}))
+        .await?;
+    if moving.is_some() {
+        return Ok(None);
+    }
+    let value = answer.pointer("/result/value").cloned().unwrap_or_default();
+    let options: Vec<&str> = value["options"].as_array().map(|all| all.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let words = format!("chosen: {}\noptions: {}", value["chosen"].as_str().unwrap_or(""), options.join(", "));
+    Ok(Some(json!({"effect": "none", "navigated": false, "changes": snapshot::fence(&words),
+        "note": "This is a dropdown, and its list does not open for you. Choose with action select, its ref and an option's value."})))
+}
+
+/// What the policy needs about `object` ([`object_of`]).
+async fn inspect(ctx: &Ctx, object: Option<&str>, snapshot_name: &str) -> Target {
     let Some(object) = object else {
         return Target { name: snapshot_name.to_owned(), ..Target::default() };
     };
@@ -438,8 +505,15 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
     // What asks is what would commit: a click, a value going into a sensitive field,
     // a key press that could submit, or a file input.
     let check = matches!(action.as_str(), "click" | "press" | "type" | "fill" | "select");
+    let mut dropdown = None;
     if check {
-        let mut target = inspect(&ctx, node, "").await;
+        let point = match action.as_str() {
+            "click" if node.is_none() => point_of(&ctx, None, &params).await.ok(),
+            _ => None,
+        };
+        let object = object_of(&ctx, node, point).await;
+        let mut target = inspect(&ctx, object.as_deref(), "").await;
+        dropdown = object.filter(|_| target.dropdown);
         // Enter in a field presses its form's submit button, so it is judged
         // as that button's click; Space presses what has the focus when that
         // can be pressed. Any other key commits nothing.
@@ -476,7 +550,13 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
         "click" => {
             let (x, y) = point_of(&ctx, node, &params).await?;
             mark(x, y);
-            click_at(&ctx, x, y).await?;
+            if let Some(object) = dropdown {
+                if let Some(answer) = on_dropdown(&ctx, &object, None).await? {
+                    return Ok(answer);
+                }
+            } else {
+                click_at(&ctx, x, y).await?;
+            }
         }
         "hover" => {
             let (x, y) = point_of(&ctx, node, &params).await?;
@@ -504,7 +584,16 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
             if let Some(node) = node {
                 ctx.call("DOM.focus", json!({"backendNodeId": node})).await?;
             }
-            press(&ctx, &key).await?;
+            // Tab, Escape and the like do in a dropdown what they do elsewhere.
+            let opens = key.name.chars().count() == 1 || matches!(key.name.as_str(), "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Space" | "Enter");
+            match dropdown.filter(|_| opens && key.modifiers & (CONTROL | META) == 0) {
+                Some(object) => {
+                    if let Some(answer) = on_dropdown(&ctx, &object, Some(&key)).await? {
+                        return Ok(answer);
+                    }
+                }
+                None => press(&ctx, &key).await?,
+            }
         }
         "select" => {
             let value = params.get("value").and_then(Value::as_str).ok_or("select needs value")?.to_owned();
@@ -1239,6 +1328,65 @@ mod tests {
         assert!(submit.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"), "the Submit is pressed once allowed");
         asks.extend(submit.asks);
         assert_eq!(asks.iter().map(|ask| ask.kind.as_str()).collect::<Vec<_>>(), ["Send"], "one card, for the Submit");
+    }
+
+    /// docs/90 F-323: a click by its place is judged by the element there,
+    /// never by the one that has the focus.
+    #[test]
+    fn a_pay_button_pressed_by_its_place_asks() {
+        let there = |method: &str, params: &Value| {
+            let expression = params["expression"].as_str().unwrap_or_default();
+            if method == "Runtime.evaluate" && expression.contains("elementFromPoint") {
+                assert!(expression.ends_with("(300, 200)"), "{expression}");
+                return Ok(json!({"result": {"objectId": "node-2"}}));
+            }
+            if method == "Runtime.evaluate" && expression == "document.activeElement" {
+                return Ok(json!({"result": {"objectId": "node-1"}}));
+            }
+            page(method, params)
+        };
+        let outcome = run_deciding(Job::new(tab(), |ctx| act(ctx, json!({"action":"click","x":300,"y":200}))), there, |_| false);
+        assert_eq!(outcome.asks[0].kind, "Pay");
+        assert!(!outcome.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"), "not pressed");
+    }
+
+    /// docs/90 F-322: a dropdown's own list is a macOS menu that stops the
+    /// page, so no click or key opens it: a click answers the options, an
+    /// arrow moves the choice in the page, Tab stays a key.
+    #[test]
+    fn a_dropdown_never_opens_its_native_list() {
+        let select = |method: &str, params: &Value| {
+            if method == "Runtime.evaluate" && params["expression"] == "document.activeElement" {
+                return Ok(json!({"result": {"objectId": "node-9"}}));
+            }
+            if method == "Runtime.callFunctionOn" {
+                return Ok(if params["functionDeclaration"] == DROPDOWN {
+                    json!({"result": {"value": {"chosen": "All habits", "options": ["All habits (value all)", "Read"]}}})
+                } else {
+                    json!({"result": {"value": {"name": "All habits", "dropdown": true}}})
+                });
+            }
+            page(method, params)
+        };
+        let native = |calls: &[(String, Value)]| calls.iter().any(|(method, params)| method == "Input.dispatchKeyEvent" || (method == "Input.dispatchMouseEvent" && params["type"] == "mousePressed"));
+        let (calls, answer) = run_job(Job::new(tab(), |ctx| act(ctx, json!({"action":"click","x":30,"y":20}))), |method: &str, params: &Value| {
+            if method == "Runtime.evaluate" && params["expression"].as_str().is_some_and(|e| e.contains("elementFromPoint")) {
+                return Ok(json!({"result": {"objectId": "node-9"}}));
+            }
+            select(method, params)
+        });
+        let answer = answer.expect("answered");
+        assert!(answer["changes"].as_str().unwrap().contains("All habits (value all), Read") && answer["note"].as_str().unwrap().contains("select"), "{answer}");
+        assert!(!native(&calls));
+        for (key, moved) in [("ArrowDown", json!("ArrowDown")), ("r", json!("r")), ("Space", Value::Null)] {
+            let (calls, answer) = run_job(Job::new(tab(), move |ctx| act(ctx, json!({"action":"press","key":key}))), select);
+            answer.expect("answered");
+            assert!(!native(&calls), "{key}");
+            let asked = calls.iter().find(|(_, params)| params["functionDeclaration"] == DROPDOWN).expect("in the page");
+            assert_eq!(asked.1["arguments"][0]["value"], moved, "{key}");
+        }
+        let (calls, _) = run_job(Job::new(tab(), |ctx| act(ctx, json!({"action":"press","key":"Tab"}))), select);
+        assert!(native(&calls), "Tab is a key");
     }
 
     #[test]

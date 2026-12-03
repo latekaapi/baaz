@@ -33,6 +33,9 @@ struct ReasoningStart {
     at_ms: Option<u64>,
     /// The arrival clock, for traces the wire never times.
     instant: Instant,
+    /// The summary part last streamed (`summary.0`): the next one is a
+    /// paragraph of its own.
+    part: Option<String>,
 }
 
 /// One Muse session, folded.
@@ -1768,7 +1771,14 @@ impl Folded {
             // `ToolOutputDelta` only addresses a lone `ToolCall`.
             ("output", Block::ToolGroup { .. }) => return self.append_group_output(item_id, text),
             ("output", _) | (_, Block::ToolCall { .. }) => Stream::Output,
-            (_, Block::Thinking { .. }) => Stream::Thinking,
+            (_, Block::Thinking { text: so_far, .. }) => {
+                let begun = !so_far.is_empty();
+                let part = self.reasoning_first.get_mut(item_id).and_then(|first| first.part.replace(field.to_owned()));
+                if begun && part.is_some_and(|part| part != field) {
+                    self.builder.append(&key, Stream::Thinking, "\n\n");
+                }
+                Stream::Thinking
+            }
             _ => Stream::Text,
         };
         self.builder.append(&key, stream, text);
@@ -1963,6 +1973,7 @@ impl Folded {
         self.reasoning_first.entry(item.item_id.clone()).or_insert_with(|| ReasoningStart {
             at_ms: recorded_at_ms(item),
             instant: Instant::now(),
+            part: None,
         });
     }
 
@@ -3445,6 +3456,31 @@ mod tests {
             }
         }
         assert_eq!(elapsed, [5_000], "the 5 s span between the revisions: {elapsed:?}");
+    }
+
+    /// Live 2026-12-03: two summary parts streamed as one run-on sentence
+    /// ("decoding logic.Extending validation"); each is a paragraph, as the
+    /// settled item reads.
+    #[test]
+    fn a_new_summary_part_streams_as_its_own_paragraph() {
+        let mut fold = MuseFold::new();
+        started(&mut fold, "s");
+        let send = |fold: &mut MuseFold, method: &str, params: serde_json::Value| {
+            fold.apply(MuseEvent::Notification { method: method.to_owned(), params, cursor: None, session_id: Some("s".to_owned()) });
+        };
+        let item = serde_json::json!({ "itemId": "r-1", "turnId": "t-1", "kind": "reasoning", "status": "inProgress", "revision": 1 });
+        send(&mut fold, "item/started", serde_json::json!({ "item": item }));
+        for (field, delta) in [("summary.0", "Reading "), ("summary.0", "main."), ("summary.1", "Checking "), ("summary.1", "names.")] {
+            send(&mut fold, "item/delta", serde_json::json!({ "itemId": "r-1", "field": field, "delta": delta, "sessionId": "s" }));
+        }
+        let traces: Vec<String> = fold.sessions["s"].builder.session().turns.iter().filter_map(|turn| match turn {
+            Turn::Assistant { blocks, .. } => Some(blocks),
+            _ => None,
+        }).flatten().filter_map(|block| match block {
+            Block::Thinking { text, .. } => Some(text.clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(traces, ["Reading main.\n\nChecking names."]);
     }
 
     #[test]

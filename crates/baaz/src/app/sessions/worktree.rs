@@ -493,6 +493,11 @@ impl Harness {
         self.registry.forget_where(|id| id == session_id);
         let was_active = self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id);
         if was_active {
+            // Words in the composer wait there again after the reopen.
+            let words = self.active.as_ref().map(|view| view.read(cx).unsent_words(cx)).unwrap_or_default();
+            if !words.trim().is_empty() {
+                self.browser.update(cx, |browser, _| browser.hold_parcel_for(session_id, crate::browser::Parcel::Text(words)));
+            }
             self.active = None;
             self.resume(session_id.to_owned(), window, cx);
         }
@@ -522,7 +527,31 @@ impl Harness {
         let state_dir = crate::store::support_dir();
         let id = session_id.to_owned();
         let work = move || worktrees::folder_state(&state_dir, std::path::Path::new(&folder));
-        self.wire_call_in(cx, work, move |this, state, _, cx| this.apply_folder_state(&id, state, cx));
+        self.wire_call_in(cx, work, move |this, state, window, cx| {
+            this.apply_folder_state(&id, state, cx);
+            this.follow_landed_folder(&id, window, cx);
+        });
+    }
+
+    /// docs/90 F-321: a session whose worktree landed and went reopens in
+    /// the project folder its record now names. Its open lane still stood in
+    /// the removed one: an agent's next command had no folder to run in, and
+    /// a branch of the session was made there ("This session's folder was
+    /// moved or deleted"). Waits for a turn still running; the look after
+    /// that turn does it.
+    fn follow_landed_folder(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let landed = self.session_list.read(cx).folder_marks.get(session_id) == Some(&crate::session_list::FolderMark::Landed);
+        let record = self.session_list.read(cx).provider_sessions.get(session_id).and_then(|record| record.workspace.clone());
+        let Some(folder) = record.filter(|folder| landed && std::path::Path::new(folder).is_dir()) else { return };
+        let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), session_id, cx) else { return };
+        let (gone, busy) = {
+            let rt = runtime.read(cx);
+            (!std::path::Path::new(rt.workspace_path()).is_dir(), rt.working() || rt.is_opening_lane())
+        };
+        if gone && !busy {
+            crate::baaz_log!("worktree: session {session_id} reopens in {folder}");
+            self.reopen_in_folder(session_id, folder, window, cx);
+        }
     }
 
     /// What [`Self::check_session_folder`] found, said on the session:
@@ -544,6 +573,12 @@ impl Harness {
                 }
                 if let Some(runtime) = runtime {
                     runtime.update(cx, |rt, cx| rt.clear_folder_missing(cx));
+                    // Reopened where it landed (F-321): said here, once.
+                    let there = std::path::Path::new(runtime.read(cx).workspace_path()).is_dir();
+                    if there && before == Some(crate::session_list::FolderMark::Landed) {
+                        self.session_list.update(cx, |list, _| list.folder_marks.remove(session_id));
+                        runtime.update(cx, |rt, cx| rt.show_landed(cx));
+                    }
                 }
             }
             worktrees::FolderState::Landed { root } => {
@@ -811,11 +846,12 @@ impl Harness {
     /// only where it works: an unsent draft that can move (rule 13).
     pub(super) fn warn_if_folder_busy(&mut self, view: &Entity<SessionView>, cx: &mut Context<Self>) {
         let runtime = view.read(cx).runtime().clone();
-        let (id, folder) = {
+        let (id, folder, reads_only) = {
             let rt = runtime.read(cx);
-            (rt.session_id.clone(), rt.workspace_path().to_owned())
+            (rt.session_id.clone(), rt.workspace_path().to_owned(), rt.mode() == aui_protocol::PermissionMode::DenyUnmatched)
         };
-        if folder.is_empty() {
+        // A Read-only session has no edits to mix (a reviewer beside its lead).
+        if folder.is_empty() || reads_only {
             return;
         }
         if !self.folder_busy_beside(&id, &folder, cx) {

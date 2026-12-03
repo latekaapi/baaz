@@ -92,6 +92,9 @@ pub struct CodexAdapter {
     /// subsequent turns", per `TurnStartParams.json`). Taken by that turn;
     /// put back when the turn fails to start.
     pending_turn_mode: Mutex<Option<PermissionMode>>,
+    /// docs/90 F-321: the folder the next `turn/start` moves the thread to:
+    /// the one its resume named, when the one the thread recorded is gone.
+    pending_turn_cwd: Mutex<Option<String>>,
     /// The approval mode the thread runs under as far as this adapter
     /// knows: what `thread/start` or `thread/resume` answered (or asked
     /// for), then each override a started turn carried. A pick equal to it
@@ -207,6 +210,7 @@ impl CodexAdapter {
             thread_id: Mutex::new(None),
             model: Mutex::new(None),
             pending_turn_mode: Mutex::new(None),
+            pending_turn_cwd: Mutex::new(None),
             thread_mode: Mutex::new(None),
             sent_effort: Arc::new(Mutex::new(None)),
             model_defaults: Arc::new(Mutex::new(None)),
@@ -744,11 +748,14 @@ impl CodexAdapter {
     /// resumed child never re-emits a completed turn's items.
     /// `metadata_only`: the host shows the transcript from its own store
     /// (docs/85 11.1), so the resumed thread's turns are not folded or sent.
+    /// `workspace`: the folder the host keeps the session in; a thread whose
+    /// own folder is gone moves there with its next turn (docs/90 F-321).
     fn resume_session(
         &self,
         session_id: &str,
         mode: Option<PermissionMode>,
         metadata_only: bool,
+        workspace: Option<&str>,
     ) -> Result<Ack, ProviderError> {
         if self.child.lock().expect("child mutex").is_some() {
             return Err(ProviderError::Rejected {
@@ -802,7 +809,10 @@ impl CodexAdapter {
             // Same as an open: elicitation approvals raised after a resume
             // name the thread's cwd, never an empty "Runs in".
             if let Some(cwd) = child::resume_cwd(&answer) {
-                fold.set_workspace(&cwd);
+                let is_dir = |folder: &str| std::path::Path::new(folder).is_dir();
+                let moved = workspace.filter(|folder| !is_dir(&cwd) && is_dir(folder));
+                *self.pending_turn_cwd.lock().expect("cwd mutex") = moved.map(str::to_owned);
+                fold.set_workspace(moved.unwrap_or(&cwd));
             }
             let mut deltas = fold.apply(&crate::frame::Frame::Notification(
                 crate::frame::Notification::ThreadStarted {
@@ -1051,6 +1061,7 @@ impl CodexAdapter {
             self.fold.lock().expect("fold mutex").record_display_text(None, text, display);
         }
         let roots = self.git_roots.lock().expect("git roots mutex").clone();
+        let cwd = self.pending_turn_cwd.lock().expect("cwd mutex").clone();
         let turn = self
             .with_child(|running| {
                 let mut frame = turn_start_request(
@@ -1061,6 +1072,9 @@ impl CodexAdapter {
                     wire_effort.as_deref(),
                     mode,
                 );
+                if let Some(cwd) = &cwd {
+                    frame["params"]["cwd"] = serde_json::json!(cwd);
+                }
                 worktree_git::with_writable_roots(&mut frame, &roots);
                 child::with_images(&mut frame, images);
                 running.send_frame(frame)
@@ -1086,6 +1100,8 @@ impl CodexAdapter {
             keep_mode();
             return Err(ProviderError::Unavailable { reason: "turn/start answered without a turn id".into() });
         };
+        // The thread keeps the folder it was moved to.
+        *self.pending_turn_cwd.lock().expect("cwd mutex") = None;
         // The mode override this turn carried is the thread's now.
         if mode.is_some() {
             *self.thread_mode.lock().expect("mode mutex") = mode;
@@ -1377,7 +1393,7 @@ impl ProviderAdapter for CodexAdapter {
             Command::ResumeSession { session_id, mode, env, metadata_only, workspace, .. } => {
                 *self.session_env.lock().expect("session env mutex") = env;
                 self.set_workspace(workspace.as_deref());
-                self.resume_session(&session_id, mode, metadata_only)
+                self.resume_session(&session_id, mode, metadata_only, workspace.as_deref())
             }
             // `thread/fork {threadId, lastTurnId}` (docs/85 16.3, probed
             // live: the fork holds the turns through `lastTurnId`, the
@@ -2097,7 +2113,8 @@ def result_for(method):
         return {"data": [{"id": "gpt-test", "displayName": "GPT Test", "isDefault": True,
                           "defaultReasoningEffort": "medium"}], "nextCursor": None}
     if method == "thread/resume":
-        return {"thread": {"id": "thread-1", "sessionId": "sess-1", "turns": []},
+        return {"thread": {"id": "thread-1", "sessionId": "sess-1", "turns": [],
+                           "cwd": os.environ.get("FAKE_CODEX_RESUME_CWD") or ""},
                 "model": os.environ["FAKE_CODEX_MODEL"],
                 "reasoningEffort": os.environ["FAKE_CODEX_RESUME_EFFORT"]}
     if method == "turn/start":
@@ -2450,6 +2467,62 @@ for line in sys.stdin:
         });
         assert!(press.as_ref().is_err_and(|error| error.is_unknown_approval()), "a late press is refused as gone: {press:?}");
         drop(adapter);
+    }
+
+    /// docs/90 F-321: a thread whose own folder is gone (its worktree landed
+    /// and was removed) moves to the folder the host keeps the session in
+    /// with its next turn, once; one whose folder is there never moves.
+    #[test]
+    fn a_thread_whose_folder_is_gone_moves_with_its_next_turn() {
+        let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::remove_var("FAKE_CODEX_MODELS_DELAY");
+        for gone in [true, false] {
+            let (script, log) = scripted_effort_server();
+            let scratch = script.parent().expect("temp dir").join("homes");
+            let (project, recorded) = (scratch.join("project"), scratch.join("worktree"));
+            std::fs::create_dir_all(&project).expect("project");
+            if !gone {
+                std::fs::create_dir_all(&recorded).expect("worktree");
+            }
+            std::env::set_var("FAKE_CODEX_LOG", &log);
+            std::env::set_var("FAKE_CODEX_MODEL", "gpt-test");
+            std::env::set_var("FAKE_CODEX_RESUME_EFFORT", "medium");
+            std::env::set_var("FAKE_CODEX_RESUME_CWD", &recorded);
+            let owner_home = scratch.join("owner-home");
+            std::fs::create_dir_all(owner_home.join(".codex")).expect("temp owner home");
+            let mut adapter = CodexAdapter::new(&script.to_string_lossy()).with_home(owner_home);
+            adapter.set_state_dir(scratch.join("state"));
+            adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
+            adapter
+                .dispatch(Command::ResumeSession {
+                    request_id: "r-resume".into(),
+                    session_id: "sess-1".into(),
+                    cursor: None,
+                    metadata_only: false,
+                    mode: None,
+                    workspace: Some(project.to_string_lossy().into_owned()),
+                    env: Vec::new(),
+                })
+                .expect("resumes");
+            for turn in ["t-1", "t-2"] {
+                adapter
+                    .dispatch(Command::SubmitInput {
+                        request_id: turn.into(),
+                        session_id: "sess-1".into(),
+                        parts: vec![SubmissionPart::Text("hi".into())],
+                        display_text: None,
+                        effort: None,
+                    })
+                    .expect("turn starts");
+            }
+            drop(adapter);
+            std::env::remove_var("FAKE_CODEX_RESUME_CWD");
+            let frames: Vec<serde_json::Value> =
+                std::fs::read_to_string(&log).unwrap_or_default().lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+            let cwds: Vec<_> = method_frames(&frames, "turn/start").iter().map(|frame| frame["params"]["cwd"].as_str().map(str::to_owned)).collect();
+            let moved = gone.then(|| project.to_string_lossy().into_owned());
+            assert_eq!(cwds, [moved, None], "gone: {gone}");
+        }
     }
 
     /// [`resume_then_default_turns`] plus how long the resume's ack took.

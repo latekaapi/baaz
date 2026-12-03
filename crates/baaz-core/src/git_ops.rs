@@ -700,15 +700,18 @@ pub fn branch_summary(root: &Path, base: &str) -> (Vec<String>, Vec<String>) {
 }
 
 /// Commits on this branch the remote does not have, when no upstream is
-/// set: against `origin/<default>`.
+/// set: against `origin/<default>`, or every one of them when `origin` has
+/// no such branch yet (a repository just given its remote). None without an
+/// `origin`.
 pub fn unpushed_without_upstream(root: &Path, default: &str) -> u32 {
     let deadline = Instant::now() + READ_TIMEOUT;
-    let range = format!("origin/{default}..HEAD");
-    git_read(root, &["rev-list", "--count", &range])
-        .and_then(|j| j.finish(deadline))
-        .filter(|f| f.ok)
-        .and_then(|f| f.text.trim().parse().ok())
-        .unwrap_or(0)
+    let count = |range: &str| {
+        git_read(root, &["rev-list", "--count", range])
+            .and_then(|j| j.finish(deadline))
+            .filter(|f| f.ok)
+            .and_then(|f| f.text.trim().parse().ok())
+    };
+    count(&format!("origin/{default}..HEAD")).or_else(|| has_origin(root).then(|| count("HEAD")).flatten()).unwrap_or(0)
 }
 
 // ─────────────────────────────────────────────────────────────── GitHub
@@ -1405,6 +1408,28 @@ mod tests {
         git_in(&other, &["config", "user.email", "o@example.com"]);
         git_in(&other, &["config", "user.name", "O"]);
         Remote { _dir: dir, work, other }
+    }
+
+    /// docs/90 F-318: a repository just given an empty remote has every
+    /// commit to push; one with no remote has none.
+    #[test]
+    fn a_repository_with_an_empty_remote_has_commits_to_push() {
+        let dir = Scratch::new("empty-remote");
+        let work = dir.path().join("work");
+        git_in(dir.path(), &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git_in(dir.path(), &["init", "-q", "-b", "main", "work"]);
+        git_in(&work, &["config", "user.email", "t@example.com"]);
+        git_in(&work, &["config", "user.name", "T"]);
+        for name in ["a", "b"] {
+            std::fs::write(work.join(name), name).unwrap();
+            git_in(&work, &["add", "-A"]);
+            git_in(&work, &["commit", "-q", "-m", name]);
+        }
+        assert_eq!(unpushed_without_upstream(&work, "main"), 0, "no remote, nothing to push to");
+        git_in(&work, &["remote", "add", "origin", dir.path().join("origin.git").to_str().unwrap()]);
+        assert_eq!(unpushed_without_upstream(&work, "main"), 2);
+        git_in(&work, &["push", "-q", "origin", "main"]);
+        assert_eq!(unpushed_without_upstream(&work, "main"), 0);
     }
 
     /// Someone else pushes a commit to `main` from the other clone.

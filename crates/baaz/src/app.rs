@@ -6082,6 +6082,36 @@ mod tests {
         restore_state(state);
     }
 
+    /// docs/90 F-319: the dock's × leaves its tab alive and its focus handle
+    /// with it; the keyboard goes to the root, or every shortcut is dead.
+    #[gpui::test]
+    fn closing_the_dock_gives_the_keyboard_back(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("dock-close-focus");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        cx.update(crate::app::bind_keys);
+        let args = test_args(&state.2);
+        let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
+        vc.run_until_parked();
+        let opened = vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_terminal_dock("zsh", window, cx)));
+        assert!(opened.is_ok(), "the scripted tab opens: {opened:?}");
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.with_terminal_dock(cx, |dock, cx| dock.opened(window, cx))));
+        vc.run_until_parked();
+        let on_root = |vc: &mut gpui::VisualTestContext| vc.update(|window, cx| baaz.read(cx).focus_root.contains_focused(window, cx));
+        assert!(on_root(vc), "the terminal holds the keyboard, under the root");
+        vc.update(|_, cx| crate::layout::Layout::update(cx, |layout| layout.terminal_open = false));
+        for _ in 0..4 {
+            vc.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            vc.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+            });
+        }
+        assert!(on_root(vc), "nothing drawn holds the keyboard after the dock closed");
+        restore_state(state);
+    }
+
     /// docs/82 8.1: moving the terminal — through the header control's own
     /// event — keeps the same tab and pty, and one place at a time.
     #[gpui::test]

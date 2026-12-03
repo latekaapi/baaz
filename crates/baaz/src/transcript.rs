@@ -2450,7 +2450,9 @@ fn thinking_card(
         return None;
     }
     let done = state == ThinkingState::Done;
-    let mut card = thinking_block(id, text.to_owned(), elapsed(elapsed_ms), state)
+    // A trace nothing timed says no time rather than "0.0 s".
+    let time = if elapsed_ms < 100 { SharedString::default() } else { elapsed(elapsed_ms) };
+    let mut card = thinking_block(id, text.to_owned(), time, state)
         .expanded(folds.open(key, !done))
         .on_toggle(fold_toggle(key, folds));
     if let Some(summary) = summary {

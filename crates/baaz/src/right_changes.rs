@@ -2053,6 +2053,8 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
         Foot::CreatePr => {
             let r = root_buf.clone();
             let create = primary_action("right-create-pr", "Create PR", Some(IconName::PullRequest), false, busy.is_some(), cx).on_click(cx.listener(move |_, _, _, cx| cx.emit(RightPaneEvent::OpenPrForm(r.clone()))));
+            // "up to date" beside Create PR only cuts short in a narrow pane.
+            let level = level.filter(|_| tree.behind > 0);
             commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, level, false, Some(create.into_any_element()), window, cx)).into_any_element()
         }
         Foot::Level => commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, level, default, None, window, cx)).into_any_element(),

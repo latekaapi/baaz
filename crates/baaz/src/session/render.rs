@@ -957,7 +957,21 @@ impl SessionView {
     /// A re-hint owed by a width change ([`Self::note_list_width`]) asks
     /// for the same deferred draw: it runs in a render, and a cached column
     /// is rendered only when something asks.
+    ///
+    /// docs/90 F-320: a row at the end can grow in a layout no sync asked
+    /// for (an approval card opening to its full height, a fold's own
+    /// animation). While a turn runs, a list that stood at its end before
+    /// that layout is pinned back; a person's own scroll or fold is not.
     pub(super) fn note_end_after_layout(&mut self, cx: &mut Context<Self>) {
+        if self.at_end_before
+            && self.list_height.is_some()
+            && !self.at_transcript_end()
+            && !self.gesture_active()
+            && self.runtime.read(cx).working()
+        {
+            self.follow = true;
+            self.list_state.scroll_to_end();
+        }
         if self.rehint || self.at_transcript_end() != self.at_end_before {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
@@ -1598,6 +1612,9 @@ impl SessionView {
     /// clicks never disagree for a frame.
     pub(super) fn toggle_fold(&mut self, key: String, cx: &mut Context<Self>) {
         self.toggled_gen += 1;
+        // A fold opened at the end keeps its head in view: the growth is
+        // the person's, not the turn's (F-320).
+        self.hold_the_end();
         let toggled = Rc::make_mut(&mut self.toggled);
         if !toggled.remove(&key) {
             toggled.insert(key);

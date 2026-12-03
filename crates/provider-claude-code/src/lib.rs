@@ -2197,7 +2197,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     self.launch_for_open(&request_id, workspace.as_deref(), model.as_deref())?;
                 self.spawn_launch(&argv::with_permission_mode(launch, mode))
             }
-            Command::ResumeSession { session_id, mode, env, metadata_only, .. } => {
+            Command::ResumeSession { session_id, mode, env, metadata_only, workspace, .. } => {
                 // The resumed lane's children carry the session's variables
                 // as an opened one's do (docs/82 6.2).
                 *self.session_env.lock().expect("session env mutex") = env;
@@ -2217,7 +2217,12 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     ));
                 }
                 let launch = argv::with_permission_mode(self.launch_for_resume(&session_id)?, mode);
-                let launch = self.with_resume_cwd(launch);
+                let mut launch = self.with_resume_cwd(launch);
+                // Its own folder is gone (a landed worktree): the one the
+                // host keeps it in now (docs/90 F-321).
+                if launch.cwd.is_none() {
+                    launch.cwd = workspace.filter(|folder| std::path::Path::new(folder).is_dir());
+                }
                 let ack = self.spawn_launch(&launch)?;
                 // Best-effort resume seeding (see `seed_history_echoes`):
                 // history already shown must not bubble again off the

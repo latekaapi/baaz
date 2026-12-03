@@ -95,6 +95,8 @@ pub struct Target {
     pub pressable: bool,
     /// What Enter in it presses: its form's own submit button.
     pub submits_with: String,
+    /// A closed `<select>`: macOS draws its open list as a menu of its own.
+    pub dropdown: bool,
 }
 
 fn has_word(text: &str, words: &[&str]) -> bool {
@@ -130,7 +132,8 @@ pub fn classify(target: &Target) -> Option<Reason> {
 
 /// Run on the target element: reports what [`classify`] needs. `this` is the node.
 pub const INSPECT_FUNCTION: &str = r#"function () {
-  const el = this;
+  // What a click on a button's own words or picture presses is the button.
+  const el = (this.closest && this.closest('button, a[href], summary, input, select, textarea, [role=button], [role=link], [role=menuitem], [role=checkbox], [role=switch]')) || this;
   const form = el.form || (el.closest && el.closest('form')) || null;
   const fields = form ? Array.from(form.elements || []) : [];
   const auto = (f) => (f.getAttribute && (f.getAttribute('autocomplete') || '')) + ' ' + (f.name || '') + ' ' + (f.id || '');
@@ -149,6 +152,7 @@ pub const INSPECT_FUNCTION: &str = r#"function () {
     name: ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('value'))) || el.innerText || el.value || el.title || '').slice(0, 300),
     input_type: (el.type || '').toLowerCase(),
     in_form: !!form,
+    dropdown: el.localName === 'select' && !el.multiple && !(el.size > 1),
     form_has_password: fields.some((f) => f.type === 'password'),
     form_has_card: fields.some((f) => /\bcc-|card.?num|cardnumber|cvc|cvv/i.test(auto(f))),
     cross_origin_post: cross,
@@ -169,6 +173,7 @@ pub fn target_from(value: &Value, snapshot_name: &str) -> Target {
         cross_origin_post: flag("cross_origin_post"),
         pressable: flag("pressable"),
         submits_with: text("submits_with"),
+        dropdown: flag("dropdown"),
     }
 }
 

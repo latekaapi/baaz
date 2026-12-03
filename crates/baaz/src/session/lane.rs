@@ -6843,6 +6843,53 @@ mod tests {
         assert!(at_end(vc), "a send goes to the end");
     }
 
+    /// docs/90 F-320: a running turn is followed when the row at its end
+    /// grows in a layout no change of the transcript asked for (an approval
+    /// card that drew taller); a fold the person opens there is not.
+    #[gpui::test]
+    fn growth_at_the_end_of_a_running_turn_is_followed(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        use gpui::{ParentElement as _, Styled as _};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let draw = |vc: &mut gpui::VisualTestContext| {
+            vc.run_until_parked();
+            for _ in 0..3 {
+                let shown = view.clone();
+                vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(900.), gpui::px(700.)), move |_, _| gpui::div().size_full().child(shown));
+                vc.run_until_parked();
+            }
+        };
+        let para = "A press is a frame, a bed and a screw, and the rest is patience. ".repeat(8) + "\n\n";
+        let deltas = vec![
+            Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+            Delta::BlockAdded { turn_id: "t-1".into(), block: Block::Text { text: para.repeat(12), streaming: true } },
+        ];
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+        draw(vc);
+        let at_end = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).at_transcript_end());
+        assert!(at_end(vc));
+        // The list left short of its end by a layout, with no gesture.
+        let short = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.follow = false;
+                    view.at_end_before = true;
+                    view.list_state.scroll_by(gpui::px(-200.));
+                    view.note_end_after_layout(cx);
+                })
+            });
+        };
+        short(vc);
+        draw(vc);
+        assert!(at_end(vc), "the turn is followed");
+        vc.update(|_, cx| view.update(cx, |view, _| view.hold_the_end()));
+        short(vc);
+        assert!(!vc.update(|_, cx| view.read(cx).follow), "the person's own change is not");
+    }
+
     /// docs/90 F-262: a search lands on its match, not on the top of the
     /// long answer the match is in. The answer is above the viewport, so it
     /// has no height until the first scroll has drawn it.

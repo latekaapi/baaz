@@ -407,7 +407,7 @@ pub fn worker_prompt(task: &Task) -> String {
     let finish = if task.role.writes() {
         "When you are done, commit your work, then call the `report` tool with your result and, for each criterion, how you met it. If you are blocked or need a decision, call `escalate` with your question instead of guessing."
     } else {
-        "Change nothing and write no file: your findings go in your report. When you are done, call the `report` tool with your findings and, for each criterion, your verdict. If you are blocked, call `escalate` with your question."
+        "Change nothing and write no file: your findings go in your report. You can still open and use the running app with Baaz's browser tools, so check on screen what you judge by its screen. When you are done, call the `report` tool with your findings and, for each criterion, your verdict. If you are blocked, call `escalate` with your question."
     };
     out.push_str(&format!("\n{finish}"));
     out.push_str("\nYour lead (the session that gave you this task) may steer or revise it while you work: its messages begin \"From your lead\". Follow them as part of your task.");
