@@ -678,6 +678,10 @@ fn a_muse_goal_is_muses_own(cx: &mut gpui::TestAppContext) {
     let seen = sent_texts(&sent);
     let goal_lines: Vec<&String> = seen.iter().filter(|s| s.starts_with("goal")).collect();
     assert_eq!(goal_lines, vec!["goal:the glossary has 12 terms", "goal-paused:the glossary has 12 terms", "goal:the glossary has 12 terms"], "{seen:#?}");
+    // F-346: what was typed is the person's message, so the chat has words
+    // and a name.
+    assert_eq!(seen.iter().filter(|s| s.starts_with("the glossary has 12 terms")).count(), 1, "{seen:#?}");
+    assert_eq!(vc.update(|_, cx| rt.read(cx).first_user_title()).as_deref(), Some("the glossary has 12 terms"));
     assert!(!seen.iter().any(|s| s.starts_with("Work toward this goal") || baaz_core::origin::words(s).starts_with("Keep going until the goal is met")), "Muse wakes its own turns: {seen:#?}");
     assert_eq!(goal_of(&rt, vc).state, GoalState::Running, "a turn's end is not Muse's verdict");
     let event = provider::ProviderEvent::GoalStatus { session_id: session.clone(), status: "complete".into() };

@@ -108,7 +108,15 @@ impl SessionRuntime {
     pub(crate) fn send_with_goal(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(typed) = typed(&text) {
             match typed {
-                Typed::Set(condition) => self.start_goal(condition, None, cx),
+                // F-346: where the goal is a command of its own, a typed goal
+                // left no words: an empty transcript under "New session".
+                // Its words go as the person's message too, as a goal said in
+                // a sentence does. Mid-turn it only sets the goal.
+                Typed::Set(condition) => {
+                    let says = self.provider_kind().has(provider::ProviderTrait::GoalCommand) && !self.turn_running();
+                    let first = says.then(|| condition.clone());
+                    self.start_goal(condition, first, cx)
+                }
                 // With no goal of Baaz's to stop (a relaunch dropped it, or
                 // it was set outside Baaz), Claude Code's own `/goal clear`
                 // still reaches it.
