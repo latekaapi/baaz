@@ -1557,6 +1557,10 @@ impl SessionRuntime {
         for (at, delta) in deltas.into_iter().enumerate() {
             match delta {
                 Delta::TurnStarted { turn: Turn::Assistant { ref id, .. } } => {
+                    // Started afresh (a replay): its parts are from before.
+                    if running.as_deref() != Some(id.as_str()) {
+                        self.steer_splits.remove(id);
+                    }
                     counts.entry(id.clone()).or_default();
                     started_here.insert(id.clone());
                     open = Some(id.clone());
@@ -1643,8 +1647,12 @@ impl SessionRuntime {
                 }
                 Delta::TurnFinished { turn_id, meta } => {
                     finished.insert(turn_id.clone());
-                    if let Some(parts) = self.steer_splits.remove(&turn_id) {
-                        for (_, part) in parts {
+                    // The parts stay known after the finish: a question a
+                    // turn ended on settles when it is answered, after it
+                    // (F-345: the answered card stood open).
+                    if let Some(mut parts) = self.steer_splits.remove(&turn_id) {
+                        parts.retain(|(_, part)| {
+                            let part = part.clone();
                             let empty = self
                                 .store
                                 .session()
@@ -1654,6 +1662,10 @@ impl SessionRuntime {
                             if empty {
                                 out.push(Delta::TurnRemoved { turn_id: part });
                             }
+                            !empty
+                        });
+                        if !parts.is_empty() {
+                            self.steer_splits.insert(turn_id.clone(), parts);
                         }
                     }
                     out.push(Delta::TurnFinished { turn_id, meta });
@@ -6738,6 +6750,15 @@ mod tests {
             let rt = view.read(cx).rt(cx);
             assert!(rt.running.is_none(), "the provider's finish stands the turn down");
             assert_eq!(rt.session().expect("session").turns.len(), 3, "the part with work stays");
+        });
+        // F-345: a card below the steer settles after the finish (a question
+        // the turn ended on, answered), by its whole-turn index.
+        send(vec![Delta::BlockUpdated { turn_id: turn.into(), block_index: 4, block: text("answered") }]);
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            let part = rt.session().expect("session").turns.iter().find(|t| t.id() == part).expect("the part");
+            assert!(matches!(&part.blocks()[1], Block::Text { text, .. } if text == "answered"), "it lands on its own card");
         });
     }
 
