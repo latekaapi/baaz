@@ -2290,6 +2290,19 @@ fn denial_reason(text: &str) -> Option<String> {
     (!rest.is_empty()).then(|| rest.to_owned())
 }
 
+/// What an MCP tool's server said, out of the report Muse wraps it in (seen
+/// live, 1.4.25): "tool failed: baaz: MCP `tools/call` failed with code
+/// -32603: tool failed: " and then the server's words. Codex's fold has its
+/// own wrapping to take off.
+fn mcp_said(text: &str) -> &str {
+    let Some((head, said)) = text.split_once("MCP `tools/call` failed with code ") else { return text };
+    if !head.starts_with("tool failed:") || head.contains('\n') {
+        return text;
+    }
+    let said = said.split_once(": ").filter(|(code, _)| code.parse::<i64>().is_ok()).map_or(said, |(_, said)| said);
+    said.strip_prefix("tool failed: ").unwrap_or(said).trim()
+}
+
 /// `session/todoListChanged`'s status, a closed MSP enum. See
 /// [`todo_entry_state`] for the free-string sibling a `todo` *tool call*'s
 /// `args` carries, and why the two are not unified (finding
@@ -2650,7 +2663,7 @@ fn terminal_presentation(
     item: &msp::Item,
     terminal: bool,
 ) -> (String, String, ToolStatus, ToolBody) {
-    let visible = item.visible_output.as_deref().unwrap_or("");
+    let visible = mcp_said(item.visible_output.as_deref().unwrap_or(""));
     let result: Option<serde_json::Map<String, Value>> =
         serde_json::from_str(visible.trim()).ok().filter(|value: &Value| value.is_object()).map(
             |value: Value| value.as_object().cloned().unwrap_or_default(),
@@ -2723,7 +2736,7 @@ fn tool_presentation(
     if verbs == Verbs::TERMINAL || Verbs::is_terminal_other(verbs.past) {
         return terminal_presentation(verbs, target, item, terminal);
     }
-    let visible = item.visible_output.as_deref().unwrap_or("");
+    let visible = mcp_said(item.visible_output.as_deref().unwrap_or(""));
     if matches!(kind, ToolKind::Shell) {
         if let Some(envelope) = shell_envelope(visible) {
             let target = elide_command(&envelope.command)
@@ -4421,6 +4434,9 @@ mod tests {
         assert!(matches!(body, ToolBody::Mcp { params, .. } if params == [("query".to_owned(), "notes".to_owned())]));
         let (kind, verb, target, ..) = drawn("mcp__baaz__terminal_run", serde_json::json!({"command": "ls"}), "completed", "{\"output\":\"a\",\"exit_code\":0}");
         assert_eq!((kind, verb.as_str(), target.as_str()), (ToolKind::Shell, TERMINAL_RAN_VERB, "ls"));
+        let refused = "tool failed: baaz: MCP `tools/call` failed with code -32603: tool failed: could not open http://localhost:1/: refused";
+        assert_eq!(mcp_said(refused), "could not open http://localhost:1/: refused");
+        assert_eq!(mcp_said("plain words"), "plain words");
         assert_eq!(cancellation_text("cancelled after tool result reconciliation"), provider::facts::STOPPED_TEXT);
     }
 
