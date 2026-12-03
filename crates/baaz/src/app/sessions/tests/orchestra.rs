@@ -1221,5 +1221,9 @@ fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppCo
     assert!(out["result"]["steps"][0]["landed"].is_string() && out["result"]["steps"][0]["note"].is_string(), "{out}");
     assert!(root.join("notes.txt").exists());
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
+    // The lead's Workers block says so too (F-252).
+    settle(vc);
+    let states = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap().read(cx).workers.iter().map(|w| w.state).collect::<Vec<_>>());
+    assert_eq!(states, [aui::transcript::WorkerState::Landed]);
     cleanup(&root, state);
 }

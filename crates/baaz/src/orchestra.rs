@@ -2617,6 +2617,15 @@ impl Harness {
         let root = self.session_workspace(&lead, cx);
         let agreed = self.project_check(lead.clone(), std::path::PathBuf::from(&root), cx);
         let taken = self.ask_unproven(lead.clone(), ids.clone(), cx);
+        // The Workers block says landed once the tasks do (F-252).
+        let (saved, when_saved) = futures::channel::oneshot::channel::<()>();
+        let block = lead.clone();
+        cx.spawn(async move |this, cx| {
+            if when_saved.await.is_ok() {
+                let _ = this.update(cx, |this, cx| this.refresh_workers(&block, cx));
+            }
+        })
+        .detach();
         cx.background_spawn(async move {
             let taken = match taken.await {
                 Ok(taken) => taken,
@@ -2669,6 +2678,7 @@ impl Harness {
                     let _ = crate::db::tasks::save(conn, &task);
                 }
             });
+            let _ = saved.send(());
             let rows: Vec<Value> = steps
                 .iter()
                 .map(|step| match step {
