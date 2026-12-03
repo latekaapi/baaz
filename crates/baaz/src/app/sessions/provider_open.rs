@@ -48,6 +48,10 @@ struct ProviderOpen {
     /// reopens (docs/90 10.5, 10.8): its first row says so, and it is never
     /// a draft — its history is the source's.
     origin: Option<crate::session::ForkOrigin>,
+    /// The mode an existing session (or a branch) was resumed in, which the
+    /// provider may not report before its first turn: the view stands on it
+    /// until it does (F-253). `None` for a fresh open.
+    resumed_in: Option<aui_protocol::PermissionMode>,
 }
 
 /// The branch record's word on where `session` came from, for its first row
@@ -129,6 +133,7 @@ fn provider_open_work(
             stored_turns: None,
             fresh_thread_model,
             origin: None,
+            resumed_in: None,
         }),
         other => Err(provider::ProviderError::Rejected {
             reason: format!("OpenSession answered {other:?} instead of a session"),
@@ -277,11 +282,15 @@ impl Harness {
         self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_standing(meta.mode.as_deref()?))
     }
 
-    /// Put an opened session's runtime back as it last stood beside its mode:
+    /// Put an opened session's runtime back as it last stood: in the mode it
+    /// was `resumed_in` (an Ask session never reads as Auto meanwhile, F-253),
     /// in plan mode (F-239), and on its effort (F-227), whatever level the
     /// provider's own thread stood on: a pick with no turn after it never
     /// reached that thread.
-    fn restore_picks(&self, view: &Entity<SessionView>, session_id: &str, cx: &mut Context<Self>) {
+    fn restore_picks(&self, view: &Entity<SessionView>, session_id: &str, resumed_in: Option<aui_protocol::PermissionMode>, cx: &mut Context<Self>) {
+        if let Some(mode) = resumed_in {
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.stand_on_mode(mode)));
+        }
         let kept = self.session_list.read(cx).overrides.get(session_id).and_then(|meta| projects::parse_effort(meta.effort.as_deref()?));
         if self.kept_standing(session_id, cx).is_some_and(|(_, plan)| plan) {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_plan(true, cx)));
@@ -469,7 +478,7 @@ impl Harness {
             #[cfg(feature = "probe")]
             #[cfg(test)]
             let (provider, events) = conn::gate_sync(provider);
-            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, stored_turns: None, fresh_thread_model: None, origin: None })
+            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, stored_turns: None, fresh_thread_model: None, origin: None, resumed_in: Some(mode) })
         };
         self.run_open(inline, work, move |this, result, window, cx| match result {
             Ok(open) => {
@@ -482,7 +491,7 @@ impl Harness {
 
     /// Land a worker's lane: its view, record and row, parked live.
     fn finish_worker_open(&mut self, open: ProviderOpen, model: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> String {
-        let ProviderOpen { provider_id, provider, events, session_id, project, workspace, title, fresh_thread_model, .. } = open;
+        let ProviderOpen { provider_id, provider, events, session_id, project, workspace, title, fresh_thread_model, resumed_in, .. } = open;
         self.register_terminal_session(&session_id, std::path::PathBuf::from(workspace.clone()), provider_id.as_str(), cx);
         let host = SessionHost {
             provider_id: provider_id.as_str().to_owned(),
@@ -492,7 +501,7 @@ impl Harness {
             terminal_host: Some(self.terminal_host(cx)),
         };
         let view = cx.new(|cx| SessionView::new_on_provider(session_id.clone(), provider, events, host, window, cx));
-        self.restore_picks(&view, &session_id, cx);
+        self.restore_picks(&view, &session_id, resumed_in, cx);
         crate::baaz_log!("worker lane open provider={} session={session_id} workspace={workspace}", provider_id.as_str());
         // A writer's worktree is tied to its worker here too (the record
         // links it, as for any session).
@@ -547,7 +556,7 @@ impl Harness {
     /// row, and the centre pane with the composer focused — so it becomes
     /// the visible session.
     fn finish_provider_open(&mut self, open: ProviderOpen, window: &mut Window, cx: &mut Context<Self>) {
-        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, stored_turns, fresh_thread_model, origin } =
+        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, stored_turns, fresh_thread_model, origin, resumed_in } =
             open;
         // Last ask wins: an earlier open finishing after a newer one was
         // asked for never steals focus or the send — its child is shut
@@ -587,7 +596,7 @@ impl Harness {
         let view = cx.new(|cx| {
             SessionView::new_on_provider(session_id.clone(), provider, events, host, window, cx)
         });
-        self.restore_picks(&view, &session_id, cx);
+        self.restore_picks(&view, &session_id, resumed_in, cx);
         if let Some(started_on) = fresh_thread_model {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.note_fresh_thread(started_on)));
         }
@@ -1409,6 +1418,7 @@ impl Harness {
                     stored_turns,
                     fresh_thread_model: None,
                     origin: recorded_origin(&state, &record.session_id),
+                    resumed_in: (!lease_held).then_some(mode),
                 })
             })();
             (result, moved)
@@ -1651,6 +1661,7 @@ impl Harness {
                     stored_turns: None,
                     fresh_thread_model: None,
                     origin: Some(landing),
+                    resumed_in: Some(mode),
                 }),
                 other => Err(provider::ProviderError::Rejected {
                     reason: format!("ResumeSession answered {other:?} instead of a session"),

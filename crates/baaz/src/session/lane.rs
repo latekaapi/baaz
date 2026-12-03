@@ -241,10 +241,10 @@ impl SessionRuntime {
     }
 
     /// Stand the chip on `mode` until the provider reports one: a request
-    /// the host just made (the fallback out of Auto, or a pick superseding
+    /// the host just made (a resume's mode, the fallback out of Auto, or a pick superseding
     /// an earlier unreported request). Returns what stood before, which a
     /// refused request puts back with [`Self::restore_unreported_mode`].
-    pub(super) fn stand_on_mode(
+    pub(crate) fn stand_on_mode(
         &mut self,
         mode: aui_protocol::PermissionMode,
     ) -> Option<aui_protocol::PermissionMode> {

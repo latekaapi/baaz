@@ -863,6 +863,9 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
     let (asked, runtime) = reopen(vc);
     assert_eq!(asked, Some(PermissionMode::PromptUnmatched));
     assert!(vc.update(|_, cx| runtime.read(cx).plan_mode()), "in plan mode again");
+    // F-253: Claude Code reports no mode before the first turn. Read as Auto
+    // meanwhile, a model with no Auto was put in Ask again, out of plan mode.
+    assert_eq!(vc.update(|_, cx| runtime.read(cx).chosen_mode()), Some(PermissionMode::PromptUnmatched), "in its mode with no report yet");
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.set_plan(false, cx)));
     vc.run_until_parked();
     drop(runtime);
