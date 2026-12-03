@@ -320,12 +320,19 @@ impl ScopeState {
     /// Edit and Write calls, miss a shell edit or an MCP tool's, and do not
     /// know the person's — and `edits` alone for a session with none. The
     /// edits count beside the checkpoints too, so a file just written does
-    /// not stand under "Other changes" until the next read lands.
+    /// not stand under "Other changes" until the next read lands. While the
+    /// session's first read is out, it may have written anything: only its
+    /// edits are ticked, never every file (F-254).
     pub(crate) fn own_files(&self, session_id: Option<&str>, root: Option<&Path>, edits: Vec<String>) -> OwnFiles {
         match self.session_files.as_ref().filter(|read| Some(read.index.session_id.as_str()) == session_id) {
             Some(read) => read.own(root.unwrap_or(Path::new("")), edits),
-            None => OwnFiles { agent: edits, ..Default::default() },
+            None => OwnFiles { agent: edits, wrote: self.reading_own(), ..Default::default() },
         }
+    }
+
+    /// Whether a read of what the session changed is out.
+    fn reading_own(&self) -> bool {
+        self.index_reading || self.session_files_reading
     }
 
     /// The shown list's ends when it is not All changes.
@@ -541,6 +548,7 @@ impl RightPane {
         if moved {
             self.read_scoped(root, cx);
         }
+        self.draft_for_ticks(root, cx);
     }
 
     /// Show `scope`: the open rows' diffs go (they were another diff's),
@@ -657,6 +665,7 @@ impl RightPane {
                     }
                     None => crate::baaz_log!("changes: this session's files could not be read"),
                 }
+                self.draft_for_ticks(root, cx);
             }
             Landed::Picked(scope) => self.switch_scope(root, scope, cx),
             Landed::Diff { path, diff, key } => {
@@ -851,5 +860,13 @@ mod own_files_tests {
         }
         assert_eq!(whose(None), ("app/a.rs app/notes.md".into(), "".into()), "a command may have written either");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// F-254: until what the session changed is known, only its edits are its.
+    #[test]
+    fn a_read_still_out_ticks_no_file_of_the_persons() {
+        let own = |reading| ScopeState { session_files_reading: reading, ..Default::default() }.own_files(Some("s"), None, vec!["a.rs".into()]);
+        assert!(own(true).wrote && own(true).agent == ["a.rs"]);
+        assert!(!own(false).wrote, "nothing to read: the agent has changed none");
     }
 }

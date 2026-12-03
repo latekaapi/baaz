@@ -400,8 +400,16 @@ impl RightPane {
             })
             .detach();
         }
-        self.maybe_draft_commit(root, &tree, cx);
         self.scopes_after_snapshot(root, cx);
+        self.maybe_draft_commit(root, &tree, cx);
+    }
+
+    /// The default ticks changed with what is known of the session's files:
+    /// the draft follows them.
+    pub(crate) fn draft_for_ticks(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if let Some(tree) = self.cache.git_for(root).flatten() {
+            self.maybe_draft_commit(root, &tree, cx);
+        }
     }
 
     /// Draft the commit message once per change set on the session's own
@@ -421,6 +429,10 @@ impl RightPane {
         let paths = ticked_paths(&tree.files, &own, root, &ui.ticks);
         let files: Vec<FileChange> = tree.files.iter().filter(|file| paths.contains(&file.path)).cloned().collect();
         if files.is_empty() {
+            // A draft never stands over nothing to commit (F-254).
+            if !ui.message_edited && !ui.amend && ui.drafted_for.take().is_some() {
+                ui.message.clear();
+            }
             return;
         }
         let key = change_set_key(&files);
@@ -462,10 +474,13 @@ impl RightPane {
                 let ui = self.changes_ui(root);
                 ui.drafting = false;
                 if let Some(text) = text {
-                    if !ui.message_edited && ui.message.trim().is_empty() {
+                    // `None`: its files were unticked or committed meanwhile.
+                    if !ui.message_edited && ui.message.trim().is_empty() && ui.drafted_for.is_some() {
                         ui.message = text;
                     }
                 }
+                // The ticks may have moved on while it was written.
+                self.draft_for_ticks(root, cx);
             }
             DraftKind::PrBody => {
                 if let Some(form) = self.changes_ui(root).form.as_mut() {

@@ -3343,6 +3343,42 @@ mod tests {
         assert_eq!(opened_with("My own words", true), 12..12);
     }
 
+    /// F-254: a suggested message stands over the files Commit would take;
+    /// with every one unticked it goes, and one still being written does not
+    /// land. The person's own words stay.
+    #[gpui::test]
+    fn a_suggestion_goes_with_the_files_it_was_for(cx: &mut TestAppContext) {
+        let state = hermetic_harness_dir("commit-suggestion-ticks");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (baaz, vc) = cx.add_window_view(|window, cx| {
+            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+        });
+        let root = state.2.clone();
+        let mut unticked = |message: &str, edited: bool, late: Option<&str>| {
+            vc.update(|_, cx| {
+                let pane = baaz.read(cx).right_pane.clone();
+                pane.update(cx, |pane, cx| {
+                    let file = aui_protocol::FileChange { path: "a.py".into(), change: aui_protocol::ChangeKind::Modified, added: 1, removed: 0 };
+                    let tree = crate::git_ops::GitTree { files: vec![file], ..Default::default() };
+                    pane.cache.git = Some(Stamped { root: root.clone(), at: std::time::Instant::now(), value: Some(tree) });
+                    let ui = pane.changes_ui(&root);
+                    ui.ticks.insert("a.py".into(), false);
+                    ui.message = message.to_owned();
+                    ui.message_edited = edited;
+                    ui.drafted_for = (!edited).then_some(1);
+                    pane.draft_for_ticks(&root, cx);
+                    if let Some(late) = late {
+                        pane.land_draft(&root, crate::right_changes::DraftKind::Commit, Some(late.to_owned()), cx);
+                    }
+                    pane.changes_ui(&root).message.clone()
+                })
+            })
+        };
+        assert_eq!(unticked("Add a function", false, None), "");
+        assert_eq!(unticked("", false, Some("Add a function")), "");
+        assert_eq!(unticked("My own words", true, Some("Add a function")), "My own words");
+    }
+
     #[gpui::test]
     fn browser_pane_state_drives_the_nav_row(cx: &mut TestAppContext) {
         let vc = cx.add_empty_window();
