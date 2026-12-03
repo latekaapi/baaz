@@ -1527,7 +1527,8 @@ impl SessionRuntime {
             _ => None,
         });
         let text = sent.or(said)?;
-        crate::byline::excerpt_line(&text)
+        // An agent's or Baaz's message reads as its words, never its frame.
+        crate::byline::excerpt_line(baaz_core::origin::words(&text))
     }
 
     /// The text of the newest assistant text block, which is the plan reply.

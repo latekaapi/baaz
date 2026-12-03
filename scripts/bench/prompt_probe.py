@@ -130,7 +130,7 @@ def blocks(items):
         for b in it.get("content") or []:
             text = b.get("text") or ""
             m = re.match(r"\s*<([A-Za-z_][\w ]*?)>", text)
-            tag = m.group(1) if m else ("baaz note" if text.startswith("You are running inside Baaz") else "(text)")
+            tag = m.group(1) if m else ("baaz note" if text.startswith(("You run inside Baaz", "You are running inside Baaz")) else "(text)")
             out.append((it.get("role"), tag, len(text), text))
     return out
 

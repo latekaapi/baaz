@@ -40,21 +40,23 @@ pub const MAX_CHARS: usize = 500;
 /// no model names.
 pub fn compose(tools: NoteTools) -> String {
     let mut lines = vec![
-        "You are running inside Baaz, the person's desktop app. Give absolute paths, with :line.",
+        "You run inside Baaz, a desktop app. Give absolute paths, with :line.",
     ];
     if tools.bridge {
         lines.push("terminal_* is a terminal they watch: for terminal asks, long or interactive runs.");
         // Owner 2026-11-28: a "google search" ran on the agent's own web
         // tools and the Page stayed empty; asked to look at a site, the
         // agent uses the pane so the person sees it.
-        lines.push("browser_* is their browser pane: when they say search, open, browse or show a site, use it, not web tools. pane_show shows a file, diff, terminal or PR.");
+        lines.push("browser_* is their browser pane: when they say search, open, browse or show a site, use it, not web tools. pane_show: a file, diff, terminal or PR.");
         // docs/90 2.9 (F-030, F-089): a standing search-first line sent every
         // new task looking for itself; search only when asked about the past.
         lines.push("session_search only when asked about past work; memory_save what later ones need.");
         // docs/90 6.4 (F-047, F-078): asked to rename, compact, archive or
         // move the session, an agent said it had no way and wrote its own
         // summary, or opened a worker; Baaz's commands are its tools.
-        lines.push("/name, /compact, /archive, /continue: the session_* tools.");
+        // O3 again: with "/continue: the session_* tools" a small model still
+        // said it could not switch, so the tool is named by what is asked.
+        lines.push("To switch provider: session_continue_in. Also session_rename, _compact, _archive.");
     }
     lines.push("Ask choices with your question tool.");
     lines.join("\n")
@@ -133,7 +135,7 @@ mod tests {
         assert!(note.contains("session_search only when asked about past work"), "docs/90 2.9: no search-first");
         assert!(!note.contains("before redoing work"), "{note}");
         assert!(note.contains("pane_show"), "13.1's line (W4)");
-        assert!(note.contains("/name, /compact, /archive, /continue: the session_* tools"), "docs/90 6.4: Baaz's commands");
+        assert!(note.contains("switch provider: session_continue_in"), "docs/90 6.4: Baaz's commands");
         assert!(!compose(NoteTools { bridge: false }).contains("terminal_"), "no tools named that do not exist");
     }
 
