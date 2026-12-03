@@ -2212,7 +2212,11 @@ impl Harness {
             crate::layout::Layout::stage(cx, |layout| layout.right_maximised = false);
         }
         let stored = self.session_list.read(cx).overrides.get(session_id).and_then(|meta| meta.right.clone());
-        let open = stored.as_ref().is_some_and(|state| state.open);
+        // F-332: after a relaunch, a pane that stood open on a pushed view
+        // has lost it. With no page of its own either it would come back
+        // empty, so it comes back closed.
+        let first = self.right_pane.update(cx, |pane, _| pane.restored.insert(session_id.to_owned()));
+        let open = stored.as_ref().is_some_and(|state| state.open && !(first && self.restores_empty(session_id, state, cx)));
         if crate::layout::Layout::get(cx).right_open != open {
             crate::layout::Layout::stage(cx, |layout| layout.right_open = open);
             self.right_pane.update(cx, |pane, _| pane.snap = true);
@@ -2242,6 +2246,15 @@ impl Harness {
         // docs/85 13.1: what the agent asked to show while this session
         // was in the background shows now.
         self.show_pending_pane(session_id, cx);
+    }
+
+    /// Whether `state` would put back an open Page pane with no page in it.
+    fn restores_empty(&mut self, session_id: &str, state: &crate::sessions::RightState, cx: &mut Context<Self>) -> bool {
+        if state.kind != crate::layout::RightKind::Browser || state.lower.is_some() || state.browser_url.is_some() {
+            return false;
+        }
+        self.ensure_tabs_loaded(cx);
+        !self.session_page_counts(cx).iter().any(|(id, _)| id == session_id)
     }
 
     /// The project the right pane reads for: root plus display name, from the
@@ -5836,6 +5849,7 @@ mod tests {
                         meta.right = Some(crate::sessions::RightState {
                             open: true,
                             kind: crate::layout::RightKind::Browser,
+                            browser_url: Some("http://localhost:5173/".into()),
                             ..Default::default()
                         });
                     },
@@ -8380,6 +8394,26 @@ mod tests {
             vc.update(|_, cx| crate::layout::Layout::get(cx).right_kind),
             Some(crate::layout::RightKind::Changes)
         );
+        // F-332: B stood open on the Page with no page. This run brings it
+        // back as it was; after a restart it comes back closed, not empty.
+        open_session!("sess-b");
+        if !pane!().0 {
+            vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_right(cx)));
+        }
+        open_session!("sess-a");
+        open_session!("sess-b");
+        assert_eq!((pane!().0, pane!().1), (true, Some(crate::layout::RightKind::Browser)));
+        let baaz3 = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        vc.update(|window, cx| baaz3.update(cx, |h, cx| h.resume("sess-b".to_owned(), window, cx)));
+        assert!(!vc.update(|_, cx| crate::layout::Layout::get(cx).right_open), "an empty Page pane does not come back");
+        open_session!("sess-a");
+        open_session!("sess-b");
+        if pane!().0 {
+            vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_right(cx)));
+        }
+        open_session!("sess-a");
         // A brand-new session starts closed.
         vc.update(|window, cx| baaz2.update(cx, |h, cx| h.resume("sess-c".to_owned(), window, cx)));
         assert!(!vc.update(|_, cx| crate::layout::Layout::get(cx).right_open), "a new session starts closed");

@@ -246,6 +246,11 @@ pub(crate) struct RightPane {
     /// through the shell's `resizing` bypass ([`Self::take_snap`]). User
     /// toggles disarm it, so they keep animating.
     pub(crate) snap: bool,
+    /// The sessions whose stored pane this run has already put back. A view
+    /// pushed on the pane (a memory note, a reply's file outside the
+    /// project) lives in memory only, so the first restore after a launch
+    /// is the one that can find an open Page pane with nothing to show.
+    pub(crate) restored: std::collections::HashSet<String>,
     /// D6: the Files screen's keyboard focus (↑ ↓ ← → ⏎, ⌘F, /, Esc): the
     /// pane's focus handle.
     pub(crate) focus: FocusHandle,
@@ -313,6 +318,7 @@ impl RightPane {
             resize: RightResizeDrag::restored(width),
             refresh: Refresh::default(),
             snap: false,
+            restored: Default::default(),
             focus: cx.focus_handle(),
             pending_pr_body: None,
             overlays,
