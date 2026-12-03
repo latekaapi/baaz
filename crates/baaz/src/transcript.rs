@@ -3214,7 +3214,7 @@ fn id_group(id: &str) -> String {
     id.split('-').next().unwrap_or(id).to_owned()
 }
 
-/// `12.4 s`, `1 m 12 s` — the library's own formatting, so every duration in
+/// `12.4 s`, `1m 12s` — the library's own formatting, so every duration in
 /// the app reads the same.
 pub fn elapsed(ms: u64) -> SharedString {
     aui::transcript::format_duration(ms)

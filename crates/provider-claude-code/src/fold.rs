@@ -1765,11 +1765,13 @@ impl ClaudeFold {
     }
 
     /// The child withdrew `request_id` (`control_cancel_request`): it is no
-    /// longer answerable, and its card reads "Not run — withdrawn".
+    /// longer answerable, and its card reads "Not run — Turn stopped" when
+    /// the person's Stop is why, as on the other providers.
     fn withdraw_ask(&mut self, request_id: &str) {
         self.pending.retain(|request| request.request_id != request_id);
         self.pending_unknown.retain(|request| request.request_id != request_id);
-        self.resolve_approval_card(request_id, ApprovalState::Cancelled { reason: Some("withdrawn".to_owned()) });
+        let reason = self.stopping.then(|| "Turn stopped".to_owned());
+        self.resolve_approval_card(request_id, ApprovalState::Cancelled { reason });
         self.settle_asks(|ask| ask.request.request_id == request_id);
         self.release_held();
     }

@@ -152,7 +152,7 @@ fn a_snapshot_round_trips_prefix_divider_and_own_turns() {
     let turns = vec![
         user("u1", "Name three ferry routes"),
         reply("a1", "Cormorant, Heron, Gull"),
-        divider("div-1", "Continued in Codex from Claude Code · gpt-5 · 2 turns carried"),
+        divider("div-1", "Continued in Codex from Claude Code · gpt-5 · 2 messages carried"),
         reply("a2", "Got it — ready to continue…"),
     ];
     // Keys mirror the real file schema (`HandoffSnapshot` serializes
@@ -245,7 +245,7 @@ fn sidebar_half_wiring_one_row_per_chain() {
 #[test]
 fn divider_texts_name_both_providers_and_stay_step_safe() {
     for text in [
-        "Continued in Codex from Claude Code · gpt-5 · 2 turns carried",
+        "Continued in Codex from Claude Code · gpt-5 · 2 messages carried",
         "Continued in Claude Code from Muse · 1 turn carried",
         "Continued in Codex from Muse",
         "Continued from Claude Code — earlier turns are in the previous session",

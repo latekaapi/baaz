@@ -167,7 +167,7 @@ provider session underneath. What changes is what the user sees:
   change. The divider stands for the handoff. The live source view keeps
   its card while the handoff is in flight, exactly as before.
 - **The divider says what crossed over.** "Handed off from Claude Code to
-  Codex · gpt-5 · 4 turns carried" — the destination model and the pack's
+  Codex · gpt-5 · 4 messages carried" — the destination model and the pack's
   verbatim turn count, each omitted when unknown. "Open the source session"
   rides the divider only when no snapshot exists (the fallback divider);
   with the carried turns on screen the back-link has nothing to add.

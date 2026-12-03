@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use aui_protocol::{Block, HandoffItem, HandoffState, Session, TodoState, Turn};
+use aui_protocol::{Block, HandoffItem, HandoffState, MarkerKind, Session, TodoState, Turn};
 
 use crate::providers::ProviderId;
 
@@ -48,8 +48,8 @@ impl SummaryKind {
     /// The card's `Carried` detail for the conversation summary.
     pub fn label(self) -> &'static str {
         match self {
-            SummaryKind::Extractive => "extractive summary",
-            SummaryKind::Model => "model summary",
+            SummaryKind::Extractive => "the opening of each early reply",
+            SummaryKind::Model => "written by a small model",
         }
     }
 }
@@ -75,6 +75,8 @@ pub struct ContextPack {
     pub todos: Vec<String>,
     /// Files touched, as `"verb target"` lines from tool cards.
     pub files: Vec<String>,
+    /// The last reply was stopped before it finished.
+    pub stopped: bool,
     /// The working directory the source session ran in.
     pub workspace: String,
     /// [`estimate_tokens`] over the whole pack text.
@@ -119,6 +121,7 @@ pub fn build_pack(session: &Session, workspace: &str) -> ContextPack {
     let mut recent_all: Vec<(String, String)> = Vec::new();
     let mut todos: Vec<String> = Vec::new();
     let mut files: Vec<String> = Vec::new();
+    let mut stopped = false;
 
     for turn in &session.turns {
         match turn {
@@ -132,6 +135,9 @@ pub fn build_pack(session: &Session, workspace: &str) -> ContextPack {
             }
             Turn::Assistant { blocks, .. } => {
                 let mut reply = String::new();
+                if !blocks.is_empty() && !blocks.iter().all(|b| matches!(b, Block::Handoff { .. })) {
+                    stopped = blocks.iter().any(|b| matches!(b, Block::Marker { kind: MarkerKind::TurnCancelled, .. }));
+                }
                 for block in blocks {
                     match block {
                         Block::Text { text, .. } => {
@@ -213,6 +219,7 @@ pub fn build_pack(session: &Session, workspace: &str) -> ContextPack {
         recent,
         todos,
         files,
+        stopped,
         workspace: workspace.to_owned(),
         tokens: 0,
     };
@@ -233,6 +240,9 @@ pub fn pack_text(pack: &ContextPack, from: ProviderId) -> String {
         for (role, text) in &pack.recent {
             out.push_str(&format!("\n### {role}\n{text}\n"));
         }
+    }
+    if pack.stopped {
+        out.push_str("\nThe last reply was stopped before it finished: part of what it set out to do is not done.\n");
     }
     if !pack.todos.is_empty() {
         out.push_str("\n## Open todos\n");
@@ -361,8 +371,8 @@ pub fn carried_items(pack: &ContextPack) -> Vec<HandoffItem> {
             detail: Some(pack.summary_kind.label().to_owned()),
         },
         HandoffItem {
-            label: "Recent turns".to_owned(),
-            detail: Some(format!("{} verbatim", pack.recent.len())),
+            label: "Recent messages".to_owned(),
+            detail: Some(format!("{}, word for word", pack.recent.len())),
         },
         HandoffItem {
             label: "Open todos".to_owned(),
@@ -381,24 +391,24 @@ pub fn carried_items(pack: &ContextPack) -> Vec<HandoffItem> {
 pub fn lost_items() -> Vec<HandoffItem> {
     vec![
         HandoffItem {
-            label: "Tool call internals".to_owned(),
-            detail: Some("outputs and arguments stay behind".to_owned()),
+            label: "Tool output".to_owned(),
+            detail: Some("the new session can run things again".to_owned()),
         },
         HandoffItem {
             label: "Pending approvals".to_owned(),
             detail: Some("decide them before handing off".to_owned()),
         },
         HandoffItem {
-            label: "Provider memory".to_owned(),
-            detail: Some("each session starts unbriefed".to_owned()),
+            label: "The provider's own memory".to_owned(),
+            detail: Some("the new session starts without it".to_owned()),
         },
         HandoffItem {
             label: "Images".to_owned(),
-            detail: Some("the pack is text-only".to_owned()),
+            detail: Some("only text goes across".to_owned()),
         },
         HandoffItem {
-            label: "Reasoning traces".to_owned(),
-            detail: Some("conclusions only, not the trace".to_owned()),
+            label: "Reasoning".to_owned(),
+            detail: Some("what it concluded goes, not how".to_owned()),
         },
     ]
 }
@@ -846,9 +856,12 @@ fn handoff_card_id() -> String {
 }
 
 
-/// Records `call` as a touched file when it edited or wrote one.
+/// Records `call` as a touched file when it edited or wrote one: an edit
+/// that failed, was refused or was stopped at its approval touched nothing.
 fn push_touched(files: &mut Vec<String>, call: &aui_protocol::ToolCall) {
-    if !matches!(call.kind, aui_protocol::ToolKind::Edit | aui_protocol::ToolKind::Write) {
+    if !matches!(call.kind, aui_protocol::ToolKind::Edit | aui_protocol::ToolKind::Write)
+        || matches!(call.status, aui_protocol::ToolStatus::Error | aui_protocol::ToolStatus::Cancelled)
+    {
         return;
     }
     let target = call.target.trim();
@@ -1111,6 +1124,40 @@ mod tests {
         assert_eq!(pack.files, vec!["Edited src/lib.rs".to_owned(), "Wrote notes.md".to_owned()]);
     }
 
+    /// AT-O1: a turn stopped at an edit's card hands over neither that edit
+    /// as done nor its half of the work as finished.
+    #[test]
+    fn a_stopped_turn_says_so_and_claims_no_edit_that_never_ran() {
+        use aui_protocol::{Block as B, ToolBody, ToolKind, ToolStatus, Turn as T};
+        let call = |id: &str, target: &str, status: ToolStatus| B::ToolCall {
+            id: id.to_owned(),
+            kind: ToolKind::Edit,
+            verb: "Edited".to_owned(),
+            target: target.to_owned(),
+            status,
+            duration_ms: None,
+            diff_stat: None,
+            body: ToolBody::None,
+        };
+        let turn = |id: &str, blocks: Vec<B>| T::Assistant { id: id.to_owned(), blocks, meta: Default::default(), timestamp: None };
+        let mut session = Session::new("s", aui_protocol::Provider::Claude, "m", "/tmp/proj");
+        session.turns.push(turn(
+            "a1",
+            vec![
+                B::Text { text: "Now the import.".to_owned(), streaming: false },
+                call("c1", "src/filter.ts", ToolStatus::Success),
+                call("c2", "src/main.ts", ToolStatus::Cancelled),
+                call("c3", "src/style.css", ToolStatus::Error),
+                B::Marker { kind: MarkerKind::TurnCancelled, text: "Stopped".to_owned() },
+            ],
+        ));
+        let pack = build_pack(&session, "/tmp/proj");
+        assert_eq!(pack.files, vec!["Edited src/filter.ts".to_owned()]);
+        assert!(pack_text(&pack, ProviderId::ClaudeCode).contains("stopped before it finished"));
+        session.turns.push(turn("a2", vec![B::Text { text: "All done.".to_owned(), streaming: false }]));
+        assert!(!build_pack(&session, "/tmp/proj").stopped, "a later whole reply is not a stopped one");
+    }
+
     #[test]
     fn pack_holds_goal_todos_files_and_workspace() {
         use aui_protocol::{Block as B, Turn as T};
@@ -1264,7 +1311,7 @@ mod tests {
         assert!(pack.summary.contains("Decided Y"));
         let card = run.card();
         if let Block::Handoff { carried, .. } = card {
-            assert_eq!(carried[0].detail.as_deref(), Some("model summary"));
+            assert_eq!(carried[0].detail.as_deref(), Some("written by a small model"));
         } else {
             panic!("not a handoff card");
         }
@@ -1295,7 +1342,7 @@ mod tests {
         let waiting = run.card();
         if let Block::Handoff { carried, .. } = waiting {
             // The wait lives on the summary step now, never the carried row.
-            assert_eq!(carried[0].detail.as_deref(), Some("extractive summary"));
+            assert_eq!(carried[0].detail.as_deref(), Some("the opening of each early reply"));
         } else {
             panic!("not a handoff card");
         }
@@ -1305,7 +1352,7 @@ mod tests {
         assert_eq!(pack.summary_kind, SummaryKind::Extractive);
         let card = run.card();
         if let Block::Handoff { carried, .. } = card {
-            assert_eq!(carried[0].detail.as_deref(), Some("extractive summary"));
+            assert_eq!(carried[0].detail.as_deref(), Some("the opening of each early reply"));
         } else {
             panic!("not a handoff card");
         }
@@ -1391,6 +1438,7 @@ mod tests {
             recent: vec![("user".to_owned(), "hi".to_owned())],
             todos: Vec::new(),
             files: Vec::new(),
+            stopped: false,
             workspace: "/tmp/proj".to_owned(),
             tokens: 10,
             source_turns: 50,
@@ -1620,7 +1668,7 @@ mod tests {
         assert_eq!(pack.summary_kind, SummaryKind::Extractive, "a late answer changes nothing");
         let card = run.card();
         if let Block::Handoff { carried, .. } = card {
-            assert_eq!(carried[0].detail.as_deref(), Some("extractive summary"));
+            assert_eq!(carried[0].detail.as_deref(), Some("the opening of each early reply"));
         } else {
             panic!("not a handoff card");
         }
@@ -1654,6 +1702,7 @@ mod tests {
             recent: vec![("user".to_owned(), "é".repeat(1500))],
             todos: Vec::new(),
             files: Vec::new(),
+            stopped: false,
             workspace: "/tmp/proj".to_owned(),
             tokens: 10,
             source_turns: 50,

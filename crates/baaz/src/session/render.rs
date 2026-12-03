@@ -4376,7 +4376,7 @@ mod tests {
         );
         assert_eq!(
             cached_handoff_dividers(vc, &view),
-            vec!["Continued in Codex from Claude Code · gpt-5 · 2 turns carried".to_owned()],
+            vec!["Continued in Codex from Claude Code · gpt-5 · 2 messages carried".to_owned()],
             "the divider says what crossed over"
         );
         // The pack stays in the provider history: the fold still holds it,

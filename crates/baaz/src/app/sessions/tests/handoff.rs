@@ -442,7 +442,7 @@ fn a_late_summary_after_ack_leaves_the_extractive_pack(cx: &mut gpui::TestAppCon
             if let aui_protocol::Block::Handoff { carried, .. } = run.card() {
                 assert_eq!(
                     carried[0].detail.as_deref(),
-                    Some("extractive summary"),
+                    Some("the opening of each early reply"),
                     "the wait lives on the summary step now, never the carried row"
                 );
                 assert!(
@@ -479,7 +479,7 @@ fn a_late_summary_after_ack_leaves_the_extractive_pack(cx: &mut gpui::TestAppCon
             if let aui_protocol::Block::Handoff { carried, .. } = run.card() {
                 assert_eq!(
                     carried[0].detail.as_deref(),
-                    Some("extractive summary"),
+                    Some("the opening of each early reply"),
                     "the landed card names the extractive summary"
                 );
             } else {

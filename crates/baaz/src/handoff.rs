@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(run_steps(&waited)[1].detail.as_deref(), Some("0 s"));
         // …while the carried row still names the kind, never the wait.
         if let Block::Handoff { carried, .. } = waited.card() {
-            assert_eq!(carried[0].detail.as_deref(), Some("extractive summary"));
+            assert_eq!(carried[0].detail.as_deref(), Some("the opening of each early reply"));
         } else {
             panic!("not a handoff card");
         }

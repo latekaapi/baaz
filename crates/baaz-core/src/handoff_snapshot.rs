@@ -145,7 +145,7 @@ pub fn read_snapshot(destination: &str) -> Option<HandoffSnapshot> {
 
 /// The divider's text: "Continued in \<To> from \<From>", plus the
 /// destination model and the pack's verbatim turn count when they are known:
-/// "Continued in Codex from Claude Code · gpt-5 · 4 turns carried". A part
+/// "Continued in Codex from Claude Code · gpt-5 · 4 messages carried". A part
 /// this build does not have is omitted, never guessed. Semicolon-free by
 /// construction: a `;` inside a `send:` step would split the `--steps` list.
 pub fn divider_text(
@@ -163,7 +163,7 @@ pub fn divider_text(
         text.push_str(&format!(" · {}", model.replace(';', ",")));
     }
     if let Some(count) = turns_carried {
-        text.push_str(&format!(" · {count} {} carried", if count == 1 { "turn" } else { "turns" }));
+        text.push_str(&format!(" · {count} {} carried", if count == 1 { "message" } else { "messages" }));
     }
     text
 }
@@ -595,11 +595,11 @@ mod tests {
     fn the_divider_names_both_providers_the_model_and_the_carried_turns() {
         assert_eq!(
             divider_text(ProviderId::ClaudeCode, ProviderId::Codex, Some("gpt-5"), Some(4)),
-            "Continued in Codex from Claude Code · gpt-5 · 4 turns carried"
+            "Continued in Codex from Claude Code · gpt-5 · 4 messages carried"
         );
         assert_eq!(
             divider_text(ProviderId::Muse, ProviderId::ClaudeCode, None, Some(1)),
-            "Continued in Claude Code from Muse · 1 turn carried"
+            "Continued in Claude Code from Muse · 1 message carried"
         );
         assert_eq!(
             divider_text(ProviderId::Muse, ProviderId::Codex, Some("  "), None),
