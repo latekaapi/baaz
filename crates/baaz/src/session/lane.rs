@@ -515,7 +515,10 @@ impl SessionRuntime {
                             || kind == provider_claude_code::CONTROL_MODE_FALLBACK_CARD =>
                         {
                             if kind == provider_claude_code::CONTROL_MODE_FALLBACK_CARD {
-                                self.show_mode_notice(super::ModeNotice::LeftAuto, text, cx);
+                                // A reopen says nothing again (F-330).
+                                if !self.told_of_auto() {
+                                    self.show_mode_notice(super::ModeNotice::LeftAuto, text, cx);
+                                }
                             } else {
                                 self.set_banner(text, None, cx);
                             }
@@ -555,6 +558,11 @@ impl SessionRuntime {
                 self.note_steers_read(&deltas);
                 let deltas = self.reconcile_optimistic(deltas);
                 let deltas = self.split_steers(deltas, replaying);
+                // A history landing under the words of an open: it is a
+                // reopen, told when the model was picked (F-330).
+                if replaying && !self.told_of_auto() && self.mode_notice() == Some(super::ModeNotice::LeftAuto) {
+                    self.dismiss_mode_notice(cx);
+                }
                 let landed = self.store.apply_deltas(deltas);
                 if !landed.is_empty() {
                     self.restore_stopped_turns(cx);
@@ -4502,6 +4510,31 @@ mod tests {
         on(vc, &|rt, cx| rt.plain_banner("boom".to_owned(), cx));
         on(vc, &|rt, cx| rt.submit_on_provider("again".to_owned(), cx));
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None));
+    }
+
+    /// docs/90 F-330: a session reopened on a model without Auto stands in
+    /// Ask and says nothing again: the words hid what the reopen had to say.
+    #[gpui::test]
+    fn a_reopen_does_not_say_again_why_the_mode_left_auto(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::PermissionMode;
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::with_catalog(vec![provider::ModelSummary {
+            id: "haiku".into(),
+            label: "Haiku".into(),
+            active: true,
+            unavailable_modes: vec![PermissionMode::OnRequest],
+            ..Default::default()
+        }]);
+        let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+        let said = Turn::User { id: "u-1".into(), text: "before".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".into()), deltas: vec![Delta::TurnStarted { turn: said }] }).expect("lane open");
+        tx.unbounded_send(provider::ProviderEvent::ApprovalModeChanged { session_id: "s-1".into(), mode: PermissionMode::OnRequest }).expect("lane open");
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert_eq!((rt.mode_label(), rt.banner_text()), ("Ask", None));
+        });
     }
 
     /// docs/90 11.5 (F-114): a mode picked while a turn runs says it counts

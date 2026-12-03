@@ -1321,6 +1321,10 @@ pub struct LiveRun {
     pub verb: String,
     /// What the current call works on.
     pub target: String,
+    /// Whether the current call is a command, whose target is drawn as it
+    /// is; another's path reads relative to the session's folder, as on its
+    /// settled card ([`display_path`]).
+    pub command: bool,
     /// Calls before the current one in the run.
     pub earlier: usize,
     /// The run's wall-clock time, saturating at the frame's clock.
@@ -1555,6 +1559,7 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
             blocks: blocks_taken,
             verb,
             target,
+            command: matches!(speaker.kind, ToolKind::Shell),
             elapsed_ms: run_ms,
             running,
             waiting: speaker.status == ToolStatus::Pending,
@@ -2107,7 +2112,8 @@ fn live_run_row(turn_id: &str, run: &LiveRun, tail: Option<String>, open: bool, 
     let id = ElementId::from(SharedString::from(format!("{turn_id}:live:{start}")));
     let toggle = folds.toggle.clone();
     let key = live_key(turn_id, start);
-    live_activity_row(id, run.verb.clone(), run.target.clone(), run.earlier, run.elapsed_ms)
+    let target = if run.command { run.target.clone() } else { display_path(&run.target, &folds.workspace_root, &home_dir()) };
+    live_activity_row(id, run.verb.clone(), target, run.earlier, run.elapsed_ms)
         .running(run.running)
         .waiting(run.waiting)
         .tail(tail.map(SharedString::from))

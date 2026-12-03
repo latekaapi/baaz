@@ -879,7 +879,7 @@ impl SessionRuntime {
         // [`Self::restarts_on_model`]).
         if self.restarts_on_model(model_id) {
             self.apply_model_selected(model_id, cx);
-            self.leave_auto_if_unsupported(cx);
+            self.leave_auto_on(true, cx);
             cx.emit(SessionEvent::RestartOnModel { model: model_id.to_owned() });
             return;
         }
@@ -889,7 +889,7 @@ impl SessionRuntime {
         if let Some(queue) = self.start_queue() {
             queue.model = Some(model_id.to_owned());
             self.apply_model_selected(model_id, cx);
-            self.leave_auto_if_unsupported(cx);
+            self.leave_auto_on(true, cx);
             return;
         }
         let command = ProviderCommand::SelectModel {
@@ -905,7 +905,7 @@ impl SessionRuntime {
         // outbox for whoever attaches.
         if self.read_only {
             self.external_outbox.push(command);
-            self.leave_auto_if_unsupported(cx);
+            self.leave_auto_on(true, cx);
             return;
         }
         let picked = model_id.to_owned();
@@ -928,7 +928,7 @@ impl SessionRuntime {
                 this.report_provider_error(&error, cx);
             }
         });
-        self.leave_auto_if_unsupported(cx);
+        self.leave_auto_on(true, cx);
     }
 
     /// A model pick onto a model the catalog says cannot run Auto, made
@@ -944,8 +944,19 @@ impl SessionRuntime {
     /// Also run wherever the chip's model or mode can come to rest on such
     /// a pair without a pick: a catalog folding in (the child's own word on
     /// which models lack Auto), and the provider reporting Auto (a launch
-    /// or resume in Auto on a remembered model).
+    /// or resume in Auto on a remembered model). A session reopened like
+    /// that was told when its model was picked: the mode moves without the
+    /// words, which stood there again at each open (docs/90 F-330).
     pub(super) fn leave_auto_if_unsupported(&mut self, cx: &mut Context<Self>) {
+        self.leave_auto_on(false, cx);
+    }
+
+    /// Whether this session was told why its mode left Auto: it has turns.
+    pub(super) fn told_of_auto(&self) -> bool {
+        self.session().is_some_and(|session| !session.turns.is_empty())
+    }
+
+    fn leave_auto_on(&mut self, picked: bool, cx: &mut Context<Self>) {
         let limited = self.provider_kind().has(provider::ProviderTrait::ModelsLimitModes)
             && self.mode_unavailable(PermissionMode::OnRequest).is_some();
         if !limited && self.mode_notice() == Some(ModeNotice::LeftAuto) {
@@ -960,7 +971,9 @@ impl SessionRuntime {
             self.model_label_for(&self.model_id()),
             self.provider_kind().label()
         );
-        self.show_mode_notice(ModeNotice::LeftAuto, &text, cx);
+        if picked || !self.told_of_auto() {
+            self.show_mode_notice(ModeNotice::LeftAuto, &text, cx);
+        }
         if let Some(queue) = self.start_queue() {
             queue.mode = Some(ask);
             cx.emit(RuntimeEvent::MenusStale);
