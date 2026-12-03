@@ -63,7 +63,7 @@ pub(in crate::app) fn lane_restore(
         Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
         None => std::env::remove_var("BAAZ_STATE_DIR"),
     }
-    drop(guard);
+    crate::store::hold_test_env_until_the_test_ends(guard);
 }
 
 /// A connected scripted provider through the [`crate::providers::Registry`]

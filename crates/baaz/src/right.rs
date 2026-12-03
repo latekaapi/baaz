@@ -12,23 +12,17 @@
 //! [`complete_file_preview`]. Every other action button is inert by owner
 //! decision and says so through [`inert`].
 
-use aui::util::ScrollAxisLock as _;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use aui::data::button;
-use aui::transcript::code_block;
-use aui::workbench::{
-    doc_pane, file_card, file_tree, ArtifactKind, DocBlock, DocPage, FileNode,
-    FileTreeAction, GitBadge,
-};
+use aui::workbench::{FileNode, GitBadge};
 use aui_icons::{FileType, IconName};
 use aui_protocol::{ChangeKind, Diff, DiffKind, DiffLine, FileChange, Hunk};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, ScrollHandle, SharedString,
-    WeakEntity, Window,
+    div, prelude::*, px, AnyElement, Context, Entity, ScrollHandle, SharedString,
+    Window,
 };
 use gpui_kit::base::{h_flex, v_flex};
 
@@ -48,9 +42,6 @@ const SKIP_DIRS: [&str; 3] = [".git", "target", "node_modules"];
 /// A preview reads at most this much: anything larger gets the summary card
 /// with Open / Reveal instead of its bytes.
 pub(crate) const PREVIEW_MAX_BYTES: u64 = 1024 * 1024;
-/// How many markdown blocks the `.md` preview builds before stopping: a
-/// 1 MB note must not turn into ten thousand elements.
-const PREVIEW_MD_BLOCKS_CAP: usize = 300;
 
 #[cfg(feature = "probe")]
 #[cfg(test)]
@@ -269,6 +260,8 @@ pub(crate) struct RightCache {
     pub gap_lines: HashMap<(String, usize), std::sync::Arc<Vec<String>>>,
     /// D6: the Changes screen's commit box, PR and form state.
     pub changes: crate::right_changes::ChangesUi,
+    /// The Changes state of the projects not shown, as each was left.
+    pub changes_parked: HashMap<PathBuf, crate::right_changes::ChangesUi>,
     /// Bumped each time a landed snapshot's working tree differs from the
     /// last: what the This session scope follows (docs/82 6.3).
     pub git_generation: u64,
@@ -560,41 +553,6 @@ pub(crate) fn read_snapshot_for_cached(
     }
 }
 
-/// Render the right pane for `kind` from the already-read [`RightCache`].
-///
-/// This function never reads the pane entity itself — `render` runs while
-/// the pane is borrowed for update, so `cx.entity().read(cx)` would panic —
-/// and never touches a subprocess or the filesystem either. The project and
-/// the cache arrive as arguments (the project from the in-memory current
-/// project, which the old path re-resolved from the projects store on disk
-/// every frame); toasts travel through a weak handle the action closures
-/// upgrade at click time, when no borrow is held. An empty cache for the
-/// current kind draws the pane's loading state — never a blocking fill.
-/// What the Browser arm draws when there is no live webview (B7): the
-/// loading placeholder only while the pane stands open; the closed marker
-/// once it stands closed — never the loading placeholder on close.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BrowserPlaceholder {
-    /// The live page.
-    Page,
-    /// The pane is open and the webview is still attaching.
-    Loading,
-    /// The pane is closed: no page, no placeholder flash.
-    Closed,
-}
-
-/// Pick the [`BrowserPlaceholder`] for `pane_open` and whether the frame
-/// has a live webview. Pure so tests pin the close rule directly.
-pub(crate) fn browser_placeholder_for(pane_open: bool, has_webview: bool) -> BrowserPlaceholder {
-    if has_webview {
-        BrowserPlaceholder::Page
-    } else if pane_open {
-        BrowserPlaceholder::Loading
-    } else {
-        BrowserPlaceholder::Closed
-    }
-}
-
 /// What [`render`] needs for the Browser kind: the live page when one
 /// exists, and the window the pane's screens animate on.
 pub(crate) struct BrowserPane<'a> {
@@ -605,67 +563,6 @@ pub(crate) struct BrowserPane<'a> {
     /// What the Page's nav row offers for the tab it shows (docs/82 8.3):
     /// Send page to session, Keep this tab — only where they work.
     pub offers: aui::workbench::PageNavExtras,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn render(
-    kind: RightKind,
-    cache: &RightCache,
-    project: Option<(PathBuf, String)>,
-    own: &crate::right_scopes::OwnFiles,
-    browser: BrowserPane<'_>,
-    terminal: &Entity<crate::terminal::TerminalDock>,
-    pane_open: bool,
-    width: f32,
-    agent: &str,
-    base_menu: bool,
-    cx: &mut Context<RightPane>,
-) -> AnyElement {
-    let pane = cx.weak_entity();
-    match kind {
-        RightKind::Browser => match browser_placeholder_for(pane_open, browser.state.is_some()) {
-            BrowserPlaceholder::Page => browser_pane(
-                browser.state.expect("has_webview means Some"),
-                cx,
-            ),
-            BrowserPlaceholder::Loading => loading_state(
-                "right-browser-loading",
-                "Page",
-                "Opening the page",
-                "The webview is being attached.",
-            ),
-            BrowserPlaceholder::Closed => closed_browser_state(),
-        },
-        RightKind::Changes => match project {
-            Some((root, _)) => crate::right_changes::changes_screen(cache, &root, cache.git_for(&root), own, width, agent, base_menu, browser.window, cx).1,
-            None => empty_state("right-changes-empty", "Changes", "No project is open", "Open or adopt a project and its uncommitted changes will be listed here."),
-        },
-        RightKind::Files => {
-            match project {
-                Some((root, name)) => match cache.files_for(&root) {
-                    None => loading_state(
-                        "right-files-loading",
-                        "Files",
-                        "Loading files",
-                        "The pane re-reads the project in the background and fills in on its own.",
-                    ),
-                    Some((nodes, truncated)) => {
-                        let selected = cache.selected_for(&root);
-                        let nodes = decorate_nodes(mark_selected(nodes, selected.as_deref()), cache.git_for(&root).flatten().as_ref());
-                        files_pane_from(&nodes, truncated, &name, &root, cache, pane)
-                    }
-                },
-                None => empty_state(
-                    "right-files-empty",
-                    "Files",
-                    "No project is open",
-                    "Open or adopt a project to browse its files here.",
-                ),
-            }
-        }
-        RightKind::Terminal => terminal.update(cx, |dock, cx| dock.pane_screen("right-terminal", &mut None, browser.window, cx)),
-        RightKind::Tasks => crate::right_tasks::tasks_body(&cache.tasks, cx),
-    }
 }
 
 /// The screen's place on the strip (D6): Changes 0, Files 1, Page 2,
@@ -953,9 +850,15 @@ impl RightPane {
         source: bool,
         cx: &mut Context<Self>,
     ) {
-        mark_file_preview_loading(&mut self.cache, root, id, highlight, source);
+        let moved = !source && move_document_band(&mut self.cache, root, id, highlight.as_ref());
+        if !moved {
+            mark_file_preview_loading(&mut self.cache, root, id, highlight, source);
+        }
         cx.emit(crate::right_pane::RightPaneEvent::Persist);
         cx.notify();
+        if moved {
+            return;
+        }
         let root = root.to_path_buf();
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
@@ -1136,87 +1039,6 @@ pub(crate) fn agent_open_flips_visible_pane(active: Option<&str>, session_id: &s
     active == Some(session_id)
 }
 
-/// Select `id` for `root` from the tree's action closure, which only holds
-/// `&mut App`: upgrade the weak [`RightPane`] and run the preview through it.
-/// Silent when the window is already gone.
-pub(crate) fn select_file_preview(
-    pane: WeakEntity<RightPane>,
-    root: PathBuf,
-    id: String,
-    cx: &mut App,
-) {
-    let _ = pane.update(cx, |this, cx| this.begin_file_preview_for(&root, &id, cx));
-}
-
-/// Open `path` in its default app: a file in its editor or viewer, a
-/// folder in Finder. Only an existing path opens — never executed, never
-/// created — through the OS dispatch.
-fn open_path(path: &Path, cx: &mut App) {
-    if std::fs::metadata(path).is_ok() {
-        cx.open_with_system(path);
-    }
-}
-
-/// Select `path` in Finder: the card's "Reveal in Finder" control. A
-/// missing path does nothing.
-fn reveal_in_finder(path: &Path) {
-    use std::ffi::OsStr;
-    if std::fs::metadata(path).is_ok() {
-        let _ = crate::system_open::open_detached([OsStr::new("-R"), path.as_os_str()]);
-    }
-}
-
-/// The transient placeholder while the background re-read is still out: the
-/// same shape as [`empty_state`], under its own ids so it can never collide
-/// with a baselined settled state.
-fn loading_state(
-    id: &'static str,
-    pane: &'static str,
-    heading: &'static str,
-    detail: &'static str,
-) -> AnyElement {
-    empty_state(id, pane, heading, detail)
-}
-
-/// The closed Page (B7): the last page snapshot stays in the
-/// native view while the column slides out, so gpui draws this still
-/// marker underneath — never the "Opening the page" loading placeholder.
-/// Carries the same role and label as every pane state.
-fn closed_browser_state() -> AnyElement {
-    empty_state(
-        "right-browser-closed",
-        "Page",
-        "Page",
-        "The Page is closed.",
-    )
-}
-
-/// A labelled placeholder: never a blank pane, always a role and a label.
-fn empty_state(
-    id: &'static str,
-    pane: &'static str,
-    heading: &'static str,
-    detail: &'static str,
-) -> AnyElement {
-    v_flex()
-        .id(id)
-        .role(gpui::Role::Group)
-        .aria_label(pane)
-        .size_full()
-        .p(px(16.0))
-        .gap(px(8.0))
-        .child(div().child(heading))
-        .child(
-            div()
-                .id((ElementId::from(id), "detail"))
-                .role(gpui::Role::Label)
-                .aria_label(format!("{pane} detail"))
-                .child(detail),
-        )
-        .into_any_element()
-}
-
-// ── the inert-action path ────────────────────────────────────────────────
 
 /// B8c: whether a working-tree path is one of the session's edited paths: an
 /// exact match, or the edit target made relative to `root` matching exactly
@@ -1284,27 +1106,6 @@ pub(crate) fn changes_sections(files: &[FileChange], own: &crate::right_scopes::
     let (agent, rest) = partition_session_files(files, &own.agent, root);
     let (also, other) = partition_session_files(&rest, &own.also, root);
     (agent, also, other)
-}
-
-/// One handler per component, each a thin call to [`inert`] — except the
-/// Files pane's, which wires `Refresh`, `Toggle` and `Select` to the real
-/// views and leaves only `Search` inert. Factored as named functions (rather
-/// than inline closures) so tests can invoke the exact handler the pane
-/// wires up.
-fn files_handler(
-    pane: WeakEntity<RightPane>,
-    root: PathBuf,
-) -> impl Fn(&FileTreeAction, &mut Window, &mut App) + 'static {
-    move |action, _window, cx| match action {
-        FileTreeAction::Toggle(id) => {
-            let id = id.to_string();
-            let root = root.clone();
-            let _ = pane.update(cx, |this, cx| this.toggle_files_dir(&root, &id, cx));
-        }
-        FileTreeAction::Select(id) => {
-            select_file_preview(pane.clone(), root.clone(), id.to_string(), cx);
-        }
-    }
 }
 
 // ── read-only git ────────────────────────────────────────────────────────
@@ -2006,12 +1807,30 @@ pub(crate) fn probe_file_preview(path: &Path) -> PreviewProbe {
     PreviewProbe::File(size, mtime, std::fs::read(path).ok())
 }
 
+/// Go to other lines of the document already open and rendered, reading
+/// nothing again (the pane re-reads an open file that changes). Returns
+/// whether `id` was that document and lines were asked for.
+fn move_document_band(cache: &mut RightCache, root: &Path, id: &str, highlight: Option<&std::ops::Range<u32>>) -> bool {
+    let Some(band) = highlight else { return false };
+    let Some(preview) = cache.previews.get_mut(root) else { return false };
+    let PreviewContent::Markdown { text } = &preview.content else { return false };
+    // Lines no block holds open the source, which the full open does.
+    if preview.path != id || preview.source || markdown_block(text, band.start).is_none() {
+        return false;
+    }
+    preview.highlight = Some(band.clone());
+    cache.files_ui.md_band_scrolled.set(false);
+    true
+}
+
 /// Select `id` and show it loading, touching no file: the UI-thread half of
 /// a preview open.
 pub(crate) fn mark_file_preview_loading(cache: &mut RightCache, root: &Path, id: &str, highlight: Option<std::ops::Range<u32>>, source: bool) {
     let name = id.rsplit('/').next().unwrap_or(id).to_string();
     // A fresh open scrolls a rendered preview to its band once (8.3).
     cache.files_ui.md_band_scrolled.set(false);
+    // Another document starts at its top, not where the last one was left.
+    cache.files_ui.md_scroll.set_offset(gpui::Point::default());
     cache.selected.insert(root.to_path_buf(), id.to_string());
     cache.previews.insert(
         root.to_path_buf(),
@@ -2237,248 +2056,9 @@ fn friendly_size(size: u64) -> String {
     }
 }
 
-/// The `.md` bytes as document blocks: `#`-led lines become headings,
-/// blank-line-separated runs become paragraphs, capped at
-/// [`PREVIEW_MD_BLOCKS_CAP`] so a huge note stays a pane, not a freeze.
-fn markdown_blocks(text: &str) -> Vec<DocBlock> {
-    let mut blocks = Vec::new();
-    let mut paragraph = String::new();
-    let push_paragraph = |paragraph: &mut String, blocks: &mut Vec<DocBlock>| {
-        let trimmed = paragraph.trim();
-        if !trimmed.is_empty() && blocks.len() < PREVIEW_MD_BLOCKS_CAP {
-            blocks.push(DocBlock::text(trimmed.to_string()));
-        }
-        paragraph.clear();
-    };
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            push_paragraph(&mut paragraph, &mut blocks);
-            continue;
-        }
-        let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-        if hashes > 0 && hashes <= 3 && trimmed[hashes..].starts_with(' ') {
-            push_paragraph(&mut paragraph, &mut blocks);
-            if blocks.len() < PREVIEW_MD_BLOCKS_CAP {
-                blocks.push(DocBlock::heading(
-                    hashes as u8,
-                    trimmed[hashes + 1..].trim().to_string(),
-                ));
-            }
-            continue;
-        }
-        if !paragraph.is_empty() {
-            paragraph.push('\n');
-        }
-        paragraph.push_str(trimmed);
-    }
-    push_paragraph(&mut paragraph, &mut blocks);
-    if blocks.is_empty() {
-        blocks.push(DocBlock::text("(empty note)"));
-    }
-    blocks
-}
-
 // ── the unified-diff parser ──────────────────────────────────────────────
 
 // ── the four panes ───────────────────────────────────────────────────
-
-/// The file tree, real: one level of the project root plus a level per open
-/// directory, already read by the refresh path. Header names the project's
-/// directory; the footer counts the nodes and names the cap. `Refresh`
-/// re-reads through [`refresh_files`], `Toggle` flips expansion,
-/// `Select` previews the file — only `Search` stays inert through
-/// [`files_handler`]. While a file is selected the pane previews it instead
-/// of the tree, with a header carrying the file name, a back control and
-/// an Open control.
-fn files_pane_from(
-    nodes: &[FileNode],
-    truncated: bool,
-    name: &str,
-    root: &Path,
-    cache: &RightCache,
-    pane: WeakEntity<RightPane>,
-) -> AnyElement {
-    if let Some(preview) = cache.preview_for(root) {
-        return file_preview_pane(&preview, root, cache, pane);
-    }
-    let count = nodes.len();
-    let footer = if truncated {
-        format!("{count} shown — capped at the first {FILE_WALK_CAP} entries")
-    } else if count == 1 {
-        "1 file or folder".to_string()
-    } else {
-        format!("{count} files and folders")
-    };
-    let handler = files_handler(pane, root.to_path_buf());
-    // Flush: these are panes and stacked panels, not cards floating on a
-    // surface. Their own rounded border inside a column that already has
-    // edges is what the owner saw as "extra borders and rounded corners".
-    // A B9 reveal scrolls its row into view through the library's
-    // `scroll_to` (unknown ids are ignored there).
-    let _ = (name, footer);
-    let mut tree = file_tree("right-files", nodes.to_vec()).flush();
-    if let Some((reveal, token)) = cache.reveal.get(root) {
-        tree = tree.scroll_to(reveal.clone()).scroll_token(*token);
-    }
-    let tree = tree.on_action(move |action, window, cx| handler(action, window, cx));
-    let scroll = cache.files_scroll_for(root);
-    v_flex()
-        .id("right-files-pane")
-        .role(gpui::Role::Group)
-        .aria_label("Files")
-        .size_full()
-        .overflow_y_scroll()
-        .scroll_axis_locked()
-        .track_scroll(&scroll)
-        .child(tree)
-        .into_any_element()
-}
-
-/// The preview half of the Files pane: a header naming the file with a
-/// back control and an Open control, then the file itself — a `doc_pane`
-/// for `.md`, a `code_block` for other text, a `file_card` with Open and
-/// Reveal in Finder for binary or oversized files. Every control carries
-/// its role and label; no action here toasts.
-fn file_preview_pane(
-    preview: &FilePreview,
-    root: &Path,
-    cache: &RightCache,
-    pane: WeakEntity<RightPane>,
-) -> AnyElement {
-    let path = root.join(&preview.path);
-    let back_pane = pane.clone();
-    let back_root = root.to_path_buf();
-    let open_target = path.clone();
-    let back = button("right-file-back", "Back")
-        .accessibility_label("Back to files")
-        .on_click(move |_, _, cx| {
-            let _ = back_pane.update(cx, |this, cx| {
-                this.close_file_preview_for(&back_root, cx);
-            });
-        });
-    let open = button("right-file-open", "Open")
-        .accessibility_label(format!("Open {} in its default app", preview.name))
-        .on_click(move |_, _, cx| open_path(&open_target, cx));
-    let header = h_flex()
-        .id("right-file-header")
-        .role(gpui::Role::Group)
-        .aria_label(format!("Previewing {}", preview.name))
-        .w_full()
-        .flex_none()
-        .items_center()
-        .gap(px(8.0))
-        .p(px(8.0))
-        .child(back)
-        .child(
-            div()
-                .id("right-file-name")
-                .role(gpui::Role::Label)
-                .aria_label(format!("Previewing {}", preview.name))
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .child(preview.name.clone()),
-        )
-        .child(open);
-    let body: AnyElement = match &preview.content {
-        PreviewContent::Loading => div()
-            .id("right-file-loading")
-            .role(gpui::Role::Label)
-            .aria_label(format!("Loading {}", preview.name))
-            .p(px(16.0))
-            .child(format!("Loading {}…", preview.name))
-            .into_any_element(),
-        PreviewContent::Text { language, code } => {
-            let mut block = code_block("right-file-code", preview.path.clone(), code.clone())
-                .language(language.clone())
-                // The preview is the pane's own scroller: a long file
-                // virtualises against the pane's height (L6 fill mode).
-                .fill(true);
-            // A B9 link band: highlight the linked lines and start the
-            // list there (the library starts at the highlight when no
-            // explicit scroll line rides along, so the start doubles).
-            if let Some(range) = preview.highlight.clone() {
-                block = block
-                    .highlight_lines(range.clone())
-                    .scroll_to_line(range.start);
-            }
-            block.into_any_element()
-        }
-        PreviewContent::Markdown { text } => {
-            let page = DocPage::new(
-                preview.name.clone(),
-                preview.path.clone(),
-                markdown_blocks(text),
-            );
-            doc_pane("right-file-doc", page).into_any_element()
-        }
-        PreviewContent::Card { meta } => {
-            let kind = if is_markdown(&preview.name) {
-                ArtifactKind::Note
-            } else if is_image(&preview.name) {
-                ArtifactKind::Image
-            } else if preview.language != "text" {
-                ArtifactKind::Code
-            } else {
-                ArtifactKind::Other
-            };
-            let open_target = path.clone();
-            let reveal_path = path.clone();
-            file_card("right-file-card", preview.name.clone())
-                .kind(kind)
-                .meta(meta.clone())
-                .action("open", "Open")
-                .action("reveal", "Reveal in Finder")
-                .on_action(move |action, _, cx| {
-                    if action.as_ref() == "open" {
-                        open_path(&open_target, cx);
-                    } else if action.as_ref() == "reveal" {
-                        reveal_in_finder(&reveal_path);
-                    }
-                })
-                .into_any_element()
-        }
-    };
-    let scroll = cache.files_scroll_for(root);
-    v_flex()
-        .id("right-files-pane")
-        .role(gpui::Role::Group)
-        .aria_label(format!("File preview: {}", preview.name))
-        .size_full()
-        .overflow_y_scroll()
-        .scroll_axis_locked()
-        .track_scroll(&scroll)
-        .child(header)
-        .child(body)
-        .into_any_element()
-}
-
-/// The browser pane (Z7a): the library's `webview_pane` for the active
-/// session's [`WebviewState`](aui_webview::WebviewState) — nav row, page and
-/// annotations panel — over role Group labelled "Page". The nav controls
-/// come labelled from the library. Intents forward to the harness: out as
-/// [`RightPaneEvent::BrowserIntent`](crate::right_pane::RightPaneEvent), into
-/// [`Harness::handle_browser_intent`] — screenshots and annotations land in
-/// the composer on screen, else the session the person picks (docs/82
-/// 8.2); Console toasts.
-fn browser_pane(
-    state: &Entity<aui_webview::WebviewState>,
-    cx: &mut Context<RightPane>,
-) -> AnyElement {
-    let weak = cx.weak_entity();
-    let pane =
-        aui_webview::webview_pane("right-browser", state).on_intent(move |intent, _window, cx| {
-            let _ = weak.update(cx, |_, cx| cx.emit(crate::right_pane::RightPaneEvent::BrowserIntent(intent)));
-        });
-    let column = v_flex()
-        .id("right-browser-pane")
-        .role(gpui::Role::Group)
-        .aria_label("Page")
-        .size_full();
-    // D6: the session has one page — no tab strip in the pane.
-    column.child(pane).into_any_element()
-}
 
 #[cfg(feature = "probe")]
 #[cfg(test)]
@@ -2502,35 +2082,6 @@ mod tests {
         assert!(super::agent_open_flips_visible_pane(Some("a"), "a"));
         assert!(!super::agent_open_flips_visible_pane(Some("a"), "b"));
         assert!(!super::agent_open_flips_visible_pane(None, "b"));
-    }
-
-    #[test]
-    fn closing_the_browser_never_draws_the_loading_placeholder() {
-        // B7: without a live webview the open pane shows the loading
-        // placeholder while attaching — but a closed pane never does.
-        // The live page (or its snapshot) owns the close; the placeholder
-        // would flash over it while sliding out.
-        use super::{browser_placeholder_for, BrowserPlaceholder};
-        assert_eq!(
-            browser_placeholder_for(true, true),
-            BrowserPlaceholder::Page,
-            "an open pane with a webview shows the page"
-        );
-        assert_eq!(
-            browser_placeholder_for(false, true),
-            BrowserPlaceholder::Page,
-            "a closing pane keeps its live webview — the snapshot slides out, not a placeholder"
-        );
-        assert_eq!(
-            browser_placeholder_for(true, false),
-            BrowserPlaceholder::Loading,
-            "an open pane still attaching shows the loading placeholder"
-        );
-        assert_eq!(
-            browser_placeholder_for(false, false),
-            BrowserPlaceholder::Closed,
-            "a closed pane with no webview draws the closed marker, never the loading placeholder"
-        );
     }
 
     use super::*;
@@ -2908,15 +2459,6 @@ mod tests {
             "unexpected content: {:?}",
             preview.content
         );
-        let blocks = markdown_blocks(match &preview.content {
-            PreviewContent::Markdown { text } => text,
-            other => panic!("expected markdown, got {other:?}"),
-        });
-        assert!(
-            matches!(blocks[0], DocBlock::Heading { level: 1, .. }),
-            "first block: {:?}",
-            blocks[0]
-        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3133,18 +2675,11 @@ mod tests {
         let root = vc
             .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
             .expect("the hermetic workspace is adopted at boot");
-        vc.update(|window, cx| {
-            let handle = files_handler(baaz.read(cx).right_pane.downgrade(), root.clone());
-            handle(
-                &FileTreeAction::Select(SharedString::from("note.md")),
-                window,
-                cx,
-            );
-            handle(
-                &FileTreeAction::Toggle(SharedString::from("sub")),
-                window,
-                cx,
-            );
+        vc.update(|_, cx| {
+            baaz.read(cx).right_pane.clone().update(cx, |pane, cx| {
+                pane.begin_file_preview_for(&root, "note.md", cx);
+                pane.toggle_files_dir(&root, "sub", cx);
+            })
         });
         vc.run_until_parked();
         // Select opened the markdown preview (bytes land off the click),
@@ -3296,9 +2831,7 @@ mod tests {
         vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.show_right(crate::layout::RightKind::Files, cx)));
         vc.run_until_parked();
         let root = vc.update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root)).expect("the hermetic workspace is adopted at boot");
-        vc.update(|window, cx| {
-            files_handler(baaz.read(cx).right_pane.downgrade(), root.clone())(&FileTreeAction::Select(SharedString::from("long.py")), window, cx);
-        });
+        vc.update(|_, cx| baaz.read(cx).right_pane.clone().update(cx, |pane, cx| pane.begin_file_preview_for(&root, "long.py", cx)));
         vc.run_until_parked();
         assert!(vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).code_preview_open()), "a .py file previews as code");
         assert!(vc.update(|_, cx| crate::layout::Layout::get(cx).code_wrap), "wrapping is on by default");

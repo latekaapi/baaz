@@ -94,6 +94,8 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
     let waiting = folder_ask(&baaz, vc, &lead, &root, &source);
     vc.update(|_, cx| page.update(cx, |page, cx| page.close_skills_dialog(cx)));
     assert_eq!(reply(&waiting)["result"]["declined"], true);
+    vc.run_until_parked();
+    assert!(!vc.update(|_, cx| baaz.read(cx).skills_open(cx)), "back on the session (F-311)");
     // Another session's agent never takes the screen.
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.leave_skills(cx)));
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Work", "title": "other"})));

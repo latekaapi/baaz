@@ -91,6 +91,10 @@ pub struct Target {
     pub form_has_card: bool,
     /// Its form posts to another origin.
     pub cross_origin_post: bool,
+    /// Space presses it: a button, a link, a tick box.
+    pub pressable: bool,
+    /// What Enter in it presses: its form's own submit button.
+    pub submits_with: String,
 }
 
 fn has_word(text: &str, words: &[&str]) -> bool {
@@ -134,7 +138,14 @@ pub const INSPECT_FUNCTION: &str = r#"function () {
   if (form && (form.method || '').toLowerCase() === 'post' && form.action) {
     try { cross = new URL(form.action, location.href).origin !== location.origin; } catch (e) {}
   }
+  const word = (b) => ((b.getAttribute && b.getAttribute('aria-label')) || b.innerText || b.value || 'Submit').slice(0, 300);
+  // A text area's Enter is a new line; every other field's presses the
+  // form's first submit button.
+  const button = form && el.tagName !== 'TEXTAREA'
+    ? fields.find((f) => (f.type === 'submit' || f.type === 'image') && !f.disabled) : null;
   return {
+    pressable: !!(el.matches && el.matches('button, a[href], summary, input[type=submit], input[type=button], input[type=image], input[type=reset], input[type=checkbox], input[type=radio], [role=button], [role=link], [role=menuitem], [role=checkbox], [role=switch]')),
+    submits_with: button ? word(button) : '',
     name: ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('value'))) || el.innerText || el.value || el.title || '').slice(0, 300),
     input_type: (el.type || '').toLowerCase(),
     in_form: !!form,
@@ -156,6 +167,8 @@ pub fn target_from(value: &Value, snapshot_name: &str) -> Target {
         form_has_password: flag("form_has_password"),
         form_has_card: flag("form_has_card"),
         cross_origin_post: flag("cross_origin_post"),
+        pressable: flag("pressable"),
+        submits_with: text("submits_with"),
     }
 }
 

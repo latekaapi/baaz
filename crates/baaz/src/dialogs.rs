@@ -532,16 +532,16 @@ impl Harness {
     /// folder… does nothing": the select line says the row fired, the entry
     /// line says the panel was asked for, and the resolution line says what
     /// the panel answered. They stay because this will regress.
-    pub(crate) fn choose_project_folder(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn choose_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::baaz_log!("choose_project_folder: opening the folder panel");
         let paths = crate::file_panel::pick_paths(false, true, true, Some("Add"), cx);
-        self.tasks.push(cx.spawn(async move |this, cx| {
+        self.tasks.push(cx.spawn_in(window, async move |this, cx| {
             let Some(roots) = paths.await.filter(|paths| !paths.is_empty()) else {
                 crate::baaz_log!("choose_project_folder: panel cancelled");
                 return;
             };
             crate::baaz_log!("choose_project_folder: panel chose {}", roots.len());
-            let _ = this.update(cx, |this, cx| this.adopt_dropped(roots, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.adopt_dropped(roots, window, cx));
         }));
     }
 
@@ -576,10 +576,11 @@ impl Harness {
             }
             PaletteKind::Resume => self.resume(id.to_string(), window, cx),
             // Picking a project starts a session there (and makes it
-            // current); adopting a folder only adopts — it never starts one.
+            // current); so does the one folder chosen or dropped. A folder from
+            // "Folders you worked in" is only adopted: its sessions are there.
             PaletteKind::Projects => {
                 if id.as_ref() == "choose" {
-                    self.choose_project_folder(cx);
+                    self.choose_project_folder(window, cx);
                 } else if let Some(project) = id.strip_prefix("p:") {
                     self.new_session_in(Some(project.to_owned()), window, cx);
                 } else if let Some(root) = id.strip_prefix("a:") {
@@ -2189,17 +2190,26 @@ mod tests {
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_group(id.clone(), cx)));
         let again = vc.update(|_, cx| baaz.update(cx, |h, cx| h.adopt_root(&new, cx)));
         assert_eq!((again, groups(vc)), (id.clone(), all(true)));
-        // A folder added beside an open session leaves that session its own
+        // Folders added beside an open session leave that session its own
         // (F-213): its panes read the current project.
-        let beside = dir("beside");
-        let current = vc.update(|_, cx| {
+        let (beside, third) = (dir("beside"), dir("third"));
+        let current = vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 assert!(h.active.is_some());
-                h.adopt_dropped(vec![beside.clone()], cx);
+                h.adopt_dropped(vec![beside.clone(), third.clone()], window, cx);
                 h.current_project_id()
             })
         });
         assert_eq!(current, Some(id));
+        // One folder is added to work in: a new session opens there (F-301).
+        let alone = dir("alone");
+        let current = vc.update(|window, cx| {
+            baaz.update(cx, |h, cx| {
+                h.adopt_dropped(vec![alone.clone()], window, cx);
+                h.current_project.as_deref().and_then(|id| h.session_list.read(cx).projects.find(id).map(|p| p.name.clone()))
+            })
+        });
+        assert_eq!(current.as_deref(), alone.file_name().and_then(|n| n.to_str()));
         restore_state(state);
     }
 

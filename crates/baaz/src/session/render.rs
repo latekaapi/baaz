@@ -3261,7 +3261,7 @@ pub(crate) fn parse_link_lines(raw: &str) -> Option<std::ops::Range<u32>> {
 }
 
 /// `%XX` escapes decoded; anything malformed stays as written.
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

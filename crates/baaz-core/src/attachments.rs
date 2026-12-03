@@ -170,6 +170,9 @@ pub fn from_bytes(
         }
         "" => String::from_utf8(bytes.to_vec())
             .map_err(|_| format!("{name} is not text (no extension to go on)"))?,
+        "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" => {
+            return Err("agents cannot watch a video: attach a screenshot of the moment instead".into());
+        }
         // An extension this table has never seen (a `.rules`, a vendor's
         // odd config suffix) is not refused outright any more: a small file
         // that decodes clean as UTF-8 is text, whatever its suffix is
@@ -179,13 +182,13 @@ pub fn from_bytes(
             Ok(text) => text,
             Err(_) => {
                 return Err(format!(
-                    ".{ext} files cannot be attached (text, PDF, xlsx/xls and docx can)"
+                    ".{ext} files cannot be attached (images, text, PDF, xlsx/xls and docx can)"
                 ));
             }
         },
         _ => {
             return Err(format!(
-                ".{ext} files cannot be attached (text, PDF, xlsx/xls and docx can)"
+                ".{ext} files cannot be attached (images, text, PDF, xlsx/xls and docx can)"
             ));
         }
     };

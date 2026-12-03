@@ -5,13 +5,14 @@
 //! Muse asks the client (`approval/request`) for an MCP tool its policy
 //! does not settle: in Ask every tool without `readOnlyHint` asks; in Auto
 //! the LLM judge decides and only an escalation reaches the client; Full
-//! access asks nothing; Read-only denies by policy before the client is
-//! heard (probe, `docs/90-evidence/2.4/probe.md`). For a Baaz tool the host
+//! access asks nothing (probe, `docs/90-evidence/2.4/probe.md`). For a Baaz tool the host
 //! answers by its class × the session's mode
 //! ([`mcp_bridge::classes::answer_call`], which judges `tool_run` and
 //! `tool_search` by the tool they run): an allow or a refusal is decided at
-//! once with no card and no tap; only an ask reaches the person. Read-only
-//! stays Muse's own answer. In Auto the host never overrules Muse's judge:
+//! once with no card and no tap; only an ask reaches the person. In
+//! Read-only nothing reaches them: a Baaz tool that reads runs, a plain
+//! command runs in Muse's read-only sandbox (no writes, no network; probed
+//! 3 Dec 2026, F-305), and every other request is refused with words. In Auto the host never overrules Muse's judge:
 //! what it escalated, and any act that got this far, is the person's
 //! (docs/90 12.1, A-01).
 
@@ -23,37 +24,59 @@ use crate::client::schema::{ApprovalChoiceScope, ApprovalDecideParams, ApprovalD
 
 /// The decision the host sends for `request` under `mode`, when it is the
 /// host's to make: a Baaz tool whose class allows or refuses the call in
-/// that mode, with a matching once-only choice on offer. `None` leaves the
-/// request to the person's card (an ask, a tool that is not Baaz's, a mode
-/// Muse answers itself, or no such choice offered).
+/// that mode, with a matching once-only choice on offer; in Read-only, any
+/// request. `None` leaves the request to the person's card (an ask, a tool
+/// that is not Baaz's, or no such choice offered).
 pub(crate) fn host_decision(request: &ApprovalRequestParams, mode: PermissionMode) -> Option<ApprovalDecideParams> {
+    let args = serde_json::from_str(&request.raw_args).unwrap_or(serde_json::Value::Null);
     if mode == PermissionMode::DenyUnmatched {
-        return None;
+        let own = baaz_tool_named(&request.tool_name).and_then(|tool| answer_call(tool, &args, mode));
+        let runs = match own {
+            Some(answer) => answer == ToolAnswer::Allow,
+            None => sandboxed_command(request, &args),
+        };
+        let words = match request.tool_name.as_str() {
+            "bash" => "This session is Read-only: a command runs only inside its sandbox, with no writes and no network.".to_owned(),
+            "network" => "This session is Read-only: Muse's own fetch is off. Open the address with Baaz's browser_navigate.".to_owned(),
+            tool => format!("This session is Read-only: {tool} may not run."),
+        };
+        return decided(request, runs, words);
     }
     let tool = baaz_tool_named(&request.tool_name)?;
-    let args = serde_json::from_str(&request.raw_args).unwrap_or(serde_json::Value::Null);
     let answer = answer_call(tool, &args, mode)?;
     let judged = request.judge_escalated || entry_for_call(tool, &args).is_some_and(|entry| entry.class == ToolClass::Act);
     if mode == PermissionMode::OnRequest && answer == ToolAnswer::Allow && judged {
         return None;
     }
-    let once = |wanted: &[ApprovalDecision]| {
-        request.available_choices.iter().find(|choice| choice.scope == ApprovalChoiceScope::Once && wanted.contains(&choice.decision))
-    };
-    let (choice, feedback) = match answer {
-        ToolAnswer::Ask => return None,
-        ToolAnswer::Allow => (once(&[ApprovalDecision::Approved])?, None),
-        ToolAnswer::Refuse => {
-            let choice = once(&[ApprovalDecision::Denied, ApprovalDecision::Abort])?;
-            let words = format!("Baaz refused {tool} here: in this mode it may not run. Tools that only read run through tool_search; others through tool_run, which follows the session's mode.");
-            (choice, choice.accepts_feedback.unwrap_or(false).then_some(words))
-        }
-    };
+    match answer {
+        ToolAnswer::Ask => None,
+        ToolAnswer::Allow => decided(request, true, String::new()),
+        ToolAnswer::Refuse => decided(
+            request,
+            false,
+            format!("Baaz refused {tool} here: in this mode it may not run. Tools that only read run through tool_search; others through tool_run, which follows the session's mode."),
+        ),
+    }
+}
+
+/// Whether `request` is a shell command that stays in the session's sandbox:
+/// none that asks to leave it (`sandbox_permissions`), to reach a socket
+/// outside it, or anything else this does not know.
+fn sandboxed_command(request: &ApprovalRequestParams, args: &serde_json::Value) -> bool {
+    const PLAIN: [&str; 6] = ["command", "description", "yield_time_ms", "max_output_tokens", "timeout_ms", "workdir"];
+    request.tool_name == "bash" && !request.protected_write && args.as_object().is_some_and(|args| args.keys().all(|key| PLAIN.contains(&key.as_str())))
+}
+
+/// The once-only yes or no to `request`; the no carries `words` where Muse
+/// takes any. `None` when no such choice is on offer.
+fn decided(request: &ApprovalRequestParams, yes: bool, words: String) -> Option<ApprovalDecideParams> {
+    let wanted: &[ApprovalDecision] = if yes { &[ApprovalDecision::Approved] } else { &[ApprovalDecision::Denied, ApprovalDecision::Abort] };
+    let choice = request.available_choices.iter().find(|choice| choice.scope == ApprovalChoiceScope::Once && wanted.contains(&choice.decision))?;
     Some(ApprovalDecideParams {
         approval_id: request.approval_id.clone(),
         choice_id: choice.choice_id.clone(),
         command_id: new_command_id(),
-        feedback,
+        feedback: (!yes && choice.accepts_feedback.unwrap_or(false)).then_some(words),
         requirement_id: request.current_requirement_id.clone(),
         session_id: request.session_id.clone(),
     })
@@ -137,12 +160,44 @@ mod tests {
         }
         // Full access: an act runs.
         assert_eq!(choice("mcp__baaz__memory_save", json!({}), AllowAll), allow);
-        // Read-only is Muse's own answer; another server's tool is the person's.
-        assert_eq!(choice("mcp__baaz__tool_run", json!({"call": "terminal_run"}), DenyUnmatched), None);
+        // Another server's tool is the person's.
         assert_eq!(choice("mcp__other__report", json!({}), PromptUnmatched), None);
         assert_eq!(choice("bash", json!({"command": "ls"}), PromptUnmatched), None);
         // The decision echoes the request's stage guard.
         let decided = host_decision(&request("mcp__baaz__report", json!({})), PromptUnmatched).expect("allowed");
         assert_eq!((decided.approval_id.as_str(), decided.session_id.as_str(), decided.requirement_id.source_index), ("a-1", "s-1", 0));
+    }
+
+    /// F-305: a Muse reviewer opens the app, reads the diff and reports, and
+    /// nothing it asks for reaches the person.
+    #[test]
+    fn read_only_reads_reports_and_runs_only_inside_its_sandbox() {
+        let said = |tool: &str, args: serde_json::Value| choice(tool, args, PermissionMode::DenyUnmatched).expect("always answered");
+        for (tool, args) in [
+            ("mcp__baaz__tool_search", json!({"query": "report"})),
+            ("mcp__baaz__tool_search", json!({"call": "report", "arguments": {"result": "x"}})),
+            ("mcp__baaz__tool_run", json!({"call": "report", "arguments": {"result": "x"}})),
+            ("mcp__baaz__browser_navigate", json!({"url": "http://127.0.0.1:5173/"})),
+            ("bash", json!({"command": "git diff", "description": "Read the diff"})),
+        ] {
+            assert_eq!(said(tool, args), "allow_once", "{tool}");
+        }
+        for (tool, args) in [
+            ("mcp__baaz__terminal_run", json!({"command": "rm x"})),
+            ("mcp__baaz__tool_run", json!({"call": "terminal_send"})),
+            ("mcp__baaz__memory_save", json!({})),
+            ("mcp__other__report", json!({})),
+            ("network", json!({"url": "https://example.com"})),
+            ("bash", json!({"command": "ls", "sandbox_permissions": "require_escalated"})),
+            ("bash", json!({"command": "ls", "unix_socket_paths": ["/var/run/docker.sock"]})),
+            ("bash", json!("ls")),
+            ("monitor", json!({"command": "ls"})),
+        ] {
+            assert_eq!(said(tool, args), "abort", "{tool}");
+        }
+        let mut protected = request("bash", json!({"command": "ls"}));
+        protected.protected_write = true;
+        let no = host_decision(&protected, PermissionMode::DenyUnmatched).expect("refused");
+        assert!(no.feedback.is_some_and(|words| words.contains("Read-only")));
     }
 }

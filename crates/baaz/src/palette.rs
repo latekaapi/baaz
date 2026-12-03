@@ -554,8 +554,8 @@ impl Harness {
     fn on_palette_pick(&mut self, kind: PaletteKind, pick: PalettePick, window: &mut Window, cx: &mut Context<Self>) {
         match pick {
             PalettePick::Row(id) => self.run_palette_row(kind, id, window, cx),
-            PalettePick::ChooseFolder => self.choose_project_folder(cx),
-            PalettePick::Drop(paths) => self.adopt_dropped(paths, cx),
+            PalettePick::ChooseFolder => self.choose_project_folder(window, cx),
+            PalettePick::Drop(paths) => self.adopt_dropped(paths, window, cx),
         }
     }
 
@@ -564,7 +564,7 @@ impl Harness {
     pub(crate) fn add_project_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let up = self.overlays.read(cx).palette().is_some_and(|palette| palette.kind == PaletteKind::Projects);
         match up {
-            true => self.choose_project_folder(cx),
+            true => self.choose_project_folder(window, cx),
             false => self.open_projects(false, window, cx),
         }
     }

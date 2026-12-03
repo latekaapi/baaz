@@ -86,8 +86,8 @@ pub static REGISTRATION: provider::Registration = provider::Registration {
     factory: |client| std::sync::Arc::new(MuseFactory::new(client.clone())),
 };
 
-/// Muse's modes are MSP's own four. Read-only refuses an unmatched MCP
-/// call, but a tool the owner "always allowed" matches a persistent allow
+/// Muse's modes are MSP's own four, Read-only with its questions answered by
+/// Baaz (`crate::baaz_tools`). It refuses another server's MCP call, but a tool the owner "always allowed" matches a persistent allow
 /// rule, and its protocol lets a client select a profile, never add a
 /// session deny — the line says so. Ask is Muse's own `:ask-me`, whose
 /// profile may write in the project unasked (F-216, seen live on 1.4.25).
@@ -116,7 +116,7 @@ static MODES: [ModeDescriptor; 4] = [
     ModeDescriptor {
         id: PermissionMode::DenyUnmatched,
         label: "Read-only",
-        description: "Reads only; everything else is refused. MCP tools you always allowed in Muse still run.",
+        description: "Reads, and runs commands that change nothing. MCP tools you always allowed in Muse still run.",
         asks: false,
         sandbox: None,
     },

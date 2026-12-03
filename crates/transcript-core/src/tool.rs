@@ -94,6 +94,23 @@ impl Verbs {
     /// A baaz terminal tool's verbs.
     pub const TERMINAL: Self = Self { present: TERMINAL_RUNNING_VERB, past: TERMINAL_RAN_VERB };
 
+    /// The terminal tools that run no command of their own: typing into a
+    /// tab, reading one, opening and closing one ([`terminal_call`]).
+    pub const TERMINAL_OTHER: [Self; 6] = [
+        Self { present: "Typing in the terminal", past: "Typed in the terminal" },
+        Self { present: "Reading the terminal", past: "Read the terminal" },
+        Self { present: "Opening a terminal tab", past: "Opened a terminal tab" },
+        Self { present: "Closing a terminal tab", past: "Closed a terminal tab" },
+        Self { present: "Stopping a command in the terminal", past: "Stopped a command in the terminal" },
+        Self { present: "Looking at the terminal's tabs", past: "Looked at the terminal's tabs" },
+    ];
+
+    /// Whether `verb` is one of [`Self::TERMINAL_OTHER`]'s: a terminal call
+    /// that ran nothing, so no summary counts it as a command.
+    pub fn is_terminal_other(verb: &str) -> bool {
+        Self::TERMINAL_OTHER.iter().any(|verbs| verbs.present == verb || verbs.past == verb)
+    }
+
     /// A web search: a web card that searches rather than fetches.
     pub const WEB_SEARCH: Self = Self { present: "Search the web", past: "Searched the web" };
 
@@ -102,6 +119,9 @@ impl Verbs {
 
     /// An agent's browser screenshot (docs/90 7.9): a Browser card.
     pub const SCREENSHOT: Self = Self { present: "Take a screenshot", past: "Took a screenshot" };
+
+    /// A picture the model made: a Browser card with the picture in it.
+    pub const PICTURE: Self = Self { present: "Make a picture", past: "Made a picture" };
 
     /// A verb that reads the same in every tense ("Loaded skill").
     pub const fn fixed(verb: &'static str) -> Self {
@@ -121,8 +141,9 @@ impl Verbs {
     /// by its own result). A verb no pair knows ("Loaded skill", "$") keeps
     /// its words.
     pub fn retense(kind: &ToolKind, verb: &str, status: ToolStatus) -> String {
-        [Self::of(kind), Self::TERMINAL, Self::WEB_SEARCH, Self::SEND_INPUT, Self::SCREENSHOT]
+        [Self::of(kind), Self::TERMINAL, Self::WEB_SEARCH, Self::SEND_INPUT, Self::SCREENSHOT, Self::PICTURE]
             .into_iter()
+            .chain(Self::TERMINAL_OTHER)
             .find(|verbs| verbs.present == verb || verbs.past == verb || verb == DENIED_VERB && verbs == &Self::of(kind))
             .map_or(verb, |verbs| verbs.verb(status))
             .to_owned()
@@ -254,6 +275,30 @@ impl TerminalAnswer {
     }
 }
 
+/// A terminal tool's verbs and what it was done to, before its answer: the
+/// command a run ran, the text or keys typed, nothing for the rest. Answering
+/// `npm init`'s prompts read "Ran in terminal terminal_send" thirty times
+/// and counted as thirty commands (docs/90 F-309).
+pub fn terminal_call(tool: &str, args: &Value) -> (Verbs, String) {
+    let said = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned);
+    let [send, read, open, close, stop, list] = Verbs::TERMINAL_OTHER;
+    match tool {
+        "terminal_send" => {
+            let keys = match args.get("keys") {
+                Some(Value::Array(keys)) => Some(keys.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
+                _ => said("keys"),
+            };
+            (send, said("text").or(keys).unwrap_or_default())
+        }
+        "terminal_read" | "terminal_screen" => (read, String::new()),
+        "terminal_open" => (open, said("title").unwrap_or_default()),
+        "terminal_close" => (close, String::new()),
+        "terminal_stop" => (stop, String::new()),
+        "terminal_list" => (list, String::new()),
+        _ => (Verbs::TERMINAL, said("command").unwrap_or_else(|| tool.to_owned())),
+    }
+}
+
 /// A terminal card's header: the command, then the tab it ran in when the
 /// tab says something the command does not.
 pub fn terminal_target(command: String, tab: Option<&str>) -> String {
@@ -263,10 +308,12 @@ pub fn terminal_target(command: String, tab: Option<&str>) -> String {
     }
 }
 
-/// A terminal call's card: a shell card with the terminal verbs, the
-/// command (and tab) as its header and the run's output as its body.
+/// A terminal call's card: a shell card with the call's own verbs
+/// ([`terminal_call`]), the command (and tab) as its header and the run's
+/// output as its body.
 pub fn terminal_event(
     id: impl Into<String>,
+    verbs: Verbs,
     target: String,
     status: ToolStatus,
     output_lines: Vec<String>,
@@ -274,7 +321,7 @@ pub fn terminal_event(
     duration_ms: Option<u64>,
 ) -> ToolEvent {
     ToolEvent::new(id, ToolKind::Shell, target, status)
-        .verbs(Verbs::TERMINAL)
+        .verbs(verbs)
         .body(ToolBody::Shell { output_lines, exit_code, live: false })
         .duration(duration_ms)
 }
@@ -301,6 +348,23 @@ mod tests {
         assert_eq!(Verbs::retense(&ToolKind::Read, "Read", ToolStatus::Cancelled), "Denied");
         assert_eq!(Verbs::retense(&ToolKind::Shell, TERMINAL_RUNNING_VERB, ToolStatus::Error), TERMINAL_RAN_VERB);
         assert_eq!(Verbs::retense(&ToolKind::Read, "Loaded skill", ToolStatus::Success), "Loaded skill");
+    }
+
+    #[test]
+    fn a_terminal_call_that_runs_nothing_says_what_it_did() {
+        let said = |tool: &str, args: Value| {
+            let (verbs, target) = terminal_call(tool, &args);
+            (verbs.past.to_owned(), target)
+        };
+        assert_eq!(said("terminal_run", serde_json::json!({"command": "npm init"})), (TERMINAL_RAN_VERB.into(), "npm init".into()));
+        assert_eq!(said("terminal_send", serde_json::json!({"tab": "t2", "text": "0.1.0\n"})), ("Typed in the terminal".into(), "0.1.0".into()));
+        assert_eq!(said("terminal_send", serde_json::json!({"tab": "t2", "keys": ["ctrl-c", "enter"]})), ("Typed in the terminal".into(), "ctrl-c enter".into()));
+        assert_eq!(said("terminal_screen", serde_json::json!({"tab": "t2"})), ("Read the terminal".into(), String::new()));
+        assert!(Verbs::is_terminal_other("Typing in the terminal") && !Verbs::is_terminal_other(TERMINAL_RAN_VERB));
+        assert_eq!(Verbs::retense(&ToolKind::Shell, "Typing in the terminal", ToolStatus::Success), "Typed in the terminal");
+        for tool in ["terminal_list", "terminal_open", "terminal_read", "terminal_close", "terminal_stop"] {
+            assert!(is_terminal_tool(tool) && Verbs::is_terminal_other(terminal_call(tool, &Value::Null).0.past), "{tool}");
+        }
     }
 
     /// F-197: the person's no to Baaz's own card reads as any other denial;

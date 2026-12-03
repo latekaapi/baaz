@@ -258,6 +258,7 @@ impl SessionRuntime {
 
     pub(super) fn submit_on_provider(&mut self, text: String, cx: &mut Context<Self>) {
         self.clear_banner_on_send();
+        self.fold_settled_workers(cx);
         self.submitting = true;
         crate::log::send_reset();
         if crate::log::trace_enabled() {

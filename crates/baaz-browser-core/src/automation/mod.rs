@@ -52,6 +52,9 @@ pub struct TabAgent {
     /// top-left (docs/82 8.6): what the agent cursor the window draws over
     /// the page points at. `None` until an action lands on a point.
     pub last_point: Option<(f64, f64)>,
+    /// The width the agent last gave this page (`browser_emulate`); `None`
+    /// at the pane's own size.
+    pub viewport_width: Option<i64>,
 }
 
 /// A shared handle to one tab's [`TabAgent`].

@@ -720,7 +720,22 @@ where
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // One thread may run several tests: let go of the last one's hold.
+    HELD.with(|held| held.borrow_mut().take());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static HELD: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keep `guard` until the test's thread ends: a gpui test shuts its app down
+/// after its last line, and what that writes (a layout, a tab list) must not
+/// land in the directory the next test has just named.
+#[cfg(any(test, feature = "test-support"))]
+pub fn hold_test_env_until_the_test_ends(guard: std::sync::MutexGuard<'static, ()>) {
+    HELD.with(|held| *held.borrow_mut() = Some(guard));
 }
 
 #[cfg(test)]

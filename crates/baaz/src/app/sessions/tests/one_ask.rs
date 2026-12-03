@@ -335,6 +335,37 @@ fn with_the_composer_on_screen_a_screenshot_attaches_without_a_picker(cx: &mut g
     lane_restore(state);
 }
 
+/// A maximised pane hides the composer (F-298): pinned notes bring the chat
+/// back; a screenshot, which may be one of several, keeps the pane and says
+/// in a toast where it went, whose Open shows the chat.
+#[gpui::test]
+fn what_is_added_behind_a_maximised_pane_is_seen(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("one-ask-maximised");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            let view = view_for(h, "s-1", &state.2, window, cx);
+            h.active = Some(view);
+            h.set_mode(crate::layout::Mode::Sessions, window, cx);
+            h.select_right(crate::layout::RightKind::Browser, cx);
+            h.toggle_right_maximised(window, cx);
+            assert!(h.right_fills(cx));
+            h.attach_browser_screenshot(PNG.to_vec(), window, cx);
+            assert!(h.right_fills(cx), "a screenshot keeps the pane");
+            assert!(h.overlays.read(cx).toasts.iter().any(|t| t.title.as_ref() == "Screenshot added to the message"));
+            h.open_parcel_target("s-1".into(), window, cx);
+            assert!(!h.right_fills(cx), "the toast's Open shows the chat");
+            h.toggle_right_maximised(window, cx);
+            let notes = crate::browser::NotesParcel { annotations: Vec::new(), screenshot: None, url: "https://example.com/".into(), pins: Vec::new(), page_size: (1.0, 1.0), page: None };
+            h.send_parcel(crate::browser::Parcel::Annotations(Box::new(notes)), window, cx);
+            assert!(!h.right_fills(cx), "sent notes bring the chat back");
+        })
+    });
+    lane_restore(state);
+}
+
 /// A new session's parcel (a pick of "New session in <project>") lands in
 /// the session that open makes — never whatever is open — and a `new`
 /// refused by a switch already in flight drops it.

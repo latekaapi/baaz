@@ -326,6 +326,23 @@ pub enum Item {
         /// The page it opened or searched in, when the action names one.
         url: String,
     },
+    /// A picture the model made (`imageGeneration`) or looked at
+    /// (`imageView`, which reports neither status nor failure).
+    Picture {
+        /// The wire item id.
+        id: String,
+        /// Made by the model, not only looked at.
+        made: bool,
+        /// Where the picture is on disk (`savedPath`, `path`); empty while it
+        /// is being made, or when the server kept it elsewhere.
+        path: String,
+        /// The words it was made from, when the server sent them.
+        prompt: String,
+        /// Its wire `status` (`inProgress`, `completed`, `failed`, …).
+        status: String,
+        /// Why it failed, when it did.
+        failure: String,
+    },
     /// An item kind this decoder does not know. Carried, not dropped: its
     /// own type name and its best words (docs/90 7.7).
     Other {
@@ -751,6 +768,20 @@ fn decode_item(item: &Value) -> Item {
             let query = Some(str_field(item, "query")).filter(|query| !query.is_empty()).unwrap_or_else(|| from_action("query"));
             Item::WebSearch { id, query, url: from_action("url") }
         }
+        "imageView" => Item::Picture { id, made: false, path: str_field(item, "path"), prompt: String::new(), status: String::new(), failure: String::new() },
+        "imageGeneration" => Item::Picture {
+            id,
+            made: true,
+            path: str_field(item, "savedPath"),
+            prompt: str_field(item, "revisedPrompt"),
+            status: str_field(item, "status"),
+            failure: match item.get("failure") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(words)) => words.clone(),
+                Some(failure) if str_field(failure, "type") == "usageLimitExceeded" => "the limit on making pictures is reached".to_owned(),
+                Some(failure) => Some(best_text(failure)).filter(|words| !words.is_empty()).unwrap_or_else(|| failure.to_string()),
+            },
+        },
         other => Item::Other { item_type: other.to_owned(), id, text: best_text(item), status: str_field(item, "status") },
     }
 }
@@ -1049,6 +1080,7 @@ impl Item {
             | Item::McpToolCall { id, .. }
             | Item::ContextCompaction { id }
             | Item::WebSearch { id, .. }
+            | Item::Picture { id, .. }
             | Item::Other { id, .. } => id,
         }
     }
@@ -1068,6 +1100,8 @@ impl Item {
             Item::McpToolCall { .. } => "mcpToolCall",
             Item::ContextCompaction { .. } => "contextCompaction",
             Item::WebSearch { .. } => "webSearch",
+            Item::Picture { made: true, .. } => "imageGeneration",
+            Item::Picture { .. } => "imageView",
             Item::Other { item_type, .. } => item_type,
         }
     }
@@ -1090,6 +1124,7 @@ impl Item {
             | Item::Reasoning { text, .. }
             | Item::Other { text, .. } => text,
             Item::WebSearch { query, .. } => query,
+            Item::Picture { prompt, .. } => prompt,
             Item::CommandExecution { .. }
             | Item::FileChange { .. }
             | Item::SubAgentActivity { .. }
@@ -1122,6 +1157,7 @@ impl Item {
             | Item::FileChange { status, .. }
             | Item::CollabAgentToolCall { status, .. }
             | Item::McpToolCall { status, .. }
+            | Item::Picture { status, .. }
             | Item::Other { status, .. } => status,
             _ => "",
         }
@@ -1271,6 +1307,14 @@ impl Item {
         match self {
             Item::WebSearch { url, .. } => url,
             _ => "",
+        }
+    }
+
+    /// A picture's file and why it failed; empty otherwise.
+    pub fn picture(&self) -> (&str, &str) {
+        match self {
+            Item::Picture { path, failure, .. } => (path, failure),
+            _ => ("", ""),
         }
     }
 

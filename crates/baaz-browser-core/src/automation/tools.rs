@@ -228,9 +228,78 @@ async fn click_at(ctx: &Ctx, x: f64, y: f64) -> Result<(), String> {
     mouse(ctx, "mouseReleased", x, y, "left", 1).await
 }
 
-/// One key: `Enter`, `Tab`, `Escape`, an arrow or a printable character.
-fn key_event(key: &str) -> Value {
-    let (code, vk, text) = match key {
+/// The modifier bits of `Input.dispatchKeyEvent`.
+const ALT: i64 = 1;
+const CONTROL: i64 = 2;
+const META: i64 = 4;
+const SHIFT: i64 = 8;
+
+/// A key an agent asked for: its name, and the modifiers held with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Key {
+    name: String,
+    modifiers: i64,
+}
+
+/// What a key press may name, for the answer to one that is not a key.
+const KEYS_HELP: &str = "Enter, Tab, Escape, Space, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home, End, F1 to F12 or one character, with Shift+, Control+, Alt+ or Meta+ before it";
+
+/// `text` as a key: a name in any case (`PageDown`, `page down`, `esc`), one
+/// character, or either after modifiers (`Shift+Tab`, `Meta+a`). Every way
+/// to write Enter is `Enter`, so the gate on it cannot be spelled around.
+fn parse_key(text: &str) -> Result<Key, String> {
+    let unknown = || format!("\u{201c}{text}\u{201d} is not a key. Use {KEYS_HELP}.");
+    let (held, last) = match text.char_indices().rev().find(|(ix, c)| *c == '+' && *ix > 0 && ix + 1 < text.len()) {
+        Some((ix, _)) => (&text[..ix], &text[ix + 1..]),
+        None => ("", text),
+    };
+    let mut modifiers = 0;
+    for word in held.split('+').filter(|word| !word.trim().is_empty()) {
+        modifiers |= match word.trim().to_lowercase().as_str() {
+            "shift" => SHIFT,
+            "control" | "ctrl" => CONTROL,
+            "alt" | "option" => ALT,
+            "meta" | "cmd" | "command" | "super" => META,
+            _ => return Err(unknown()),
+        };
+    }
+    if matches!(last, "\r" | "\n" | "\r\n") {
+        return Ok(Key { name: "Enter".into(), modifiers });
+    }
+    if last == " " {
+        return Ok(Key { name: "Space".into(), modifiers });
+    }
+    let mut chars = last.chars();
+    if let (Some(one), None) = (chars.next(), chars.next()) {
+        return if one.is_control() { Err(unknown()) } else { Ok(Key { name: last.to_owned(), modifiers }) };
+    }
+    let plain = last.to_lowercase().replace([' ', '-', '_'], "");
+    let name = match plain.as_str() {
+        "enter" | "return" | "numpadenter" => "Enter",
+        "tab" => "Tab",
+        "escape" | "esc" => "Escape",
+        "space" | "spacebar" => "Space",
+        "backspace" => "Backspace",
+        "delete" | "del" => "Delete",
+        "arrowup" | "up" => "ArrowUp",
+        "arrowdown" | "down" => "ArrowDown",
+        "arrowleft" | "left" => "ArrowLeft",
+        "arrowright" | "right" => "ArrowRight",
+        "pageup" | "pgup" => "PageUp",
+        "pagedown" | "pgdn" | "pgdown" => "PageDown",
+        "home" => "Home",
+        "end" => "End",
+        other => {
+            let number = other.strip_prefix('f').and_then(|number| number.parse::<u8>().ok()).filter(|number| (1..=12).contains(number));
+            return number.map(|number| Key { name: format!("F{number}"), modifiers }).ok_or_else(unknown);
+        }
+    };
+    Ok(Key { name: name.into(), modifiers })
+}
+
+/// `key` as `Input.dispatchKeyEvent` takes it.
+fn key_event(key: &Key) -> Value {
+    let (code, vk, text) = match key.name.as_str() {
         "Enter" => ("Enter", 13, "\r"),
         "Tab" => ("Tab", 9, ""),
         "Escape" => ("Escape", 27, ""),
@@ -240,12 +309,34 @@ fn key_event(key: &str) -> Value {
         "ArrowDown" => ("ArrowDown", 40, ""),
         "ArrowLeft" => ("ArrowLeft", 37, ""),
         "ArrowRight" => ("ArrowRight", 39, ""),
-        other => return json!({"key": other, "text": other}),
+        "PageUp" => ("PageUp", 33, ""),
+        "PageDown" => ("PageDown", 34, ""),
+        "End" => ("End", 35, ""),
+        "Home" => ("Home", 36, ""),
+        "Space" => return json!({"key": " ", "code": "Space", "windowsVirtualKeyCode": 32, "text": " ", "modifiers": key.modifiers}),
+        other => {
+            let mut event = json!({"key": other, "modifiers": key.modifiers});
+            if let Some(number) = other.strip_prefix('F').and_then(|number| number.parse::<i64>().ok()) {
+                event["code"] = json!(other);
+                event["windowsVirtualKeyCode"] = json!(111 + number);
+            } else {
+                if let Some(letter) = other.chars().next().filter(char::is_ascii_alphanumeric) {
+                    event["windowsVirtualKeyCode"] = json!(u32::from(letter.to_ascii_uppercase()));
+                }
+                // A held Control or Meta is a command, never a typed letter.
+                if key.modifiers & (CONTROL | META) == 0 {
+                    event["text"] = json!(other);
+                } else if other.eq_ignore_ascii_case("a") {
+                    event["commands"] = json!(["selectAll"]);
+                }
+            }
+            return event;
+        }
     };
-    json!({"key": code, "code": code, "windowsVirtualKeyCode": vk, "text": text})
+    json!({"key": code, "code": code, "windowsVirtualKeyCode": vk, "text": text, "modifiers": key.modifiers})
 }
 
-async fn press(ctx: &Ctx, key: &str) -> Result<(), String> {
+async fn press(ctx: &Ctx, key: &Key) -> Result<(), String> {
     let mut event = key_event(key);
     event["type"] = json!("keyDown");
     ctx.call("Input.dispatchKeyEvent", event.clone()).await?;
@@ -338,15 +429,29 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
         ),
         None => None,
     };
+    let key = match params.get("key").and_then(Value::as_str) {
+        Some(key) if action == "press" => Some(parse_key(key)?),
+        None if action == "press" => return Err("press needs key".into()),
+        _ => None,
+    };
     let before = ctx.tab.borrow().last_snapshot.clone();
     // What asks is what would commit: a click, a value going into a sensitive field,
     // a key press that could submit, or a file input.
     let check = matches!(action.as_str(), "click" | "press" | "type" | "fill" | "select");
     if check {
         let mut target = inspect(&ctx, node, "").await;
-        // Enter on a field submits its form, whatever the field is called.
-        if action == "press" && params.get("key").and_then(Value::as_str) != Some("Enter") {
-            target = Target::default();
+        // Enter in a field presses its form's submit button, so it is judged
+        // as that button's click; Space presses what has the focus when that
+        // can be pressed. Any other key commits nothing.
+        match key.as_ref().map(|key| key.name.as_str()) {
+            Some("Enter") => {
+                if !target.pressable && !target.submits_with.is_empty() {
+                    target.name = target.submits_with.clone();
+                }
+            }
+            Some("Space") if target.pressable => {}
+            Some(_) => target = Target::default(),
+            None => {}
         }
         // Typing into an ordinary field commits nothing; only the field's own kind can.
         if matches!(action.as_str(), "type" | "fill" | "select")
@@ -395,7 +500,7 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
             ctx.call("Input.insertText", json!({"text": text})).await?;
         }
         "press" => {
-            let key = params.get("key").and_then(Value::as_str).ok_or("press needs key")?.to_owned();
+            let key = key.ok_or("press needs key")?;
             if let Some(node) = node {
                 ctx.call("DOM.focus", json!({"backendNodeId": node})).await?;
             }
@@ -440,6 +545,8 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
     settle(&ctx).await;
     let shot = read_tree(&ctx, &SnapshotOptions::default()).await?;
     let changes = snapshot::diff(&before, &shot.lines);
+    // What it landed on, by name: the first of the page's own words.
+    let landed = reference.and_then(|reference| named_element(&before, reference));
     let (navigated, wrote, requests) = {
         let mut agent = ctx.tab.borrow_mut();
         agent.last_snapshot = shot.lines;
@@ -452,7 +559,19 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
     } else {
         "unknown"
     };
-    Ok(json!({"effect": effect, "navigated": navigated, "changes": snapshot::fence(&changes.join("\n"))}))
+    let words: Vec<String> = landed.map(|landed| format!("on {landed}")).into_iter().chain(changes).collect();
+    Ok(json!({"effect": effect, "navigated": navigated, "changes": snapshot::fence(&words.join("\n"))}))
+}
+
+/// The role and name of `reference` in a snapshot's lines
+/// (`textbox "Full name"`).
+fn named_element(lines: &[String], reference: &str) -> Option<String> {
+    let mark = format!("[ref={reference}]");
+    let line = lines.iter().find(|line| line.contains(&mark))?;
+    let line = line.trim_start_matches([' ', '-']);
+    let name = line.find('"')? + 1;
+    let end = name + line[name..].find('"')?;
+    Some(line[..=end].to_owned())
 }
 
 /// `browser_read`.
@@ -551,6 +670,8 @@ const READ_MARKDOWN: &str = r#"(function walk(n) {
 pub async fn screenshot(ctx: Ctx, params: Value) -> Result<Value, String> {
     ensure_domains(&ctx).await?;
     let mut request = json!({"format": "png"});
+    let mut long_edge = SHOT_LONG_EDGE;
+    let mut cut = None;
     if let Some(reference) = params.get("ref").and_then(Value::as_str) {
         let node = ctx.tab.borrow().refs.node_for(reference).ok_or_else(|| format!("unknown ref {reference}"))?;
         let _ = ctx.call("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": node})).await;
@@ -568,7 +689,15 @@ pub async fn screenshot(ctx: Ctx, params: Value) -> Result<Value, String> {
         request["captureBeyondViewport"] = json!(true);
         let metrics = ctx.call("Page.getLayoutMetrics", json!({})).await?;
         let size = metrics.get("cssContentSize").cloned().unwrap_or(Value::Null);
-        request["clip"] = json!({"x": 0, "y": 0, "width": size["width"], "height": size["height"], "scale": 1});
+        let (width, height) = (size["width"].as_f64().unwrap_or(0.0), size["height"].as_f64().unwrap_or(0.0));
+        // Shrunk whole, a long page is a strip nobody can read (a 25,000 px
+        // one came back 77 px wide): its top, and how much is below.
+        let shown = height.min(width * FULL_SHOT_RATIO);
+        if shown < height {
+            cut = Some((shown.round(), height.round()));
+        }
+        long_edge = FULL_SHOT_LONG_EDGE;
+        request["clip"] = json!({"x": 0, "y": 0, "width": width, "height": shown, "scale": 1});
     }
     let viewport = request.get("clip").is_none();
     let answer = ctx.call("Page.captureScreenshot", request).await?;
@@ -579,7 +708,7 @@ pub async fn screenshot(ctx: Ctx, params: Value) -> Result<Value, String> {
     // Downscaled to SHOT_LONG_EDGE (docs/85 10.6): a Retina viewport is
     // ~2,560 px across and costs the model several times the tokens for
     // detail it does not use.
-    let (data, width) = match downscale_png(captured, SHOT_LONG_EDGE) {
+    let (data, width) = match downscale_png(captured, long_edge) {
         Some((data, width)) => (data, Some(width)),
         None => (captured.to_owned(), png_width(captured)),
     };
@@ -609,6 +738,9 @@ pub async fn screenshot(ctx: Ctx, params: Value) -> Result<Value, String> {
     // provider's own transcript keeps no image a person can open.
     let saved = save_shot(&crate::store::support_dir().join(SHOT_DIR), data);
     let mut result = json!({"image_base64": data});
+    if let Some((shown, height)) = cut {
+        result["note"] = json!(format!("The page is {height} px tall; this is its first {shown}. Scroll and take the viewport for the rest."));
+    }
     if let Some(path) = saved {
         result["url"] = json!(file_url(&path));
         result["path"] = json!(path.to_string_lossy());
@@ -632,6 +764,11 @@ pub fn file_url(path: &std::path::Path) -> String {
 
 /// The longest edge an agent screenshot keeps, in pixels (docs/85 10.6).
 pub const SHOT_LONG_EDGE: u32 = 1400;
+/// The longest edge a whole-page screenshot keeps: 800 px across at
+/// [`FULL_SHOT_RATIO`], which still reads.
+const FULL_SHOT_LONG_EDGE: u32 = 2000;
+/// How tall a whole-page screenshot is at most, in page widths.
+const FULL_SHOT_RATIO: f64 = 2.5;
 
 /// A base64 PNG shrunk so its longest edge is at most `long_edge`, and its
 /// new width. `None` when it is already small enough or does not decode.
@@ -759,7 +896,11 @@ pub async fn run(ctx: Ctx, params: Value) -> Result<Value, String> {
             .to_owned());
     }
     let value = answer.pointer("/result/value").cloned().unwrap_or(Value::Null);
-    Ok(json!({"result": snapshot::fence(&value.to_string())}))
+    let mut result = json!({"result": snapshot::fence(&value.to_string())});
+    if answer.pointer("/result/type").and_then(Value::as_str) == Some("undefined") {
+        result["note"] = "The script ran and returned nothing. Its code is a function's body: end it with `return <value>` to get an answer.".into();
+    }
+    Ok(result)
 }
 
 /// Why a `browser_fetch` of another site failed, for the agent (docs/90
@@ -837,6 +978,7 @@ pub async fn emulate(ctx: Ctx, params: Value) -> Result<Value, String> {
         ctx.call("Emulation.clearDeviceMetricsOverride", json!({})).await?;
         ctx.call("Emulation.setEmulatedMedia", json!({"features": []})).await?;
         ctx.call("Network.emulateNetworkConditions", json!({"offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})).await?;
+        ctx.tab.borrow_mut().viewport_width = None;
         return Ok(json!({"reset": true}));
     }
     let device = params.get("device").and_then(Value::as_str);
@@ -856,6 +998,7 @@ pub async fn emulate(ctx: Ctx, params: Value) -> Result<Value, String> {
             json!({"width": w, "height": h, "deviceScaleFactor": scale, "mobile": mobile}),
         )
         .await?;
+        ctx.tab.borrow_mut().viewport_width = Some(w.into());
     }
     if let Some(dark) = params.get("dark").and_then(Value::as_bool) {
         let scheme = if dark { "dark" } else { "light" };
@@ -1322,6 +1465,75 @@ mod tests {
             .expect("a press");
         assert!((pressed.1["x"].as_f64().unwrap() - 640.0).abs() < 1e-9, "{:?}", pressed.1);
         assert!((pressed.1["y"].as_f64().unwrap() - 400.0 * 1280.0 / 1400.0).abs() < 1e-9, "{:?}", pressed.1);
+    }
+
+    /// A long page's whole shot came back as a strip 77 px wide.
+    #[test]
+    fn a_whole_shot_of_a_long_page_is_its_top_and_says_so() {
+        let sized = |height: f64| {
+            move |method: &str, params: &Value| match method {
+                "Page.getLayoutMetrics" => Ok(json!({"cssContentSize": {"width": 1280.0, "height": height}})),
+                "Page.captureScreenshot" => Ok(json!({"data": "QUJD"})),
+                _ => page(method, params),
+            }
+        };
+        let (calls, shot) = run_job(Job::new(tab(), |ctx| screenshot(ctx, json!({"full": true}))), sized(25_000.0));
+        let clip = &calls.iter().find(|(method, _)| method == "Page.captureScreenshot").expect("a capture").1["clip"];
+        assert_eq!((clip["width"].as_f64(), clip["height"].as_f64()), (Some(1280.0), Some(3200.0)));
+        assert!(shot.expect("a shot")["note"].as_str().expect("a note").contains("25000 px tall; this is its first 3200"));
+        let (calls, shot) = run_job(Job::new(tab(), |ctx| screenshot(ctx, json!({"full": true}))), sized(2000.0));
+        assert_eq!(calls.iter().find(|(method, _)| method == "Page.captureScreenshot").expect("a capture").1["clip"]["height"], 2000.0);
+        assert!(shot.expect("a shot").get("note").is_none(), "a page that fits is whole");
+    }
+
+    #[test]
+    fn an_element_is_named_from_the_snapshot() {
+        let lines = ["- textbox \"Full name\" [required] [ref=e1]".to_owned(), "  - combobox \"Topic\" value=\"Choose\" [ref=e4]".to_owned()];
+        assert_eq!(named_element(&lines, "e1").as_deref(), Some("textbox \"Full name\""));
+        assert_eq!(named_element(&lines, "e4").as_deref(), Some("combobox \"Topic\""));
+        assert_eq!(named_element(&lines, "e9"), None);
+    }
+
+    #[test]
+    fn a_key_is_read_by_any_of_its_names() {
+        let key = |text: &str| parse_key(text).map(|key| (key.name, key.modifiers));
+        assert_eq!(key("PageDown"), Ok(("PageDown".into(), 0)));
+        assert_eq!(key("page down"), Ok(("PageDown".into(), 0)));
+        assert_eq!(key("Shift+Tab"), Ok(("Tab".into(), SHIFT)));
+        assert_eq!(key("cmd+a"), Ok(("a".into(), META)));
+        assert_eq!(key("+"), Ok(("+".into(), 0)));
+        assert_eq!(key("f5"), Ok(("F5".into(), 0)));
+        for enter in ["Enter", "Return", "\r", "\n", "NumpadEnter", "Meta+Enter"] {
+            assert_eq!(key(enter).expect(enter).0, "Enter", "{enter:?}");
+        }
+        assert!(key("Print Screen").expect_err("no such key").contains("PageDown"));
+        assert_eq!(key_event(&parse_key("PageDown").unwrap())["windowsVirtualKeyCode"], 34);
+        assert_eq!(key_event(&parse_key("x").unwrap())["text"], "x");
+        assert!(key_event(&parse_key("Meta+a").unwrap()).get("text").is_none(), "a command types nothing");
+    }
+
+    /// Enter in a contact form is its Submit, and Space on a button is a
+    /// click on it; a space typed in a field is only a space.
+    #[test]
+    fn a_key_that_presses_a_button_is_judged_as_the_button() {
+        let on = |focused: Value| {
+            move |method: &str, params: &Value| match method {
+                "Runtime.evaluate" if params["expression"] == "document.activeElement" => Ok(json!({"result": {"objectId": "focused"}})),
+                "Runtime.callFunctionOn" => Ok(json!({"result": {"value": focused.clone()}})),
+                _ => page(method, params),
+            }
+        };
+        let asks = |focused: Value, key: &str| {
+            let key = key.to_owned();
+            run_deciding(Job::new(tab(), move |ctx| act(ctx, json!({"action": "press", "key": key}))), on(focused), |_| false).asks.len()
+        };
+        let field = json!({"name": "Your name", "input_type": "text", "in_form": true, "submits_with": "Send message"});
+        assert_eq!(asks(field.clone(), "Enter"), 1);
+        assert_eq!(asks(field.clone(), "\r"), 1);
+        assert_eq!(asks(field.clone(), "Space"), 0);
+        assert_eq!(asks(field, "PageDown"), 0);
+        assert_eq!(asks(json!({"name": "q", "input_type": "search", "in_form": true, "submits_with": "Search"}), "Enter"), 0);
+        assert_eq!(asks(json!({"name": "Delete account", "input_type": "button", "pressable": true}), "Space"), 1);
     }
 
     #[test]

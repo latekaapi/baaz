@@ -279,7 +279,7 @@ impl MuseFold {
     /// the side state's default is a placeholder, not a fact.
     pub fn known_mode(&self, session_id: &str) -> Option<PermissionMode> {
         let folded = self.sessions.get(session_id)?;
-        folded.mode_seen.then(|| permission_mode(&folded.side.approval_mode))
+        folded.mode_seen.then(|| folded.side.chip_mode())
     }
 
     /// The stored-output reference of a truncated tool or user-shell item, by
@@ -661,6 +661,7 @@ impl Folded {
             "session/started" => self.session_started(params),
             "session/branchChanged" => self.branch_changed(params),
             "session/approvalModeChanged" => self.approval_mode_changed(params),
+            "session/permissionProfileChanged" => self.permission_profile_changed(params),
             "session/modelChanged" => self.model_changed(params),
             "session/modelRouteUnserved" => self.model_route_unserved(params),
             "session/contextUsage" => self.context_usage(params),
@@ -703,9 +704,12 @@ impl Folded {
         let header = self.builder.header_mut();
         header.model = session.model_id.clone().unwrap_or_default();
         header.cwd = session.workspace_root.clone().unwrap_or_default();
+        if let Some(profile) = session.permission_state.as_ref().and_then(|state| state.profile_id.clone()) {
+            self.side.permission_profile = Some(profile);
+        }
         if let Some(mode) = &session.approval_mode {
-            header.mode = permission_mode(&mode.mode);
             self.side.approval_mode = mode.mode.clone();
+            header.mode = self.side.chip_mode();
             self.mode_seen = true;
         }
         if let Some(fork) = &session.forked_from {
@@ -729,8 +733,25 @@ impl Folded {
             self.side.decode_failures += 1;
             return;
         };
-        self.side.approval_mode = mode.clone();
-        let mode = permission_mode(&mode);
+        self.side.approval_mode = mode;
+        self.chip_mode_moved();
+    }
+
+    /// The sandbox profile moved: Read-only and Ask differ only by it.
+    fn permission_profile_changed(&mut self, params: &Value) {
+        let Some(profile) = params.get("profileId").and_then(Value::as_str) else {
+            self.side.decode_failures += 1;
+            return;
+        };
+        self.side.permission_profile = Some(profile.to_owned());
+        if self.mode_seen {
+            self.chip_mode_moved();
+        }
+    }
+
+    /// The chip follows the approval mode and the profile together.
+    fn chip_mode_moved(&mut self) {
+        let mode = self.side.chip_mode();
         let first = !std::mem::replace(&mut self.mode_seen, true);
         let unchanged = std::mem::replace(&mut self.builder.header_mut().mode, mode) == mode;
         // A mode change that changed nothing is not a change; and the first
@@ -2174,6 +2195,16 @@ pub fn permission_mode(mode: &ApprovalMode) -> PermissionMode {
     }
 }
 
+/// The chip mode of an approval mode under a sandbox profile: Ask's approval
+/// mode under `:read-only` is Read-only (docs/90 F-305,
+/// [`crate::modes::wire_mode`]).
+pub fn chip_mode(mode: &ApprovalMode, profile: Option<&str>) -> PermissionMode {
+    match permission_mode(mode) {
+        PermissionMode::PromptUnmatched if profile == Some(permission_profile(PermissionMode::DenyUnmatched)) => PermissionMode::DenyUnmatched,
+        mode => mode,
+    }
+}
+
 /// The muse built-in permission profile a chip mode runs under (muse
 /// 1.4.9 `permissionProfile`, selected on `session/start` and re-selected
 /// on a loaded session by `session/resume`).
@@ -2523,9 +2554,8 @@ fn tool_shape(tool: &str, args: Option<&str>) -> (ToolKind, Verbs, String) {
     // card would paint the raw request/response JSON instead.
     let (server, bare) = approval::mcp_name(tool);
     if is_terminal_tool(bare) && matches!(server, "" | "baaz") {
-        let target =
-            field("command").or_else(|| field("tab")).filter(|text| !text.trim().is_empty()).unwrap_or_else(|| tool.to_owned());
-        return (ToolKind::Shell, Verbs::TERMINAL, target);
+        let (verbs, target) = transcript_core::tool::terminal_call(bare, parsed.as_ref().unwrap_or(&Value::Null));
+        return (ToolKind::Shell, verbs, target);
     }
     // Another server's tool, or one of Baaz's: the card every provider draws.
     if !server.is_empty() {
@@ -2604,6 +2634,7 @@ fn tool_shape(tool: &str, args: Option<&str>) -> (ToolKind, Verbs, String) {
 /// live body; once terminal it reads ran. A result without an `output`
 /// field (list, open, send, close) renders the result text itself.
 fn terminal_presentation(
+    verbs: Verbs,
     target: String,
     item: &msp::Item,
     terminal: bool,
@@ -2619,7 +2650,7 @@ fn terminal_presentation(
         .and_then(Value::as_str)
         .filter(|tab| !tab.trim().is_empty());
     let target = match tab {
-        Some(tab) if target.trim() != tab => format!("{target} · {tab}"),
+        Some(tab) if verbs == Verbs::TERMINAL && target.trim() != tab => format!("{target} · {tab}"),
         _ => target,
     };
     let output_lines = match result
@@ -2648,7 +2679,7 @@ fn terminal_presentation(
         }
     };
     let body = ToolBody::Shell { output_lines, exit_code, live: !terminal };
-    (Verbs::TERMINAL.verb(status).to_owned(), target, status, body)
+    (verbs.verb(status).to_owned(), target, status, body)
 }
 
 /// What a tool call's card shows: the structured shapes a raw
@@ -2678,8 +2709,8 @@ fn tool_presentation(
     item: &msp::Item,
     terminal: bool,
 ) -> (String, String, ToolStatus, ToolBody) {
-    if verbs == Verbs::TERMINAL {
-        return terminal_presentation(target, item, terminal);
+    if verbs == Verbs::TERMINAL || Verbs::is_terminal_other(verbs.past) {
+        return terminal_presentation(verbs, target, item, terminal);
     }
     let visible = item.visible_output.as_deref().unwrap_or("");
     if matches!(kind, ToolKind::Shell) {

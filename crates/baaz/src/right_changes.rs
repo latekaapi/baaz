@@ -74,7 +74,8 @@ pub(crate) struct PrForm {
 /// The Changes screen's state, for the current project root.
 #[derive(Default)]
 pub(crate) struct ChangesUi {
-    /// The root this state belongs to; another root resets it.
+    /// The root this state belongs to; another root's is kept aside
+    /// ([`crate::right::RightCache::changes_parked`]).
     pub root: Option<PathBuf>,
     /// The commit message as drawn at rest (the editor's text while editing).
     pub message: String,
@@ -82,6 +83,11 @@ pub(crate) struct ChangesUi {
     pub message_edited: bool,
     /// The change set the last draft was asked for (no second draft for it).
     pub drafted_for: Option<u64>,
+    /// The messages written since the last commit, by change set: going to
+    /// another session and back asks for none again (F-300).
+    pub drafts: std::collections::HashMap<u64, String>,
+    /// The set the draft being written is for.
+    pub asked_for: Option<u64>,
     pub drafting: bool,
     /// The message editor while the person types in it.
     pub editor: Option<Entity<TextareaState>>,
@@ -311,10 +317,15 @@ impl RightPane {
         cx.notify();
     }
 
-    /// The Changes state for `root`, reset when the root moved.
+    /// The Changes state for `root`. Another project's is kept as it was
+    /// left: a message typed there waits for the person to come back.
     pub(crate) fn changes_ui(&mut self, root: &Path) -> &mut ChangesUi {
         if self.cache.changes.root.as_deref() != Some(root) {
-            self.cache.changes = ChangesUi { root: Some(root.to_path_buf()), ..ChangesUi::default() };
+            let next = self.cache.changes_parked.remove(root).unwrap_or_else(|| ChangesUi { root: Some(root.to_path_buf()), ..ChangesUi::default() });
+            let left = std::mem::replace(&mut self.cache.changes, next);
+            if let Some(root) = left.root.clone() {
+                self.cache.changes_parked.insert(root, left);
+            }
         }
         &mut self.cache.changes
     }
@@ -420,6 +431,7 @@ impl RightPane {
     /// ([`Harness::draft_commit_for_pane`]).
     fn maybe_draft_commit(&mut self, root: &Path, tree: &GitTree, cx: &mut Context<Self>) {
         if tree.files.is_empty() {
+            self.changes_ui(root).drafts.clear();
             return;
         }
         let provider = self.facts.provider;
@@ -458,10 +470,15 @@ impl RightPane {
         let Some(provider) = provider else { return };
         ui.message.clear();
         ui.drafted_for = Some(key);
+        if let Some(written) = ui.drafts.get(&key) {
+            ui.message = written.clone();
+            return;
+        }
         if !crate::utility::supports(provider) && !provider.has(provider::ProviderTrait::SideSessionCompletions) {
             return;
         }
         ui.drafting = true;
+        ui.asked_for = Some(key);
         cx.emit(RightPaneEvent::CommitDraftWanted { root: root.to_path_buf(), files });
     }
 
@@ -473,9 +490,13 @@ impl RightPane {
             DraftKind::Commit => {
                 let ui = self.changes_ui(root);
                 ui.drafting = false;
+                let asked = ui.asked_for.take();
                 if let Some(text) = text {
+                    if let Some(asked) = asked {
+                        ui.drafts.insert(asked, text.clone());
+                    }
                     // `None`: its files were unticked or committed meanwhile.
-                    if !ui.message_edited && ui.message.trim().is_empty() && ui.drafted_for.is_some() {
+                    if !ui.message_edited && ui.message.trim().is_empty() && ui.drafted_for.is_some() && (asked.is_none() || asked == ui.drafted_for) {
                         ui.message = text;
                     }
                 }
@@ -690,6 +711,7 @@ impl RightPane {
                         ui.message.clear();
                         ui.message_edited = false;
                         ui.drafted_for = None;
+                        ui.drafts.clear();
                         ui.unpushed_without_upstream = None;
                         ui.amend = false;
                         ui.amend_saved = None;
@@ -912,6 +934,7 @@ impl RightPane {
                         ui.message.clear();
                         ui.message_edited = false;
                         ui.drafted_for = None;
+                        ui.drafts.clear();
                         ui.unpushed_without_upstream = None;
                         ui.ticks.clear();
                         ui.hook_failure = None;

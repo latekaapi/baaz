@@ -109,13 +109,13 @@ fn webview_dependency_rides_with_aui() {
 }
 
 /// The pane renders the library's `webview_pane` for the session's state —
-/// never the old chrome-only placeholder — and keeps role Group + "Page".
+/// never the old chrome-only placeholder — and its intents reach the harness.
 #[test]
 fn browser_pane_renders_the_session_webview() {
-    let right = source("right.rs");
+    let right = source("right_page.rs");
     assert!(right.contains("aui_webview::webview_pane(\"right-browser\""), "pane renders webview_pane");
-    assert!(right.contains(".aria_label(\"Page\")"), "pane keeps its accessible label");
-    assert!(right.contains("handle_browser_intent"), "intents forward to the harness");
+    assert!(right.contains("RightPaneEvent::BrowserIntent"), "intents go to the harness");
+    assert!(source("right_pane.rs").contains("handle_browser_intent"), "and it handles them");
     assert!(
         !right.contains("no web engine"),
         "the chrome-only placeholder is gone"

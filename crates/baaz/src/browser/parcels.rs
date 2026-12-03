@@ -140,9 +140,22 @@ impl Harness {
     /// Send `parcel` toward a composer: the active session's when it is on
     /// screen, else the "Add to which session?" picker.
     pub(crate) fn send_parcel(&mut self, parcel: Parcel, window: &mut Window, cx: &mut Context<Self>) {
-        match self.active.clone().filter(|_| self.composer_on_screen(cx)) {
-            Some(view) => self.apply_parcel(&view, parcel, window, cx),
-            None => self.open_attach_picker(parcel, cx),
+        let Some(view) = self.active.clone().filter(|_| self.composer_on_screen(cx)) else {
+            return self.open_attach_picker(parcel, cx);
+        };
+        // A maximised pane hides the composer (F-298). Pinned notes are sent
+        // once, when the person is done with the page: the chat comes back.
+        // A quote or a screenshot may be one of several: the pane stays, and
+        // a toast says where it went.
+        let hidden = self.right_fills(cx);
+        let noun = parcel.noun();
+        let notes = matches!(parcel, Parcel::Annotations(_));
+        self.apply_parcel(&view, parcel, window, cx);
+        if hidden && notes {
+            self.toggle_right_maximised(window, cx);
+        } else if hidden {
+            let id = view.read(cx).rt(cx).session_id.clone();
+            self.overlays.update(cx, |o, cx| o.toast_open(format!("{noun} added to the message"), "Waiting in the composer, unsent.", &id, cx));
         }
     }
 
@@ -282,6 +295,8 @@ impl Harness {
         self.set_mode(crate::layout::Mode::Sessions, window, cx);
         if self.active_id(cx).as_deref() != Some(session.as_str()) {
             self.resume(session, window, cx);
+        } else if self.right_fills(cx) {
+            self.toggle_right_maximised(window, cx);
         }
     }
 }

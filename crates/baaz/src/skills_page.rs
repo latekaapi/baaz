@@ -1119,10 +1119,15 @@ impl SkillsPage {
         cx.notify();
     }
 
-    /// Close the dialog, if one stands open.
+    /// Close the dialog, if one stands open. The page goes with it when an
+    /// agent's ask is what opened it: back to the chat that asked.
     pub(crate) fn close_skills_dialog(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.dialog, SkillsDialog::Closed) {
+            let opened_page = self.link_ask.as_ref().is_some_and(|ask| ask.opened_page);
             self.set_dialog(SkillsDialog::Closed, cx);
+            if opened_page {
+                self.leave(cx);
+            }
         }
     }
 

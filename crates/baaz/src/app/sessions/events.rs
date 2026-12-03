@@ -191,6 +191,7 @@ impl Harness {
                 // ends with it; the terminal pump's next pass sees the changed
                 // activity print and redraws the line.
                 self.terminal_service.end_asks_of(session_id);
+                self.terminal_service.end_wide_pages_of(session_id, cx);
                 // docs/90 10.10 (F-159): the files on screen are what the
                 // turn left, whether or not a file event came.
                 if self.active.as_ref().is_some_and(|view| *view.read(cx).runtime() == runtime) {

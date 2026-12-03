@@ -70,7 +70,7 @@ use provider::ProviderEvent;
 use serde_json::Value;
 use transcript_core::approval;
 use transcript_core::builder::tool_key;
-use transcript_core::tool::{split_lines, terminal_event, terminal_target, TerminalAnswer};
+use transcript_core::tool::{split_lines, terminal_call, terminal_event, terminal_target, TerminalAnswer};
 use transcript_core::{diff, is_terminal_tool, wall_ms_since, ToolEvent, TranscriptBuilder, Verbs};
 
 pub use crate::account::AccountSnapshot;
@@ -80,19 +80,6 @@ use crate::child::{
 };
 use crate::frame::{decode_thread_item, AsyncQuestion, FileChangeEntry, Frame, Item, Notification, TokenCounts};
 pub use transcript_core::{TERMINAL_RAN_VERB, TERMINAL_RUNNING_VERB};
-
-/// The model's command out of an `mcpToolCall`'s arguments: the `command`
-/// string of the observed object shape. `None` when the call names none
-/// (list, open, send, close) — the card then names the tool, never a
-/// guessed command.
-fn mcp_command(arguments: &Value) -> Option<String> {
-    arguments
-        .get("command")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|command| !command.is_empty())
-        .map(str::to_owned)
-}
 
 /// Whether an `mcpToolCall` error refuses the call rather than failing
 /// it: the wire reports a declined elicitation as a failed call with a
@@ -147,7 +134,7 @@ fn mcp_exit_code(item: &Item) -> Option<i32> {
 /// clean `completed` reads success, and a nonzero exit code fails it
 /// closed to error.
 fn terminal_mcp_card(item: &Item) -> (ToolStatus, Block) {
-    let command = mcp_command(item.mcp_arguments()).unwrap_or_else(|| item.mcp_tool().to_owned());
+    let (verbs, target) = terminal_call(item.mcp_tool(), item.mcp_arguments());
     let text = item.mcp_result().and_then(mcp_result_text);
     let answer = text.as_deref().and_then(TerminalAnswer::parse).unwrap_or_default();
     let rejected = item.mcp_error().is_some_and(is_mcp_rejection);
@@ -169,8 +156,8 @@ fn terminal_mcp_card(item: &Item) -> (ToolStatus, Block) {
         (_, None) => text.as_deref().or(item.mcp_error()).map(split_lines).unwrap_or_default(),
     };
     let duration_ms = item.mcp_duration_ms().or(answer.duration_ms);
-    let target = terminal_target(command, answer.tab.as_deref());
-    let card = terminal_event(item.id(), target, status, output_lines, answer.exit_code, duration_ms);
+    let target = if verbs == Verbs::TERMINAL { terminal_target(target, answer.tab.as_deref()) } else { target };
+    let card = terminal_event(item.id(), verbs, target, status, output_lines, answer.exit_code, duration_ms);
     (status, card.block())
 }
 
@@ -859,6 +846,24 @@ fn item_card(item: &Item, running: bool) -> Option<Block> {
                     .block(),
             )
         }
+        "imageGeneration" => {
+            let (path, failure) = item.picture();
+            let status = match item.status() {
+                _ if running => ToolStatus::Running,
+                _ if !failure.is_empty() => ToolStatus::Error,
+                "failed" | "incomplete" => ToolStatus::Error,
+                _ => ToolStatus::Success,
+            };
+            let name = path.rsplit('/').next().unwrap_or_default();
+            let target = if failure.is_empty() { name } else { failure };
+            let body = if path.is_empty() { ToolBody::None } else { ToolBody::Browser { action: String::new(), screenshot: Some(path.to_owned()), caption: None } };
+            Some(ToolEvent::new(item.id(), ToolKind::Browser, target.to_owned(), status).verbs(Verbs::PICTURE).body(body).block())
+        }
+        "imageView" => {
+            let status = if running { ToolStatus::Running } else { ToolStatus::Success };
+            let target = item.picture().0.to_owned();
+            Some(ToolEvent::new(item.id(), ToolKind::Read, target, status).verbs(Verbs::fixed("Looked at")).body(ToolBody::Read { lines: 0, output_lines: Vec::new() }).block())
+        }
         "fileChange" if running => {
             let changes = item.changes();
             let is_write = !changes.is_empty() && changes.iter().all(|change| change.kind == "add");
@@ -1138,6 +1143,10 @@ impl CodexFold {
             if turn_id.is_empty() || !self.resumed_turns.insert(turn_id.clone()) {
                 continue;
             }
+            // What a resume reports for its last turn is that turn's last
+            // request, not the turn: a 686k turn reopened as 49k. No figure
+            // rather than that one.
+            self.usage.remove(&(thread_id.to_owned(), turn_id.clone()));
             for item in turn.get("items").and_then(Value::as_array).into_iter().flatten() {
                 self.apply_notification(&Notification::ItemCompleted {
                     thread_id: thread_id.to_owned(),
@@ -3113,6 +3122,22 @@ mod tests {
         assert_eq!(usage.input_tokens, 45_194);
     }
 
+    /// A resumed thread tells its last turn's last request before its turns
+    /// are read; it is not that turn's figure.
+    #[test]
+    fn a_resumed_turn_takes_no_figure_from_the_resumes_own_update() {
+        let mut fold = CodexFold::new();
+        let update = serde_json::json!({"method": "thread/tokenUsage/updated", "params": {"threadId": "t", "turnId": "a", "tokenUsage": {
+            "total": {"totalTokens": 1000, "inputTokens": 900, "cachedInputTokens": 0, "outputTokens": 100, "reasoningOutputTokens": 0},
+            "last": {"totalTokens": 50, "inputTokens": 45, "cachedInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}}}});
+        fold.apply(&crate::frame::decode_value(&update).expect("decodes"));
+        assert!(fold.usage_for("t", "a").is_some(), "the update is read");
+        let turn = serde_json::json!({"id": "a", "status": "completed", "items": [{"type": "agentMessage", "id": "m", "text": "Done."}]});
+        let deltas = fold.apply_resume_turns("t", &[turn]);
+        let meta = deltas.iter().find_map(|delta| match delta { Delta::TurnFinished { meta, .. } => Some(meta), _ => None }).expect("finishes");
+        assert_eq!(meta.tokens_in, 0);
+    }
+
     /// THE RESUME TEST. `resume.jsonl` records a thread started, one
     /// turn, a fresh child, `thread/resume` by id, and one more turn. The
     /// adapter folds history ONLY from the resume response's
@@ -4749,11 +4774,11 @@ mod tests {
         assert_eq!(started, [(true, "Search the web".to_owned(), "calm interface design".to_owned(), "Running".to_owned())]);
         let done = cards(&fold.apply(&item("item/completed", search)));
         assert_eq!(done, [(false, "Searched the web".to_owned(), "calm interface design".to_owned(), "Success".to_owned())], "the same card, settled");
-        let novel = serde_json::json!({"type": "imageGeneration", "id": "ig_1", "status": "inProgress", "prompt": "a calm landscape"});
+        let novel = serde_json::json!({"type": "someNewKind", "id": "ig_1", "status": "inProgress", "prompt": "a calm landscape"});
         let started = cards(&fold.apply(&item("item/started", novel)));
-        assert_eq!(started, [(true, "imageGeneration".to_owned(), "a calm landscape".to_owned(), "inProgress".to_owned())], "its own name and words, never \"other\"");
-        let finished = cards(&fold.apply(&item("item/completed", serde_json::json!({"type": "imageGeneration", "id": "ig_1", "status": "completed", "prompt": "a calm landscape"}))));
-        assert_eq!(finished, [(false, "imageGeneration".to_owned(), "a calm landscape".to_owned(), "completed".to_owned())]);
+        assert_eq!(started, [(true, "someNewKind".to_owned(), "a calm landscape".to_owned(), "inProgress".to_owned())], "its own name and words, never \"other\"");
+        let finished = cards(&fold.apply(&item("item/completed", serde_json::json!({"type": "someNewKind", "id": "ig_1", "status": "completed", "prompt": "a calm landscape"}))));
+        assert_eq!(finished, [(false, "someNewKind".to_owned(), "a calm landscape".to_owned(), "completed".to_owned())]);
         // An action-only search (no top-level query) still names what it searched.
         let by_action = serde_json::json!({"type": "webSearch", "id": "ws_2", "query": "", "action": {"type": "search", "query": "gpui list virtualization"}});
         assert_eq!(cards(&fold.apply(&item("item/started", by_action)))[0].2, "gpui list virtualization");
@@ -4762,6 +4787,35 @@ mod tests {
             end.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::ToolCall { id, status, .. }, .. } if id == "ws_2" && *status != ToolStatus::Running)),
             "a search the turn's end leaves open stops spinning"
         );
+    }
+
+    /// A picture Codex makes is a card with the picture in it, and one it
+    /// looks at is a read by its path: both were rows named by their wire
+    /// type, "imageGeneration completed" (seen live 2026-12-03).
+    #[test]
+    fn a_picture_codex_makes_is_shown_and_one_it_looks_at_is_a_read() {
+        let mut fold = CodexFold::new();
+        fold.apply(&frame_of(serde_json::json!({"method": "turn/started", "params": {"threadId": "th", "turn": {"id": "t-1", "status": "inProgress", "items": []}}})));
+        let mut run = |method: &str, item: serde_json::Value| {
+            let deltas = fold.apply(&frame_of(serde_json::json!({"method": method, "params": {"threadId": "th", "turnId": "t-1", "item": item}})));
+            deltas
+                .iter()
+                .find_map(|delta| match delta {
+                    Delta::BlockAdded { block: Block::ToolCall { kind, verb, target, status, body, .. }, .. }
+                    | Delta::BlockUpdated { block: Block::ToolCall { kind, verb, target, status, body, .. }, .. } => Some((kind.clone(), verb.clone(), target.clone(), *status, body.clone())),
+                    _ => None,
+                })
+                .expect("a card")
+        };
+        let started = run("item/started", serde_json::json!({"type": "imageGeneration", "id": "ig", "status": "in_progress", "result": ""}));
+        assert_eq!((started.1.as_str(), started.3), ("Make a picture", ToolStatus::Running));
+        let made = run("item/completed", serde_json::json!({"type": "imageGeneration", "id": "ig", "status": "completed", "result": "iVBOR", "savedPath": "/g/pot.png", "failure": null}));
+        assert_eq!((made.0, made.1.as_str(), made.2.as_str(), made.3), (ToolKind::Browser, "Made a picture", "pot.png", ToolStatus::Success));
+        assert_eq!(made.4, ToolBody::Browser { action: String::new(), screenshot: Some("/g/pot.png".to_owned()), caption: None });
+        let failed = run("item/completed", serde_json::json!({"type": "imageGeneration", "id": "ig2", "status": "failed", "result": "", "failure": {"message": "refused"}}));
+        assert_eq!((failed.2.as_str(), failed.3), ("refused", ToolStatus::Error));
+        let seen = run("item/completed", serde_json::json!({"type": "imageView", "id": "iv", "path": "/w/poster.png"}));
+        assert_eq!((seen.0, seen.1.as_str(), seen.2.as_str(), seen.3), (ToolKind::Read, "Looked at", "/w/poster.png", ToolStatus::Success));
     }
 
     /// docs/90 7.9 (F-067): Baaz's own `browser_screenshot` on Codex folds

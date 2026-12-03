@@ -94,7 +94,7 @@ fn a_pick_that_lowers_access_moves_the_profile_first_and_says_what_holds() {
     let stub = stub("lower", &["fail-mode"]);
     stub.resume();
     let refused = stub.pick(PermissionMode::DenyUnmatched).expect_err("the mode step is refused");
-    assert_eq!(stub.calls(), [call("session/resume", ":read-only"), call("session/setApprovalMode", "denyUnmatched")]);
+    assert_eq!(stub.calls(), [call("session/resume", ":read-only"), call("session/setApprovalMode", "promptUnmatched")]);
     assert!(refused.to_string().contains("Read-only sandbox is on"), "{refused}");
 }
 
@@ -116,12 +116,17 @@ fn a_refused_profile_puts_the_raised_mode_back() {
 
 #[test]
 fn a_resumed_session_under_another_profile_is_matched_to_its_mode() {
-    let matching = stub("reconcile-match", &["mode=denyUnmatched", "profile=:read-only"]);
+    let matching = stub("reconcile-match", &["mode=promptUnmatched", "profile=:read-only"]);
     matching.resume();
-    assert!(matching.calls().is_empty(), "a match sends nothing");
-    let other = stub("reconcile", &["mode=denyUnmatched", "profile=:auto-review"]);
+    assert!(matching.calls().is_empty(), "a match sends nothing: Read-only as Baaz sets it");
+    let other = stub("reconcile", &["mode=promptUnmatched", "profile=:auto-review"]);
     other.resume();
-    assert_eq!(other.calls(), [call("session/resume", ":read-only")]);
+    assert_eq!(other.calls(), [call("session/resume", ":ask-me")]);
+    // F-305: Read-only as it was set before comes back under the mode that
+    // lets Baaz's read tools through.
+    let before = stub("reconcile-before", &["mode=denyUnmatched", "profile=:auto-review"]);
+    before.resume();
+    assert_eq!(before.calls(), [call("session/resume", ":read-only"), call("session/setApprovalMode", "promptUnmatched")]);
 }
 
 #[test]
@@ -138,7 +143,7 @@ fn a_refused_profile_match_falls_back_to_read_only_and_says_so() {
 
 #[test]
 fn a_fork_keeps_the_parents_mode_profile_first() {
-    let stub = stub("fork", &["mode=denyUnmatched", "profile=:read-only"]);
+    let stub = stub("fork", &["mode=promptUnmatched", "profile=:read-only"]);
     stub.resume();
     let ack = stub
         .lane
@@ -152,7 +157,7 @@ fn a_fork_keeps_the_parents_mode_profile_first() {
         })
         .expect("fork");
     assert!(matches!(ack, Ack::Session { ref session_id, .. } if session_id == "s-fork"));
-    assert_eq!(stub.calls(), [call("session/resume", ":read-only"), call("session/setApprovalMode", "denyUnmatched")]);
+    assert_eq!(stub.calls(), [call("session/resume", ":read-only"), call("session/setApprovalMode", "promptUnmatched")]);
     let _ = &stub.hub;
 }
 

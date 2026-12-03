@@ -1283,13 +1283,7 @@ impl SessionView {
             composer_state_rows(format!("Why not? {provider_label} reads this."), 2, 4, window, cx)
         });
         let clarify = cx.new(|cx| {
-            composer_state_rows(
-                format!("Say what you would rather {provider_label} did"),
-                2,
-                4,
-                window,
-                cx,
-            )
+            composer_state_rows("Answer in your own words".to_owned(), 2, 4, window, cx)
         });
         // B12 "Fold finished turns" (Settings → General) is read from the
         // layout global, never copied in: a flip re-folds this view, shown

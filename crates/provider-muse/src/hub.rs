@@ -79,8 +79,9 @@ struct Routed {
     /// docs/90 2.4: approvals the host answered from the tool table
     /// ([`crate::baaz_tools`]), by id: neither twin (`approval/request`,
     /// `approval/requested`) draws a card or taps the person. Left at the
-    /// approval's `approval/resolved`.
-    answered: std::collections::HashSet<String>,
+    /// approval's `approval/resolved`. With it, the stage answered last: a
+    /// shell line asks once per command in it, under one id.
+    answered: HashMap<String, u32>,
 }
 
 /// What a model pick needs from the last catalog row: profile, provider,
@@ -184,7 +185,7 @@ impl MuseHub {
                     routes: HashMap::new(),
                     watchers: Vec::new(),
                     orphans: VecDeque::new(),
-                    answered: std::collections::HashSet::new(),
+                    answered: HashMap::new(),
                 }),
                 connection: unbounded(),
                 terminal: Mutex::new(None),
@@ -561,6 +562,8 @@ impl Core {
                 let mut routed = self.routed.lock().expect("routed mutex");
                 match method.as_str() {
                     "approval/requested" if self.host_answers(&mut routed, &params, client) => return true,
+                    // The next stage of one the host has: its own request follows.
+                    "approval/updated" if params.get("approvalId").and_then(serde_json::Value::as_str).is_some_and(|id| routed.answered.contains_key(id)) => return true,
                     "approval/resolved" => {
                         if let Some(id) = params.get("approvalId").and_then(serde_json::Value::as_str) {
                             routed.answered.remove(id);
@@ -639,13 +642,14 @@ impl Core {
     fn host_answers(&self, routed: &mut Routed, params: &serde_json::Value, client: Option<Arc<MuseClient>>) -> bool {
         use serde::Deserialize as _;
         let Ok(request) = crate::client::schema::ApprovalRequestParams::deserialize(params) else { return false };
-        if routed.answered.contains(&request.approval_id) {
+        let stage = request.current_requirement_id.source_index;
+        if routed.answered.get(&request.approval_id).is_some_and(|answered| *answered >= stage) {
             return true;
         }
         let Some(client) = client else { return false };
         let Some(mode) = routed.fold.known_mode(&request.session_id) else { return false };
         let Some(decision) = crate::baaz_tools::host_decision(&request, mode) else { return false };
-        routed.answered.insert(request.approval_id);
+        routed.answered.insert(request.approval_id, stage);
         let _ = std::thread::Builder::new().name("muse-host-answer".into()).spawn(move || {
             // A decision that loses a race (the turn ended, Muse resolved it
             // first) settles through `approval/resolved` like any other.
@@ -1406,7 +1410,7 @@ mod tests {
             assert!(heard.iter().any(|event| matches!(event, ProviderEvent::ApprovalRequested { approval_id, .. } if approval_id == id)), "{id}: {heard:?}");
         }
         notify("approval/resolved", serde_json::json!({"approvalId": "a-report"}));
-        assert!(!hub.core.routed.lock().expect("routed").answered.contains("a-report"), "a resolved answer is let go");
+        assert!(!hub.core.routed.lock().expect("routed").answered.contains_key("a-report"), "a resolved answer is let go");
         hub.shutdown();
         let _ = std::fs::remove_file(&records);
     }

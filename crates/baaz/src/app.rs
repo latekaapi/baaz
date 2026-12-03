@@ -4618,9 +4618,9 @@ impl Harness {
             let start = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.new_session(window, cx)
             });
-            let choose = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.choose_project_folder(cx));
-            let drop = cx.listener(|this: &mut Self, paths: &ExternalPaths, _, cx| {
-                this.adopt_dropped(paths.paths().to_vec(), cx);
+            let choose = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.choose_project_folder(window, cx));
+            let drop = cx.listener(|this: &mut Self, paths: &ExternalPaths, window, cx| {
+                this.adopt_dropped(paths.paths().to_vec(), window, cx);
             });
             // Nothing adopted is not a dead end any more: the default
             // workspace means a first launch can ask something straight
@@ -5582,7 +5582,7 @@ mod tests {
             Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
             None => std::env::remove_var("BAAZ_STATE_DIR"),
         }
-        drop(guard);
+        crate::store::hold_test_env_until_the_test_ends(guard);
     }
 
     /// K1: a root-context shortcut's precondition survives an overlay
@@ -8400,7 +8400,7 @@ mod tests {
                     let pane = baaz.read(cx).right_pane.clone();
                     let terminal = baaz.read(cx).terminal_dock.clone();
                     pane.update(cx, |pane, cx| {
-                        let _ = crate::right::render(
+                        let _ = crate::right::render_screen(
                             kind,
                             &pane.cache,
                             project.clone(),
@@ -8410,7 +8410,10 @@ mod tests {
                             true,
                             400.0,
                             "Muse",
+                            &pane.focus,
                             false,
+                            false,
+                            None,
                             cx,
                         );
                     });

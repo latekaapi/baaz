@@ -360,11 +360,20 @@ pub(crate) fn pushed_screen(screen: usize, view: &Pushed, window: &mut Window, c
                 .action(copy)
                 .on_back(back)
                 .into_any_element();
+            // Its links open as the chat's do, from the session's folder.
+            let pane = cx.weak_entity();
+            let host = aui::workbench::DocumentHost {
+                image_root: None,
+                on_link: Some(std::rc::Rc::new(move |target, window, cx| {
+                    let cmd = window.modifiers().platform;
+                    let _ = pane.update(cx, |_, cx| cx.emit(crate::right_pane::RightPaneEvent::DocumentLink { target, cmd }));
+                })),
+            };
             let body = div()
                 .id(SharedString::from(format!("right-markdown-{screen}")))
                 .size_full()
                 .overflow_y_scroll()
-                .child(aui::workbench::markdown_view(SharedString::from(format!("right-markdown-body-{screen}")), text.to_string(), cx))
+                .child(aui::workbench::markdown_view(SharedString::from(format!("right-markdown-body-{screen}")), text.to_string(), host, cx))
                 .into_any_element();
             (row, body)
         }

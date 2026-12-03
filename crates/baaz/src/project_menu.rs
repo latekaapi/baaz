@@ -108,8 +108,10 @@ impl Harness {
     /// Adopt every dropped directory, the first becoming current: the
     /// folder card and the hero's drop land here. Files never arrive (the
     /// card filters them) and missing paths are skipped, so a sloppy drop
-    /// adopts what it can.
-    pub(crate) fn adopt_dropped(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+    /// adopts what it can. One folder opens a new session in it: that is
+    /// what it was added for, and its name alone stood at the foot of the
+    /// sidebar (F-301); the session that was open keeps its own folder.
+    pub(crate) fn adopt_dropped(&mut self, paths: Vec<std::path::PathBuf>, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let dirs: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| p.is_dir()).collect();
         if dirs.is_empty() {
             return;
@@ -122,6 +124,12 @@ impl Harness {
             if first.is_none() {
                 first = Some(id);
             }
+        }
+        if let (1, Some(id)) = (dirs.len(), first.clone()) {
+            if self.settings_open(cx) {
+                self.exit_settings_for_navigation(cx);
+            }
+            return self.new_session_in(Some(id), window, cx);
         }
         // `adopt_root` leaves the last adoption current; the drop's first
         // folder is the one the person aimed at.

@@ -2111,6 +2111,32 @@ impl TerminalService {
         ended
     }
 
+    /// `session`'s turn ended: a page its agent made wider than the place it
+    /// is drawn in goes back to that place's own size. The person was left
+    /// with the left half of a 1280 px page and no way back (seen live
+    /// 2026-12-03). A phone-sized page fits, and stays as the agent left it.
+    pub fn end_wide_pages_of(&self, session: &str, cx: &mut App) {
+        let session = self.resolve_session(session);
+        let pages: Vec<Entity<WebviewState>> = {
+            let pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            pages.values().filter(|(owner, _)| *owner == session).map(|(_, page)| page.clone()).collect()
+        };
+        for page in pages {
+            let agent = self.tab_handle(&page);
+            let place = f32::from(page.read(cx).page_size().width);
+            if !agent.borrow().viewport_width.is_some_and(|width| place > 0.0 && width as f32 > place) {
+                continue;
+            }
+            agent.borrow_mut().viewport_width = None;
+            let request = self.shared.next_request.fetch_add(1, Ordering::Relaxed);
+            page.update(cx, |state, _| {
+                if let Some(page) = state.automation() {
+                    page.call(request, "Emulation.clearDeviceMetricsOverride", "{}");
+                }
+            });
+        }
+    }
+
     /// The person takes the wheel: `session`'s jobs wait until they hand it back.
     pub fn take_over(&self, session: &str) {
         self.held.borrow_mut().insert(self.resolve_session(session));

@@ -265,6 +265,20 @@ impl Show {
     }
 }
 
+/// `pane_show` of the pull request, once it is known whether there is one:
+/// with none the pane shows Changes and no card, and the agent is told so
+/// instead of "shown".
+pub fn pr_shown(mut answer: Value, pr: Option<&crate::git_ops::PullRequest>) -> Value {
+    match pr {
+        Some(pr) => answer["pr"] = json!({"number": pr.number, "title": pr.title, "url": pr.url}),
+        None => {
+            answer = json!({"shown": false, "pr": null, "draws": "Changes",
+                "note": "This branch has no pull request (or gh is not signed in), so there is no card to show. Tell the person that."});
+        }
+    }
+    answer
+}
+
 /// `pr_status`: the PR's state, checks (failing named) and comments (first
 /// line each, at most 10), or `{pr: null}` when the branch has none.
 pub fn pr_summary(pr: Option<&crate::git_ops::PullRequest>) -> Value {
@@ -434,6 +448,9 @@ mod tests {
         assert_eq!(v["checks"]["failing_checks"].as_array().unwrap().len() as u64, v["checks"]["failing"].as_u64().unwrap());
         assert!(v["comments"].as_array().unwrap().iter().any(|c| c.get("at").is_some()), "line comments carry path:line: {v}");
         assert_eq!(pr_summary(None)["pr"], Value::Null);
+        let shown = json!({"shown": "the pull request card", "draws": "Changes"});
+        assert_eq!(pr_shown(shown.clone(), None)["shown"], json!(false), "no card was shown, so it never says one was");
+        assert_eq!(pr_shown(shown.clone(), Some(&failing))["shown"], shown["shown"]);
         let merged = pr_summary(Some(&crate::git_ops::pr_fixture("merged").unwrap()));
         assert_eq!(merged["pr"]["state"], "merged");
     }

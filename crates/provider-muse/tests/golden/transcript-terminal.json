@@ -54,8 +54,8 @@
               "tool_kind": {
                 "kind": "shell"
               },
-              "verb": "Ran in terminal",
-              "target": "terminal_list",
+              "verb": "Looked at the terminal's tabs",
+              "target": "",
               "status": "success",
               "duration_ms": 3,
               "body": {
@@ -101,8 +101,8 @@
     "17:79a33681a0acee20",
     "18:8c6f14b9aaa2b7ab",
     "19:4d3c0f54f7e2e651",
-    "20:33b9c8c1a8022ecb",
-    "21:0734be34406b828a"
+    "20:1c8057d73959f5e8",
+    "21:0910aa1057bafd7f"
   ],
   "abandon": [
     "1:08f44b07b5901a25",
@@ -124,7 +124,7 @@
     "17:79a33681a0acee20",
     "18:c3c61983237458e4",
     "19:678d7bb77b7f7d9a",
-    "20:82d76519ed40a884",
-    "21:0734be34406b828a"
+    "20:b38068dd3a526605",
+    "21:0910aa1057bafd7f"
   ]
 }

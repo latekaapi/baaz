@@ -652,6 +652,14 @@ for line in sys.stdin:
         }
         std::thread::sleep(Duration::from_millis(200));
         vc.run_until_parked();
-        assert_eq!(stub.modes(), ["allowAll", "denyUnmatched"], "the superseded Ask pick never went out");
+        // Read-only is Ask's wire mode in the read-only profile (F-305).
+        assert_eq!(stub.modes(), ["allowAll", "promptUnmatched"], "the superseded Ask pick never went out");
+        let profiles: Vec<String> = stub
+            .requests()
+            .iter()
+            .filter(|v| v["method"] == "session/resume")
+            .filter_map(|v| v.pointer("/params/permissionProfile/id").or(v.pointer("/params/permissionProfile")).map(|p| p.to_string()))
+            .collect();
+        assert!(profiles.last().is_some_and(|p| p.contains(":read-only")), "the last pick is the one in force: {profiles:?}");
     }
 }

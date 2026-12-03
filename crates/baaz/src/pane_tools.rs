@@ -82,7 +82,17 @@ impl Harness {
         match call.tool.as_str() {
             "pane_show" => {
                 let outcome = self.pane_show(&call.session, &call.root, &call.params, cx);
-                call.answer(outcome);
+                match outcome {
+                    // The card is drawn from what `gh` answers: the agent is
+                    // told once that is known, not before (F-299).
+                    Ok(answer) if Show::parse(&call.root, &call.params) == Ok(Show::Pr) => {
+                        std::thread::spawn(move || {
+                            let pr = baaz_core::git_ops::pr_for_branch(&call.root);
+                            call.answer(Ok(core::pr_shown(answer, pr.as_ref())));
+                        });
+                    }
+                    outcome => call.answer(outcome),
+                }
             }
             "changes_read" => self.changes_read_call(call, cx),
             "changes_revert" => self.changes_revert_call(call, cx),

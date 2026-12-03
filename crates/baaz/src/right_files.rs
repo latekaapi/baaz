@@ -19,7 +19,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Entity, IntoElement, Shared
 use gpui_kit::base::input::InputState;
 use gpui_kit::base::v_flex;
 
-use crate::right_pane::RightPane;
+use crate::right_pane::{RightPane, RightPaneEvent};
 use crate::right::{FilePreview, PreviewContent, RightCache};
 use crate::layout::LayoutGlobal as _;
 
@@ -525,6 +525,58 @@ fn preview_screen(
     (Some(row.into_any_element()), body)
 }
 
+/// What a link clicked in a rendered document does: `#a-heading` scrolls to
+/// it; anything else opens as the same link in the chat does, a relative
+/// path read from the document's own `folder`.
+fn document_link(pane: gpui::WeakEntity<RightPane>, root: PathBuf, folder: PathBuf) -> aui::transcript::LinkHandler {
+    use aui::transcript::LinkTarget;
+    std::rc::Rc::new(move |target, window, cx| {
+        let cmd = window.modifiers().platform;
+        let target = match target {
+            LinkTarget::Path(path) if path.starts_with('#') => {
+                let _ = pane.update(cx, |this: &mut RightPane, cx| this.show_heading(&root, &path[1..], cx));
+                return;
+            }
+            LinkTarget::Path(path) if !path.starts_with('/') && !path.contains("://") => {
+                LinkTarget::Path(folder.join(document_path(&folder, &path)).to_string_lossy().into_owned())
+            }
+            other => other,
+        };
+        let _ = pane.update(cx, |_, cx| cx.emit(RightPaneEvent::DocumentLink { target, cmd }));
+    })
+}
+
+/// `path` as the document's folder has it: as written when that is there,
+/// else with its `%20` and the like read.
+fn document_path(folder: &Path, path: &str) -> String {
+    let name = path.split('#').next().unwrap_or(path);
+    if folder.join(name).exists() {
+        path.to_owned()
+    } else {
+        crate::session::render::percent_decode(path)
+    }
+}
+
+/// The 1-based line of the heading `anchor` names, as GitHub names them.
+fn heading_line(text: &str, anchor: &str) -> Option<u32> {
+    let slug = |heading: &str| -> String {
+        let kept = heading.trim().to_lowercase();
+        kept.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).map(|c| if c == ' ' { '-' } else { c }).collect()
+    };
+    let wanted = crate::session::render::percent_decode(anchor).to_lowercase();
+    let mut fenced = false;
+    for (ix, line) in text.lines().enumerate() {
+        let line = line.trim_start();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fenced = !fenced;
+        }
+        if !fenced && line.starts_with('#') && slug(line.trim_start_matches('#')) == wanted {
+            return Some(ix as u32 + 1);
+        }
+    }
+    None
+}
+
 /// The rendered Markdown preview. Opened at a line (docs/90 8.3, F-082: a
 /// `pane_show` of brief.md at line 74 opened at the top), the block that
 /// holds the line ([`crate::right::markdown_block`]) renders on the band's
@@ -537,13 +589,19 @@ fn markdown_preview(cache: &RightCache, target: &crate::right_quote::LineTarget,
     // docs/90 10.1 (F-039): every run selects; the held span paints in the
     // run it was made in.
     let held = cache.line_select.md.held.as_ref().filter(|(t, _, _)| t == target);
+    let (crate::right_quote::LineTarget::Preview { root, path } | crate::right_quote::LineTarget::Diff { root, path }) = target;
+    let folder = root.join(path).parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
+    let host = aui::workbench::DocumentHost {
+        image_root: Some(folder.to_string_lossy().into_owned().into()),
+        on_link: Some(document_link(cx.weak_entity(), root.clone(), folder)),
+    };
     let run_view = |id: &'static str, run: MdRun, source: String, cx: &mut Context<RightPane>| {
         let span = held.filter(|(_, r, _)| *r == run).map(|(_, _, span)| span.clone());
         let weak = cx.weak_entity();
         let target = target.clone();
         aui::workbench::selectable_markdown_view(id, source, span.as_ref(), move |event, window, cx| {
             let _ = weak.update(cx, |this: &mut RightPane, cx| this.md_span_event(target.clone(), run, event, window, cx));
-        }, cx)
+        }, host.clone(), cx)
     };
     let scroll = div().id("right-file-md").size_full().overflow_y_scroll().scroll_axis_locked().track_scroll(&ui.md_scroll);
     let block = band.and_then(|band| crate::right::markdown_block(text, band.start));
@@ -571,6 +629,16 @@ fn markdown_preview(cache: &RightCache, target: &crate::right_quote::LineTarget,
 }
 
 impl RightPane {
+    /// Scroll the open document to the heading `anchor` names; one it does
+    /// not have stays where it is.
+    fn show_heading(&mut self, root: &Path, anchor: &str, cx: &mut Context<Self>) {
+        let Some(preview) = self.cache.preview_for(root) else { return };
+        let PreviewContent::Markdown { text } = &preview.content else { return };
+        let Some(line) = heading_line(text, anchor) else { return };
+        let id = preview.path.clone();
+        self.begin_file_preview_for_line(root, &id, Some(line..line + 1), cx);
+    }
+
     #[cfg(feature = "probe")]
     /// `file-rewrite:<path>:<text>` (docs/90 10.3): append a line `<text>`
     /// to `path` in the project on disk, as an agent's edit would, then

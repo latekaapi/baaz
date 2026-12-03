@@ -1178,6 +1178,14 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
     assert!(f32::from(foot.size.height) > 200.0, "it uses its share: {foot:?}");
     assert!(band.top() <= foot.top() && f32::from(band.top()) > 100.0, "the header is clear of it: {band:?}");
     assert!(band.bottom() >= foot.bottom(), "the composer stands under it: {band:?} {foot:?}");
+    // F-308: the next message folds it to the block's one line.
+    vc.update(|_, cx| {
+        let runtime = baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone();
+        runtime.update(cx, |rt, cx| rt.submit_or_steer("what next?".to_owned(), cx));
+    });
+    vc.run_until_parked();
+    let folded = vc.debug_bounds("workers-foot").expect("its line stays");
+    assert!(f32::from(folded.size.height) < 60.0, "{folded:?}");
     cleanup(&root, state);
 }
 

@@ -257,3 +257,36 @@ fn a_comment_on_lines_lands_with_its_path_lines_and_note(cx: &mut gpui::TestAppC
     assert_eq!((last.0.as_str(), last.2.as_str()), ("a.txt:1\u{2013}2", "Say hi instead."));
     cleanup(&root, state);
 }
+
+/// What stands in the commit box is the project's (F-300): another
+/// project's session shown and left again finds the person's words, and a
+/// message already written for the same files is not asked for twice.
+#[gpui::test]
+fn the_commit_box_survives_a_look_at_another_project(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("commit-box-kept");
+    let root = folder(&state.2, true);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());
+    let other = state.2.join("other-project");
+    vc.update(|_, cx| pane.update(cx, |pane, _| {
+        let ui = pane.changes_ui(&root);
+        ui.message = "My own words".into();
+        ui.message_edited = true;
+        assert!(pane.changes_ui(&other).message.is_empty(), "another project has its own box");
+        assert_eq!(pane.changes_ui(&root).message, "My own words");
+        // A draft in flight lands for its set and is kept.
+        let ui = pane.changes_ui(&root);
+        ui.message.clear();
+        ui.message_edited = false;
+        ui.drafted_for = Some(7);
+        ui.asked_for = Some(7);
+        ui.drafting = true;
+    }));
+    vc.update(|_, cx| pane.update(cx, |pane, cx| {
+        pane.land_draft(&root, crate::right_changes::DraftKind::Commit, Some("Greet people".into()), cx);
+        let ui = pane.changes_ui(&root);
+        assert_eq!(ui.message, "Greet people");
+        assert_eq!(ui.drafts.get(&7).map(String::as_str), Some("Greet people"));
+    }));
+    cleanup(&root, state);
+}

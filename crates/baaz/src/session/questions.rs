@@ -499,6 +499,16 @@ impl SessionRuntime {
         self.delegated = delegated;
         cx.emit(RuntimeEvent::BannerChanged);
     }
+
+    /// The person has moved on from work that settled: the summary folds
+    /// into the block's one line, which opens both again (F-308: it took a
+    /// fifth of the chat for the rest of the session).
+    pub(super) fn fold_settled_workers(&mut self, cx: &mut Context<Self>) {
+        if !self.workers.is_empty() && self.workers_open.is_none() && self.workers.iter().all(|w| w.state.settled()) {
+            self.workers_open = Some(false);
+            cx.emit(RuntimeEvent::BannerChanged);
+        }
+    }
 }
 
 /// How much of the window the Workers block and the delegated work's summary
@@ -508,7 +518,8 @@ const WORKERS_MAX_SHARE: f32 = 0.4;
 impl SessionView {
     /// docs/85 14.9: the Workers block pinned at the foot of the transcript
     /// (on the composer band), with the per-criterion summary above it once
-    /// every worker has settled (the rows fold then; the summary stays).
+    /// every worker has settled (the rows fold then; the summary stays until
+    /// the next message).
     /// `None` with nothing delegated. It takes at most
     /// [`WORKERS_MAX_SHARE`] of the window's height and scrolls past that
     /// (docs/90 11.9, F-138).
@@ -527,8 +538,9 @@ impl SessionView {
             }),
             aui::transcript::WorkersAction::OpenBeside(worker) => runtime.update(cx, |_, cx| cx.emit(SessionEvent::OpenWorker { worker: worker.to_string() })),
         });
-        // At the end the summary shows by itself; only the rows fold.
-        let summary = (settled && !rt.delegated.is_empty()).then(|| aui::transcript::criteria_card("workers-summary", rt.delegated.clone()));
+        // At the end the summary shows by itself, until the person folds the
+        // block or moves on ([`SessionRuntime::fold_settled_workers`]).
+        let summary = (settled && rt.workers_open != Some(false) && !rt.delegated.is_empty()).then(|| aui::transcript::criteria_card("workers-summary", rt.delegated.clone()));
         // On the transcript's measure, like the composer under it.
         Some(
             gpui::div()

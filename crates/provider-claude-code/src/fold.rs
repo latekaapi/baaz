@@ -76,7 +76,7 @@ use aui_protocol::{
 use provider::{ProviderError, ProviderEvent};
 use transcript_core::approval;
 use transcript_core::builder::tool_key;
-use transcript_core::tool::{split_lines, terminal_event, terminal_target, TerminalAnswer};
+use transcript_core::tool::{split_lines, terminal_call, terminal_event, terminal_target, TerminalAnswer};
 use transcript_core::todo::todo_state;
 use transcript_core::{diff, is_terminal_tool, wall_ms_since, ToolEvent, TranscriptBuilder, Verbs};
 
@@ -245,8 +245,8 @@ fn finish_tool_block(
     // A terminal call completes from its result JSON, never as raw text:
     // the tab joins the command in the header, the run's output is the
     // body, and the exit code is the status (D51).
-    if verbs == Verbs::TERMINAL {
-        return finish_terminal_block(target, params, tool_use_id, result);
+    if verbs == Verbs::TERMINAL || Verbs::is_terminal_other(verbs.past) {
+        return finish_terminal_block(verbs, target, params, tool_use_id, result);
     }
     let generic = |text: String| Block::Generic {
         kind: name.to_owned(),
@@ -337,6 +337,7 @@ fn one_line(text: &str) -> String {
 /// bodies the result text itself — and the exit code is the status and
 /// the pill.
 fn finish_terminal_block(
+    verbs: Verbs,
     target: &str,
     params: &[(String, String)],
     tool_use_id: &str,
@@ -354,8 +355,8 @@ fn finish_terminal_block(
         _ => ToolStatus::Error,
     };
     let output_lines = answer.output_lines.unwrap_or_else(|| split_lines(&result.text));
-    let target = terminal_target(command, answer.tab.as_deref());
-    terminal_event(tool_use_id, target, status, output_lines, answer.exit_code, answer.duration_ms).block()
+    let target = if verbs == Verbs::TERMINAL { terminal_target(command, answer.tab.as_deref()) } else { target.to_owned() };
+    terminal_event(tool_use_id, verbs, target, status, output_lines, answer.exit_code, answer.duration_ms).block()
 }
 
 /// The Read card's line count: the wire's own `numLines` when the detail
@@ -3198,14 +3199,8 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
         // command in the header (D51): the result completes it to "Ran
         // in terminal" with the tab, the exit and the output.
         _ if terminal_tool_name(name).is_some() => {
-            let target = ["command", "tab"]
-                .iter()
-                .filter_map(|key| input.get(*key).and_then(serde_json::Value::as_str))
-                .next()
-                .filter(|text| !text.trim().is_empty())
-                .unwrap_or(name)
-                .to_owned();
-            (ToolKind::Shell, Verbs::TERMINAL, target, shell_body())
+            let (verbs, target) = terminal_call(&terminal_tool_name(name).unwrap_or_default(), input);
+            (ToolKind::Shell, verbs, target, shell_body())
         }
         // B12: one-line search cards instead of the generic dump: the
         // header names the query and the body stays header-only (chevron),

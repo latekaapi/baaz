@@ -158,6 +158,7 @@ use baaz_core::store;
 mod terminal;
 use baaz_core::tier;
 use baaz_core::titles;
+mod tool_words;
 mod transcript;
 use baaz_core::usage;
 mod watchdog;

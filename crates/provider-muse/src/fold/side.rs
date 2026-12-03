@@ -59,6 +59,10 @@ pub struct SideState {
     pub model: Option<EffectiveModel>,
     /// The approval mode in effect.
     pub approval_mode: ApprovalMode,
+    /// The sandbox profile in force, once the session has said: with the
+    /// approval mode, what the chip reads ([`super::chip_mode`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_profile: Option<String>,
     /// The last `viewCursor` this fold observed. It is what a reconnect passes
     /// to `session/resume`, which then serves `history.mode: "none"` and streams
     /// only the suffix. Opaque: compare, never parse.
@@ -105,6 +109,7 @@ impl Default for SideState {
             pending_inputs: BTreeMap::new(),
             model: None,
             approval_mode: ApprovalMode::OnRequest,
+            permission_profile: None,
             last_cursor: String::new(),
             command_text: BTreeMap::new(),
             restored_prompt: None,
@@ -115,6 +120,11 @@ impl Default for SideState {
 }
 
 impl SideState {
+    /// What the chip reads: the approval mode and the profile together.
+    pub fn chip_mode(&self) -> aui_protocol::PermissionMode {
+        super::chip_mode(&self.approval_mode, self.permission_profile.as_deref())
+    }
+
     /// The queued row for a turn, if it is still queued.
     pub fn queued_turn(&self, turn_id: &str) -> Option<&QueuedTurn> {
         self.queued.iter().find(|q| q.turn_id == turn_id)

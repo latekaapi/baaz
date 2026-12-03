@@ -131,6 +131,9 @@ pub(crate) enum RightPaneEvent {
     /// Open `url` as the session's page (HTML, SVG and PDF rows; the
     /// no-page address field).
     OpenUrl(String),
+    /// A link in a rendered document (`cmd` held: outside Baaz), its path
+    /// absolute: it opens as the same link in the chat does.
+    DocumentLink { target: aui::transcript::LinkTarget, cmd: bool },
     /// The Recent pages menu's "Close page" (or the ✕ on the address on
     /// screen): close the session's page (`Harness::close_session_page`).
     ClosePage,
@@ -964,20 +967,18 @@ impl Render for RightPane {
             let bar = (!browse_mode).then(|| aui::workbench::pane_subheader(cx));
             return gpui_kit::base::v_flex().size_full().children(bar).into_any_element();
         }
-        let project = self.facts.project.clone();
-        let width = self.shown_width(window);
         #[cfg(feature = "probe")]
         #[cfg(test)]
         DRAWN_CHANGES.with(|drawn| {
-            let rows = project.as_ref().and_then(|(root, _)| self.cache.git_for(root).flatten()).map(|tree| tree.files.len());
+            let rows = self.facts.project.as_ref().and_then(|(root, _)| self.cache.git_for(root).flatten()).map(|tree| tree.files.len());
             drawn.set(rows);
         });
         // D6 (docs/43 §2.3): in Sessions the pane is a window onto one of
         // five screens on a strip — Changes · Files · Page · Terminal · Tasks
         // (docs/82 8.1) — each with its own row as the pane's title bar (no
         // tab row, owner 2026-11-27); a toggle or a Shift + two-finger
-        // sideways swipe changes the screen at once. Browse keeps its pane's
-        // body as it was (out of D6's scope): one body under its tab row.
+        // sideways swipe changes the screen at once. Browse shows one of
+        // those screens, under its tab row.
         if browse_mode {
             // B2a-H2b: in Browse the pane never drives a native page — one
             // tab, one page. The Page kind falls back to Changes; the header
@@ -986,31 +987,9 @@ impl Render for RightPane {
             if right_open && body_kind == RightKind::Tasks {
                 self.sync_tasks(cx);
             }
-            // B8c: "This session" is computed only while the pane shows
-            // Changes (the walk is O(all blocks), so every other kind skips it).
-            let own = if right_open && body_kind == RightKind::Changes { self.own_files(cx) } else { Default::default() };
-            let body = right::render(
-                body_kind,
-                &self.cache,
-                project,
-                &own,
-                right::BrowserPane { state: None, window: &mut *window, offers: Default::default() },
-                &self.terminal,
-                right_open,
-                width,
-                self.facts.agent(),
-                self.base_menu_open(cx),
-                cx,
-            );
-            // The one body is the pane's landmark, named like a strip
-            // screen is ("Right pane: Changes").
-            return gpui::div()
-                .id("right-browse-body")
-                .size_full()
-                .role(gpui::Role::Complementary)
-                .aria_label(format!("Right pane: {}", self.title(cx)))
-                .child(body)
-                .into_any_element();
+            // The screen a session's pane draws, under this column's tab row.
+            let base_menu = self.base_menu_open(cx);
+            return self.screen(body_kind, None, right_open, false, base_menu, None, window, cx);
         }
         if let Some((worker, title)) = self.worker.clone() {
             return self.worker_screen(worker, title, window, cx);
@@ -1048,7 +1027,7 @@ impl Render for RightPane {
             screens.push(Some(self.screen(screen_kind, page.as_ref(), right_open, page_menu, base_menu, controls, window, cx)));
         }
         let swipe = cx.weak_entity();
-        let strip = aui::workbench::pane_strip("right-strip", pos, px(width), screens)
+        let strip = aui::workbench::pane_strip("right-strip", pos, px(self.shown_width(window)), screens)
             .on_swipe(move |dir, _, cx| {
                 let _ = swipe.update(cx, |this, cx| this.swipe_screen(dir, cx));
             })
@@ -1341,6 +1320,14 @@ impl Harness {
             RightPaneEvent::Toggle => self.toggle_right(cx),
             RightPaneEvent::ToggleMaximise => self.toggle_right_maximised(window, cx),
             RightPaneEvent::OpenUrl(url) => self.open_url_in_browser(url.clone(), cx),
+            RightPaneEvent::DocumentLink { target, cmd } => match self.active.clone() {
+                Some(view) => view.update(cx, |view, cx| view.handle_link(target.clone(), *cmd, cx)),
+                None => {
+                    if let aui::transcript::LinkTarget::Url(url) = target {
+                        self.open_url_in_browser(url.clone(), cx);
+                    }
+                }
+            },
             RightPaneEvent::ClosePage => self.close_session_page(window, cx),
             RightPaneEvent::Reveal { root, abs } => self.reveal_link_path(root, abs, Some(false), None, cx),
             RightPaneEvent::RevertFile { root, path, turn } => {

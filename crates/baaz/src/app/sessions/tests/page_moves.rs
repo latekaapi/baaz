@@ -456,6 +456,28 @@ fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestApp
     lane_restore(state);
 }
 
+/// F-292: Stop on the hand-over did nothing, and the agent waited on.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("page-stop");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            let page = h.browser.read(cx).states.get(&tab).cloned().expect("the tab's page");
+            h.terminal_service.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
+            h.terminal_service.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
+            assert_eq!(h.terminal_service.session_asking().as_deref(), Some("s-1"));
+            h.line_intent("s-1", aui::browse::agent_window::LineIntent::Stop, cx);
+            assert_eq!(h.terminal_service.session_asking(), None);
+        })
+    });
+    lane_restore(state);
+}
+
 /// F-273: a session's old pages go to sleep past the limit and keep their
 /// tabs; a page tool that names one wakes it, and the session's current page
 /// stays the current one.

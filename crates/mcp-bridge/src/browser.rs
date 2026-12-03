@@ -64,8 +64,8 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         def(
             "browser_tabs",
             "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. A tab you open here opens in front of the person and becomes your current tab. In a browser chat they are the person's tabs you were given: the one you were asked in, and the ones you open here. A coding session's tabs are its own task folder in Browse, and its current tab shows in the session's Page. To follow a link on the page, click it with browser_act; to open it in a new tab, open its address (from browser_snapshot) here. Close tabs you are done with; one left unused may reload when you return to it.",
-            json!({"type": "object", "required": ["op"], "properties": {
-                "op": {"type": "string", "enum": ["list", "open", "close", "activate", "name"]},
+            json!({"type": "object", "properties": {
+                "op": {"type": "string", "enum": ["list", "open", "close", "activate", "name"], "description": "Default: list."},
                 "tab": {"type": "integer"},
                 "url": {"type": "string", "description": "For open: http, https, file, or about:blank."},
                 "name": {"type": "string", "description": "For name."},
@@ -98,7 +98,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "x": {"type": "number", "description": "In the pixels of your last browser_screenshot of the viewport."},
                 "y": {"type": "number", "description": "In the pixels of your last browser_screenshot of the viewport."},
                 "text": {"type": "string", "description": "For type and fill. Fill replaces what is there."},
-                "key": {"type": "string", "description": "For press: Enter, Tab, Escape, Backspace, an arrow, or a character."},
+                "key": {"type": "string", "description": "For press: Enter, Tab, Escape, Space, Backspace, Delete, an arrow, PageUp, PageDown, Home, End, F1 to F12 or a character; Shift+, Control+, Alt+ or Meta+ before it."},
                 "value": {"type": "string", "description": "For select."},
                 "delta_x": {"type": "number"}, "delta_y": {"type": "number"},
                 "to": {"type": "object", "description": "For drag: {ref} or {x, y}."},
@@ -115,7 +115,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             "browser_screenshot",
-            "The page as a PNG: the viewport, the full page, or one element. Read-only. The image is also kept as a file; the result names its path, which the person can open from the transcript.",
+            "The page as a PNG: the viewport, the full page (a long one is its top, and the result says how much is below), or one element. Read-only. The image is also kept as a file; the result names its path, which the person can open from the transcript.",
             with_tab(json!({"type": "object", "properties": {
                 "full": {"type": "boolean"},
                 "ref": {"type": "string"},
@@ -247,6 +247,9 @@ pub fn forward_browser_call(
                     // to write the path as a link.
                     if let Some(path) = result.get("path").and_then(Value::as_str) {
                         content.push(crate::ContentBlock::text(format!("{SCREENSHOT_SAVED}{path}. {SCREENSHOT_SHOWN}")));
+                    }
+                    if let Some(note) = result.get("note").and_then(Value::as_str) {
+                        content.push(crate::ContentBlock::text(note));
                     }
                     return Ok(ToolOutcome { content, is_error: false });
                 }

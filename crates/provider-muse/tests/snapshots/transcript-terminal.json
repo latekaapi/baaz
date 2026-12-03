@@ -55,8 +55,8 @@
               "tool_kind": {
                 "kind": "shell"
               },
-              "verb": "Ran in terminal",
-              "target": "terminal_list",
+              "verb": "Looked at the terminal's tabs",
+              "target": "",
               "status": "success",
               "duration_ms": 3,
               "body": {

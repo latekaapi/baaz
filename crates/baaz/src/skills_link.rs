@@ -48,7 +48,7 @@ pub enum LinkSheet {
 pub(crate) struct LinkAsk {
     call: Option<PaneCall>,
     /// The page was opened for the ask, so it closes with it.
-    opened_page: bool,
+    pub(crate) opened_page: bool,
 }
 
 impl LinkAsk {

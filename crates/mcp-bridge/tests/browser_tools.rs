@@ -155,7 +155,8 @@ fn every_tool_is_described_and_takes_its_arguments() {
     };
     assert!(requires("browser_navigate", "url"));
     assert!(requires("browser_act", "action"));
-    assert!(requires("browser_tabs", "op"));
+    // No op lists the tabs, as an agent expects (seen live 2026-12-03).
+    assert!(!requires("browser_tabs", "op"));
     assert!(requires("browser_run", "code"));
     for (name, _, schema) in &defs {
         if name != "browser_tabs" {

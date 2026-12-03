@@ -440,13 +440,17 @@ pub const COMMAND_TARGET_CHARS: usize = 160;
 
 /// X2: whether a lone tool card starts open. A Write/Edit card with more
 /// than [`BIG_EDIT_CHANGED_LINES`] changed lines starts closed — a
-/// 233-line file write is a wall of text nobody asked to re-read — while
-/// small edits and every other card keep today's open default. The toggle
+/// 233-line file write is a wall of text nobody asked to re-read — and so
+/// does a tool server's call that worked; small edits and every other card
+/// start open. The toggle
 /// still persists through `folds` either way, so a person can open what
 /// starts closed.
 pub fn default_open(call: &ToolCall) -> bool {
     match &call.body {
         ToolBody::Edit { diff } => changed_lines(diff) <= BIG_EDIT_CHANGED_LINES,
+        // What a tool was handed and answered is JSON for the agent: a click
+        // away. One that failed says why.
+        ToolBody::Mcp { .. } => call_failed(call),
         _ => true,
     }
 }
@@ -647,8 +651,23 @@ fn home_dir() -> String {
     std::env::var_os("HOME").map(|home| home.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// X2: the header target a shell card shows: the command's first line
-/// only, capped at [`COMMAND_TARGET_CHARS`] characters with `…`. A shell
+/// A command in one line: several plain lines are several commands, joined
+/// by `;` (F-302: a failed `curl` stood under "Ran ls -la"). A heredoc, an
+/// open quote or a continued line ends it: what follows is not a command.
+fn command_line(command: &str) -> String {
+    let mut shown: Vec<&str> = Vec::new();
+    for line in command.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        shown.push(line);
+        let open_quote = ['\'', '"', '`'].iter().any(|quote| line.matches(*quote).count() % 2 == 1);
+        if line.contains("<<") || line.ends_with('\\') || open_quote {
+            break;
+        }
+    }
+    shown.join("; ")
+}
+
+/// X2: the header target a shell card shows: the command in one line
+/// ([`command_line`]), capped at [`COMMAND_TARGET_CHARS`] characters with `…`. A shell
 /// heredoc otherwise makes the whole script the card's title. The block
 /// keeps the full command — run-in-terminal still runs it whole. Z6b: a
 /// non-shell card's target is a file path, shown through [`display_path`]
@@ -660,7 +679,7 @@ pub fn display_target(call: &ToolCall, workspace_root: &str, home: &str) -> Stri
     if !matches!(call.kind, ToolKind::Shell) {
         return display_path(&call.target, workspace_root, home);
     }
-    let first = call.target.lines().next().unwrap_or("").trim_end().to_owned();
+    let first = command_line(&call.target);
     if first.chars().count() > COMMAND_TARGET_CHARS {
         let mut short: String = first.chars().take(COMMAND_TARGET_CHARS).collect();
         short.push('…');
@@ -901,6 +920,8 @@ fn count_call(plan: &mut FoldPlan, call: &ToolCall) {
     match &call.kind {
         ToolKind::Read => plan.reads += 1,
         ToolKind::Edit | ToolKind::Write => plan.edits += 1,
+        // F-309: answering a prompt or reading a tab ran no command.
+        ToolKind::Shell if transcript_core::Verbs::is_terminal_other(&call.verb) => {}
         ToolKind::Shell => plan.commands += 1,
         _ => {}
     }
@@ -919,9 +940,15 @@ fn call_failed(call: &ToolCall) -> bool {
 
 /// docs/90 7.9 (F-067): an agent's screenshot is something to look at, not
 /// work to count: its card (the picture in it) stays out of the fold.
+/// Past [`SHOTS_SHOWN`] the earlier ones fold: a turn that took twelve
+/// would stand three screens above its own answer.
 fn shows_screenshot(call: &ToolCall) -> bool {
     matches!(&call.body, ToolBody::Browser { screenshot: Some(_), .. })
 }
+
+/// How many of a finished turn's screenshots stay out of its fold: the last
+/// ones, which show the end state.
+const SHOTS_SHOWN: usize = 3;
 
 /// docs/90 F-259: a `!` line is the person's own and they asked to see what
 /// it printed: never counted as the agent's work, never folded. `$` is the
@@ -968,12 +995,56 @@ fn tool_identity(call: &ToolCall) -> (std::mem::Discriminant<ToolKind>, &str, &s
 
 /// B12fix: whether a failed top-level tool call recovered later in the
 /// turn: a successful call with the same tool identity sits past it.
-/// Recovered failures fold; unrecovered ones stay visible.
+/// Recovered failures fold; unrecovered ones stay visible. A page that would
+/// not be read is no failure of the work once another is (docs/90 F-279:
+/// five refused fetches stood over a finished answer).
 fn recovered_failure(blocks: &[Block], index: usize, call: &ToolCall) -> bool {
     let identity = tool_identity(call);
+    let (reading, looking) = (reads_a_page(call), looks_around(call));
     blocks.iter().skip(index + 1).filter_map(|block| block.as_tool_call()).any(|later| {
-        later.status == ToolStatus::Success && tool_identity(&later) == identity
+        later.status == ToolStatus::Success && (tool_identity(&later) == identity || looking || (reading && reads_a_page(&later)))
     })
+}
+
+/// Whether `call` is a command that only looks (`cat brief.md; ls AGENTS.md`):
+/// a file it did not find is an answer, not a failure of the work, once the
+/// agent went on (docs/90 F-279). A command this cannot read through is not.
+fn looks_around(call: &ToolCall) -> bool {
+    if !matches!(call.body, ToolBody::Shell { .. }) {
+        return false;
+    }
+    // Quoted text is an argument: a pattern's `|` or `>` is no operator.
+    let mut bare = String::new();
+    let mut quote = None;
+    for c in call.target.chars() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some('"') if matches!(c, '$' | '`') => return false,
+            Some(_) => {}
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None => bare.push(c),
+        }
+    }
+    let bare = bare.replace("2>/dev/null", " ").replace("2>&1", " ");
+    if quote.is_some() || bare.contains(['>', '<', '`', '$', '(']) {
+        return false;
+    }
+    let mut steps = bare.split([';', '|', '&', '\n']).map(str::trim).filter(|step| !step.is_empty()).peekable();
+    steps.peek().is_some()
+        && steps.all(|step| {
+            let mut words = step.split_whitespace();
+            match words.next() {
+                Some("cat" | "cd" | "echo" | "file" | "grep" | "head" | "ls" | "pwd" | "rg" | "stat" | "tail" | "test" | "true" | "wc" | "which") => true,
+                Some("git") => matches!(words.next(), Some("status" | "log" | "diff" | "show" | "ls-files" | "rev-parse")),
+                Some("sed") => words.next() == Some("-n"),
+                _ => false,
+            }
+        })
+}
+
+/// Whether `call` is an agent reading the web with Baaz's browser.
+fn reads_a_page(call: &ToolCall) -> bool {
+    matches!(&call.kind, ToolKind::Mcp { server, tool } if server == "baaz" && matches!(tool.as_str(), "browser_fetch" | "browser_read" | "browser_navigate"))
 }
 
 /// B12: the fold plan for one assistant turn, or `None` when the turn gets
@@ -1126,6 +1197,18 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
             | Block::Goal { .. } => plan.visible.push(index),
         }
     }
+    let shots: Vec<usize> = plan
+        .visible
+        .iter()
+        .copied()
+        .filter(|&index| blocks[index].as_tool_call().is_some_and(|call| shows_screenshot(&call) && !call_failed(&call)))
+        .collect();
+    if let Some(earlier) = shots.len().checked_sub(SHOTS_SHOWN).filter(|&earlier| earlier > 0) {
+        let earlier = &shots[..earlier];
+        plan.visible.retain(|index| !earlier.contains(index));
+        plan.folded.extend(earlier);
+        plan.folded.sort_unstable();
+    }
     Some(plan)
 }
 
@@ -1262,6 +1345,9 @@ pub struct LiveRun {
 /// card, or queued behind another call's card) reads "Waiting to …",
 /// never "Running" and never its past tense.
 pub fn run_verb_target(call: &ToolCall) -> (String, String) {
+    if let Some(words) = crate::tool_words::own_tool_words(call) {
+        return words;
+    }
     if call.status == ToolStatus::Pending {
         let verb = match &call.kind {
             ToolKind::Shell => "Waiting to run",
@@ -1272,7 +1358,7 @@ pub fn run_verb_target(call: &ToolCall) -> (String, String) {
         };
         return (verb.to_owned(), call.target.clone());
     }
-    if call.status != ToolStatus::Running {
+    if call.status != ToolStatus::Running || transcript_core::Verbs::is_terminal_other(&call.verb) {
         return (call.verb.clone(), call.target.clone());
     }
     let target = call.target.clone();
@@ -1904,7 +1990,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
                 // The turn's closing text block carries the token footer;
                 // under a fold that is the final answer wherever it sits.
                 let last = answer.map_or(index == blocks.len().saturating_sub(1), |a| a == index);
-                let body = block(&key, id, b, last, library_meta, *timestamp, folds, cx);
+                let body = block(&key, id, b, last, answer.is_some(), library_meta, *timestamp, folds, cx);
                 div().w_full().relative().top(reveal.offset_y).opacity(reveal.opacity).child(body).into_any_element()
             };
             match turn_slot_at(turn, settled, &folds.toggled, folds.fold_finished_turns, row) {
@@ -2087,6 +2173,8 @@ pub(crate) fn generic_header<'a>(kind: &'a str, status: &'a str) -> (std::borrow
 /// the turn's closing text block is the one that carries the meta. `meta` is
 /// `None` on a silent turn, which gets Baaz's own footer row instead
 /// (see [`silent_footer_row`]): the library must not draw its own underneath.
+/// `answered` is a finished turn with its answer below: a failure it got past
+/// keeps its line and starts closed (docs/90 F-279).
 /// `timestamp` is the turn's wire time, carried so the closing block can sign
 /// off with the same age caption the user bubble draws.
 #[allow(clippy::too_many_arguments)]
@@ -2095,6 +2183,7 @@ fn block(
     turn_id: &str,
     block: &Block,
     last: bool,
+    answered: bool,
     meta: Option<&TurnMeta>,
     timestamp: Option<u64>,
     folds: &Folds,
@@ -2116,7 +2205,7 @@ fn block(
         Block::ToolCall { .. } => match block.as_tool_call() {
             Some(call) => match skill_load_name(&call) {
                 Some(name) => skill_load_row(id, name, folds, cx),
-                None => tool_call_card(key, turn_id, id, &call, folds),
+                None => tool_call_card(key, turn_id, id, &call, answered, folds),
             },
             None => generic_card(key, id, "tool", "done", "", folds),
         },
@@ -2404,6 +2493,9 @@ fn display_group_block(block: &Block, workspace_root: &str, home: &str) -> Block
             let mut call = call.clone();
             if !matches!(call.kind, ToolKind::Shell) {
                 call.target = display_path(&call.target, workspace_root, home);
+            }
+            if let Some((verb, target)) = crate::tool_words::own_tool_words(&call) {
+                (call.verb, call.target) = (verb, target);
             }
             if let ToolBody::Edit { diff } = &mut call.body {
                 diff.path = display_path(&diff.path, workspace_root, home);
@@ -2818,7 +2910,7 @@ fn memory_answer(result_json: &str) -> Option<serde_json::Value> {
     serde_json::from_str(text).ok()
 }
 
-fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, folds: &Folds) -> AnyElement {
+fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, answered: bool, folds: &Folds) -> AnyElement {
     if let Some(row) = memory_tool_row(&id, call, folds) {
         return row;
     }
@@ -2879,7 +2971,9 @@ fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, fold
     }
     // D4 (docs/41 §2.5): an MCP call's verb is `server · tool`; its target
     // is the first parameter's value when the adapter repeated the verb.
+    let own = crate::tool_words::own_tool_words(call);
     let (verb, target) = match (&call.kind, &call.body) {
+        _ if own.is_some() => own.unwrap_or_default(),
         (ToolKind::Mcp { server, tool }, ToolBody::Mcp { params, .. }) => {
             let verb = format!("{server} · {tool}");
             let target = if call.target.trim().is_empty() || call.target == verb {
@@ -2896,7 +2990,7 @@ fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, fold
     let mut card = tool_card(id, verb, target, call.status, body)
         .duration_ms(call.duration_ms)
         .diff_stat(call.diff_stat)
-        .open(folds.open(key, default_open(call)))
+        .open(folds.open(key, default_open(call) && !(answered && call_failed(call))))
         .unfolded(folds.open(&unfold, false));
     // A web result's title is the link (D4): it opens like a link in prose.
     // docs/90 7.9: a Browser card's kept screenshot hands its file's path,
@@ -3575,6 +3669,15 @@ mod tests {
             display_target(&shell_call("Ran", command), "/ws", "/home/u"),
             "cat > /tmp/x.html <<'EOF'"
         );
+    }
+
+    /// F-302: lines that are commands of their own are all named.
+    #[test]
+    fn a_header_names_every_command_of_several_lines() {
+        let shown = |command: &str| display_target(&shell_call("Ran", command), "/ws", "/home/u");
+        assert_eq!(shown("ls -la\nnpm run build\ncurl -sS http://localhost/"), "ls -la; npm run build; curl -sS http://localhost/");
+        assert_eq!(shown("cd app\npython3 -c 'import os\nprint(1)'"), "cd app; python3 -c 'import os");
+        assert_eq!(shown("npm test \\\n  --watch"), "npm test \\");
     }
 
     /// X2: a long first line caps at ~160 chars with `…`.
@@ -4294,6 +4397,62 @@ mod tests {
         assert_eq!(plan.answer, Some(3));
     }
 
+    /// docs/90 F-279: a fetch a site refused folds once the agent read
+    /// another page; with nothing read after it, it stays.
+    #[test]
+    fn a_refused_fetch_folds_once_another_page_was_read() {
+        let page = |tool: &str, target: &str, status: aui_protocol::ToolStatus| {
+            let mut call = shell_call("Ran", target);
+            call.kind = ToolKind::Mcp { server: "baaz".into(), tool: tool.into() };
+            call.status = status;
+            Block::tool_call(call)
+        };
+        let turn = |blocks: Vec<Block>| Turn::Assistant { id: "turn-fetch".to_owned(), blocks, meta: TurnMeta::default(), timestamp: None };
+        let refused = || page("browser_fetch", "https://a.example", aui_protocol::ToolStatus::Error);
+        let said = || Block::Text { text: "Done.".to_owned(), streaming: false };
+        let plan = fold_plan(&turn(vec![refused(), page("browser_read", "https://b.example", aui_protocol::ToolStatus::Success), said()])).expect("folds");
+        assert_eq!((plan.folded, plan.visible), (vec![0, 1], vec![]));
+        let plan = fold_plan(&turn(vec![refused(), page("browser_click", "Next", aui_protocol::ToolStatus::Success), said()])).expect("folds");
+        assert_eq!(plan.visible, vec![0]);
+    }
+
+    /// A turn that took twelve screenshots stood three screens of them above
+    /// its answer: the last three stay out, the others fold.
+    #[test]
+    fn only_a_turns_last_screenshots_stay_out_of_its_fold() {
+        let shot = |n: usize| {
+            let mut call = shell_call("Took a screenshot", "");
+            call.body = ToolBody::Browser { action: "Took a screenshot".into(), screenshot: Some(format!("/tmp/{n}.png")), caption: None };
+            Block::tool_call(call)
+        };
+        let turn = |shots: usize| {
+            let mut blocks: Vec<Block> = (0..shots).map(shot).collect();
+            blocks.push(Block::Text { text: "Done.".to_owned(), streaming: false });
+            Turn::Assistant { id: "turn-shots".to_owned(), blocks, meta: TurnMeta::default(), timestamp: None }
+        };
+        let plan = fold_plan(&turn(5)).expect("folds");
+        assert_eq!((plan.folded, plan.visible), (vec![0, 1], vec![2, 3, 4]));
+        assert_eq!(fold_plan(&turn(3)).expect("folds").visible, vec![0, 1, 2]);
+    }
+
+    /// docs/90 F-279: a look that found nothing folds once the agent went on;
+    /// a command that does more, or cannot be read through, does not.
+    #[test]
+    fn a_look_that_found_nothing_folds_once_the_agent_went_on() {
+        for command in ["cat brief.md; ls research; ls AGENTS.md ../AGENTS.md", "rg -n 'a|b > c' src | head -20", "cat x 2>/dev/null && git status --short", "sed -n 1,40p a.rs"] {
+            assert!(looks_around(&shell_call("Ran", command)), "{command}");
+        }
+        for command in ["cat a > b", "ls; rm -rf x", "cargo test | tail", "git push", "sed -i s/a/b/ x", "echo $(rm x)", "ls \"$(rm x)\"", "cat 'open", ""] {
+            assert!(!looks_around(&shell_call("Ran", command)), "{command}");
+        }
+        let mut missed = shell_call("Ran", "ls AGENTS.md");
+        missed.status = aui_protocol::ToolStatus::Error;
+        let turn = |blocks| Turn::Assistant { id: "turn-look".to_owned(), blocks, meta: TurnMeta::default(), timestamp: None };
+        let went_on = fold_plan(&turn(vec![Block::tool_call(missed.clone()), Block::tool_call(shell_call("Ran", "make"))])).expect("folds");
+        assert!(went_on.visible.is_empty(), "{:?}", went_on.visible);
+        assert_eq!(fold_plan(&turn(vec![Block::tool_call(missed)])).expect("folds").visible, vec![0], "the last thing it did");
+    }
+
     /// B12fix: a ToolGroup with one failure folds behind its header —
     /// keeping it out would show every successful call beside the one
     /// that failed.
@@ -4794,6 +4953,13 @@ mod tests {
         let plan = fold_plan(&turn).expect("tool activity folds");
         assert_eq!(plan.edits, 0, "a refused Write edited nothing");
         assert_eq!(plan.commands, 1, "only the command that ran counts");
+        let typed = Turn::Assistant {
+            id: "turn-typed".to_owned(),
+            blocks: vec![Block::tool_call(shell_call(TERMINAL_RAN_VERB, "npm init · t2")), Block::tool_call(shell_call("Typed in the terminal", "0.1.0")), Block::tool_call(shell_call("Read the terminal", ""))],
+            meta: TurnMeta::default(),
+            timestamp: None,
+        };
+        assert_eq!(fold_plan(&typed).expect("folds").commands, 1, "answering its prompts ran none");
     }
 
     /// Q1c: an approved command settles the same way — the approval card

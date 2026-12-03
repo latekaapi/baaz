@@ -1206,36 +1206,59 @@ impl Harness {
         let input = self.browser.update(cx, |browser, cx| browser.agent_window.agent_line_input.get_or_insert_with(|| cx.new(|cx| aui::composer::composer_state_rows("Ask about this page", 1, 1, window, cx))).clone());
         let baaz = cx.weak_entity();
         let inner = f32::from(window.bounds().size.width) - SHADOW_PAD * 2.0;
-        let line = aui::browse::agent_window::agent_line("page-float-line", &state, &input).compact(Self::line_compact(inner)).on_intent(move |intent, _, cx| {
-            use aui::browse::agent_window::LineIntent;
-            let session = session.clone();
-            let _ = baaz.update(cx, |this, cx| {
-                // The waiting tool is the service's.
-                match intent {
-                    LineIntent::TakeOver => this.terminal_service.take_over(&session),
-                    LineIntent::HandBack => this.terminal_service.hand_back(&session),
-                    LineIntent::AllowAlways => {
-                        if let Some(host) = this.terminal_service.page_host(&session, cx).filter(|h| !h.is_empty()) {
-                            crate::layout::Layout::update(cx, |layout| {
-                                layout.agents.set_site(&host, Some(crate::browser::agents::SiteRule::Always))
-                            });
-                        }
-                        this.terminal_service.answer_person(&session, true);
-                    }
-                    LineIntent::Allow | LineIntent::Done => this.terminal_service.answer_person(&session, true),
-                    LineIntent::Deny => this.terminal_service.answer_person(&session, false),
-                    LineIntent::Expand => {
-                        this.browser.update(cx, |browser, _| browser.agent_window.card_ui = crate::app::agent_window::CardUi::Card);
-                    }
-                    _ => {}
-                }
-                cx.notify();
+        // Only a browser chat has a card; a session's chat is beside its page.
+        let expandable = crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse && self.is_browser_chat(&session, cx);
+        let line = aui::browse::agent_window::agent_line("page-float-line", &state, &input)
+            .compact(Self::line_compact(inner))
+            .expandable(expandable)
+            .on_intent(move |intent, _, cx| {
+                let _ = baaz.update(cx, |this, cx| this.line_intent(&session, intent, cx));
             });
-        });
         // Seated on the window's foot, next to the page's. Float windows have
         // no themed root: the wrapper sets the ink.
         let ink = cx.aui().colors.ink;
         Some(div().p(gpui::px(SHADOW_PAD)).size_full().flex().flex_col().justify_end().text_color(ink).child(div().flex_none().w_full().child(line)).into_any_element())
+    }
+
+    /// One press on the line standing for `session`.
+    pub(crate) fn line_intent(&mut self, session: &str, intent: aui::browse::agent_window::LineIntent, cx: &mut Context<Self>) {
+        use aui::browse::agent_window::LineIntent;
+        // The waiting tool is the service's.
+        match intent {
+            LineIntent::TakeOver => self.terminal_service.take_over(session),
+            LineIntent::HandBack => self.terminal_service.hand_back(session),
+            LineIntent::AllowAlways => {
+                if let Some(host) = self.terminal_service.page_host(session, cx).filter(|h| !h.is_empty()) {
+                    crate::layout::Layout::update(cx, |layout| {
+                        layout.agents.set_site(&host, Some(crate::browser::agents::SiteRule::Always))
+                    });
+                }
+                self.terminal_service.answer_person(session, true);
+            }
+            LineIntent::Allow | LineIntent::Done => self.terminal_service.answer_person(session, true),
+            LineIntent::Deny => self.terminal_service.answer_person(session, false),
+            // The person's Stop, as the composer's: the turn ends, and what
+            // it waited on is answered no.
+            LineIntent::Stop => {
+                self.terminal_service.answer_person(session, false);
+                if let Some(view) = self.find_view(session, cx) {
+                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx)));
+                }
+            }
+            LineIntent::Expand => {
+                self.browser.update(cx, |browser, _| browser.agent_window.card_ui = crate::app::agent_window::CardUi::Card);
+            }
+            // The line never asks, answers or drafts here: `agent_line_state`
+            // draws none of those.
+            LineIntent::Send(_)
+            | LineIntent::Plus
+            | LineIntent::SiteAction(_)
+            | LineIntent::ChipRemove(_)
+            | LineIntent::Copy
+            | LineIntent::Dismiss
+            | LineIntent::Undo => {}
+        }
+        cx.notify();
     }
 
     /// A fingerprint of what the corner shows: the toasts.
