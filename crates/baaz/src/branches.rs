@@ -19,6 +19,22 @@ use crate::wire::WireCall as _;
 use crate::app::Harness;
 use crate::session::SessionRuntime;
 
+/// What a branch's agent is told with its first message (docs/90 F-328):
+/// its history names the source session's files, and Claude Code goes on
+/// reporting changes to those, so it answered for them and could edit them.
+pub(crate) fn branch_folder_note(source: &str, own: &str) -> String {
+    format!(
+        "This conversation is a branch with its own copy of the project in {own}. \
+         The files under {source} named above belong to the original session: do not read or change them, \
+         and a reminder that one of them changed is not about your copy. Use the same paths under {own}, where the files are as they were at this point of the conversation."
+    )
+}
+
+/// What a session's agent is told after its folder changed (docs/90 F-328).
+pub(crate) fn moved_folder_note(from: &str, to: &str) -> String {
+    format!("This session's folder is now {to}. It was {from}, which the messages above still name: use the same paths under {to}.")
+}
+
 impl Harness {
     /// A branch opened (docs/90 10.5: once its fork landed, under the id it
     /// opens as — `open_forked_on_provider`): recorded, nested, counted.

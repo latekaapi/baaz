@@ -101,6 +101,10 @@ fn branch_in_worktree(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     assert!(seen.iter().any(|s| s.0.starts_with("resumed:") && s.1 == fork.1), "the branch resumes in the worktree: {seen:?}");
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), git(&root, &["rev-parse", &format!("{checkpoint}^")]), "cut from the person's commit, never Baaz's checkpoint (docs/90 F-327)");
     assert_eq!(std::fs::read_to_string(worktree.join("a.txt")).expect("worktree file"), "one\ntwo\nthree\n", "the checkpoint's files");
+    vc.run_until_parked();
+    let branch = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the branch").read(cx).rt(cx).session_id.clone());
+    let told = crate::download_notes::take(&branch);
+    assert!(told.len() == 1 && told[0].contains(&format!("own copy of the project in {}", fork.1)) && told[0].contains(&*root.to_string_lossy()), "told which folder is its own: {told:?}");
     assert_eq!(std::fs::read_to_string(&file).expect("folder file"), "ONE\ntwo\nthree\n", "the session's own folder is untouched");
     let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force"]).arg(&worktree).output();
     cleanup(&root, state);

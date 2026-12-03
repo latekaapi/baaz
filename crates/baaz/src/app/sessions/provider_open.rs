@@ -1690,6 +1690,10 @@ impl Harness {
                     this.terminal_service.alias_session(&origin.request_id, &open.session_id, cx);
                 }
                 let branch = open.session_id.clone();
+                let source_folder = this.registry.find_runtime(this.active.as_ref(), &origin.source, cx).map(|source| source.read(cx).workspace_path().to_owned());
+                if let Some(from) = source_folder.filter(|from| !from.is_empty() && *from != open.workspace) {
+                    crate::download_notes::push(&branch, crate::branches::branch_folder_note(&from, &open.workspace));
+                }
                 this.finish_provider_open(open, window, cx);
                 if let Some(message) = &origin.message {
                     this.branched(&branch, &origin.source, message, cx);

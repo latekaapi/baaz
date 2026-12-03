@@ -12,7 +12,9 @@
 //!   it (`downloads`), or, when no tool call comes first, a notice after the
 //!   person's next message — whichever is first, once.
 //!
-//! The agent's half waits here, by session id, until one of the two takes it.
+//! The agent's half waits here, by session id, until one of the two takes it,
+//! and so does what a branch or a moved session is told of its folder
+//! ([`crate::branches::branch_folder_note`]).
 //! Rule 10: holder `NOTES`; takers `take` (the tool reply in
 //! `terminal::service`, the provider submit in `session::commands`).
 

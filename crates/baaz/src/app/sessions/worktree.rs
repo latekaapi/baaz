@@ -484,6 +484,10 @@ impl Harness {
     /// provider resumes it in the folder its `ResumeSession` names); a
     /// parked one reopens there when next opened. The caller says why.
     fn reopen_in_folder(&mut self, session_id: &str, folder: String, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.registry.find_runtime(self.active.as_ref(), session_id, cx).map(|runtime| runtime.read(cx).workspace_path().to_owned());
+        if let Some(from) = from.filter(|from| !from.is_empty() && *from != folder) {
+            crate::download_notes::push(session_id, crate::branches::moved_folder_note(&from, &folder));
+        }
         self.session_list.update(cx, |list, _| {
             if let Some(record) = list.provider_sessions.get_mut(session_id) {
                 record.workspace = Some(folder.clone());
