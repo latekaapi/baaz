@@ -65,7 +65,18 @@ static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
 ///
 /// `git` is read on the UI's way in, so it never waits for the login shell:
 /// until that has answered it goes by the inherited `PATH`.
+///
+/// Where git is not installed the command says so and fails: running Apple's
+/// stand-in would put its "install the command line tools" window up on
+/// every read (F-378, [`git_missing`]).
 pub fn tool(name: &str) -> std::process::Command {
+    if name == "git" && git_missing() {
+        let mut command = std::process::Command::new("/bin/sh");
+        // What the caller adds after this is the script's own arguments,
+        // which it does not read.
+        command.args(["-c", "echo \"fatal: $0\" >&2; exit 127", GIT_MISSING]);
+        return command;
+    }
     if name == "git" && LOGIN_PATH.get().is_none() {
         return std::process::Command::new(name);
     }
@@ -77,6 +88,46 @@ pub fn tool(name: &str) -> std::process::Command {
             command
         }
         None => std::process::Command::new(name),
+    }
+}
+
+/// What a git call answers on a Mac without git.
+pub const GIT_MISSING: &str = "Git isn't installed on this Mac.";
+
+/// Set by a capture that shows a Mac without git.
+static GIT_MISSING_FOR_CAPTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Make [`git_missing`] say yes for the rest of the process: a capture's aid.
+pub fn pretend_git_is_missing() {
+    GIT_MISSING_FOR_CAPTURE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether this Mac has no git: none on the `PATH` but `/usr/bin/git`, which
+/// is only Apple's stand-in until the command line tools (or Xcode) are
+/// installed. A few file reads, no process and no wait for the login shell,
+/// and asked again each time, so an install is seen.
+pub fn git_missing() -> bool {
+    if GIT_MISSING_FOR_CAPTURE.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let dirs = match LOGIN_PATH.get() {
+        Some(path) => split_os_paths(path),
+        None => current_path_dirs(),
+    };
+    let developer = [
+        PathBuf::from("/var/db/xcode_select_link"),
+        PathBuf::from("/Library/Developer/CommandLineTools"),
+        PathBuf::from("/Applications/Xcode.app/Contents/Developer"),
+    ];
+    git_missing_in(&dirs, &developer)
+}
+
+/// [`git_missing`] with the folders injected.
+fn git_missing_in(dirs: &[PathBuf], developer: &[PathBuf]) -> bool {
+    match find_program_in("git", dirs) {
+        None => true,
+        Some(git) if git == Path::new("/usr/bin/git") => !developer.iter().any(|root| root.join("usr/bin/git").is_file()),
+        Some(_) => false,
     }
 }
 
@@ -470,6 +521,24 @@ mod tests {
     /// must be gone too.
     /// F-348: what Baaz runs itself carries the login `PATH`, and is named by
     /// its whole path once that is known.
+    /// F-378: `/usr/bin/git` is there on every Mac, and is only a stand-in
+    /// until Apple's tools are.
+    #[test]
+    fn apples_stand_in_is_not_git_until_the_tools_are_there() {
+        let dir = std::env::temp_dir().join(format!("baaz-no-git-{}", std::process::id()));
+        let (tools, own) = (dir.join("tools"), dir.join("own"));
+        std::fs::create_dir_all(tools.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        let system = vec![PathBuf::from("/usr/bin")];
+        assert!(git_missing_in(&system, &[tools.clone()]), "only the stand-in");
+        assert!(git_missing_in(&[dir.join("nowhere")], &[tools.clone()]), "no git at all");
+        std::fs::write(tools.join("usr/bin/git"), "").unwrap();
+        assert!(!git_missing_in(&system, &[tools]), "the tools are in");
+        std::fs::write(own.join("git"), "").unwrap();
+        assert!(!git_missing_in(&[own, PathBuf::from("/usr/bin")], &[]), "a git of the person's own comes first");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_command_baaz_runs_itself_finds_what_a_terminal_finds() {
         let path_of = |command: &std::process::Command| {

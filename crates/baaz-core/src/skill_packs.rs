@@ -20,7 +20,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::skills::ImportStatus;
@@ -228,7 +228,10 @@ pub fn read(link: &str, home: &Path) -> Result<Pack, String> {
 
 /// Shallow-clone `url` into `to`, running nothing of it.
 fn clone(url: &str, reference: Option<&str>, to: &Path) -> Result<(), String> {
-    let mut command = Command::new("git");
+    if provider::env_path::git_missing() {
+        return Err(format!("{} Adding a skill from a link needs it.", provider::env_path::GIT_MISSING));
+    }
+    let mut command = provider::env_path::tool("git");
     command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", "-c", "protocol.ext.allow=never", "clone", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules"]);
     if let Some(reference) = reference {
         command.args(["--branch", reference]);
@@ -282,7 +285,7 @@ fn fetched(to: &Path) -> u64 {
 
 /// The commit a folder stands on; empty when it is no repository.
 fn head_of(dir: &Path) -> String {
-    Command::new("git")
+    provider::env_path::tool("git")
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", "HEAD"])
@@ -553,6 +556,7 @@ fn pin(pack: &Pack, names: &[String], state: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     struct Tmp(PathBuf);
     impl Tmp {

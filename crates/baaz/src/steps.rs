@@ -160,6 +160,7 @@
 //! | `tick:<path>` | tick that changed file for the commit in All changes (docs/82 7.2; a setter, never a toggle); no tree read or no such changed row fails the step, free |
 //! | `untick:<path>` | untick it (the same setter, off); the same failures, free |
 //! | `changes-norepo` | capture aid: the Changes screen reads the capture's project as a plain folder, so it shows "Not a git repository" and its Track changes offer (docs/90 8.7); outside a capture fails the step, free |
+//! | `changes-nogit` | capture aid: `changes-norepo` on a Mac without git, so the screen offers "Install git…" (F-378); outside a capture the step fails |
 //! | `track-changes` | "Track changes" pressed: its sheet opens on what the first commit would take (a capture shows a fixture plan); a project that is a git repository fails the step, free |
 //! | `changes-branch:<name>` | capture aid: the capture's fixture tree on that branch, tracking `origin/<name>` and level with it (so `main` is the default branch); outside a capture, or empty, fails the step, free |
 //! | `pr-fixture:<name>` | capture aid (docs/82 7.3): a recorded `gh` answer (`passing`, `failing`, `merged`, `closed`, `draft`; fixtures/gh) as the PR of the pane's root — the fixture tree clean on the PR's branch, the card at the Changes foot, and the rows' book on that root and branch. Never runs `gh`; outside a capture, with no root, or an unknown name fails the step, free |
@@ -526,6 +527,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "untick", run: |this, rest, _, cx| this.step_changes_tick(rest, false, cx) },
     WindowVerb { verb: "changes-branch", run: |this, rest, _, cx| this.step_changes_branch(rest, cx) },
     WindowVerb { verb: "changes-norepo", run: |this, _, _, cx| this.step_changes_norepo(cx) },
+    WindowVerb { verb: "changes-nogit", run: |this, _, _, cx| this.step_changes_nogit(cx) },
     WindowVerb { verb: "track-changes", run: |this, _, _, cx| this.step_track_changes(cx) },
     WindowVerb { verb: "pr-fixture", run: |this, rest, _, cx| this.step_pr_fixture(rest, false, cx) },
     WindowVerb { verb: "pr-details", run: |this, rest, _, cx| this.step_pr_fixture(rest, true, cx) },

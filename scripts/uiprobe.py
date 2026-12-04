@@ -467,6 +467,8 @@ ENTRIES = {
     # makes no repository).
     "right-changes-not-git": {"shot": ["--no-connect", "--login", "signed-in",
                                        "--steps", "right-width:400;right:changes;changes-norepo"]},
+    "right-changes-no-git": {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "right-width:400;right:changes;changes-nogit"]},
     "right-changes-track-sheet": {"shot": ["--no-connect", "--login", "signed-in",
                                            "--steps", "right-width:400;right:changes;changes-norepo;track-changes"]},
     # Task 7.2: a row unticked — its box empty, its section's tick-all

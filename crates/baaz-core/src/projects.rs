@@ -799,7 +799,7 @@ impl Projects {
 /// Blocking; call it on the background executor. `None` on any failure, and
 /// it never logs: a folder that is not a checkout is ordinary, not a warning.
 pub fn branch_of(root: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = provider::env_path::tool("git")
         .arg("-C")
         .arg(root)
         .args(["symbolic-ref", "--short", "-q", "HEAD"])

@@ -122,11 +122,29 @@ pub(crate) fn not_git_state(root: &Path, cx: &mut Context<RightPane>) -> AnyElem
             .line("It was moved or deleted. Locate… above the composer points the session at where it is now.")
             .into_any_element();
     }
+    // Nothing here works without git, and a bare Mac has none (F-378).
+    if provider::env_path::git_missing() {
+        return state_block("right-changes-nogit", IconName::Git, "Git isn't installed")
+            .line("Changes, Undo and branches need it. It comes with Apple's command line tools, which macOS downloads and installs.")
+            .action(primary_action("right-install-git", "Install git…", Some(IconName::Download), false, false, cx).on_click(cx.listener(|_, _, _, _| install_git())))
+            .into_any_element();
+    }
     let open = root.to_path_buf();
     state_block("right-changes-norepo", IconName::Git, "Not a git repository")
         .line("Track changes makes a local git repository here with a first commit of these files, so Changes and Undo work. Nothing is pushed.")
         .action(primary_action("right-track-changes", "Track changes", Some(IconName::Git), false, false, cx).on_click(cx.listener(move |this, _, _, cx| this.open_track_sheet(&open, cx))))
         .into_any_element()
+}
+
+/// "Install git…": macOS's own installer window for the command line tools,
+/// which asks before it downloads anything. Never in a capture.
+fn install_git() {
+    if crate::runtime::captures() {
+        return;
+    }
+    baaz_core::editors::spawn_detached(vec!["/usr/bin/xcode-select".into(), "--install".into()], |error| {
+        crate::baaz_log!("changes: the command line tools' installer did not open: {error}");
+    });
 }
 
 /// The sheet: what the first commit takes (count, total size, the largest
@@ -216,6 +234,17 @@ impl crate::app::Harness {
             return Err("the Changes screen did not re-read the project as a plain folder".into());
         }
         Ok(())
+    }
+
+    #[cfg(feature = "probe")]
+    /// `changes-nogit` (capture aid): `changes-norepo` on a Mac that has no
+    /// git, so the screen offers to install it.
+    pub(crate) fn step_changes_nogit(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        if !crate::runtime::captures() {
+            return Err("only a capture pretends git is missing".into());
+        }
+        provider::env_path::pretend_git_is_missing();
+        self.step_changes_norepo(cx)
     }
 
     #[cfg(feature = "probe")]

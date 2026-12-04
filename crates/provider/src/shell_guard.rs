@@ -158,7 +158,7 @@ pub fn alias_names(script: &str, alias: &dyn Fn(&str) -> Option<String>) -> Vec<
 /// What the git alias `name` stands for in `dir`. Runs git: never on the
 /// UI thread.
 pub fn git_alias(dir: &std::path::Path, name: &str) -> Option<String> {
-    let out = std::process::Command::new("git").arg("-C").arg(dir).args(["config", "--get", &format!("alias.{name}")]).output().ok()?;
+    let out = crate::env_path::tool("git").arg("-C").arg(dir).args(["config", "--get", &format!("alias.{name}")]).output().ok()?;
     let value = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     (out.status.success() && !value.is_empty()).then_some(value)
 }
