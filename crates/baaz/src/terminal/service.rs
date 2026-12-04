@@ -106,6 +106,19 @@ pub const READ_MAX: usize = 32_768;
 /// At most this many early/late browser answers wait in the stash.
 const EVAL_STASH_MAX: usize = 64;
 
+/// The pump's pace while something waits ([`TerminalService::pace`]).
+const PACE_SOON: Duration = Duration::from_millis(15);
+
+/// The pace once every waiting run is older than [`LONG_RUN`]: a build that
+/// takes minutes needs no answer within a frame.
+const PACE_LONG_RUN: Duration = Duration::from_millis(100);
+
+/// How long a run's block is waited for ([`MarkWatch`]).
+const MARK_WAIT: Duration = Duration::from_secs(30);
+
+/// See [`PACE_LONG_RUN`].
+const LONG_RUN: Duration = Duration::from_secs(3);
+
 /// `terminal_run`'s default `timeout_ms`.
 pub const RUN_DEFAULT_TIMEOUT_MS: u64 = 30_000;
 /// `terminal_run`'s maximum `timeout_ms`.
@@ -277,8 +290,7 @@ struct Shared {
     queue: Mutex<VecDeque<Job>>,
     pending: Mutex<Vec<PendingRun>>,
     /// Blocks a `wait: none` run (or a timed-out `wait: exit`) left behind:
-    /// each drain stamps what has appeared so far agent-owned, until the
-    /// run's block closes or the tab goes away.
+    /// stamped agent-owned once each has appeared ([`MarkWatch`]).
     marks: Mutex<Vec<MarkWatch>>,
     activity: Mutex<Option<ActivityHook>>,
     /// Every page of a session's tabs, by tab id, for the tools' `tab` argument.
@@ -553,13 +565,15 @@ pub type LiveTurnsReply = Box<dyn FnOnce(Option<Vec<aui_protocol::Turn>>) + Send
 type LiveTurnsHook = Box<dyn Fn(&mut App, String, LiveTurnsReply) + Send + Sync>;
 
 /// A run the service already answered (`wait: none`, or a `wait: exit` that
-/// timed out) whose blocks still want the agent mark: `before` counts the
-/// blocks that predate the run, and each drain stamps what has appeared
-/// since. Dropped when the run's block closes or the tab goes away — later
-/// blocks are someone else's.
+/// timed out) whose block still wants the agent mark: `before` counts the
+/// blocks that predate the run. Dropped once the block has appeared and is
+/// stamped, or the tab goes away: later blocks are someone else's, and a dev
+/// server's block stays open for hours, which kept the pump at full speed
+/// (F-380).
 struct MarkWatch {
     tab: String,
     before: usize,
+    since: Instant,
 }
 
 impl TerminalService {
@@ -928,13 +942,20 @@ impl TerminalService {
         self.woken.lock().ok().and_then(|mut slot| slot.take())
     }
 
-    /// Whether a pass of [`Self::drain`] has anything to do now or soon: a
-    /// queued job, or a run, mark watch or browser call still waiting.
-    pub fn busy(&self) -> bool {
-        !self.shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
-            || !self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
+    /// How soon the next pass of [`Self::drain`] is due: at once while a
+    /// queued job, a mark watch or a browser call waits, slower once the only
+    /// thing waiting is a command that has run for a while, and `None` when a
+    /// wake is enough.
+    pub fn pace(&self) -> Option<Duration> {
+        if !self.shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
             || !self.shared.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
             || !self.jobs.borrow().is_empty()
+        {
+            return Some(PACE_SOON);
+        }
+        let pending = self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let newest = pending.iter().map(|run| run.started.elapsed()).min()?;
+        Some(if newest < LONG_RUN { PACE_SOON } else { PACE_LONG_RUN })
     }
 
     pub fn drain(&self, cx: &mut App) {
@@ -1501,7 +1522,7 @@ impl TerminalService {
             );
             // The block forms after this reply; watch it so it still earns
             // the agent mark.
-            self.shared.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(MarkWatch { tab: id, before });
+            self.shared.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(MarkWatch { tab: id, before, since: Instant::now() });
             return;
         }
         self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PendingRun {
@@ -1580,11 +1601,12 @@ impl TerminalService {
                         "cursor": tail_of(cx, self.host(), &run.tab),
                     }),
                 );
-                // `timeout` stops waiting, never the command: watch the
-                // block so its eventual close still earns the agent mark.
+                // `timeout` stops waiting, never the command: a block that
+                // has not appeared yet still earns the agent mark.
                 self.shared.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(MarkWatch {
                     tab: run.tab.clone(),
                     before: run.before,
+                    since: Instant::now(),
                 });
                 done.push(index);
             }
@@ -1611,10 +1633,14 @@ impl TerminalService {
             };
             entity.read(cx).pump();
             let blocks = entity.read(cx).blocks();
-            stamp_agent(&entity, cx, watch.before, blocks.len());
-            if blocks.len() <= watch.before || blocks[watch.before].running() {
+            if blocks.len() <= watch.before {
+                // A shell that marks no blocks never makes one.
+                if watch.since.elapsed() > MARK_WAIT {
+                    done.push(index);
+                }
                 continue;
             }
+            stamp_agent(&entity, cx, watch.before, watch.before + 1);
             done.push(index);
         }
         for index in done.into_iter().rev() {
@@ -3226,6 +3252,7 @@ mod tests {
         assert_eq!(fx.service.pending_runs(), 0, "wait:none never pends");
         for _ in 0..6 {
             cx.update(|cx| fx.service.drain(cx));
+            cx.read(|cx| fx.host.read(cx).get("t1").expect("tab").session.read(cx).pump());
         }
         cx.read(|cx| {
             let blocks = fx.host.read(cx).get("t1").expect("tab").session.read(cx).blocks();
@@ -3259,8 +3286,9 @@ mod tests {
         assert!(output.contains("partial"), "what arrived so far: {output}");
         let cursor = out.get("cursor").and_then(Value::as_i64).expect("cursor");
         assert_eq!(fx.service.pending_runs(), 0, "timeout stops waiting");
+        // A scripted tab has no reader thread of its own.
         for _ in 0..5 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.read(|cx| fx.host.read(cx).get("t1").expect("tab").session.read(cx).pump());
         }
         let read = result(&call(cx, &fx, "terminal_read", json!({"tab": "t1", "since": cursor})));
         assert_eq!(read.get("running"), Some(&Value::Bool(true)), "the command runs on");
@@ -4252,6 +4280,11 @@ mod tests {
         let rows = polled_rows(cx, &fx, "s1");
         assert_eq!(rows[0].state, TaskState::Running);
         assert_eq!(cx.read(|cx| fx.host.read(cx).tasks.running_counts()), vec![("s1".to_owned(), 1)]);
+        // F-380: a server left running keeps its agent mark and does not
+        // keep the pump awake.
+        cx.update(|cx| fx.service.drain(cx));
+        assert_eq!(fx.service.pace(), None, "nothing is waiting");
+        assert_eq!(cx.read(|cx| fx.host.read(cx).get("t1").expect("tab").session.read(cx).blocks()[0].author), BlockAuthor::Agent);
         // A scripted tab has no shell of its own: Stop refuses, says why,
         // and signals nothing.
         let id = rows[0].id;

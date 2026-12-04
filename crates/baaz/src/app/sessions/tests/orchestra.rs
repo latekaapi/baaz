@@ -985,6 +985,28 @@ fn a_worker_that_reported_finishes_its_turn(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
+/// F-381: the Mac is kept awake while a worker is in a turn, not for as long
+/// as a finished one is kept.
+#[gpui::test]
+fn a_waiting_worker_does_not_keep_the_mac_awake(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-keep-awake");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Price it for agencies", "provider": "codex", "criteria": ["a price"]})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &task);
+    let rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx)).expect("the worker runs");
+    let under_way = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.update(cx, |h, cx| h.work_under_way(cx)));
+    assert!(under_way(vc), "its turn runs");
+    super::goals::finish_turn(&rt, vc, 1, "Done.");
+    settle(vc);
+    vc.update(|_, cx| assert!(baaz.read(cx).registry.orchestra.workers.contains_key(&worker), "setup: it is kept"));
+    assert!(!under_way(vc), "nothing is running");
+    cleanup(&root, state);
+}
+
 /// docs/90 5.17 (F-135): the Workers block's ↗ on a finished worker — its
 /// runtime released — reopens it from its record and opens it beside the
 /// lead, instead of logging "not live" and doing nothing; the lead stays

@@ -1026,7 +1026,7 @@ impl Harness {
         // them on the UI thread until the window is gone. A pass is one
         // `drain`: queued tools answer and waiting runs are polled, so a
         // long run never stalls a frame. Passes come every 15 ms only while
-        // something waits; otherwise the pump sleeps until a socket thread
+        // something waits (100 ms for a long command); otherwise the pump sleeps until a socket thread
         // queues a job (a 2 s fallback pass covers anything that slipped
         // past the signal). It used to wake the UI thread 66 times a second
         // forever (perf audit 2026-10-16).
@@ -1041,12 +1041,12 @@ impl Harness {
             // or stops waiting updates its row (F-173).
             let mut waiting: Vec<String> = Vec::new();
             loop {
-                let busy = match this.update(cx, |this, _| this.terminal_service.busy()) {
-                    Ok(busy) => busy,
+                let pace = match this.update(cx, |this, _| this.terminal_service.pace()) {
+                    Ok(pace) => pace,
                     Err(_) => return,
                 };
                 match woken.as_mut() {
-                    Some(rx) if !busy => {
+                    Some(rx) if pace.is_none() => {
                         let timer = cx.background_executor().timer(std::time::Duration::from_secs(2));
                         futures::pin_mut!(timer);
                         let closed = matches!(futures::future::select(rx.next(), timer).await, futures::future::Either::Left((None, _)));
@@ -1057,7 +1057,7 @@ impl Harness {
                             woken = None;
                         }
                     }
-                    _ => cx.background_executor().timer(std::time::Duration::from_millis(15)).await,
+                    _ => cx.background_executor().timer(pace.unwrap_or(std::time::Duration::from_millis(15))).await,
                 }
                 let alive = this.update(cx, |this, cx| {
                     let before = seen.unwrap_or_else(|| this.terminal_service.activity_print());

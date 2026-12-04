@@ -1928,7 +1928,7 @@ impl Harness {
         }
     }
 
-    fn worker_in_turn(&self, worker: &str, cx: &Context<Self>) -> bool {
+    pub(crate) fn worker_in_turn(&self, worker: &str, cx: &Context<Self>) -> bool {
         self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|rt| rt.read(cx).is_sending())
     }
 
