@@ -40,17 +40,20 @@ pub const MAX_CHARS: usize = 500;
 /// no model names.
 pub fn compose(tools: NoteTools) -> String {
     let mut lines = vec![
-        "You run inside Baaz, a desktop app. Give absolute paths, with :line.",
+        "You run in Baaz, a desktop app. Paths absolute, with :line.",
     ];
     if tools.bridge {
-        lines.push("terminal_* is a terminal they watch: for terminal asks, long or interactive runs.");
+        // F-399: "long or interactive runs" sent one coding task in three
+        // looking for Baaz's terminal before it ran a test.
+        lines.push("Code and test in your own shell, not Baaz's tools.");
+        lines.push("terminal_*: their terminal, for servers or if asked.");
         // Owner 2026-11-28: a "google search" ran on the agent's own web
         // tools and the Page stayed empty; asked to look at a site, the
         // agent uses the pane so the person sees it.
-        lines.push("browser_* is their browser pane: when they say search, open, browse or show a site, use it, not web tools. pane_show: a file, diff, terminal or PR.");
+        lines.push("browser_*: their browser pane; when they say search, open, browse or show a site, use it, not web tools. pane_show: file, diff, terminal, PR.");
         // docs/90 2.9 (F-030, F-089): a standing search-first line sent every
         // new task looking for itself; search only when asked about the past.
-        lines.push("session_search only when asked about past work; memory_save what later ones need.");
+        lines.push("session_search only when asked about past work; memory_save what must last.");
         // docs/90 6.4 (F-047, F-078): asked to rename, compact, archive or
         // move the session, an agent said it had no way and wrote its own
         // summary, or opened a worker; Baaz's commands are its tools.
@@ -130,6 +133,7 @@ mod tests {
         for word in ["2026", "claude-", "gpt-", "haiku", "sonnet", "opus"] {
             assert!(!note.to_lowercase().contains(word), "{word} in the note");
         }
+        assert!(note.contains("test in your own shell"), "F-399: no look for tools first");
         assert!(note.contains("terminal_"));
         assert!(note.contains("session_search") && note.contains("memory_save"), "12.3's tools are named");
         assert!(note.contains("session_search only when asked about past work"), "docs/90 2.9: no search-first");
