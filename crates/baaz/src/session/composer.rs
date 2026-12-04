@@ -410,7 +410,7 @@ impl SessionRuntime {
     /// (`argv::CLAUDE_EFFORT_LEVELS`) stay argv validation only — never a
     /// menu offered as if the model validated them.
     const CLAUDE_PRE_CATALOG_NOTE: &str =
-        "Effort levels load when the session starts — only Default until then";
+        "Levels load when the session starts";
 
     /// The level order a union follows: the closed enum's own spellings,
     /// least to most budget. A catalog id outside this list fails

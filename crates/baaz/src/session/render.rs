@@ -3100,10 +3100,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                     .iter()
                     .find(|o| o.effort.is_none())
                     .map_or_else(|| crate::overlays::effort_detail(None).to_owned(), |o| o.detail.clone());
-                let default_detail = match listed.note() {
-                    Some(note) => format!("{base} — {note}"),
-                    None => base,
-                };
+                // A note says more than the base line, and the row has one
+                // line: the two joined cut the note off.
+                let default_detail = listed.note().map_or(base, str::to_owned);
                 let default_row = PickerRow::new(crate::overlays::effort_row_id(None), crate::overlays::effort_label(None), default_detail);
                 let current = self.runtime.read(cx).effort.and_then(|e| self.runtime.read(cx).effort_levels().iter().position(|l| *l == e));
                 let change = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
@@ -3158,10 +3157,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                         *first = PickerRow::new(
                             crate::overlays::effort_row_id(None),
                             crate::overlays::effort_label(None),
-                            format!(
-                                "{} — {note}",
-                                crate::overlays::effort_detail(None)
-                            ),
+                            note.to_owned(),
                         );
                     }
                 }
