@@ -141,6 +141,16 @@ fn unread_is_set_by_an_unseen_finish_and_cleared_by_reading(cx: &mut gpui::TestA
     let seen = crate::session::SessionEvent::SeenToEnd;
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_session_event(view.read(cx).runtime().clone(), &seen, cx)));
     assert!(!unread(&session_id, vc), "arriving at the end reads it");
+    // F-364: another app is in front. The finish is not read, following the
+    // tail does not read it, and coming back to Baaz does.
+    crate::attention::AWAY.with(|away| away.set(true));
+    for event in [&done, &seen] {
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_session_event(view.read(cx).runtime().clone(), event, cx)));
+        assert!(unread(&session_id, vc), "nobody is looking at Baaz");
+    }
+    crate::attention::AWAY.with(|away| away.set(false));
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.read_on_return(cx)));
+    assert!(!unread(&session_id, vc), "coming back reads it");
     // Baaz stopped restarting the child: the row reads Failed.
     let lost = crate::session::SessionEvent::ChildFailed { message: "the agent exited".into(), stderr_excerpt: Vec::new() };
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_session_event(view.read(cx).runtime().clone(), &lost, cx)));

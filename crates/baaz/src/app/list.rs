@@ -669,8 +669,21 @@ impl Harness {
     }
 
     /// Whether `session_id` is the open session with its transcript at its
-    /// end: the only place a finished turn is read as it lands.
+    /// end, and Baaz is the app in front: the only place a finished turn is
+    /// read as it lands.
     pub(crate) fn reading_at_end(&self, session_id: &str, cx: &gpui::App) -> bool {
+        crate::attention::person_is_here() && self.stands_at_end(session_id, cx)
+    }
+
+    /// The person came back to Baaz (docs/90 F-364): the open session, when
+    /// it stands at its end, is read now.
+    pub(crate) fn read_on_return(&mut self, cx: &mut Context<Self>) {
+        if let Some(session_id) = self.active_id(cx).filter(|id| self.stands_at_end(id, cx)) {
+            self.mark_read(&session_id, cx);
+        }
+    }
+
+    fn stands_at_end(&self, session_id: &str, cx: &gpui::App) -> bool {
         self.active.as_ref().is_some_and(|view| {
             let view = view.read(cx);
             view.rt(cx).session_id == session_id && view.at_transcript_end()

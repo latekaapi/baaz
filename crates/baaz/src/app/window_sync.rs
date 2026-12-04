@@ -273,6 +273,7 @@ impl Harness {
         // edge-triggered inside, at most every 15s per provider.
         crate::provider_status::note_window_active(active);
         if active {
+            self.read_on_return(cx);
             // The default-browser cache (B2a-H7b): render reads the cache
             // only, so the LaunchServices lookup runs at launch and on every
             // regained focus (a switch made in System Settings shows without

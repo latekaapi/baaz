@@ -119,9 +119,11 @@ impl Harness {
                     self.mark_read(&session_id, cx);
                 }
             }
-            // The open session was read to its end (task 3.1).
+            // The open session was read to its end (task 3.1). While another
+            // app is in front it only followed its own tail: coming back
+            // reads it (`read_on_return`).
             SessionEvent::SeenToEnd => {
-                if self.active.as_ref().is_some_and(|active| *active.read(cx).runtime() == runtime) {
+                if crate::attention::person_is_here() && self.active.as_ref().is_some_and(|active| *active.read(cx).runtime() == runtime) {
                     let session_id = runtime.read(cx).session_id.clone();
                     self.mark_read(&session_id, cx);
                 }

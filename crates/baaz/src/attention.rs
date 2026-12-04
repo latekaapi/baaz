@@ -445,6 +445,26 @@ fn app_is_active() -> bool {
     }
 }
 
+/// Whether the person can be reading what Baaz shows: another app in front
+/// means the open session's finished turn is not read as it lands (docs/90
+/// F-364). A capture has no person and no front app, so it counts as here.
+pub(crate) fn person_is_here() -> bool {
+    #[cfg(test)]
+    {
+        !AWAY.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        crate::runtime::captures() || app_is_active()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's "another app is in front".
+    pub(crate) static AWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Ask macOS for permission to post notifications, at launch.
 ///
 /// gpui asks only as it posts the first notification, and macOS drops a
