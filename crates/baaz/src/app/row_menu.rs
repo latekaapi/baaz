@@ -187,6 +187,9 @@ impl Harness {
         if !self.session_list.read(cx).provider_sessions.contains_key(&session_id) {
             return;
         }
+        if self.held_by_worker(std::slice::from_ref(&session_id), "delete", cx) {
+            return;
+        }
         let was_open = self.active_id(cx).map(|id| self.chain_head(&id, cx)).as_deref() == Some(session_id.as_str());
         self.delete_provider_session(&session_id, cx);
         if was_open && self.providers.shared_ready() {

@@ -322,6 +322,23 @@ impl Harness {
             .collect()
     }
 
+    /// Whether a worker one of `leads` started is at work: what it brings
+    /// back would reach nobody once its lead is put away (F-376). Says so,
+    /// with what the person was doing (`then`), when one is.
+    pub(crate) fn held_by_worker(&self, leads: &[String], then: &str, cx: &mut Context<Self>) -> bool {
+        let at_work = {
+            let list = self.session_list.read(cx);
+            let workers = self.registry.orchestra.workers.keys().filter(|worker| list.worker_leads.get(*worker).is_some_and(|lead| leads.contains(lead)));
+            workers.filter(|worker| self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|runtime| runtime.read(cx).is_sending())).count()
+        };
+        if at_work > 0 {
+            let (title, them) = if at_work == 1 { ("Its worker is still working".to_owned(), "it") } else { (format!("{at_work} of its workers are still working"), "them") };
+            let detail = format!("Stop {them}, or let {them} finish, then {then}.");
+            self.overlays.update(cx, |overlays, cx| overlays.toast(title, detail, cx));
+        }
+        at_work > 0
+    }
+
     /// The first of `members` with a turn running: a worktree is never
     /// removed from under its agent.
     pub(crate) fn busy_worktree_member<'a>(&self, members: &'a [WorktreeMember], cx: &gpui::App) -> Option<&'a WorktreeMember> {

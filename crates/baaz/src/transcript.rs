@@ -2607,6 +2607,29 @@ fn why_it_asks(approval_id: &str, reason: &str, command: &str) -> Option<String>
     })
 }
 
+/// What a card shows of a call to one of Baaz's own tools (F-375): while it
+/// waits, what the call was given, with another session by its title — the
+/// card's own title says what the tool does; once answered, one line of
+/// words. Any other card's words are the call's own.
+fn approval_shown(tool: &str, command: &str, state: &aui_protocol::ApprovalState, titles: &HashMap<String, String>) -> String {
+    let (server, name) = transcript_core::approval::mcp_name(tool);
+    let mut lines = command.lines();
+    if !matches!(server, "baaz" | "") || lines.next().and_then(|first| first.rsplit(" \u{b7} ").next()) != Some(name) {
+        return command.to_owned();
+    }
+    let given: Vec<String> = lines
+        .map(|line| match line.strip_prefix("session: ").and_then(|id| titles.get(id.trim())) {
+            Some(title) => format!("session: {title}"),
+            None => line.to_owned(),
+        })
+        .collect();
+    if *state == aui_protocol::ApprovalState::Pending && !given.is_empty() {
+        return given.join("\n");
+    }
+    let first = given.first().map(|line| line.split_once(": ").map_or(line.as_str(), |(_, value)| value));
+    [Some(tool_does(tool).as_str()), first].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+}
+
 /// One approval, with whatever the app has decided about it: the open
 /// feedback field, its text, and the two intents the card raises.
 fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElement {
@@ -2631,7 +2654,8 @@ fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElemen
     else {
         return div().into_any_element();
     };
-    let mut card = approval_card(id, tool.clone(), command.clone(), state.clone())
+    let shown = approval_shown(tool, command, state, &folds.titles);
+    let mut card = approval_card(id, tool.clone(), shown, state.clone())
         .title(approval_title(*body_kind, tool))
         .subtitle(why_it_asks(approval_id, reason, if *body_kind == aui_protocol::ApprovalBodyKind::Command { command.as_ref() } else { "" }).unwrap_or_else(|| approval_subtitle(*body_kind, tool, &folds.workspace_root)))
         .reason(reason.clone())
@@ -3805,6 +3829,13 @@ mod tests {
         assert_eq!(approval_title(K::Command, "mcp__baaz__terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Command, "terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Other, "session_send"), "Message another session?");
+        let titles = HashMap::from([("s-2".to_owned(), "Tide times".to_owned())]);
+        let shown = |tool: &str, command: &str, state: aui_protocol::ApprovalState| approval_shown(tool, command, &state, &titles);
+        let send = "baaz \u{b7} session_send\nsession: s-2\ntext: hello";
+        assert_eq!(shown("baaz/session_send", send, aui_protocol::ApprovalState::Pending), "session: Tide times\ntext: hello");
+        assert_eq!(shown("baaz/session_send", send, aui_protocol::ApprovalState::Denied), "message another session \u{b7} Tide times");
+        assert_eq!(shown("Bash", "ls -l", aui_protocol::ApprovalState::Denied), "ls -l");
+        assert_eq!(shown("mcp__docs__find", "docs \u{b7} find\nq: x", aui_protocol::ApprovalState::Pending), "docs \u{b7} find\nq: x");
         assert_eq!(approval_subtitle(K::Other, "session_send", "/ws/acme"), "The agent wants to message another session");
         for id in crate::providers::ProviderId::all() {
             assert!(!approval_title(K::Command, "Bash").contains(id.label()), "no provider asks by name");

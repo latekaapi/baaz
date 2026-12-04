@@ -56,6 +56,35 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
     cleanup(&root, state);
 }
 
+/// F-376: a lead is not put away from over a worker at work.
+#[gpui::test]
+fn a_lead_is_not_archived_or_deleted_while_its_worker_works(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("archive-lead");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Build it", "provider": "codex"})));
+    assert_eq!(out["ok"], true, "{out}");
+    vc.run_until_parked();
+    let worker = vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.keys().next().cloned()).expect("a worker");
+    let runtime = runtime_of(&baaz, vc, &worker);
+    assert!(vc.update(|_, cx| runtime.read(cx).is_sending()), "its brief runs");
+    let archived = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            baaz.update(cx, |h, cx| h.archive_session(lead.clone(), None, cx));
+            baaz.read(cx).session_list.read(cx).overrides.get(&lead).is_some_and(|meta| meta.archived)
+        })
+    };
+    assert!(!archived(vc), "held, with a word");
+    assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).toasts.iter().any(|toast| toast.title.contains("worker is still working"))));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.confirm_delete_dialog(Some(lead.clone()), window, cx)));
+    assert!(vc.update(|_, cx| baaz.read(cx).session_list.read(cx).provider_sessions.contains_key(&lead)), "nor deleted");
+    let done = provider::ProviderEvent::TurnSettled { session_id: worker.clone(), turn_id: "t-1".into(), outcome: provider::facts::TurnOutcome::Completed };
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.fold_provider_events(vec![done], cx)));
+    assert!(archived(vc), "once it is done");
+    cleanup(&root, state);
+}
+
 fn refusal(out: &serde_json::Value) -> String {
     assert_eq!(out["ok"], false, "refused: {out}");
     out["error"]["error"].as_str().unwrap_or_default().to_owned()

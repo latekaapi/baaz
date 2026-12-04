@@ -396,7 +396,7 @@ impl Harness {
     /// A member that runs in one of Baaz's worktrees has it archived too
     /// (docs/82 6.2: work preserved, folder removed, branch kept); while any
     /// such member has a turn running, nothing is archived and a toast says
-    /// why. The ended tasks the archived sessions led let go of their
+    /// why; the same while a worker one of them started is at work. The ended tasks the archived sessions led let go of their
     /// worktrees too (docs/90 5.6; branches kept).
     pub(crate) fn archive_session(&mut self, session_id: String, window: Option<&mut Window>, cx: &mut Context<Self>) {
         // The whole chain, head included: archiving names the head, the
@@ -413,6 +413,9 @@ impl Harness {
                     cx,
                 )
             });
+            return;
+        }
+        if self.held_by_worker(&members, "archive", cx) {
             return;
         }
         // The open session is archived when it is any member of the chain
