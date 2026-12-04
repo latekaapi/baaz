@@ -1402,6 +1402,16 @@ impl ClaudeFold {
             Frame::RateLimit(info) => self.account.observe(info.clone()),
             // A compaction — the one Baaz asked for, or the CLI's own
             // mid-turn — is one marker row on the turn it happened in.
+            Frame::TaskEnded { tool_use_id, status, .. } => {
+                let running = self.agents.get(tool_use_id).is_some_and(|card| card.status == ToolStatus::Running);
+                let Some(site) = self.tools.get(tool_use_id).cloned().filter(|_| running) else { return };
+                let status = match status.as_str() {
+                    "completed" => ToolStatus::Success,
+                    "failed" => ToolStatus::Error,
+                    _ => ToolStatus::Cancelled,
+                };
+                self.apply_agent_result(tool_use_id, &site, status);
+            }
             Frame::CompactBoundary { pre_tokens, post_tokens, .. } => {
                 let turn_id = match self.compacting.clone().or_else(|| self.assistant_turn.clone()).or_else(|| self.open.last().cloned()) {
                     Some(turn) => turn,
@@ -1853,6 +1863,13 @@ impl ClaudeFold {
         // The child that would have answered the waiting submissions is
         // gone: none of them will ever open a turn on it.
         self.forget_submissions();
+        // Its background agents went with it (docs/90 F-356).
+        let mut at_work: Vec<String> = self.agents.iter().filter(|(_, card)| card.status == ToolStatus::Running).map(|(id, _)| id.clone()).collect();
+        at_work.sort();
+        for id in at_work {
+            let Some(site) = self.tools.get(&id).cloned() else { continue };
+            self.apply_agent_result(&id, &site, ToolStatus::Cancelled);
+        }
         if self.open.is_empty() {
             // No turn to card, but nothing the dead child asked survives
             // it either: a late decision must find nothing to answer.
@@ -2033,6 +2050,13 @@ impl ClaudeFold {
         let Some(site) = self.tools.get(&result.tool_use_id).cloned() else { return };
         let status = if result.is_error { ToolStatus::Error } else { ToolStatus::Success };
         if site.kind == ToolKind::SubAgent {
+            // docs/90 F-356: an agent started in the background answers at
+            // once that it runs; it is done when the CLI says it ended. A
+            // stored history never says so: its answer ends the card.
+            let launched = result.detail.as_ref().and_then(|detail| detail.get("status")).and_then(serde_json::Value::as_str) == Some("async_launched");
+            if self.live && launched {
+                return;
+            }
             return self.apply_agent_result(&result.tool_use_id, &site, status);
         }
         let block = finish_tool_block(
@@ -4432,6 +4456,50 @@ mod tests {
         // A replay draws nothing until the result: no live redraws.
         let (_, replayed) = fold_lines(&[agent_tool_frame("msg-1", "toolu_a"), nested_text_frame("toolu_a", "reading src")]);
         assert!(agent_updates(&replayed).is_empty(), "a stored replay keeps drawing at the result only");
+    }
+
+    /// docs/90 F-356: an agent started in the background answers at once
+    /// that it was launched. Its card runs on past the turn until the CLI
+    /// says how it ended; a child that exits takes it along.
+    #[test]
+    fn a_background_agent_runs_until_the_cli_says_it_ended() {
+        let launched = |id: &str| {
+            serde_json::json!({
+                "type": "user",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "Async agent launched successfully."}]},
+                "session_id": "s", "uuid": format!("u-{id}"), "parent_tool_use_id": null,
+                "tool_use_result": {"isAsync": true, "status": "async_launched"},
+            })
+            .to_string()
+        };
+        let ended = |id: &str, status: &str| {
+            serde_json::json!({"type": "system", "subtype": "task_notification", "task_id": "t", "tool_use_id": id, "status": status, "session_id": "s"}).to_string()
+        };
+        let status_of = |fold: &ClaudeFold, wanted: &str| {
+            fold.builder.session().turns.iter().find_map(|turn| match turn {
+                Turn::Assistant { blocks, .. } => blocks.iter().find_map(|block| match block {
+                    Block::ToolCall { id, status, .. } if id == wanted => Some(*status),
+                    _ => None,
+                }),
+                _ => None,
+            })
+        };
+        let mut fold = ClaudeFold::new();
+        fold.set_live(true);
+        for id in ["toolu_a", "toolu_b", "toolu_c"] {
+            fold.apply(&decode_line(&agent_tool_frame("msg-1", id)).expect("decodes"));
+            fold.apply(&decode_line(&launched(id)).expect("decodes"));
+            assert_eq!(status_of(&fold, id), Some(ToolStatus::Running), "launched is not done");
+        }
+        fold.apply(&decode_line(&ended("toolu_a", "completed")).expect("decodes"));
+        fold.apply(&decode_line(&ended("toolu_b", "failed")).expect("decodes"));
+        assert_eq!([status_of(&fold, "toolu_a"), status_of(&fold, "toolu_b")], [Some(ToolStatus::Success), Some(ToolStatus::Error)]);
+        assert_eq!(status_of(&fold, "toolu_c"), Some(ToolStatus::Running));
+        fold.abandon_live_turns("the process exited");
+        assert_eq!(status_of(&fold, "toolu_c"), Some(ToolStatus::Cancelled), "it went with the child");
+        // A stored history never says an agent ended: launched ends its card.
+        let (stored, _) = fold_lines(&[agent_tool_frame("msg-1", "toolu_a"), launched("toolu_a")]);
+        assert_eq!(status_of(&stored, "toolu_a"), Some(ToolStatus::Success));
     }
 
     /// Two (and three) concurrent subagents flush in tool-use id order,

@@ -525,6 +525,16 @@ pub enum Frame {
         /// (`response.response.rate_limits`) only, `None` otherwise.
         usage: Option<crate::account::RateLimitInfo>,
     },
+    /// A background task ended: what a `tool_use` started and left running
+    /// when its turn went on (`system`/`task_notification`).
+    TaskEnded {
+        /// Session id.
+        session_id: String,
+        /// The `tool_use` that started it.
+        tool_use_id: String,
+        /// `completed`, or how it ended otherwise (`failed`, `stopped`…).
+        status: String,
+    },
     /// Noise or the not-yet-known: hooks, spinner status, token estimates,
     /// turn summaries, and any unknown `type`. Ignored, not fatal.
     Ignored {
@@ -674,6 +684,7 @@ impl Frame {
             | Frame::UserInterrupted { session_id }
             | Frame::Stream { session_id, .. }
             | Frame::CompactBoundary { session_id, .. }
+            | Frame::TaskEnded { session_id, .. }
             | Frame::TurnResult { session_id, .. } => Some(session_id),
             Frame::RateLimit(_)
             | Frame::Ignored { .. }
@@ -1355,6 +1366,10 @@ pub fn decode_line(line: &str) -> Result<Frame, DecodeError> {
                         pre_tokens: metadata.get("pre_tokens").and_then(Value::as_u64).unwrap_or(0),
                         post_tokens: metadata.get("post_tokens").and_then(Value::as_u64),
                     })
+                }
+                "task_notification" => {
+                    let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+                    Ok(Frame::TaskEnded { session_id: field("session_id"), tool_use_id: field("tool_use_id"), status: field("status") })
                 }
                 // The operator's own hooks are noise; so are the spinner,
                 // the token estimates, and the turn summaries.

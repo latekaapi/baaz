@@ -968,6 +968,13 @@ fn memory_outcome(call: &ToolCall) -> bool {
     call.status == ToolStatus::Success && matches!(tool, "memory_save" | "memory_edit" | "session_search")
 }
 
+/// docs/90 F-356: a provider's own subagent can outlive the turn that
+/// started it. While it works its row stays in view: the turn's fold said
+/// "Worked for 9 s" and the chat looked finished.
+fn agent_at_work(call: &ToolCall) -> bool {
+    matches!(call.kind, ToolKind::SubAgent) && call.status == ToolStatus::Running
+}
+
 /// docs/90 F-354: a worker's answer stands in its chat as its words, not
 /// inside a closed row: "Full answer" in the lead's reply opened a chat that
 /// only said "Reported." `None` when the worker wrote the answer out as well
@@ -1141,7 +1148,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
                 if covered.contains(&index) {
                     continue;
                 }
-                if (call_failed(&call) && !recovered_failure(blocks, index, &call)) || memory_outcome(&call) || shows_screenshot(&call) || shown_report(blocks, index).is_some() {
+                if (call_failed(&call) && !recovered_failure(blocks, index, &call)) || memory_outcome(&call) || shows_screenshot(&call) || shown_report(blocks, index).is_some() || agent_at_work(&call) {
                     plan.visible.push(index);
                 } else {
                     plan.folded.push(index);
@@ -1238,6 +1245,7 @@ fn blocks_fingerprint(blocks: &[Block]) -> u64 {
                 (call_failed(&call) as u8).hash(&mut hasher);
                 (memory_outcome(&call) as u8).hash(&mut hasher);
                 crate::tool_words::reported_result(&call).is_some().hash(&mut hasher);
+                agent_at_work(&call).hash(&mut hasher);
             }
             Block::ToolGroup { calls, .. } => {
                 1u8.hash(&mut hasher);
@@ -1518,6 +1526,7 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
         }
         let blocks_taken = std::mem::take(current);
         let mut run_ms = 0u64;
+        let mut counted_to = 0u64;
         let mut running = false;
         let mut live_call: Option<ToolCall> = None;
         let mut last_call: Option<ToolCall> = None;
@@ -1536,7 +1545,17 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
                 }
                 // Q1b: a finished member contributes its measured duration;
                 // an unmeasured finished call contributes nothing.
-                run_ms = run_ms.saturating_add(call.duration_ms.unwrap_or(0));
+                // F-355: calls that ran side by side count their time once.
+                let took = call.duration_ms.unwrap_or(0);
+                run_ms = run_ms.saturating_add(match starts.get(&call.id) {
+                    Some(start) => {
+                        let end = start.saturating_add(took);
+                        let more = end.saturating_sub(counted_to.max(*start));
+                        counted_to = counted_to.max(end);
+                        more
+                    }
+                    None => took,
+                });
                 if call.status == ToolStatus::Running {
                     running = true;
                     live_call = Some(call.clone());
@@ -4246,6 +4265,27 @@ mod tests {
         assert_eq!(plan.folded, vec![0, 2, 3], "the index and other files fold");
     }
 
+    /// docs/90 F-356: a subagent that outlives its turn stays in view while
+    /// it works, and folds away when it is done.
+    #[test]
+    fn a_subagent_at_work_stays_out_of_the_fold() {
+        let agent = |status| Block::ToolCall {
+            id: "agent".to_owned(),
+            kind: ToolKind::SubAgent,
+            verb: "Delegating".to_owned(),
+            target: "Review src".to_owned(),
+            status,
+            duration_ms: None,
+            body: ToolBody::SubAgent { turns: Vec::new() },
+            diff_stat: None,
+        };
+        let turn = |status| assistant(vec![agent(status), Block::Text { text: "Three agents run.".to_owned(), streaming: false }], 0);
+        let none = HashSet::new();
+        let plan = |status| fold_plan_cached(&turn(status), true, &none).expect("folds");
+        assert_eq!(plan(aui_protocol::ToolStatus::Running).visible, vec![0]);
+        assert_eq!(plan(aui_protocol::ToolStatus::Success).folded, vec![0]);
+    }
+
     /// docs/90 F-354: a worker's reported answer is read in its chat; one it
     /// also wrote out as its message folds with the work.
     #[test]
@@ -4661,6 +4701,23 @@ mod tests {
         // age, still never the measured total on top of it.
         let runs = live_runs(&turn, 61_000, &HashMap::new());
         assert_eq!(runs[0].elapsed_ms, 60_000);
+    }
+
+    /// docs/90 F-355: two calls that ran side by side took the time they
+    /// took together, not the sum; the gap before a later one is not counted.
+    #[test]
+    fn a_finished_run_counts_calls_side_by_side_once() {
+        let call = |name: &str, took: u64| {
+            let mut read = read_call(name);
+            if let Block::ToolCall { id, duration_ms, .. } = &mut read {
+                (*id, *duration_ms) = (name.to_owned(), Some(took));
+            }
+            read
+        };
+        let turn = assistant(vec![call("a", 60_000), call("b", 50_000), call("c", 5_000)], 0);
+        let starts = HashMap::from([("a".to_owned(), 1_000), ("b".to_owned(), 2_000), ("c".to_owned(), 90_000)]);
+        assert_eq!(live_runs(&turn, 100_000, &starts)[0].elapsed_ms, 65_000);
+        assert_eq!(live_runs(&turn, 100_000, &HashMap::new())[0].elapsed_ms, 115_000, "with no starts known");
     }
 
     /// Q1b: an approved command renders exactly one visible item — the
