@@ -97,6 +97,8 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // ⌘N over an open menu: it belongs to what is being left (F-385).
+        self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
         // B2a-H2b: like `resume_inner` — ⌘N, the rail's new cell, the
         // sidebar button and the provider picks switch out of Browse
         // before the session starts. (⌘T opens a person tab while in
@@ -597,6 +599,8 @@ impl Harness {
         if self.session_list.read(cx).kept_out(&session_id) {
             return;
         }
+        // As in `new_session_in` (F-385).
+        self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
         // B2a-H2b: opening a session while in Browse switches to
         // Sessions first — the palettes, search, the rail, the `open:`
         // step and boot all funnel through here, and a session opened

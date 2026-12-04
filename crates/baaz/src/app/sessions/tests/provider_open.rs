@@ -494,3 +494,34 @@ fn new_session_in_routes_a_provider_pick_to_the_lane_offline(cx: &mut gpui::Test
     });
     lane_restore(state);
 }
+
+/// F-385: ⌘N, or opening another session, over an open menu closes it; left
+/// up, the next click only closed it and the composer lost the keyboard.
+#[gpui::test]
+fn opening_a_session_closes_an_open_menu(cx: &mut gpui::TestAppContext) {
+    use crate::overlays::{Menu, MenuKind};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("menu-closes");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, _| {
+            harness.providers = harness.providers.with_opens_of(&scripted_factory());
+            mark_muse_up(harness);
+        });
+    });
+    let open_menu = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.overlays.update(cx, |o, cx| o.open(Menu::picker(MenuKind::Account, 0), cx))));
+        assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).is_open(MenuKind::Account)));
+    };
+    open_menu(vc);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.new_session(window, cx)));
+    vc.run_until_parked();
+    assert!(!vc.update(|_, cx| baaz.read(cx).overlays.read(cx).is_open(MenuKind::Account)), "a new session");
+    let id = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).session_id.clone());
+    open_menu(vc);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume_quiet(id, window, cx)));
+    vc.run_until_parked();
+    assert!(!vc.update(|_, cx| baaz.read(cx).overlays.read(cx).is_open(MenuKind::Account)), "another session");
+    lane_restore(state);
+}
