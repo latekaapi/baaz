@@ -828,6 +828,53 @@ fn a_session_whose_folder_went_holds_its_sends_until_located(cx: &mut gpui::Test
     cleanup(&root, state);
 }
 
+/// F-369, F-370: the project's own folder was moved. Locate… on one of its
+/// sessions moves the project too, so the pane reads the new place, and the
+/// words in the composer come back once.
+#[gpui::test]
+fn locating_a_projects_own_folder_moves_the_project(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("project-moved");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+    vc.run_until_parked();
+    send(&baaz, vc, "make a change");
+    let (id, folder) = active(&baaz, vc);
+    assert_eq!(std::path::Path::new(&folder), root, "it runs in the project's folder");
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| {
+                let mut other = list.provider_sessions.get(&id).expect("recorded").clone();
+                other.session_id = "s-other".to_owned();
+                list.provider_sessions.insert("s-other".to_owned(), other);
+            })
+        })
+    });
+    let elsewhere = root.with_file_name(format!("{}-moved", root.file_name().expect("named").to_string_lossy()));
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    std::fs::rename(&root, &elsewhere).expect("moved by hand");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.check_session_folder(&id, cx)));
+    vc.run_until_parked();
+    vc.update(|window, cx| {
+        let view = baaz.read(cx).active.clone().expect("open");
+        view.update(cx, |view, cx| view.set_draft("held words".into(), window, cx));
+    });
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.relocate_session(&id, &elsewhere, Some(window), cx))).expect("located");
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        let view = harness.active.as_ref().expect("open again").read(cx);
+        assert_eq!(view.draft_text(cx), "held words", "the words are there once");
+        let list = harness.session_list.read(cx);
+        assert_eq!(list.projects.find(&project).map(|p| p.root.clone()), Some(elsewhere.clone()), "the project moved");
+        assert_eq!(list.provider_sessions["s-other"].workspace.as_deref(), elsewhere.to_str(), "its other session with it");
+        assert_eq!(harness.right_project(cx).map(|(root, _)| root), Some(elsewhere.clone()), "the pane reads the new place");
+    });
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    cleanup(&root, state);
+}
+
 /// docs/90 5.15 (F-132): a session's own worktree gets its own
 /// copy-on-write clone of the project's git-ignored dependency folders, as
 /// a task worktree does (5.11) — a real folder, not a link, whose writes

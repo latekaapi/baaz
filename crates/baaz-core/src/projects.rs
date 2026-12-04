@@ -576,6 +576,26 @@ impl Projects {
         self.projects.last().expect("just pushed")
     }
 
+    /// The project whose folder was `from` lives in `to` now (a session's
+    /// Locate…, docs/90 F-370): same id, colour and picks; the name follows
+    /// the folder unless it was given one. `None`, and nothing moves, while
+    /// `from` is still there, when no project had it, or when another
+    /// project already has `to`.
+    pub fn move_root(&mut self, from: &Path, to: &Path) -> Option<String> {
+        if from.is_dir() || self.find_by_root(to).is_some() {
+            return None;
+        }
+        let named = |root: &Path| root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let project = self.projects.iter_mut().find(|project| project.root == from)?;
+        let root = canonical_path(to);
+        if project.name == named(&project.root) {
+            project.name = named(&root);
+        }
+        project.root = root;
+        self.existence.get_mut().insert(project.id.clone(), (true, now_secs()));
+        Some(project.id.clone())
+    }
+
     /// The project with this id, if it is still adopted.
     pub fn find(&self, id: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.id == id)

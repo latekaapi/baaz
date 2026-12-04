@@ -36,13 +36,17 @@ impl Harness {
         }
         self.registry.kept_drafts.write = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
-            let _ = this.update(cx, |this: &mut Self, cx| {
-                let history = this.keep_drafts(cx);
-                if !history.is_empty() {
-                    cx.background_executor().spawn(async move { write_history(history) }).detach();
-                }
-            });
+            let _ = this.update(cx, |this: &mut Self, cx| this.keep_drafts_now(cx));
         }));
+    }
+
+    /// [`Self::draft_changed`]'s write, without its wait: a session is about
+    /// to open again and reads what is kept.
+    pub(super) fn keep_drafts_now(&mut self, cx: &mut Context<Self>) {
+        let history = self.keep_drafts(cx);
+        if !history.is_empty() {
+            cx.background_executor().spawn(async move { write_history(history) }).detach();
+        }
     }
 
     /// Keep every open session's unsent words for the next launch, now.

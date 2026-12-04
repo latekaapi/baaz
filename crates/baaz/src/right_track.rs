@@ -116,6 +116,12 @@ impl RightPane {
 /// The "Not a git repository" state with its offer (rule 13: git runs the
 /// same for every provider, so the control works on all of them).
 pub(crate) fn not_git_state(root: &Path, cx: &mut Context<RightPane>) -> AnyElement {
+    // A folder that went away is not one to track (F-368).
+    if !root.exists() {
+        return state_block("right-changes-gone", IconName::Folder, "This folder is gone")
+            .line("It was moved or deleted. Locate… above the composer points the session at where it is now.")
+            .into_any_element();
+    }
     let open = root.to_path_buf();
     state_block("right-changes-norepo", IconName::Git, "Not a git repository")
         .line("Track changes makes a local git repository here with a first commit of these files, so Changes and Undo work. Nothing is pushed.")

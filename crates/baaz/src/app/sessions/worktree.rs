@@ -498,11 +498,9 @@ impl Harness {
         self.registry.forget_where(|id| id == session_id);
         let was_active = self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id);
         if was_active {
-            // Words in the composer wait there again after the reopen.
-            let words = self.active.as_ref().map(|view| view.read(cx).unsent_words(cx)).unwrap_or_default();
-            if !words.trim().is_empty() {
-                self.browser.update(cx, |browser, _| browser.hold_parcel_for(session_id, crate::browser::Parcel::Text(words)));
-            }
+            // Words in the composer wait there again after the reopen: the
+            // new view takes back what is kept for the session.
+            self.keep_drafts_now(cx);
             self.active = None;
             self.resume(session_id.to_owned(), window, cx);
         }
@@ -670,6 +668,7 @@ impl Harness {
             runtime.update(cx, |rt, cx| rt.clear_folder_missing(cx));
         }
         crate::baaz_log!("session {session_id}: located at {folder}");
+        self.move_project_with(session_id, &folder, cx);
         match window {
             Some(window) => self.reopen_in_folder(session_id, folder, window, cx),
             None => {
@@ -683,6 +682,35 @@ impl Harness {
             }
         }
         Ok(())
+    }
+
+    /// docs/90 F-370: the located session's folder was its project's own, so
+    /// the project moved: the project's record, and every other session that
+    /// ran there (a kept view of one goes, its agent stands in the old
+    /// folder). Rule 10: the records, the marks and the parked views.
+    fn move_project_with(&mut self, session_id: &str, to: &str, cx: &mut Context<Self>) {
+        let from = self.registry.find_runtime(self.active.as_ref(), session_id, cx).map(|runtime| runtime.read(cx).workspace_path().to_owned());
+        let from = from.filter(|from| !from.is_empty()).or_else(|| {
+            self.session_list.read(cx).provider_sessions.get(session_id).and_then(|record| record.workspace.clone())
+        });
+        let Some(from) = from else { return };
+        let moved = self.session_list.update(cx, |list, _| list.projects.move_root(std::path::Path::new(&from), std::path::Path::new(to)));
+        let Some(project) = moved else { return };
+        crate::baaz_log!("project {project}: its folder is {to} now");
+        crate::projects::write(&self.session_list.read(cx).projects);
+        let others = self.session_list.update(cx, |list, _| {
+            let mut others = std::collections::HashSet::new();
+            for (id, record) in list.provider_sessions.iter_mut() {
+                if id != session_id && record.workspace.as_deref() == Some(from.as_str()) {
+                    record.workspace = Some(to.to_owned());
+                    others.insert(id.clone());
+                }
+            }
+            list.folder_marks.retain(|id, _| !others.contains(id));
+            others
+        });
+        self.registry.forget_where(|id| others.contains(id));
+        self.note_project_changed(cx);
     }
 
     #[cfg(feature = "probe")]
