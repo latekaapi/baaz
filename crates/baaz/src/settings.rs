@@ -3166,9 +3166,12 @@ impl Harness {
             "usage" => {
                 let (range, split) = (page.state.usage_range.unwrap_or(1), page.state.usage_split.unwrap_or(1));
                 let days = crate::usage_page::RANGE_DAYS[range.min(2)];
-                let totals = crate::usage_page::totals(crate::usage_page::split_at(split), days);
+                let by = crate::usage_page::split_at(split);
+                let totals = crate::usage_page::totals(by, days);
                 let projects = &self.session_list.read(cx).projects;
-                let names = |id: &str| projects.find_available(id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_owned());
+                let today = crate::usage_page::today();
+                let project = |id: &str| projects.find_available(id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_owned());
+                let names = |key: &str| crate::usage_page::key_words(by, key, today, &project);
                 let signed_in = matches!(self.auth, crate::login::Auth::SignedIn(_));
                 let feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.tier.clone() });
                 let statuses = crate::provider_status::live_statuses();

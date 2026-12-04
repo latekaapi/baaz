@@ -12,8 +12,6 @@ use aui_tokens::{ActiveAui, AuiStyled as _};
 use crate::layout::LayoutGlobal as _;
 use crate::providers::ProviderMark as _;
 
-/// How often a running terminal card's mirror re-reads its tab: 10 Hz is
-/// live to the eye and a twelfth of a 120 Hz display's frames.
 /// How far above the measured band's top edge the jump pill's bottom sits: 8
 /// clear of `stack_h`, the measured height of what stands on it (status,
 /// approvals, banners, the queue). With nothing there, 8 above the band.
@@ -21,7 +19,17 @@ fn jump_pill_lift(stack_h: f32) -> f32 {
     stack_h.max(0.0) + 8.0
 }
 
+/// How often a running terminal card's mirror re-reads its tab: 10 Hz is
+/// live to the eye and a twelfth of a 120 Hz display's frames.
 const TERMINAL_MIRROR_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+/// How often it looks once a command has printed nothing for a while.
+const TERMINAL_MIRROR_QUIET: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The wait before the mirror's next look, after `looks` that found nothing
+/// new: quick for three seconds, then a second apart.
+fn terminal_mirror_pace(looks: u32) -> std::time::Duration {
+    if looks < 30 { TERMINAL_MIRROR_TICK } else { TERMINAL_MIRROR_QUIET }
+}
 
 /// The transcript column as its own cached entity:
 /// the root embeds the active [`SessionView`] through gpui's `.cached`, so
@@ -324,18 +332,13 @@ impl SessionView {
         }
         let folds = self.fold_intents(window, cx);
         // A running terminal block refreshes its D51 mirror on a timer, not
-        // every frame: gpui dirties every ancestor of a notified view, so a
-        // per-frame request re-rendered the whole window at display rate for
-        // as long as a dev server ran (perf audit 2026-10-16). A settled
-        // transcript requests nothing — which is what `bench-idle` asserts.
+        // every frame, and redraws only when what it shows changed: gpui
+        // dirties every ancestor of a notified view, so a frame per look drew
+        // the whole window for as long as a dev server ran (perf audit
+        // 2026-10-16; F-382). A settled transcript requests nothing — which
+        // is what `bench-idle` asserts.
         if folds.terminal_live && self.terminal_tick.is_none() {
-            self.terminal_tick = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(TERMINAL_MIRROR_TICK).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.terminal_tick = None;
-                    cx.notify();
-                });
-            }));
+            self.watch_terminal_mirror(Rc::clone(&folds.terminal_mirror), cx);
         }
         self.advance_quote_scroll(window);
         let quote_bar = self.render_quote_bar(window, cx);
@@ -731,6 +734,29 @@ impl SessionView {
             undone: self.rt(cx).undone_notes(),
             find_marks: self.find_marks_for_frame(cx),
         }
+    }
+
+    /// Look at the running terminal cards until they read otherwise than
+    /// `drawn`, then redraw once; the next frame looks on from what it drew.
+    pub(crate) fn watch_terminal_mirror(&mut self, drawn: Rc<std::collections::HashMap<String, transcript::TerminalMirror>>, cx: &mut Context<Self>) {
+        self.terminal_tick = Some(cx.spawn(async move |this, cx| {
+            let mut looks = 0;
+            loop {
+                cx.background_executor().timer(terminal_mirror_pace(looks)).await;
+                looks += 1;
+                let same = this.update(cx, |this, cx| {
+                    let same = this.terminal_mirror_snapshot(cx).0 == *drawn;
+                    if !same {
+                        this.terminal_tick = None;
+                        cx.notify();
+                    }
+                    same
+                });
+                if !same.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// One frame's D51 live mirror: every lone terminal card's block text

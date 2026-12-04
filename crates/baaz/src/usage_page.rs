@@ -8,6 +8,8 @@
 use aui::screens::{UsageLimits, UsageLine, UsageRowState};
 use baaz_core::db::usage_daily::{By, Totals};
 
+use crate::providers::ProviderId;
+
 /// Days per range, in [`aui::screens::USAGE_RANGES`]' order.
 pub(crate) const RANGE_DAYS: [u32; 3] = [7, 30, 90];
 
@@ -43,24 +45,61 @@ pub(crate) fn cost_words(billed: f64, estimate: f64) -> String {
     }
 }
 
-/// A model key as the table words it: a turn on its provider's default
-/// model that named none reads "<Provider> default" (its own row, rule
-/// 14); an empty key — a ledger row from before providers were tagged —
-/// "Unknown".
-fn model_words(key: &str) -> Option<String> {
-    let provider = key.strip_suffix(baaz_core::db::usage_daily::DEFAULT_MODEL_SUFFIX)?;
-    Some(match crate::providers::ProviderId::parse_known(provider) {
-        Some(id) => format!("{} default", id.label()),
-        None => "Unknown".to_owned(),
-    })
+/// A model key as the table words it, named as the model menus name it: a
+/// turn on its provider's default model that named none reads "<Provider>
+/// default" (its own row, rule 14).
+fn model_words(key: &str) -> String {
+    if let Some(provider) = key.strip_suffix(baaz_core::db::usage_daily::DEFAULT_MODEL_SUFFIX) {
+        return match ProviderId::parse_known(provider) {
+            Some(id) => format!("{} default", id.label()),
+            None => "Unknown".to_owned(),
+        };
+    }
+    match key.split_once('-') {
+        Some(("gpt", rest)) => {
+            let rest = crate::session::SessionRuntime::humanise_muse_model_id(rest);
+            format!("GPT-{}", rest.replace(' ', "-"))
+        }
+        Some(("muse", _)) => crate::session::SessionRuntime::humanise_muse_model_id(key),
+        _ => crate::transcript::footer_model_label(key),
+    }
 }
 
-/// The table's rows; a project row names its project (`names` maps ids).
+/// The local day the page is drawn on, by the app's clock.
+pub(crate) fn today() -> chrono::NaiveDate {
+    use chrono::TimeZone as _;
+    chrono::Local.timestamp_millis_opt(baaz_core::clock::now_ms() as i64).single().map(|t| t.date_naive()).unwrap_or_default()
+}
+
+/// A day's key (`2026-12-04`) as the table words it: `Today`, `Yesterday`,
+/// `Wed 2 Dec`.
+fn day_words(key: &str, today: chrono::NaiveDate) -> String {
+    match chrono::NaiveDate::parse_from_str(key, "%Y-%m-%d") {
+        Ok(day) if day == today => "Today".to_owned(),
+        Ok(day) if today.pred_opt() == Some(day) => "Yesterday".to_owned(),
+        Ok(day) => day.format("%a %-d %b").to_string(),
+        Err(_) => key.to_owned(),
+    }
+}
+
+/// A row's name in the split it is in (F-383); `projects` maps project ids.
+/// An empty key is a ledger row from before that column was kept.
+pub(crate) fn key_words(by: By, key: &str, today: chrono::NaiveDate, projects: &dyn Fn(&str) -> String) -> String {
+    match by {
+        _ if key.is_empty() => "Unknown".to_owned(),
+        By::Day => day_words(key, today),
+        By::Model => model_words(key),
+        By::Project => projects(key),
+        By::Provider => ProviderId::parse_known(key).map_or_else(|| key.to_owned(), |id| id.label().to_owned()),
+    }
+}
+
+/// The table's rows; `names` words each key ([`key_words`]).
 pub(crate) fn lines(totals: &[Totals], names: &dyn Fn(&str) -> String) -> Vec<UsageLine> {
     totals
         .iter()
         .map(|t| UsageLine {
-            key: if t.key.is_empty() { "Unknown".into() } else { model_words(&t.key).unwrap_or_else(|| names(&t.key)).into() },
+            key: names(&t.key).into(),
             detail: format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" }).into(),
             cost: cost_words(t.cost_usd, t.estimate_usd).into(),
         })
@@ -139,10 +178,30 @@ mod tests {
         Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost, estimate_usd: 0.0 }
     }
 
+    fn today() -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap()
+    }
+
+    /// F-383: each split names its rows as the rest of the app does, never
+    /// by the ledger's keys.
+    #[test]
+    fn a_row_is_named_as_the_app_names_it() {
+        let name = |by, key: &str| key_words(by, key, today(), &|id| id.to_owned());
+        assert_eq!(name(By::Model, "gpt-6.2-sol"), "GPT-6.2-Sol");
+        assert_eq!(name(By::Model, "claude-haiku-4-5-20251001"), "Haiku 4.5");
+        assert_eq!(name(By::Model, "muse-spark-1.3"), "Muse Spark 1.3");
+        assert_eq!(name(By::Model, "wonder"), "wonder");
+        assert_eq!(name(By::Provider, "claude-code"), ProviderId::ClaudeCode.label());
+        assert_eq!(name(By::Day, "2026-12-04"), "Today");
+        assert_eq!(name(By::Day, "2026-12-03"), "Yesterday");
+        assert_eq!(name(By::Day, "2026-12-01"), "Tue 1 Dec");
+        assert_eq!(name(By::Project, ""), "Unknown");
+    }
+
     #[test]
     fn the_table_words_tokens_cache_and_cost() {
         let rows = [t("p-web", 4_000_000, 800_000, 2_840_000, 212, 0.0), t("", 200_000, 10_000, 24_000, 1, 0.31)];
-        let out = lines(&rows, &|id| if id == "p-web" { "acme-web".into() } else { id.into() });
+        let out = lines(&rows, &|id| key_words(By::Project, id, today(), &|id| if id == "p-web" { "acme-web".into() } else { id.into() }));
         assert_eq!(out[0].key.as_ref(), "acme-web");
         assert_eq!(out[0].detail.as_ref(), "4.8M tokens \u{b7} 71% cached \u{b7} 212 turns");
         assert_eq!(out[0].cost.as_ref(), "included");
@@ -162,7 +221,7 @@ mod tests {
         sub.estimate_usd = 5.55;
         let key = t("claude-haiku-5", 100_000, 1_000, 0, 3, 0.33);
         let muse = t("muse:default", 1_200_000, 0, 0, 10, 0.0);
-        let out = lines(&[sub.clone(), key.clone(), muse], &|id| id.into());
+        let out = lines(&[sub.clone(), key.clone(), muse], &|id| key_words(By::Model, id, today(), &|id| id.into()));
         assert_eq!(out[0].cost.as_ref(), "\u{2248} $5.55 at API prices");
         assert_eq!(out[1].cost.as_ref(), "$0.33");
         assert_eq!(out[2].key.as_ref(), "Muse default");

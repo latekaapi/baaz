@@ -25,7 +25,7 @@ fn the_usage_page_splits_the_ledger_and_follows_its_controls(cx: &mut gpui::Test
     let first = usage(vc);
     assert_eq!((first.range, first.split), (1, 1), "30 days by model on first open");
     let keys: Vec<String> = first.lines.iter().map(|l| l.key.to_string()).collect();
-    assert_eq!(keys.first().map(String::as_str), Some("claude-sonnet-5-5"), "{keys:?}");
+    assert_eq!(keys.first().map(String::as_str), Some("Sonnet 5.5"), "{keys:?}");
     assert!(first.total.contains("in the last 30 days"), "{}", first.total);
     // The page's own controls: by day over 7 days.
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.settings_page.update(cx, |page, _| {
@@ -34,7 +34,7 @@ fn the_usage_page_splits_the_ledger_and_follows_its_controls(cx: &mut gpui::Test
     })));
     let by_day = usage(vc);
     assert_eq!(by_day.lines.len(), 7, "seven days, each with turns");
-    assert!(by_day.lines[0].key.starts_with("20"), "days, newest first: {:?}", by_day.lines[0].key);
+    assert_eq!(by_day.lines[0].key.as_ref(), "Today", "days, newest first");
     assert!(by_day.total.contains("in the last 7 days"));
     cleanup(&root, state);
 }

@@ -45,8 +45,9 @@ pub fn refresh(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     let empty: bool = conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM usage_daily)", [], |row| row.get(0))?;
     let from = if empty { String::new() } else { day_of(now - 86_400_000) };
     conn.execute("DELETE FROM usage_daily WHERE day >= ?1", params![from])?;
-    // Cached input is cache_read on Claude Code and cached_tokens on Codex;
-    // either counts as cache.
+    // Cached input is cache_read on Claude Code, cached_tokens on Codex, and
+    // the same number in both on Muse: the larger counts, never the sum
+    // (F-383).
     conn.execute(
         "INSERT INTO usage_daily(day, provider, model, project, turns, tokens_in, tokens_out, cache_read, cost_usd, estimate_usd)
          SELECT date(t.finished_at / 1000, 'unixepoch', 'localtime') AS day,
@@ -54,7 +55,7 @@ pub fn refresh(conn: &Connection, now: i64) -> rusqlite::Result<()> {
                 COALESCE(NULLIF(t.model, ''), COALESCE(NULLIF(t.provider, ''), s.provider_key, '') || ?2) AS model,
                 COALESCE(s.project_id, '') AS project,
                 COUNT(*), COALESCE(SUM(t.tokens_in), 0), COALESCE(SUM(t.tokens_out), 0),
-                COALESCE(SUM(COALESCE(t.cache_read, 0) + COALESCE(t.cached_tokens, 0)), 0),
+                COALESCE(SUM(MAX(COALESCE(t.cache_read, 0), COALESCE(t.cached_tokens, 0))), 0),
                 COALESCE(SUM(CASE WHEN t.billing = ?3 THEN t.cost_usd ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN COALESCE(t.billing, '') <> ?3 THEN t.cost_usd ELSE 0 END), 0)
          FROM turn t LEFT JOIN session s ON s.id = t.session_id
@@ -204,6 +205,26 @@ mod tests {
         assert_eq!(totals(&conn, By::Provider, 7, now).unwrap()[0].turns, 3);
         assert_eq!(Totals { key: String::new(), turns: 1, tokens_in: 200, tokens_out: 0, cache_read: 600, cost_usd: 0.0, estimate_usd: 0.0 }.cache_pct(), 100);
         assert_eq!(by_provider[0].cache_pct(), 53);
+    }
+
+    /// F-383: Muse's ledger row carries one cached count in both columns;
+    /// it counts once.
+    #[test]
+    fn cached_input_kept_in_both_columns_counts_once() {
+        let conn = crate::db::open_memory();
+        conn.execute_batch(
+            "INSERT INTO session(provider_key, provider_session_id, id) VALUES ('muse', 'm', 's-m'), ('codex', 'c', 's-c');
+             INSERT INTO turn(session_id, turn_id, finished_at, model, tokens_in, tokens_out, cache_read, cached_tokens, provider) VALUES
+                ('s-m', 't1', 1795600000000, 'muse-spark', 1000, 10, 600, 600, 'muse'),
+                ('s-c', 't2', 1795600000000, 'gpt', 1000, 10, NULL, 900, 'codex');",
+        )
+        .unwrap();
+        let now = 1_795_600_000_000;
+        refresh(&conn, now).unwrap();
+        let mut shares: Vec<_> = totals(&conn, By::Provider, 7, now).unwrap().iter().map(|t| (t.key.clone(), t.cache_pct())).collect();
+        shares.sort();
+        assert_eq!(shares, [("codex".to_owned(), 90), ("muse".to_owned(), 60)]);
+        assert_eq!(totals(&conn, By::Day, 7, now).unwrap()[0].cache_pct(), 75);
     }
 
     /// docs/90 9.5 (F-041): a cost is billed only when the turn's login

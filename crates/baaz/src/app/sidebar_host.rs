@@ -278,29 +278,27 @@ impl Harness {
 
     /// The account menu's usage cards: `usage_rows` (the Providers page's
     /// rows) re-shaped as the screen's `ProviderUsage` — one meter line per
-    /// window, or one unavailable line carrying the reason.
+    /// window, or one line with no meter carrying the reason.
     fn sidebar_usage(&self) -> Vec<ProviderUsage> {
         let signed_in = matches!(self.auth, Auth::SignedIn(_));
         let now = crate::account_usage::now_secs();
         let muse_feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.tier.clone() });
         crate::account_usage::usage_rows(&crate::provider_status::live_statuses(), muse_feed, now)
             .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
+            .map(|row| {
                 let lines = match row.state {
                     UsageRowState::Windows(windows, _) => windows
                         .into_iter()
-                        .map(|w| UsageLine { label: w.label, fraction: w.used_fraction, resets: w.resets_at_text })
+                        .map(|w| UsageLine { label: w.label, fraction: Some(w.used_fraction), resets: w.resets_at_text })
                         .collect(),
                     UsageRowState::Unavailable(reason) => {
-                        vec![UsageLine { label: reason, fraction: 0.0, resets: SharedString::default() }]
+                        vec![UsageLine { label: reason, fraction: None, resets: SharedString::default() }]
                     }
                 };
                 ProviderUsage {
                     name: provider_display_name(row.provider),
                     plan: row.plan.unwrap_or_default(),
-                    initial: row.provider.letter().into(),
-                    tint: index as u8,
+                    provider: row.provider,
                     lines,
                 }
             })

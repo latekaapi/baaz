@@ -1952,7 +1952,7 @@ impl SessionRuntime {
     /// else passes through unchanged. The provider id itself humanises to
     /// its human label (`muse` → `Muse`), so a session with no model known
     /// yet still never wears the wire id.
-    fn humanise_muse_model_id(id: &str) -> String {
+    pub(crate) fn humanise_muse_model_id(id: &str) -> String {
         let words: Vec<String> = id
             .split(['-', '_'])
             .filter(|word| !word.is_empty())
@@ -4129,6 +4129,50 @@ mod tests {
             assert_eq!(chip, "Muse", "with no model known the chip names the human label");
             assert_ne!(chip, "muse", "the chip never wears the bare provider id");
         });
+    }
+
+    /// F-382: a server left running redraws its card when it prints, and
+    /// never on the clock.
+    #[gpui::test]
+    fn a_quiet_terminal_card_redraws_nothing(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        use std::collections::HashMap;
+
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let view = vc.update(|window, cx| {
+            let host = SessionHost {
+                provider_id: "codex".to_owned(),
+                workspace: "/tmp/f382".to_owned(),
+                overlays: cx.new(|_| crate::overlays::Overlays::default()),
+                capture: crate::runtime::CaptureToken::default(),
+                terminal_host: None,
+            };
+            cx.new(|cx| SessionView::new("s-f382".to_owned(), host, window, cx))
+        });
+        let drawn = Rc::new(std::cell::Cell::new(0));
+        let count = Rc::clone(&drawn);
+        let _watch = vc.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+        vc.run_until_parked();
+        drawn.set(0);
+
+        // What the terminal shows is what the last frame drew: no frame.
+        view.update(vc, |view, cx| view.watch_terminal_mirror(Rc::new(HashMap::new()), cx));
+        for _ in 0..100 {
+            vc.executor().advance_clock(std::time::Duration::from_millis(100));
+            vc.run_until_parked();
+        }
+        assert_eq!(drawn.get(), 0, "ten quiet seconds draw nothing");
+
+        // It reads otherwise: one frame, and the watch is over.
+        let old = HashMap::from([("c1".to_owned(), transcript::TerminalMirror { lines: vec!["ready".into()], live: true })]);
+        view.update(vc, |view, cx| view.watch_terminal_mirror(Rc::new(old), cx));
+        for _ in 0..20 {
+            vc.executor().advance_clock(std::time::Duration::from_millis(100));
+            vc.run_until_parked();
+        }
+        assert_eq!(drawn.get(), 1);
+        assert!(view.read_with(vc, |view, _| view.terminal_tick.is_none()));
     }
 
     /// B2: the model menu checks the row the chip names, not the catalog's

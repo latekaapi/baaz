@@ -372,7 +372,7 @@ pub struct TerminalMirror {
     /// [`TERMINAL_MIRROR_LINES`].
     pub lines: Vec<String>,
     /// The tab still holds a running block: the card keeps its live pill
-    /// and the view keeps repainting, one frame at a time.
+    /// and the view keeps looking for new lines.
     pub live: bool,
 }
 
@@ -1816,7 +1816,7 @@ pub fn turn_slot_at(
 /// (`claude-haiku-4-5-20251001` → `Haiku 4.5`), never raw. Only
 /// `claude-`-prefixed ids map — every other lane's model cells pass
 /// through exactly as before.
-fn footer_model_label(model: &str) -> String {
+pub(crate) fn footer_model_label(model: &str) -> String {
     if model.starts_with("claude-") {
         crate::providers::claude_code_model_label(model)
     } else {
