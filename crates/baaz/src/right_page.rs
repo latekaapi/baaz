@@ -255,6 +255,10 @@ pub(crate) fn page_body(
         let s = state.read(cx);
         (s.url().to_string(), s.load_failed(), s.crashed())
     };
+    // F-397: a first address that is slow to answer is not "No page yet".
+    if is_blank(&url) && state.read(cx).loading() {
+        return state_block("right-browser-loading", IconName::Globe, "Opening the page").into_any_element();
+    }
     if is_blank(&url) {
         let field = address_field_frame(false, cx).child(match address {
             Some(input) => div().flex_1().min_w(px(0.0)).child(Input::new(&input)).into_any_element(),
