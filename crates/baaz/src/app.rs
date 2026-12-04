@@ -4692,7 +4692,8 @@ impl Harness {
                 div()
                     .text_role(aui_tokens::TextRole::Body)
                     .text_color(p.fg_muted)
-                    .child(if self.visible_sessions(cx).is_empty() {
+                    // A list still loading is not an empty one (docs/90 F-400).
+                    .child(if self.visible_sessions(cx).is_empty() && !self.session_list.read(cx).loading() {
                         "\u{2318}N starts your first session here."
                     } else {
                         "Pick a session on the left, or \u{2318}N to start one."
