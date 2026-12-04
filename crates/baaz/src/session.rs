@@ -3070,7 +3070,7 @@ impl SessionRuntime {
 /// Stored turns as history: nothing in them waits or runs any more, so a
 /// card left open by a quit (or a crash) offers no buttons, an unanswered
 /// question reads so, and a call that never finished reads stopped (F-189).
-fn settle_history(turns: &mut [Turn]) {
+pub(crate) fn settle_history(turns: &mut [Turn]) {
     use aui_protocol::{ApprovalState, ToolStatus};
     let stop = |status: &mut ToolStatus| {
         if matches!(status, ToolStatus::Pending | ToolStatus::Running) {

@@ -945,6 +945,9 @@ impl Folded {
             let empty_failure = matches!(self.builder.block(&error_key(&turn_id)), Some(Block::Error { detail, .. }) if detail == crate::fold::failure::NO_DETAIL);
             if orphaned && empty_failure {
                 self.builder.update(&error_key(&turn_id), marker);
+            } else if orphaned && self.builder.block(&orphan_key(&turn_id)).is_some() {
+                // Told already: a reconnect to a Muse that went down says it
+                // once live and once in the replay (F-367).
             } else {
                 self.builder.add(&turn_id, orphaned.then(|| orphan_key(&turn_id)).as_deref(), marker);
             }
@@ -3528,7 +3531,7 @@ mod tests {
 
     #[test]
     fn a_known_cancel_reason_becomes_its_sentence() {
-        assert_eq!(cancellation_text("cancel:superseded"), "A newer submission replaced this turn.");
+        assert_eq!(cancellation_text("cancel:superseded"), "A newer message replaced this reply.");
         // docs/90 7.1: the person's own Stop is the one row every provider draws.
         assert_eq!(cancellation_text("cancel:user"), provider::facts::STOPPED_TEXT);
         assert_eq!(cancellation_text("interrupt:user"), provider::facts::STOPPED_TEXT);
@@ -4524,6 +4527,7 @@ mod tests {
         };
         assert_eq!(blocks(&[failed(""), orphaned.clone()]), ["row"]);
         assert_eq!(blocks(&[orphaned.clone(), failed("")]), ["row"]);
+        assert_eq!(blocks(&[orphaned.clone(), orphaned.clone()]), ["row"], "said once (F-367)");
         assert_eq!(blocks(&[failed("overloaded"), orphaned]), ["error", "row"]);
         assert_eq!(blocks(&[failed("")]), ["error"]);
     }

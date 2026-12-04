@@ -68,21 +68,21 @@ pub fn title(kind: &str) -> String {
 pub fn reason_sentence(reason: &str) -> Option<&'static str> {
     Some(match reason {
         "resume_reconcile:orphaned_by_process_loss" => {
-            "The turn was orphaned when the session's process was lost."
+            "Interrupted \u{2014} Muse stopped"
         }
         "resume_reconcile:orphaned_by_restart" => {
-            "The turn was orphaned when the session was restarted."
+            "Interrupted \u{2014} Muse restarted"
         }
         "resume_reconcile:unknown_terminal" => {
-            "The turn had already ended, and the runtime could not tell how."
+            "This reply had already ended, and Muse could not tell how."
         }
         "interrupt:user" => "You interrupted the turn.",
-        "interrupt:shutdown" => "The turn stopped because Muse was shutting down.",
+        "interrupt:shutdown" => "Interrupted \u{2014} Muse was shutting down",
         "cancel:user" => "You cancelled the turn.",
-        "cancel:superseded" => "A newer submission replaced this turn.",
-        "step_limit:exceeded" => "The turn used its whole step budget.",
+        "cancel:superseded" => "A newer message replaced this reply.",
+        "step_limit:exceeded" => "This reply used all the steps it had.",
         "provider:overloaded" => "The provider was overloaded and stopped the turn.",
-        "provider:context_exhausted" => "The turn ran out of context window.",
+        "provider:context_exhausted" => "The model ran out of context.",
         "workflow:launch_failed" => "The workflow this turn would have launched could not start.",
         _ => return None,
     })
@@ -181,7 +181,7 @@ mod tests {
         ];
         for code in codes {
             let sentence = reason_sentence(code).unwrap_or_else(|| panic!("{code} has no sentence"));
-            assert!(sentence.ends_with('.'), "{code}: a sentence ends in a full stop");
+            assert!((sentence.ends_with('.') || sentence.starts_with("Interrupted")), "{code}: a sentence ends in a full stop");
             assert!(
                 sentence.chars().next().is_some_and(char::is_uppercase),
                 "{code}: a sentence starts with a capital"
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(failure.title, "Model error");
         assert_eq!(
             failure.detail,
-            "the provider closed the stream\nThe turn was orphaned when the session's process was lost."
+            "the provider closed the stream\nInterrupted \u{2014} Muse stopped"
         );
         assert!(!failure.detail.contains("resume_reconcile"), "no raw code on the card");
     }

@@ -1465,9 +1465,11 @@ impl SessionRuntime {
         if thinner.is_empty() {
             return;
         }
-        let (back, rest) = std::mem::take(&mut self.stopped_turns).into_iter().partition(|kept: &Turn| thinner.contains(kept.id()));
+        let (mut back, rest): (Vec<Turn>, Vec<Turn>) = std::mem::take(&mut self.stopped_turns).into_iter().partition(|kept| thinner.contains(kept.id()));
         self.stopped_turns = rest;
-        let landed = self.store.apply_deltas(Vec::from_iter(back).into_iter().map(|turn| Delta::TurnReplaced { turn }).collect());
+        // Kept as it stood when it stopped, its open card too (F-366).
+        super::settle_history(&mut back);
+        let landed = self.store.apply_deltas(back.into_iter().map(|turn| Delta::TurnReplaced { turn }).collect());
         self.announce_landed(&landed, cx);
     }
 
@@ -6778,7 +6780,9 @@ mod tests {
         let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
         let marker = || Block::Marker { kind: MarkerKind::TurnCancelled, text: "Stopped".into() };
         let reply = |id: &str, blocks: Vec<Block>| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
-        let kept = reply("a-1", vec![Block::text("Ink was first"), marker()]);
+        // F-366: kept as it stood, with a card nobody had answered.
+        let card = |state| Block::approval("ask-1", "Bash", "cat ink.txt", "", "/tmp", Vec::new(), aui_protocol::ApprovalScope::ThisSession, state, None);
+        let kept = reply("a-1", vec![Block::text("Ink was first"), card(aui_protocol::ApprovalState::Pending), marker()]);
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![kept.clone()])));
         let history = vec![
             Delta::TurnStarted { turn: reply("a-1", vec![marker()]) },
@@ -6788,7 +6792,9 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             let rt = view.read(cx).rt(cx);
-            assert_eq!(rt.session().expect("session").turns, vec![kept.clone(), reply("a-2", vec![Block::text("Done")])]);
+            let over = aui_protocol::ApprovalState::Cancelled { reason: Some("Baaz quit".into()) };
+            let back = reply("a-1", vec![Block::text("Ink was first"), card(over), marker()]);
+            assert_eq!(rt.session().expect("session").turns, vec![back, reply("a-2", vec![Block::text("Done")])]);
             assert!(rt.stopped_turns.is_empty(), "used once");
         });
     }

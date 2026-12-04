@@ -26,7 +26,7 @@
             {
               "kind": "error",
               "title": "Model error",
-              "detail": "the provider closed the stream before the reply finished\nThe turn was orphaned when the session's process was lost.",
+              "detail": "the provider closed the stream before the reply finished\nInterrupted — Muse stopped",
               "retryable": true
             }
           ],
