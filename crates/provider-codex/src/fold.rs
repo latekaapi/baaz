@@ -4577,7 +4577,7 @@ mod tests {
     }
 
     /// docs/90 2.11b: the frames of session `01a22dd6…` (live, bundle
-    /// 5626bdc5), in order. A Codex lead in Ask spawns a native subagent
+    /// 37c8dc3f), in order. A Codex lead in Ask spawns a native subagent
     /// (thread `S`); the subagent's file change asks; the lead interrupts
     /// the subagent, Codex settles that ask itself
     /// (`serverRequest/resolved`, no answer); the lead's own asks follow.

@@ -1,5 +1,5 @@
 //! A download that ends in a session's Page is reported (docs/90 8.9,
-//! F-057). The hand repro on 491d8ef7 (docs/90-evidence/s7/live-log.md)
+//! F-057). The hand repro on 92030a47 (docs/90-evidence/s7/live-log.md)
 //! showed the file lands — a `Content-Disposition` response and a script's
 //! blob `<a download>` alike, in a Browse tab and in a session's Page — but
 //! nobody is told: the agent read the web app's own "Download started." and
