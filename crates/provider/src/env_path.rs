@@ -530,8 +530,8 @@ mod tests {
         std::fs::create_dir_all(tools.join("usr/bin")).unwrap();
         std::fs::create_dir_all(&own).unwrap();
         let system = vec![PathBuf::from("/usr/bin")];
-        assert!(git_missing_in(&system, &[tools.clone()]), "only the stand-in");
-        assert!(git_missing_in(&[dir.join("nowhere")], &[tools.clone()]), "no git at all");
+        assert!(git_missing_in(&system, std::slice::from_ref(&tools)), "only the stand-in");
+        assert!(git_missing_in(&[dir.join("nowhere")], std::slice::from_ref(&tools)), "no git at all");
         std::fs::write(tools.join("usr/bin/git"), "").unwrap();
         assert!(!git_missing_in(&system, &[tools]), "the tools are in");
         std::fs::write(own.join("git"), "").unwrap();
