@@ -6794,6 +6794,53 @@ mod tests {
         restore_state(state);
     }
 
+    /// F-365: a ⌘K pick of a session whose view is still kept lands in the
+    /// same cycle the palette closes in. The keyboard goes to its composer,
+    /// not back to the one the palette took it from.
+    #[gpui::test]
+    fn a_palette_pick_of_a_kept_session_types_into_its_composer(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("palette-kept-focus");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = vc.update(|window, cx| {
+            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
+        });
+        vc.update(|window, cx| {
+            baaz.update(cx, |h, cx| {
+                h.args.login = crate::LoginSample::SignedIn;
+                h.apply_login_sample(window, cx);
+            })
+        });
+        open_test_session(&mut *vc, &baaz, &state.2);
+        let first = vc.update(|_, cx| baaz.read(cx).active.clone().expect("a session is open"));
+        vc.update(|window, cx| {
+            baaz.update(cx, |h, cx| {
+                let host = crate::session::SessionHost {
+                    provider_id: "echo".to_owned(),
+                    workspace: state.2.to_string_lossy().into_owned(),
+                    overlays: h.overlays.clone(),
+                    capture: crate::runtime::CaptureToken::default(),
+                    terminal_host: None,
+                };
+                let view = cx.new(|cx| crate::session::SessionView::new("s-2".to_owned(), host, window, cx));
+                h.activate(view, false, window, cx);
+            })
+        });
+        draw_shell(&mut *vc, &baaz);
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_palette(crate::overlays::PaletteKind::Resume, cx)));
+        vc.run_until_parked();
+        vc.update(|window, cx| {
+            baaz.update(cx, |h, cx| {
+                h.overlays.update(cx, |overlays, cx| overlays.close_palette(cx));
+                h.activate(first.clone(), false, window, cx);
+            })
+        });
+        draw_shell(&mut *vc, &baaz);
+        let composer = vc.update(|_, cx| first.update(cx, |view, cx| view.composer_focus_handle(cx)));
+        assert_eq!(vc.update(|window, cx| window.focused(cx)), Some(composer), "the picked session's composer has the keyboard");
+        restore_state(state);
+    }
+
     /// B11b: a session switch exits Settings with no restore — and ⌘,
     /// spelled as the empty target, reopens the last-visited section.
     #[gpui::test]

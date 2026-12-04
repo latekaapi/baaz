@@ -134,7 +134,12 @@ impl Harness {
     /// Nothing here notifies the root: a settle that changed nothing ends
     /// here (one that moved the statuses notifies through the model).
     pub(crate) fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settle_lifecycle(window, cx);
+        if self.settle_lifecycle(window, cx) {
+            // A palette pick opened another session (docs/90 F-365): the
+            // palette's restore names what held the keyboard before it, the
+            // composer of the session that just left the screen.
+            self.overlays.update(cx, |overlays, _| overlays.stack.take_restore());
+        }
         // The person's own Browser open owes the URL field its focus (Z7a2):
         // the page is built or reused here, with the window, where the pane
         // stands open on it — before the overlay restore below, which has
@@ -160,8 +165,9 @@ impl Harness {
     }
 
     /// The settle's lifecycle half: the provider statuses, the scripted boot
-    /// and steps, the composer's one-shot focus.
-    fn settle_lifecycle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// and steps, the composer's one-shot focus. Answers whether that focus
+    /// was given.
+    fn settle_lifecycle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // The connect screen owns the whole window while it is up: the
         // provider model follows the status cache (the screen observes it
         // and redraws itself) and the session lifecycle below waits behind
@@ -175,10 +181,10 @@ impl Harness {
             if crate::steps::all_window_steps(&self.args.steps) {
                 self.maybe_run_steps(window, cx);
             }
-            return;
+            return false;
         }
         if !matches!(self.auth, Auth::SignedIn(_)) && (self.args.offline || self.args.replay.is_some()) {
-            return;
+            return false;
         }
         self.sync_provider_state(cx);
         // The scripted boot, on every settle until it fires: the first
@@ -202,8 +208,10 @@ impl Harness {
         {
             if let Some(view) = self.active.clone() {
                 view.update(cx, |view, cx| view.focus_composer(window, cx));
+                return true;
             }
         }
+        false
     }
 
     /// Move the keyboard to the composer at the next settle: a landed
