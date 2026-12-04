@@ -379,6 +379,7 @@ impl Harness {
             if let Some(view) = self.active.clone() {
                 Self::land_moving_draft(&view, moving, window, cx);
             }
+            self.refresh_stale_draft(cx);
             return true;
         }
         let Some(view) = self.cache_take(draft_id, window, cx) else {
@@ -387,6 +388,7 @@ impl Harness {
         };
         Self::land_moving_draft(&view, moving, window, cx);
         self.activate(view, false, window, cx);
+        self.refresh_stale_draft(cx);
         true
     }
 

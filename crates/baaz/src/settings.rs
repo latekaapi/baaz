@@ -2871,6 +2871,7 @@ impl Harness {
     /// keyboard to the composer next frame.
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_page.update(cx, |page, cx| page.close(cx));
+        self.refresh_stale_draft(cx);
         self.arm_composer_focus(cx);
     }
 

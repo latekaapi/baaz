@@ -823,6 +823,24 @@ impl Harness {
         self.replace_unsent_draft(runtime, provider, (mode, effort, Some(model.to_owned())), cx);
     }
 
+    /// Start the open unsent draft again when the person changed, since it
+    /// opened, what a session reads only then (F-363): a server added in
+    /// Settings › MCP reaches the draft they go back to, with its words,
+    /// model, mode and effort. Nothing for any other session.
+    pub(crate) fn refresh_stale_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.active.as_ref().map(|view| view.read(cx).runtime().clone()) else { return };
+        if !runtime.read(cx).launch_is_stale() || !matches!(self.draft_move_refusal(&runtime, cx), Ok(false)) {
+            return;
+        }
+        let (provider, old) = (runtime.read(cx).provider_kind(), runtime.read(cx).session_id.clone());
+        crate::baaz_log!("draft {old}: its MCP servers or skills changed; starting it again");
+        let (mode, effort) = runtime.read(cx).draft_settings();
+        let model = runtime.read(cx).standing_model();
+        self.replace_unsent_draft(runtime, provider, (mode, effort, model), cx);
+        // The project's name for the draft would hand the old one back.
+        self.open_state.forget_draft(&old);
+    }
+
     /// Retire `runtime`'s unsent session and start its replacement on
     /// `provider`, carrying the draft's settings (Y2b): the provider switch,
     /// and the restart on a model.

@@ -384,6 +384,9 @@ pub struct SessionRuntime {
     /// A pick of another model before the first turn restarts the session
     /// on it ([`SessionRuntime::set_model`]).
     pub(super) fresh_thread_model: Option<Option<String>>,
+    /// What this session read at its start ([`baaz_core::providers::launch_mark`]),
+    /// when this process started it fresh.
+    pub(super) launch_mark: Option<u64>,
     /// The new-session row's facts (docs/82 6.6): set by the window when
     /// this session activates as an unsent draft, `None` otherwise. The
     /// row hides on its own once a turn starts.
@@ -642,6 +645,7 @@ impl SessionRuntime {
             start: StartState::Started,
             switching_to: None,
             fresh_thread_model: None,
+            launch_mark: None,
             new_row: None,
             handoff_origin: None,
             handoff_prefix: Rc::new(Vec::new()),

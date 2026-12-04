@@ -2974,6 +2974,9 @@ impl Harness {
     /// per press ([`SkillsPage::close_skills`]).
     pub(crate) fn close_skills(&mut self, cx: &mut Context<Self>) {
         self.skills_page.update(cx, |page, cx| page.close_skills(cx));
+        if !self.skills_open(cx) {
+            self.refresh_stale_draft(cx);
+        }
     }
 
     /// Re-list the open page for the current project.

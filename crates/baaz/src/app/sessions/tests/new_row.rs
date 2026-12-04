@@ -219,3 +219,44 @@ fn a_local_draft_offers_no_worktree(cx: &mut gpui::TestAppContext) {
     assert!(refused.is_err());
     cleanup(&root, state);
 }
+
+/// docs/90 F-363: a draft opened before an MCP server was added (or a skill
+/// switched) starts again when the person goes back to it, words and all;
+/// one whose facts still hold is handed back as it is.
+#[gpui::test]
+fn a_draft_starts_again_when_what_it_read_changed(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("new-row-stale");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    let new = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
+        vc.run_until_parked();
+    };
+    new(vc);
+    let (first, _) = active(&baaz, vc);
+    vc.update(|window, cx| {
+        let view = baaz.read(cx).active.clone().expect("open");
+        view.update(cx, |view, cx| view.set_draft("when is high tide".into(), window, cx));
+    });
+    new(vc);
+    assert_eq!(active(&baaz, vc).0, first, "nothing changed: the same draft");
+    let file = crate::store::support_dir().join(baaz_core::mcp_servers::FILE);
+    assert!(file.starts_with(&state.2), "the test's own state");
+    std::fs::write(&file, r#"{"servers":[]}"#).expect("the list");
+    new(vc);
+    let (second, _) = active(&baaz, vc);
+    assert_ne!(second, first, "a new one, that reads the list as it is");
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        assert_eq!(harness.active.clone().expect("open").read(cx).draft_text(cx), "when is high tide");
+        assert_eq!(harness.open_state.draft_project(&second), Some(project.as_str()));
+        assert!(harness.find_view(&first, cx).is_none(), "the old draft is gone");
+    });
+    // Closing Settings on it does the same.
+    std::fs::write(&file, r#"{"servers": []}"#).expect("the list");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.close_settings(cx)));
+    vc.run_until_parked();
+    assert_ne!(active(&baaz, vc).0, second);
+    cleanup(&root, state);
+}

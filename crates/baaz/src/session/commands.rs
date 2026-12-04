@@ -841,6 +841,23 @@ impl SessionRuntime {
         }
     }
 
+    /// Note what this fresh session reads as it opens.
+    pub(crate) fn note_launch(&mut self) {
+        self.launch_mark = Some(baaz_core::providers::launch_mark(self.provider_kind()));
+    }
+
+    /// Whether what this fresh session read at its start has changed since
+    /// (an MCP server added, a skill switched off): a draft then starts
+    /// again before it is used (docs/90 F-363).
+    pub(crate) fn launch_is_stale(&self) -> bool {
+        self.launch_mark.is_some_and(|mark| mark != baaz_core::providers::launch_mark(self.provider_kind()))
+    }
+
+    /// The model this session stands on, for a draft that starts again.
+    pub(crate) fn standing_model(&self) -> Option<String> {
+        self.models.iter().find(|m| m.is_active).map(|m| m.model_id.clone()).or_else(|| self.pending_model.clone())
+    }
+
     /// Whether a pick of `model_id` restarts this session instead of
     /// switching it: its thread was started fresh here on another model
     /// ([`Self::note_fresh_thread`]), nothing was ever sent or queued for

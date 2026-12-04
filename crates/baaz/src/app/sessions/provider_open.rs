@@ -858,7 +858,10 @@ impl Harness {
         // names it too ([`thread_start_model`]); noted first, so the pick
         // below queues like any other rather than restarting this draft.
         let start_model = thread_start_model(provider_id, model.clone());
-        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.note_fresh_thread(start_model.clone())));
+        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| {
+            rt.note_fresh_thread(start_model.clone());
+            rt.note_launch();
+        }));
         if let Some(model) = model {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_model(&model, cx)));
         }

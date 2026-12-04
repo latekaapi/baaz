@@ -1240,6 +1240,27 @@ impl ExternalApprovalStore {
     }
 }
 
+/// What a session on `id` reads once, when it opens, that the person can
+/// change while its draft waits: the servers added in Baaz, the "Use my own
+/// MCP servers" switch and the skill switches. Two unlike marks mean a draft
+/// opened under the first would miss the change (docs/90 F-363).
+pub fn launch_mark(id: ProviderId) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let state = crate::store::support_dir();
+    let stamp = |file: &str| {
+        let path = state.join(file);
+        (std::fs::read(&path).ok(), std::fs::metadata(&path).and_then(|meta| meta.modified()).ok())
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    crate::layout::read().use_own_mcp.inherits(id).hash(&mut hasher);
+    if id.has(provider::ProviderTrait::AddedMcp) {
+        // A value changed in the Keychain alone still rewrites the file.
+        stamp(crate::mcp_servers::FILE).hash(&mut hasher);
+    }
+    stamp(provider::skill_switches::FILE).hash(&mut hasher);
+    hasher.finish()
+}
+
 /// The model ids a Codex `model/list` read in this run named
 /// ([`provider_codex::cached_model_ids`]): what `agents_available` offers an
 /// agent when no open Codex session holds the catalog.
