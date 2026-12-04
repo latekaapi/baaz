@@ -871,6 +871,13 @@ fn locating_a_projects_own_folder_moves_the_project(cx: &mut gpui::TestAppContex
         assert_eq!(list.provider_sessions["s-other"].workspace.as_deref(), elsewhere.to_str(), "its other session with it");
         assert_eq!(harness.right_project(cx).map(|(root, _)| root), Some(elsewhere.clone()), "the pane reads the new place");
     });
+    // F-371: it goes again before anything was sent from the reopened view.
+    std::fs::rename(&elsewhere, &root).expect("moved back by hand");
+    vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("open");
+        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("held words".into(), cx)));
+    });
+    assert_eq!(banner_of(&baaz, vc).1, Some(crate::session::BannerAction::Locate), "the first send is held");
     let _ = std::fs::remove_dir_all(&elsewhere);
     cleanup(&root, state);
 }

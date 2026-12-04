@@ -575,7 +575,10 @@ impl Harness {
                     self.session_list.update(cx, |list, _| list.folder_marks.remove(session_id));
                 }
                 if let Some(runtime) = runtime {
-                    runtime.update(cx, |rt, cx| rt.clear_folder_missing(cx));
+                    runtime.update(cx, |rt, cx| {
+                        rt.note_folder_present();
+                        rt.clear_folder_missing(cx);
+                    });
                     // Reopened where it landed (F-321): said here, once.
                     let there = std::path::Path::new(runtime.read(cx).workspace_path()).is_dir();
                     if there && before == Some(crate::session_list::FolderMark::Landed) {

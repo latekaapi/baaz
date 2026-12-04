@@ -277,6 +277,13 @@ impl SessionRuntime {
         self.folder_seen.present && !self.folder_seen.landed && self.banner_action != Some(BannerAction::Locate)
     }
 
+    /// The window looked and the folder is there (at each open and after each
+    /// turn): its going is told at the very next send, also when nothing was
+    /// sent since the session opened (F-371).
+    pub(crate) fn note_folder_present(&mut self) {
+        self.folder_seen.present = true;
+    }
+
     /// docs/90 5.10 (F-126): the folder was found gone at a send or at a
     /// failed turn: the missing-folder banner goes up at once (replacing a
     /// crash banner: nothing crashed, and Retry cannot work), and the
