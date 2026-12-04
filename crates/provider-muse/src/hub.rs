@@ -705,8 +705,14 @@ impl Core {
         // for next folds whole — the fold replaces an item only for a
         // higher revision, and a copy left from an earlier lane made the
         // page yield nothing (an empty transcript, the default model).
+        //
+        // What a turn did while no lane followed it (a worker's last words
+        // after its lane was let go) is in that page too: handed over as
+        // well, it stood a second copy of the turn before its own message
+        // (docs/90 F-353).
         if !routed.routes.contains_key(session_id) {
             routed.fold.close_session(session_id);
+            routed.orphans.retain(|(session, event)| session != session_id || !matches!(event, ProviderEvent::Deltas { .. }));
         }
         routed.fold.pin(session_id);
         routed.routes.insert(session_id.to_owned(), tx.clone());
@@ -1458,6 +1464,55 @@ mod tests {
         third.bind("s-m");
         assert!(hub.core.routed.lock().expect("routed").fold.session("s-m").is_some(), "a takeover keeps the fold");
         drop((second, third));
+        hub.shutdown();
+    }
+
+    /// docs/90 F-353: a worker's lane is let go when it reports, while its
+    /// turn still runs. What the turn did after that is in the history the
+    /// next lane pages in, so it is not handed over as well: the chat drew
+    /// the whole turn twice, once before the message that began it.
+    #[test]
+    fn a_turn_that_ran_on_with_no_lane_is_drawn_once() {
+        let puppet = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/model_list_puppet.py");
+        let client = MuseClient::spawn(&crate::client::MuseConfig { program: puppet, trust_workspace: false, no_session_log: false, extra_args: Vec::new() })
+            .expect("the puppet spawns — is python3 on PATH?");
+        let hub = MuseHub::from_client(client);
+        let words = |core: &Core| {
+            core.route_produced("s-m", |fold| {
+                let mut deltas = fold.apply(MuseEvent::Notification {
+                    method: "session/started".into(),
+                    params: serde_json::json!({"session": {"sessionId": "s-m", "title": "Prices", "status": "idle", "turnCount": 1, "createdAt": "2026-12-04T00:00:00Z", "updatedAt": "2026-12-04T00:00:00Z", "path": ""}}),
+                    cursor: None,
+                    session_id: Some("s-m".into()),
+                });
+                deltas.extend(fold.apply(MuseEvent::Notification {
+                    method: "item/completed".into(),
+                    params: serde_json::json!({"item": {"itemId": "i-1", "turnId": "t-1", "kind": "agentMessage", "status": "completed", "revision": 1, "text": "Reported."}}),
+                    cursor: None,
+                    session_id: Some("s-m".into()),
+                }));
+                deltas
+            })
+        };
+        let begun = |lane: &MuseLane| {
+            let mut begun = 0;
+            while let Ok(event) = lane.events().try_recv() {
+                let ProviderEvent::Deltas { deltas, .. } = event else { continue };
+                begun += deltas.iter().filter(|delta| matches!(delta, provider::Delta::TurnStarted { .. })).count();
+            }
+            begun
+        };
+        let worker = hub.lane();
+        worker.bind("s-m");
+        drop(worker);
+        words(&hub.core);
+        assert!(hub.core.routed.lock().expect("routed").orphans.iter().any(|(session, _)| session == "s-m"), "the last words wait");
+        let opened = hub.lane();
+        opened.bind("s-m");
+        assert_eq!(begun(&opened), 0, "what ran on with no lane is the page's to draw");
+        words(&hub.core);
+        assert_eq!(begun(&opened), 1, "the page draws the turn, once");
+        drop(opened);
         hub.shutdown();
     }
 

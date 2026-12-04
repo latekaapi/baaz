@@ -265,6 +265,12 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     assert!(wake.contains("Write 15 questions") && wake.contains("15 questions written — not proven") && wake.contains("the tests pass — met"), "{wake}");
     // docs/90 1.8 (F-092): the wake carried every result, so the ended
     // workers let go of their CLIs — none is live in the window any more.
+    // Their scripted turns never end: each is held its minute (F-354).
+    for _ in 0..62 {
+        vc.executor().advance_clock(std::time::Duration::from_secs(1));
+        vc.run_until_parked();
+    }
+    settle(vc);
     vc.update(|_, cx| {
         let harness = baaz.read(cx);
         for worker in [&writer, &reviewer, &importer] {
@@ -943,6 +949,39 @@ fn pane_show_terminal_puts_the_terminal_in_the_right_pane(cx: &mut gpui::TestApp
     assert_eq!(place, TerminalPlace::Pane, "the terminal moved to the pane");
     assert!(in_pane, "the right pane shows it");
     assert!(!dock, "the dock under the chat stays closed");
+    cleanup(&root, state);
+}
+
+/// docs/90 F-354: a worker reports while its turn still runs. It is let go
+/// when that turn has ended, not cut off, so its chat keeps its closing words
+/// and no "Stopped".
+#[gpui::test]
+fn a_worker_that_reported_finishes_its_turn(cx: &mut gpui::TestAppContext) {
+    let state = lane_state("orchestra-report-mid-turn");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Price it for agencies", "provider": "codex", "criteria": ["a price"]})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &task);
+    let rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx)).expect("the worker runs");
+    assert!(vc.update(|_, cx| rt.read(cx).is_sending()), "setup: its turn runs");
+    let mut ended = status_of(&task);
+    ended.status = baaz_core::tasks::Status::Passed;
+    let saved = ended.clone();
+    crate::orchestra::with_db(move |conn| crate::db::tasks::save(conn, &saved).unwrap());
+    let live = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).registry.parked(&worker).is_some());
+    for _ in 0..2 {
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.release_ended_workers(std::slice::from_ref(&ended), cx)));
+        vc.executor().advance_clock(std::time::Duration::from_secs(3));
+        settle(vc);
+        assert!(live(vc), "its turn still runs");
+    }
+    super::goals::finish_turn(&rt, vc, 1, "Reported.");
+    vc.executor().advance_clock(std::time::Duration::from_secs(3));
+    settle(vc);
+    assert!(!live(vc), "let go once the turn ended");
     cleanup(&root, state);
 }
 

@@ -19,7 +19,7 @@ fn goal_of(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext) 
 
 /// A turn of the session finishes, as the provider would fold it (the
 /// scripted lane here pumps no events of its own).
-fn finish_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext, n: u32, text: &str) {
+pub(super) fn finish_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext, n: u32, text: &str) {
     use aui_protocol::{Block, Turn, TurnMeta};
     use provider::Delta;
     let session = vc.update(|_, cx| rt.read(cx).session_id.clone());

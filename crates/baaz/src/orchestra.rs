@@ -49,6 +49,9 @@ pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
 pub(crate) struct Orchestra {
     /// Worker session id → task id.
     pub workers: HashMap<String, String>,
+    /// docs/90 F-354: workers whose task ended while their turn still runs,
+    /// each held until it has ([`Harness::release_after_turn`]).
+    ending: std::collections::HashSet<String>,
     /// docs/90 6.2: what sessions sent each other and their receivers have
     /// not settled yet (the throttle).
     pub inbox: Inbox,
@@ -365,7 +368,7 @@ pub(crate) fn words_or_brief_file(params: &Value, key: &str, root: &std::path::P
 }
 
 /// Run `work` against baaz.db on the writer thread, from any thread.
-fn with_db<R: Send + 'static>(work: impl FnOnce(&mut crate::db::Connection) -> R + Send + 'static) -> Option<R> {
+pub(crate) fn with_db<R: Send + 'static>(work: impl FnOnce(&mut crate::db::Connection) -> R + Send + 'static) -> Option<R> {
     crate::db::call(crate::db::path(), move |opened| work(&mut opened.conn))
 }
 
@@ -1911,39 +1914,79 @@ impl Harness {
     /// task as before.
     pub(crate) fn release_ended_workers(&mut self, tasks: &[Task], cx: &mut Context<Self>) {
         for task in tasks {
-            if !matches!(task.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed) {
-                continue;
-            }
+            // docs/90 F-354: a worker reports while its turn still runs; let
+            // go then, its chat kept a "Stopped" nobody asked for and lost
+            // its closing words. It goes once the turn has ended.
             let Some(worker) = task.worker_session.as_deref() else { continue };
-            let on_screen = self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == worker)
-                || self.right_pane.read(cx).worker.as_ref().is_some_and(|(view, _)| view.read(cx).rt(cx).session_id == worker);
-            if on_screen {
-                continue;
+            let reported = matches!(task.status, Status::Passed | Status::Failed | Status::Landed);
+            if reported && self.worker_in_turn(worker, cx) && self.registry.orchestra.ending.insert(worker.to_owned()) {
+                self.release_after_turn(task.id.clone(), worker.to_owned(), cx);
             }
-            // docs/90 5.9: the jobs the worker started in the terminal are
-            // its lead's to stop from now on.
-            let lead = task.lead_session.clone();
-            self.terminal_host(cx).update(cx, |host, _| host.rehome_tabs(worker, &lead));
-            if let Some((runtime, _view)) = self.registry.take(worker) {
-                crate::baaz_log!("orchestra: {} ended ({}); releasing worker {worker}", task.id, task.status.as_str());
-                runtime.update(cx, |rt, _| rt.shutdown_lane());
-                // docs/90 5.5 (F-107): a released worker sends no more
-                // events, so its row stops spinning here.
-                let before = self.session_list.read(cx).sessions.iter().find(|row| row.id == worker && row.running).cloned();
-                if let Some(before) = before {
-                    self.session_list.update(cx, |list, _| {
-                        if let Some(row) = list.sessions.iter_mut().find(|row| row.id == worker) {
-                            row.running = false;
-                        }
-                    });
-                    // The list's owner redraws the one row.
-                    self.invalidate_row(&before, cx);
-                }
-                self.registry.orchestra.workers.remove(worker);
-                self.terminal_service.set_worker_lead(worker, None);
-                self.registry.resubscribe(self.active.as_ref(), cx);
+            if !self.registry.orchestra.ending.contains(worker) {
+                self.release_ended_worker(task, cx);
             }
         }
+    }
+
+    fn worker_in_turn(&self, worker: &str, cx: &Context<Self>) -> bool {
+        self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|rt| rt.read(cx).is_sending())
+    }
+
+    fn release_ended_worker(&mut self, task: &Task, cx: &mut Context<Self>) {
+        if !matches!(task.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed) {
+            return;
+        }
+        let Some(worker) = task.worker_session.as_deref() else { return };
+        let on_screen = self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == worker)
+            || self.right_pane.read(cx).worker.as_ref().is_some_and(|(view, _)| view.read(cx).rt(cx).session_id == worker);
+        if on_screen {
+            return;
+        }
+        // docs/90 5.9: the jobs the worker started in the terminal are
+        // its lead's to stop from now on.
+        let lead = task.lead_session.clone();
+        self.terminal_host(cx).update(cx, |host, _| host.rehome_tabs(worker, &lead));
+        let Some((runtime, _view)) = self.registry.take(worker) else { return };
+        crate::baaz_log!("orchestra: {} ended ({}); releasing worker {worker}", task.id, task.status.as_str());
+        runtime.update(cx, |rt, _| rt.shutdown_lane());
+        // docs/90 5.5 (F-107): a released worker sends no more
+        // events, so its row stops spinning here.
+        let before = self.session_list.read(cx).sessions.iter().find(|row| row.id == worker && row.running).cloned();
+        if let Some(before) = before {
+            self.session_list.update(cx, |list, _| {
+                if let Some(row) = list.sessions.iter_mut().find(|row| row.id == worker) {
+                    row.running = false;
+                }
+            });
+            // The list's owner redraws the one row.
+            self.invalidate_row(&before, cx);
+        }
+        self.registry.orchestra.workers.remove(worker);
+        self.terminal_service.set_worker_lead(worker, None);
+        self.registry.resubscribe(self.active.as_ref(), cx);
+    }
+
+    /// Let `worker` go when its running turn has ended, or after a minute.
+    /// Asked to fix something meanwhile, its task is no longer ended and it
+    /// stays.
+    fn release_after_turn(&mut self, task: String, worker: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            for _ in 0..60 {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let running = this.update(cx, |this, cx| this.worker_in_turn(&worker, cx));
+                if !running.unwrap_or(false) {
+                    break;
+                }
+            }
+            let task = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::load(conn, &task).ok().flatten()).flatten() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.registry.orchestra.ending.remove(&worker);
+                if let Some(task) = task {
+                    this.release_ended_worker(&task, cx);
+                }
+            });
+        })
+        .detach();
     }
 }
 

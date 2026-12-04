@@ -2762,7 +2762,7 @@ fn tool_presentation(
     let lines = split_lines(visible);
     let body = match kind {
         ToolKind::Mcp { server, .. } if server != "muse" => ToolBody::Mcp {
-            params: mcp_params(item.args.as_deref()),
+            params: mcp_params(kind, item.args.as_deref()),
             result_json: pretty_json_object(visible).unwrap_or_else(|| visible.to_owned()),
         },
         ToolKind::Read => ToolBody::Read { lines: lines.len(), output_lines: lines },
@@ -2772,7 +2772,7 @@ fn tool_presentation(
         },
         _ => match pretty_json_object(visible) {
             Some(result_json) => {
-                ToolBody::Mcp { params: mcp_params(item.args.as_deref()), result_json }
+                ToolBody::Mcp { params: mcp_params(kind, item.args.as_deref()), result_json }
             }
             None => ToolBody::Shell {
                 output_lines: lines,
@@ -2979,7 +2979,7 @@ fn input_snippet(parsed: &Option<Value>) -> Option<String> {
 /// A tool's verbatim args as name/value pairs for a generic body. Values are
 /// shortened to one line: the body shows the shape of the call, the result
 /// carries the detail.
-fn mcp_params(args: Option<&str>) -> Vec<(String, String)> {
+fn mcp_params(kind: &ToolKind, args: Option<&str>) -> Vec<(String, String)> {
     let Some(args) = args else { return Vec::new() };
     let Ok(Value::Object(map)) = serde_json::from_str(args) else { return Vec::new() };
     map.into_iter()
@@ -2988,7 +2988,13 @@ fn mcp_params(args: Option<&str>) -> Vec<(String, String)> {
                 Value::String(text) => text.clone(),
                 _ => value.to_string(),
             };
-            (key, elide_command(&text).unwrap_or_default())
+            // docs/90 F-354: a worker's answer is read in its chat, so it
+            // stays whole; so do the arguments of a tool run by name, which
+            // say what that tool was called with.
+            let whole = matches!((kind, key.as_str()), (ToolKind::Mcp { tool, .. }, "result") if tool.ends_with("report"))
+                || matches!((kind, key.as_str()), (ToolKind::Mcp { tool, .. }, "arguments") if tool.ends_with("tool_run") || tool.ends_with("tool_search"));
+            let shown = if whole { text } else { elide_command(&text).unwrap_or_default() };
+            (key, shown)
         })
         .collect()
 }
@@ -4432,6 +4438,9 @@ mod tests {
         assert_eq!(kind, ToolKind::Mcp { server: "baaz".into(), tool: "tool_search".into() });
         assert_eq!((target.as_str(), status), ("baaz \u{b7} tool_search", ToolStatus::Cancelled));
         assert!(matches!(body, ToolBody::Mcp { params, .. } if params == [("query".to_owned(), "notes".to_owned())]));
+        // F-354: what a worker reports, and what a tool run by name was given, stay whole.
+        let (.., body) = drawn("mcp__baaz__report", serde_json::json!({"result": "Start at $99.\n\nThen ask ten agencies."}), "completed", "{}");
+        assert!(matches!(body, ToolBody::Mcp { params, .. } if params == [("result".to_owned(), "Start at $99.\n\nThen ask ten agencies.".to_owned())]));
         let (kind, verb, target, ..) = drawn("mcp__baaz__terminal_run", serde_json::json!({"command": "ls"}), "completed", "{\"output\":\"a\",\"exit_code\":0}");
         assert_eq!((kind, verb.as_str(), target.as_str()), (ToolKind::Shell, TERMINAL_RAN_VERB, "ls"));
         let refused = "tool failed: baaz: MCP `tools/call` failed with code -32603: tool failed: could not open http://localhost:1/: refused";

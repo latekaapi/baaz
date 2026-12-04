@@ -968,6 +968,16 @@ fn memory_outcome(call: &ToolCall) -> bool {
     call.status == ToolStatus::Success && matches!(tool, "memory_save" | "memory_edit" | "session_search")
 }
 
+/// docs/90 F-354: a worker's answer stands in its chat as its words, not
+/// inside a closed row: "Full answer" in the lead's reply opened a chat that
+/// only said "Reported." `None` when the worker wrote the answer out as well
+/// (a text of its own at least half as long): then the report is work.
+fn shown_report(blocks: &[Block], index: usize) -> Option<String> {
+    let result = crate::tool_words::reported_result(&blocks.get(index)?.as_tool_call()?)?;
+    let said = blocks.iter().any(|block| matches!(block, Block::Text { text, .. } if text.len() * 2 >= result.len()));
+    (!said).then_some(result)
+}
+
 /// docs/90 6.5: a successful Write or Edit of a note in a project's
 /// shared memory folder (Claude's own auto-memory, which every agent in
 /// the project shares), told by the path's shape.
@@ -1131,7 +1141,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
                 if covered.contains(&index) {
                     continue;
                 }
-                if (call_failed(&call) && !recovered_failure(blocks, index, &call)) || memory_outcome(&call) || shows_screenshot(&call) {
+                if (call_failed(&call) && !recovered_failure(blocks, index, &call)) || memory_outcome(&call) || shows_screenshot(&call) || shown_report(blocks, index).is_some() {
                     plan.visible.push(index);
                 } else {
                     plan.folded.push(index);
@@ -1227,6 +1237,7 @@ fn blocks_fingerprint(blocks: &[Block]) -> u64 {
                 tool_identity(&call).hash(&mut hasher);
                 (call_failed(&call) as u8).hash(&mut hasher);
                 (memory_outcome(&call) as u8).hash(&mut hasher);
+                crate::tool_words::reported_result(&call).is_some().hash(&mut hasher);
             }
             Block::ToolGroup { calls, .. } => {
                 1u8.hash(&mut hasher);
@@ -1387,7 +1398,7 @@ pub fn run_verb_target(call: &ToolCall) -> (String, String) {
 /// one) joins the run; only a command RUNNING long gets its own card, so
 /// the wait reads as running, never hung.
 fn call_joins_run(call: &ToolCall) -> bool {
-    if call_failed(call) {
+    if call_failed(call) || crate::tool_words::reported_result(call).is_some() {
         return false;
     }
     match &call.kind {
@@ -1995,7 +2006,13 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
                 // The turn's closing text block carries the token footer;
                 // under a fold that is the final answer wherever it sits.
                 let last = answer.map_or(index == blocks.len().saturating_sub(1), |a| a == index);
-                let body = block(&key, id, b, last, answer.is_some(), library_meta, *timestamp, folds, cx);
+                let body = match shown_report(blocks, index) {
+                    Some(result) => {
+                        let marks = folds.find_marks.get(&key).cloned();
+                        text_card(ElementId::from(SharedString::from(key.clone())), id, &result, false, last, library_meta, *timestamp, folds, marks)
+                    }
+                    None => block(&key, id, b, last, answer.is_some(), library_meta, *timestamp, folds, cx),
+                };
                 div().w_full().relative().top(reveal.offset_y).opacity(reveal.opacity).child(body).into_any_element()
             };
             match turn_slot_at(turn, settled, &folds.toggled, folds.fold_finished_turns, row) {
@@ -4227,6 +4244,36 @@ mod tests {
         let plan = fold_plan(&turn).expect("tool activity folds");
         assert_eq!(plan.visible, vec![1], "the note write is the outcome");
         assert_eq!(plan.folded, vec![0, 2, 3], "the index and other files fold");
+    }
+
+    /// docs/90 F-354: a worker's reported answer is read in its chat; one it
+    /// also wrote out as its message folds with the work.
+    #[test]
+    fn a_workers_report_stands_as_its_words() {
+        let report = |tool: &str, params: Vec<(String, String)>, status| Block::ToolCall {
+            id: "report".to_owned(),
+            kind: ToolKind::Mcp { server: "baaz".to_owned(), tool: tool.to_owned() },
+            verb: "baaz".to_owned(),
+            target: String::new(),
+            status,
+            duration_ms: None,
+            body: ToolBody::Mcp { params, result_json: "{}".to_owned() },
+            diff_stat: None,
+        };
+        let answer = "Start at $99 a month for five seats, then ask ten agencies what they would pay.";
+        let direct = || vec![("result".to_owned(), answer.to_owned())];
+        let by_name = vec![("call".to_owned(), "report".to_owned()), ("arguments".to_owned(), serde_json::json!({"result": answer}).to_string())];
+        let words = |text: &str| Block::Text { text: text.to_owned(), streaming: false };
+        let ok = aui_protocol::ToolStatus::Success;
+        for call in [report("report", direct(), ok), report("tool_run", by_name, ok)] {
+            let blocks = vec![read_call("a.rs"), call, words("Reported.")];
+            assert_eq!(shown_report(&blocks, 1).as_deref(), Some(answer));
+            let plan = fold_plan(&assistant(blocks, 0)).expect("tool activity folds");
+            assert_eq!((plan.visible, plan.folded, plan.answer), (vec![1], vec![0], Some(2)));
+        }
+        let wrote_it = vec![read_call("a.rs"), report("report", direct(), ok), words(answer)];
+        assert_eq!(fold_plan(&assistant(wrote_it, 0)).expect("folds").folded, vec![0, 1]);
+        assert_eq!(shown_report(&[report("report", direct(), aui_protocol::ToolStatus::Running)], 0), None, "not while it is sent");
     }
 
     /// B12: a turn with no tool activity gets no fold row — a fold must

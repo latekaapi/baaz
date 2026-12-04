@@ -34,6 +34,24 @@ pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
     Some((verb.to_owned(), what.split_whitespace().collect::<Vec<_>>().join(" ")))
 }
 
+/// What a worker handed its lead, when `call` is its accepted `report`:
+/// its answer, whatever it wrote beside it (docs/90 F-354).
+pub(crate) fn reported_result(call: &ToolCall) -> Option<String> {
+    let (ToolKind::Mcp { server, tool }, ToolBody::Mcp { params, .. }) = (&call.kind, &call.body) else { return None };
+    if server != "baaz" || call.status != ToolStatus::Success {
+        return None;
+    }
+    let result = match tool.rsplit("__").next().unwrap_or(tool) {
+        "report" => param(params, "result").to_owned(),
+        "tool_run" | "tool_search" if param(params, "call") == "report" => {
+            let arguments: serde_json::Value = serde_json::from_str(param(params, "arguments")).ok()?;
+            arguments.get("result")?.as_str()?.trim().to_owned()
+        }
+        _ => return None,
+    };
+    (!result.is_empty()).then_some(result)
+}
+
 /// The present, the past and the object of one call.
 fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'static str, String)> {
     let address = || param(params, "url").trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
