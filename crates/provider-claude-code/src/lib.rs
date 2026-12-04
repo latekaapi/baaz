@@ -1602,7 +1602,13 @@ impl ClaudeCodeAdapter {
             }),
         };
         match delivered {
-            Ok(()) => Ok(Ack::Accepted),
+            Ok(()) => {
+                let deltas = self.fold.lock().expect("fold mutex").decided(approval, choice);
+                if !deltas.is_empty() {
+                    let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
+                }
+                Ok(Ack::Accepted)
+            }
             Err(error) => {
                 // Undeliverable, so unanswered: put the claim back rather
                 // than dropping a decision the child never saw.

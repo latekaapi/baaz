@@ -542,6 +542,9 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            ProviderEvent::ApprovalOutlivesTurn { session_id, .. } => {
+                self.session_named(session_id, "ApprovalOutlivesTurn", at);
+            }
             ProviderEvent::QuestionRaised { session_id, question_id, .. } => {
                 self.session_named(session_id, "QuestionRaised", at);
                 self.questions_tapped.push((at, question_id.clone()));

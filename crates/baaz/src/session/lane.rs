@@ -594,6 +594,11 @@ impl SessionRuntime {
                     cx,
                 );
             }
+            provider::ProviderEvent::ApprovalOutlivesTurn { session_id, approval_id } => {
+                if session_id == self.session_id {
+                    self.external_approvals.note_outlives_turn(&approval_id);
+                }
+            }
             // The adapter's word on the approval mode — the mode it started
             // the child in, then whatever the child reports — is the one
             // writer of the chip on this lane, so it never shows the seam's

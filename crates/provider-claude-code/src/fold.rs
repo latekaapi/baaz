@@ -485,6 +485,8 @@ struct AgentCard {
     flushed: bool,
     /// When a live redraw last drew the card while it ran.
     refreshed: Option<Instant>,
+    /// Whether the CLI launched it in the background: it outlives its turn.
+    background: bool,
 }
 
 /// docs/90 7.7 (F-018): a tool call whose input is still streaming: its card
@@ -1684,6 +1686,7 @@ impl ClaudeFold {
                 nested_tools: HashMap::new(),
                 flushed: false,
                 refreshed: None,
+                background: false,
             });
         }
         let started = self.tools.get(id).map_or_else(Instant::now, |site| site.started);
@@ -2055,6 +2058,9 @@ impl ClaudeFold {
             // stored history never says so: its answer ends the card.
             let launched = result.detail.as_ref().and_then(|detail| detail.get("status")).and_then(serde_json::Value::as_str) == Some("async_launched");
             if self.live && launched {
+                if let Some(card) = self.agents.get_mut(&result.tool_use_id) {
+                    card.background = true;
+                }
                 return;
             }
             return self.apply_agent_result(&result.tool_use_id, &site, status);
@@ -2074,26 +2080,55 @@ impl ClaudeFold {
         // gap only fills an unset one.
         let block = if self.live { with_tool_duration(block, wall_ms_since(site.started)) } else { block };
         self.builder.update(&tool_key(&result.tool_use_id), block);
-        if let Some(request_id) = self.tool_approvals.get(&result.tool_use_id).cloned() {
-            let exit_code = match &site.kind {
-                ToolKind::Shell => parse_exit_code(&result.text).unwrap_or(i32::from(result.is_error)),
-                _ => i32::from(result.is_error),
-            };
-            let duration_ms = self.approval_duration_ms(&request_id);
-            let state = match self.for_session.contains(&request_id) {
-                true => ApprovalState::AllowedForSession { exit_code, duration_ms },
-                false => ApprovalState::AllowedOnce { exit_code, duration_ms },
-            };
-            if result.is_error && self.denied.contains(&request_id) {
-                self.resolve_approval_card(&request_id, ApprovalState::Denied);
-            } else if result.is_error {
-                self.update_approval_state(&request_id, state);
-            } else {
-                self.resolve_approval_card(&request_id, state);
-            }
-        }
+        self.settle_gated(&site.kind, result);
         self.held.retain(|held| held != &result.tool_use_id);
         self.release_held();
+    }
+
+    /// Settle the approval that gated the call `result` answers, if one did:
+    /// the main thread's calls and a sub-agent's alike (F-358).
+    fn settle_gated(&mut self, kind: &ToolKind, result: &ToolResult) {
+        let Some(request_id) = self.tool_approvals.get(&result.tool_use_id).cloned() else { return };
+        let exit_code = match kind {
+            ToolKind::Shell => parse_exit_code(&result.text).unwrap_or(i32::from(result.is_error)),
+            _ => i32::from(result.is_error),
+        };
+        let duration_ms = self.approval_duration_ms(&request_id);
+        let state = match self.for_session.contains(&request_id) {
+            true => ApprovalState::AllowedForSession { exit_code, duration_ms },
+            false => ApprovalState::AllowedOnce { exit_code, duration_ms },
+        };
+        if result.is_error && self.denied.contains(&request_id) {
+            self.resolve_approval_card(&request_id, ApprovalState::Denied);
+        } else if result.is_error {
+            self.update_approval_state(&request_id, state);
+        } else {
+            self.resolve_approval_card(&request_id, state);
+        }
+    }
+
+    /// The person's press reached Claude Code: an allowed card's buttons go
+    /// now, not when the command ends, so a second press cannot find the
+    /// request gone and read "withdrew it" (F-358). A refusal reads Denied at
+    /// its own result. The deltas to emit.
+    pub fn decided(&mut self, request_id: &str, choice: &str) -> Vec<Delta> {
+        // Its result may have beaten this: only a card still waiting moves.
+        let waiting = matches!(
+            self.builder.block(&transcript_core::builder::approval_key(request_id)),
+            Some(Block::Approval { state: ApprovalState::Pending, .. })
+        );
+        if choice != "deny" && waiting {
+            self.builder.approval_restated(request_id, ApprovalState::Approving);
+        }
+        self.builder.take()
+    }
+
+    /// Whether `request` gates a call of a background sub-agent, which goes
+    /// on waiting for the answer after the turn that launched it has ended.
+    fn outlives_turn(&self, request: &ApprovalRequest) -> bool {
+        self.agents.values().any(|card| {
+            card.background && card.status == ToolStatus::Running && card.nested_tools.contains_key(&request.tool_use_id)
+        })
     }
 
     /// Refine the turn's todo card from one TaskCreate/TaskUpdate/TodoWrite
@@ -2175,6 +2210,7 @@ impl ClaudeFold {
             nested_tools: HashMap::new(),
             flushed: false,
             refreshed: None,
+            background: false,
         });
         for block in blocks {
             match block {
@@ -2210,6 +2246,8 @@ impl ClaudeFold {
     /// id the buffer never saw completes nothing — it is not promoted to
     /// the main transcript, or a stray id would forge a card there.
     fn apply_nested_result(&mut self, agent_id: &str, result: &ToolResult) {
+        let kind = self.agents.get(agent_id).and_then(|card| card.nested_tools.get(&result.tool_use_id)).map(|site| site.kind.clone());
+        self.settle_gated(&kind.unwrap_or(ToolKind::Shell), result);
         let Some(card) = self.agents.get_mut(agent_id) else { return };
         let Some(site) = card.nested_tools.get(&result.tool_use_id) else { return };
         let block = finish_tool_block(
@@ -3446,6 +3484,14 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
     if let Some(tap) = tap {
         emit(tap);
     }
+    if let Frame::ControlRequest(request) = &frame {
+        if fold.outlives_turn(request) {
+            emit(ProviderEvent::ApprovalOutlivesTurn {
+                session_id: session_id.clone().unwrap_or_default(),
+                approval_id: request.request_id.clone(),
+            });
+        }
+    }
     // A typed credential failure ends the turn with the sign-in hint the app
     // turns into its signed-out banner (D5 B5). Cheap guard first: only a
     // line naming the error is parsed twice.
@@ -4500,6 +4546,58 @@ mod tests {
         // A stored history never says an agent ended: launched ends its card.
         let (stored, _) = fold_lines(&[agent_tool_frame("msg-1", "toolu_a"), launched("toolu_a")]);
         assert_eq!(status_of(&stored, "toolu_a"), Some(ToolStatus::Success));
+    }
+
+    /// docs/90 F-358: a background sub-agent's ask stays answerable past its
+    /// launching turn, reads Approving on the press, and its result settles it.
+    #[test]
+    fn a_background_agents_ask_settles_with_its_own_result() {
+        let launched = serde_json::json!({
+            "type": "user",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "Async agent launched successfully."}]},
+            "session_id": "s", "uuid": "u", "parent_tool_use_id": null,
+            "tool_use_result": {"isAsync": true, "status": "async_launched"},
+        });
+        let call = serde_json::json!({
+            "type": "assistant", "parent_tool_use_id": "toolu_a", "session_id": "s",
+            "message": {"id": "msg-sub", "model": "m", "content": [{"type": "tool_use", "id": "toolu_n", "name": "Bash", "input": {"command": "pnpm test"}}]},
+        });
+        let ask = |tool: &str, request: &str| {
+            serde_json::json!({
+                "type": "control_request", "request_id": request,
+                "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": tool, "input": {"command": "pnpm test"}},
+            })
+        };
+        let answer = serde_json::json!({
+            "type": "user", "parent_tool_use_id": "toolu_a", "session_id": "s", "uuid": "u2",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_n", "content": "45 passed"}]},
+        });
+        let mut fold = ClaudeFold::new();
+        fold.set_live(true);
+        let outliving = std::cell::RefCell::new(Vec::new());
+        let feed = |fold: &mut ClaudeFold, line: String| {
+            step_line(fold, &line, &mut |event| {
+                if let ProviderEvent::ApprovalOutlivesTurn { approval_id, .. } = event {
+                    outliving.borrow_mut().push(approval_id);
+                }
+            });
+        };
+        feed(&mut fold, agent_tool_frame("msg-1", "toolu_a"));
+        feed(&mut fold, launched.to_string());
+        feed(&mut fold, call.to_string());
+        feed(&mut fold, ask("toolu_n", "req-n").to_string());
+        feed(&mut fold, ask("toolu_main", "req-main").to_string());
+        assert_eq!(*outliving.borrow(), ["req-n"], "only the background agent's ask outlives the turn");
+        let state = |fold: &ClaudeFold| match fold.builder.block(&transcript_core::builder::approval_key("req-n")) {
+            Some(Block::Approval { state, .. }) => state.clone(),
+            other => panic!("no card: {other:?}"),
+        };
+        assert!(fold.take_approval("req-n").is_some());
+        assert!(!fold.decided("req-n", "allow").is_empty());
+        assert_eq!(state(&fold), ApprovalState::Approving);
+        feed(&mut fold, answer.to_string());
+        assert!(matches!(state(&fold), ApprovalState::AllowedOnce { exit_code: 0, .. }), "{:?}", state(&fold));
+        assert!(fold.decided("req-n", "allow").is_empty(), "a late press moves nothing");
     }
 
     /// Two (and three) concurrent subagents flush in tool-use id order,

@@ -128,6 +128,7 @@ impl Lane<'_> {
                 turn.answered.push(format!("connection lost: {reason}"));
                 turn.finished = true;
             }
+            ProviderEvent::ApprovalOutlivesTurn { .. } => {}
             ProviderEvent::QuestionRaised { headline, .. } => {
                 turn.asked.push(format!("QUESTION {headline}"));
             }

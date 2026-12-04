@@ -41,6 +41,15 @@ pub enum ProviderEvent {
         /// provider cannot do is absent.
         options: Vec<crate::ApprovalOption>,
     },
+    /// The approval just raised belongs to work that goes on after the turn
+    /// it was raised in (a background sub-agent): the turn's end does not
+    /// withdraw it. Follows its [`ProviderEvent::ApprovalRequested`].
+    ApprovalOutlivesTurn {
+        /// The owning session.
+        session_id: String,
+        /// The approval that stays.
+        approval_id: String,
+    },
     /// The provider asked a question: settle it with the question commands.
     /// The full prompt also arrives as a delta; this carries only what a
     /// reply needs.

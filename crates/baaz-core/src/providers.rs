@@ -1146,6 +1146,9 @@ impl ExternalApproval {
 #[derive(Clone, Debug, Default)]
 pub struct ExternalApprovalStore {
     approvals: HashMap<String, ExternalApproval>,
+    /// The ones their turn's end does not withdraw (a background
+    /// sub-agent's).
+    outliving: std::collections::HashSet<String>,
 }
 
 impl ExternalApprovalStore {
@@ -1190,6 +1193,7 @@ impl ExternalApprovalStore {
     /// Settle the card from the server's notification. Returns whether
     /// anything was waiting under that id.
     pub fn resolve(&mut self, id: &str) -> bool {
+        self.outliving.remove(id);
         self.approvals.remove(id).is_some()
     }
 
@@ -1204,6 +1208,19 @@ impl ExternalApprovalStore {
     /// settle them and no press could be delivered.
     pub fn clear(&mut self) {
         self.approvals.clear();
+        self.outliving.clear();
+    }
+
+    /// The provider said `id` waits on past the end of its turn.
+    pub fn note_outlives_turn(&mut self, id: &str) {
+        if self.approvals.contains_key(id) {
+            self.outliving.insert(id.to_owned());
+        }
+    }
+
+    /// The ids that end with the turn that raised them.
+    pub fn ids_of_turn(&self) -> Vec<String> {
+        self.ids().into_iter().filter(|id| !self.outliving.contains(id)).collect()
     }
 
     /// Re-park a card whose decision never landed (the lane refused it):
@@ -1632,6 +1649,21 @@ mod tests {
         // Only the server's notification settles the card.
         assert!(store.resolve("appr-1"));
         assert!(!store.has_pending());
+    }
+
+    /// docs/90 F-358: a background sub-agent's ask is not among the ones its
+    /// turn's end withdraws; the mark goes with the ask.
+    #[test]
+    fn a_background_ask_is_not_of_the_turn() {
+        let mut store = ExternalApprovalStore::empty();
+        store.note_outlives_turn("appr-1");
+        store.inject(sample());
+        assert_eq!(store.ids_of_turn(), ["appr-1"], "a mark before the ask is no mark");
+        store.note_outlives_turn("appr-1");
+        assert!(store.ids_of_turn().is_empty() && store.has_pending());
+        store.resolve("appr-1");
+        store.inject(sample());
+        assert_eq!(store.ids_of_turn(), ["appr-1"]);
     }
 
     /// Seed `dir` with a fake binary and resolve against it alone: no
