@@ -189,6 +189,28 @@ fn a_second_boot_install_keeps_every_row(cx: &mut gpui::TestAppContext) {
     lane_restore(state);
 }
 
+/// Signed out, nothing asks for a list, so the sidebar must not go on
+/// drawing loading bars for one (F-377).
+#[gpui::test]
+fn a_signed_out_account_settles_the_sidebar(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("signed-out-settles");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| {
+                list.sessions.clear();
+                list.sessions_loaded = false;
+                list.index_loaded = true;
+            });
+            assert!(harness.session_list.read(cx).loading());
+            harness.apply_account(provider::AccountLane::LoggedOut, None, cx);
+            assert!(!harness.session_list.read(cx).loading(), "no list is coming");
+        });
+    });
+}
+
 /// The boot rows paint before the list reply (docs/51 P0 #2): the
 /// skeleton stays only until the index lands, or while there is no row
 /// to show. The D3 screen waited for `session/list` again.

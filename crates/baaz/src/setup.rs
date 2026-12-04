@@ -165,7 +165,7 @@ pub fn setup_note(kind: SetupKind, status: &ProviderStatus) -> String {
             "Press Return to run it: {name} opens your browser to sign in. This terminal is {name}’s own; Baaz never sees your credentials."
         ),
         SetupKind::Install | SetupKind::Update => format!(
-            "The command is typed, not run: read it, then press Enter. Baaz checks every few seconds and shows Connected here when {name} answers."
+            "The command is typed, not run: read it, then press Return. Baaz checks every few seconds and shows Connected here when {name} answers."
         ),
     }
 }

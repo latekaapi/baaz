@@ -213,6 +213,7 @@ impl Harness {
                 this.tier_retry_settled();
                 this.auth = Auth::SignedOut;
                 this.login_back_to_choose(cx);
+                this.settle_list_without_wire(cx);
                 #[cfg(feature = "probe")]
                 this.run_login_steps(cx);
                 cx.notify();
@@ -280,6 +281,7 @@ impl Harness {
                 let was_in = matches!(self.auth, Auth::SignedIn(_));
                 self.auth = Auth::SignedOut;
                 self.login_back_to_choose(cx);
+                self.settle_list_without_wire(cx);
                 // Never a full-screen gate: on the connect screen the rows
                 // already show it; in the shell the sessions wait on the
                 // connection and a quiet banner names the way back.

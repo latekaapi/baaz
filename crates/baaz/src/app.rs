@@ -1589,12 +1589,19 @@ impl Harness {
         if let Some(view) = self.active.clone() {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_shared_child_starting(false, cx)));
         }
+        self.settle_list_without_wire(cx);
+        cx.notify();
+    }
+
+    /// No `session/list` is coming, because the wire is down or nobody is
+    /// signed in on it: the sidebar settles on the rows it holds. Without
+    /// this a Mac with nothing connected drew loading bars for ever (F-377).
+    pub(crate) fn settle_list_without_wire(&mut self, cx: &mut Context<Self>) {
         if !self.session_list.read(cx).sessions_loaded {
             self.session_list.update(cx, |list, _| list.sessions_loaded = true);
             self.merge_provider_rows(cx);
             self.invalidate_list(cx);
         }
-        cx.notify();
     }
 
     /// Observe the shared child's connection stream: the window's own facts
