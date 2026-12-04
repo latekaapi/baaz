@@ -495,6 +495,39 @@ fn new_session_in_routes_a_provider_pick_to_the_lane_offline(cx: &mut gpui::Test
     lane_restore(state);
 }
 
+/// F-387: "New session" while the draft it would reuse is already the open
+/// session leaves the page that covers it.
+#[gpui::test]
+fn new_session_leaves_the_page_over_its_draft(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = lane_state("new-leaves-page");
+    let vc = cx.add_empty_window();
+    let baaz = lane_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, _| {
+            harness.providers = harness.providers.with_opens_of(&scripted_factory());
+            mark_muse_up(harness);
+        });
+    });
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.new_session(window, cx)));
+    vc.run_until_parked();
+    let open = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).session_id.clone())
+    };
+    let draft = open(vc);
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            h.open_skills(cx);
+            assert!(h.skills_open(cx));
+            h.new_session(window, cx);
+            assert!(!h.skills_open(cx), "the Skills page steps aside");
+        })
+    });
+    vc.run_until_parked();
+    assert_eq!(open(vc), draft, "the same draft");
+    lane_restore(state);
+}
+
 /// F-385: ⌘N, or opening another session, over an open menu closes it; left
 /// up, the next click only closed it and the composer lost the keyboard.
 #[gpui::test]

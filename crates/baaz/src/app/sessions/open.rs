@@ -381,6 +381,11 @@ impl Harness {
             if let Some(view) = self.active.clone() {
                 Self::land_moving_draft(&view, moving, window, cx);
             }
+            // The draft is already the centre's session, so nothing is
+            // activated: the page over it steps aside here (F-387).
+            self.exit_settings_for_navigation(cx);
+            self.leave_skills(cx);
+            self.arm_composer_focus(cx);
             self.refresh_stale_draft(cx);
             return true;
         }
