@@ -208,15 +208,29 @@ fn set_authorization(auth: NotifyAuth) {
     let before = AUTHORIZATION.swap(auth.code(), std::sync::atomic::Ordering::Relaxed);
     if before != auth.code() {
         crate::baaz_log!("notifications: macOS says {auth:?}");
-        if let Ok(mut listeners) = AUTH_LISTENERS.lock() {
-            let here = std::thread::current().id();
-            listeners.retain(|(thread, listener)| {
-                if cfg!(test) && *thread != here {
-                    return !listener.is_closed();
-                }
-                listener.unbounded_send(auth).is_ok()
-            });
-        }
+        tell_listeners(auth);
+    }
+}
+
+/// Whether macOS hides the Dock badge (its "Badge application icon" switch
+/// for Baaz, off where Baaz was allowed before it asked for the badge).
+static BADGE_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn set_badge_hidden(hidden: bool) {
+    if BADGE_HIDDEN.swap(hidden, std::sync::atomic::Ordering::Relaxed) != hidden {
+        tell_listeners(Notifier::authorization());
+    }
+}
+
+fn tell_listeners(auth: NotifyAuth) {
+    if let Ok(mut listeners) = AUTH_LISTENERS.lock() {
+        let here = std::thread::current().id();
+        listeners.retain(|(thread, listener)| {
+            if cfg!(test) && *thread != here {
+                return !listener.is_closed();
+            }
+            listener.unbounded_send(auth).is_ok()
+        });
     }
 }
 
@@ -269,6 +283,11 @@ impl Notifier {
     /// Notifications opening, Baaz becoming active).
     pub(crate) fn authorization() -> NotifyAuth {
         NotifyAuth::from_code(AUTHORIZATION.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Whether macOS keeps the Dock badge from showing.
+    pub(crate) fn badge_hidden() -> bool {
+        BADGE_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Stub the answer (tests, and the `notify-auth:` capture step).
@@ -527,7 +546,7 @@ pub(crate) fn refresh_authorization() {
         use objc2::msg_send;
         use objc2::runtime::{AnyClass, AnyObject};
         // SAFETY: the same guarded Foundation / UserNotifications calls as
-        // [`ask_permission`]; the block reads one integer off a non-nil
+        // [`ask_permission`]; the block reads integers off a non-nil
         // settings object.
         unsafe {
             let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
@@ -546,6 +565,9 @@ pub(crate) fn refresh_authorization() {
             let done = block2::RcBlock::new(|settings: *mut AnyObject| {
                 let status = (!settings.is_null()).then(|| {
                     let status: isize = msg_send![settings, authorizationStatus];
+                    // UNNotificationSettingDisabled is 1.
+                    let badge: isize = msg_send![settings, badgeSetting];
+                    set_badge_hidden(badge == 1);
                     status
                 });
                 settings_answered(status);

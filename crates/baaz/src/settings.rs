@@ -2352,9 +2352,15 @@ impl SettingsPage {
             self.settings_switch_row("notify_done", "Finished", "A turn finished while you were in another session or app.", prefs.done, cx),
             self.settings_switch_row("notify_failed", "Failed", "A turn stopped with an error.", prefs.failed, cx),
         ];
+        // F-364: macOS has a switch of its own for the badge.
+        let badge = if prefs.badge && crate::attention::Notifier::badge_hidden() {
+            "macOS hides it. Turn on “Badge application icon” for Baaz in System Settings › Notifications."
+        } else {
+            "Count the sessions that need you on the Dock icon."
+        };
         let extras = vec![
             self.settings_switch_row("notify_sound", "Sound", "Play a short sound with each notification.", prefs.sound, cx),
-            self.settings_switch_row("notify_badge", "Dock badge", "Count the sessions that need you on the Dock icon.", prefs.badge, cx),
+            self.settings_switch_row("notify_badge", "Dock badge", badge, prefs.badge, cx),
         ];
         let mut stack = settings_sections_stack();
         if let Some(off) = off {
