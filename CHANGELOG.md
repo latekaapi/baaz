@@ -15,6 +15,29 @@ All notable user-visible changes to this project are documented here.
 - **The browser assistant asks first** before acting in one of your tabs on
   a new site.
 - The capture-only Muse login screen is gone.
+- **Less asking.** Baaz's own reading tools no longer ask. In Auto, filling a
+  page asks once, the terminal asks once per session, and a push to a remote
+  always asks where Baaz can see it.
+- **Cards say what will happen.** A file edit's approval shows the change, and
+  a plan is shown as a plan to accept or change.
+- **Comment on anything.** Select words in a Markdown file, part of a web page
+  or a line of a diff and say what to change; your comments go as one message.
+- **Goals are checked.** A goal starts only when you ask for one, is judged by
+  the check you name, can be paused, and survives a quit on every provider.
+- **Workers land safely.** A worker starts from your current files, is judged
+  only on its own change, and its work comes in through one step that keeps
+  yours. The lead can steer it while it runs.
+- **Sessions know each other.** An agent can find, continue, message, start
+  or wait for another session by the name you see.
+- **Branch from any earlier turn** on all three providers.
+- **MCP servers and skills for every agent.** Add a server once in Settings,
+  with its keys in the Keychain. Add skills from a link and see what they
+  contain first. Agents cannot install plugins or servers themselves.
+- **Session agents have their own browser sign-ins**, apart from Browse.
+- **A quit, a crash or a deleted folder is said plainly**, and Baaz comes back
+  to the session you were in.
+- **`!` runs a shell line** on every provider, and a long paste folds to a chip.
+- A Mac without git is told so. Nothing runs Apple's installer prompt unasked.
 
 ## 0.1.0
 
