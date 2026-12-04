@@ -63,7 +63,8 @@ pub(crate) enum McpIntent {
     Remove(String),
     /// The remove landed.
     Removed(Result<(), String>),
-    /// Re-read the list.
+    /// Re-read the list (a capture's step).
+    #[cfg(feature = "probe")]
     Reload,
 }
 
@@ -188,6 +189,7 @@ impl SettingsPage {
                     self.overlays.update(cx, |overlays, cx| overlays.toast("Could not remove the server", error, cx));
                 }
             }
+            #[cfg(feature = "probe")]
             McpIntent::Reload => self.mcp_added.reload(),
         }
         cx.notify();

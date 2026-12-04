@@ -61,7 +61,8 @@ fn search(params: &Value, root: &str, caller: &str, limit: Option<&Path>) -> Res
     let all = limit.is_none() && params.get("scope").and_then(Value::as_str) == Some("all");
     let project = limit.map(Path::to_path_buf).unwrap_or_else(|| baaz_core::providers::main_repo_root(Path::new(root)));
     let in_project = move |folder: &str| baaz_core::providers::main_repo_root(Path::new(folder)) == project;
-    // Each phrasing's words, then the digests that mention them (12.4).
+    // Each phrasing's words, then the sessions named so (F-386), then the
+    // digests that mention them (12.4).
     let state = crate::store::support_dir();
     let run = |query: &str| {
         let mut hits = crate::search::with_reader(|conn| crate::search::query_sessions(conn, query, 20)).unwrap_or_default();
@@ -69,7 +70,9 @@ fn search(params: &Value, root: &str, caller: &str, limit: Option<&Path>) -> Res
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
-        for hit in digests {
+        let asked = query.to_owned();
+        let titled = baaz_core::db::read(baaz_core::db::path(), move |opened| baaz_core::session_tools::titled(&opened.conn, &asked, 5).ok()).flatten();
+        for hit in titled.into_iter().flatten().chain(digests) {
             if !hits.iter().any(|known| known.session_id == hit.session_id) {
                 hits.push(hit);
             }

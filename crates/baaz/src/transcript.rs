@@ -2618,9 +2618,16 @@ fn approval_shown(tool: &str, command: &str, state: &aui_protocol::ApprovalState
         return command.to_owned();
     }
     let given: Vec<String> = lines
-        .map(|line| match line.strip_prefix("session: ").and_then(|id| titles.get(id.trim())) {
-            Some(title) => format!("session: {title}"),
-            None => line.to_owned(),
+        .map(|line| {
+            let named = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_owned());
+            if let Some(id) = line.strip_prefix("session: ") {
+                return format!("session: {}", named(id.trim()));
+            }
+            // `session_watch` and `session_wait` take a list of them.
+            match line.strip_prefix("sessions: ").and_then(|list| serde_json::from_str::<Vec<String>>(list).ok()) {
+                Some(ids) => format!("sessions: {}", ids.iter().map(|id| named(id)).collect::<Vec<_>>().join(", ")),
+                None => line.to_owned(),
+            }
         })
         .collect();
     if *state == aui_protocol::ApprovalState::Pending && !given.is_empty() {
@@ -2945,7 +2952,7 @@ fn memory_tool_row(id: &ElementId, call: &ToolCall, folds: &Folds) -> Option<Any
                     .glyph(IconName::Search, None)
                     .text("Found \u{b7} ")
                     .strong(text("title"))
-                    .text(format!(" \u{b7} {label} \u{b7} {}", text("date")));
+                    .text(format!(" \u{b7} {label} \u{b7} {}", crate::usage_page::day_words(&text("date"), crate::usage_page::today())));
                 // docs/90 8.5 (F-074): Open selects the found session at
                 // the hit; its read-only copy shows only when the session
                 // cannot be opened.
@@ -3834,6 +3841,8 @@ mod tests {
         let send = "baaz \u{b7} session_send\nsession: s-2\ntext: hello";
         assert_eq!(shown("baaz/session_send", send, aui_protocol::ApprovalState::Pending), "session: Tide times\ntext: hello");
         assert_eq!(shown("baaz/session_send", send, aui_protocol::ApprovalState::Denied), "message another session \u{b7} Tide times");
+        let watch = "baaz \u{b7} session_watch\nsessions: [\"s-2\",\"s-9\"]\nnotify: true";
+        assert_eq!(shown("baaz/session_watch", watch, aui_protocol::ApprovalState::Pending), "sessions: Tide times, s-9\nnotify: true");
         assert_eq!(shown("Bash", "ls -l", aui_protocol::ApprovalState::Denied), "ls -l");
         assert_eq!(shown("mcp__docs__find", "docs \u{b7} find\nq: x", aui_protocol::ApprovalState::Pending), "docs \u{b7} find\nq: x");
         assert_eq!(approval_subtitle(K::Other, "session_send", "/ws/acme"), "The agent wants to message another session");

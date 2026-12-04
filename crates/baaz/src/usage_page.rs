@@ -73,7 +73,7 @@ pub(crate) fn today() -> chrono::NaiveDate {
 
 /// A day's key (`2026-12-04`) as the table words it: `Today`, `Yesterday`,
 /// `Wed 2 Dec`.
-fn day_words(key: &str, today: chrono::NaiveDate) -> String {
+pub(crate) fn day_words(key: &str, today: chrono::NaiveDate) -> String {
     match chrono::NaiveDate::parse_from_str(key, "%Y-%m-%d") {
         Ok(day) if day == today => "Today".to_owned(),
         Ok(day) if today.pred_opt() == Some(day) => "Yesterday".to_owned(),

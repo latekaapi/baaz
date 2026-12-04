@@ -126,7 +126,11 @@ pub fn search(
     }
     let lists: Vec<Vec<SessionHit>> = phrasings.iter().map(|q| run(q)).collect();
     let mut found = Vec::new();
-    for (hit, _) in merge(&lists) {
+    // A session asked for by its name comes first, however well others
+    // match its words (F-386).
+    let named = |hit: &SessionHit| phrasings.iter().any(|q| q.eq_ignore_ascii_case(hit.label.trim()));
+    let (first, rest): (Vec<_>, Vec<_>) = merge(&lists).into_iter().partition(|(hit, _)| named(hit));
+    for (hit, _) in first.into_iter().chain(rest) {
         if hit.session_id == caller {
             continue;
         }
@@ -161,7 +165,27 @@ pub fn search(
 }
 
 fn day(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms).map(|at| at.format("%Y-%m-%d").to_string()).unwrap_or_default()
+    crate::db::usage_daily::day_of(ms)
+}
+
+/// Sessions whose sidebar title holds `query`, the one named exactly that
+/// first, then the newest (F-386): their words may never say their name.
+pub fn titled(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<Vec<SessionHit>> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT provider_session_id, title, workspace_path, summary FROM
+            (SELECT provider_session_id, COALESCE(last_summary, '') AS summary, workspace_path, updated_at,
+                    COALESCE(name, handoff_title, generated_title, provider_title, derived_title, first_prompt, '') AS title FROM session)
+         WHERE instr(lower(title), ?1) > 0 ORDER BY lower(trim(title)) = ?1 DESC, updated_at DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![query, limit as i64], |row| {
+        let (title, summary): (String, String) = (row.get(1)?, row.get(3)?);
+        Ok(SessionHit { session_id: row.get(0)?, snippet: if summary.is_empty() { title.clone() } else { summary }, label: title, workspace: row.get(2)? })
+    })?;
+    rows.collect()
 }
 
 /// A session's facts from baaz.db, by its provider-side id.
@@ -304,6 +328,32 @@ mod tests {
         ];
         let order: Vec<String> = merge(&lists).into_iter().map(|(hit, _)| hit.session_id).collect();
         assert_eq!(order, ["b", "c", "a"], "found by three phrasings beats found first by one");
+    }
+
+    /// F-386: "my session Git rebase versus merge" is that session, though
+    /// another one's words match the phrasings better.
+    #[test]
+    fn a_session_asked_for_by_name_comes_first() {
+        let conn = crate::db::open_memory();
+        conn.execute_batch(
+            "INSERT INTO session(provider_key, provider_session_id, id, name, generated_title, updated_at) VALUES
+                ('codex', 'named', 'k1', NULL, 'Git rebase versus merge', 1),
+                ('muse', 'near', 'k2', 'Git Rebase vs Merge Explained', NULL, 3),
+                ('muse', 'longer', 'k3', 'About git rebase versus merge', NULL, 2);",
+        )
+        .unwrap();
+        let ids = |q: &str| titled(&conn, q, 5).unwrap().into_iter().map(|hit| hit.session_id).collect::<Vec<_>>();
+        assert_eq!(ids("git rebase versus merge"), ["named", "longer"]);
+        assert!(ids("  ").is_empty());
+        let run = |q: &str| {
+            let mut hits = vec![hit("near", "/w")];
+            hits.extend(titled(&conn, q, 5).unwrap());
+            hits
+        };
+        let facts = |_: &str| Some(Facts::default());
+        let queries = ["which keeps history linear", "Git rebase versus merge"].map(str::to_owned);
+        let found = search(&queries, "me", None, &run, &facts).unwrap();
+        assert_eq!(found[0].session, "named");
     }
 
     fn user(text: &str) -> Turn {
