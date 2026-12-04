@@ -1313,21 +1313,24 @@ impl TerminalService {
     /// docs/90 5.9 (F-060): `terminal_stop {tab}` — the caller stops a job
     /// it started: SIGINT, then SIGTERM, to what runs at the tab's prompt
     /// ([`TerminalHost::stop_tab`]); the tab and its shell stay. Refused
-    /// for the person's tabs and for a tab another session opened (or one
-    /// whose session is gone), naming the tab; and when nothing runs there.
+    /// for the person's tabs unless the caller's own command runs there, and
+    /// for a tab another session holds (or one whose session is gone), naming
+    /// the tab; and when nothing runs there.
     fn stop(&self, root: &Path, caller: &str, params: &Value, cx: &mut App) -> Result<Value, String> {
         let tab_arg = params.get("tab").and_then(Value::as_str).ok_or("terminal_stop needs tab")?;
         let tab = self.tab_in_project(root, tab_arg, cx)?;
-        let (owner, opened_by, command) = {
+        let (owner, opened_by, started_by, command) = {
             let host = self.host().read(cx);
             let state = host.get(&tab).expect("checked");
-            (state.owner, state.origin_session.as_deref().map(|origin| self.resolve_session(origin)), host.running_command(cx, &tab))
+            (state.owner, state.origin_session.as_deref().map(|origin| self.resolve_session(origin)), host.runs_in(&tab).map(|who| self.resolve_session(who)), host.running_command(cx, &tab))
         };
-        if owner == TabOwner::User {
+        // What the agent itself runs in the person's tab is its own to stop.
+        let own_there = owner == TabOwner::User && started_by.as_deref() == Some(caller);
+        if owner == TabOwner::User && !own_there {
             return Err(format!("tab {tab} is the person's; an agent stops only jobs it started (terminal_list says which tabs are yours)"));
         }
-        if opened_by.as_deref() != Some(caller) {
-            return Err(format!("tab {tab} was opened by another session; stop only your own jobs (terminal_list marks them mine)"));
+        if !own_there && opened_by.as_deref() != Some(caller) {
+            return Err(format!("tab {tab} is another session's; stop only your own jobs (terminal_list marks them mine)"));
         }
         let group = self.host().update(cx, |host, cx| host.stop_tab(&tab, cx))?;
         Ok(json!({"tab": tab, "stopped": command.unwrap_or_else(|| "the running command".to_owned()), "group": group, "note": "interrupted (SIGINT), then terminated if it did not exit; the tab stays"}))
@@ -1464,7 +1467,10 @@ impl TerminalService {
         }
         // The session's Tasks view lists it from now on (docs/82 6.5).
         if let Some(session) = origin.as_deref() {
-            self.host().update(cx, |host, cx| host.record_task(session, &command, &id, before, cx));
+            self.host().update(cx, |host, cx| {
+                host.claim_tab(&id, session);
+                host.record_task(session, &command, &id, before, cx);
+            });
         }
         // The person watches the agent work: the dock opens, unfocused, when
         // its chat is the one in front.
@@ -4621,6 +4627,27 @@ mod tests {
         assert!(cx.read(|cx| fx.host.read(cx).get(&theirs).is_some()), "the tab stays");
         let idle = err_text(&call_as(cx, &fx, "s-tree", "terminal_stop", json!({"tab": theirs})));
         assert!(idle.contains("nothing is running"), "{idle}");
+
+        // F-379: the idle tab is the next session's that runs in it, and an
+        // agent stops its own command in the person's tab too.
+        for tab in [&theirs, &persons] {
+            result(&call_as(cx, &fx, "s-main", "terminal_run", json!({"command": "sleep 60", "tab": tab, "wait": "none"})));
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while group_of(cx, tab).is_none() {
+                cx.update(|cx| fx.service.drain(cx));
+                assert!(Instant::now() < deadline, "the command never took the foreground");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!err_text(&call_as(cx, &fx, "s-tree", "terminal_stop", json!({"tab": tab}))).is_empty(), "not the other session's");
+            result(&call_as(cx, &fx, "s-main", "terminal_stop", json!({"tab": tab})));
+            cx.run_until_parked();
+            let gone = Instant::now() + Duration::from_secs(10);
+            while group_of(cx, tab).is_some() {
+                assert!(Instant::now() < gone, "its own command ends");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        cx.update(|cx| fx.host.update(cx, |host, _| host.claim_tab(&theirs, "s-tree")));
 
         // The owner map: a lane's new id, a worker's end, the session gone.
         cx.update(|cx| fx.service.alias_session("s-main", "s-main-2", cx));

@@ -648,6 +648,20 @@ impl TerminalHost {
         }
     }
 
+    /// An idle tab an agent opened is the session's that runs in it next
+    /// (F-379): its job is that session's to stop, and goes when it does.
+    /// A tab the person opened stays theirs.
+    pub fn claim_tab(&mut self, tab: &str, session: &str) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab && t.owner == TabOwner::Agent) {
+            tab.origin_session = Some(session.to_owned());
+        }
+    }
+
+    /// The session whose command runs in `tab` now, the person's tabs too.
+    pub fn runs_in(&self, tab: &str) -> Option<&str> {
+        self.tasks.runs_in(tab)
+    }
+
     /// docs/90 5.9 (F-060): stop what runs in `tab` — its foreground
     /// process group gets SIGINT, then SIGTERM (and SIGKILL) after
     /// [`STOP_GRACE`] each, off the UI thread; the shell stays. `Err` when

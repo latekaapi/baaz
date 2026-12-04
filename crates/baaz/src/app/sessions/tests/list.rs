@@ -205,7 +205,7 @@ fn a_signed_out_account_settles_the_sidebar(cx: &mut gpui::TestAppContext) {
                 list.index_loaded = true;
             });
             assert!(harness.session_list.read(cx).loading());
-            harness.apply_account(provider::AccountLane::LoggedOut, None, cx);
+            harness.land_signed_out(cx);
             assert!(!harness.session_list.read(cx).loading(), "no list is coming");
         });
     });

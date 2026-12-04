@@ -2111,7 +2111,7 @@ impl ClaudeFold {
     /// now, not when the command ends, so a second press cannot find the
     /// request gone and read "withdrew it" (F-358). A refusal reads Denied at
     /// its own result. The deltas to emit.
-    pub fn decided(&mut self, request_id: &str, choice: &str) -> Vec<Delta> {
+    pub fn pressed(&mut self, request_id: &str, choice: &str) -> Vec<Delta> {
         // Its result may have beaten this: only a card still waiting moves.
         let waiting = matches!(
             self.builder.block(&transcript_core::builder::approval_key(request_id)),
@@ -4593,11 +4593,11 @@ mod tests {
             other => panic!("no card: {other:?}"),
         };
         assert!(fold.take_approval("req-n").is_some());
-        assert!(!fold.decided("req-n", "allow").is_empty());
+        assert!(!fold.pressed("req-n", "allow").is_empty());
         assert_eq!(state(&fold), ApprovalState::Approving);
         feed(&mut fold, answer.to_string());
         assert!(matches!(state(&fold), ApprovalState::AllowedOnce { exit_code: 0, .. }), "{:?}", state(&fold));
-        assert!(fold.decided("req-n", "allow").is_empty(), "a late press moves nothing");
+        assert!(fold.pressed("req-n", "allow").is_empty(), "a late press moves nothing");
     }
 
     /// Two (and three) concurrent subagents flush in tool-use id order,

@@ -1603,7 +1603,7 @@ impl ClaudeCodeAdapter {
         };
         match delivered {
             Ok(()) => {
-                let deltas = self.fold.lock().expect("fold mutex").decided(approval, choice);
+                let deltas = self.fold.lock().expect("fold mutex").pressed(approval, choice);
                 if !deltas.is_empty() {
                     let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
                 }

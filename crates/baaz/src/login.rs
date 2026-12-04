@@ -211,9 +211,7 @@ impl Harness {
                 crate::baaz_log!("account → loggedOut");
                 crate::provider_status::note_muse_account_unread();
                 this.tier_retry_settled();
-                this.auth = Auth::SignedOut;
-                this.login_back_to_choose(cx);
-                this.settle_list_without_wire(cx);
+                this.land_signed_out(cx);
                 #[cfg(feature = "probe")]
                 this.run_login_steps(cx);
                 cx.notify();
@@ -279,9 +277,7 @@ impl Harness {
                 crate::provider_status::note_muse_account(None);
                 crate::provider_status::refresh_muse_status();
                 let was_in = matches!(self.auth, Auth::SignedIn(_));
-                self.auth = Auth::SignedOut;
-                self.login_back_to_choose(cx);
-                self.settle_list_without_wire(cx);
+                self.land_signed_out(cx);
                 // Never a full-screen gate: on the connect screen the rows
                 // already show it; in the shell the sessions wait on the
                 // connection and a quiet banner names the way back.
@@ -295,6 +291,14 @@ impl Harness {
                 cx.notify();
             }
         }
+    }
+
+    /// The connection has no login on it: nobody will ask it for a session
+    /// list, so the sidebar settles too (F-377).
+    pub(crate) fn land_signed_out(&mut self, cx: &mut Context<Self>) {
+        self.auth = Auth::SignedOut;
+        self.login_back_to_choose(cx);
+        self.settle_list_without_wire(cx);
     }
 
     /// One [`LoginIntent`]: the login screen's buttons, the Escape walk, and

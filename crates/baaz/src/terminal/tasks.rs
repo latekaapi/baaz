@@ -340,6 +340,11 @@ impl TaskBook {
         }
     }
 
+    /// The session whose command runs in `tab` now.
+    pub fn runs_in(&self, tab: &str) -> Option<&str> {
+        self.tasks.iter().rev().find(|task| task.state.running() && task.tab.as_deref() == Some(tab)).map(|task| task.session.as_str())
+    }
+
     /// Where task `id` runs, `(tab, block)`, when it runs; else why there is
     /// nothing to stop.
     pub fn stop_target(&self, id: u64) -> Result<(String, usize), String> {

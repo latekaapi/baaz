@@ -553,7 +553,7 @@ pub fn list_catalog(program: &str, root: &str) -> SkillsCatalog {
             project_root: root.to_owned(),
             rows: Vec::new(),
             overridden: Vec::new(),
-            errors: vec!["Muse did not list its skills. Try again.".to_owned()],
+            errors: vec![format!("{} did not list its skills. Try again.", crate::providers::shared_label())],
         };
     };
     match serde_json::from_slice::<serde_json::Value>(&stdout) {
@@ -576,7 +576,7 @@ pub fn set_activation(program: &str, root: &str, id: &str, scope: &str, activati
     let root_path = std::path::Path::new(root);
     match run_cli(program, &args, Some(root_path)) {
         Some(_) => Ok(()),
-        None => Err("Muse did not answer. Try again.".to_owned()),
+        None => Err(format!("{} did not answer. Try again.", crate::providers::shared_label())),
     }
 }
 
@@ -595,7 +595,7 @@ pub fn validate_skill(program: &str, dir: &std::path::Path) -> Result<String, St
                 .unwrap_or("valid");
             Ok(format!("Validate: {detail}"))
         }
-        None => Err("Muse did not check the skill. Try again.".to_owned()),
+        None => Err(format!("{} did not check the skill. Try again.", crate::providers::shared_label())),
     }
 }
 
@@ -935,7 +935,7 @@ pub fn import_status(name: &str, source_path: &str, catalog: &SkillsCatalog) -> 
 pub fn import_dry_run(program: &str, source: ImportSource) -> Result<Vec<ImportCandidate>, String> {
     let from = source.arg().to_owned();
     let args = ["skills", "import", "--from", from.as_str(), "--dry-run", "--json"];
-    let stdout = run_cli(program, &args, None).ok_or_else(|| "Muse did not say what it can import. Try again.".to_owned())?;
+    let stdout = run_cli(program, &args, None).ok_or_else(|| format!("{} did not say what it can import. Try again.", crate::providers::shared_label()))?;
     parse_dry_run(&stdout)
 }
 
@@ -981,7 +981,7 @@ pub fn install_skill_dir(program: &str, dir: &std::path::Path, force: bool) -> R
     }
     owned.push("--json".to_owned());
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
-    run_cli(program, &args, None).map(|_| ()).ok_or_else(|| "Muse did not add the skill. Try again.".to_owned())
+    run_cli(program, &args, None).map(|_| ()).ok_or_else(|| format!("{} did not add the skill. Try again.", crate::providers::shared_label()))
 }
 
 /// Import every candidate from a source: `import --from <src> --json` (D61).
@@ -991,7 +991,7 @@ pub fn import_source(program: &str, source: ImportSource) -> Result<(), String> 
     let from = source.arg();
     run_cli(program, &["skills", "import", "--from", from, "--json"], None)
         .map(|_| ())
-        .ok_or_else(|| "Muse did not import the skills. Try again.".to_owned())
+        .ok_or_else(|| format!("{} did not import the skills. Try again.", crate::providers::shared_label()))
 }
 
 /// Remove a personal skill: `uninstall <id> --json` (D62). Import and
@@ -1000,7 +1000,7 @@ pub fn import_source(program: &str, source: ImportSource) -> Result<(), String> 
 pub fn uninstall_skill(program: &str, id: &str) -> Result<(), String> {
     run_cli(program, &["skills", "uninstall", id, "--json"], None)
         .map(|_| ())
-        .ok_or_else(|| "Muse did not remove the skill. Try again.".to_owned())
+        .ok_or_else(|| format!("{} did not remove the skill. Try again.", crate::providers::shared_label()))
 }
 
 /// A virtual skill's read-only SKILL.md preview (D60, K2 gap): `inspect
