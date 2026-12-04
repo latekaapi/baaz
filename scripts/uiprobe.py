@@ -1675,6 +1675,23 @@ POPULATED_ENTRIES = [
 ]
 
 
+# A folder name only a `test-support` build of baaz-core carries
+# (`memory::project_dir`).
+TEST_BUILD_MARK = b"baaz-test-memory-"
+
+
+def test_build():
+    """Whether `target/debug/baaz` was left by `cargo test`: that builds the
+    app with `test-support`, which moves and scripts some of what a screen
+    reads, at the same path as the probe build."""
+    import mmap
+    try:
+        with open(BAAZ, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            return m.find(TEST_BUILD_MARK) >= 0
+    except (OSError, ValueError):
+        return False
+
+
 def boot(entry, verb):
     spec = ENTRIES.get(entry)
     if spec is None:
@@ -1763,6 +1780,11 @@ def main():
     def merged_env(verb):
         boot(a.entry, verb)
         return {**PROBE_ENV, **ENTRIES[a.entry].get("env", {})}
+
+    if (a.probe_shot or a.probe_idle) and test_build():
+        sys.stderr.write("uiprobe: target/debug/baaz is a test build (cargo test leaves one); "
+                         "touch crates/baaz/src/main.rs, run `cargo build -p baaz` and rerun\n")
+        return 1
 
     if a.probe_shot:
         over = pointer_over_capture()
