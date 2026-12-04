@@ -177,7 +177,35 @@ fn strip_markdown(line: &str) -> String {
             break;
         }
     }
-    text.replace("**", "").replace("__", "").replace('`', "").trim().to_owned()
+    links_as_words(&text).replace("**", "").replace("__", "").replace('`', "").trim().to_owned()
+}
+
+/// `[words](address)` and `![words](address)` as their words alone.
+fn links_as_words(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let tail = &rest[open + 1..];
+        let link = tail.find("](").and_then(|close| {
+            let after = &tail[close + 2..];
+            let end = after.find(')')?;
+            (!tail[..close].contains('[')).then(|| (&tail[..close], &after[end + 1..]))
+        });
+        match link {
+            Some((words, after)) => {
+                let before = &rest[..open];
+                out.push_str(before.strip_suffix('!').unwrap_or(before));
+                out.push_str(words);
+                rest = after;
+            }
+            None => {
+                out.push_str(&rest[..=open]);
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `1. ` and `1) ` lose their number; `2026-09-16` keeps it.
@@ -221,6 +249,8 @@ mod tests {
         assert_eq!(excerpt_line("- [x] fixed the **flaky** test"), Some("fixed the flaky test".into()));
         assert_eq!(excerpt_line("1. `cargo test` passes"), Some("cargo test passes".into()));
         assert_eq!(excerpt_line("2026-09-16 release notes"), Some("2026-09-16 release notes".into()));
+        assert_eq!(excerpt_line("**[Download the PNG](/Users/a/b.png)** and [x] [two](u)"), Some("Download the PNG and [x] two".into()));
+        assert_eq!(excerpt_line("![poster](p.png) is ready"), Some("poster is ready".into()));
     }
 
     #[test]

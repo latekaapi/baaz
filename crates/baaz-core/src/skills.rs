@@ -458,9 +458,11 @@ const POLL: std::time::Duration = std::time::Duration::from_millis(50);
 /// The `muse skills …` [`Command`]: a pure builder — no process spawned
 /// — so tests assert the scrub on the built command via `get_envs`. The
 /// inherited desktop-agent env is scrubbed per-`Command` (see
-/// [`provider::child_env`]); nothing else is redirected.
+/// [`provider::child_env`]), and `program` is found on the login `PATH`
+/// ([`provider::env_path::tool`]: opened from the Dock, Baaz's own has no
+/// `muse`, F-362); nothing else is redirected.
 fn cli_command(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> Command {
-    let mut command = Command::new(program);
+    let mut command = provider::env_path::tool(program);
     command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(
         std::process::Stdio::piped(),
     );
@@ -484,12 +486,27 @@ fn run_cli(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> Optio
     if !is_stand_in(program) {
         return None;
     }
-    let mut child = cli_command(program, args, dir).spawn().ok()?;
+    let mut child = cli_command(program, args, dir)
+        .spawn()
+        .inspect_err(|error| crate::baaz_log!("`{program} skills` did not start: {error}"))
+        .ok()?;
+    // Read while it runs: a long list fills a pipe nobody empties, and the
+    // command then never ends.
+    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+    let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as _));
     let deadline = std::time::Instant::now() + TIMEOUT;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            // Exited: `wait_with_output` now only drains the pipe.
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(None) => {
                 // Over the deadline. Kill it and reap it, so no `muse`
@@ -501,13 +518,13 @@ fn run_cli(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> Optio
             }
             Err(_) => return None,
         }
-    }
-    let output = child.wait_with_output().ok()?;
-    if !output.status.success() {
-        crate::baaz_log!("`{program} skills {}` failed: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&output.stderr).trim());
+    };
+    if !status.success() {
+        let stderr = stderr.join().unwrap_or_default();
+        crate::baaz_log!("`{program} skills {}` failed: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&stderr).trim());
         return None;
     }
-    Some(output.stdout)
+    stdout.join().ok()
 }
 
 /// Whether `program` is a test's stand-in: a file under the temp dir, never
@@ -536,7 +553,7 @@ pub fn list_catalog(program: &str, root: &str) -> SkillsCatalog {
             project_root: root.to_owned(),
             rows: Vec::new(),
             overridden: Vec::new(),
-            errors: vec!["`muse skills list` did not answer. Try again.".to_owned()],
+            errors: vec!["Muse did not list its skills. Try again.".to_owned()],
         };
     };
     match serde_json::from_slice::<serde_json::Value>(&stdout) {
@@ -559,7 +576,7 @@ pub fn set_activation(program: &str, root: &str, id: &str, scope: &str, activati
     let root_path = std::path::Path::new(root);
     match run_cli(program, &args, Some(root_path)) {
         Some(_) => Ok(()),
-        None => Err("`muse skills` did not answer. Try again.".to_owned()),
+        None => Err("Muse did not answer. Try again.".to_owned()),
     }
 }
 
@@ -578,7 +595,7 @@ pub fn validate_skill(program: &str, dir: &std::path::Path) -> Result<String, St
                 .unwrap_or("valid");
             Ok(format!("Validate: {detail}"))
         }
-        None => Err("`muse skills validate` did not answer.".to_owned()),
+        None => Err("Muse did not check the skill. Try again.".to_owned()),
     }
 }
 
@@ -918,7 +935,7 @@ pub fn import_status(name: &str, source_path: &str, catalog: &SkillsCatalog) -> 
 pub fn import_dry_run(program: &str, source: ImportSource) -> Result<Vec<ImportCandidate>, String> {
     let from = source.arg().to_owned();
     let args = ["skills", "import", "--from", from.as_str(), "--dry-run", "--json"];
-    let stdout = run_cli(program, &args, None).ok_or_else(|| "`muse skills import --dry-run` did not answer. Try again.".to_owned())?;
+    let stdout = run_cli(program, &args, None).ok_or_else(|| "Muse did not say what it can import. Try again.".to_owned())?;
     parse_dry_run(&stdout)
 }
 
@@ -964,7 +981,7 @@ pub fn install_skill_dir(program: &str, dir: &std::path::Path, force: bool) -> R
     }
     owned.push("--json".to_owned());
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
-    run_cli(program, &args, None).map(|_| ()).ok_or_else(|| "`muse skills install` did not answer. Try again.".to_owned())
+    run_cli(program, &args, None).map(|_| ()).ok_or_else(|| "Muse did not add the skill. Try again.".to_owned())
 }
 
 /// Import every candidate from a source: `import --from <src> --json` (D61).
@@ -974,7 +991,7 @@ pub fn import_source(program: &str, source: ImportSource) -> Result<(), String> 
     let from = source.arg();
     run_cli(program, &["skills", "import", "--from", from, "--json"], None)
         .map(|_| ())
-        .ok_or_else(|| "`muse skills import` did not answer. Try again.".to_owned())
+        .ok_or_else(|| "Muse did not import the skills. Try again.".to_owned())
 }
 
 /// Remove a personal skill: `uninstall <id> --json` (D62). Import and
@@ -983,7 +1000,7 @@ pub fn import_source(program: &str, source: ImportSource) -> Result<(), String> 
 pub fn uninstall_skill(program: &str, id: &str) -> Result<(), String> {
     run_cli(program, &["skills", "uninstall", id, "--json"], None)
         .map(|_| ())
-        .ok_or_else(|| "`muse skills uninstall` did not answer. Try again.".to_owned())
+        .ok_or_else(|| "Muse did not remove the skill. Try again.".to_owned())
 }
 
 /// A virtual skill's read-only SKILL.md preview (D60, K2 gap): `inspect
@@ -1064,6 +1081,9 @@ mod tests {
         let program = script.to_string_lossy().into_owned();
         assert!(is_stand_in(&program));
         assert_eq!(run_cli(&program, &[], None).as_deref(), Some(&b"{}\n"[..]));
+        // F-362: more than a pipe holds (64 KB) still ends.
+        std::fs::write(&script, "#!/bin/sh\nhead -c 300000 /dev/zero\n").expect("stand-in");
+        assert_eq!(run_cli(&program, &[], None).map(|out| out.len()), Some(300_000));
         let _ = std::fs::remove_dir_all(dir);
     }
 

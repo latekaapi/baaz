@@ -417,7 +417,7 @@ impl Harness {
                     self.set_dialog(
                         cx,
                         crate::overlays::Dialog {
-                            title: format!("Delete \"{name}\"?"),
+                            title: format!("Delete “{name}”?"),
                             detail: format!("Its {space_tabs} tab{} close and its folders go with it.", if space_tabs == 1 { "" } else { "s" }),
                             kind: aui::overlay::DialogKind::Warning,
                             primary: "Delete space",

@@ -364,7 +364,7 @@ impl Harness {
             .map(|e| e.label.clone())
             .unwrap_or_else(|| sidebar::UNNAMED.to_owned());
         self.set_dialog(cx, Dialog {
-            title: format!("Archive \"{label}\"?"),
+            title: format!("Archive “{label}”?"),
             detail: "Archived sessions stay on disk; Settings › Archived brings them back.".into(),
             kind: DialogKind::Warning,
             primary: "Archive",
@@ -439,7 +439,7 @@ impl Harness {
         self.push_undo(
             UndoBatch::Archived(members),
             "Session archived".to_owned(),
-            "It is still on disk; bring it back from Settings › Archived.".to_owned(),
+            "Settings › Archived brings it back.".to_owned(),
             cx,
         );
         // The newest remaining visible session opens in place of the archived
