@@ -611,6 +611,9 @@ pub enum SessionEvent {
         /// The lane session whose cards moved.
         session_id: String,
     },
+    /// A turn began that nobody sent here: a goal's next step, or the agent
+    /// waking for its worker. The row starts working with it.
+    TurnBegan { session_id: String },
     /// The running turn's reply is whole and the provider is only doing
     /// its own bookkeeping now (Muse's memory-reminder tail): the turn
     /// reads finished. The application re-reads the row, so it stops
@@ -2719,6 +2722,7 @@ impl SessionView {
     }
 
     /// The composer's words, with any a refused send is handing back.
+    #[cfg(test)]
     pub(crate) fn unsent_words(&self, cx: &gpui::App) -> String {
         let draft = self.draft_text(cx);
         if draft.trim().is_empty() { self.rt(cx).pending_prompt.clone().unwrap_or_default() } else { draft }

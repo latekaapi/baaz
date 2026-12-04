@@ -171,6 +171,7 @@ impl Harness {
             // The row's change notifies the list (`invalidate_row`); the
             // view redraws on the runtime's own event for the same change.
             SessionEvent::ReplyComplete { session_id } => self.sync_row_live(session_id, false, cx),
+            SessionEvent::TurnBegan { session_id } => self.sync_row_live(session_id, true, cx),
             SessionEvent::ProviderApprovalsChanged { session_id } => {
                 self.sync_row_live(session_id, false, cx);
                 // docs/90 1.6: a worker's card or tap reaches its lead's row.

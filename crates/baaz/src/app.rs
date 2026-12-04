@@ -9381,12 +9381,13 @@ mod tests {
             baaz.update(cx, |h, cx| {
                 h.session_list.update(cx, |list, _| list.sessions.push(idle_row("s-1")));
                 let view = h.active.clone().expect("a session is open");
+                h.registry.resubscribe(Some(&view), cx);
                 view.update(cx, |view, cx| {
                     view.runtime().clone().update(cx, |rt, cx| rt.apply(crate::session::wire_note("turn/started", "s-1", serde_json::json!({"turnId": "t-1"})), cx));
                 });
-                h.sync_row_live("s-1", true, cx);
             })
         });
+        // Nothing was sent here: the turn's own start moves the row (F-373).
         assert!(
             vc.update(|_, cx| baaz.read(cx).session_list.read(cx).sessions.iter().any(|e| e.id == "s-1" && e.running)),
             "the started turn arms the row"

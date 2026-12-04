@@ -531,19 +531,13 @@ impl Harness {
         let Some(before) = self.session_list.read(cx).sessions.iter().find(|entry| entry.id == session_id).cloned() else {
             return;
         };
-        // The open view applies its lane's events before the row syncs:
-        // when it declined a re-delivered start for a turn it
-        // already saw complete, the row declines it too instead of
-        // manufacturing a fresh `Working · now` (item 3). A session with no
-        // open view keeps the wire's word.
-        let mut started_running = started;
-        if started {
-            if let Some(view) = self.active.clone() {
-                if view.read(cx).rt(cx).session_id == session_id && !view.read(cx).rt(cx).working() {
-                    started_running = false;
-                }
-            }
-        }
+        // The runtime applies its lane's events before the row syncs: when
+        // it declined a re-delivered start for a turn it already saw
+        // complete, the row declines it too instead of manufacturing a fresh
+        // `Working · now` (item 3). A session with no runtime keeps the
+        // wire's word.
+        let settled = started && self.registry.find_runtime(self.active.as_ref(), session_id, cx).is_some_and(|runtime| !runtime.read(cx).working());
+        let started_running = started && !settled;
         // The live runtime applies its lane's events before the row syncs:
         // a parked (or view-less) runtime's fold is as current as the
         // open one's, so its row re-reads it the same way (B3b).

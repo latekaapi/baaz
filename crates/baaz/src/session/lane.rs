@@ -761,6 +761,7 @@ impl SessionRuntime {
                 if session_id != self.session_id || self.completed_turns.contains(&turn_id) {
                     return;
                 }
+                self.say_turn_began(cx);
                 self.checkpoint_turn_started(&turn_id, cx);
                 self.running = Some(super::Running { turn_id, started: crate::clock::now_instant() });
                 self.submitting = false;
@@ -1237,6 +1238,7 @@ impl SessionRuntime {
                         // itself, so the part never takes `running`.
                         if !self.completed_turns.contains(id) && !id.contains(STEER_PART_MARK) && !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
                             if !over.contains(id.as_str()) {
+                                self.say_turn_began(cx);
                                 self.checkpoint_turn_started(id, cx);
                             }
                             self.running = Some(super::Running {
@@ -1773,6 +1775,15 @@ impl SessionRuntime {
         }
         if bound {
             crate::sent::bind_turn(&self.provider_id, &self.session_id, bubble, turn);
+        }
+    }
+
+    /// Tell the list when a turn begins over an idle session. A turn the
+    /// person sent is already working by then; one the agent starts itself
+    /// has no send to move its row (F-373).
+    fn say_turn_began(&self, cx: &mut Context<Self>) {
+        if !self.working() {
+            cx.emit(super::SessionEvent::TurnBegan { session_id: self.session_id.clone() });
         }
     }
 
