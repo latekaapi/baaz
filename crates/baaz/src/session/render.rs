@@ -2217,7 +2217,7 @@ fn status_phase_for_blocks(blocks: &[Block]) -> Option<String> {
         return Some("Waiting for your answer…".to_owned());
     }
     if let Some(word) = blocks.iter().find_map(Self::running_tool_word) {
-        return Some(format!("Running {word}…"));
+        return Some(format!("{word}…"));
     }
     if blocks
         .iter()
@@ -2228,21 +2228,22 @@ fn status_phase_for_blocks(blocks: &[Block]) -> Option<String> {
     None
 }
 
-/// The family word of the first still-running call in `block`, if any: the
-/// fold's own kind, never a guessed activity. A group with more than one
+/// What the first still-running call in `block` is, if any: "Running
+/// command" from the fold's own kind, or the words of Baaz's own tool
+/// ("Taking a screenshot"), never a guessed activity. A group with more than one
 /// call in flight reads as tools.
 fn running_tool_word(block: &Block) -> Option<String> {
     use aui_protocol::{ActivityState, ToolStatus};
     let open = |status: &ToolStatus| matches!(status, ToolStatus::Pending | ToolStatus::Running);
     match block {
-        Block::ToolCall { kind, status, .. } if open(status) => Some(Self::tool_word(kind).to_owned()),
+        Block::ToolCall { kind, status, .. } if open(status) => Some(block.as_tool_call().map_or_else(|| format!("Running {}", Self::tool_word(kind)), |call| Self::running_words(&call))),
         Block::ToolGroup { calls, state, .. }
             if *state == ActivityState::Working || calls.iter().any(|call| open(&call.status)) =>
         {
             let mut running = calls.iter().filter(|call| open(&call.status));
             match (running.next(), running.next()) {
-                (Some(call), None) => Some(Self::tool_word(&call.kind).to_owned()),
-                _ => Some("tools".to_owned()),
+                (Some(call), None) => Some(Self::running_words(call)),
+                _ => Some("Running tools".to_owned()),
             }
         }
         _ => None,
@@ -2261,6 +2262,12 @@ fn child_failure_words(kind: crate::provider_status::FailureKind, label: &str) -
         other => other.sentence(label),
     };
     (lead, tail)
+}
+
+/// A running call in words: Baaz's own tool by what it does, any other by
+/// its family.
+fn running_words(call: &aui_protocol::ToolCall) -> String {
+    crate::tool_words::own_tool_words(call).map_or_else(|| format!("Running {}", Self::tool_word(&call.kind)), |(verb, _)| verb)
 }
 
 /// One calm word for a tool family, from the fold's kind. An MCP tool keeps

@@ -4686,7 +4686,11 @@ impl Harness {
                 div()
                     .text_role(aui_tokens::TextRole::Body)
                     .text_color(p.fg_muted)
-                    .child("Pick a session on the left, or \u{2318}N to start one."),
+                    .child(if self.visible_sessions(cx).is_empty() {
+                        "\u{2318}N starts your first session here."
+                    } else {
+                        "Pick a session on the left, or \u{2318}N to start one."
+                    }),
             )
             .child(
                 div()

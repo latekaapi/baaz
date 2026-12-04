@@ -265,6 +265,9 @@ pub fn compaction_text(before: u64, after: Option<u64>) -> String {
         }
     }
     match after {
+        // Nothing came off that shows at this length: "21k → 21k" says less
+        // than the one figure.
+        Some(after) if short(after) == short(before) => format!("Context compacted \u{b7} {}", short(after)),
         Some(after) => format!("Context compacted \u{b7} {} \u{2192} {}", short(before), short(after)),
         None => format!("Context compacted \u{b7} {} before", short(before)),
     }
@@ -277,6 +280,7 @@ mod compaction_text_tests {
         assert_eq!(super::compaction_text(29_177, Some(1_867)), "Context compacted \u{b7} 29k \u{2192} 1.9k");
         assert_eq!(super::compaction_text(412_000, Some(38_000)), "Context compacted \u{b7} 412k \u{2192} 38k");
         assert_eq!(super::compaction_text(1_200_000, None), "Context compacted \u{b7} 1.2M before");
+        assert_eq!(super::compaction_text(21_310, Some(21_120)), "Context compacted \u{b7} 21k");
         assert_eq!(super::compaction_text(512, Some(90)), "Context compacted \u{b7} 512 \u{2192} 90");
     }
 }
