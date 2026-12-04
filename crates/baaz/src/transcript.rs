@@ -2030,7 +2030,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
                         let marks = folds.find_marks.get(&key).cloned();
                         text_card(ElementId::from(SharedString::from(key.clone())), id, &result, false, last, library_meta, *timestamp, folds, marks)
                     }
-                    None => block(&key, id, b, last, answer.is_some(), library_meta, *timestamp, folds, cx),
+                    None => block(&key, id, b, last, words_follow(blocks, index), library_meta, *timestamp, folds, cx),
                 };
                 div().w_full().relative().top(reveal.offset_y).opacity(reveal.opacity).child(body).into_any_element()
             };
@@ -2208,6 +2208,14 @@ pub(crate) fn generic_header<'a>(kind: &'a str, status: &'a str) -> (std::borrow
     }
 }
 
+/// Whether the agent said anything after the block at `index`. Once true it
+/// stays true while the turn grows, so a failed card closes once: the turn's
+/// answer comes and goes as words and calls alternate, and the cards flipped
+/// with it (F-389).
+fn words_follow(blocks: &[Block], index: usize) -> bool {
+    blocks[index..].iter().skip(1).any(|block| matches!(block, Block::Text { text, .. } if !text.trim().is_empty()))
+}
+
 /// One block of an assistant turn.
 ///
 /// `last` and `meta` exist for one reason: the per-turn token footer belongs
@@ -2215,8 +2223,8 @@ pub(crate) fn generic_header<'a>(kind: &'a str, status: &'a str) -> (std::borrow
 /// the turn's closing text block is the one that carries the meta. `meta` is
 /// `None` on a silent turn, which gets Baaz's own footer row instead
 /// (see [`silent_footer_row`]): the library must not draw its own underneath.
-/// `answered` is a finished turn with its answer below: a failure it got past
-/// keeps its line and starts closed (docs/90 F-279).
+/// `answered` is a block with words of the agent's below it: a failure it
+/// got past keeps its line and starts closed (docs/90 F-279).
 /// `timestamp` is the turn's wire time, carried so the closing block can sign
 /// off with the same age caption the user bubble draws.
 #[allow(clippy::too_many_arguments)]
@@ -4133,6 +4141,18 @@ mod tests {
         let mut call = shell_call("Ran", "exit 1");
         call.status = aui_protocol::ToolStatus::Error;
         Block::tool_call(call)
+    }
+
+    /// F-389: a failure closes when the agent goes on in words, and a call
+    /// after those words does not open it again.
+    #[test]
+    fn a_failed_card_closes_once() {
+        let words = || Block::Text { text: "Trying the other way.".to_owned(), streaming: false };
+        let blank = Block::Text { text: " ".to_owned(), streaming: true };
+        assert!(!words_follow(&[words(), failed_call()], 1));
+        assert!(!words_follow(&[failed_call(), failed_call(), blank], 0));
+        assert!(words_follow(&[failed_call(), words()], 0));
+        assert!(words_follow(&[failed_call(), words(), read_call("a.rs")], 0));
     }
 
     fn mixed_turn() -> Turn {

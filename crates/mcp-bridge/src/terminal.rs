@@ -104,7 +104,9 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             terminal, for long-running or interactive commands, or anything the user should watch; \
             use the shell tool for quick captured checks. `tab` is auto (the idle active tab, else \
             a new agent tab), new, or a tab id. `wait: exit` waits for the command (a timeout leaves \
-            it running; follow with terminal_read); `wait: none` returns at once."
+            it running; follow with terminal_read); `wait: none` returns once it has started. The \
+            person may have to allow the command first: while the call runs, wait for it — don't \
+            start the command another way."
                 .to_owned(),
             json!({"type": "object", "required": ["command"], "properties": {
                 "command": {"type": "string"},
