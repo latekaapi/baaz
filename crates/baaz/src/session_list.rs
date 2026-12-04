@@ -553,6 +553,7 @@ impl SessionList {
         }
         let at = std::time::Instant::now();
         let was_boot = !self.sessions_loaded || !self.index_loaded;
+        let waiting_only = crate::attention::Notifier::filter_on(cx);
         // docs/85 14.9: a worker whose lead is listed sits under that lead,
         // never in a group of its own, so it is kept out of the grouping
         // (a project's five recent rows were being spent on rows that then
@@ -562,7 +563,12 @@ impl SessionList {
         let grouping = match Self::effective_group_by(cx) {
             crate::layout::GroupBy::Date => sidebar::grouping_at(rows, now),
             crate::layout::GroupBy::Project if self.index_loaded => {
-                let closed: HashSet<String> = crate::layout::Layout::get(cx).closed_groups.iter().cloned().collect();
+                // What waits on the person shows in a folded project too.
+                let closed: HashSet<String> = if waiting_only {
+                    HashSet::new()
+                } else {
+                    crate::layout::Layout::get(cx).closed_groups.iter().cloned().collect()
+                };
                 let expanded: HashSet<String> =
                     crate::layout::Layout::get(cx).expanded_groups.iter().cloned().collect();
                 let active = facts.active.as_deref();
@@ -600,7 +606,11 @@ impl SessionList {
         // sidebar lists pinned rows in their own section (D3).
         let workers: Vec<_> = workers.into_iter().map(|e| sidebar::SessionRow::summary(e, now)).collect();
         let grouping = sidebar::nest_workers(grouping, &self.worker_leads, workers);
-        let (grouping, pinned) = sidebar::lift_pinned(grouping);
+        let (mut grouping, pinned) = sidebar::lift_pinned(grouping);
+        // F-396: the "Needs you" filter lists no project with nothing in it.
+        if let (true, sidebar::Grouping::Project(groups)) = (waiting_only, &mut grouping) {
+            groups.retain(|group| !group.sessions.is_empty());
+        }
         let grouping = Rc::new(grouping);
         crate::log::boot_mark(&format!(
             "grouping-built rows={} boot={} in={}ms",

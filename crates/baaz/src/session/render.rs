@@ -2524,9 +2524,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             return None;
         }
         let detail = match (approvals, questions) {
-            (a, 0) => format!("{a} approval{} above.", plural(a)),
-            (0, q) => format!("{q} question{} above.", plural(q)),
-            (a, q) => format!("{a} approval{} and {q} question{} above.", plural(a), plural(q)),
+            (a, 0) => format!("{a} approval{} below.", plural(a)),
+            (0, q) => format!("{q} question{} below.", plural(q)),
+            (a, q) => format!("{a} approval{} and {q} question{} below.", plural(a), plural(q)),
         };
         let jump = cx.listener(|this: &mut Self, _: &(), _, cx| {
             this.list_state.scroll_to_end();

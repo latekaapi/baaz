@@ -485,6 +485,9 @@ struct RunningJob {
     /// The named tab's page was asleep: the harness's answer to the wake,
     /// and when its page came up (F-273).
     waking: Option<(mpsc::Receiver<String>, Option<Instant>)>,
+    /// It opens a page: it waits for the session's own, and never runs on
+    /// the lead's one a worker without a page reads (F-392).
+    opens: bool,
 }
 
 /// How long a woken page gets before its first call when it says it is not
@@ -2063,6 +2066,7 @@ impl TerminalService {
             in_flight: None,
             asking: None,
             waking: None,
+            opens: false,
         });
     }
 
@@ -2225,6 +2229,7 @@ impl TerminalService {
             in_flight: None,
             asking: None,
             waking: None,
+            opens: false,
         });
     }
 
@@ -2307,7 +2312,12 @@ impl TerminalService {
             Err(error) => send(&running.reply, &running.id, false, json!({"error": error})),
         };
         if running.view.is_none() {
-            match self.page_for(&running.session, running.tab) {
+            let page = if running.opens && self.borrowed_page(&running.session, running.tab).is_some() {
+                Ok(None)
+            } else {
+                self.page_for(&running.session, running.tab)
+            };
+            match page {
                 // A page that was just woken loads before it is read.
                 Ok(Some(view)) if running.waking.is_some() => {
                     let since = running.waking.as_mut().map(|(_, up)| up.get_or_insert(now).elapsed()).unwrap_or_default();
@@ -2509,7 +2519,10 @@ impl TerminalService {
         };
         // docs/90 2.8: a worker reads its lead's page; acting there is the
         // lead's (and the person's) — refused before anything runs.
-        if tool != "browser_navigate" && !read_only_tool(tool) && self.borrowed_page(session, tab).is_some() {
+        // Opening a page without naming a tab gives it one of its own.
+        let opens = tool == "browser_navigate" && tab.is_none();
+        let borrowed = self.borrowed_page(session, tab).is_some();
+        if !opens && !read_only_tool(tool) && borrowed {
             let whose = match tab {
                 Some(tab) => format!("tab {tab} is your lead's"),
                 None => "the page you see is your lead's (you have none of your own)".to_owned(),
@@ -2554,7 +2567,7 @@ impl TerminalService {
                 }
             }
         }
-        if !read_only_tool(tool) {
+        if !read_only_tool(tool) && !borrowed {
             if let Ok(Some(page)) = self.page_for(session, tab) {
                 page.update(cx, |page, cx| page.end_annotate(cx));
             }
@@ -2562,6 +2575,7 @@ impl TerminalService {
         self.start_job(session, tab, label, job_id, reply, start);
         if let Some(job) = self.jobs.borrow_mut().last_mut() {
             job.waking = waking;
+            job.opens = opens;
         }
     }
 }
@@ -4099,7 +4113,7 @@ mod tests {
     #[gpui::test]
     fn a_worker_reads_its_leads_page_and_never_acts_on_it(cx: &mut gpui::TestAppContext) {
         let (fx, lead_page) = scripted_fixture(cx, "lead", "http://localhost:5173/");
-        fx.service.register_tab_page("lead", 4, lead_page);
+        fx.service.register_tab_page("lead", 4, lead_page.clone());
         fx.service.register_session("worker", fx.root.clone());
         fx.service.register_session("stranger", fx.root.clone());
         let before = err_text(&bcall(cx, &fx, "worker", "browser_read", json!({})));
@@ -4113,8 +4127,34 @@ mod tests {
         }
         let stranger = err_text(&bcall(cx, &fx, "stranger", "browser_read", json!({})));
         assert!(stranger.contains("no browser for this session yet"), "only its own lead's: {stranger}");
+        // F-392: the page it opens is its own, never its lead's.
+        let refused = err_text(&bcall(cx, &fx, "worker", "browser_navigate", json!({"tab": 4, "url": "https://own.example/"})));
+        assert!(refused.contains("your lead's"), "{refused}");
         let own = cx.new(|cx| WebviewState::new(Box::new(scripted_page("https://own.example/")), cx));
-        fx.service.register_browser("worker", own);
+        let asked = Arc::new(AtomicBool::new(false));
+        {
+            let asked = asked.clone();
+            fx.service.set_browser_open_hook(move |_, _: String| asked.store(true, Ordering::Relaxed));
+        }
+        let _opening = bsend(&fx, "worker", "browser_navigate", json!({"url": "https://own.example/"}));
+        for _ in 0..200 {
+            cx.update(|cx| fx.service.drain(cx));
+            if asked.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..5 {
+            cx.update(|cx| fx.service.drain(cx));
+        }
+        assert!(fx.service.jobs.borrow().iter().any(|job| job.opens && job.view.is_none()), "it waits for a page of its own");
+        fx.service.register_browser("worker", own.clone());
+        cx.update(|cx| fx.service.drain(cx));
+        assert!(
+            !fx.service.jobs.borrow().iter().any(|job| job.view.as_ref() == Some(&lead_page)),
+            "and never runs on its lead's"
+        );
+        assert!(fx.service.jobs.borrow().iter().all(|job| job.view.as_ref() == Some(&own)), "but on that one");
         assert_eq!(result(&bcall(cx, &fx, "worker", "browser_read", json!({})))["url"], "https://own.example/", "its own page wins");
         fx.service.unregister_browser("worker");
         fx.service.set_worker_lead("worker", None);

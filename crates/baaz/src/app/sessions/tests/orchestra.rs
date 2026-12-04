@@ -1059,6 +1059,17 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
         assert_eq!(harness.active.as_ref().unwrap().read(cx).rt(cx).session_id, lead, "the person stays on the lead");
     });
     assert!(live(vc), "its view is live again while it shows");
+    // F-393: the worker covers the screen it opened on. That screen's toggle
+    // is not lit, and shows the screen instead of closing the pane.
+    vc.update(|_, cx| {
+        let kind = crate::layout::right_kind(crate::layout::Layout::get(cx));
+        baaz.update(cx, |h, cx| h.pane_toggle_click(kind, cx));
+    });
+    settle(vc);
+    vc.update(|_, cx| {
+        assert!(crate::layout::Layout::get(cx).right_open, "the pane stays open");
+        assert!(baaz.read(cx).right_pane.read(cx).worker.is_none(), "on the screen itself");
+    });
     cleanup(&root, state);
 }
 

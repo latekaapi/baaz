@@ -1057,7 +1057,7 @@ impl Folded {
     /// docs/90 11.4 (F-015, F-108): the agent spoke again — a new thinking
     /// trace or message filed under `key` — so every command above it has
     /// given it its result: one the server still holds open is done, and an
-    /// allowed card still "Approving…" was allowed. Other calls keep their
+    /// allowed card still "Allowed, running…" was allowed. Other calls keep their
     /// own word (a sub-agent really can work on beside its parent).
     fn settle_returned_calls(&mut self, turn_id: &str, key: &str) {
         let open = |call: &ToolCall| {
@@ -4644,7 +4644,7 @@ mod tests {
     }
 
     /// docs/90 11.9 (F-108 addendum): an allowed card whose command's answer
-    /// the agent is already talking about never keeps "Approving…".
+    /// the agent is already talking about never keeps "Allowed, running…".
     #[test]
     fn an_approving_card_settles_when_the_agent_speaks_again() {
         let mut fold = MuseFold::new();

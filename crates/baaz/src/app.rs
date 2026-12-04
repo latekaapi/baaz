@@ -2443,7 +2443,7 @@ impl Harness {
     /// another), and the lit toggle closes it. With no tab row in Sessions
     /// (owner 2026-11-27) these are how a screen is picked.
     fn pane_toggles(&self, cx: &mut Context<Self>) -> AnyElement {
-        let open = crate::layout::Layout::get(cx).right_open && !self.settings_open(cx);
+        let open = crate::layout::Layout::get(cx).right_open && !self.settings_open(cx) && !self.right_shows_worker(cx);
         let shown = layout::right_kind(crate::layout::Layout::get(cx));
         let mut row = h_flex().flex_none().items_center().gap(px(ROW_GAP));
         for (kind, id) in [
@@ -2466,10 +2466,16 @@ impl Harness {
         row.into_any_element()
     }
 
+    /// Whether a worker stands in the side pane, over the screen it opened
+    /// on: no toggle is lit then, and a click on any goes to its screen.
+    fn right_shows_worker(&self, cx: &App) -> bool {
+        self.right_pane.read(cx).worker.is_some()
+    }
+
     /// A pane toggle's click: the lit one closes the pane; any other opens
     /// the pane on its screen.
     pub(crate) fn pane_toggle_click(&mut self, kind: layout::RightKind, cx: &mut Context<Self>) {
-        let lit = crate::layout::Layout::get(cx).right_open && layout::right_kind(crate::layout::Layout::get(cx)) == kind;
+        let lit = crate::layout::Layout::get(cx).right_open && layout::right_kind(crate::layout::Layout::get(cx)) == kind && !self.right_shows_worker(cx);
         if lit {
             self.toggle_right(cx);
         } else {

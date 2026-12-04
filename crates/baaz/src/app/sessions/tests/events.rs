@@ -297,6 +297,12 @@ fn jump_to_next_waiting_cycles_in_order(cx: &mut gpui::TestAppContext) {
         ids
     });
     assert!(drawn.iter().all(|id| id == "w-new" || id == "w-old"), "only waiting rows: {drawn:?}");
+    // F-396: nor a project heading with nothing under it.
+    vc.update(|_, cx| {
+        if let aui::nav::Grouping::Project(groups) = baaz.read(cx).sidebar_grouping(cx).as_ref() {
+            assert!(groups.iter().all(|group| !group.sessions.is_empty()), "no empty project");
+        }
+    });
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.toggle_needs_you_filter(cx)));
     lane_restore(state);
 }
