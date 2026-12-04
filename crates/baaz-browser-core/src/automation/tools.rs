@@ -797,7 +797,7 @@ pub async fn screenshot(ctx: Ctx, params: Value) -> Result<Value, String> {
     // Downscaled to SHOT_LONG_EDGE (docs/85 10.6): a Retina viewport is
     // ~2,560 px across and costs the model several times the tokens for
     // detail it does not use.
-    let (data, width) = match downscale_png(captured, long_edge) {
+    let (data, width) = match fit_png(captured, long_edge) {
         Some((data, width)) => (data, Some(width)),
         None => (captured.to_owned(), png_width(captured)),
     };
@@ -859,17 +859,27 @@ const FULL_SHOT_LONG_EDGE: u32 = 2000;
 /// How tall a whole-page screenshot is at most, in page widths.
 const FULL_SHOT_RATIO: f64 = 2.5;
 
-/// A base64 PNG shrunk so its longest edge is at most `long_edge`, and its
-/// new width. `None` when it is already small enough or does not decode.
-pub fn downscale_png(data: &str, long_edge: u32) -> Option<(String, u32)> {
+/// A base64 PNG as an agent gets it, and its width: its longest edge at most
+/// `long_edge`, and white where the page has no background of its own, as a
+/// person sees it (a full page came see-through, and its black text unreadable,
+/// F-398). `None` when it already is both, or does not decode.
+pub fn fit_png(data: &str, long_edge: u32) -> Option<(String, u32)> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
     let (width, height) = (image.width(), image.height());
-    if width.max(height) <= long_edge {
+    let see_through = image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel[3] < 255);
+    if width.max(height) <= long_edge && !see_through {
         return None;
     }
-    let scale = f64::from(long_edge) / f64::from(width.max(height));
+    let image = if see_through {
+        let mut ground = image::RgbaImage::from_pixel(width, height, image::Rgba([255; 4]));
+        image::imageops::overlay(&mut ground, &image.to_rgba8(), 0, 0);
+        image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(ground).to_rgb8())
+    } else {
+        image
+    };
+    let scale = (f64::from(long_edge) / f64::from(width.max(height))).min(1.0);
     let (new_w, new_h) = (((f64::from(width) * scale).round() as u32).max(1), ((f64::from(height) * scale).round() as u32).max(1));
     let small = image.resize_exact(new_w, new_h, image::imageops::FilterType::Triangle);
     let mut out = std::io::Cursor::new(Vec::new());
@@ -1168,6 +1178,25 @@ mod tests {
 
     /// docs/90 11.8 (F-117): a fetch another site refuses says so, and what
     /// to do instead; on the page's own site the real failure stands.
+    /// F-398: a page with no background of its own is white in its picture.
+    #[test]
+    fn a_see_through_picture_gets_a_white_ground() {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::STANDARD;
+        let png = |fill: image::Rgba<u8>| {
+            let mut page = image::RgbaImage::from_pixel(4, 2, fill);
+            page.put_pixel(0, 0, image::Rgba([0, 0, 0, 255]));
+            let mut out = std::io::Cursor::new(Vec::new());
+            page.write_to(&mut out, image::ImageFormat::Png).expect("writes");
+            engine.encode(out.into_inner())
+        };
+        let (fixed, width) = fit_png(&png(image::Rgba([0, 0, 0, 0])), 100).expect("it is redrawn");
+        let fixed = image::load_from_memory(&engine.decode(fixed).expect("base64")).expect("a picture").to_rgba8();
+        assert_eq!((width, fixed.height()), (4, 2), "at its own size");
+        assert_eq!((fixed.get_pixel(0, 0).0, fixed.get_pixel(3, 1).0), ([0, 0, 0, 255], [255; 4]));
+        assert!(fit_png(&png(image::Rgba([9, 9, 9, 255])), 100).is_none(), "one that is whole stays as it is");
+    }
+
     #[test]
     fn a_fetch_of_another_site_says_why_it_failed() {
         let failing = |method: &str, params: &Value| {
