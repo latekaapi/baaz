@@ -339,7 +339,8 @@ def baaz_run(repo, run_dir, prompt, provider, model, effort, timeout, log, codex
     steps = [f"setmodel:{model}"] + ([f"seteffort:{effort}"] if effort else []) + ["setmode:AllowAll", f"send:{prompt}", f"wait-idle:{timeout * 1000}"]
     wait_for_quiet(log)
     start = time.time()
-    p1 = subprocess.run([BAAZ, "--steps", ";".join(steps), "--screenshot", os.path.join(run_dir, "baaz-1.png"), "--screenshot-delay", "1500"],
+    # Named here: a draft's provider switch is not the default (docs/90 9.4).
+    p1 = subprocess.run([BAAZ, "--provider", WIRE[provider], "--steps", ";".join(steps), "--screenshot", os.path.join(run_dir, "baaz-1.png"), "--screenshot-delay", "1500"],
                         env=env, capture_output=True, text=True, timeout=timeout + 300, cwd=repo)
     wall = round(time.time() - start, 1)
     out = p1.stdout + p1.stderr
