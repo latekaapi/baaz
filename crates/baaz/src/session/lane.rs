@@ -7838,12 +7838,21 @@ mod tests {
             handle.received().iter().any(|command| matches!(command, provider::Command::InterruptTurn { .. })),
             "Stop stops the turn"
         );
+        let again = turn_id.clone();
         // A call Baaz answers (its tools) is not the provider's silence.
         let index = vc.update(|_, cx| view.read(cx).rt(cx).store.session().and_then(|s| s.turn(&turn_id)).map(|t| t.blocks().len() - 1)).expect("the call");
         let mcp = call(ToolKind::Mcp { server: "baaz".into(), tool: "task_wait".into() });
-        tx.unbounded_send(deltas(Delta::BlockUpdated { turn_id, block_index: index, block: mcp })).expect("open");
+        tx.unbounded_send(deltas(Delta::BlockUpdated { turn_id: again.clone(), block_index: index, block: mcp })).expect("open");
         vc.run_until_parked();
         assert!(row(vc, 121_000).is_none_or(|row| row.stop.is_none()));
+        // With nothing running, the provider owes the next words (F-374).
+        let done = match call(ToolKind::Shell) {
+            Block::ToolCall { id, kind, verb, target, body, .. } => Block::ToolCall { id, kind, verb, target, status: ToolStatus::Success, duration_ms: Some(1), body, diff_stat: None },
+            other => other,
+        };
+        tx.unbounded_send(deltas(Delta::BlockUpdated { turn_id: again, block_index: index, block: done })).expect("open");
+        vc.run_until_parked();
+        assert_eq!(row(vc, 121_000).expect("a stalled service").phase, "Waiting on Muse");
     }
 
     /// Owner 2026-10-30: a Muse reply that is whole reads as a finished

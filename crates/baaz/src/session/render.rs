@@ -2150,9 +2150,10 @@ impl SessionView {
         }
     }
 
-    /// docs/90 11.9 (F-147): how long the provider has said nothing while one
-    /// of its own calls has neither a result nor a question for the person —
-    /// a long command, or an approval the CLI parked on itself — once that
+    /// docs/90 11.9 (F-147): how long the provider has said nothing while the
+    /// next word is its own — one of its calls has neither a result nor a
+    /// question for the person (a long command, an approval the CLI parked
+    /// on itself), or nothing runs at all — once that
     /// passes [`SILENT_AFTER_MS`]. `None` while the person is the one waited
     /// on, and for a call Baaz itself answers (its tools, its terminal).
     fn waiting_on_provider(&self, cx: &gpui::App) -> Option<u64> {
@@ -2165,19 +2166,24 @@ impl SessionView {
         if silent_ms < SILENT_AFTER_MS {
             return None;
         }
-        let turn = self.live_cached_turn(cx)?;
-        let asks = turn.blocks().iter().any(|block| {
+        let blocks = self.live_cached_turn(cx).map(|turn| turn.blocks()).unwrap_or_default();
+        let asks = blocks.iter().any(|block| {
             matches!(block, Block::Approval { state: aui_protocol::ApprovalState::Pending, .. } | Block::Question { answer: None, .. })
         });
-        let open = |call: &aui_protocol::ToolCall| {
-            matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
-                && !matches!(call.kind, ToolKind::Mcp { .. } | ToolKind::Browser | ToolKind::SubAgent)
-                && !transcript::is_terminal_card(call)
+        let runs = |call: &aui_protocol::ToolCall| matches!(call.status, ToolStatus::Pending | ToolStatus::Running);
+        let ours = |call: &aui_protocol::ToolCall| {
+            matches!(call.kind, ToolKind::Mcp { .. } | ToolKind::Browser | ToolKind::SubAgent) || transcript::is_terminal_card(call)
         };
-        let waits = turn.blocks().iter().any(|block| match block {
-            Block::ToolGroup { calls, .. } => calls.iter().any(open),
-            other => other.as_tool_call().is_some_and(|call| open(&call)),
-        });
+        let running: Vec<bool> = blocks
+            .iter()
+            .flat_map(|block| match block {
+                Block::ToolGroup { calls, .. } => calls.iter().filter(|call| runs(call)).map(ours).collect::<Vec<_>>(),
+                other => other.as_tool_call().filter(runs).iter().map(ours).collect(),
+            })
+            .collect();
+        // With nothing running at all the provider owes the next words:
+        // its service can stall for minutes (F-374).
+        let waits = running.is_empty() || running.contains(&false);
         (waits && !asks).then_some(silent_ms as u64)
     }
 
