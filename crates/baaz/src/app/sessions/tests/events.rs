@@ -223,6 +223,25 @@ fn a_background_session_needing_you_posts_and_badges(cx: &mut gpui::TestAppConte
     // Nothing moved: nothing new.
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.check_attention(cx)));
     assert_eq!(vc.shown_system_notifications().len(), shown_before + 1);
+    // F-364: a row that changes in place (every live turn's way) is seen too.
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.record_turn_outcome("s-parked", false, None, cx);
+            let before = harness.session_list.update(cx, |list, _| {
+                let row = list.sessions.iter_mut().find(|e| e.id == "s-parked").expect("the row");
+                let before = row.clone();
+                row.attention.clear();
+                row.running = false;
+                before
+            });
+            harness.invalidate_row(&before, cx);
+            harness.check_attention(cx);
+        })
+    });
+    let shown = vc.shown_system_notifications();
+    assert_eq!(shown.len(), shown_before + 2, "the finish is announced");
+    assert_eq!(shown.last().expect("posted").body.as_ref(), "Finished");
+    assert_eq!(vc.update(|_, cx| crate::attention::Notifier::badge(cx)), Some(0), "the badge clears");
     lane_restore(state);
 }
 

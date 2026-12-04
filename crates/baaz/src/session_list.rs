@@ -134,6 +134,10 @@ pub(crate) struct SessionList {
     /// show-empty/archived flags. It is the key the list cache is
     /// validated against (findings `performance-5`, `support-2`).
     pub(crate) epoch: u64,
+    /// Bumped whenever a row's state may have moved: with every `epoch`,
+    /// and by a row changed in place, which keeps `epoch` (docs/90 F-364).
+    /// What notifications and the Dock badge look again by.
+    pub(crate) state_epoch: u64,
     /// docs/85 14.9: worker session → its lead's, so a worker's row nests
     /// under its lead (`sidebar::nest_workers`).
     pub(crate) worker_leads: std::collections::HashMap<String, String>,
@@ -245,6 +249,7 @@ impl SessionList {
         Self {
             sessions: Vec::new(),
             epoch: 0,
+            state_epoch: 0,
             worker_leads: Default::default(),
             branch_counts: Default::default(),
             cache: RefCell::new(ListCache::default()),
@@ -288,6 +293,7 @@ impl SessionList {
 
     pub(crate) fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.epoch = self.epoch.wrapping_add(1);
+        self.state_epoch = self.state_epoch.wrapping_add(1);
         Self::say(SessionListEvent::Changed, cx);
     }
 
@@ -320,6 +326,9 @@ impl SessionList {
         };
         if after == *before {
             return;
+        }
+        if after.session_state() != before.session_state() {
+            self.state_epoch = self.state_epoch.wrapping_add(1);
         }
         let structural = before.hidden != after.hidden
             || before.archived != after.archived

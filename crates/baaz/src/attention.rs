@@ -294,7 +294,7 @@ impl Harness {
     /// Look at every row's state and post what changed (see the module
     /// docs). Cheap when the list has not moved since the last look.
     pub(crate) fn check_attention(&mut self, cx: &mut Context<Self>) {
-        let epoch = self.session_list.read(cx).epoch;
+        let epoch = self.session_list.read(cx).state_epoch;
         let notifier = cx.default_global::<Notifier>();
         if notifier.epoch == Some(epoch) {
             return;
@@ -504,9 +504,9 @@ fn ask_permission() {
             let done = block2::RcBlock::new(|granted: Bool, error: *mut AnyObject| {
                 request_answered(granted.as_bool(), !error.is_null());
             });
-            // UNAuthorizationOptionSound | UNAuthorizationOptionAlert, the
-            // same options gpui asks for.
-            let options: usize = (1 << 1) | (1 << 2);
+            // Badge, sound and alert. gpui asks for the last two only, and
+            // macOS hides a Dock badge nobody asked leave for (F-364).
+            let options: usize = 1 | (1 << 1) | (1 << 2);
             let _: () = msg_send![center, requestAuthorizationWithOptions: options, completionHandler: &*done];
         }
     }
