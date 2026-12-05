@@ -72,9 +72,6 @@ struct Routed {
     fold: MuseFold,
     tracker: FactTracker,
     routes: HashMap<String, Sender<ProviderEvent>>,
-    /// Lanes that see every session's events (tests, and the transitional
-    /// whole-connection adapter).
-    watchers: Vec<Sender<ProviderEvent>>,
     orphans: VecDeque<(String, ProviderEvent)>,
     /// docs/90 2.4: approvals the host answered from the tool table
     /// ([`crate::baaz_tools`]), by id: neither twin (`approval/request`,
@@ -183,7 +180,6 @@ impl MuseHub {
                     fold: MuseFold::new(),
                     tracker: FactTracker::new(),
                     routes: HashMap::new(),
-                    watchers: Vec::new(),
                     orphans: VecDeque::new(),
                     answered: HashMap::new(),
                 }),
@@ -307,16 +303,7 @@ impl MuseHub {
     /// A new lane: unbound until an open, resume or fork names its session.
     pub fn lane(&self) -> MuseLane {
         let (tx, rx) = unbounded();
-        MuseLane { core: Arc::clone(&self.core), session: Mutex::new(None), tx, rx, watch_all: false, connected: false }
-    }
-
-    /// A lane that sees every session's events: for tests and the
-    /// transitional whole-connection adapter.
-    pub fn watch_all(&self) -> MuseLane {
-        let mut lane = self.lane();
-        lane.watch_all = true;
-        self.core.routed.lock().expect("routed mutex").watchers.push(lane.tx.clone());
-        lane
+        MuseLane { core: Arc::clone(&self.core), session: Mutex::new(None), tx, rx, connected: false }
     }
 
     /// Row-level facts for every session (a turn running or settling, a
@@ -523,7 +510,7 @@ impl Core {
     /// Send `event` to every lane, but not the connection stream.
     fn tell_lanes(&self, event: &ProviderEvent) {
         let routed = self.routed.lock().expect("routed mutex");
-        for tx in routed.routes.values().chain(routed.watchers.iter()) {
+        for tx in routed.routes.values() {
             let _ = tx.send(event.clone());
         }
     }
@@ -1176,8 +1163,8 @@ impl Core {
     }
 }
 
-/// Deliver `events` for `session`: to its lane when one is bound (and to
-/// every watcher), else into the bounded waiting room. Row-level facts from
+/// Deliver `events` for `session`: to its lane when one is bound, else
+/// into the bounded waiting room. Row-level facts from
 /// the live stream also go to the connection stream.
 fn route(routed: &mut Routed, connection: &Sender<ProviderEvent>, session: &str, events: Vec<ProviderEvent>, live: bool) {
     for event in events {
@@ -1188,9 +1175,6 @@ fn route(routed: &mut Routed, connection: &Sender<ProviderEvent>, session: &str,
             )
         {
             let _ = connection.send(event.clone());
-        }
-        for watcher in &routed.watchers {
-            let _ = watcher.send(event.clone());
         }
         match routed.routes.get(session) {
             Some(tx) => {
@@ -1226,19 +1210,11 @@ pub struct MuseLane {
     session: Mutex<Option<String>>,
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
-    watch_all: bool,
     connected: bool,
 }
 
 impl MuseLane {
     fn bind(&self, session_id: &str) {
-        if self.watch_all {
-            // A watcher already sees every session: binding a route too
-            // would deliver each event twice.
-            self.core.routed.lock().expect("routed mutex").fold.pin(session_id);
-            *self.session.lock().expect("session mutex") = Some(session_id.to_owned());
-            return;
-        }
         let mut bound = self.session.lock().expect("session mutex");
         if bound.as_deref() == Some(session_id) {
             return;
@@ -1306,9 +1282,6 @@ impl ProviderAdapter for MuseLane {
     fn shutdown(&mut self) {
         if let Some(session) = self.session.lock().expect("session mutex").take() {
             self.core.unbind(&session, &self.tx);
-        }
-        if self.watch_all {
-            self.core.routed.lock().expect("routed mutex").watchers.retain(|tx| !tx.same_channel(&self.tx));
         }
     }
 

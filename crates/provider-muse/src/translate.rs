@@ -69,7 +69,7 @@ fn approval_mode(mode: aui_protocol::PermissionMode) -> ApprovalMode {
 
 /// The seam's neutral effort level, translated to MSP's closed tier. The
 /// spelling is MSP's own (`"high"`, `"xhigh"` — the same strings
-/// [`crate::MuseAdapter`] callers store), so this is a rename and nothing
+/// [`crate::MuseLane`] callers store), so this is a rename and nothing
 /// more. An unknown spelling omits the field rather than guessing: `None`
 /// is exactly today's behaviour, byte for byte.
 fn reasoning_effort(level: Option<&str>) -> Option<crate::client::schema::ReasoningEffort> {

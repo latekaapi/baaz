@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use provider_muse::client::{MuseClient, MuseConfig};
 use provider::{Ack, Command, ConnectInfo, Provider};
-use provider_muse::MuseAdapter;
+use provider_muse::MuseHub;
 use serde_json::Value;
 
 fn puppet() -> PathBuf {
@@ -50,8 +50,8 @@ fn connect(grant_mcp: bool, relay: bool) -> (Provider, PathBuf) {
     connect_with(grant_mcp, relay, None)
 }
 
-/// [`connect`], with `added` set on the adapter before the handshake (as
-/// the factory sets it on the shared hub at each lane open).
+/// [`connect`], with `added` set on the hub before the handshake (as the
+/// factory sets it on the shared hub at each lane open).
 fn connect_with(grant_mcp: bool, relay: bool, added: Option<provider::added_mcp::AddedMcp>) -> (Provider, PathBuf) {
     let seq = SEQ.fetch_add(1, Ordering::SeqCst);
     let records = std::env::temp_dir().join(format!(
@@ -70,17 +70,17 @@ fn connect_with(grant_mcp: bool, relay: bool, added: Option<provider::added_mcp:
         extra_args: extra,
     })
     .expect("fake server spawns — is python3 on PATH?");
-    let adapter = MuseAdapter::new(client);
+    let hub = MuseHub::from_client(client);
     if relay {
-        adapter.set_terminal_relay(
+        hub.set_terminal_relay(
             PathBuf::from("/tmp/baaz/bin/mcp-bridge"),
             PathBuf::from("/tmp/baaz/run/terminal-9.sock"),
         );
     }
     if let Some(added) = added {
-        adapter.set_added_mcp(added);
+        hub.set_added_mcp(added);
     }
-    let mut provider = Provider::new(adapter);
+    let mut provider = Provider::new(hub.lane());
     provider.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("handshake");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {

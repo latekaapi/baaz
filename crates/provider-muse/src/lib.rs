@@ -1,14 +1,13 @@
 //! `provider-muse` — the muse implementation of the provider seam.
 //!
 //! A [`MuseHub`] owns the one `muse serve` child and its MSP fold; each
-//! session rides it as a [`MuseLane`], a [`ProviderAdapter`] like Claude
+//! session rides it as a [`MuseLane`], a [`provider::ProviderAdapter`] like Claude
 //! Code's and Codex's. Every wire spelling lives here: the MSP transport is
 //! this crate's [`client`] module and the fold its [`fold`] module (each once
 //! a crate of its own, merged in docs/85 10.9), and the per-command
 //! translation is in `translate`. Spawning, `initialize` and the
 //! schema-fingerprint warning live here too — [`establish`] is what `baaz`'s
-//! connection path calls. [`MuseAdapter`] is the whole connection as one
-//! adapter, for tests.
+//! connection path calls.
 
 #![deny(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]
@@ -31,13 +30,9 @@ pub mod usage;
 
 use std::sync::Arc;
 
-use crossbeam_channel::Receiver;
 use crate::client::schema::{ApprovalRequestParams, UserInputRequestParams};
 use crate::client::{MuseClient, MuseConfig};
-use provider::{
-    Ack, CapabilitySet, Command, ConnectInfo, Handshake, ProviderAdapter, ProviderError,
-    ProviderEvent, ProviderId,
-};
+use provider::{ConnectInfo, Handshake, ProviderError, ProviderEvent};
 
 pub use caps::{
     capabilities_for_version, muse_version_supported, MUSE_MCP_VERSION_FLOOR, MUSE_VERSION_FLOOR,
@@ -55,76 +50,6 @@ pub use translate::{approval_headline, question_headline};
 /// transitional paths (account, usage, titles) until they speak neutral
 /// events.
 pub type SharedTransport = Arc<MuseClient>;
-
-/// The whole connection as one adapter: a [`MuseHub`] lane that sees every
-/// session's events. What tests drive the command arms through; the
-/// application holds a [`MuseHub`] and one [`MuseLane`] per session.
-pub struct MuseAdapter {
-    lane: MuseLane,
-}
-
-impl MuseAdapter {
-    /// Wrap an already-spawned client; [`ProviderAdapter::connect`] runs the
-    /// handshake. Spawning stays outside: which binary and flags are host
-    /// decisions. [`MuseHub::connect`] is the full spawn-and-handshake path.
-    pub fn new(client: MuseClient) -> Self {
-        Self { lane: MuseHub::from_client(client).watch_all() }
-    }
-
-    /// The hub under this adapter.
-    pub fn hub(&self) -> MuseHub {
-        self.lane.hub()
-    }
-
-    /// Whether the handshake granted `userShell`.
-    pub fn user_shell_granted(&self) -> bool {
-        self.hub().user_shell_granted()
-    }
-
-    /// Whether the handshake granted `sessionMcp` (muse ≥ 1.3).
-    pub fn session_mcp_granted(&self) -> bool {
-        self.hub().session_mcp_granted()
-    }
-
-    /// Point the terminal relay at the bridge and socket (see
-    /// [`MuseHub::set_terminal_relay`]).
-    pub fn set_terminal_relay(&self, bridge: std::path::PathBuf, socket: std::path::PathBuf) {
-        self.hub().set_terminal_relay(bridge, socket);
-    }
-
-    /// The servers the person added in Baaz (see
-    /// [`MuseHub::set_added_mcp`], docs/90 4.6).
-    pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
-        self.hub().set_added_mcp(added);
-    }
-
-    /// The schema-fingerprint warning from `initialize`.
-    pub fn schema_warning(&self) -> Option<String> {
-        self.hub().schema_warning()
-    }
-}
-
-impl ProviderAdapter for MuseAdapter {
-    fn id(&self) -> ProviderId {
-        self.lane.id()
-    }
-    fn connect(&mut self, client: &ConnectInfo) -> Result<Handshake, ProviderError> {
-        self.lane.connect(client)
-    }
-    fn capabilities(&self) -> CapabilitySet {
-        self.lane.capabilities()
-    }
-    fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
-        self.lane.dispatch(command)
-    }
-    fn events(&self) -> Receiver<ProviderEvent> {
-        self.lane.events()
-    }
-    fn shutdown(&mut self) {
-        self.hub().shutdown();
-        self.lane.shutdown();
-    }
-}
 
 /// The tap on the shoulder for a server request, decided from its params
 /// before the fold consumes the event. Unknown methods get no tap — their

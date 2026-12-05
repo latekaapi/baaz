@@ -34,9 +34,9 @@ the turn starts, or one that dies with its `approval/request` still waiting.
 Hand-written from this file's shapes, never a capture.
 
 `--emit-bad-tap` makes the puppet send one malformed `approval/request`
-server request right after `initialize`: real enough to travel the reader
-thread, the event pump and the fold, malformed enough that the tap decode
-must fail. The adapter has to surface that as a visible error, not silence.
+server request on the first `model/list`, before answering it: real enough
+to travel the reader thread, the event pump and the fold, malformed enough
+that the tap decode must fail. The adapter has to surface that as a visible error, not silence.
 """
 
 import json
@@ -357,7 +357,6 @@ def main():
     if record_path is not None:
         record = open(record_path, "a", buffering=1)
 
-    initialized = False
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -391,6 +390,29 @@ def main():
                             "status": "accepted", "terminal": True})
             finish(*OPEN_TURNS.pop(approval_id), terminal="completed")
             continue
+        if emit_bad_tap and method == "model/list":
+            # Sent before the answer, so the client's `model/list` returns
+            # only after both frames reached it.
+            emit_bad_tap = False
+            # First an unknown server request: the tap must stay silent
+            # on it (no tap, no error), so the test can tell the next
+            # frame is the one that has to be loud.
+            send({
+                "jsonrpc": "2.0",
+                "id": "srv-unknown-1",
+                "method": "frobnicate/request",
+                "params": {"sessionId": "s-1"},
+            })
+            # Then a server request the tap cannot decode: it carries a
+            # session so it is never parked, but none of the approval
+            # fields, so `tap_for` must fail on it loudly.
+            send({
+                "jsonrpc": "2.0",
+                "id": "srv-bad-1",
+                "method": "approval/request",
+                "params": {"sessionId": "s-1", "note": "not an approval"},
+            })
+
         payload = canned(method, args_, granted)
         if TURN_SHAPE == "approval" and method == "approval/listPending":
             payload = {"approvals": list(PENDING.values()), "userInputs": []}
@@ -412,27 +434,6 @@ def main():
                 "method": "account/changed",
                 "params": {"credentialRequired": False, "state": "loggedOut"},
             })
-        if method == "initialize" and not initialized:
-            initialized = True
-            if emit_bad_tap:
-                # First an unknown server request: the tap must stay silent
-                # on it (no tap, no error), so the test can tell the next
-                # frame is the one that has to be loud.
-                send({
-                    "jsonrpc": "2.0",
-                    "id": "srv-unknown-1",
-                    "method": "frobnicate/request",
-                    "params": {"sessionId": "s-1"},
-                })
-                # Then a server request the tap cannot decode: it carries a
-                # session so it is never parked, but none of the approval
-                # fields, so `tap_for` must fail on it loudly.
-                send({
-                    "jsonrpc": "2.0",
-                    "id": "srv-bad-1",
-                    "method": "approval/request",
-                    "params": {"sessionId": "s-1", "note": "not an approval"},
-                })
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@
 //! always did, with no `config` key at all.
 //!
 //! The relay's address (bridge binary, socket path) is adapter state, set
-//! by the host with [`MuseAdapter::set_terminal_relay`] before the session
+//! by the host with [`crate::MuseHub::set_terminal_relay`] before the session
 //! commands run. The session id the bridge answers for is the command's
 //! own: a fresh open mints it client-side (`request_id` doubles as the new
 //! session's exact identity, which the host registers with the service

@@ -8,9 +8,10 @@
 //! before the response, so a record is durable as soon as `send` returns)
 //! and answers every method with a minimally valid result.
 //!
-//! The table below builds each [`Command`] variant, drives it through
-//! [`MuseAdapter::send`], and asserts on what the puppet recorded — BOTH
-//! the method name and the full params object. Asserting params alone would
+//! The table below builds each [`Command`] variant, drives it through a
+//! [`MuseHub`] lane (the adapter production opens per session), and
+//! asserts on what the puppet recorded — BOTH the method name and the full
+//! params object. Asserting params alone would
 //! miss an arm that builds the right object and calls the wrong client
 //! method; asserting the method alone would miss the reviewer's mutation
 //! (emptying `SubmitInput`'s `input`). Where the result maps back into an
@@ -37,7 +38,7 @@ use provider_muse::client::schema::{
 };
 use provider_muse::client::{MuseClient, MuseConfig};
 use provider::{Ack, Command, ConnectInfo, Provider, QuestionAnswer, SubmissionPart};
-use provider_muse::MuseAdapter;
+use provider_muse::MuseHub;
 use serde_json::Value;
 
 fn puppet() -> PathBuf {
@@ -168,7 +169,8 @@ fn every_command_arm_sends_its_method_params_and_ack() {
         ],
     })
     .expect("fake server spawns — is python3 on PATH?");
-    let mut adapter = Provider::new(MuseAdapter::new(client));
+    let hub = MuseHub::from_client(client);
+    let mut adapter = Provider::new(hub.lane());
     let handshake = adapter.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("handshake");
     assert_eq!(handshake.agent_name, "fake-muse");
 
@@ -804,6 +806,8 @@ fn every_command_arm_sends_its_method_params_and_ack() {
         }
     }
 
+    // Quit hangs the shared child up, then the lane lets its session go.
+    hub.shutdown();
     adapter.shutdown();
     let _ = std::fs::remove_file(&records);
     // The pump reports the child's exit as one connection notice, then

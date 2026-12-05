@@ -7,8 +7,8 @@
 //! still appeared, so the app looked like it was waiting on nothing. That
 //! case must surface as an error the caller can see.
 //!
-//! The puppet's `--emit-bad-tap` sends two server requests right after
-//! `initialize`: an unknown `frobnicate/request` (must stay silent) and a
+//! The puppet's `--emit-bad-tap` sends two server requests for session
+//! `s-1` on the first `model/list`, before answering it: an unknown `frobnicate/request` (must stay silent) and a
 //! malformed `approval/request` (must surface). Both travel the real reader
 //! thread, pump and fold. Like the arms test, this proves the adapter's
 //! behavior, not a real server's — nothing here talks to one.
@@ -17,8 +17,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use provider_muse::client::{MuseClient, MuseConfig};
-use provider::{ConnectInfo, Provider, ProviderEvent};
-use provider_muse::MuseAdapter;
+use provider::{Command, ConnectInfo, Provider, ProviderEvent};
+use provider_muse::MuseHub;
 
 fn puppet() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/model_list_puppet.py")
@@ -36,8 +36,24 @@ fn malformed_approval_tap_surfaces_a_visible_error() {
         extra_args: vec!["--emit-bad-tap".to_owned()],
     })
     .expect("fake server spawns — is python3 on PATH?");
-    let mut adapter = Provider::new(MuseAdapter::new(client));
+    let hub = MuseHub::from_client(client);
+    let mut adapter = Provider::new(hub.lane());
     adapter.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("handshake");
+    // The lane follows `s-1`, as the app's lane for that session does, so
+    // what the session's frames produce reaches it live.
+    adapter
+        .send(Command::ResumeSession {
+            request_id: "cmd-resume".into(),
+            session_id: "s-1".into(),
+            cursor: None,
+            metadata_only: true,
+            mode: None,
+            workspace: None,
+            env: Vec::new(),
+        })
+        .expect("resume lands");
+    // The bad frames come before this answer.
+    adapter.send(Command::ListModels { session: None }).expect("list-models");
 
     // The unknown `frobnicate/request` must produce nothing at all — no tap,
     // no error — so the first event on the channel has to be the malformed
@@ -69,8 +85,10 @@ fn malformed_approval_tap_surfaces_a_visible_error() {
         "a tap nobody can decode must not fold transcript deltas either"
     );
 
-    // One bad prompt must not end the session: the pump keeps running, so
-    // shutting down still reports the child's exit exactly once.
+    // One bad prompt must not end the session: the pump keeps running and
+    // still answers, and quitting reports the hang-up exactly once.
+    adapter.send(Command::ListModels { session: None }).expect("the pump still answers after the bad tap");
+    hub.shutdown();
     adapter.shutdown();
     loop {
         match rx.recv_timeout(Duration::from_secs(5)) {

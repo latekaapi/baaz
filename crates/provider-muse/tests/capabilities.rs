@@ -122,7 +122,7 @@ fn adapter_set_follows_the_negotiated_version_without_bricking_old_servers() {
         extra_args: Vec::new(),
     })
     .expect("fake server spawns — is python3 on PATH?");
-    let mut adapter = Provider::new(provider_muse::MuseAdapter::new(client));
+    let mut adapter = Provider::new(provider_muse::MuseHub::from_client(client).lane());
     adapter.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("handshake");
 
     // The puppet reports `0.0.0-test`: client tools are `Unavailable` there,
