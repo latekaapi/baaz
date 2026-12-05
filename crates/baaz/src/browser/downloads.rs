@@ -64,17 +64,13 @@ impl Harness {
 
 impl BrowserView {
 
-    /// Open the downloads folder ("All downloads", `~/Downloads`, resolved
-    /// from `$HOME` with no `dirs` dependency). With no `$HOME` there is
-    /// nothing to open: log and return.
-    pub(crate) fn open_downloads_folder() {
-        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-            crate::baaz_log!("downloads: no $HOME, cannot open the downloads folder");
-            return;
-        };
-        let _ = crate::system_open::open_detached([home.join("Downloads")]);
+    /// Give the system opener the folder selected in Browser settings.
+    pub(crate) fn open_downloads_folder(
+        layout: &crate::layout::Layout,
+        open: impl FnOnce([std::path::PathBuf; 1]) -> std::io::Result<()>,
+    ) {
+        let _ = open([crate::layout::browser_download_dir(layout)]);
     }
-
 
     /// Every download's latest state across the live tabs, with the tab
     /// that owns it (cancels and "saved by" labels route through it).
@@ -130,5 +126,23 @@ impl BrowserView {
         crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse
             && self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Downloads)
             && self.downloads_anchor.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn all_downloads_hands_the_chosen_folder_to_the_opener() {
+        let chosen = PathBuf::from("/downloads/Team files");
+        let layout = crate::layout::Layout { download_dir: Some(chosen.clone()), ..Default::default() };
+        let mut opened = None;
+        BrowserView::open_downloads_folder(&layout, |[path]| {
+            opened = Some(path);
+            Ok(())
+        });
+        assert_eq!(opened, Some(chosen));
     }
 }

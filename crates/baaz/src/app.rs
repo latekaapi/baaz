@@ -2814,7 +2814,7 @@ impl Harness {
     /// size-and-ETA line (or Done/Cancelled/Failed), the session credit on
     /// agent-saved files — with Reveal in Finder on landed files, Cancel
     /// download while active, Try again on failed ones — plus All
-    /// downloads for `~/Downloads`.
+    /// downloads for the configured folder.
     pub(crate) fn render_browse_downloads(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::browser::chrome::{download_line, download_owner_label};
         if !self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Downloads) {
@@ -2835,7 +2835,7 @@ impl Harness {
                 None,
                 cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                     this.dismiss_browse_popovers(cx);
-                    let _ = crate::system_open::open_detached([crate::layout::browser_download_dir(crate::layout::Layout::get(cx))]);
+                    crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), crate::system_open::open_detached);
                 }),
                 cx,
             );
@@ -2932,8 +2932,8 @@ impl Harness {
             "browse-downloads-all",
             "All downloads",
             None,
-            |_, _, _| {
-                crate::browser::BrowserView::open_downloads_folder();
+            |_, _, cx| {
+                crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), crate::system_open::open_detached);
             },
             cx,
         );
