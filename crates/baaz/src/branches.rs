@@ -177,7 +177,7 @@ impl Harness {
             if runtime.read(cx).branch_counts != counts {
                 runtime.update(cx, |rt, cx| {
                     rt.branch_counts = counts;
-                    cx.emit(crate::session::RuntimeEvent::BannerChanged);
+                    cx.emit(crate::session::RuntimeEvent::Changed);
                 });
             }
         }
@@ -216,7 +216,7 @@ impl Harness {
             if nongit {
                 rt.set_branches_share_folder_for_capture();
             }
-            cx.emit(crate::session::RuntimeEvent::BannerChanged);
+            cx.emit(crate::session::RuntimeEvent::Changed);
         });
         Ok(())
     }

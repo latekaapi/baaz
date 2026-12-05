@@ -134,7 +134,7 @@ impl SessionRuntime {
     /// then send `text` (queued behind the compaction).
     pub(super) fn submit_after_topic_check(&mut self, text: String, cx: &mut Context<Self>) {
         self.submitting = true;
-        cx.emit(super::RuntimeEvent::TurnChanged);
+        cx.emit(super::RuntimeEvent::Changed);
         let finished = self.last_user_text().unwrap_or_default();
         let prompt = auto_compact::topic_prompt(&finished, &text);
         let provider = self.provider_kind();

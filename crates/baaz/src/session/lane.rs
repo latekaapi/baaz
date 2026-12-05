@@ -429,7 +429,7 @@ impl SessionRuntime {
         if let Lane::Provider(lane) = &mut self.lane {
             lane.unreported_mode = requested;
         }
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// Record the session in the fold, take the provider as the lane, and
@@ -683,7 +683,7 @@ impl SessionRuntime {
                 if self.plan != on {
                     self.plan = on;
                     cx.emit(super::SessionEvent::StandingChanged);
-                    cx.emit(RuntimeEvent::ComposerChanged);
+                    cx.emit(RuntimeEvent::Changed);
                 }
             }
             // The turn an ack named now has its streamed id (Claude Code
@@ -739,7 +739,7 @@ impl SessionRuntime {
                 self.store.set_side(side);
                 if goal_moved {
                     self.save_goal(cx);
-                    cx.emit(RuntimeEvent::BannerChanged);
+                    cx.emit(RuntimeEvent::Changed);
                 }
                 self.note_reply_progress(usage_landed, cx);
                 cx.emit(RuntimeEvent::MenusStale);
@@ -750,7 +750,7 @@ impl SessionRuntime {
                     return;
                 }
                 if self.store.set_header(&header) {
-                    cx.emit(RuntimeEvent::HeaderChanged);
+                    cx.emit(RuntimeEvent::Changed);
                 }
             }
             // A turn running before it says anything: the stop button and
@@ -767,7 +767,7 @@ impl SessionRuntime {
                 self.submitting = false;
                 self.last_tick_secs = None;
                 self.start_ticker(cx);
-                cx.emit(RuntimeEvent::TurnChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
             // How a turn ended, beyond its footer: the plan card for a plan
             // turn, the created files for search, the sign-in hint for a
@@ -802,7 +802,7 @@ impl SessionRuntime {
                     failed,
                     error,
                 });
-                cx.emit(RuntimeEvent::TurnChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
             // A submission's words handed back: by the intent the row's
             // button recorded when it was a reclaimed queue row, else to the
@@ -832,7 +832,7 @@ impl SessionRuntime {
                     None if !text.is_empty() => self.restore_prompt(text, cx),
                     None => {}
                 }
-                cx.emit(RuntimeEvent::TurnChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
             // A row's status: the application's, for sessions no view
             // follows; a view has its own transcript to read.
@@ -863,7 +863,7 @@ impl SessionRuntime {
                     self.banner = None;
                     self.banner_action = None;
                     self.child_failure = None;
-                    cx.emit(RuntimeEvent::BannerChanged);
+                    cx.emit(RuntimeEvent::Changed);
                 }
             }
             provider::ProviderEvent::ConnectionLost { reason } => self.lose_child(&reason, None, cx),
@@ -895,7 +895,7 @@ impl SessionRuntime {
         // (its one child is the window's connection, and the hub
         // brings it back); every other lane speaks for itself.
         if self.provider_kind().has(provider::ProviderTrait::SharedChild) {
-            cx.emit(RuntimeEvent::TurnChanged);
+            cx.emit(RuntimeEvent::Changed);
         } else {
             self.note_child_lost(reason, stderr, cx);
         }
@@ -956,7 +956,7 @@ impl SessionRuntime {
                         this.banner_action = None;
                     }
                     this.child_failure = None;
-                    cx.emit(RuntimeEvent::BannerChanged);
+                    cx.emit(RuntimeEvent::Changed);
                 }
                 Err(error) => {
                     this.revive_failed(&error, cx);
@@ -1804,7 +1804,7 @@ impl SessionRuntime {
             self.running = Some(super::Running { turn_id, started: crate::clock::now_instant() });
             self.last_tick_secs = None;
             self.start_ticker(cx);
-            cx.emit(RuntimeEvent::TurnChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
     }
 

@@ -1717,8 +1717,8 @@ fn a_streamed_entry_redraws_its_view_and_never_the_root(cx: &mut gpui::TestAppCo
     vc.run_until_parked();
     assert_eq!(
         *entry_events.borrow(),
-        vec![crate::session::RuntimeEvent::EntryUpdated(1)],
-        "the runtime names the one entry that changed"
+        vec![crate::session::RuntimeEvent::EntryUpdated],
+        "the runtime says an entry changed in place, once"
     );
     assert!(view_notifies.get() > 0, "the view redraws");
     assert_eq!(root_notifies.get(), 0, "the root is never notified");

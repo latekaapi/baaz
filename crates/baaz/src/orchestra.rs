@@ -3398,7 +3398,7 @@ impl Harness {
         }
         runtime.update(cx, |rt, cx| {
             rt.workers_open = Some(true);
-            cx.emit(crate::session::RuntimeEvent::BannerChanged);
+            cx.emit(crate::session::RuntimeEvent::Changed);
         });
         Ok(())
     }

@@ -288,17 +288,15 @@ the clocks, the start queue and the handoff state. `SessionView`
 fields, the virtual-list bookkeeping and render caches, folds, spans and the
 quote flow, the `@` rank (`MentionRank`), and the overlays handle. It holds
 `Entity<SessionRuntime>` and redraws on every `RuntimeEvent` (never the
-root), mapping the transcript's to one list operation
-(`EntriesAppended` / `EntryUpdated(ix)` / `EntriesRemoved` /
-`ApprovalRequested` → refresh from the change and keep the tail;
+root); the transcript's (`EntriesAppended` / `EntryUpdated` /
+`EntriesRemoved` / `ApprovalRequested`) also keep the tail, and the render
+cache finds the changed rows itself;
 `ApprovalDecided` closes the field open on it; `CardsChanged` rebuilds the
 card cache; `MenusStale` re-reads the open menu's check; `Toast`). The
-runtime's own methods never `notify` (task 4.9c): the facets beside the
-transcript are named too — `TurnChanged` (sending, running, the queue, a
-stop), `Ticked` (the turn's clock, a countdown), `BannerChanged`,
-`ComposerChanged` (attachments, effort, plan, a prompt handed back),
-`QuestionsChanged`, `HistoryChanged` (the loading row) and
-`HeaderChanged`. The view still observes the runtime, because a write made
+runtime's own methods never `notify` (task 4.9c): a change beside the
+transcript that needs only a redraw (the turn's state, a clock, a banner,
+the composer, a question's answers, the loading row, the header, Undo) is
+one `Changed`. The view still observes the runtime, because a write made
 from outside through `Entity::as_mut` notifies it as the borrow drops. The
 person's intents go the other way: the view calls the runtime (submit,
 interrupt, decide, answer, picks). Both halves' methods live under
@@ -438,12 +436,13 @@ sessions with no project default to `~/baaz-sessions`
    channel; the runtime's lane task awaits it on the UI thread.
 6. **Fold.** The runtime's `on_provider_event` handles taps (approvals,
    questions, banners) and passes `Deltas` to `SessionStore::apply_deltas`,
-   then says which entry moved (`RuntimeEvent`). The view's handler redraws
-   the view, so an event needs no notify of its own; a change beside the
-   transcript (a banner, a chip, a clock) is an event too (`BannerChanged`,
-   `ComposerChanged`, `Ticked`, …).
-7. **Render.** The view over it (if any) maps the event to one list
-   operation and its cached subtree re-renders; the root is not notified.
+   then says whether turns were appended, removed or changed in place
+   (`RuntimeEvent`). The view's handler redraws the view, so an event
+   needs no notify of its own; a change beside the transcript (a banner, a
+   chip, a clock) is an event too (`Changed`).
+7. **Render.** The view over it (if any) keeps the tail, its render cache
+   finds the changed rows, and its cached subtree re-renders; the root is
+   not notified.
    `transcript.rs` maps turns to `aui` elements on a virtual list.
 8. **Settle.** `TurnSettled` ends the turn; the runtime emits
    `ProviderTurnOutcome` and `ProviderTurnFinished` (usage ledger row,

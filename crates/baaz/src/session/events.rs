@@ -96,7 +96,7 @@ impl SessionRuntime {
             return;
         }
         self.pending_prompt = Some(text);
-        cx.emit(RuntimeEvent::ComposerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// A view opened for an existing session starts loading its history on
@@ -107,7 +107,7 @@ impl SessionRuntime {
     /// zero turns.
     pub fn mark_history_loading(&mut self, cx: &mut Context<Self>) {
         self.loading_history = true;
-        cx.emit(RuntimeEvent::HistoryChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 }
 
@@ -126,7 +126,7 @@ impl SessionRuntime {
         self.loading_history = true;
         self.backfill_running = true;
         self.backfill_stale_retried = false;
-        cx.emit(RuntimeEvent::HistoryChanged);
+        cx.emit(RuntimeEvent::Changed);
         self.backfill_lane_page(None, FIRST_PAGE_LIMIT, true, cx);
     }
 
@@ -187,7 +187,7 @@ impl SessionRuntime {
                 crate::baaz_log!("history paged in: session={} turns={turns}", self.session_id);
             }
         }
-        cx.emit(RuntimeEvent::HistoryChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 }
 

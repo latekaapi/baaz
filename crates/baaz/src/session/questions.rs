@@ -272,7 +272,7 @@ impl SessionRuntime {
         let gathered = self.answers.entry(input_id.clone()).or_default();
         gathered.insert(answer.question_id.clone(), answer);
         if gathered.len() < questions {
-            cx.emit(RuntimeEvent::QuestionsChanged);
+            cx.emit(RuntimeEvent::Changed);
             return;
         }
         // Kept until the cards settle: with every question answered none
@@ -291,7 +291,7 @@ impl SessionRuntime {
                 this.settle_provider_failed(&input_id, &error, cx);
             }
         });
-        cx.emit(RuntimeEvent::QuestionsChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 }
 
@@ -341,7 +341,7 @@ impl SessionRuntime {
             (None, None) => return,
         };
         self.settle_escalation_card(card_id, answer);
-        cx.emit(RuntimeEvent::QuestionsChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         cx.emit(SessionEvent::EscalationAnswered { task_id, card_id: card_id.to_owned(), answer: words });
     }
@@ -355,7 +355,7 @@ impl SessionRuntime {
             self.settle_escalation_card(card, aui_protocol::Answer { selected: Vec::new(), other: Some("Not needed: the task was stopped.".to_owned()) });
         }
         if !cards.is_empty() {
-            cx.emit(RuntimeEvent::QuestionsChanged);
+            cx.emit(RuntimeEvent::Changed);
             cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         }
         cards.len()
@@ -392,7 +392,7 @@ impl SessionRuntime {
                 this.settle_provider_failed(&input_id, &error, cx);
             }
         });
-        cx.emit(RuntimeEvent::QuestionsChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 }
 
@@ -424,7 +424,7 @@ impl SessionView {
             }
             self.clarify_open = None;
             self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
-            // The answer's QuestionsChanged redraws the view.
+            // The answer's `Changed` redraws the view.
             self.runtime.update(cx, |rt, cx| rt.answer_escalation(block_id, aui_protocol::Answer { selected: Vec::new(), other: Some(content) }, cx));
             return;
         }
@@ -498,7 +498,7 @@ impl SessionRuntime {
         }
         self.workers = rows;
         self.delegated = delegated;
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The person has moved on from work that settled: the summary folds
@@ -507,7 +507,7 @@ impl SessionRuntime {
     pub(super) fn fold_settled_workers(&mut self, cx: &mut Context<Self>) {
         if !self.workers.is_empty() && self.workers_open.is_none() && self.workers.iter().all(|w| w.state.settled()) {
             self.workers_open = Some(false);
-            cx.emit(RuntimeEvent::BannerChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
     }
 }
@@ -535,7 +535,7 @@ impl SessionView {
         let block = aui::transcript::workers_block("workers-block", rt.workers.clone(), open).on_action(move |action, _, cx| match action {
             aui::transcript::WorkersAction::Toggle => runtime.update(cx, |rt, cx| {
                 rt.workers_open = Some(!open);
-                cx.emit(RuntimeEvent::BannerChanged);
+                cx.emit(RuntimeEvent::Changed);
             }),
             aui::transcript::WorkersAction::OpenBeside(worker) => runtime.update(cx, |_, cx| cx.emit(SessionEvent::OpenWorker { worker: worker.to_string() })),
         });

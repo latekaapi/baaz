@@ -334,7 +334,7 @@ impl Harness {
                     // the provider's count up to the last minute.
                     runtime.update(cx, |rt, cx| {
                         rt.save_goal(cx);
-                        cx.emit(crate::session::RuntimeEvent::BannerChanged);
+                        cx.emit(crate::session::RuntimeEvent::Changed);
                     });
                     let step = baaz_core::tasks::stall_step(now, last, stall);
                     runtime.update(cx, |rt, cx| match step {
@@ -499,7 +499,7 @@ impl Harness {
         runtime.update(cx, |rt, cx| {
             rt.goal = goal;
             rt.goal_offer = offer;
-            cx.emit(crate::session::RuntimeEvent::BannerChanged);
+            cx.emit(crate::session::RuntimeEvent::Changed);
         });
         self.update_keep_awake(cx);
         crate::baaz_log!("goal-fixture: keep-awake held = {}", crate::keep_awake::held());

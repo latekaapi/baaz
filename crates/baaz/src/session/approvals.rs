@@ -184,12 +184,12 @@ impl SessionRuntime {
                 cx.emit(SessionEvent::LocateFolder);
             }
             Some(BannerAction::SharedFolder { worktree: true }) => {
-                cx.emit(RuntimeEvent::BannerChanged);
+                cx.emit(RuntimeEvent::Changed);
                 cx.emit(SessionEvent::RunInWorktree);
             }
             Some(BannerAction::AddToAgentsMd { note, repo }) => {
                 self.add_note_to_agents_md(&note, &repo);
-                cx.emit(RuntimeEvent::BannerChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
             Some(BannerAction::RevealDownload(path)) => {
                 // The Browse downloads popover's reveal (`open -R`); a file
@@ -201,9 +201,9 @@ impl SessionRuntime {
                     self.set_banner("That download was moved or deleted.", None, cx);
                     return;
                 }
-                cx.emit(RuntimeEvent::BannerChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
-            Some(BannerAction::SharedFolder { worktree: false }) | Some(BannerAction::Landed) | None => cx.emit(RuntimeEvent::BannerChanged),
+            Some(BannerAction::SharedFolder { worktree: false }) | Some(BannerAction::Landed) | None => cx.emit(RuntimeEvent::Changed),
         }
     }
 
@@ -231,7 +231,7 @@ impl SessionRuntime {
     pub fn dismiss_banner(&mut self, cx: &mut Context<Self>) {
         self.banner_action = None;
         self.banner = None;
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The shared-folder warning (docs/82 6.2), once per session: `false`
@@ -325,7 +325,7 @@ impl SessionRuntime {
             return Some(text);
         }
         self.restore_prompt(text, cx);
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         None
     }
 
@@ -382,7 +382,7 @@ impl SessionRuntime {
         self.banner = Some(message.to_owned());
         self.banner_action = action;
         self.mode_notice = None;
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// Say something about the mode in the banner (docs/90 11.5): a fact the

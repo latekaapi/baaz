@@ -10,7 +10,9 @@
 //! spec calls `SessionView` (§2.3) — draws one runtime: the transcript list
 //! and its caches, the composer draft, the scroll position, which cards the
 //! person folded shut, the card fields. It sends the person's intents to
-//! the runtime and maps each [`RuntimeEvent`] to one list operation.
+//! the runtime and redraws on every [`RuntimeEvent`]; all but one ask it
+//! for one thing more (keep the tail, close a feedback field, rebuild its
+//! caches, re-read a menu, show a toast).
 //! Dropping a view loses only its drawing; closing the session drops the
 //! runtime, and its transcript with it.
 //!
@@ -1300,9 +1302,10 @@ impl SessionView {
         });
         // Whatever the runtime says moved (a turn, a banner, a chip, a clock)
         // this view draws; the root is not told. The runtime's own methods
-        // name each change as a `RuntimeEvent`; a write made from outside
-        // through `Entity::as_mut` notifies it instead (the borrow notifies
-        // on drop), which this view also follows.
+        // say each change as a `RuntimeEvent` (`Changed` when a redraw is
+        // all it needs); a write made from outside through `Entity::as_mut`
+        // notifies it instead (the borrow notifies on drop), which this view
+        // also follows.
         let redraw = cx.observe(&runtime, |_, _, cx| cx.notify());
         let events = cx.subscribe(&runtime, |this: &mut Self, _, event: &RuntimeEvent, cx| {
             this.on_runtime_event(event, cx);
@@ -1402,13 +1405,13 @@ impl SessionView {
         self.runtime.read(cx)
     }
 
-    /// One runtime event, one list operation: transcript changes refresh the
-    /// rows from the change and keep the tail; a decision closes the field
-    /// open on it; stale menus re-read their checks; a toast goes up.
+    /// What a runtime event asks beyond the redraw: transcript changes keep
+    /// the tail; a decision closes the field open on it; card changes
+    /// rebuild the cache; stale menus re-read their checks; a toast goes up.
     fn on_runtime_event(&mut self, event: &RuntimeEvent, cx: &mut Context<Self>) {
         match event {
             RuntimeEvent::EntriesAppended
-            | RuntimeEvent::EntryUpdated(_)
+            | RuntimeEvent::EntryUpdated
             | RuntimeEvent::EntriesRemoved
             | RuntimeEvent::ApprovalRequested => self.follow = true,
             RuntimeEvent::ApprovalDecided(approval_id) => self.close_feedback_for(approval_id),
@@ -1417,14 +1420,7 @@ impl SessionView {
                 self.sync_model_menu_check(cx);
                 self.sync_mode_menu_check(cx);
             }
-            RuntimeEvent::TurnChanged
-            | RuntimeEvent::Ticked
-            | RuntimeEvent::BannerChanged
-            | RuntimeEvent::ComposerChanged
-            | RuntimeEvent::QuestionsChanged
-            | RuntimeEvent::HistoryChanged
-            | RuntimeEvent::HeaderChanged
-            | RuntimeEvent::UndoChanged => {}
+            RuntimeEvent::Changed => {}
             RuntimeEvent::Toast { title, body } => {
                 let (title, body) = (title.clone(), body.clone());
                 self.overlays.update(cx, |overlays, cx| overlays.toast(title, body, cx));
@@ -2119,7 +2115,7 @@ impl SessionRuntime {
         self.store.load(session);
         cx.emit(RuntimeEvent::EntriesAppended);
         cx.emit(SessionEvent::HistoryReady);
-        cx.emit(RuntimeEvent::HistoryChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     #[cfg(feature = "probe")]
@@ -2263,7 +2259,7 @@ impl SessionRuntime {
         if usage_landed && !self.store.side().calls_tools && self.reply_done.is_none() {
             self.reply_done = self.running.as_ref().map(|running| running.turn_id.clone());
             cx.emit(SessionEvent::ReplyComplete { session_id: self.session_id.clone() });
-            cx.emit(RuntimeEvent::TurnChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
     }
 
@@ -3001,7 +2997,7 @@ impl SessionRuntime {
             }]);
             self.announce_landed(&landed, cx);
         }
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// docs/90 7.10 (F-048): Baaz is quitting under a running turn. The
@@ -3043,7 +3039,7 @@ impl SessionRuntime {
         self.announce_landed(&landed, cx);
         self.clear_running();
         self.submitting = false;
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
         self.session().map(|session| session.turns.clone())
     }
 
@@ -3174,7 +3170,7 @@ impl SessionRuntime {
     /// Lock the composer while a provider switch replaces this view (Y2b).
     pub(crate) fn set_input_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
         self.input_locked = locked;
-        cx.emit(RuntimeEvent::ComposerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// Whether sends are refused while the replacement opens.
@@ -3185,7 +3181,7 @@ impl SessionRuntime {
     /// Show the switch's pick on the chip while this view is still drawn.
     pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, cx: &mut Context<Self>) {
         self.switching_to = provider;
-        cx.emit(RuntimeEvent::ComposerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The new-session row's facts (docs/82 6.6), or `None` to hide it.
@@ -3193,7 +3189,7 @@ impl SessionRuntime {
     pub(crate) fn set_new_row(&mut self, row: Option<pickers::NewRow>, cx: &mut Context<Self>) {
         if self.new_row != row {
             self.new_row = row;
-            cx.emit(RuntimeEvent::ComposerChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
     }
 

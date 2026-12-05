@@ -289,7 +289,7 @@ impl SessionRuntime {
                 if let Some(finished) = finished {
                     this.undo.finished = finished;
                     this.undo.reoffer();
-                    cx.emit(RuntimeEvent::UndoChanged);
+                    cx.emit(RuntimeEvent::Changed);
                 }
                 if std::mem::take(&mut this.undo.stale) {
                     this.refresh_undoable(cx);
@@ -327,11 +327,11 @@ impl SessionRuntime {
                     Ok((action, _)) => this.undo_refused(&action, &crate::undo::Refusal::Nothing, cx),
                     Err(why) => crate::baaz_log!("undo: the turn's files could not be read ({why})"),
                 }
-                cx.emit(RuntimeEvent::UndoChanged);
+                cx.emit(RuntimeEvent::Changed);
             });
         })
         .detach();
-        cx.emit(RuntimeEvent::UndoChanged);
+        cx.emit(RuntimeEvent::Changed);
         Ok(())
     }
 
@@ -416,7 +416,7 @@ impl SessionRuntime {
         let known = self.checkpoints.key().map(str::to_owned);
         let (provider, id) = (self.provider_kind().as_str().to_owned(), self.session_id.clone());
         self.undo.busy = true;
-        cx.emit(RuntimeEvent::UndoChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.spawn(async move |this, cx| {
             let (action, folder) = (ask.action.clone(), ask.folder.clone());
             let result = cx
@@ -442,7 +442,7 @@ impl SessionRuntime {
                         this.undo_refused(&ask.action, &refusal, cx);
                     }
                 }
-                cx.emit(RuntimeEvent::UndoChanged);
+                cx.emit(RuntimeEvent::Changed);
             });
         })
         .detach();
@@ -487,7 +487,7 @@ impl SessionRuntime {
             return Err("Undo cannot act now".into());
         }
         self.undo.busy = true;
-        cx.emit(RuntimeEvent::UndoChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.spawn(async move |this, cx| {
             let (folder, applied) = (done.folder.clone(), done.applied.clone());
             let result = cx.background_spawn(async move { crate::undo::restore(&folder, &applied) }).await;
@@ -501,7 +501,7 @@ impl SessionRuntime {
                         cx.emit(SessionEvent::UndoLanded { session_id: this.session_id.clone(), title: "Couldn't take the undo back".into(), body, undo: None });
                     }
                 }
-                cx.emit(RuntimeEvent::UndoChanged);
+                cx.emit(RuntimeEvent::Changed);
             });
         })
         .detach();

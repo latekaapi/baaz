@@ -52,7 +52,7 @@ impl SessionRuntime {
                 this.report_provider_retryable(&error, BannerAction::RetryShell(retry), cx);
             }
         });
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// docs/90 10.4 (F-040): `!command` where the provider has no session
@@ -100,7 +100,7 @@ impl SessionRuntime {
         let landed = self.replace_client_block(card_id, local_shell_card(card_id, command, Some(run), Some(elapsed_ms)));
         self.announce_landed(&landed, cx);
         self.shell_notes.push(baaz_core::shell_line::note(command, run));
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The shell lines run since the last message, for the one about to
@@ -273,7 +273,7 @@ impl SessionRuntime {
             Ok(provider::Ack::Session { session_id, .. }) => {
                 *this.branch_counts.entry(message.clone()).or_insert(0) += 1;
                 cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: workspace.clone(), origin: origin.clone() });
-                cx.emit(RuntimeEvent::BannerChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
             Ok(_) => this.set_banner("The branch answered without a session.", None, cx),
             Err(error) => this.report_provider_error(&error, cx),

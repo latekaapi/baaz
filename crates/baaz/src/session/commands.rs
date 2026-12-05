@@ -183,7 +183,7 @@ impl SessionRuntime {
         let provider_id = self.provider_kind();
         if let Some(hold) = baaz_core::billing::check(provider_id) {
             self.billing_hold = Some(super::BillingHold { text: hold.question(provider_id.label()) });
-            cx.emit(RuntimeEvent::BannerChanged);
+            cx.emit(RuntimeEvent::Changed);
             self.restore_prompt(text, cx);
             return;
         }
@@ -199,7 +199,7 @@ impl SessionRuntime {
         // compared against, and any hold is answered.
         baaz_core::billing::note_sent(provider_id);
         if self.billing_hold.take().is_some() {
-            cx.emit(RuntimeEvent::BannerChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
         // docs/85 12.1: a message on another topic, above the threshold,
         // compacts first; a check that takes over 2 s sends it as it is.
@@ -368,7 +368,7 @@ impl SessionRuntime {
             }
             this.submitted_provider(result, text, planning, optimistic_id, tail, cx);
         });
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The `SubmitInput` ack. Admission only — the authority for what the
@@ -451,7 +451,7 @@ impl SessionRuntime {
                 self.restore_prompt(text, cx);
             }
         }
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The provider lane's content parts: attached files inline as text
@@ -504,7 +504,7 @@ impl SessionRuntime {
                 provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } if words_only => {
                     self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text });
                     cx.emit(SessionEvent::DraftChanged);
-                    cx.emit(RuntimeEvent::TurnChanged);
+                    cx.emit(RuntimeEvent::Changed);
                     return;
                 }
                 _ => {}
@@ -556,7 +556,7 @@ impl SessionRuntime {
         } else if edit {
             self.restore_prompt(held.text, cx);
         }
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
         true
     }
 
@@ -674,7 +674,7 @@ impl SessionRuntime {
                 this.restore_prompt(text, cx);
             }
         });
-        cx.emit(RuntimeEvent::ComposerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The person's Stop (the composer's button, ⌃C, Escape on an empty
@@ -767,7 +767,7 @@ impl SessionRuntime {
                     this.checkpoint_running_ended(cx);
                     this.clear_running();
                     this.submitting = false;
-                    cx.emit(RuntimeEvent::TurnChanged);
+                    cx.emit(RuntimeEvent::Changed);
                     return;
                 }
                 this.report_provider_error(&error, cx);
@@ -804,7 +804,7 @@ impl SessionRuntime {
         if let Some(restored) = pending.into_iter().last().map(|stopped| stopped.text) {
             self.restore_prompt(restored, cx);
         }
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// `turn/unqueue`, remembering why — and the row's text, captured now —
@@ -828,7 +828,7 @@ impl SessionRuntime {
                 this.report_provider_error(&error, cx);
             }
         });
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// Note the model this session's thread starts (or started) on, for a
@@ -1351,7 +1351,7 @@ impl SessionRuntime {
     pub(crate) fn plain_banner(&mut self, message: String, cx: &mut Context<Self>) {
         self.banner = Some(message);
         self.banner_action = None;
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The lease is gone: banner the view and refuse sends
@@ -1372,7 +1372,7 @@ impl SessionRuntime {
             self.banner = None;
             self.banner_action = None;
         }
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 }
 
@@ -1399,7 +1399,7 @@ impl SessionRuntime {
                 let secs = this.running.as_ref().map(|r| crate::clock::elapsed_since(r.started).as_secs());
                 if secs != this.last_tick_secs {
                     this.last_tick_secs = secs;
-                    cx.emit(RuntimeEvent::Ticked);
+                    cx.emit(RuntimeEvent::Changed);
                 }
                 this.running.is_some()
             });
@@ -1438,11 +1438,11 @@ impl SessionRuntime {
                 self.plan = on;
                 if let Some(queue) = self.start_queue() {
                     queue.plan = Some(on);
-                    cx.emit(RuntimeEvent::ComposerChanged);
+                    cx.emit(RuntimeEvent::Changed);
                     return;
                 }
                 self.send_native_plan(on, cx);
-                cx.emit(RuntimeEvent::ComposerChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
             provider::PlanMode::Skill => self.set_skill_plan(on, cx),
         }
@@ -1462,7 +1462,7 @@ impl SessionRuntime {
                 this.plan = !on;
                 cx.emit(SessionEvent::StandingChanged);
                 this.report_provider_error(&error, cx);
-                cx.emit(RuntimeEvent::ComposerChanged);
+                cx.emit(RuntimeEvent::Changed);
             }
         });
     }
@@ -1485,7 +1485,7 @@ impl SessionRuntime {
         // the start queue like a chip pick.
         if let Some(queue) = self.start_queue() {
             queue.mode = Some(restore);
-            cx.emit(RuntimeEvent::ComposerChanged);
+            cx.emit(RuntimeEvent::Changed);
             return;
         }
         let command = ProviderCommand::SelectApprovalMode {
@@ -1501,7 +1501,7 @@ impl SessionRuntime {
                 this.report_provider_error(&error, cx);
             }
         });
-        cx.emit(RuntimeEvent::ComposerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The plan turn finished: append the plan card built from its reply.

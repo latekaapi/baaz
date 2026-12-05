@@ -143,14 +143,14 @@ impl SessionRuntime {
             goal.state = GoalState::Running;
             goal.reason = None;
             self.save_goal(cx);
-            cx.emit(RuntimeEvent::BannerChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
         let running_goal = self.goal.as_ref().is_some_and(|g| g.state.active());
         match baaz_core::goals::detect(&text) {
             Detected::Set(condition) if !running_goal => self.start_goal(condition, Some(text), cx),
             Detected::Offer(condition) if !running_goal => {
                 self.goal_offer = Some(condition);
-                cx.emit(RuntimeEvent::BannerChanged);
+                cx.emit(RuntimeEvent::Changed);
                 self.submit_or_steer(text, cx);
             }
             // docs/90 7.3: the person's Enter mid-turn steers or queues by
@@ -213,7 +213,7 @@ impl SessionRuntime {
             // keeps the goal the provider has not had yet.
             self.save_goal(cx);
         }
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::GoalChanged);
     }
 
@@ -228,7 +228,7 @@ impl SessionRuntime {
     /// The chip's dismiss: nothing is set.
     pub(crate) fn dismiss_goal_offer(&mut self, cx: &mut Context<Self>) {
         if self.goal_offer.take().is_some() {
-            cx.emit(RuntimeEvent::BannerChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
     }
 
@@ -268,7 +268,7 @@ impl SessionRuntime {
         goal.totals_mark = Some(session_total);
         goal.stall = None;
         self.save_goal(cx);
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::GoalTurnEnded);
     }
 
@@ -302,7 +302,7 @@ impl SessionRuntime {
         if self.turn_running() && (held || !provider.has(provider::ProviderTrait::GoalQueuesMessages)) {
             self.stop_turn_without_retract(cx);
         }
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::GoalChanged);
     }
 
@@ -340,7 +340,7 @@ impl SessionRuntime {
             self.save_goal(cx);
             self.send_or_queue(pending.unwrap_or(text), cx);
         }
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::GoalChanged);
     }
 
@@ -377,7 +377,7 @@ impl SessionRuntime {
             self.send_or_queue("/goal clear".to_owned(), cx);
         }
         self.note_goal_stopped(&condition, cx);
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::GoalChanged);
     }
 
@@ -469,7 +469,7 @@ impl SessionRuntime {
         if goal.provider_tokens != Some(tokens_used) {
             goal.provider_tokens = Some(tokens_used);
             self.save_goal(cx);
-            cx.emit(RuntimeEvent::BannerChanged);
+            cx.emit(RuntimeEvent::Changed);
         }
     }
 
@@ -485,7 +485,7 @@ impl SessionRuntime {
         let Some(goal) = self.goal.as_mut().filter(|g| !g.judged_by_person) else { return };
         goal.judged_by_person = true;
         self.save_goal(cx);
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// docs/87 18.10: the backend's own word on the goal
@@ -554,7 +554,7 @@ impl SessionRuntime {
         if let Some(text) = next {
             self.send_or_queue(text, cx);
         }
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::GoalChanged);
     }
 
@@ -566,7 +566,7 @@ impl SessionRuntime {
         goal.resume_at = Some(resume_at);
         goal.reason = Some("the provider's usage limit".to_owned());
         self.save_goal(cx);
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The wait is over: the goal runs again. A provider that holds the
@@ -587,7 +587,7 @@ impl SessionRuntime {
         } else {
             self.send_or_queue(text, cx);
         }
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// docs/85 15.6, docs/90 3.10 (F-119): a goal the last run left
@@ -616,7 +616,7 @@ impl SessionRuntime {
         } else {
             self.save_goal(cx);
         }
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
         cx.emit(SessionEvent::GoalChanged);
     }
 
@@ -671,7 +671,7 @@ impl SessionRuntime {
             let Some(goal) = this.goal.as_mut().filter(|g| g.state == GoalState::Paused) else { return };
             goal.reason = Some(PAUSE_REFUSED.to_owned());
             this.save_goal(cx);
-            cx.emit(RuntimeEvent::BannerChanged);
+            cx.emit(RuntimeEvent::Changed);
         });
     }
 

@@ -435,18 +435,20 @@ pub(crate) struct FolderSeen {
     pub(crate) landed: bool,
 }
 
-/// What a [`SessionRuntime`] tells the view drawing it: each names what
-/// moved, and the view redraws on every one (a list operation first, for
-/// the transcript's). Nothing here reaches the root.
+/// What a [`SessionRuntime`] tells the view drawing it. The view redraws
+/// on every one; all but [`RuntimeEvent::Changed`] also ask it for one
+/// thing more: keep the transcript's tail, close a feedback field, rebuild
+/// its card cache, re-read a menu's check, show a toast. Nothing here
+/// reaches the root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeEvent {
     /// Turns arrived at the end of the transcript (a send's bubble, a
     /// provider turn's start): the view refreshes from the first new row
     /// and keeps the tail if the reader was there.
     EntriesAppended,
-    /// The turn at this index changed in place (a streamed block, a card
-    /// that settled): the view rebuilds from that turn and keeps the tail.
-    EntryUpdated(usize),
+    /// A turn changed in place (a streamed block, a card that settled): the
+    /// view keeps the tail; its render cache finds what changed itself.
+    EntryUpdated,
     /// Turns left the transcript (a retracted bubble, a dropped card).
     EntriesRemoved,
     /// An approval was parked on the session's surface.
@@ -459,28 +461,11 @@ pub enum RuntimeEvent {
     /// The model catalog, the picked model or the approval mode moved: an
     /// open composer menu re-reads its check.
     MenusStale,
-    /// The turn's own state moved without the transcript moving: sending,
-    /// running, the queue, a stop, a lane attached or lost. The send/stop
-    /// button, the status line and the queue strip read it.
-    TurnChanged,
-    /// A clock on screen advanced: the running turn's elapsed second, or a
-    /// question's or a retry's countdown.
-    Ticked,
-    /// The banner over the composer went up, changed or came down (a
-    /// command error, the lease, a lost child, the billing guard).
-    BannerChanged,
-    /// What goes out with the next turn moved: the attachments, the effort,
-    /// plan mode, a prompt handed back, the lock during a provider switch.
-    ComposerChanged,
-    /// A question's gathered answers moved.
-    QuestionsChanged,
-    /// History paging started or finished: the loading row comes or goes.
-    HistoryChanged,
-    /// The session's header facts (or a scripted context reading) moved.
-    HeaderChanged,
-    /// What Undo offers moved (docs/82 6.4): a fold row's action, the
-    /// note under an undone turn.
-    UndoChanged,
+    /// Something the view draws moved and there is nothing more to do than
+    /// redraw: the turn's state, a clock, the banner, what goes out with
+    /// the next turn, a question's answers, history paging, the header,
+    /// what Undo offers.
+    Changed,
     /// A short notice for the window's toast stack.
     Toast {
         /// The toast's heading.
@@ -662,8 +647,8 @@ impl SessionRuntime {
 
 impl SessionRuntime {
     /// Tell the view what one fold batch did to the transcript, as one
-    /// event: turns appended, turns removed, or the first turn that changed
-    /// in place. Nothing landed, nothing said.
+    /// event: turns appended, turns removed, or turns changed in place.
+    /// Nothing landed, nothing said.
     pub(super) fn announce_landed(&self, landed: &[aui_protocol::Delta], cx: &mut Context<Self>) {
         use aui_protocol::Delta;
         if landed.is_empty() {
@@ -677,24 +662,6 @@ impl SessionRuntime {
             cx.emit(RuntimeEvent::EntriesRemoved);
             return;
         }
-        let turns = self.store.session().map(|session| session.turns.as_slice()).unwrap_or_default();
-        let first = landed
-            .iter()
-            .filter_map(|delta| match delta {
-                Delta::TextDelta { turn_id, .. }
-                | Delta::BlockAdded { turn_id, .. }
-                | Delta::BlockUpdated { turn_id, .. }
-                | Delta::ThinkingDelta { turn_id, .. }
-                | Delta::ToolOutputDelta { turn_id, .. }
-                | Delta::BlockRemoved { turn_id, .. }
-                | Delta::TurnFinished { turn_id, .. } => turns.iter().rposition(|turn| turn.id() == turn_id),
-                Delta::TurnReplaced { turn } => turns.iter().rposition(|t| t.id() == turn.id()),
-                Delta::TurnStarted { .. } | Delta::TurnRemoved { .. } => None,
-            })
-            .min();
-        cx.emit(match first {
-            Some(ix) => RuntimeEvent::EntryUpdated(ix),
-            None => RuntimeEvent::EntriesAppended,
-        });
+        cx.emit(RuntimeEvent::EntryUpdated);
     }
 }

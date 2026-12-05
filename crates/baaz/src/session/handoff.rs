@@ -92,7 +92,7 @@ impl SessionRuntime {
         self.drop_held();
         self.banner = self.handoff_readonly_notice();
         self.banner_action = None;
-        cx.emit(RuntimeEvent::BannerChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// Remember the pack's texts when it submits, so the view can hide the
@@ -307,9 +307,9 @@ impl SessionRuntime {
                     });
                 }
             }
-            cx.emit(RuntimeEvent::TurnChanged);
+            cx.emit(RuntimeEvent::Changed);
         });
-        cx.emit(RuntimeEvent::TurnChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     #[cfg(feature = "probe")]

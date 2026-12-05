@@ -490,7 +490,7 @@ impl SessionRuntime {
             let reading = parse_context(rest.trim()).ok_or_else(|| format!("`{rest}` is not <used>/<window>/<level>"))?;
             self.fake_context = Some(reading);
         }
-        cx.emit(RuntimeEvent::HeaderChanged);
+        cx.emit(RuntimeEvent::Changed);
         Ok(())
     }
 }
