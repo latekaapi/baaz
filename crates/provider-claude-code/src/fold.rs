@@ -1247,6 +1247,7 @@ impl ClaudeFold {
                 model,
                 permission_denials,
                 failure,
+                says_why,
                 ..
             } => {
                 // `tokens_in` is the whole billed prompt: the wire splits
@@ -1367,7 +1368,7 @@ impl ClaudeFold {
                         self.mark_stopped(&turn_id);
                     }
                 }
-                if let Some(message) = failure.as_deref().filter(|_| !self.stopping) {
+                if let Some(message) = failure.as_deref().filter(|_| *says_why && !self.stopping) {
                     let turn_id = match self.assistant_turn.clone().or_else(|| self.open.last().cloned()) {
                         Some(open) => open,
                         None => {
@@ -3454,31 +3455,26 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
             emit(ProviderEvent::TurnIdentified { session_id: session_id.clone(), accepted, turn_id });
         }
     }
-    // A `result` that is an error (`is_error`, or an `error_*` subtype)
-    // ended the turn failed: the row's "Failed" stands on this (docs/71
-    // §6), after the deltas that closed the turn.
-    let failed = (line.contains("\"result\"") && line.contains("error"))
-        .then(|| serde_json::from_str::<serde_json::Value>(line).ok())
-        .flatten()
-        .and_then(|value| crate::frame::result_failure(&value));
-    let failed_turn = failed.as_ref().and_then(|_| {
-        deltas.iter().rev().find_map(|delta| match delta {
+    let outcome = match &frame {
+        Frame::TurnResult { .. } if std::mem::take(&mut fold.stopping) => {
+            Some(provider::facts::TurnOutcome::Interrupted)
+        }
+        Frame::TurnResult { failure: Some(message), .. } => {
+            Some(provider::facts::TurnOutcome::Failed { message: Some(message.clone()), signed_out: false })
+        }
+        _ => None,
+    };
+    let settled = outcome.and_then(|outcome| {
+        let turn_id = deltas.iter().rev().find_map(|delta| match delta {
             Delta::TurnFinished { turn_id, .. } => Some(turn_id.clone()),
             _ => None,
-        })
+        })?;
+        Some((turn_id, outcome))
     });
     if !deltas.is_empty() {
         emit(ProviderEvent::Deltas { session_id: session_id.clone(), deltas });
     }
-    // The result ending a turn Stop interrupted is the person's stop, not
-    // a failure (docs/82 0.8).
-    let stopped = line.contains("\"result\"") && std::mem::take(&mut fold.stopping);
-    if let (Some(message), Some(turn_id), Some(session_id)) = (failed, failed_turn, session_id.clone()) {
-        let outcome = if stopped {
-            provider::facts::TurnOutcome::Interrupted
-        } else {
-            provider::facts::TurnOutcome::Failed { message: Some(message), signed_out: false }
-        };
+    if let (Some((turn_id, outcome)), Some(session_id)) = (settled, session_id.clone()) {
         emit(ProviderEvent::TurnSettled { session_id, turn_id, outcome });
     }
     if let Some(tap) = tap {
@@ -3492,25 +3488,15 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
             });
         }
     }
-    // A typed credential failure ends the turn with the sign-in hint the app
-    // turns into its signed-out banner (D5 B5). Cheap guard first: only a
-    // line naming the error is parsed twice.
-    if line.contains("authentication_failed") {
-        if let (Some(message_id), Some(session_id)) = (
-            serde_json::from_str::<serde_json::Value>(line)
-                .ok()
-                .and_then(|value| crate::frame::authentication_failed(&value)),
-            session_id.clone(),
-        ) {
-            emit(ProviderEvent::TurnSettled {
-                session_id,
-                turn_id: message_id,
-                outcome: provider::facts::TurnOutcome::Failed {
-                    message: Some("Claude Code is signed out.".into()),
-                    signed_out: true,
-                },
-            });
-        }
+    if let (Frame::Assistant { message_id, signed_out: true, .. }, Some(session_id)) = (&frame, session_id.clone()) {
+        emit(ProviderEvent::TurnSettled {
+            session_id,
+            turn_id: message_id.clone(),
+            outcome: provider::facts::TurnOutcome::Failed {
+                message: Some("Claude Code is signed out.".into()),
+                signed_out: true,
+            },
+        });
     }
     // The context the turn ended on, against the model's window (docs/82
     // 5.5): the meter reads it; nothing else in the side is tracked here.
@@ -3615,6 +3601,26 @@ mod tests {
             })
             .collect();
         (rows, bubbles)
+    }
+
+    #[test]
+    fn a_result_field_in_tool_input_does_not_consume_stop() {
+        let mut fold = ClaudeFold::new();
+        let mut events = Vec::new();
+        let assistant = r#"{"type":"assistant","session_id":"s","message":{"id":"m","content":[{"type":"text","text":"Working"}]}}"#;
+        step_line(&mut fold, assistant, &mut |event| events.push(event));
+        fold.note_stopping();
+        let tool = r#"{"type":"assistant","session_id":"s","message":{"id":"m","content":[{"type":"tool_use","id":"tool","name":"report","input":{"result":"pending"}}]}}"#;
+        step_line(&mut fold, tool, &mut |event| events.push(event));
+        assert!(!events.iter().any(|event| matches!(event, ProviderEvent::TurnSettled { .. })));
+        let result = r#"{"type":"result","session_id":"s","is_error":true,"result":"interrupted"}"#;
+        step_line(&mut fold, result, &mut |event| events.push(event));
+        assert!(events.iter().any(|event| matches!(event, ProviderEvent::TurnSettled {
+            turn_id, outcome: provider::facts::TurnOutcome::Interrupted, ..
+        } if turn_id == "m")), "{events:?}");
+        assert_eq!(stopped_rows_and_bubbles(&fold).0, ["Stopped"]);
+        assert!(!fold.builder.session().turns.iter().flat_map(Turn::blocks)
+            .any(|block| matches!(block, Block::Error { .. })));
     }
 
     /// docs/90 7.1 (F-012, F-127): the person's Stop on Claude Code. After

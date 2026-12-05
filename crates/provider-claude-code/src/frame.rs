@@ -345,6 +345,8 @@ pub enum Frame {
         uuid: String,
         /// The completed blocks, in order.
         blocks: Vec<ContentBlock>,
+        /// The SDK reported a credential failure on this message.
+        signed_out: bool,
         /// The model (`message.model`), present on stored lines only: the
         /// stream carries the model on `init` instead.
         model: Option<String>,
@@ -460,11 +462,10 @@ pub enum Frame {
         /// After-the-fact denials (`permission_denials[]`): useful for the
         /// transcript, never a substitute for answering the request.
         permission_denials: Vec<PermissionDenial>,
-        /// The CLI's words when the result is an error that says why
-        /// ([`result_failure`]): the turn failed, and the transcript cards
-        /// it (docs/82 5.5). `None` for a wordless error result — an
-        /// interrupted turn.
+        /// Failure text, with the subtype as a fallback for a wordless error.
         failure: Option<String>,
+        /// Only an error with an explanation gets a transcript card.
+        says_why: bool,
         /// The context the turn's last request carried, and the model's
         /// window from `modelUsage` ([`result_context`]; docs/82 5.5).
         context: Option<(u64, Option<u64>)>,
@@ -832,6 +833,7 @@ fn decode_assistant(value: &Value) -> Frame {
         message_id: message_id.to_owned(),
         uuid: uuid.to_owned(),
         blocks,
+        signed_out: value.get("error").and_then(Value::as_str) == Some("authentication_failed"),
         parent_tool_use_id: parent_str(value),
         model: message
             .and_then(|message| message.get("model"))
@@ -840,27 +842,6 @@ fn decode_assistant(value: &Value) -> Frame {
         usage: assistant_usage(message),
         at_ms: timestamp_ms(value),
     }
-}
-
-/// The typed auth failure on a raw stream line (D5 B5): an `assistant`
-/// line whose `error` is `authentication_failed` — the SDK's
-/// `SDKAssistantMessage.error` — names the message it failed. Text in a
-/// reply never counts: only the typed field. `None` for every other line.
-pub fn authentication_failed(value: &Value) -> Option<String> {
-    if value.get("type").and_then(Value::as_str) != Some("assistant") {
-        return None;
-    }
-    if value.get("error").and_then(Value::as_str) != Some("authentication_failed") {
-        return None;
-    }
-    Some(
-        value
-            .get("message")
-            .and_then(|message| message.get("id"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-    )
 }
 
 /// B12: Unix milliseconds from a line's `timestamp` (RFC3339), for
@@ -1228,7 +1209,8 @@ fn decode_turn_result(value: &Value) -> Frame {
         duration_ms: value.get("duration_ms").and_then(Value::as_u64).unwrap_or(0),
         model,
         permission_denials,
-        failure: result_failure(value).filter(|_| result_says_why(value)),
+        failure: result_failure(value),
+        says_why: result_says_why(value),
         context: result_context(value, model_for_context.as_deref()),
     }
 }
