@@ -9,7 +9,7 @@
 //! ([`BrowserView::reconcile_pages`] in `sync.rs`: tab URLs and titles,
 //! favicons, history, back/forward, popups, downloads, permissions, the
 //! debounced tabs write) with no frame drawn. What only the root can do —
-//! a session's stored URL, a screenshot for the composer, the agent tools'
+//! a screenshot for the composer, the agent tools'
 //! registry, the done task folders — goes out as a [`BrowserEvent`] the root
 //! maps (`Harness::on_browser_event`). It never reaches back into `Harness`.
 //!
@@ -34,10 +34,8 @@ use super::occlusion::NativeOcclusion;
 pub(crate) enum BrowserEvent {
     /// The live pages moved (a navigation, a title, a popup, a screenshot,
     /// an answer): the root runs its half of the reconcile
-    /// (`Harness::reconcile_browser_root`). `session_urls` are the session
-    /// owners' active tabs at their live URLs, for the stored
-    /// `browser_url` each session restores from.
-    PagesChanged { session_urls: Vec<(String, String)> },
+    /// (`Harness::reconcile_browser_root`).
+    PagesChanged,
     /// The discard sweep's timer came due: the root drops long-hidden pages
     /// (it knows which tab the pane shows, and the agent tools' registry).
     DiscardDue,

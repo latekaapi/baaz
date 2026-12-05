@@ -9,7 +9,7 @@
 //! back/forward, popups, downloads, permissions. Its wake-ups for what no
 //! page reports (the dwell, the cosmetics' second pass, answers still out on
 //! a hidden page, the discard sweep, the done task folders) are timers the
-//! view owns. The root's half — a session's stored URL, link gestures,
+//! view owns. The root's half — link gestures,
 //! screenshots for the composer, the discard's tool registry, the done task
 //! folders — runs on the view's [`BrowserEvent`]
 //! ([`Harness::on_browser_event`]). Which page shows, and what covers it, is
@@ -191,7 +191,7 @@ impl Harness {
         cx: &mut Context<Self>,
     ) {
         match event {
-            BrowserEvent::PagesChanged { session_urls } => self.reconcile_browser_root(session_urls, window, cx),
+            BrowserEvent::PagesChanged => self.reconcile_browser_root(window, cx),
             BrowserEvent::DiscardDue => {
                 let shown = self.browser.read(cx).occlusion.shown();
                 self.discard_hidden_tabs(false, shown.pane, shown.centre, cx);
@@ -215,22 +215,7 @@ impl Harness {
 
     /// The root's half of the page reconcile (see the module doc): what
     /// the live pages changed that only the root can act on.
-    fn reconcile_browser_root(&mut self, session_urls: &[(String, String)], window: &mut Window, cx: &mut Context<Self>) {
-        // The session's active tab keeps writing `browser_url`, so older
-        // builds still restore — debounced to actual changes, never one
-        // write per poll. B7: a navigation is not searchable, so it
-        // persists through the cheap debounced write — never the
-        // session-list settle.
-        for (session, current) in session_urls {
-            let stored = self
-                .session_list.read(cx).overrides
-                .get(session)
-                .and_then(|meta| meta.right.clone())
-                .and_then(|right| right.browser_url);
-            if should_remember(current, stored.as_deref()) {
-                self.remember_browser_url_cheap(session, current.clone(), cx);
-            }
-        }
+    fn reconcile_browser_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // ⌘-, ⇧- and ⌥-clicks the page script reported: new tabs, a Peek,
         // a Split (the Peek and Split build their page with the window).
         self.drain_link_gestures(window, cx);
@@ -396,19 +381,6 @@ impl BrowserView {
             }
         }
         self.fetch_favicons(cx);
-        // The session owners' active tabs at their live URLs, for the root
-        // to store as each session's `browser_url`.
-        let urls: HashMap<TabId, String> = live.iter().map(|(id, url, _, _)| (*id, url.clone())).collect();
-        let session_urls: Vec<(String, String)> = self
-            .tabs
-            .active
-            .values()
-            .filter_map(|id| {
-                let tab = self.tabs.get(*id)?;
-                let Owner::Session(session) = &tab.owner else { return None };
-                Some((session.clone(), urls.get(id)?.clone()))
-            })
-            .collect();
         self.record_history(&live, cx);
         self.zoom_new_sites(&live, cx);
         // B2a-H5: popups become tabs (foreground ones select, so the centre
@@ -437,7 +409,7 @@ impl BrowserView {
             // The sidebar's rows and the header read the tabs: it redraws.
             self.tabs_changed(cx);
         }
-        cx.emit(BrowserEvent::PagesChanged { session_urls });
+        cx.emit(BrowserEvent::PagesChanged);
     }
 
     /// Run the page reconcile again after `wait` unless an earlier run is

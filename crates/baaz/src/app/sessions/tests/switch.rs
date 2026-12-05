@@ -129,8 +129,7 @@ fn q4_pending_provider_switch_hides_the_previous_transcript(cx: &mut gpui::TestA
 /// Q4c (c): while a provider reopen is pending the pane is neutral —
 /// asserted at the `save_right_for_active` decision site (a toggle
 /// changes neither session's stored [`RightState`](crate::sessions::RightState)),
-/// at the navigation-sync site (neither session's URL persists), and
-/// at the render site (one frame creates no webview for the
+/// and at the render site (one frame creates no webview for the
 /// still-open session, so its page is never shown). Before the fix the
 /// click restored the destination's pane, the toggle saved onto it,
 /// and the frame built the old session's webview under the loading
@@ -158,17 +157,17 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
     let first = vc.update(|_, cx| {
         baaz.read(cx).active.clone().expect("the first lane opened").read(cx).rt(cx).session_id.clone()
     });
-    // The still-open session stands on an open Files pane with a
-    // stored URL; the live kind then moves to Browser with no webview
+    // The still-open session has an open Files pane and a saved tab.
+    // The live kind then moves to Browser with no webview
     // built yet — the production path where the frame would build it.
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.toggle_right(cx);
-            harness.remember_browser_url_cheap(
-                &first,
-                "https://a.example/".to_owned(),
-                cx,
-            );
+            harness.ensure_tabs_loaded(cx);
+            harness.browser.update(cx, |browser, _| {
+                browser.tabs.open(None, crate::browser::Owner::Session(first.clone()), "https://a.example/", None);
+                browser.tabs.open(None, crate::browser::Owner::Session("s-codex-old".into()), "https://b.example/", None);
+            });
             crate::layout::Layout::stage(cx, |layout| layout.right_kind = Some(crate::layout::RightKind::Browser));
         });
     });
@@ -179,7 +178,6 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
     let b_pane = crate::sessions::RightState {
         open: true,
         kind: crate::layout::RightKind::Files,
-        browser_url: Some("https://b.example/".to_owned()),
         ..Default::default()
     };
     vc.update(|_, cx| {
@@ -252,35 +250,9 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
                 Some(b_pane.clone()),
                 "the destination's stored pane is untouched by the toggle"
             );
-            // Navigation syncs for either session defer while pending.
-            harness.remember_browser_url_cheap(
-                &first,
-                "https://changed.example/".to_owned(),
-                cx,
-            );
-            harness.remember_browser_url_cheap(
-                "s-codex-old",
-                "https://changed.example/".to_owned(),
-                cx,
-            );
-            assert_eq!(
-                harness
-                    .session_list.read(cx).overrides
-                    .get(&first)
-                    .and_then(|meta| meta.right.clone())
-                    .and_then(|right| right.browser_url),
-                Some("https://a.example/".to_owned()),
-                "no sync overwrites the old session's stored URL mid-switch"
-            );
-            assert_eq!(
-                harness
-                    .session_list.read(cx).overrides
-                    .get("s-codex-old")
-                    .and_then(|meta| meta.right.clone())
-                    .and_then(|right| right.browser_url),
-                Some("https://b.example/".to_owned()),
-                "no sync overwrites the destination's stored URL mid-switch"
-            );
+            let tabs = &harness.browser.read(cx).tabs;
+            assert_eq!(tabs.tabs_of(&crate::browser::Owner::Session(first.clone()))[0].url, "https://a.example/");
+            assert_eq!(tabs.tabs_of(&crate::browser::Owner::Session("s-codex-old".into()))[0].url, "https://b.example/");
         });
     });
     vc.run_until_parked();

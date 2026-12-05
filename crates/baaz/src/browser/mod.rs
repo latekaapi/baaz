@@ -36,7 +36,7 @@
 //! pane is open on the Browser kind for the active session with nothing over
 //! it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use aui::workbench::Annotation;
@@ -310,13 +310,6 @@ pub(crate) fn annotation_words(text: &str, batch: &crate::sent::SentAnnotations)
     }
 }
 
-pub(crate) use baaz_browser_core::tabs::should_remember;
-
-/// The URL a fresh webview for a session opens on: its last URL, else blank.
-pub(crate) fn initial_url(stored: Option<&str>) -> &str {
-    stored.unwrap_or(BLANK)
-}
-
 /// Chromium's own default canvas: white. A page that paints no background
 /// of its own (HN's margins, many articles) shows this, as in Chrome. It was
 /// Baaz's dark surface — a WKWebView-era guard against a white about:blank —
@@ -553,14 +546,14 @@ mod tests {
     use crate::layout::LayoutGlobal as _;
     use super::{
         annotations_draft_block, browser_centre_bounds, browser_page_bounds, browser_pane_showing,
-        browser_session_active, browser_visible, initial_url,
-        should_release_keyboard_on_mouse_down, should_remember,
+        browser_session_active, browser_visible,
+        should_release_keyboard_on_mouse_down,
         Annotation,
         BrowserVisibility, FakeWebBackend, WebviewState,
     };
     use super::{Owner, TabId};
     use aui_webview::WebBackend as _;
-    use std::collections::HashMap;
+    use super::tabs::should_remember;
 
     /// Flat (docs/83 §3): the Browse page fills its column edge to edge —
     /// from the sidebar column's edge to the right column's, top to bottom,
@@ -962,26 +955,13 @@ mod tests {
     }
 
     #[test]
-    fn fresh_webviews_open_blank() {
-        assert_eq!(initial_url(None), "about:blank");
-        assert_eq!(
-            initial_url(Some("https://example.com")),
-            "https://example.com"
-        );
-    }
-
-    #[test]
-    fn browser_url_round_trips_through_sessions_json() {
-        let mut state = crate::sessions::RightState {
-            open: true,
-            kind: crate::layout::RightKind::Browser,
-            ..Default::default()
-        };
-        state.browser_url = Some("https://example.com".to_owned());
-        let json = serde_json::to_string(&state).expect("serializes");
-        let back: crate::sessions::RightState = serde_json::from_str(&json).expect("deserializes");
-        assert_eq!(back, state);
-        assert_eq!(back.browser_url.as_deref(), Some("https://example.com"));
+    fn right_pane_settings_drop_the_old_page_address() {
+        let legacy = r#"{"open":true,"kind":"browser","browserUrl":"https://closed.example/"}"#;
+        let state: crate::sessions::RightState = serde_json::from_str(legacy).unwrap();
+        assert!(state.open);
+        assert_eq!(state.kind, crate::layout::RightKind::Browser);
+        let stored = serde_json::to_value(&state).unwrap();
+        assert!(stored.get("browserUrl").is_none());
     }
 
     #[test]
@@ -1040,30 +1020,14 @@ mod tests {
 
     #[test]
     fn per_session_urls_never_cross() {
-        let mut stored: HashMap<String, crate::sessions::RightState> = HashMap::new();
-        stored.insert(
-            "session-a".to_owned(),
-            crate::sessions::RightState {
-                browser_url: Some("https://a.example/".to_owned()),
-                ..Default::default()
-            },
-        );
-        stored.insert(
-            "session-b".to_owned(),
-            crate::sessions::RightState::default(),
-        );
-        // B navigates; A's URL is untouched.
-        if let Some(state) = stored.get_mut("session-b") {
-            state.browser_url = Some("https://b.example/".to_owned());
-        }
-        assert_eq!(
-            stored["session-a"].browser_url.as_deref(),
-            Some("https://a.example/")
-        );
-        assert_eq!(
-            stored["session-b"].browser_url.as_deref(),
-            Some("https://b.example/")
-        );
+        let mut tabs = super::Tabs::default();
+        let a = Owner::Session("session-a".into());
+        let b = Owner::Session("session-b".into());
+        tabs.open(None, a.clone(), "https://a.example/", None);
+        let page = tabs.open(None, b.clone(), super::BLANK, None);
+        tabs.set_url_title(page, "https://b.example/", "B");
+        assert_eq!(tabs.tabs_of(&a)[0].url, "https://a.example/");
+        assert_eq!(tabs.tabs_of(&b)[0].url, "https://b.example/");
     }
 
     /// Entering Browse lands on the new-tab page with its field focused
@@ -1412,10 +1376,35 @@ mod tests {
         restore_state(state);
     }
 
+    #[gpui::test]
+    fn closed_session_page_stays_closed_after_loading_stored_tabs(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("closed-session-page");
+        let owner = Owner::Session("session-a".into());
+        let mut tabs = super::tabs::Tabs::default();
+        let closed = tabs.open(None, owner.clone(), "https://closed.example/", None);
+        tabs.open(None, Owner::Person, "https://kept.example/", None);
+        tabs.close(closed);
+        super::tabs::write(&tabs);
+        let legacy = r#"{"session-a":{"right":{"kind":"browser","browserUrl":"https://closed.example/"}}}"#;
+        crate::sessions::write(&serde_json::from_str(legacy).unwrap());
+
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_harness(vc, &state.2);
+        vc.update(|_, cx| baaz.update(cx, |h, cx| {
+            h.ensure_tabs_loaded(cx);
+            let tabs = &h.browser.read(cx).tabs;
+            assert_eq!(tabs.tabs_of(&Owner::Person)[0].url, "https://kept.example/");
+            assert!(tabs.tabs_of(&owner).is_empty(), "a closed session page was restored");
+            let fresh = h.ensure_owner_tab(&owner, cx);
+            assert_eq!(h.browser.read(cx).tabs.get(fresh).unwrap().url, super::BLANK);
+        }));
+        restore_state(state);
+    }
+
     /// B2a-H1b: closing a background tab drops only its page — the active
     /// tab, its page and the agent registration stay exactly put — and
-    /// closing a session's last tab unregisters the agent tools and clears
-    /// the stored `browser_url`, so the tab never resurrects.
+    /// closing a session's last tab unregisters the agent tools.
     #[gpui::test]
     fn closing_tabs_follows_only_the_active_tab(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -1433,18 +1422,6 @@ mod tests {
             baaz.update(cx, |harness, cx| {
                 harness.ensure_tabs_loaded(cx);
                 let owner = super::Owner::Session("tab-close".to_owned());
-                harness.session_list.update(cx, |list, _| {
-                    list.overrides.insert(
-                        "tab-close".to_owned(),
-                        crate::sessions::SessionMeta {
-                            right: Some(crate::sessions::RightState {
-                                browser_url: Some("https://seed.example/".into()),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    );
-                });
                 let first = harness.browser.update(cx, |browser, _| browser.tabs.open(None, owner.clone(), "https://a.example/", None));
                 let second = harness.browser.update(cx, |browser, _| browser.tabs.open(None, owner.clone(), "https://b.example/", Some(first)));
                 let page_second = harness.ensure_tab_page("tab-close", second, window, cx);
@@ -1461,7 +1438,7 @@ mod tests {
                     "a background close never re-registers"
                 );
                 // Closing the active last tab: the agent tools lose the
-                // session's page and the stored URL is forgotten.
+                // session's page.
                 harness.close_tab("tab-close", second, window, cx);
                 assert!(harness.browser.read(cx).states.is_empty());
                 assert!(
@@ -1471,15 +1448,7 @@ mod tests {
                         .is_none(),
                     "no page survives the last close through the agent tools"
                 );
-                assert!(
-                    harness
-                        .session_list.read(cx).overrides
-                        .get("tab-close")
-                        .and_then(|meta| meta.right.clone())
-                        .and_then(|right| right.browser_url)
-                        .is_none(),
-                    "the last close clears the stored browser_url"
-                );
+                assert!(harness.browser.read(cx).tabs.tabs_of(&owner).is_empty());
             });
         });
         vc.run_until_parked();

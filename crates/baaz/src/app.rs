@@ -2057,42 +2057,9 @@ impl Harness {
         self.schedule_overrides_write(cx);
     }
 
-    /// Persist one session's browser URL without the session-list settle
-    /// (B7): same cheap debounced write as
-    /// [`Self::store_right_state_cheap`], preserving every other right-pane
-    /// field. A no-op when the stored URL already matches.
-    pub(crate) fn remember_browser_url_cheap(
-        &mut self,
-        session_id: &str,
-        url: String,
-        cx: &mut Context<Self>,
-    ) {
-        // Q4c: while a provider switch is pending, every navigation sync
-        // is deferred — the pane is neutral and describes neither session,
-        // so persisting now would write pane activity onto a session the
-        // pane is not showing. The live webviews keep their URLs, so the
-        // next sync after the switch lands persists them then.
-        if self.pending_switch_dest(cx).is_some() {
-            return;
-        }
-        let changed = self.session_list.update(cx, |list, _| {
-            let entry = list.overrides.entry(session_id.to_owned()).or_default();
-            let mut right = entry.right.clone().unwrap_or_default();
-            if right.browser_url.as_deref() == Some(url.as_str()) {
-                return false;
-            }
-            right.browser_url = Some(url);
-            entry.right = Some(right);
-            true
-        });
-        if changed {
-            self.schedule_overrides_write(cx);
-        }
-    }
-
     /// The cheap right-pane persists' write: a snapshot queued for the
-    /// session rows after a short delay, so a burst of toggles, expansions
-    /// and navigations coalesces into one write and a toggle never blocks
+    /// session rows after a short delay, so a burst of toggles and tree
+    /// expansions coalesces into one write and a toggle never blocks
     /// its own animation frame on the disk. Newest wins: a rename, pin or
     /// archive saved inside the window replaces this snapshot
     /// ([`crate::sessions::save_soon`]).
@@ -2190,13 +2157,6 @@ impl Harness {
             Some((root, _)) => self.right_pane.read(cx).files_state(&root),
             None => (None, None, Vec::new()),
         };
-        // Z7a: the session's last browser URL rides along untouched — the
-        // navigation sync owns it, and a pane toggle must never clear it.
-        let browser_url = self
-            .session_list.read(cx).overrides
-            .get(&session_id)
-            .and_then(|meta| meta.right.clone())
-            .and_then(|right| right.browser_url);
         let live = crate::layout::Layout::get(cx);
         let state = crate::sessions::RightState {
             open: live.right_open,
@@ -2204,7 +2164,6 @@ impl Harness {
             files_preview,
             files_selected,
             files_expanded,
-            browser_url,
             lower: live.right_lower,
             split: live.right_split,
         };
@@ -2272,7 +2231,7 @@ impl Harness {
 
     /// Whether `state` would put back an open Page pane with no page in it.
     fn restores_empty(&mut self, session_id: &str, state: &crate::sessions::RightState, cx: &mut Context<Self>) -> bool {
-        if state.kind != crate::layout::RightKind::Browser || state.lower.is_some() || state.browser_url.is_some() {
+        if state.kind != crate::layout::RightKind::Browser || state.lower.is_some() {
             return false;
         }
         self.ensure_tabs_loaded(cx);
@@ -5773,13 +5732,16 @@ mod tests {
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
+                h.ensure_tabs_loaded(cx);
+                h.browser.update(cx, |browser, _| {
+                    browser.tabs.open(None, crate::browser::Owner::Session("s-1".into()), "http://localhost:5173/", None);
+                });
                 h.set_override(
                     "s-1",
                     |meta| {
                         meta.right = Some(crate::sessions::RightState {
                             open: true,
                             kind: crate::layout::RightKind::Browser,
-                            browser_url: Some("http://localhost:5173/".into()),
                             ..Default::default()
                         });
                     },
@@ -6896,7 +6858,6 @@ mod tests {
                 files_preview: None,
                 files_selected: None,
                 files_expanded: Vec::new(),
-                browser_url: None,
                 lower: None,
                 split: None,
             }),
@@ -7745,7 +7706,6 @@ mod tests {
                 files_preview: None,
                 files_selected: None,
                 files_expanded: Vec::new(),
-                browser_url: None,
                 lower: None,
                 split: None,
             }),
@@ -8181,7 +8141,6 @@ mod tests {
                 files_preview: None,
                 files_selected: None,
                 files_expanded: Vec::new(),
-                browser_url: None,
                 lower: None,
                 split: None,
             })

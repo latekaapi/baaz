@@ -86,8 +86,8 @@ fn fake_backend_only_behind_the_boot_flag() {
 }
 
 /// Tab memory (B2a-H1): live pages are keyed by tab, the tab model owns
-/// tabs per session and per project, the session's active tab keeps
-/// writing its URL onto `RightState`, and the tab verbs drive the strip.
+/// tabs per session and per project, each tab owns its URL,
+/// and the tab verbs drive the strip.
 #[test]
 fn per_session_state_and_verbs_are_wired() {
     let browser = browser_source();
@@ -98,7 +98,7 @@ fn per_session_state_and_verbs_are_wired() {
     assert!(tabs.contains("pub struct Tabs"), "the tab model owns tabs per session and per project");
     assert!(tabs.contains("should_discard"), "hidden pages are discarded by the pure decision");
     let sessions = core_source("sessions.rs");
-    assert!(sessions.contains("pub browser_url: Option<String>"), "RightState remembers the URL");
+    assert!(!sessions.contains("pub browser_url:"), "the page address belongs only to the tab model");
     let steps = source("steps.rs");
     assert!(steps.contains("verb: \"browse\""), "`browse:<url>` is a window verb");
     assert!(steps.contains("step_browse"), "the verb navigates the active/home browser");

@@ -70,15 +70,13 @@ fn close_and_discard_unregister_the_agent_page() {
     );
 }
 
-/// A closed session tab never resurrects: the last close clears the stored
-/// URL.
+/// Loading and opening pages consult only the tab model.
 #[test]
 fn a_closed_last_tab_never_resurrects() {
-    let body = browser_source();
-    assert!(
-        body.contains("self.clear_session_browser_url(&session, cx);"),
-        "the last close forgets the session's stored browser_url"
-    );
+    let actions = source("browser/tabs_actions.rs");
+    for entry in ["ensure_tabs_loaded", "ensure_owner_tab"] {
+        assert!(!fn_body(&actions, entry).contains("overrides"), "{entry} reads a second session store");
+    }
     let tabs = source("browser/tabs.rs");
     assert!(
         tabs.contains("tabs.next_id = tabs.next_id.max(max + 1);"),

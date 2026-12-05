@@ -93,24 +93,14 @@ impl Harness {
         }
     }
 
-    /// The owner's active tab, opening its first when it has none: a
-    /// session restores its last URL, everyone starts blank. The strip
-    /// shows only when the owner has at least one tab.
+    /// The owner's active tab, opening a blank one when there are none.
     pub(super) fn ensure_owner_tab(&mut self, owner: &Owner, cx: &mut gpui::App) -> TabId {
         let space = self.browser.read(cx).owner_space(owner);
         if let Some(id) = self.browser.read(cx).tabs.active_of(owner, space.as_deref()) {
             return id;
         }
-        let stored = match owner {
-            Owner::Session(session) => self
-                .session_list.read(cx).overrides
-                .get(session)
-                .and_then(|meta| meta.right.clone())
-                .and_then(|right| right.browser_url),
-            Owner::Person => None,
-        };
         let space = self.browser.read(cx).browse_space();
-        let id = self.browser.update(cx, |browser, _| browser.tabs.open(space, owner.clone(), initial_url(stored.as_deref()), None));
+        let id = self.browser.update(cx, |browser, _| browser.tabs.open(space, owner.clone(), BLANK, None));
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         id
     }
@@ -411,8 +401,7 @@ impl Harness {
     /// was its owner's active tab does anything else move — the model
     /// picks the neighbour to activate and the agent tools follow it (or
     /// lose the session's page when none is left). Closing a background
-    /// tab rebuilds and re-registers nothing. A session's last tab also
-    /// clears its stored URL.
+    /// tab rebuilds and re-registers nothing.
     pub(crate) fn close_tab(
         &mut self,
         key: &str,
@@ -473,36 +462,10 @@ impl Harness {
                         self.browser.update(cx, |browser, _| browser.agent_tabs.remove(&session));
                         self.terminal_service.unregister_browser(&session);
                     }
-                    self.clear_session_browser_url(&session, cx);
                 }
             }
         }
     }
-
-    /// Forget a session's stored browser URL (its last tab just closed),
-    /// through the cheap debounced write — never the session-list settle.
-    /// A no-op when the stored URL is already gone.
-    pub(super) fn clear_session_browser_url(&mut self, session: &str, cx: &mut Context<Self>) {
-        let mut right = match self
-            .session_list.read(cx).overrides
-            .get(session)
-            .and_then(|meta| meta.right.clone())
-        {
-            Some(right) => right,
-            None => return,
-        };
-        if right.browser_url.is_none() {
-            return;
-        }
-        right.browser_url = None;
-        self.session_list.update(cx, |list, _| {
-            if let Some(meta) = list.overrides.get_mut(session) {
-                meta.right = Some(right);
-            }
-        });
-        self.schedule_overrides_write(cx);
-    }
-
 
     /// A session's name for the downloads credit: the
     /// collapsed head label the Sessions header wears.

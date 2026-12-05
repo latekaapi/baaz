@@ -41,7 +41,7 @@ const FORBIDDEN: &[&str] = &[
     "ensure_tabs_loaded",
     "drain_browse_popups",
     "discard_hidden",
-    "remember_browser_url",
+    "set_url_title",
     "close_done_task_tabs",
     "data.update",
     "set_text",
