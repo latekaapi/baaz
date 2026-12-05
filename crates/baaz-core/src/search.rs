@@ -288,12 +288,6 @@ fn sync_sessions_inner(
     fetch.dedup();
     let fetched = if fetch.is_empty() { HashMap::new() } else { bodies(connection, &fetch) };
     let transaction = connection.transaction()?;
-    // A store written before `sessions_state` existed has rows nobody can
-    // address by rowid: clear them once, and this sync writes every row.
-    if state.is_empty() && prune {
-        transaction.execute("DELETE FROM sessions_fts", [])?;
-        transaction.execute("DELETE FROM sessions_tri", [])?;
-    }
     {
         let mut delete_row = transaction.prepare("DELETE FROM sessions_fts WHERE rowid = ?1")?;
         let mut delete_tri = transaction.prepare("DELETE FROM sessions_tri WHERE rowid = ?1")?;
@@ -1165,25 +1159,5 @@ mod tests {
         let gone = sync_sessions(&mut connection, &two, &bodies).expect("one removed");
         assert_eq!(gone, SyncStats { written: 0, removed: 1, unchanged: 2 });
         assert!(query_sessions(&connection, "kestrelc", LIMIT).is_empty(), "a removed session is gone");
-    }
-
-    #[test]
-    fn a_store_from_before_the_state_table_is_rewritten_once() {
-        let mut connection = memory();
-        // What an older build left: FTS rows and no `sessions_state`.
-        connection
-            .execute(
-                "INSERT INTO sessions_fts(session_id, label, title, first_prompt, body, project, workspace) VALUES ('old', 'old', '', '', 'stale words', '', NULL)",
-                [],
-            )
-            .expect("old row");
-        let row = session_row("new", "fresh words", None);
-        let stats = sync_sessions(&mut connection, &[SyncRow { row: &row, body_ids: &[], fingerprint: 7 }], &|_, _| {
-            std::collections::HashMap::new()
-        })
-        .expect("sync");
-        assert_eq!(stats.written, 1);
-        assert!(query_sessions(&connection, "stale", LIMIT).is_empty(), "unaddressable old rows are cleared");
-        assert_eq!(query_sessions(&connection, "fresh", LIMIT).len(), 1);
     }
 }
