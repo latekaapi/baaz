@@ -45,8 +45,8 @@ pub fn clear_all(conn: &Connection) -> rusqlite::Result<usize> {
     super::exec(conn, "DELETE FROM prompt_history", [])
 }
 
-/// [`replace`] inside a caller's transaction (the importer's).
-pub(crate) fn write(conn: &Connection, workspace: &str, entries: &[String]) -> rusqlite::Result<()> {
+/// Write the replacement entries within the caller's transaction.
+fn write(conn: &Connection, workspace: &str, entries: &[String]) -> rusqlite::Result<()> {
     super::exec(conn, "DELETE FROM prompt_history WHERE workspace_path = ?1", params![workspace])?;
     let mut insert =
         conn.prepare_cached("INSERT INTO prompt_history(workspace_path, ordinal, text) VALUES (?1, ?2, ?3)")?;

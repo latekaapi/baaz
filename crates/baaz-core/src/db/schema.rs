@@ -40,7 +40,7 @@
 //!   an item names its session by provider and id, so it can name a row
 //!   that has not landed yet.
 //! * `migration_journal`: the session migration's crash-resume record.
-//! * `meta`: key/value (`json_import`: when the JSON stores were imported).
+//! * `meta`: saved listing metadata.
 //! * `task` / `task_outbox` (version 6, docs/85 14.1): orchestration's task
 //!   record and the side effects its changes still owe ([`super::tasks`]).
 //! * `goal` (version 7, docs/85 15.1): one goal per session
@@ -355,17 +355,9 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     }
     Ok(())
 }
-/// The key `json_import` writes when the JSON stores are in.
-pub const IMPORTED_KEY: &str = "json_import";
-
 /// A `meta` value.
 pub fn meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     use rusqlite::OptionalExtension as _;
     conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| row.get(0)).optional()
 }
 
-/// Set a `meta` value.
-pub fn set_meta(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
-    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)", params![key, value])?;
-    Ok(())
-}

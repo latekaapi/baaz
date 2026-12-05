@@ -372,10 +372,7 @@ turn, the prompt history, and the import and migration journals. One writer
 thread owns every connection; work reaches it as a queued job, so the UI
 thread never touches SQLite (`db::check_off_ui`). Migrations step
 `PRAGMA user_version`; the file is in WAL mode; a multi-row write is one
-transaction. The first open of a state dir's database imports the JSON stores
-it replaces (`db/json_import.rs`, the only reader of those files) in one
-transaction with its marker, and never renames, rewrites or deletes them: they
-stay as the backup. The window keeps the session list in memory as two maps
+transaction. The window keeps the session list in memory as two maps
 (the facts per session, the provider record per session) and writes a
 snapshot back; the writer writes only the rows that changed.
 
@@ -394,7 +391,6 @@ problem is queued and shown as one toast per problem.
 | file under `<S>` | writer | how | role |
 |---|---|---|---|
 | `baaz.db` | `db/` (one writer thread) | SQLite, WAL, `user_version` steps | `session` (facts, titles, record: provider, workspace, turns, origin), `turn` (usage ledger, bubble texts), `attachment`, `prompt_history`, `import_job`/`import_item`, `migration_journal`, `account` and `worktree` (empty until something fills them), `meta`. Canonical |
-| `session-meta.json`, `session-cache.json`, `sessions.json`, `provider-sessions.json`, `history.json`, `import-journal.json`, `session-migration-journal.json`, `sent/<id>.json` | (retired) | read once by the first-launch import; never written or renamed (a forgotten session's `sent/<id>.json` goes with it) | the backup of what `baaz.db` imported |
 | `projects.json` | `projects.rs` | JsonStore | projects, defaults, last picks. Canonical |
 | `provider.json` | `providers.rs` | JsonStore | the last provider picked |
 | `layout.json` | `layout.rs` | JsonStore | window layout, mode, right pane, browser and agent prefs |

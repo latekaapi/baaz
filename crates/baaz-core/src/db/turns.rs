@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{params, Connection, OptionalExtension as _};
+use rusqlite::{params, Connection};
 
 use crate::usage::UsageRow;
 
@@ -212,15 +212,3 @@ pub fn displays(conn: &Connection, provider: &str, session_id: &str) -> rusqlite
     Ok(out)
 }
 
-/// Whether a turn row exists (tests and the importer's count).
-pub fn has_turn(conn: &Connection, session_uuid: &str, turn_id: &str) -> bool {
-    conn.query_row(
-        "SELECT 1 FROM turn WHERE session_id = ?1 AND turn_id = ?2",
-        params![session_uuid, turn_id],
-        |_| Ok(()),
-    )
-    .optional()
-    .ok()
-    .flatten()
-    .is_some()
-}

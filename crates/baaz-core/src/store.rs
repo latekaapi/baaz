@@ -153,13 +153,6 @@ pub enum StoreProblem {
     SetAside { name: String, aside: PathBuf, restored: bool },
     /// A write failed; the file on disk is the previous one.
     WriteFailed { name: String, error: String },
-    /// A JSON store the database imports did not parse: the file was left
-    /// exactly as it is, and its `.bak` was read in its place when
-    /// `restored` ([`crate::db::json_import`]).
-    Unreadable { name: String, restored: bool },
-    /// Entries of a JSON store the database imports did not parse and were
-    /// skipped; the file was left as it is.
-    EntriesSkipped { name: String, count: usize },
     /// `baaz.db` would not open (a newer build's schema, a failed import,
     /// the disk): nothing is read or written this run.
     DatabaseUnavailable { error: String },

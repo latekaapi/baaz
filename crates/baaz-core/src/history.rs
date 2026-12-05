@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(read("/work/a"), vec!["hello".to_owned()]);
         assert!(read("/work/b").is_empty(), "each workspace has its own");
         assert!(crate::db::path_in(&dir).is_file(), "the prompts are in baaz.db");
-        assert!(!dir.join(crate::db::json_import::HISTORY).exists(), "nothing writes the old file");
+        assert!(!dir.join("history.json").exists(), "nothing writes the old file");
         crate::db::close(crate::db::path_in(&dir));
         let _ = std::fs::remove_dir_all(&dir);
         match old {

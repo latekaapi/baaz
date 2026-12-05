@@ -4418,21 +4418,6 @@ impl Harness {
                         format!("{name} could not be read"),
                         format!("Baaz started without it. The file was kept as {}.", aside_name(&aside)),
                     ),
-                    StoreProblem::Unreadable { name, restored: true } => (
-                        format!("Restored {name} from its backup"),
-                        "The file could not be read, so its backup was used. The file is unchanged.".to_owned(),
-                    ),
-                    StoreProblem::Unreadable { name, restored: false } => (
-                        format!("{name} could not be read"),
-                        "Baaz started without it. The file is unchanged.".to_owned(),
-                    ),
-                    StoreProblem::EntriesSkipped { name, count } => (
-                        format!("Part of {name} could not be read"),
-                        format!(
-                            "{count} {} skipped. The file is unchanged.",
-                            if count == 1 { "entry was" } else { "entries were" },
-                        ),
-                    ),
                     StoreProblem::DatabaseRestored { from } => (
                         "Restored Baaz's database from its backup".to_owned(),
                         format!("Baaz did not quit cleanly and the database was damaged, so {from} was used. The damaged file was kept beside it."),

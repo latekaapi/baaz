@@ -658,42 +658,6 @@ fn a_parked_session_finishing_its_turn_settles_its_row(cx: &mut gpui::TestAppCon
     restore_state(state);
 }
 
-/// docs/81 A F8, docs/82 4.12: a truncated store the first launch imports
-/// is left exactly as it is — never renamed, never overwritten — and the
-/// window starts with one toast saying so.
-#[gpui::test]
-fn a_truncated_sessions_store_is_left_as_it_is_with_a_toast(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = hermetic_state("f8-truncated");
-    let path = state.2.join(crate::db::json_import::SESSIONS_LEGACY);
-    let damaged = br#"{"s-1":{"name":"My session","pinn"#;
-    std::fs::write(&path, damaged).expect("seed");
-    let _ = crate::store::take_problems();
-    let vc = cx.add_empty_window();
-    let baaz = boot_harness(vc, &state.2);
-    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.raise_store_problems(cx)));
-    let titles: Vec<String> = vc.update(|_, cx| {
-        baaz.read(cx).overlays.read(cx).toasts.iter().map(|toast| toast.title.to_string()).collect()
-    });
-    assert_eq!(titles, vec![format!("{} could not be read", crate::db::json_import::SESSIONS_LEGACY)]);
-    assert_eq!(std::fs::read(&path).unwrap(), damaged, "the damaged file stays exactly as it was");
-    // A write after boot goes to the database, never to the file.
-    vc.update(|_, cx| {
-        baaz.update(cx, |harness, cx| harness.set_override("s-2", |meta| meta.pinned = true, cx));
-    });
-    vc.run_until_parked();
-    crate::sessions::flush();
-    assert_eq!(std::fs::read(&path).unwrap(), damaged);
-    assert!(crate::sessions::read().get("s-2").is_some_and(|meta| meta.pinned), "the edit is in the database");
-    let aside = std::fs::read_dir(&state.2)
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
-        .count();
-    assert_eq!(aside, 0, "nothing was set aside");
-    restore_state(state);
-}
-
 /// docs/81 A F9: a store that keeps failing to write raises one toast,
 /// not one per edit.
 #[gpui::test]

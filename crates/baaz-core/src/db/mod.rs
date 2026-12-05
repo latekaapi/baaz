@@ -18,12 +18,7 @@
 //! * **Migrations go through `PRAGMA user_version`**, each step one
 //!   transaction ([`schema`]). The file is in WAL mode.
 //! * **Multi-row writes are one transaction**: a snapshot of the session
-//!   list, a journal, a sent turn, the first-launch import.
-//! * **First launch imports the JSON stores** ([`json_import`]) in one
-//!   transaction, then marks the database imported in the same
-//!   transaction. The JSON files are never renamed, rewritten or deleted:
-//!   they stay as the backup. A failed import leaves nothing behind and the
-//!   database unopened for that run; the next launch tries again.
+//!   list, a journal, or a sent turn.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -41,7 +36,6 @@ pub mod goals;
 pub mod history;
 pub mod integrity;
 pub mod journals;
-pub mod json_import;
 pub mod listing;
 pub mod opened;
 pub mod schema;
@@ -232,18 +226,13 @@ pub fn call<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> 
     }));
     answered.recv().ok().flatten()
 }
-
-/// [`call`] for a read: a database that is not there yet, with no JSON
-/// store beside it to import, answers `None` and is not created by the
-/// read (a scripted run or a test that only looks leaves no file behind).
+/// Read through the writer. A missing database stays absent.
 /// Checked on the writer, after every job queued before it.
 pub fn read<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> R + Send + 'static) -> Option<R> {
     assert!(!DB_THREAD.with(Cell::get), "db::read from a db job would wait on itself");
     let (answer, answered) = mpsc::channel();
     submit(Box::new(move |worker| {
-        let there = worker.open.contains_key(&path)
-            || path.exists()
-            || path.parent().is_some_and(json_import::has_stores);
+        let there = worker.open.contains_key(&path) || path.exists();
         let result = if there { worker.opened(&path).map(work) } else { None };
         let _ = answer.send(result);
     }));
@@ -300,11 +289,7 @@ thread_local! {
 /// How long a statement waits for another process to let go of the file.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// Open the database at `path`: WAL, foreign keys, every pending schema
-/// step, then the one-time JSON import. Runs on the writer thread (and in
-/// tests that drive a file directly). A newer schema than this build knows,
-/// or an import that failed, refuses the open: nothing is read or written
-/// for that run, and the file and the JSON stay as they were.
+/// Open the database with WAL and foreign keys on the writer thread.
 pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     check_writer("open");
     if let Some(parent) = path.parent() {
@@ -337,9 +322,6 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
         }
     }
     schema::migrate(&mut conn)?;
-    if let Some(state_dir) = path.parent() {
-        json_import::run_once(&mut conn, state_dir)?;
-    }
     if on_disk {
         integrity::refresh_rolling_backup(&conn, path);
         integrity::mark_open(path);

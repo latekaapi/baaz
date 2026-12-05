@@ -1,18 +1,4 @@
-//! The JSON stores `baaz.db` replaced have one reader: its first-launch
-//! importer (docs/82 4.12): the ratchet.
-//!
-//! `session-meta.json`, `session-cache.json`, `sessions.json`,
-//! `provider-sessions.json`, `history.json`, `import-journal.json`,
-//! `session-migration-journal.json` and the `sent/<session>.json` indexes
-//! are read once, by `crates/baaz-core/src/db/json_import.rs`, and kept on
-//! disk untouched as the backup. Nothing else may name them in code (the
-//! importer's own tests write the fixtures it reads); the sent folder's
-//! module reads no file; and the app names no SQLite outside the browser's
-//! worker side and the probe's index bench, so `baaz.db` is reached only
-//! through its writer thread.
-//!
-//! When this fails, read and write the session's row through `crate::db`
-//! instead of the old file.
+//! Session stores use the database writer.
 //!
 //! The adapters keep no session store of their own either (docs/82 5.8):
 //! `acp-workspaces.json` (5.7's session id → folder file) is retired with no
@@ -21,17 +7,6 @@
 //! [`ADAPTER_JSON`] with why it is not a store Baaz keeps by session.
 
 use std::path::{Path, PathBuf};
-
-/// The retired stores, by file name.
-const RETIRED: [&str; 7] = [
-    "session-meta.json",
-    "session-cache.json",
-    "sessions.json",
-    "provider-sessions.json",
-    "history.json",
-    "import-journal.json",
-    "session-migration-journal.json",
-];
 
 /// Stores retired with nothing to import: named nowhere at all.
 const RETIRED_UNIMPORTED: [&str; 1] = ["acp-workspaces.json"];
@@ -98,9 +73,6 @@ const ADAPTER_JSON: [(&str, &str, &str); 16] = [
     ("provider-codex/src/home.rs", "auth.json", "the CLI's own credentials, linked from the owner's ~/.codex"),
     ("provider-runtime/src/ledger.rs", "children.json", "the live-children ledger (docs/82 5.1), keyed by pid for crash cleanup"),
 ];
-
-/// The importer and its tests, by path under `crates/`.
-const IMPORTER: [&str; 2] = ["baaz-core/src/db/json_import.rs", "baaz-core/src/db/tests.rs"];
 
 fn crates_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -169,37 +141,7 @@ fn names(code: &str, name: &str) -> bool {
     })
 }
 
-/// The lines that name a retired store outside the importer and this file.
-fn retired_hits(lines: &[(String, usize, String)]) -> Vec<String> {
-    lines
-        .iter()
-        .filter(|(file, ..)| !IMPORTER.contains(&file.as_str()) && !file.ends_with("baaz/tests/db_ratchet.rs"))
-        .filter(|(_, _, code)| RETIRED.iter().any(|name| names(code, name)))
-        .map(|(file, n, code)| format!("{file}:{n}: {}", code.trim()))
-        .collect()
-}
-
-#[test]
-fn no_code_but_the_importer_names_a_retired_store() {
-    let lines = workspace_code();
-    assert!(lines.len() > 100_000, "the workspace was read ({} lines)", lines.len());
-    let found = retired_hits(&lines);
-    assert!(
-        found.is_empty(),
-        "a retired JSON store named outside the importer ({}):\n  {}",
-        IMPORTER[0],
-        found.join("\n  ")
-    );
-    // The importer itself names every one.
-    let importer: Vec<_> = lines.iter().filter(|(file, ..)| file == IMPORTER[0]).collect();
-    for name in RETIRED {
-        assert!(importer.iter().any(|(_, _, code)| names(code, name)), "the importer reads {name}");
-    }
-}
-
-/// The sent folder keeps only pictures now: its module reads no file (the
-/// per-session indexes are the importer's to read, and only the forget path
-/// names one, to remove it).
+/// Sent attachments are read through the database writer.
 #[test]
 fn the_sent_folders_module_reads_no_file() {
     let text = std::fs::read_to_string(crates_dir().join("baaz-core/src/sent.rs")).expect("sent.rs");
@@ -225,21 +167,6 @@ fn the_app_names_no_sqlite_outside_the_browser_worker() {
         .map(|(file, n, code)| format!("{file}:{n}: {}", code.trim()))
         .collect();
     assert!(found.is_empty(), "SQLite named in the app:\n  {}", found.join("\n  "));
-}
-
-/// The scanner sees a planted reader, and only outside the importer.
-#[test]
-fn a_planted_reader_is_caught() {
-    let planted = r#"    let text = std::fs::read_to_string(dir.join("provider-sessions.json"));
-    // a comment naming history.json is not code
-"#;
-    let lines: Vec<(String, usize, String)> =
-        code(planted).into_iter().map(|(n, line)| ("baaz/src/planted.rs".to_owned(), n, line)).collect();
-    assert_eq!(retired_hits(&lines).len(), 1, "the planted read is caught, the comment is not");
-    assert!(!names("fixture(\"stored-history.jsonl\")", "history.json"), "a longer name is not the store");
-    let importer: Vec<(String, usize, String)> =
-        lines.iter().map(|(_, n, line)| (IMPORTER[0].to_owned(), *n, line.clone())).collect();
-    assert!(retired_hits(&importer).is_empty(), "the importer may read it");
 }
 
 /// `text` without its trailing test module: from a `#[cfg(test)]` that
