@@ -17,13 +17,12 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// What the listing needs from a row. Generic so this module stays off the
 /// wire crate (the provider seam's ratchet, `tests/seam_ratchet.rs`): the
 /// caller implements it for Muse's `Session` and supplies the page call.
-pub trait Row: Clone + PartialEq + Serialize + DeserializeOwned {
+pub trait Row: Clone + PartialEq {
     /// The session id.
     fn id(&self) -> &str;
     /// `updatedAt`, RFC 3339 — what `updatedAfter` filters on.
@@ -38,10 +37,7 @@ pub trait Row: Clone + PartialEq + Serialize + DeserializeOwned {
     fn compact(&mut self);
 }
 
-/// One Muse row as Baaz holds and saves it: the seam's
-/// [`provider::SessionSummary`] fields the sidebar reads, under the wire's
-/// own JSON keys, so a copy saved before the listing went through the seam
-/// reads back unchanged (the keys it does not name are ignored).
+/// The provider summary fields held by the sidebar and the session database.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedRow {
@@ -162,7 +158,7 @@ pub struct Ask<'a> {
     pub updated_after: Option<&'a str>,
 }
 
-/// Bumped when the saved shape changes; an older file is a full listing.
+/// Version of the listing rows cached in the session database.
 pub const VERSION: u32 = 1;
 
 /// How old the last full listing may be before the next one runs anyway:
@@ -179,8 +175,7 @@ pub const OVERLAP: chrono::Duration = chrono::Duration::seconds(5);
 const PAGE: u32 = 200;
 
 /// One saved listing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(bound = "R: Row")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ListCache<R> {
     /// [`VERSION`] when written.
     pub version: u32,
@@ -350,25 +345,18 @@ pub fn list<R: Row, E: std::fmt::Display>(
 mod tests {
     use super::*;
 
-    /// A copy saved before the listing went through the seam holds Muse's
-    /// whole wire rows; it reads back as the neutral row, keys it does not
-    /// name ignored, running and attention intact — so the first launch on
-    /// this build asks for newer rows only, not 27 pages.
     #[test]
-    fn a_copy_saved_from_wire_rows_reads_back_as_neutral_rows() {
-        let saved = serde_json::json!({
-            "version": VERSION,
-            "source": "/muse/index.db",
-            "full_at_ms": 5,
-            "sessions": [{
-                "sessionId": "s1", "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-20T00:00:00Z",
-                "lastActivityAt": "2026-10-19T00:00:00Z", "path": "/x.jsonl", "status": "running",
-                "turnCount": 4, "title": "Wire title", "generatedName": "ignored", "branch": "main",
-                "attention": ["approvalPending", "somethingNew"], "activeTurnId": null, "workspaceRoot": "/w",
-            }],
+    fn a_stored_listing_row_keeps_its_status_branch_and_attention() {
+        let row = ListedRow::from(provider::SessionSummary {
+            session_id: "s1".into(),
+            running: true,
+            turns: 4,
+            branch: Some("main".into()),
+            attention: vec![provider::facts::Attention::ApprovalPending, provider::facts::Attention::Other("somethingNew".into())],
+            last_activity_at: Some("2026-10-19T00:00:00Z".into()),
+            ..Default::default()
         });
-        let copy: ListCache<ListedRow> = serde_json::from_value(saved).expect("an old copy reads");
-        let row = &copy.sessions[0];
+        let row: ListedRow = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();
         assert!(row.running());
         assert_eq!(row.turn_count, 4);
         assert_eq!(row.branch.as_deref(), Some("main"));
