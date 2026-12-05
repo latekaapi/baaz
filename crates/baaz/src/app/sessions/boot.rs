@@ -123,8 +123,8 @@ impl Harness {
 
     /// docs/90 9.3 (rule 10): a session that is deleted, archived or hidden
     /// stops being the one a relaunch resumes. Every forgetting path calls
-    /// this: [`Self::set_override`] / [`Self::set_overrides`] (archive,
-    /// hide — every flag edit) and [`Self::delete_provider_session`].
+    /// this: [`Self::set_override`] / [`Self::set_overrides`] (every flag
+    /// edit) and [`Self::forget_sessions`] (delete, archive, hide).
     pub(crate) fn forget_last_session_if(&mut self, gone: impl Fn(&str) -> bool, cx: &mut gpui::App) {
         if crate::layout::Layout::get(cx).last_session.as_deref().is_some_and(gone) {
             crate::layout::Layout::update(cx, |layout| layout.last_session = None);

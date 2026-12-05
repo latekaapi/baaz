@@ -177,10 +177,11 @@ impl Harness {
             .collect()
     }
 
-    /// Every session in the current project that owns tabs, in
-    /// first-seen order: the session id, its sidebar name (or "New
-    /// session" when it has no row yet), and its tabs.
-    fn browse_session_groups(&self, cx: &gpui::App) -> Vec<(String, String, Vec<BrowseSessionTabSnap>)> {
+    /// Every session that owns tabs, in first-seen order — but one put
+    /// away (archived or hidden: its tabs wait for Undo or a reopen): the
+    /// session id, its sidebar name (or "New session" when it has no row
+    /// yet), and its tabs.
+    pub(crate) fn browse_session_groups(&self, cx: &gpui::App) -> Vec<(String, String, Vec<BrowseSessionTabSnap>)> {
         if !self.browser.read(cx).tabs_loaded {
             return Vec::new();
         }
@@ -190,6 +191,7 @@ impl Harness {
             .tabs
             .session_tabs(None)
             .iter()
+            .filter(|(session, _)| !self.put_away(session, cx))
             .map(|(session, tabs)| {
                 let owner = crate::browser::Owner::Session(session.clone());
                 let active = self.browser.read(cx).tabs.active_of(&owner, None);

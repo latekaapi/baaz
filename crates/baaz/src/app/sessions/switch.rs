@@ -156,16 +156,7 @@ impl Harness {
                 self.release_unused_worktree(&folder, cx);
             }
             if unsent {
-                self.registry.forget_where(|id| id == old_id);
-                self.forget_terminal_tasks(&[old_id.to_owned()], cx);
-                self.session_list.update(cx, |list, _| list.sessions.retain(|entry| entry.id != old_id));
-                self.session_list.update(cx, |list, _| list.overrides.remove(old_id));
-                if self.session_list.update(cx, |list, _| crate::provider_sessions::remove(&mut list.provider_sessions, old_id)) {
-                    self.persist_provider_sessions(cx);
-                }
-                crate::sessions::write(&self.session_list.read(cx).overrides);
-                self.rejoin(cx);
-                self.invalidate_list(cx);
+                self.forget_sessions(&[old_id.to_owned()], Leave::Delete, cx);
             }
         }
         self.open_state.finish_replace();

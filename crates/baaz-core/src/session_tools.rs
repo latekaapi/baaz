@@ -277,6 +277,13 @@ pub fn read(turns: &[aui_protocol::Turn], query: Option<&str>) -> String {
     out
 }
 
+/// Where a search keeps `session`'s preview: `<state>/session-previews/<id>.md`,
+/// the id cut to `[A-Za-z0-9-]`. `None` for an id with nothing left.
+pub fn preview_path(state: &std::path::Path, session: &str) -> Option<std::path::PathBuf> {
+    let safe: String = session.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    (!safe.is_empty()).then(|| state.join("session-previews").join(format!("{safe}.md")))
+}
+
 /// A read-only Markdown copy of a session for the right pane's preview
 /// (a found session's "Open"): its title and every turn as text,
 /// scrubbed, capped at 64 KB.

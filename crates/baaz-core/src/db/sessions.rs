@@ -464,8 +464,12 @@ fn prune(conn: &Connection, owned: &mut HashMap<String, String>, id: &str, uuid:
 
 /// Forget a session for good: its row and everything hanging off it
 /// (turns, attachments), every provider's row for that bare id the window
-/// stood for. Returns the uuids of the rows that went (what the session's
-/// checkpoint refs are named by, [`crate::checkpoints`]).
+/// stood for, and every row the later tables key by its bare id — its
+/// goal, the branch and opened rows naming it on either side, the tasks it
+/// led or worked (their outbox goes by cascade), its import journal rows —
+/// and its name on a worktree it made (the worktree stays: it may hold
+/// work). One transaction. Returns the uuids of the rows that went (what
+/// the session's checkpoint refs are named by, [`crate::checkpoints`]).
 pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &str, id: &str) -> rusqlite::Result<Vec<String>> {
     super::check_writer("forget session");
     let tx = conn.transaction()?;
@@ -480,9 +484,75 @@ pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &s
             gone.push(uuid);
         }
     }
+    for sql in [
+        "DELETE FROM goal WHERE session = ?1",
+        "DELETE FROM branch WHERE session = ?1 OR source = ?1",
+        "DELETE FROM opened WHERE session = ?1 OR opener = ?1",
+        "DELETE FROM task WHERE lead_session = ?1 OR worker_session = ?1",
+        "DELETE FROM import_item WHERE provider_session_id = ?1",
+        "UPDATE worktree SET created_by_session = NULL WHERE created_by_session = ?1",
+    ] {
+        super::exec(&tx, sql, params![id])?;
+    }
     tx.commit()?;
     front.owned.remove(id);
     front.meta.remove(id);
     front.records.remove(id);
     Ok(gone)
+}
+
+/// A provisional id `old` became the id its child minted, `new`: what was
+/// sent under `old` joins what `new` holds ([`super::attachments::rekey`]),
+/// its picture paths following the folder (`folders`: the `/sent/<stem>/`
+/// part, old then new); the goal, branch, opened, task and import rows and
+/// a worktree's maker move to `new` (a row `new` already has wins); and the
+/// emptied provisional row goes. An empty `provider` means the one the
+/// provisional row was recorded under.
+pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str, folders: (&str, &str)) -> rusqlite::Result<()> {
+    super::check_writer("rekey session");
+    // No provider named (the draft's view is gone): the one its row has.
+    let known: Option<String> = if provider.is_empty() {
+        conn.query_row("SELECT provider_key FROM session WHERE provider_session_id = ?1 ORDER BY has_record DESC LIMIT 1", params![old], |row| row.get(0)).optional()?
+    } else {
+        None
+    };
+    let provider = known.as_deref().unwrap_or(provider);
+    super::attachments::rekey(conn, provider, old, new)?;
+    let tx = conn.transaction()?;
+    if let Some(into) = read_row(&tx, provider, new)? {
+        super::exec(&tx, 
+            "UPDATE attachment SET body = replace(body, ?2, ?3) WHERE session_id = ?1 AND instr(body, ?2) > 0",
+            params![into, folders.0, folders.1],
+        )?;
+    }
+    for sql in [
+        "UPDATE OR IGNORE goal SET session = ?2, record = json_set(record, '$.session', ?2) WHERE session = ?1",
+        "DELETE FROM goal WHERE session = ?1",
+        "UPDATE OR IGNORE branch SET session = ?2 WHERE session = ?1",
+        "DELETE FROM branch WHERE session = ?1",
+        "UPDATE branch SET source = ?2 WHERE source = ?1",
+        "UPDATE OR IGNORE opened SET session = ?2 WHERE session = ?1",
+        "DELETE FROM opened WHERE session = ?1",
+        "UPDATE opened SET opener = ?2 WHERE opener = ?1",
+        "UPDATE task SET lead_session = ?2, record = json_set(record, '$.lead_session', ?2) WHERE lead_session = ?1",
+        "UPDATE task SET worker_session = ?2, record = json_set(record, '$.worker_session', ?2) WHERE worker_session = ?1",
+        "UPDATE import_item SET provider_session_id = ?2 WHERE provider_session_id = ?1",
+        "UPDATE worktree SET created_by_session = ?2 WHERE created_by_session = ?1",
+    ] {
+        // A row `new` already had wins: what is left under `old` goes.
+        if sql.starts_with("DELETE") {
+            super::exec(&tx, sql, params![old])?;
+        } else {
+            super::exec(&tx, sql, params![old, new])?;
+        }
+    }
+    if let Some(from) = exact_row(&tx, provider, old)? {
+        super::exec(&tx, 
+            "DELETE FROM session WHERE id = ?1
+               AND NOT EXISTS (SELECT 1 FROM turn WHERE session_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM attachment WHERE session_id = ?1)",
+            params![from],
+        )?;
+    }
+    tx.commit()
 }

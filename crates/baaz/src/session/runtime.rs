@@ -523,6 +523,11 @@ fn in_git_folder(workspace: &str) -> bool {
 }
 
 impl SessionRuntime {
+    /// The provider key its sends and attachments are recorded under.
+    pub(crate) fn provider_key(&self) -> &str {
+        &self.provider_id
+    }
+
     /// A runtime over `session_id` with no lane yet: every field but the
     /// lane, which [`Self::install_lane`] or an opening lane sets.
     pub(crate) fn new(session_id: String, provider_id: String, workspace: String) -> Self {

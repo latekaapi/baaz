@@ -10,6 +10,16 @@
 use super::*;
 use crate::session_list::{ListFacts, SessionList};
 
+/// How sessions leave the list ([`Harness::forget_sessions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Leave {
+    /// Archived or hidden: set aside with a way back, so what Undo and a
+    /// reopen need stays.
+    PutAway,
+    /// Deleted (or a draft that never landed): nothing is kept.
+    Delete,
+}
+
 impl Harness {
     /// Which grouping the sidebar draws ([`SessionList::effective_group_by`]).
     pub(crate) fn effective_group_by(&self, cx: &gpui::App) -> crate::layout::GroupBy {
@@ -37,7 +47,8 @@ impl Harness {
     /// order (docs/82 8.4): the rows' "N pages". A blank tab is no page
     /// (owner 2026-11-28: after "Close page" the pane's fresh "No page yet"
     /// tab kept "1 page" on the row); a session with only blank tabs is
-    /// left out. Nothing until the tabs are loaded.
+    /// left out, and so is a session put away. Nothing until the tabs are
+    /// loaded.
     pub(crate) fn session_page_counts(&self, cx: &gpui::App) -> Vec<(String, u32)> {
         let browser = self.browser.read(cx);
         if !browser.tabs_loaded {
@@ -47,9 +58,16 @@ impl Harness {
             .tabs
             .session_tabs(None)
             .into_iter()
+            .filter(|(session, _)| !self.put_away(session, cx))
             .map(|(session, tabs)| (session, tabs.iter().filter(|tab| !crate::browser::tabs::is_blank_url(&tab.url)).count() as u32))
             .filter(|(_, pages)| *pages > 0)
             .collect()
+    }
+
+    /// Whether `session` is put away (archived or hidden): its tabs are
+    /// kept for Undo and a reopen, and Browse leaves its folder out.
+    pub(crate) fn put_away(&self, session: &str, cx: &gpui::App) -> bool {
+        self.session_list.read(cx).overrides.get(session).is_some_and(|meta| meta.archived || meta.hidden)
     }
 
     /// The rows the sidebar should draw ([`SessionList::visible`]) for this
@@ -273,8 +291,7 @@ impl Harness {
     pub(super) fn hide_batch(&mut self, ids: Vec<String>, title: String, detail: &str, cx: &mut Context<Self>) {
         // Hidden sessions are never cached: a parked view of one is dropped,
         // and reopening (after Undo) pages it afresh.
-        self.registry.forget_where(|id| ids.iter().any(|hidden| hidden == id));
-        self.forget_terminal_tasks(&ids, cx);
+        self.forget_sessions(&ids, Leave::PutAway, cx);
         self.set_overrides(&ids, |meta| meta.hidden = true, cx);
         self.push_undo(
             UndoBatch::Hidden(ids),
@@ -284,21 +301,43 @@ impl Harness {
         );
     }
 
-    /// The sessions left the list (hidden, archived, removed): the jobs
-    /// their agents started in the terminal are stopped (docs/90 5.16,
-    /// [`Self::stop_agent_jobs`]), their finished terminal tasks go from the
-    /// Tasks view, and what still runs (a stopped job winding down, the
-    /// person's own) stays listed until it ends (docs/82 6.5). Their message
-    /// marks and the messages waiting on them go too (docs/90 6.2,
-    /// [`Self::forget_session_messages`]), their memory marks (6.5:
-    /// back in the list, a session is told the project's notes again), and
-    /// the views pushed on the right pane for them with the shows their
-    /// agents asked for in the background (8.2), and a search pick still
-    /// waiting to land on one (8.5).
-    pub(crate) fn forget_terminal_tasks(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+    /// The one enumerator for sessions leaving the list (rule 10): delete,
+    /// archive and hide ("Clear empty") all come here, and so does a
+    /// provider draft that never landed. Everything the window holds live
+    /// for `sessions` goes: the parked views (dropping one hangs its child
+    /// up), the session a relaunch resumes, the jobs their agents started
+    /// in the terminal ([`Self::stop_agent_jobs`]) and their
+    /// finished tasks — what still runs (a stopped job winding down, the
+    /// person's own) stays listed until it ends — their
+    /// message marks, waiting messages and watches
+    /// ([`Self::forget_session_messages`]), the views pushed on the right
+    /// pane for them and a search pick waiting to land on one,
+    /// the tool service's trust, aliases, pages, grants and bridge tokens
+    /// (a forgotten session's token is refused from then on), the
+    /// browser's pages and agent tabs for them, the download notes waiting
+    /// for them, the terminal's provider note, a draft's names, and the
+    /// list's title, byline and folder bookkeeping.
+    ///
+    /// Then the disk ([`baaz_core::sessions`]): a [`Leave::Delete`] removes
+    /// their tabs, their records and rows, and everything Baaz kept for
+    /// them, off the UI thread, and offers a transcript in Baaz's own home
+    /// for the Trash ([`Self::offer_transcript_trash`]); a
+    /// [`Leave::PutAway`] keeps what Undo and a reopen need (rows, tabs,
+    /// pictures, checkpoints; the table in the architecture doc's state
+    /// section) and removes only
+    /// what a running session holds (its MCP configs, its search preview,
+    /// its memory mark: back in the list, it is told the project's notes
+    /// again). The open view is the caller's: it decides what opens
+    /// instead.
+    pub(crate) fn forget_sessions(&mut self, sessions: &[String], leave: Leave, cx: &mut Context<Self>) {
+        if sessions.is_empty() {
+            return;
+        }
+        let named = |id: &str| sessions.iter().any(|session| session == id);
+        self.registry.forget_where(named);
+        self.forget_last_session_if(named, cx);
         self.stop_agent_jobs(sessions, "it left the list", cx);
         self.forget_session_messages(sessions, cx);
-        baaz_core::memory::forget_marks(&crate::store::support_dir(), sessions);
         self.right_pane.update(cx, |pane, _| pane.forget_sessions(sessions));
         self.overlays.update(cx, |o, _| {
             if o.pending_find.as_ref().is_some_and(|(id, _)| sessions.contains(id)) {
@@ -307,6 +346,59 @@ impl Harness {
         });
         let host = self.terminal_host(cx);
         host.update(cx, |host, cx| host.forget_tasks(sessions, cx));
+        self.terminal_service.forget_sessions(sessions);
+        let delete = leave == Leave::Delete;
+        self.browser.update(cx, |browser, cx| browser.forget_sessions(sessions, delete, cx));
+        for session in sessions {
+            crate::download_notes::forget(session);
+            self.terminal_dock.update(cx, |dock, _| dock.forget_provider(session));
+            self.open_state.forget_opening(session);
+        }
+        self.session_list.update(cx, |list, _| list.forget_live(sessions, delete));
+        match leave {
+            Leave::PutAway => baaz_core::sessions::put_away_sessions(sessions),
+            Leave::Delete => self.delete_records(sessions, cx),
+        }
+    }
+
+    /// [`Self::forget_sessions`]'s delete half: the rows, facts and records
+    /// leave the list, and the disk is cleared off the UI thread.
+    fn delete_records(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+        let leaving: Vec<baaz_core::sessions::Leaving> = sessions
+            .iter()
+            .map(|id| {
+                let record = self.session_list.read(cx).provider_sessions.get(id);
+                baaz_core::sessions::Leaving {
+                    provider: record.map(|record| record.provider.clone()).unwrap_or_default(),
+                    id: id.clone(),
+                    imported: record.is_some_and(|record| record.is_imported()),
+                    folder: record.and_then(|record| record.workspace.clone()).map(std::path::PathBuf::from),
+                }
+            })
+            .collect();
+        let (mut rows, mut facts, mut records) = (false, false, false);
+        self.session_list.update(cx, |list, _| {
+            for id in sessions {
+                let before = list.sessions.len();
+                list.sessions.retain(|entry| entry.id != *id);
+                rows |= list.sessions.len() != before;
+                facts |= list.overrides.remove(id).is_some();
+                records |= crate::provider_sessions::remove(&mut list.provider_sessions, id);
+            }
+        });
+        if records {
+            self.persist_provider_sessions(cx);
+        } else if facts {
+            crate::sessions::write(&self.session_list.read(cx).overrides);
+        }
+        self.wire_call(cx, move || baaz_core::sessions::forget_sessions(&leaving), |this, forgotten, cx| {
+            let transcript: Vec<std::path::PathBuf> = forgotten.into_iter().flat_map(|forgotten| forgotten.transcript).collect();
+            this.offer_transcript_trash(transcript, cx);
+        });
+        if rows || facts || records {
+            self.rejoin(cx);
+            self.invalidate_list(cx);
+        }
     }
 
     /// docs/90 5.16 (F-134): stop the jobs the agents of `sessions` started
@@ -423,8 +515,7 @@ impl Harness {
         let was_active = self.active_id(cx).is_some_and(|id| members.contains(&id));
         // Archived sessions are never cached: a parked view of one is
         // dropped, and reopening (after Undo) pages it afresh.
-        self.registry.forget_where(|id| members.iter().any(|member| member == id));
-        self.forget_terminal_tasks(&members, cx);
+        self.forget_sessions(&members, Leave::PutAway, cx);
         self.set_overrides(&members, |meta| meta.archived = true, cx);
         if was_active {
             self.active = None;

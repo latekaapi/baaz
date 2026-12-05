@@ -13,6 +13,7 @@ mod open;
 mod provider_open;
 mod switch;
 mod events;
+mod forget;
 mod reopen;
 mod handoff;
 mod steps;

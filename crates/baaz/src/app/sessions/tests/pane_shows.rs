@@ -57,7 +57,7 @@ fn an_image_pushed_in_one_session_is_not_drawn_in_another(cx: &mut gpui::TestApp
     vc.update(|_, cx| baaz.update(cx, |h, _| h.active = Some(first)));
     assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("poster.png"), "back in A, its image is still there");
 
-    vc.update(|_, cx| baaz.update(cx, |h, cx| h.forget_terminal_tasks(std::slice::from_ref(&a), cx)));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.forget_sessions(std::slice::from_ref(&a), crate::app::Leave::PutAway, cx)));
     assert_eq!(drawn_on_files(&baaz, vc), None, "A left the list: its pushed view went with it");
     cleanup(&root, state);
 }

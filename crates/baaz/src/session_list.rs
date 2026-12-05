@@ -273,6 +273,24 @@ impl SessionList {
         }
     }
 
+    /// `sessions` left the list ([`crate::app::Harness::forget_sessions`]):
+    /// the title, byline and folder bookkeeping kept for them goes. A
+    /// `delete` also drops their worker links and branch counts; an
+    /// archive keeps those for Undo.
+    pub(crate) fn forget_live(&mut self, sessions: &[String], delete: bool) {
+        for session in sessions {
+            self.titles_pending.remove(session);
+            self.byline_live.remove(session);
+            self.byline_last_start.remove(session);
+            self.titled.remove(session);
+            self.folder_marks.remove(session);
+            if delete {
+                self.worker_leads.remove(session);
+                self.branch_counts.remove(session);
+            }
+        }
+    }
+
     /// Drop the cached visible list and grouping: something they are
     /// derived from changed. Says so ([`SessionListEvent::Changed`]) and
     /// notifies this entity — its observers (the sidebar pane) re-render;

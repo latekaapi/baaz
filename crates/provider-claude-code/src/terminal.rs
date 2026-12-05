@@ -96,6 +96,21 @@ pub fn write_own_mcp_config(dir: &Path, session_id: &str, servers: &serde_json::
     Ok(path)
 }
 
+/// Where [`write_mcp_config`] puts `session_id`'s bridge config in `dir`.
+pub fn mcp_config_path(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(format!("{session_id}.json"))
+}
+
+/// Every file this module keeps for `session_id` in `dir` (its bridge,
+/// own-servers and added-servers configs), whether or not it is there:
+/// what goes when the session leaves. None for an id that is a path.
+pub fn session_files(dir: &Path, session_id: &str) -> Vec<PathBuf> {
+    if session_id.is_empty() || session_id.contains(['/', '\\', '\0']) || session_id == "." || session_id == ".." {
+        return Vec::new();
+    }
+    vec![mcp_config_path(dir, session_id), own_mcp_config_path(dir, session_id), added_mcp_config_path(dir, session_id)]
+}
+
 /// Where [`write_own_mcp_config`] puts `session_id`'s file in `dir`.
 pub fn own_mcp_config_path(dir: &Path, session_id: &str) -> PathBuf {
     dir.join(format!("{session_id}-own.json"))
@@ -239,7 +254,7 @@ pub fn write_mcp_config(
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "refusing a session id that is a path"));
     }
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{session_id}.json"));
+    let path = mcp_config_path(dir, session_id);
     let text = serde_json::to_string_pretty(&mcp_config_value(bridge, socket, session_id))
         .map_err(io::Error::other)?;
     // docs/90 1.2 (F-020): the temporary is unique per write (pid and a
@@ -252,6 +267,22 @@ pub fn write_mcp_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a session leaves in the config folder is exactly what the three
+    /// writers write for it, and an id that is a path names nothing.
+    #[test]
+    fn a_sessions_files_are_the_ones_its_writers_write() {
+        let dir = std::env::temp_dir().join(format!("cc-session-files-{}", std::process::id()));
+        let written = vec![
+            write_mcp_config(&dir, "s-1", Path::new("/bridge"), Path::new("/sock")).expect("bridge config"),
+            write_own_mcp_config(&dir, "s-1", &serde_json::Map::new()).expect("own config"),
+            write_added_mcp_config(&dir, "s-1", &provider::added_mcp::AddedMcp::default()).expect("added config"),
+        ];
+        assert_eq!(session_files(&dir, "s-1"), written);
+        assert!(session_files(&dir, "../s-1").is_empty());
+        assert!(session_files(&dir, "").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// docs/90 1.2 (F-020): two threads writing one session's config at
     /// once, 100 times each, both always succeed and the file parses.

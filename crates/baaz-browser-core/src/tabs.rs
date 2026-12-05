@@ -381,6 +381,43 @@ impl Tabs {
         groups
     }
 
+    /// Forget every tab session `id` holds: its open tabs, its recently
+    /// closed ones (a deleted session's pages never come back through
+    /// reopen) and its active pointer. Answers the open tabs that went.
+    pub fn forget_session(&mut self, id: &str) -> Vec<TabId> {
+        let owner = Owner::Session(id.to_owned());
+        let gone: Vec<TabId> = self.tabs.iter().filter(|tab| tab.owner == owner).map(|tab| tab.id).collect();
+        let closed = self.closed.len();
+        self.tabs.retain(|tab| tab.owner != owner);
+        self.closed.retain(|tab| tab.owner != owner);
+        let active = self.active.remove(&active_key(&owner, None)).is_some();
+        if !gone.is_empty() || closed != self.closed.len() || active {
+            self.bump();
+        }
+        gone
+    }
+
+    /// Hand every tab session `old` holds to session `new` (a provisional id
+    /// became the provider's own): its open tabs in place, its recently
+    /// closed ones and its active pointer. Each tab keeps its id, page,
+    /// space and place in the strip. False when `old` held nothing.
+    pub fn rename_session(&mut self, old: &str, new: &str) -> bool {
+        let (from, to) = (Owner::Session(old.to_owned()), Owner::Session(new.to_owned()));
+        let mut moved = false;
+        for tab in self.tabs.iter_mut().chain(self.closed.iter_mut()).filter(|tab| tab.owner == from) {
+            tab.owner = to.clone();
+            moved = true;
+        }
+        if let Some(active) = self.active.remove(&active_key(&from, None)) {
+            self.active.entry(active_key(&to, None)).or_insert(active);
+            moved = true;
+        }
+        if moved {
+            self.bump();
+        }
+        moved
+    }
+
     /// The one ownership move (docs/82 8.3): hand `id` to `owner` — a
     /// session's tab kept by the person ("Keep this tab"), or a tab handed
     /// to a session (a browser chat's hand-off, a provider's renamed id).
@@ -758,6 +795,11 @@ pub fn save_soon(tabs: &Tabs) {
     STORE.save_soon(tabs.clone());
 }
 
+/// Block until every queued write of the tabs is on disk.
+pub fn flush() {
+    STORE.flush();
+}
+
 /// Write `tabs` now, superseding anything queued. Blocking: the quit and
 /// window-close durability point, and tests.
 pub fn write(tabs: &Tabs) {
@@ -1015,6 +1057,24 @@ mod tests {
         assert_eq!(model.close(mine), None);
         assert_eq!(model.active_of(&session("s"), None), None);
         assert_eq!(model.active_of(&session("t"), None), Some(other));
+    }
+
+    #[test]
+    fn a_session_is_forgotten_or_renamed_with_every_tab_it_holds() {
+        let mut model = Tabs::default();
+        let mine = model.open(None, Owner::Session("s-1".into()), "https://a.test/", None);
+        let closed = model.open(None, Owner::Session("s-1".into()), "https://b.test/", None);
+        let other = model.open(None, Owner::Session("s-2".into()), "https://c.test/", None);
+        model.close(closed);
+        assert!(model.rename_session("s-1", "s-9"));
+        assert_eq!(model.tabs_of(&Owner::Session("s-9".into())).len(), 1);
+        assert!(model.closed.iter().all(|tab| tab.owner == Owner::Session("s-9".into())));
+        assert_eq!(model.active_of(&Owner::Session("s-9".into()), None), Some(mine));
+        assert!(!model.rename_session("s-1", "s-9"), "nothing left under the old id");
+        assert_eq!(model.forget_session("s-9"), vec![mine]);
+        assert!(model.closed.is_empty(), "its closed tabs go too");
+        assert_eq!(model.active_of(&Owner::Session("s-9".into()), None), None);
+        assert_eq!(model.tabs_of(&Owner::Session("s-2".into()))[0].id, other, "another session's tab stays");
     }
 
     #[test]

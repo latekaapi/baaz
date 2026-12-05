@@ -16,7 +16,9 @@
 //! and so does what a branch or a moved session is told of its folder
 //! ([`crate::branches::branch_folder_note`]).
 //! Rule 10: holder `NOTES`; takers `take` (the tool reply in
-//! `terminal::service`, the provider submit in `session::commands`).
+//! `terminal::service`, the provider submit in `session::commands`),
+//! `forget` (the session left the list, `Harness::forget_sessions`) and
+//! `rekey` (a provisional id became the real one, `Harness::rekey_session`).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -36,6 +38,19 @@ pub(crate) fn push(session: &str, note: String) {
 /// Every note waiting for `session`'s agent, oldest first; none wait after.
 pub(crate) fn take(session: &str) -> Vec<String> {
     notes().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session).unwrap_or_default()
+}
+
+/// `session` left the list: its waiting notes go unsaid.
+pub(crate) fn forget(session: &str) {
+    notes().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
+}
+
+/// `old` became `new`: its waiting notes wait for `new`, after any of its own.
+pub(crate) fn rekey(old: &str, new: &str) {
+    let mut notes = notes().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(moved) = notes.remove(old) {
+        notes.entry(new.to_owned()).or_default().extend(moved);
+    }
 }
 
 /// Why an ended download has no file, in a few words.

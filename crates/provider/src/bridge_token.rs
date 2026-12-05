@@ -9,7 +9,9 @@
 //! call runs. A call with a wrong or missing token is refused.
 //!
 //! Tokens live only in this process's memory: a relaunch mints new ones, and
-//! every agent child is relaunched with them anyway.
+//! every agent child is relaunched with them anyway. A session that leaves
+//! the list (deleted, archived, hidden) has its token forgotten, so a bridge
+//! still holding it is refused ([`forget`]).
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -42,10 +44,17 @@ fn mint() -> String {
 }
 
 /// The token for `session`: minted on first ask, the same for the life of
-/// this process.
+/// this process until [`forget`] drops it.
 pub fn token_for(session: &str) -> String {
     let mut map = tokens().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     map.entry(session.to_owned()).or_insert_with(mint).clone()
+}
+
+/// Forget `session`'s token: a call carrying it is refused from now on,
+/// and the next [`token_for`] mints a fresh one (the session's next child,
+/// when it is opened again).
+pub fn forget(session: &str) {
+    tokens().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
 }
 
 /// Whether `token` is `session`'s. A session never minted here has no token,
@@ -83,5 +92,16 @@ mod tests {
         assert!(!verify("tok-c", None), "missing");
         assert!(!verify("tok-c", Some("")), "empty");
         assert!(!verify("never-minted", Some(&a)), "unknown session");
+    }
+
+    #[test]
+    fn a_forgotten_sessions_token_is_refused_and_a_new_one_is_minted() {
+        let old = token_for("tok-e");
+        forget("tok-e");
+        assert!(!verify("tok-e", Some(&old)), "refused once forgotten");
+        let fresh = token_for("tok-e");
+        assert_ne!(fresh, old);
+        assert!(verify("tok-e", Some(&fresh)));
+        assert!(!verify("tok-e", Some(&old)));
     }
 }

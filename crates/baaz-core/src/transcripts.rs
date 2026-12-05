@@ -517,6 +517,36 @@ pub fn forget(conn: &Connection, provider: &str, session_id: &str) -> rusqlite::
     Ok(())
 }
 
+/// Forget everything this store keeps for `provider`'s session
+/// `session_id`: its folded turns, its stopped turns, and its search and
+/// file rows (a deleted session's words never outlive it here).
+pub fn forget_everywhere(conn: &mut Connection, provider: &str, session_id: &str) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    forget(&tx, provider, session_id)?;
+    tx.execute("DELETE FROM stopped WHERE provider = ?1 AND session_id = ?2", params![provider, session_id])?;
+    for table in ["sessions_fts", "sessions_tri", "sessions_state", "files_fts", "files_seen"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), params![session_id])?;
+    }
+    tx.commit()
+}
+
+/// A provisional id `old` became the id its child minted, `new`: the
+/// folded and stopped turns kept under `old` move to `new` unless `new`
+/// already holds its own; `old`'s search and file rows go (the next sync
+/// writes them under `new`).
+pub fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    for table in ["session", "turn", "stopped"] {
+        tx.execute(&format!("UPDATE OR IGNORE {table} SET session_id = ?3 WHERE provider = ?1 AND session_id = ?2"), params![provider, old, new])?;
+    }
+    forget(&tx, provider, old)?;
+    tx.execute("DELETE FROM stopped WHERE provider = ?1 AND session_id = ?2", params![provider, old])?;
+    for table in ["sessions_fts", "sessions_tri", "sessions_state", "files_fts", "files_seen"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), params![old])?;
+    }
+    tx.commit()
+}
+
 /// The fingerprint of `(provider, session_id)`'s own record right now:
 /// Claude Code's jsonl and Codex's rollout by file ([`file_fingerprint`]),
 /// Muse by its index stamp (`muse_stamp`). Empty when nothing is known —

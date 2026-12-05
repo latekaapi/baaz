@@ -965,19 +965,15 @@ impl Harness {
         );
     }
 
-    /// Forget everything the window keyed by a provider draft's provisional
-    /// id once its view is gone without landing (closed, replaced,
-    /// evicted, or its open answered too late): the draft and unsent
-    /// names — so ⌘N never reopens a dead view — the scripted-verb wait,
-    /// the terminal provider, and any per-session override a toggle
-    /// persisted meanwhile.
+    /// Forget everything kept under a provider draft's provisional id once
+    /// its view is gone without landing (closed, replaced, evicted, or its
+    /// open answered too late), through the one enumerator
+    /// ([`Self::forget_sessions`]): among the rest the draft and unsent
+    /// names — so ⌘N never reopens a dead view — the terminal provider, any
+    /// per-session override a toggle persisted meanwhile, and what was sent
+    /// or written under that id.
     pub(super) fn forget_provisional(&mut self, provisional: &str, cx: &mut Context<Self>) {
-        self.open_state.forget_opening(provisional);
-        self.terminal_dock.update(cx, |dock, _| dock.forget_provider(provisional));
-        if self.session_list.update(cx, |list, _| list.overrides.remove(provisional).is_some()) {
-            crate::sessions::write(&self.session_list.read(cx).overrides);
-            self.invalidate_list(cx);
-        }
+        self.forget_sessions(&[provisional.to_owned()], Leave::Delete, cx);
     }
 
     /// The child behind a provider draft answered: attach it to the view
@@ -1099,15 +1095,20 @@ impl Harness {
         cx.notify();
     }
 
-    /// Move everything the window keyed by a provider draft's provisional
-    /// id onto the id its child minted (Codex's thread id): the parked
-    /// view's slot, the drafts and unsent names, the selection and reveal,
-    /// the parcels waiting on it, a per-session override (the pane state a
-    /// toggle wrote meanwhile), the layout's `lastSession` (docs/90 9.9),
-    /// any session browser tabs, and a browser
-    /// chat's used pages, reveal, tabs and their grants (docs/81 A F4). The view
-    /// renames itself in `attach_provider`. The draft has no row, no
-    /// record and no turn until it lands.
+    /// Move everything kept under a provider draft's provisional id onto
+    /// the id its child minted (Codex's thread id) — the same walk as
+    /// [`Self::forget_sessions`], the other way round (rule 10). Live: the
+    /// parked view's slot, the drafts and unsent names, the selection and
+    /// reveal, a per-session override (the pane state a toggle wrote
+    /// meanwhile), the layout's `lastSession`, the session's
+    /// browser tabs (saved), the agent's current tab, a browser chat's used
+    /// pages, tabs and their grants, the parcels and Done
+    /// timers, the download notes waiting. On disk
+    /// ([`baaz_core::sessions::rekey_session`]): the pictures sent while
+    /// opening and their rows, the goal, branch, opened and task rows, the
+    /// hand-off snapshot, the note and the memory mark. The tool service
+    /// keeps both ids: the bridge still calls under the provisional one
+    /// (`alias_session`). The view renames itself in `attach_provider`.
     pub(super) fn rekey_session(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
         self.registry.rekey(old, new);
         // The drafts and unsent names, the selection, and a switch away
@@ -1121,21 +1122,22 @@ impl Harness {
         self.terminal_dock.update(cx, |dock, _| dock.forget_provider(old));
         // An armed reveal (and its wait for a row) follows the real id.
         self.sidebar_pane.update(cx, |pane, _| pane.rekey_reveal(old, new));
-        self.browser.update(cx, |browser, _| browser.rekey_parcels(old, new));
         if let Some(meta) = self.session_list.update(cx, |list, _| list.overrides.remove(old)) {
             self.session_list.update(cx, |list, _| list.overrides.insert(new.to_owned(), meta));
             crate::sessions::write(&self.session_list.read(cx).overrides);
             self.invalidate_list(cx);
         }
-        if let Some(pages) = self.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.remove(old)) {
-            self.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.insert(new.to_owned(), pages));
-        }
+        // A browser chat's tabs re-bind (with their grants) first; then
+        // every session tab, the agent's current tab, the chat's pages, the
+        // parcels and the Done timers follow, and the tabs are saved.
         self.rekey_browser_chat_tabs(old, new, cx);
-        let owner = crate::browser::Owner::Session(old.to_owned());
-        let tabs: Vec<_> = self.browser.read(cx).tabs.tabs_of(&owner).iter().map(|tab| tab.id).collect();
-        for tab in tabs {
-            self.browser.update(cx, |bv, _| bv.tabs.move_to(tab, crate::browser::Owner::Session(new.to_owned()), None));
-        }
+        self.browser.update(cx, |browser, cx| browser.rekey_session(old, new, cx));
+        crate::download_notes::rekey(old, new);
+        // On disk: what was sent while opening (pictures and paths), the
+        // rows, the hand-off snapshot, the note and the memory mark. Before
+        // the runtime takes the real id, which reloads what was sent.
+        let provider = self.find_view(old, cx).map(|view| view.read(cx).rt(cx).provider_key().to_owned()).unwrap_or_default();
+        baaz_core::sessions::rekey_session(&provider, old, new);
         cx.notify();
     }
 
@@ -1453,17 +1455,13 @@ impl Harness {
     /// muse sessions never reach here: their list is the server's, and
     /// Baaz only ever hides or archives them.
     ///
-    /// What Baaz kept for it goes too (D-8), off the UI thread: its row in
-    /// `baaz.db` with its turns and attachments, its checkpoint refs in its
-    /// folder's repository (docs/82 6.3), its sent pictures and its
-    /// hand-off snapshot. A transcript the provider wrote in Baaz's own home
-    /// is never removed silently: the person is asked whether to move it to
-    /// the Trash ([`Self::offer_transcript_trash`]).
+    /// Everything else goes through the one enumerator,
+    /// [`Self::forget_sessions`]: what the window holds live for it, and
+    /// what Baaz kept on disk (D-8), off the UI thread. A transcript the
+    /// provider wrote in Baaz's own home is never removed silently: the
+    /// person is asked whether to move it to the Trash
+    /// ([`Self::offer_transcript_trash`]).
     pub(crate) fn delete_provider_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        let forgotten = self
-            .session_list.read(cx).provider_sessions
-            .get(session_id)
-            .map(|record| (record.provider.clone(), record.is_imported(), record.workspace.clone()));
         if self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id) {
             self.active = None;
         }
@@ -1480,22 +1478,7 @@ impl Harness {
         {
             self.open_state.provider_open_error = None;
         }
-        self.registry.forget_where(|id| id == session_id);
-        self.forget_last_session_if(|id| id == session_id, cx);
-        self.forget_terminal_tasks(&[session_id.to_owned()], cx);
-        self.session_list.update(cx, |list, _| list.sessions.retain(|entry| entry.id != session_id));
-        self.session_list.update(cx, |list, _| list.overrides.remove(session_id));
-        self.session_list.update(cx, |list, _| crate::provider_sessions::remove(&mut list.provider_sessions, session_id));
-        self.persist_provider_sessions(cx);
-        if let Some((provider, imported, folder)) = forgotten {
-            let id = session_id.to_owned();
-            let folder = folder.map(std::path::PathBuf::from);
-            self.wire_call(cx, move || crate::sessions::forget(&provider, &id, imported, folder.as_deref()), |this, forgotten, cx| {
-                this.offer_transcript_trash(forgotten.transcript, cx);
-            });
-        }
-        self.rejoin(cx);
-        self.invalidate_list(cx);
+        self.forget_sessions(&[session_id.to_owned()], Leave::Delete, cx);
     }
 
     /// Ask whether a forgotten session's transcript, still in Baaz's own

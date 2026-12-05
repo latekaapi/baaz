@@ -416,13 +416,13 @@ impl SessionRuntime {
             return;
         }
         if session_id != self.session_id {
-            let provisional = std::mem::replace(&mut self.session_id, session_id);
+            self.session_id = session_id;
             self.store.rename(&self.session_id);
             // What the person sent while opening was recorded under the
-            // provisional id: it moves to the real one, beside anything
-            // already recorded there, never dropped.
-            let made_while_opening = std::mem::take(&mut self.sent_items);
-            self.sent_items = crate::sent::rekey(&self.provider_id, &provisional, &self.session_id, made_while_opening);
+            // provisional id: the window's rename already moved it to the
+            // real one, beside anything recorded there, never dropped
+            // (`Harness::rekey_session`, `baaz_core::sessions::rekey_session`).
+            self.sent_items = crate::sent::load(&self.provider_id, &self.session_id);
         }
         let requested = self.opening_mode();
         self.install_lane(provider, events, cx);

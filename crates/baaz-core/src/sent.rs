@@ -102,23 +102,6 @@ pub fn bind_turn(provider: &str, session_id: &str, from: &str, to: &str) {
     });
 }
 
-/// A session's id changed (a provider draft took the id its child
-/// minted): what was sent under `old` joins what `new` already holds, in
-/// the database and in the returned list. Pictures stay where they were
-/// saved; their paths ride the items. Blocks on the database's writer.
-pub fn rekey(provider: &str, old: &str, new: &str, items: Vec<SentItem>) -> Vec<SentItem> {
-    if items.is_empty() {
-        return load(provider, new);
-    }
-    let (provider_key, old, new_id) = (provider.to_owned(), old.to_owned(), new.to_owned());
-    crate::db::call(crate::db::path(), move |db| {
-        if let Err(error) = crate::db::attachments::rekey(&mut db.conn, &provider_key, &old, &new_id) {
-            crate::baaz_log!("sent: could not move the turns sent while opening: {error}");
-        }
-    });
-    load(provider, new)
-}
-
 /// The files a forgotten session leaves under `state_dir`'s `sent/`: its
 /// pictures and folded pastes.
 pub fn files_of(state_dir: &std::path::Path, session_id: &str) -> Vec<PathBuf> {
@@ -295,7 +278,8 @@ mod tests {
     }
 
     /// A provider draft's sends while opening move to the id its child
-    /// minted, beside what that id already held — never dropped; and a
+    /// minted, beside what that id already held — never dropped, their
+    /// pictures moved out of the provisional folder with their paths; and a
     /// sent turn follows its bubble's id to the provider's turn id.
     #[test]
     fn rekey_moves_what_was_sent_while_opening_and_binding_keys_it_by_turn() {
@@ -303,11 +287,17 @@ mod tests {
         let (old, new) = ("sent-rekey-provisional", "sent-rekey-landed");
         append("codex", new, sent("earlier", "e.txt"));
         append("codex", old, keyed("while opening", "w.txt", "optimistic-r1"));
-        let merged = rekey("codex", old, new, load("codex", old));
+        let picture = save_picture(old, "png", b"png").expect("a picture sent while opening");
+        append("codex", old, SentItem { attachments: vec![Attachment { path: Some(picture.clone()), ..sent("with a picture", "p.png").attachments[0].clone() }], ..keyed("with a picture", "p.png", "optimistic-r2") });
+        crate::sessions::rekey_session("codex", old, new);
+        let merged = load("codex", new);
         let texts: Vec<_> = merged.iter().map(|item| item.text.as_str()).collect();
-        assert_eq!(texts, ["earlier", "while opening"]);
-        assert_eq!(load("codex", new), merged, "in the database too");
+        assert_eq!(texts, ["earlier", "while opening", "with a picture"]);
         assert!(load("codex", old).is_empty(), "nothing is left under the provisional id");
+        let moved = merged[2].attachments[0].path.clone().expect("its path");
+        assert_eq!(moved, picture.replace(&format!("/sent/{old}/"), &format!("/sent/{new}/")), "the path follows the folder");
+        assert!(std::path::Path::new(&moved).is_file(), "the picture moved with it");
+        assert!(!folder(old).exists(), "the provisional folder is gone");
         bind_turn("codex", new, "optimistic-r1", "turn-7");
         let bound = load("codex", new);
         assert_eq!(bound[1].turn_id, "turn-7");

@@ -323,13 +323,59 @@ pub fn flush() {
 /// offered for the Trash.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Forgotten {
-    /// Removed with the record: the session's sent pictures (and the index
-    /// it had before the database) and its hand-off snapshot.
+    /// Removed with the record: the session's sent pictures, its hand-off
+    /// snapshot, its note, its MCP configs and its search preview.
     pub removed: Vec<std::path::PathBuf>,
     /// The transcript (and its companion folder) in `claude-home` /
     /// `codex-home`. Never removed here: the person is asked, and a yes
     /// moves it to the Trash.
     pub transcript: Vec<std::path::PathBuf>,
+}
+
+/// One session [`forget_sessions`] forgets: its provider, its bare id,
+/// whether it was imported (its transcript is the person's own), and its
+/// folder (where its checkpoint refs are), when known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Leaving {
+    pub provider: String,
+    pub id: String,
+    pub imported: bool,
+    pub folder: Option<std::path::PathBuf>,
+}
+
+/// The files Baaz keeps for `session_id` only while it may run: its MCP
+/// configs (rewritten at every launch; one holds a copy of the person's own
+/// servers' secrets) and the preview a search wrote of it (rewritten at
+/// every search). They go when the session is archived or hidden, and when
+/// it is forgotten. Pure reads.
+fn running_files(state_dir: &std::path::Path, session_id: &str) -> Vec<std::path::PathBuf> {
+    let mcp = crate::terminal_relay::claude_config_dir(state_dir);
+    let mut files = provider_claude_code::terminal::session_files(&mcp, session_id);
+    files.extend(crate::session_tools::preview_path(state_dir, session_id));
+    files.retain(|path| path.is_file());
+    files
+}
+
+fn remove_all(paths: &[std::path::PathBuf]) {
+    for path in paths {
+        let gone = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        if let Err(error) = gone {
+            crate::baaz_log!("forget: could not remove {}: {error}", path.display());
+        }
+    }
+}
+
+/// `sessions` were archived or hidden: what they keep only while they may
+/// run goes ([`running_files`], their memory marks). Everything Undo and a
+/// reopen need stays: the rows, the transcripts, the sent pictures, the
+/// hand-off snapshot, the note and the checkpoint refs. Blocking (a few
+/// file removals).
+pub fn put_away_sessions(sessions: &[String]) {
+    let state_dir = crate::store::support_dir();
+    for id in sessions {
+        remove_all(&running_files(&state_dir, id));
+    }
+    crate::memory::forget_marks(&state_dir, sessions);
 }
 
 /// What forgetting `provider`'s session `session_id` would clear under
@@ -342,6 +388,8 @@ pub fn forget_plan(state_dir: &std::path::Path, provider: &str, session_id: &str
     if snapshot.is_file() {
         removed.push(snapshot);
     }
+    removed.extend(provider::note::stored_path(state_dir, session_id).filter(|note| note.is_file()));
+    removed.extend(running_files(state_dir, session_id));
     let transcript = if imported { Vec::new() } else { transcript_in_home(state_dir, provider, session_id) };
     Forgotten { removed, transcript }
 }
@@ -393,17 +441,26 @@ fn transcript_in_home(state_dir: &std::path::Path, provider: &str, session_id: &
     out
 }
 
-/// Forget `provider`'s session `session_id` for good (D-8): its row and
-/// everything hanging off it leave the database, its checkpoint refs leave
-/// the repository of `folder` (the session's folder, when known; docs/82
-/// 6.3), and its sent files and hand-off snapshot leave the disk. Returns
-/// what was cleared; the transcript in it is for the caller to offer for
-/// the Trash. Blocking (the file walk, git and the writer): call it off the
-/// UI thread.
-pub fn forget(provider: &str, session_id: &str, imported: bool, folder: Option<&std::path::Path>) -> Forgotten {
+/// Forget `sessions` for good (D-8): everything Baaz keeps on disk for
+/// each id goes. In `baaz.db` its row with its turns and attachments, its
+/// goal, the branch and opened rows naming it either way, the task rows it
+/// led or worked, its import journal rows, and its name on a worktree it
+/// made (the worktree and its folder stay: they may hold work). In
+/// `transcript.db` its folded turns, stopped turns and search rows. Its
+/// checkpoint refs in its folder's repository, when the
+/// folder is still there. Its sent pictures, hand-off snapshot, note,
+/// memory mark, MCP configs and search preview. Returns what was cleared
+/// per session, in order; the transcript in each is for the caller to
+/// offer for the Trash. Blocking (the file walk, git and the writer): call
+/// it off the UI thread.
+pub fn forget_sessions(sessions: &[Leaving]) -> Vec<Forgotten> {
     let state_dir = crate::store::support_dir();
-    let (key, id) = (provider.to_owned(), session_id.to_owned());
-    let uuids = crate::db::read(crate::db::path_in(&state_dir), move |db| match crate::db::sessions::forget(&mut db.conn, &mut db.front, &key, &id) {
+    sessions.iter().map(|session| forget_one(&state_dir, session)).collect()
+}
+
+fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
+    let (key, id) = (session.provider.clone(), session.id.clone());
+    let uuids = crate::db::read(crate::db::path_in(state_dir), move |db| match crate::db::sessions::forget(&mut db.conn, &mut db.front, &key, &id) {
         Ok(uuids) => uuids,
         Err(error) => {
             crate::baaz_log!("db: forgetting a session failed ({error})");
@@ -411,7 +468,11 @@ pub fn forget(provider: &str, session_id: &str, imported: bool, folder: Option<&
         }
     })
     .unwrap_or_default();
-    if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
+    match crate::transcripts::with_store(state_dir, |conn| crate::transcripts::forget_everywhere(conn, &session.provider, &session.id)) {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) | Err(error) => crate::baaz_log!("forget: the transcript store keeps {} ({error})", session.id),
+    }
+    if let Some(folder) = session.folder.as_deref().filter(|folder| folder.is_dir()) {
         for uuid in &uuids {
             match crate::checkpoints::delete_session_refs(folder, uuid) {
                 Ok(0) => {}
@@ -420,14 +481,125 @@ pub fn forget(provider: &str, session_id: &str, imported: bool, folder: Option<&
             }
         }
     }
-    let plan = forget_plan(&state_dir, provider, session_id, imported);
-    for path in &plan.removed {
-        let gone = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
-        if let Err(error) = gone {
-            crate::baaz_log!("forget: could not remove {}: {error}", path.display());
+    let plan = forget_plan(state_dir, &session.provider, &session.id, session.imported);
+    remove_all(&plan.removed);
+    crate::memory::forget_marks(state_dir, std::slice::from_ref(&session.id));
+    plan
+}
+
+/// A provider draft's provisional id `old` became the id its child minted,
+/// `new`: everything Baaz keeps on disk under `old` moves to `new`. In
+/// `baaz.db` the attachments sent while opening (after what `new` already
+/// holds, their picture paths following the folder), the goal, branch,
+/// opened, task and import rows, and a worktree's maker; in
+/// `transcript.db` its rows. On disk the pictures in `sent/<old>/`, the
+/// hand-off snapshot, the note and the memory mark. Its MCP configs and
+/// search preview go (rewritten under the id the child runs as). Nothing
+/// under `new` is overwritten. Blocking: waits for the writer.
+pub fn rekey_session(provider: &str, old: &str, new: &str) {
+    if old == new {
+        return;
+    }
+    let state_dir = crate::store::support_dir();
+    let (old_stem, new_stem) = (crate::sent::file_stem(old), crate::sent::file_stem(new));
+    let (key, from, to) = (provider.to_owned(), old.to_owned(), new.to_owned());
+    let folders = (format!("/sent/{old_stem}/"), format!("/sent/{new_stem}/"));
+    crate::db::call(crate::db::path_in(&state_dir), move |db| {
+        if let Err(error) = crate::db::sessions::rekey(&mut db.conn, &key, &from, &to, (&folders.0, &folders.1)) {
+            crate::baaz_log!("db: could not move {from} to {to}: {error}");
+        }
+    });
+    match crate::transcripts::with_store(&state_dir, |conn| crate::transcripts::rekey(conn, provider, old, new)) {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) | Err(error) => crate::baaz_log!("rekey: the transcript store keeps {old} ({error})"),
+    }
+    // The pictures: into the new folder beside anything already there.
+    let (from_dir, to_dir) = (state_dir.join("sent").join(&old_stem), state_dir.join("sent").join(&new_stem));
+    if from_dir.is_dir() && old_stem != new_stem {
+        let _ = std::fs::create_dir_all(&to_dir);
+        for entry in std::fs::read_dir(&from_dir).into_iter().flatten().flatten() {
+            let target = to_dir.join(entry.file_name());
+            if !target.exists() {
+                if let Err(error) = std::fs::rename(entry.path(), &target) {
+                    crate::baaz_log!("rekey: {} stays ({error})", entry.path().display());
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&from_dir);
+    }
+    let moves = [
+        (state_dir.join("handoff").join(format!("{old_stem}.json")), state_dir.join("handoff").join(format!("{new_stem}.json"))),
+    ];
+    let notes = provider::note::stored_path(&state_dir, old).zip(provider::note::stored_path(&state_dir, new));
+    for (from, to) in moves.into_iter().chain(notes) {
+        if !from.is_file() {
+            continue;
+        }
+        if to.exists() {
+            let _ = std::fs::remove_file(&from);
+        } else if let Err(error) = std::fs::rename(&from, &to) {
+            crate::baaz_log!("rekey: {} stays ({error})", from.display());
         }
     }
-    plan
+    if crate::memory::mark(&state_dir, new).is_none() {
+        crate::memory::copy_mark(&state_dir, old, new);
+    }
+    crate::memory::forget_marks(&state_dir, &[old.to_owned()]);
+    remove_all(&running_files(&state_dir, old));
+}
+
+/// Every place under `state_dir` that still names `id`: a file or folder
+/// whose name holds it, a file whose bytes hold it, and for each SQLite
+/// file (read through SQLite, so deleted pages and the WAL never count)
+/// every table with a text value holding it. What a forget is tested
+/// against.
+#[cfg(any(test, feature = "test-support"))]
+pub fn holders_of(state_dir: &std::path::Path, id: &str) -> Vec<String> {
+    fn walk(dir: &std::path::Path, id: &str, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let shown = path.to_string_lossy().into_owned();
+            if entry.file_name().to_string_lossy().contains(id) {
+                found.push(format!("name {shown}"));
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                walk(&path, id, found);
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if bytes.starts_with(b"SQLite format 3\0") {
+                let Ok(conn) = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { continue };
+                let tables: Vec<String> = conn
+                    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+                    .and_then(|mut stmt| stmt.query_map([], |row| row.get(0))?.collect())
+                    .unwrap_or_default();
+                for table in tables {
+                    let Ok(mut stmt) = conn.prepare(&format!("SELECT * FROM \"{table}\"")) else { continue };
+                    let columns = stmt.column_count();
+                    let Ok(mut rows) = stmt.query([]) else { continue };
+                    let mut holds = false;
+                    while let Ok(Some(row)) = rows.next() {
+                        holds |= (0..columns).any(|ix| matches!(row.get_ref(ix), Ok(rusqlite::types::ValueRef::Text(text)) if String::from_utf8_lossy(text).contains(id)));
+                    }
+                    if holds {
+                        found.push(format!("row {shown} {table}"));
+                    }
+                }
+            } else if !shown.ends_with("-wal") && !shown.ends_with("-shm") && bytes.windows(id.len().max(1)).any(|window| window == id.as_bytes()) {
+                found.push(format!("bytes {shown}"));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if !id.is_empty() {
+        walk(state_dir, id, &mut found);
+    }
+    found.sort();
+    found
 }
 
 /// A `userShell` command turned into a row's title (finding F10).

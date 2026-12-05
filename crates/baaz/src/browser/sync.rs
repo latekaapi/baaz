@@ -636,6 +636,72 @@ impl BrowserView {
         }
     }
 
+    /// Let go of what the browser keeps for `sessions` (they left the
+    /// list): their tabs' pages and what is kept by page, the agent's
+    /// current tab, the tab Browse shows of theirs, a browser chat's pages,
+    /// hand-off and tab bindings, the parcels waiting for them, and the
+    /// Done timers. With `drop_tabs` (a delete) their tabs go too, open and
+    /// recently closed, and the model is saved; otherwise the tabs stay for
+    /// Undo and a reopen, and Browse hides a put-away session's folder.
+    /// Answers the tabs whose pages went, for the agent tools.
+    pub(crate) fn forget_sessions(&mut self, sessions: &[String], drop_tabs: bool, cx: &mut Context<Self>) -> Vec<TabId> {
+        let theirs = |owner: &super::Owner| matches!(owner, super::Owner::Session(id) if sessions.contains(id));
+        let tabs: Vec<TabId> = self.tabs.tabs.iter().filter(|tab| theirs(&tab.owner)).map(|tab| tab.id).collect();
+        self.drop_pages(&tabs);
+        for tab in &tabs {
+            self.zoomed_for.remove(tab);
+            self.selections.remove(tab);
+        }
+        self.agent_tabs.retain(|key, tab| !sessions.contains(key) && !tabs.contains(tab));
+        if self.browse_session_tab.is_some_and(|tab| tabs.contains(&tab)) {
+            self.browse_session_tab = None;
+        }
+        for session in sessions {
+            self.agent_window.browser_chat_pages.remove(session);
+            self.agent_window.browser_handoffs.remove(session);
+            self.task_seen_working.remove(session);
+            self.task_done_at.remove(session);
+        }
+        self.agent_window.tab_chats.retain(|tab, chat| !sessions.contains(chat) && !tabs.contains(tab));
+        self.parcels.retain(|pending| !pending.target.as_ref().is_some_and(|target| sessions.contains(target)));
+        if drop_tabs {
+            let mut changed = false;
+            for session in sessions {
+                let gone = self.tabs.forget_session(session);
+                changed |= !gone.is_empty();
+            }
+            if changed || !tabs.is_empty() {
+                self.tabs_changed(cx);
+            }
+        }
+        cx.notify();
+        tabs
+    }
+
+    /// A provisional id `old` became the provider's own, `new`: its tabs
+    /// (open and recently closed, saved now — a crash before the next tab
+    /// change must not leave them under an id no session has), the agent's
+    /// current tab, a browser chat's pages, its parcels and its Done timers
+    /// follow.
+    pub(crate) fn rekey_session(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+        if self.tabs.rename_session(old, new) {
+            self.tabs_changed(cx);
+        }
+        if let Some(tab) = self.agent_tabs.remove(old) {
+            self.agent_tabs.entry(new.to_owned()).or_insert(tab);
+        }
+        if let Some(pages) = self.agent_window.browser_chat_pages.remove(old) {
+            self.agent_window.browser_chat_pages.insert(new.to_owned(), pages);
+        }
+        if self.task_seen_working.remove(old) {
+            self.task_seen_working.insert(new.to_owned());
+        }
+        if let Some(since) = self.task_done_at.remove(old) {
+            self.task_done_at.insert(new.to_owned(), since);
+        }
+        self.rekey_parcels(old, new);
+    }
+
     /// Drop hidden pages idle past the timeout (or all hidden pages when
     /// `force`), sparing the shown tabs, audible and pinned pages and the
     /// agent's tabs (see [`Harness::discard_hidden_tabs`]). Answers the

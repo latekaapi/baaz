@@ -562,6 +562,7 @@ pub(crate) mod browser_handoff;
 mod find;
 pub(crate) mod sessions;
 mod list;
+pub(crate) use list::Leave;
 mod mode_context;
 mod row_menu;
 mod sidebar_host;

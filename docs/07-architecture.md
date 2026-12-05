@@ -400,13 +400,55 @@ problem is queued and shown as one toast per problem.
 | `Browser/Chromium/`, `Browser/cef.log`, `Browser/adblock/` | CEF, `browser/adblock.rs` | the engine's own | browser profile, log, filter lists |
 | `tier.json`, `provider-status.json`, `provider-paths.json`, `claude-code-last-model.json`, `keymap.json` | `tier.rs`, `provider_status.rs`, `details.rs`, `providers.rs`, `keymap.rs` | `write_atomic` directly | probe and list caches (regenerable), the path overrides and the keymap (authored) |
 | `onboarding_completed` | `provider_status.rs` | marker file | first-run flag |
-| `sent/<id>/` | `sent.rs` | files | the pictures each turn was sent with (the rows are `attachment` in `baaz.db`); removed when the session is forgotten |
+| `sent/<id>/` | `sent.rs` | files | the pictures each turn was sent with (the rows are `attachment` in `baaz.db`); removed when the session is deleted, moved when a provisional id is renamed |
 | `handoff/<dest>.json` | `handoff_snapshot.rs` | `write_atomic` | the source transcript copied at handoff; removed when the destination is forgotten |
 | `claude-home/`, `codex-home/` | the CLI children | the CLIs' own | Claude Code and Codex transcripts and config (with links into `~/.claude` / `~/.codex` for auth and settings). Canonical transcripts for those providers |
-| `mcp/` | `terminal/relay.rs` | files | per-session MCP configs for Claude Code |
+| `mcp/` | `terminal/relay.rs` | files | per-session MCP configs for Claude Code; removed when the session is archived, hidden or deleted |
 | `run/terminal-<pid>.sock`, `lock` | `terminal/service.rs`, `instance.rs` | socket, flock | runtime only |
 | `side-sessions/`, `browser-chats/`, `agent-shots/`, `newtab/`, `favicons/`, `tier-probe/` | various | files | working dirs for side sessions and the browser chat, agent screenshots, caches |
 | `logs/baaz.log` | `log.rs` | append, rotated | the log; the watchdog writes here too |
+
+### When a session leaves: delete, archive, rename
+
+Every way a session leaves the list goes through one enumerator, so a new
+holder is added in one place. `Harness::forget_sessions(ids, Leave)`
+(`app/list.rs`) lets go of everything the window holds live for the ids and
+then calls the core: `baaz_core::sessions::forget_sessions` for a delete,
+`put_away_sessions` for an archive or a hide ("Clear empty"). A provider
+draft's provisional id becoming the id its child minted is the same walk the
+other way round: `Harness::rekey_session` (`app/sessions/provider_open.rs`)
+and `baaz_core::sessions::rekey_session` move every holder to the real id.
+
+What each artefact does when its session is deleted, and when it is archived
+(archive must keep what Undo and a reopen need):
+
+| artefact (keyed by session id) | delete | archive / hide |
+|---|---|---|
+| `baaz.db` `session` row, its `turn` and `attachment` rows | removed | kept: the row carries the archived flag Undo clears, the turns and attachments redraw the reopened transcript |
+| `goal`, `branch` (as branch or source), `opened` (either side), `task` (lead or worker) and `import_item` rows | removed | kept: a reopened session finds its goal, branches and tasks |
+| `worktree.created_by_session` | cleared (the worktree row and folder stay: they may hold work) | kept; the worktree itself is archived (work preserved, folder removed) |
+| `transcript.db` folded turns, stopped turns, search and file rows | removed | kept (folded turns are pruned after `KEEP_ARCHIVED_DAYS`, rebuildable from the provider's file) |
+| `sent/<id>/` pictures and pastes | removed | kept: the reopened transcript's tiles |
+| `handoff/<id>.json` | removed | kept |
+| `notes/<id>.txt` (the note the session was opened with) | removed | kept: a reopen sends the same bytes |
+| `memory-marks/<id>` | removed | removed: back in the list, it is told the project's notes again |
+| `mcp/<id>.json`, `<id>-own.json` (a copy of the person's own servers' secrets), `<id>-added.json` | removed | removed: rewritten at every launch |
+| `session-previews/<id>.md` | removed | removed: rewritten at every search |
+| checkpoint refs `refs/baaz/<uuid>/…` in the session's repository | removed (when the folder is still there) | kept: Undo of a turn after a reopen |
+| the provider's transcript in `claude-home/` / `codex-home/` | offered for the Trash | kept |
+| `Browser/tabs.json` tabs owned by the session (open and recently closed) | removed and saved | kept, hidden from Browse while the session is put away; their pages are let go |
+| `layout.json` `lastSession` | cleared | cleared |
+| bridge token, the tool service's maps (trust, request-id aliases, webview, tab pages, grants, worker links, stashed answers, held wheel) | revoked / removed | revoked / removed: a reopen registers it again and its child gets a new token |
+| parked view and runtime, terminal jobs and tasks, messages and watches, pushed pane views, download notes, browser chat pages and tab bindings, parcels, Done timers, title and byline bookkeeping, folder marks | removed | removed |
+| the sidebar's record and facts (`provider_sessions`, overrides) | removed | kept (the archived flag) |
+
+Not removed by either: a `.json.bak` a JSON store keeps of its previous
+write (replaced at that store's next write), `baaz.db.bak` and the
+pre-update copies (rolled over by the next backup), log lines, the
+`pre-<N>-<date>/` folders an old state generation was moved to, another
+session's `handoff_to` / `handoff_from` naming it (a link to a session that
+is gone counts as no link), and agent screenshots in `agent-shots/`
+(not keyed by session; capped).
 
 Outside `<S>`, Baaz reads Muse's `~/.local/share/muse/session-index.db`
 (read-only, `index.rs`) and `~/.config/muse/auth.json` (`auth.rs`). New

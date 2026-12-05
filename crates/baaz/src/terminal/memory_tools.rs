@@ -116,10 +116,8 @@ fn write_preview(state: &Path, found: &baaz_core::session_tools::Found) -> Optio
     let turns = baaz_core::transcripts::with_store(state, |conn| baaz_core::transcripts::read(conn, &found.provider, &found.session))
         .ok()?
         .ok()??;
-    let safe: String = found.session.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-    let dir = state.join("session-previews");
-    std::fs::create_dir_all(&dir).ok()?;
-    let path = dir.join(format!("{safe}.md"));
+    let path = baaz_core::session_tools::preview_path(state, &found.session)?;
+    std::fs::create_dir_all(path.parent()?).ok()?;
     std::fs::write(&path, baaz_core::session_tools::preview_markdown(found, &turns)).ok()?;
     Some(path)
 }

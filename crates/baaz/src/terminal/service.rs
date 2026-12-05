@@ -916,6 +916,74 @@ impl TerminalService {
         self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
     }
 
+    /// Let go of `sessions` (deleted, archived, hidden): nothing the
+    /// socket keeps for them survives, so a bridge still holding one's
+    /// token is refused from now on. Their trust and root, the request ids
+    /// that resolve to them (and those ids' tokens), their webview and tab
+    /// pages, the grants they hold, their worker and lead links, stashed
+    /// evaluation answers and a held wheel all go, and every token is
+    /// revoked. A session opened again is registered afresh and its child
+    /// gets a new token.
+    pub fn forget_sessions(&self, sessions: &[String]) {
+        let mut gone: std::collections::HashSet<String> = sessions.iter().cloned().collect();
+        {
+            let mut aliases = self.shared.session_aliases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A request id that resolves to a forgotten session goes with it.
+            loop {
+                let more: Vec<String> = aliases.iter().filter(|(from, to)| gone.contains(*to) && !gone.contains(*from)).map(|(from, _)| from.clone()).collect();
+                if more.is_empty() {
+                    break;
+                }
+                gone.extend(more);
+            }
+            aliases.retain(|from, to| !gone.contains(from) && !gone.contains(to));
+        }
+        self.shared.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| !gone.contains(id));
+        self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| !gone.contains(id));
+        self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|worker, lead| !gone.contains(worker) && !gone.contains(lead));
+        self.shared.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(id, _), _| !gone.contains(id));
+        let tabs: Vec<u64> = {
+            let mut pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let tabs = pages.iter().filter(|(_, (owner, _))| gone.contains(owner)).map(|(tab, _)| *tab).collect::<Vec<_>>();
+            pages.retain(|tab, _| !tabs.contains(tab));
+            tabs
+        };
+        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|tab, _| !tabs.contains(tab));
+        {
+            let mut grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            grants.retain(|tab, _| !tabs.contains(tab));
+            for list in grants.values_mut() {
+                list.retain(|(who, _, _)| !gone.contains(who));
+            }
+            grants.retain(|_, list| !list.is_empty());
+        }
+        self.held.borrow_mut().retain(|id| !gone.contains(id));
+        for id in &gone {
+            provider::bridge_token::forget(id);
+        }
+    }
+
+    /// Which of the service's maps still name `session`: what a forget is
+    /// tested against.
+    #[cfg(test)]
+    pub(crate) fn holders_of(&self, session: &str) -> Vec<&'static str> {
+        let lock = |held: bool, name: &'static str| held.then_some(name);
+        let s = &self.shared;
+        [
+            lock(s.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(session), "sessions"),
+            lock(s.session_aliases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|(from, to)| from == session || to == session), "session_aliases"),
+            lock(s.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(session), "browsers"),
+            lock(s.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|(worker, lead)| worker == session || lead == session), "worker_leads"),
+            lock(s.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().any(|(id, _)| id == session), "eval_stash"),
+            lock(s.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|(owner, _)| owner == session), "tab_pages"),
+            lock(s.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().flatten().any(|(who, _, _)| who == session), "tab_grants"),
+            lock(self.held.borrow().contains(session), "held"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     /// The webview `browser_*` tools currently act on for `session`, if
     /// one is registered. Test-only: the tab switch test pins that the
     /// agent registration follows the active tab.
@@ -3337,6 +3405,37 @@ mod tests {
         let fx = fixture(cx, "s1");
         let reply = call_as(cx, &fx, "ghost", "terminal_list", json!({}));
         assert!(err_text(&reply).contains("unknown session"), "refusal names it: {reply}");
+    }
+
+    /// A session that left the list is let go: a bridge still holding its
+    /// token (or the request id's it opened under) is refused at the
+    /// socket, nothing the service keeps names either id, and a fresh
+    /// token finds no session to run for.
+    #[gpui::test]
+    fn a_forgotten_sessions_token_is_refused(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "fg-s1");
+        cx.update(|cx| fx.service.alias_session("fg-req", "fg-s1", cx));
+        fx.service.set_worker_lead("fg-s1", Some("fg-lead"));
+        let (old, alias) = (provider::bridge_token::token_for("fg-s1"), provider::bridge_token::token_for("fg-req"));
+        assert_eq!(result(&call(cx, &fx, "terminal_list", json!({}))), json!({"tabs": []}), "served before");
+        fx.service.forget_sessions(&["fg-s1".to_owned()]);
+        for (session, token) in [("fg-s1", &old), ("fg-req", &alias)] {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let request = json!({"id": id, "session": session, "token": token, "tool": "terminal_list", "params": {}});
+            let mut stream = UnixStream::connect(fx.service.socket_path()).expect("socket answers");
+            stream.set_read_timeout(Some(Duration::from_millis(300))).expect("read timeout");
+            stream.write_all(format!("{request}\n").as_bytes()).expect("request writes");
+            let mut reader = BufReader::new(stream);
+            let reply = (0..100)
+                .find_map(|_| {
+                    cx.update(|cx| fx.service.drain(cx));
+                    try_recv(&mut reader, id)
+                })
+                .expect("a reply");
+            assert!(err_text(&reply).contains("bridge token"), "{session}'s old token is refused: {reply}");
+            assert_eq!(fx.service.holders_of(session), Vec::<&str>::new(), "nothing names {session}");
+        }
+        assert!(err_text(&call(cx, &fx, "terminal_list", json!({}))).contains("unknown session"), "a fresh token finds no session");
     }
 
     /// docs/85 10.0: a registered session id alone is not enough — a call
