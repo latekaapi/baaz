@@ -1280,6 +1280,15 @@ pub struct RunningChild {
 /// child's last stderr line when it left one.
 pub const CHILD_EXITED_REASON: &str = "the agent process exited";
 
+/// The pump's lock on the fold. Another thread that panicked holding it
+/// left it poisoned: this panics in turn, which the pump's guard catches —
+/// the session then ends as Baaz's own internal error with the poison
+/// cleared, never as the agent exiting, and never by quietly skipping the
+/// line.
+fn fold_or_fail(fold: &Mutex<CodexFold>) -> std::sync::MutexGuard<'_, CodexFold> {
+    fold.lock().unwrap_or_else(|_| panic!("the Codex fold was poisoned by an earlier panic"))
+}
+
 /// How long the pump waits, after stdout closes, for stderr to close too
 /// before it names the exit with whatever tail it has.
 const STDERR_SETTLE: Duration = Duration::from_millis(400);
@@ -1383,7 +1392,7 @@ impl RunningChild {
                     // own tools by class, any tool refused in Read-only) is
                     // answered here, never carded. Judged by the least
                     // permitted of the running turn's mode and the chip's.
-                    let chip = pump_fold.lock().ok().and_then(|fold| fold.permission_mode());
+                    let chip = fold_or_fail(&pump_fold).permission_mode();
                     let wire = pump_shared.lock().map(|shared| shared.modes).unwrap_or_default();
                     let mode = mcp_gate_mode(chip, wire);
                     if let Some(answer) = mcp_tool_answer(&id, &method, &params, mode) {
@@ -1400,11 +1409,10 @@ impl RunningChild {
                     if ApprovalKind::from_method(&method).is_some()
                         || (method == "mcpServer/elicitation/request" && elicitation_is_tool_approval(&params))
                     {
-                        if let Ok(mut fold) = pump_fold.lock() {
-                            crate::fold::step_line(&mut fold, &line, &mut |event| {
-                                let _ = pump_events.send(event);
-                            });
-                        }
+                        let mut fold = fold_or_fail(&pump_fold);
+                        crate::fold::step_line(&mut fold, &line, &mut |event| {
+                            let _ = pump_events.send(event);
+                        });
                     }
                     // Queued, never written here: the pump never waits on
                     // the child's stdin.
@@ -1424,7 +1432,7 @@ impl RunningChild {
                             shared.approvals.retain(|_, pending| pending.request_id != *request_id);
                         }
                     }
-                    let Ok(mut fold) = pump_fold.lock() else { return Flow::Stop };
+                    let mut fold = fold_or_fail(&pump_fold);
                     let mut events = Vec::new();
                     step_line(&mut fold, &line, &mut |event| events.push(event));
                     // Before the app hears the turn ended: whatever it sends
@@ -2989,14 +2997,24 @@ mod tests {
 
     /// A stand-in `codex` (never the real one): a script that ignores its
     /// `app-server` argument and does what `BAAZ_STAND_IN` says — `mute`
-    /// reads stdin and never answers, `deaf` never reads stdin at all.
+    /// reads stdin and never answers, `deaf` never reads stdin at all,
+    /// `poke` answers its first stdin line with one notification and then
+    /// reads on without answering.
     fn stand_in(mode: &str) -> (RunningChild, Receiver<ProviderEvent>, std::path::PathBuf) {
+        stand_in_with_fold(mode, Arc::new(Mutex::new(CodexFold::new())))
+    }
+
+    /// [`stand_in`] folding into `fold`.
+    fn stand_in_with_fold(
+        mode: &str,
+        fold: Arc<Mutex<CodexFold>>,
+    ) -> (RunningChild, Receiver<ProviderEvent>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("baaz-codex-stand-in-{mode}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let program = dir.join("codex-stand-in");
         std::fs::write(
             &program,
-            "#!/bin/sh\ncase \"$BAAZ_STAND_IN\" in\n  mute) exec cat >/dev/null ;;\n  deaf) exec sleep 60 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$BAAZ_STAND_IN\" in\n  mute) exec cat >/dev/null ;;\n  deaf) exec sleep 60 ;;\n  poke) read line; echo '{\"method\":\"frobnicate/didSomething\",\"params\":{}}'; exec cat >/dev/null ;;\nesac\n",
         )
         .expect("script");
         use std::os::unix::fs::PermissionsExt as _;
@@ -3006,11 +3024,36 @@ mod tests {
             program.to_str().expect("utf-8 path"),
             &[],
             &[("BAAZ_STAND_IN".into(), mode.into())],
-            Arc::new(Mutex::new(CodexFold::new())),
+            fold,
             events,
         )
         .expect("the stand-in spawns");
         (child, events_rx, dir)
+    }
+
+    /// A fold another thread poisoned (it panicked holding the lock) is an
+    /// internal error when the next notification reaches the pump: the
+    /// loss names Baaz's own failure, not the agent exiting, and the
+    /// poison is cleared so the revive that follows can take the lock.
+    #[test]
+    fn a_poisoned_fold_is_an_internal_error_not_an_exit() {
+        let fold = Arc::new(Mutex::new(CodexFold::new()));
+        let (mut child, events, dir) = stand_in_with_fold("poke", Arc::clone(&fold));
+        let poisoner = Arc::clone(&fold);
+        let _ = std::thread::spawn(move || {
+            let _held = poisoner.lock().expect("fold");
+            panic!("a dispatch panicked holding the fold");
+        })
+        .join();
+        assert!(fold.is_poisoned(), "the fold starts poisoned");
+        child.send_notification("initialized", json!({})).expect("the poke is written");
+        let lost = events.recv_timeout(Duration::from_secs(5)).expect("the pump reports the failure");
+        let ProviderEvent::ConnectionLost { reason } = lost else { panic!("a loss, got {lost:?}") };
+        assert!(!reason.starts_with(CHILD_EXITED_REASON), "not the agent exiting: {reason}");
+        assert!(reason.contains("internal error"), "names Baaz's own failure: {reason}");
+        assert!(!fold.is_poisoned(), "the poison is cleared for the revive");
+        child.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// THE KILLED CHILD (docs/82 5.1). A request is in flight when the
