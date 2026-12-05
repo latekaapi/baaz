@@ -996,7 +996,7 @@ def _import_fixture():
     aui = claude("agentic-ui", "c0000001-0000-4000-8000-000000000005", "Checkbox tri-state in tokens", 23)
     codex("agentic-ui", "01a15e17-bdc8-7393-bb12-000000000006", "rename the router", 22, False)
     claude("cockpit", "c0000001-0000-4000-8000-000000000007", "Ledger double-counts a turn", 20)
-    claude("sample1-v2", "c0000001-0000-4000-8000-000000000008", "Exam tracker layout", 18)
+    claude("quiz-v2", "c0000001-0000-4000-8000-000000000008", "Exam tracker layout", 18)
     codex("art-src", "01a15e17-bdc8-7393-bb12-000000000009", "make one image", 17, True)
     codex("art-src", "01a15e17-bdc8-7393-bb12-00000000000a", "make another image", 16, True)
     # One file that is not a transcript: reported, never dropped.

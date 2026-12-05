@@ -88,10 +88,10 @@ FOLDERS = [
     folder('harness', '~/Projects', c=83, tag='project'),
     folder('agentic-ui', '~/Projects', c=11, tag='project'),
     folder('cockpit', '~/Projects', c=19, tag='project'),
-    folder('sample2', '~/Projects', c=9, tag='project'),
-    folder('sample1-v2', '~/Projects', c=862, checked=False),
-    folder('exam', '~/Projects/sample1-v2/platform/tools', c=744, checked=False),
-    folder('art-src', '~/Projects/sample2-revival/storage', o=92, checked=False),
+    folder('atlas', '~/Projects', c=9, tag='project'),
+    folder('quiz-v2', '~/Projects', c=862, checked=False),
+    folder('exam', '~/Projects/quiz-v2/platform/tools', c=744, checked=False),
+    folder('art-src', '~/Projects/atlas-revival/storage', o=92, checked=False),
     folder('31 more folders', '', c=168, o=3, checked=False),
 ]
 
@@ -176,7 +176,7 @@ def b_import(src):
     ]
     return grid_board('P7 · Import — earlier Claude Code and Codex sessions — PROPOSAL (2026-10-30, not built)',
                       'Owner decision 16 Oct: existing ~/.claude/projects and ~/.codex/sessions sessions become resumable Baaz sessions. '
-                      'This Mac today: 1,896 Claude Code sessions in 37 folders (1,606 of them in sample1-v2) and 95 Codex sessions in 2 folders (92 in sample2-revival/art-src). '
+                      'This Mac today: 1,896 Claude Code sessions in 37 folders (1,606 of them in quiz-v2) and 95 Codex sessions in 2 folders (92 in atlas-revival/art-src). '
                       'Five concepts: the offer · folders · progress · result · ordinary rows. Questions for you are on the note to the right.',
                       rows, 2900)
 

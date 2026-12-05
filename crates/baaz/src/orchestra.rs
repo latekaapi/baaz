@@ -3322,7 +3322,7 @@ impl Harness {
             vec![
                 task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, Some(json!({"criteria": [line("15 questions on fractions", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]}))),
                 task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": [line("Each question reviewed as correct", "met", "the reviewer")]}))),
-                task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Passed, 1, Some(json!({"criteria": [line("14 rows in the questions table", "met", "the check"), line("The wording suits sample1", "for you to judge", "you")]}))),
+                task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Passed, 1, Some(json!({"criteria": [line("14 rows in the questions table", "met", "the check"), line("The wording suits Quiz", "for you to judge", "you")]}))),
             ]
         } else {
             let review = if asking { Status::Running } else { Status::NeedsYou };

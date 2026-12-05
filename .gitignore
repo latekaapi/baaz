@@ -44,3 +44,5 @@ __pycache__/
 /docs/24*
 /docs/25*
 /spikes/
+# The private-names gate reads its list from here; never tracked.
+/.private-names

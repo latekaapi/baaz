@@ -302,7 +302,7 @@ a{color:#F5F5F5}a:hover{color:#DEDEDE}
       <div style="display: flex; gap: 4px; padding: 8px 0 8px; align-items: center;" role="tablist" aria-label="Spaces">
         <span class="space on" role="tab">Personal</span>
         <span class="space" role="tab">Work</span>
-        <span class="space" role="tab">sample1</span>
+        <span class="space" role="tab">Quiz</span>
         <sc-if value="{{naming}}" hint-placeholder-val="{{false}}">
           <span class="space" style="background: #252525; color: #F5F5F5; box-shadow: 0 0 0 1px rgba(245,245,245,.12); min-width: 64px;" role="textbox" aria-label="Space name">Trip<span class="caret"></span></span>
         </sc-if>
@@ -391,7 +391,7 @@ class Component extends DCLogic {
       mk('Rename field fit', 'fail', '1d', 'Typecheck failed in sidebar view', '', {}, true),
       mk('Skeleton rows', 'idle', '1d', '', 'Three skeleton rows · looked at', {}, true),
     ];
-    const sample1 = head('sample1', 'l', '#C77FA3', 2, '', false, {});
+    const quiz = head('quiz', 'l', '#C77FA3', 2, '', false, {});
     const browse = v.startsWith('browse');
     const bHover = v === 'browse-hover';
     const naming = v === 'browse-naming';
@@ -399,7 +399,7 @@ class Component extends DCLogic {
       h: this.props.h ?? 900,
       rowH, row2H: 46, fs, selW,
       pinned,
-      projects: [harness, aui, sample1],
+      projects: [harness, aui, quiz],
       sessionsMode: !browse,
       browseMode: browse,
       segSessions: browse ? '' : 'on',

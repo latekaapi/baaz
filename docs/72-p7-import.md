@@ -179,6 +179,6 @@ their own state dirs. Verbs `import-open` (scans synchronously so a script never
 
 **Owner's homes, read-only dry run (release build, 30 Oct):** 1,995 files; Claude Code 1,744 offered in 33 folders,
 118 scripted (sdk-cli or a temp cwd), 0 already in Baaz; Codex 0 offered, 83 scripted, 12 empty; 50 empty in all; 0
-unreadable. Top folders: sample1-v2 842 (+10 scripted), sample1-v2/platform/tools/exam 744, harness 66 (project),
-cockpit 18, agentic-ui 10, then sample2-revival/storage/enrich/182/* (2–5 each). The defaults (projects ticked)
+unreadable. Top folders: quiz-v2 842 (+10 scripted), quiz-v2/platform/tools/exam 744, harness 66 (project),
+cockpit 18, agentic-ui 10, then atlas-revival/storage/enrich/182/* (2–5 each). The defaults (projects ticked)
 import 67 (harness and one of its worktrees). Scan: 1.7 s cold, ~220 ms warm.

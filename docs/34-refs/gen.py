@@ -155,7 +155,7 @@ def sessions_sidebar():
       <div class="ph"><span class="lead" style="color:#A3A3A3">{ico(I["down"])}</span><span class="name">agentic-ui</span><span class="n">3</span><span class="br mono">design-v2</span></div>
       <div class="row two nest"><span class="lead"><span class="dot done"></span></span><span class="ttl"><span>Fluid list glide</span><span class="by">Glide between rows · merged</span></span><span class="tr">1d</span></div>
       <div class="row two nest"><span class="lead"><span class="dot fail"></span></span><span class="ttl"><span>Rename field fit</span><span class="by">Typecheck failed in sidebar view</span></span><span class="tr">1d</span></div>
-      <div class="ph"><span class="lead" style="color:#A3A3A3">{ico(I["rightc"])}</span><span class="name">sample1</span><span class="n">2</span></div>
+      <div class="ph"><span class="lead" style="color:#A3A3A3">{ico(I["rightc"])}</span><span class="name">quiz</span><span class="n">2</span></div>
     </div>
     <div style="flex:none;padding:8px;">
       <div class="row" style="padding-left:6px;">
@@ -371,7 +371,7 @@ def browse_sidebar():
       <div class="ph"><span class="lead"><span class="dot on"></span></span><span class="name">Browser integration audit</span><span class="br">reading</span></div>
       <div class="row nest"><span class="lead"><span class="mark">G</span></span><span class="ttl"><span>Pull request #412 · baaz</span></span></div>
       <div style="display:flex;gap:4px;padding:8px 0;align-items:center;" role="tablist" aria-label="Spaces">
-        <span class="space on" role="tab">Personal</span><span class="space" role="tab">Work</span><span class="space" role="tab">sample1</span>
+        <span class="space on" role="tab">Personal</span><span class="space" role="tab">Work</span><span class="space" role="tab">Quiz</span>
         <button class="ib" style="margin-left:auto;" aria-label="New space">{ico(I["plus"],size=14)}</button>
       </div>
     </div>
@@ -482,7 +482,7 @@ b6 = f'''<div class="w" style="width:1440px;height:900px;background:#171717;posi
         <div class="menu" style="left:20px;top:222px;width:400px;background:#414141;">
           <div class="mi hov"><span style="flex:1">harness</span><span style="display:flex">{ico(I["check"],size=14)}</span></div>
           <div class="mi"><span style="flex:1">agentic-ui</span></div>
-          <div class="mi"><span style="flex:1">sample1</span></div>
+          <div class="mi"><span style="flex:1">quiz</span></div>
         </div>
       </div>
       <span style="position:absolute;left:24px;bottom:132px;" ></span>

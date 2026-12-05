@@ -17,7 +17,7 @@ import gen_canvas as gc
 from gen_canvas import ico, I, BLOBS, LOCAL
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-LOCAL["page"] = "/private/tmp/claude-501/-Users-latekaapi-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/page-local.png"; LOCAL["thumb"] = "/private/tmp/claude-501/-Users-latekaapi-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/thumb-local.png"
+LOCAL["page"] = "/private/tmp/claude-501/-Users-me-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/page-local.png"; LOCAL["thumb"] = "/private/tmp/claude-501/-Users-me-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/thumb-local.png"
 P = ROOT + "/project"; V = ROOT + "/preview"
 
 I.update(

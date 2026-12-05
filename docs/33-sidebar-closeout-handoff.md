@@ -81,7 +81,7 @@ approve? (b) Browse closed: keep the tab strip (as built) or one row only (tabs 
   `mode:browse;wait:1500;tab-new:<url>`), bring front, `screencapture -R 36,41,1440,900` (window at 36,41), ⌘B for
   closed. The app remembers per-mode sidebar state — check which state you captured.
 - Live-check tools were rebuilt in the session scratchpad (gone with it); sources survive in
-  `/private/tmp/claude-501/-Users-latekaapi-Projects-harness/5d52b452-…/scratchpad/tools/{mouse,wins,click}.swift, runts.py`.
+  `/private/tmp/claude-501/-Users-me-Projects-harness/5d52b452-…/scratchpad/tools/{mouse,wins,click}.swift, runts.py`.
   `$TMPDIR/bzreal` holds one copy of real state (no search.db); delete Chromium `Singleton*` in it if CEF fails to init.
 
 ### Next

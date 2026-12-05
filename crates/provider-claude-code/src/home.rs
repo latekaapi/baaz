@@ -1080,15 +1080,15 @@ mod tests {
     #[test]
     fn the_slug_matches_the_clis_folder_names() {
         for (path, folder) in [
-            ("/Users/me/Projects/harness", "-Users-latekaapi-Projects-harness"),
-            ("/Users/me/Projects/sample1-v2", "-Users-latekaapi-Projects-sample1-v2"),
+            ("/Users/me/Projects/harness", "-Users-me-Projects-harness"),
+            ("/Users/me/Projects/quiz-v2", "-Users-me-Projects-quiz-v2"),
             (
-                "/Users/me/Projects/sample2/.claude/worktrees/agitated-mirzakhani-535f89",
-                "-Users-latekaapi-Projects-sample2--claude-worktrees-agitated-mirzakhani-535f89",
+                "/Users/me/Projects/atlas/.claude/worktrees/agitated-mirzakhani-535f89",
+                "-Users-me-Projects-atlas--claude-worktrees-agitated-mirzakhani-535f89",
             ),
             (
                 "/Users/me/Library/Application Support/Claude/scratch-workspaces/x",
-                "-Users-latekaapi-Library-Application-Support-Claude-scratch-workspaces-x",
+                "-Users-me-Library-Application-Support-Claude-scratch-workspaces-x",
             ),
         ] {
             assert_eq!(project_slug(Path::new(path)), folder);

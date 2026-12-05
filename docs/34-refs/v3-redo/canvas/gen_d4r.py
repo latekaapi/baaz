@@ -228,7 +228,7 @@ d4.BOARDS.update({
 
 # ======================= as shipped: the live captures the refresh was measured from =======================
 import gen_canvas as gc
-_CAP = "/private/tmp/claude-501/-Users-latekaapi-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/cap/"
+_CAP = "/private/tmp/claude-501/-Users-me-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/cap/"
 for _k in [k for k in gc.BLOBS if k.startswith("cap-")]:
     gc.LOCAL[_k] = _CAP + _k[4:] + ".png"
 
@@ -257,8 +257,8 @@ d4.BOARDS["D4Shipped.dc.html"] = ("D4 · As shipped (captures, 2026-10-17)", _sh
      ("cap-d4-terminal", "terminal dock as a surface under the composer"), ("cap-d4-span", "select-span · today: a selection, nothing to do with it")], 1000), 1440, 1000, 0, 0)
 
 # the four screens (Sessions open / closed): the sheet is now the real app's capture (D4 as shipped)
-gc.LOCAL["cap-sheet-open"] = "/private/tmp/claude-501/-Users-latekaapi-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/canvas/up/sheet-open.png"
-gc.LOCAL["cap-shot-closed"] = "/private/tmp/claude-501/-Users-latekaapi-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/canvas/up/shot-closed.png"
+gc.LOCAL["cap-sheet-open"] = "/private/tmp/claude-501/-Users-me-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/canvas/up/sheet-open.png"
+gc.LOCAL["cap-shot-closed"] = "/private/tmp/claude-501/-Users-me-Projects-harness--claude-worktrees-determined-gates-2cbefc/4af776f1-0938-42f7-a939-cec55d31cb6f/scratchpad/canvas/up/shot-closed.png"
 def b_sessions_open2(src):
     b = f'<div class="w" style="width:1440px;height:900px">{gc.sidebar_sessions(src)}<div class="sbfade"></div>'
     b += f'<div class="sheet" style="left:262px;top:6px;right:6px;bottom:6px"><img src="{src["cap-sheet-open"]}" alt="" style="width:1172px;height:888px;display:block"></div>'

@@ -128,7 +128,7 @@ Three real "Explain how this project is laid out" sessions, one per provider. Th
 
 | Session | Provider / file |
 |---|---|
-| office-samples layout + "create a simple html explainer" | Claude Code: `~/.claude/projects/-Users-latekaapi-Sandbox-office-samples/01a0fbc2-3f23-7bd1-8723-82e6a81942fe.jsonl` |
+| office-samples layout + "create a simple html explainer" | Claude Code: `~/.claude/projects/-Users-me-Sandbox-office-samples/01a0fbc2-3f23-7bd1-8723-82e6a81942fe.jsonl` |
 | "Project Layout Structure Overview" (harness) | **Codex**: `~/.codex/sessions/2026/09/29/rollout-2026-09-29T19-22-07-01a0ed6f-e20a-79c1-b941-ab28117173a2.jsonl` |
 | office-samples layout | Muse: `~/.local/share/muse/sessions/2026/10/02/01a0fbbe-9e76-7281-8006-1e24751794f7/session.jsonl` |
 
