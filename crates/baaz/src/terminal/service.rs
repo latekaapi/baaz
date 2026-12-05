@@ -39,14 +39,14 @@
 //! all, by construction (pinned by `crates/baaz/tests/terminal_service.rs`).
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -343,7 +343,35 @@ struct Shared {
     /// calling with `--session <request_id>`. Maps request id → thread id so
     /// those calls still reach the lane's tabs and browser.
     session_aliases: Mutex<HashMap<String, String>>,
+    /// What one connection may take ([`ConnLimits::SERVED`]; tests
+    /// shorten it).
+    limits: Mutex<ConnLimits>,
+    /// Connections being served now.
+    conns: AtomicUsize,
 }
+
+/// What one socket connection may take: the longest request line, how long
+/// the service waits for a line before it hangs up, and how many
+/// connections it serves at once. A reply the service is still working on
+/// is not a read, so a long `terminal_run` is never cut by the timeout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConnLimits {
+    pub max_line: usize,
+    pub read_timeout: Duration,
+    pub max_conns: usize,
+}
+
+impl ConnLimits {
+    /// The app's: a 4 MiB request line, sent within 30 s, 64 connections.
+    /// Each bridge call opens a connection of its own and writes at once.
+    pub(crate) const SERVED: Self = Self { max_line: 4 << 20, read_timeout: Duration::from_secs(30), max_conns: 64 };
+}
+
+/// The refusal for a request line longer than [`ConnLimits::max_line`].
+pub const REFUSED_TOO_LONG: &str = "refused: the request line is longer than Baaz's tools read";
+
+/// The refusal for a connection past [`ConnLimits::max_conns`].
+pub const REFUSED_BUSY: &str = "refused: too many connections to Baaz's tools are open; try again";
 
 /// What the harness does when the agent runs something: show the terminal
 /// where it sits (not focused) so the person can watch. Runs on the UI thread, inside `drain` —
@@ -632,6 +660,8 @@ impl TerminalService {
             ask: Mutex::new(None),
             worker_leads: Mutex::new(HashMap::new()),
             session_aliases: Mutex::new(HashMap::new()),
+            limits: Mutex::new(ConnLimits::SERVED),
+            conns: AtomicUsize::new(0),
         });
         let shutdown = Arc::new(AtomicBool::new(false));
         // A computed path past the kernel's `sun_path` limit can never
@@ -707,6 +737,12 @@ impl TerminalService {
                 Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), typed: Default::default(), shared, socket_path: path, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) }
             }
         }
+    }
+
+    /// Serve connections under `limits` from the next one accepted.
+    #[cfg(test)]
+    pub(crate) fn set_conn_limits(&self, limits: ConnLimits) {
+        *self.shared.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = limits;
     }
 
     /// Where this service listens (or would, when another window owns it):
@@ -1173,8 +1209,20 @@ fn accept_loop(listener: UnixListener, shared: Arc<Shared>, shutdown: Arc<Atomic
                 if stream.set_nonblocking(false).is_err() {
                     continue;
                 }
+                // One thread per connection, so a bounded number of them:
+                // one past the cap is told so and closed at once.
+                let limits = *shared.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if shared.conns.load(Ordering::Acquire) >= limits.max_conns {
+                    let mut stream = stream;
+                    let _ = write_reply(&mut stream, &Value::Null, false, json!({"error": REFUSED_BUSY}));
+                    continue;
+                }
+                shared.conns.fetch_add(1, Ordering::AcqRel);
                 let worker = shared.clone();
-                std::thread::spawn(move || serve_conn(stream, worker));
+                std::thread::spawn(move || {
+                    let _served = Served(Arc::clone(&worker));
+                    serve_conn(stream, worker, limits);
+                });
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 wait_readable(&listener, ACCEPT_POLL);
@@ -1232,18 +1280,36 @@ fn wait_readable(listener: &UnixListener, timeout: Duration) {
     }
 }
 
-fn serve_conn(stream: UnixStream, shared: Arc<Shared>) {
+/// One connection being served: counted while it lives.
+struct Served(Arc<Shared>);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.0.conns.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn serve_conn(stream: UnixStream, shared: Arc<Shared>, limits: ConnLimits) {
     // A socket that cannot be cloned (out of descriptors) drops this one
     // connection, never the serving thread's process. Not logged: nothing
     // in this service writes to the app log.
     let Ok(read_half) = stream.try_clone() else { return };
+    // A client that sends nothing is let go; the wait on a reply below is
+    // not a read, so this never cuts a long run short.
+    if read_half.set_read_timeout(Some(limits.read_timeout)).is_err() {
+        return;
+    }
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
     loop {
         line.clear();
-        match reader.read_line(&mut line) {
+        match (&mut reader).take(limits.max_line as u64 + 1).read_line(&mut line) {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
+        }
+        if line.len() > limits.max_line {
+            let _ = write_reply(reader.get_mut(), &Value::Null, false, json!({"error": REFUSED_TOO_LONG}));
+            return;
         }
         if line.trim().is_empty() {
             continue;
@@ -2920,6 +2986,62 @@ mod tests {
                 assert_eq!(refused, card == ToolAnswer::Refuse, "{} in {mode:?}: the card says {card:?}, the socket said {reply}", entry.name);
             }
         }
+    }
+
+    /// A request line past the cap is refused and the connection closed,
+    /// before any of it is parsed.
+    #[gpui::test]
+    fn an_oversized_request_line_is_refused(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "cap-1");
+        fx.service.set_conn_limits(ConnLimits { max_line: 1024, ..ConnLimits::SERVED });
+        let mut stream = UnixStream::connect(fx.service.socket_path()).expect("socket answers");
+        stream.set_read_timeout(Some(Duration::from_secs(5))).expect("read timeout");
+        let request = json!({"id": 1, "session": "cap-1", "token": provider::bridge_token::token_for("cap-1"), "tool": "terminal_list", "params": {"pad": "x".repeat(4096)}});
+        // The service may hang up before it has read all of it.
+        let _ = stream.write_all(format!("{request}\n").as_bytes());
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("a reply, not a silence");
+        assert!(line.contains(REFUSED_TOO_LONG), "{line}");
+        line.clear();
+        assert_eq!(reader.read_line(&mut line).ok(), Some(0), "then the connection is closed: {line}");
+    }
+
+    /// A client that connects and never writes is dropped once the read
+    /// timeout passes, not held open on a thread forever.
+    #[gpui::test]
+    fn a_silent_connection_is_dropped_after_the_read_timeout(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "slow-1");
+        fx.service.set_conn_limits(ConnLimits { read_timeout: Duration::from_millis(200), ..ConnLimits::SERVED });
+        let stream = UnixStream::connect(fx.service.socket_path()).expect("socket answers");
+        stream.set_read_timeout(Some(Duration::from_secs(5))).expect("read timeout");
+        let started = Instant::now();
+        let mut byte = [0u8; 1];
+        let read = std::io::Read::read(&mut &stream, &mut byte).expect("the service hangs up before the client gives up");
+        assert_eq!(read, 0, "an end of file");
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    }
+
+    /// Connections past the cap are refused at once; when the held ones
+    /// go, there is room again.
+    #[gpui::test]
+    fn connections_past_the_cap_are_refused(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "many-1");
+        fx.service.set_conn_limits(ConnLimits { max_conns: 2, ..ConnLimits::SERVED });
+        let held: Vec<UnixStream> = (0..2).map(|_| UnixStream::connect(fx.service.socket_path()).expect("socket answers")).collect();
+        let third = UnixStream::connect(fx.service.socket_path()).expect("the kernel accepts it");
+        third.set_read_timeout(Some(Duration::from_secs(5))).expect("read timeout");
+        let mut line = String::new();
+        BufReader::new(&third).read_line(&mut line).expect("a refusal, not a silence");
+        assert!(line.contains(REFUSED_BUSY), "{line}");
+        drop(held);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while fx.service.shared.conns.load(Ordering::Acquire) > 0 {
+            assert!(Instant::now() < deadline, "the held connections were let go");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ok = call(cx, &fx, "terminal_list", json!({}));
+        assert_eq!(ok["ok"], json!(true), "room again: {ok}");
     }
 
     /// A Read-only session's `terminal_run` that reaches the socket is
