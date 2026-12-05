@@ -248,15 +248,14 @@ the same menu tagged `skill`, and insert `/name ` as text.
 
 Library changes are made in the `agentic-ui` checkout beside this repository, on a feature
 branch, committed per phase with the library's gates (`cargo build --workspace`, `cargo test
---workspace`, clippy `-D warnings`, doc `-D warnings`, the library's generated API reference
-regenerated). The library's own design rules apply; new components
+--workspace`, clippy `-D warnings`, rustdoc `-D warnings`). The library's own design rules apply; new components
 get a gallery entry with sample data.
 
 `aui-protocol`: `Provider::Muse`; `PermissionMode` → the four MSP modes + plan overlay;
 `Delta::{ThinkingDelta, ToolOutputDelta, TurnRemoved, BlockRemoved}`; `Block::Approval` carries
 choices, stages, badges, feedback and the resolved-by; `Block::Question` gains header,
 previews, timeout; `Block::{Goal, Generic}`; `MarkerKind::{TurnCancelled, TurnRetracted,
-RetryScheduled, ViewGap, ForkedFrom}`; `Intent::{Steer, Unqueue, EditQueued, Compact,
+ViewGap, ForkedFrom}`; `Intent::{Steer, Unqueue, EditQueued, Compact,
 SetModel, SetEffort, SetMode, Fork, Clarify, CancelQuestion, Login, Logout}`; `TurnMeta`
 keeps prompt/output tokens and adds `reasoning_tokens`.
 

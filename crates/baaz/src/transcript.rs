@@ -21,7 +21,7 @@ use std::rc::Rc;
 use aui::transcript::{
     activity_group, answered_row, approval_card, assistant_turn, error_card, generic_item_card,
     goal_card, live_activity_row, marker_row, plan_card,
-    question_card, summary_card, thinking_block, todo_list, tool_card,
+    question_card, thinking_block, todo_list, tool_card,
     tool_group, turn_fold, user_turn, AssistantTurnAction, GenericItemIntent,
     LinkTarget, MessageSelection, QuestionOutcome, SpanEvent,
     ToolCardIntent, ToolGroupData, ToolGroupIntent, TurnFoldIntent, UserTurnAction,
@@ -1210,7 +1210,6 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
             | Block::Marker { .. }
             | Block::Handoff { .. }
             | Block::Activity { .. }
-            | Block::Summary { .. }
             | Block::Goal { .. } => plan.visible.push(index),
         }
     }
@@ -2268,12 +2267,6 @@ fn block(
         Block::Todo { items } => {
             todo_list(id, items.clone()).open(folds.open(key, true)).on_toggle(fold_toggle(key, folds)).into_any_element()
         }
-        Block::Summary { title, files, checks, duration_ms, cost_usd } => {
-            summary_card(id, title.clone(), format!("{} · ${cost_usd:.2}", elapsed(*duration_ms)))
-                .files(files.clone())
-                .checks(checks.clone())
-                .into_any_element()
-        }
         Block::Error { title, detail, retryable } => {
             error_block_card(id, turn_id, title, detail, *retryable, folds)
         }
@@ -3209,7 +3202,6 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
         // own sentence (a shutdown, a superseded turn).
         MarkerKind::TurnCancelled => row.glyph(IconName::X, None).text(text.to_owned()),
         MarkerKind::TurnRetracted => row.glyph(IconName::X, None).text("Prompt retracted"),
-        MarkerKind::RetryScheduled => row.glyph(IconName::Refresh, Some(p.warning)).text(text.to_owned()),
         // Two rows share this marker: the promise a `view/gap` makes, and the
         // withdrawal of it when the backfill gave up (finding
         // `client-adapter-7`). The promise's text names a raw cursor, which is
@@ -3251,8 +3243,8 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
         MarkerKind::HandOff { from, to } => {
             let row = row
                 .hand_off(aui::transcript::HandOff {
-                    from: (wire_mark(*from), aui::composer::provider_display_name(wire_mark(*from))),
-                    to: (wire_mark(*to), aui::composer::provider_display_name(wire_mark(*to))),
+                    from: (aui::transcript::provider_icon(*from), aui::composer::provider_display_name(aui::transcript::provider_icon(*from))),
+                    to: (aui::transcript::provider_icon(*to), aui::composer::provider_display_name(aui::transcript::provider_icon(*to))),
                 })
                 .text(text.to_owned());
             match &folds.handoff_back {
@@ -3267,20 +3259,6 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
         }
     }
     .into_any_element()
-}
-
-/// The wire provider's coloured mark.
-fn wire_mark(provider: aui_protocol::Provider) -> aui_icons::Provider {
-    use aui_protocol::Provider as W;
-    match provider {
-        W::Claude => aui_icons::Provider::Claude,
-        W::Codex => aui_icons::Provider::Codex,
-        W::Grok => aui_icons::Provider::Grok,
-        W::Gemini => aui_icons::Provider::Gemini,
-        W::Pi => aui_icons::Provider::Pi,
-        W::Cursor => aui_icons::Provider::Cursor,
-        W::Muse => aui_icons::Provider::Muse,
-    }
 }
 
 /// The first group of a uuid, which is what a session with no title is called

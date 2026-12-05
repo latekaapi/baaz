@@ -287,7 +287,8 @@ Every `MarkerKind` renders with its glyph and a sentence a person would write.
 | `ViewGap` | Some events were missed while disconnected |
 | `ForkedFrom` | Forked from `<source title or id group>`, titled from the local index |
 | `ContextCompacted` | the token counts the compaction item carries |
-| `RetryScheduled` | not a marker — it is the live row in §3.2 |
+
+A pending retry appears in the live row described in §3.2.
 
 ---
 

@@ -32,10 +32,8 @@ use transcript_core::{wall_ms_since, ToolEvent, TranscriptBuilder};
 
 use crate::wire::{OptionKind, PermissionOption, StopReason};
 
-/// The mark an ACP session's transcript header names: the icon set's
-/// neutral block. No agent's own mark fits every ACP agent, and none is
-/// worn by another registered provider (docs/82 5.7).
-pub const MARK: Provider = Provider::Cursor;
+/// Provider identity shared by agents connected over ACP.
+pub const MARK: Provider = Provider::Acp;
 
 /// Why a turn ended, as the adapter learned it.
 #[derive(Clone, Debug, PartialEq, Eq)]

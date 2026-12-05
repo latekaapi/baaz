@@ -28,7 +28,7 @@ impl ProviderMark for ProviderId {
     /// provider's own label, never the icon's.
     fn icon(self) -> aui_icons::Provider {
         name_marks();
-        icon_of(self.descriptor().icon)
+        aui::transcript::provider_icon(self.descriptor().icon)
     }
 }
 
@@ -43,23 +43,9 @@ pub fn name_marks() {
     static NAMED: std::sync::Once = std::sync::Once::new();
     NAMED.call_once(|| {
         for id in ProviderId::registered() {
-            aui::composer::name_provider(icon_of(id.descriptor().icon), id.label());
+            aui::composer::name_provider(aui::transcript::provider_icon(id.descriptor().icon), id.label());
         }
     });
-}
-
-/// The icon set's badge for a protocol provider identity: the two enums
-/// name the same seven agents.
-fn icon_of(provider: aui_protocol::Provider) -> aui_icons::Provider {
-    match provider {
-        aui_protocol::Provider::Claude => aui_icons::Provider::Claude,
-        aui_protocol::Provider::Codex => aui_icons::Provider::Codex,
-        aui_protocol::Provider::Grok => aui_icons::Provider::Grok,
-        aui_protocol::Provider::Gemini => aui_icons::Provider::Gemini,
-        aui_protocol::Provider::Pi => aui_icons::Provider::Pi,
-        aui_protocol::Provider::Cursor => aui_icons::Provider::Cursor,
-        aui_protocol::Provider::Muse => aui_icons::Provider::Muse,
-    }
 }
 
 /// The registered provider wearing a library mark; `None` for a mark no
