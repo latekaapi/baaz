@@ -833,7 +833,7 @@ impl Harness {
                 #[cfg(feature = "probe")]
                 let bounds = self.sidebar_pane.read(cx).row_bounds(&id);
                 #[cfg(not(feature = "probe"))]
-                let bounds: Option<Bounds<Pixels>> = None;
+                let bounds: Option<gpui::Bounds<gpui::Pixels>> = None;
                 let Some(bounds) = bounds else {
                     return (None, "forced-not-laid-out");
                 };
