@@ -68,6 +68,7 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Edits files and runs any command without asking.",
         asks: false,
         sandbox: None,
+        guards_push: false,
     },
     ModeDescriptor {
         id: PermissionMode::OnRequest,
@@ -75,6 +76,7 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Works in the project on its own and asks before riskier steps.",
         asks: true,
         sandbox: Some("workspace-write"),
+        guards_push: true,
     },
     ModeDescriptor {
         id: PermissionMode::PromptUnmatched,
@@ -82,6 +84,7 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Asks before each edit and command.",
         asks: true,
         sandbox: Some("workspace-write"),
+        guards_push: true,
     },
     ModeDescriptor {
         id: PermissionMode::DenyUnmatched,
@@ -89,6 +92,7 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Reads only; everything else is refused. MCP tools your Codex config auto-approves still run.",
         asks: false,
         sandbox: Some("read-only"),
+        guards_push: true,
     },
 ];
 

@@ -98,6 +98,7 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Edits files and runs any command without asking.",
         asks: false,
         sandbox: None,
+        guards_push: false,
     },
     ModeDescriptor {
         id: PermissionMode::OnRequest,
@@ -105,6 +106,8 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Works in the project on its own and asks before riskier steps.",
         asks: true,
         sandbox: None,
+        // A push in Auto goes through with no card: a known limit.
+        guards_push: false,
     },
     ModeDescriptor {
         id: PermissionMode::PromptUnmatched,
@@ -112,6 +115,7 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Asks before commands, and before edits outside the project. Files in the project are edited without asking.",
         asks: true,
         sandbox: None,
+        guards_push: true,
     },
     ModeDescriptor {
         id: PermissionMode::DenyUnmatched,
@@ -119,6 +123,7 @@ static MODES: [ModeDescriptor; 4] = [
         description: "Reads, and runs commands that change nothing. MCP tools you always allowed in Muse still run.",
         asks: false,
         sandbox: None,
+        guards_push: true,
     },
 ];
 

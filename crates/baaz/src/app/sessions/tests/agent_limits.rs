@@ -497,3 +497,38 @@ fn an_opened_session_opens_another_when_the_person_asks_there(cx: &mut gpui::Tes
     assert!(refusal(&open(vc)).contains("in the last hour"));
     cleanup(&root, state);
 }
+
+/// A session an agent starts cannot push without the card its parent's
+/// push would need: from a Codex lead in Auto (where a push asks), a Muse
+/// session or worker (whose Auto pushes unasked) starts in Muse's Ask, and
+/// one in Full access stays Full access.
+#[gpui::test]
+fn an_agent_started_session_pushes_only_as_its_parent_could(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::PermissionMode::{AllowAll, OnRequest, PromptUnmatched};
+    let state = hermetic_state("push-guard");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let mode_of = |vc: &mut gpui::VisualTestContext, id: &str| {
+        let runtime = runtime_by_id(&baaz, vc, id);
+        vc.update(|_, cx| runtime.read(cx).mode())
+    };
+    set_mode(&baaz, vc, &lead, OnRequest);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Push the branch", "title": "pusher", "provider": "muse"})));
+    let opened = out["result"]["session"].as_str().unwrap_or_else(|| panic!("a session: {out}")).to_owned();
+    vc.run_until_parked();
+    assert_eq!(mode_of(vc, &opened), PromptUnmatched, "Muse's Auto pushes unasked: it starts in Ask");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Push the branch", "provider": "muse", "role": "writer"})));
+    assert_eq!(out["ok"], true, "{out}");
+    vc.run_until_parked();
+    let worker = vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.keys().next().cloned()).expect("a worker");
+    assert_eq!(mode_of(vc, &worker), PromptUnmatched, "the worker too");
+    // A lead in Full access pushes unasked itself: nothing to guard.
+    set_mode(&baaz, vc, &lead, AllowAll);
+    vc.update(|_, cx| baaz.update(cx, |h, _| h.registry.orchestra.opens.forget(|_| true)));
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Push it", "title": "free", "provider": "muse"})));
+    let free = out["result"]["session"].as_str().unwrap_or_else(|| panic!("a session: {out}")).to_owned();
+    vc.run_until_parked();
+    assert_eq!(mode_of(vc, &free), AllowAll);
+    cleanup(&root, state);
+}

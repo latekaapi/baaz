@@ -59,6 +59,8 @@ static MODES: [ModeDescriptor; 1] = [ModeDescriptor {
     description: "The agent's own policy decides; whatever it asks about raises an approval card.",
     asks: true,
     sandbox: None,
+    // Whether a push asks is the agent's own policy, which Baaz cannot see.
+    guards_push: false,
 }];
 
 /// The app's registry line for this provider.

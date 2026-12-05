@@ -24,6 +24,51 @@ use crate::layout::LayoutGlobal as _;
 use crate::providers::ProviderId;
 use crate::terminal::service::PaneCall;
 
+/// The mode a session an agent starts runs in: `mode` as asked, unless the
+/// parent's mode (`parent_mode` on `parent`) guards pushes and `mode` on
+/// the new session's `provider` does not — then the least strict mode of
+/// that provider, stricter than `mode`, that does (Muse's Auto becomes its
+/// Ask). So a push from the new session needs the card its parent's would.
+/// `None` when the provider has no such mode: the open is refused rather
+/// than started with pushes unguarded.
+pub(crate) fn push_guarded_mode(
+    parent: ProviderId,
+    parent_mode: aui_protocol::PermissionMode,
+    provider: ProviderId,
+    mode: aui_protocol::PermissionMode,
+) -> Option<aui_protocol::PermissionMode> {
+    let guards = |id: ProviderId, mode| id.descriptor().mode(mode).is_some_and(|declared| declared.guards_push);
+    if !guards(parent, parent_mode) || guards(provider, mode) {
+        return Some(mode);
+    }
+    provider
+        .descriptor()
+        .modes
+        .iter()
+        .filter(|declared| declared.guards_push && core::permission_rank(declared.id) < core::permission_rank(mode))
+        .max_by_key(|declared| core::permission_rank(declared.id))
+        .map(|declared| declared.id)
+}
+
+/// A task's worker's mode: never more permitted than its lead's
+/// ([`core::child_mode`]), and guarding pushes where the lead's does
+/// ([`push_guarded_mode`]). `None` when the worker's provider cannot.
+fn worker_mode(task: &Task, lead_mode: aui_protocol::PermissionMode) -> Option<aui_protocol::PermissionMode> {
+    let mode = core::child_mode(lead_mode, task.role);
+    match (ProviderId::parse_known(&task.lead_provider), ProviderId::parse_known(&task.provider)) {
+        (Some(lead), Some(worker)) => push_guarded_mode(lead, lead_mode, worker, mode),
+        _ => Some(mode),
+    }
+}
+
+/// The refusal for an open [`push_guarded_mode`] cannot place.
+fn push_unguarded(provider: ProviderId) -> Refusal {
+    Refusal::new(
+        Code::WrongState,
+        format!("{} has no mode here that asks before a push, as yours does: do this here, or ask the person to open it", provider.label()),
+    )
+}
+
 /// The orchestration tools the harness answers (lead, then worker).
 pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
     "agents_available",
@@ -559,6 +604,9 @@ impl Harness {
         // under the session that opened it; only a draft the person asked
         // for waits unsent in its composer.
         let draft = call.params.get("draft").and_then(Value::as_bool).unwrap_or(false);
+        let Some(mode) = push_guarded_mode(caller_provider, mode, provider_id, mode) else {
+            return call.answer(Err(refuse(push_unguarded(provider_id))));
+        };
         let opener = call.session.clone();
         let asked_at = now();
         if let Err(minutes) = self.registry.orchestra.opens.room(&opener, OPENS_AN_HOUR, asked_at) {
@@ -829,7 +877,9 @@ impl Harness {
             updated_at: now(),
             started_at: None,
         };
-        let mode = core::child_mode(lead_mode, role);
+        let Some(mode) = worker_mode(&task, lead_mode) else {
+            return call.answer(Err(refuse(push_unguarded(provider_id))));
+        };
         // docs/90 12.9: Baaz runs a writer's check itself.
         let agreed = self.agree_check(&call.session, &call.root, task.check.clone().filter(|_| role.writes()), cx);
         cx.spawn(async move |this, cx| {
@@ -1885,7 +1935,7 @@ impl Harness {
                     let mode = this
                         .registry
                         .find_runtime(this.active.as_ref(), &t.lead_session, cx)
-                        .map(|rt| core::child_mode(rt.read(cx).mode(), t.role))
+                        .and_then(|rt| worker_mode(&t, rt.read(cx).mode()))
                         .unwrap_or(aui_protocol::PermissionMode::DenyUnmatched);
                     this.start_worker(t, mode, root, cx);
                 }
@@ -2461,7 +2511,7 @@ impl Harness {
         let find = |id: &str| tasks.iter().find(|t| t.id == id).cloned();
         let lead_mode = |this: &Self, task: &Task, cx: &gpui::App| {
             let parent = this.registry.find_runtime(this.active.as_ref(), &task.lead_session, cx).map(|rt| rt.read(cx).mode()).unwrap_or_default();
-            core::child_mode(parent, task.role)
+            worker_mode(task, parent).unwrap_or(aui_protocol::PermissionMode::DenyUnmatched)
         };
         match action {
             core::Reconcile::Replay(item) => {
@@ -2858,7 +2908,7 @@ impl Harness {
                         .find(|task| task.worker_session.as_deref() == Some(key.as_str()))
                 })
                 .await;
-            let mode = task.map_or(parent, |task| core::child_mode(parent, task.role));
+            let mode = task.map_or(parent, |task| worker_mode(&task, parent).unwrap_or(aui_protocol::PermissionMode::DenyUnmatched));
             let _ = this.update(cx, |this, cx| {
                 this.run_on_main(cx, move |this, window, cx| {
                     this.reopen_worker(&worker, mode, |this, reopened, cx| match reopened {

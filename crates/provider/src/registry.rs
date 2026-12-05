@@ -211,6 +211,11 @@ pub struct ModeDescriptor {
     /// The sandbox the provider applies under the mode, in its own words,
     /// when it applies one.
     pub sandbox: Option<&'static str>,
+    /// Whether a push to a remote raises a card (or is refused) under the
+    /// mode. A session an agent starts never pushes more freely than its
+    /// parent could: where the parent's mode guards pushes and this one
+    /// does not, it starts in a stricter mode that does.
+    pub guards_push: bool,
 }
 
 /// How a provider plans before it acts: the one Plan toggle turns on each
@@ -239,6 +244,7 @@ pub const fn protocol_modes(deny_unmatched: &'static str, read_only_sandbox: Opt
             description: "Edits files and runs any command without asking.",
             asks: false,
             sandbox: None,
+            guards_push: false,
         },
         ModeDescriptor {
             id: PermissionMode::OnRequest,
@@ -246,6 +252,7 @@ pub const fn protocol_modes(deny_unmatched: &'static str, read_only_sandbox: Opt
             description: "Works in the project on its own and asks before riskier steps.",
             asks: true,
             sandbox: None,
+            guards_push: true,
         },
         ModeDescriptor {
             id: PermissionMode::PromptUnmatched,
@@ -253,6 +260,7 @@ pub const fn protocol_modes(deny_unmatched: &'static str, read_only_sandbox: Opt
             description: "Asks before each edit and command.",
             asks: true,
             sandbox: None,
+            guards_push: true,
         },
         ModeDescriptor {
             id: PermissionMode::DenyUnmatched,
@@ -260,6 +268,7 @@ pub const fn protocol_modes(deny_unmatched: &'static str, read_only_sandbox: Opt
             description: deny_unmatched,
             asks: false,
             sandbox: read_only_sandbox,
+            guards_push: true,
         },
     ]
 }
