@@ -72,7 +72,7 @@ fn the_windows_snapshots_write_one_row_per_session() {
     // A row with a sent turn stays when the window lets go of it.
     let uuid = uuid_of(&conn, "codex", "d-1").unwrap();
     conn.execute(
-        "INSERT INTO attachment(id, session_id, turn_id, ordinal, position, sent_text, kind, body) VALUES ('a', ?1, 'u-1', 0, 0, 't', 'file', '{}')",
+        "INSERT INTO attachment(session_id, turn_id, ordinal, position, sent_text, kind, body) VALUES (?1, 'u-1', 0, 0, 't', 'file', '{}')",
         params![uuid],
     )
     .unwrap();
@@ -167,9 +167,7 @@ fn the_list_and_index_live_in_the_session_table() {
         assert_eq!(super::listing::load_both(&conn).unwrap(), (Some(listing.clone()), index.clone()), "one query, both");
         assert!(uuid_of(&conn, "muse", "m-2").is_some(), "an adopted Muse session has a row");
         assert_eq!(count(&conn, "session"), 2);
-        let created_by: Option<String> =
-            conn.query_row("SELECT created_by FROM session WHERE provider_session_id = 'm-1'", [], |r| r.get(0)).unwrap();
-        assert_eq!(created_by.as_deref(), Some("baaz"));
+        assert_eq!(super::listing::load_index(&conn).unwrap()["m-1"].created_by.as_deref(), Some("baaz"));
         // A newer list without m-2: it loses its listing, keeps its row.
         let mut newer = listing.clone();
         newer.sessions.remove(0);
@@ -275,10 +273,9 @@ fn a_branch_keeps_its_sources_bubble_texts() {
 #[test]
 fn a_branch_takes_what_its_source_was_sent_with() {
     let mut conn = super::open_memory();
-    let dir = temp("branch-sent");
     let attachment = serde_json::from_value(serde_json::json!({"name": "calc.py", "kind": "file", "size_bytes": 3, "meta": null, "state": {"kind": "ready"}, "path": null, "quote_of": null})).unwrap();
     let item = crate::sent::SentItem { text: "swap them".into(), attachments: vec![attachment], annotations: None, turn_id: "u-1".into() };
-    super::attachments::append(&mut conn, "codex", "s", &item, &dir).unwrap();
+    super::attachments::append(&mut conn, "codex", "s", &item).unwrap();
     for _ in 0..2 {
         super::attachments::copy_to_branch(&mut conn, "codex", "s", "b").unwrap();
     }

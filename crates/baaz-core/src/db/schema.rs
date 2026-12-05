@@ -6,9 +6,6 @@
 //! build has never seen is refused (never rewritten): a newer Baaz wrote it.
 //! What the tables hold (docs/81 B §c.2, as built):
 //!
-//! * `provider`: the three providers, for the foreign keys.
-//! * `account`: who paid. Empty until something records an account per
-//!   turn; `turn.account_id` points here.
 //! * `worktree`: a session's worktree (docs/82 6.1, [`crate::worktrees`]):
 //!   its folder, branch, the commit it was cut from, the project root it
 //!   belongs to, its block of ten ports (unique among rows) and when its
@@ -71,18 +68,6 @@ pub const VERSION: i32 = 13;
 /// Step 1: every table.
 const V1: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE provider(
-    key TEXT PRIMARY KEY,
-    label TEXT NOT NULL
-);
-CREATE TABLE account(
-    id TEXT PRIMARY KEY,
-    provider_key TEXT NOT NULL REFERENCES provider(key),
-    lane TEXT,
-    label TEXT,
-    plan TEXT,
-    observed_at INTEGER
-);
 CREATE TABLE worktree(
     id TEXT PRIMARY KEY,
     project_id TEXT,
@@ -118,7 +103,6 @@ CREATE TABLE session(
     last_ask TEXT,
     last_error TEXT,
     right_state TEXT,
-    transcript_locator TEXT,
     has_meta INTEGER NOT NULL DEFAULT 0,
     has_record INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER,
@@ -134,7 +118,6 @@ CREATE TABLE turn(
     view_cursor TEXT,
     finished_at INTEGER,
     model TEXT,
-    account_id TEXT REFERENCES account(id),
     duration_ms INTEGER,
     tokens_in INTEGER,
     tokens_out INTEGER,
@@ -150,17 +133,15 @@ CREATE TABLE turn(
     PRIMARY KEY(session_id, turn_id)
 );
 CREATE TABLE attachment(
-    id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
     turn_id TEXT NOT NULL,
     ordinal INTEGER NOT NULL,
     position INTEGER NOT NULL,
     sent_text TEXT NOT NULL,
     kind TEXT NOT NULL,
-    file_rel_path TEXT,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    PRIMARY KEY(session_id, ordinal, position)
 );
-CREATE INDEX attachment_by_session ON attachment(session_id, ordinal, position);
 CREATE TABLE prompt_history(
     workspace_path TEXT NOT NULL,
     ordinal INTEGER NOT NULL,
@@ -169,8 +150,7 @@ CREATE TABLE prompt_history(
 );
 CREATE TABLE import_job(
     id TEXT PRIMARY KEY,
-    started_at INTEGER NOT NULL,
-    source TEXT NOT NULL DEFAULT 'homes'
+    started_at INTEGER NOT NULL
 );
 CREATE TABLE import_item(
     job_id TEXT NOT NULL REFERENCES import_job(id) ON DELETE CASCADE,
@@ -179,8 +159,6 @@ CREATE TABLE import_item(
     provider_session_id TEXT NOT NULL,
     PRIMARY KEY(job_id, ordinal)
 );
-INSERT INTO provider(key, label) VALUES
-    ('muse', 'Muse'), ('claude-code', 'Claude Code'), ('codex', 'Codex');
 ";
 
 /// Step 2 (docs/82 6.1): what a worktree row needs beyond its path and
@@ -218,7 +196,6 @@ const V5: &[(&str, &str)] = &[
     ("listing", "TEXT"),
     ("listing_order", "INTEGER"),
     ("index_facts", "TEXT"),
-    ("created_by", "TEXT"),
 ];
 
 /// Version 11 (docs/90 9.5): each turn says how its login paid

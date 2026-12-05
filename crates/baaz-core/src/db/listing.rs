@@ -3,9 +3,8 @@
 //! Muse sessions Baaz holds (docs/90 9.1): a row with a provider record or
 //! the window's facts — made or adopted in this state — carries what its
 //! `session/list` row said (`listing`, JSON, in the server's order) and
-//! what Muse's index knows of it (`index_facts`, JSON; `created_by` as a
-//! column: the made-by-another-client rule). A Muse session Baaz never held
-//! has no row: baaz.db no longer mirrors Muse's whole store (4,651 rows,
+//! what the index knows of it (`index_facts`, JSON). Unheld sessions
+//! have no row, avoiding a mirror of the provider store (4,651 rows,
 //! 36 MB on a fresh state).
 
 use std::collections::HashMap;
@@ -107,9 +106,8 @@ pub fn save_index_rows(conn: &mut Connection, index: &HashMap<String, IndexEntry
         let mut kept = entry.clone();
         kept.search_text.clear();
         let json = serde_json::to_string(&kept).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        super::exec(&tx, "UPDATE session SET index_facts = ?1, created_by = ?2 WHERE id = ?3", params![json, entry.created_by, uuid])?;
+        super::exec(&tx, "UPDATE session SET index_facts = ?1 WHERE id = ?2", params![json, uuid])?;
     }
-    meta_set(&tx, "index_kept", "1")?;
     tx.commit()
 }
 

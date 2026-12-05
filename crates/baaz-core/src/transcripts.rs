@@ -58,13 +58,11 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
              session_id TEXT NOT NULL,
              source TEXT NOT NULL,
              turns INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
              PRIMARY KEY(provider, session_id)) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS turn(
              provider TEXT NOT NULL,
              session_id TEXT NOT NULL,
              seq INTEGER NOT NULL,
-             turn_id TEXT NOT NULL,
              body TEXT NOT NULL,
              PRIMARY KEY(provider, session_id, seq)) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS stopped(
@@ -152,10 +150,10 @@ pub fn write_tail(
     tx.prepare_cached("DELETE FROM turn WHERE provider = ?1 AND session_id = ?2 AND seq >= ?3")?
         .execute(params![provider, session_id, start as i64])?;
     {
-        let mut insert = tx.prepare_cached("INSERT INTO turn(provider, session_id, seq, turn_id, body) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+        let mut insert = tx.prepare_cached("INSERT INTO turn(provider, session_id, seq, body) VALUES (?1, ?2, ?3, ?4)")?;
         for (offset, turn) in tail.iter().enumerate() {
             let body = serde_json::to_string(turn).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-            insert.execute(params![provider, session_id, (start + offset) as i64, turn.id(), body])?;
+            insert.execute(params![provider, session_id, (start + offset) as i64, body])?;
             if was_stopped_midway(turn) {
                 tx.prepare_cached("INSERT OR REPLACE INTO stopped(provider, session_id, turn_id, body) VALUES (?1, ?2, ?3, ?4)")?
                     .execute(params![provider, session_id, turn.id(), body])?;
@@ -163,10 +161,10 @@ pub fn write_tail(
         }
     }
     tx.prepare_cached(
-        "INSERT INTO session(provider, session_id, source, turns, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(provider, session_id) DO UPDATE SET source = ?3, turns = ?4, updated_at = ?5",
+        "INSERT INTO session(provider, session_id, source, turns) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(provider, session_id) DO UPDATE SET source = ?3, turns = ?4",
     )?
-    .execute(params![provider, session_id, source, (start + tail.len()) as i64, crate::usage::now_ms()])?;
+    .execute(params![provider, session_id, source, (start + tail.len()) as i64])?;
     tx.commit()
 }
 

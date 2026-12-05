@@ -84,9 +84,8 @@ pub fn load(provider: &str, session_id: &str) -> Vec<SentItem> {
 /// Record one sent turn's extras, off the calling thread.
 pub fn append(provider: &str, session_id: &str, item: SentItem) {
     let (provider, session_id) = (provider.to_owned(), session_id.to_owned());
-    let state_dir = crate::store::support_dir();
     crate::db::run(crate::db::path(), move |db| {
-        if let Err(error) = crate::db::attachments::append(&mut db.conn, &provider, &session_id, &item, &state_dir) {
+        if let Err(error) = crate::db::attachments::append(&mut db.conn, &provider, &session_id, &item) {
             crate::baaz_log!("sent: could not record the turn's attachments: {error}");
         }
     });

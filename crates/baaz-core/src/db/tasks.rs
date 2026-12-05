@@ -2,7 +2,7 @@
 //! durable record ([`crate::tasks`]).
 //!
 //! A task row keeps the columns the app looks rows up by (lead, worker,
-//! status, generation) and the whole record as JSON. Every change that
+//! creation and update times) and the whole record as JSON. Every change that
 //! needs a side effect writes its [`crate::tasks::Effect`] in the same
 //! transaction ([`save_with`]); the app marks it done when carried out
 //! ([`mark_done`]), and the reopen reads what is still pending
@@ -20,8 +20,6 @@ CREATE TABLE IF NOT EXISTS task(
     id TEXT PRIMARY KEY,
     lead_session TEXT NOT NULL,
     worker_session TEXT,
-    status TEXT NOT NULL,
-    generation INTEGER NOT NULL DEFAULT 0,
     record TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -32,7 +30,6 @@ CREATE TABLE IF NOT EXISTS task_outbox(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
     effect TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
     done_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS task_outbox_pending ON task_outbox(done_at) WHERE done_at IS NULL;
@@ -48,16 +45,16 @@ pub fn save_with(conn: &mut Connection, task: &Task, effect: Option<&Effect>) ->
     super::check_writer("save task");
     let tx = conn.transaction()?;
     tx.execute(
-        "INSERT INTO task(id, lead_session, worker_session, status, generation, record, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT(id) DO UPDATE SET worker_session = ?3, status = ?4, generation = ?5, record = ?6, updated_at = ?8",
-        params![task.id, task.lead_session, task.worker_session, task.status.as_str(), task.generation, record_json(task), task.created_at, task.updated_at],
+        "INSERT INTO task(id, lead_session, worker_session, record, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET worker_session = ?3, record = ?4, updated_at = ?6",
+        params![task.id, task.lead_session, task.worker_session, record_json(task), task.created_at, task.updated_at],
     )?;
     let queued = match effect {
         Some(effect) => {
             tx.execute(
-                "INSERT INTO task_outbox(task_id, effect, created_at) VALUES (?1, ?2, ?3)",
-                params![task.id, serde_json::to_string(effect).expect("an effect serialises"), super::now_ms()],
+                "INSERT INTO task_outbox(task_id, effect) VALUES (?1, ?2)",
+                params![task.id, serde_json::to_string(effect).expect("an effect serialises")],
             )?;
             Some(tx.last_insert_rowid())
         }

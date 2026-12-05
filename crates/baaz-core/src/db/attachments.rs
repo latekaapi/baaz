@@ -16,17 +16,6 @@ fn kind_name(kind: &aui_protocol::AttachmentKind) -> String {
     serde_json::to_value(kind).ok().and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_else(|| "file".into())
 }
 
-/// `path` relative to the state dir when it lies under it (a picture copied
-/// into `sent/`), else as stored.
-fn relative(path: Option<&str>, state_dir: &std::path::Path) -> Option<String> {
-    let path = path?;
-    Some(
-        std::path::Path::new(path)
-            .strip_prefix(state_dir)
-            .map(|rel| rel.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| path.to_owned()),
-    )
-}
 
 /// Write one sent turn's rows at `ordinal` under the row `uuid`.
 pub(crate) fn insert_item(
@@ -34,23 +23,20 @@ pub(crate) fn insert_item(
     uuid: &str,
     ordinal: i64,
     item: &SentItem,
-    state_dir: &std::path::Path,
 ) -> rusqlite::Result<()> {
     let mut position = 0i64;
     for attachment in &item.attachments {
         let body = serde_json::to_string(attachment).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         super::exec(conn, 
-            "INSERT INTO attachment(id, session_id, turn_id, ordinal, position, sent_text, kind, file_rel_path, body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO attachment(session_id, turn_id, ordinal, position, sent_text, kind, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                uuid::Uuid::new_v4().to_string(),
                 uuid,
                 item.turn_id,
                 ordinal,
                 position,
                 item.text,
                 kind_name(&attachment.kind),
-                relative(attachment.path.as_deref(), state_dir),
                 body,
             ],
         )?;
@@ -59,17 +45,15 @@ pub(crate) fn insert_item(
     if let Some(annotations) = &item.annotations {
         let body = serde_json::to_string(annotations).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         super::exec(conn, 
-            "INSERT INTO attachment(id, session_id, turn_id, ordinal, position, sent_text, kind, file_rel_path, body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO attachment(session_id, turn_id, ordinal, position, sent_text, kind, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                uuid::Uuid::new_v4().to_string(),
                 uuid,
                 item.turn_id,
                 ordinal,
                 position,
                 item.text,
                 ANNOTATIONS,
-                relative(annotations.screenshot.as_deref(), state_dir),
                 body,
             ],
         )?;
@@ -92,13 +76,12 @@ pub fn append(
     provider: &str,
     session_id: &str,
     item: &SentItem,
-    state_dir: &std::path::Path,
 ) -> rusqlite::Result<()> {
     super::check_writer("record sent turn");
     let tx = conn.transaction()?;
     let uuid = super::sessions::ensure_session(&tx, provider, session_id, super::sessions::ORIGIN_LISTED)?;
     let ordinal = next_ordinal(&tx, &uuid)?;
-    insert_item(&tx, &uuid, ordinal, item, state_dir)?;
+    insert_item(&tx, &uuid, ordinal, item)?;
     tx.commit()
 }
 
@@ -155,8 +138,8 @@ pub fn copy_to_branch(conn: &mut Connection, provider: &str, source: &str, branc
     let next = next_ordinal(&tx, &to)?;
     super::exec(
         &tx,
-        "INSERT INTO attachment(id, session_id, turn_id, ordinal, position, sent_text, kind, file_rel_path, body)
-         SELECT lower(hex(randomblob(16))), ?2, ?3 || ordinal, ordinal + ?4, position, sent_text, kind, file_rel_path, body
+        "INSERT INTO attachment(session_id, turn_id, ordinal, position, sent_text, kind, body)
+         SELECT ?2, ?3 || ordinal, ordinal + ?4, position, sent_text, kind, body
          FROM attachment WHERE session_id = ?1
            AND NOT EXISTS (SELECT 1 FROM attachment WHERE session_id = ?2 AND substr(turn_id, 1, length(?3)) = ?3)",
         params![from, to, copied, next],

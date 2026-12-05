@@ -53,7 +53,7 @@ const NOT_COPY_CALLS: [&str; 12] = [
 /// Literals that name a provider and are not app copy, as `(file,
 /// substring of the literal, why)`. Files are prefixed by crate. May only
 /// shrink.
-const ALLOW: [(&str, &str, &str); 8] = [
+const ALLOW: [(&str, &str, &str); 7] = [
     ("baaz/account_usage.rs", "Muse Code ", "strips the provider's name off the plan its wire reports, so the row never shows it"),
     ("baaz/account_usage.rs", "Claude ", "strips the provider's name off the plan its auth probe reports (\"Claude Max\" -> \"Max\")"),
     ("baaz-core/tier.rs", "Muse Code ", "strips the provider's name off the plan its wire reports, for the footer"),
@@ -61,11 +61,10 @@ const ALLOW: [(&str, &str, &str); 8] = [
     ("baaz/session/scripting.rs", "Muse Wonder 1.0", "probe-only model catalog: the provider's own model names, as its wire would list them"),
     ("baaz/session/scripting.rs", "Muse Spark 1.3", "probe-only model catalog: the provider's own model names, as its wire would list them"),
     ("baaz/session/scripting.rs", "Muse Spark 1.2", "probe-only model catalog: the provider's own model names, as its wire would list them"),
-    ("baaz-core/db/schema.rs", "('muse', 'Muse')", "the V1 schema's seed rows for the stored provider table, written once by the migration"),
 ];
 
 /// The most entries [`ALLOW`] may hold. Lower it with the list.
-const CEILING: usize = 8;
+const CEILING: usize = 7;
 
 fn source_roots() -> [(PathBuf, &'static str); 2] {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
