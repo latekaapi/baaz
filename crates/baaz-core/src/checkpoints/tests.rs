@@ -329,3 +329,8 @@ fn a_turn_id_becomes_one_safe_ref_component() {
     assert_eq!(pre_ref("k", "t"), "refs/baaz/k/pre/t");
     assert_eq!(turn_ref("k", "t"), "refs/baaz/k/t");
 }
+
+#[test]
+fn persistent_hash_for_checkpoint_refs_is_fixed() {
+    assert_eq!(component("α/b"), "--b-08c3782d");
+}

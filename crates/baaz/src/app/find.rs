@@ -361,23 +361,23 @@ impl Harness {
     /// A stable hash of what a search row would write: its words and each
     /// body source's last activity. Never 0, which means "always write".
     fn search_fingerprint(&self, row: &crate::search::SessionRow, body_ids: &[String], cx: &gpui::App) -> i64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (&row.session_id, &row.label, &row.title, &row.first_prompt, &row.body, &row.project, &row.workspace)
-            .hash(&mut hasher);
+        let mut hash = baaz_core::stable_hash::StableHash::default();
+        for text in [&row.session_id, &row.label, &row.title, &row.first_prompt, &row.body, &row.project] {
+            hash.field(text.as_bytes());
+        }
+        hash.optional(row.workspace.as_deref().map(str::as_bytes));
+        let list = self.session_list.read(cx);
         for id in body_ids {
-            id.hash(&mut hasher);
-            self.session_list.read(cx).index.get(id).and_then(|entry| entry.updated_at_us).hash(&mut hasher);
-            // A provider transcript grows with each settled exchange, which
-            // moves its record's turn count and stamp. Hashed only when there
-            // is a record: a Muse row's fingerprint stays what it was before
-            // provider rows existed, so an upgrade rewrites only the new rows
-            // (hashing a `None` here rewrote all 2,612 rows once, 23 s).
-            if let Some(record) = self.session_list.read(cx).provider_sessions.get(id) {
-                (record.turns, record.updated_ms).hash(&mut hasher);
+            hash.field(id.as_bytes());
+            let stamp = list.index.get(id).and_then(|entry| entry.updated_at_us).map(i64::to_le_bytes);
+            hash.optional(stamp.as_ref().map(|bytes| bytes.as_slice()));
+            // A provider record changes when a new exchange reaches its transcript.
+            if let Some(record) = list.provider_sessions.get(id) {
+                hash.field(&record.turns.to_le_bytes());
+                hash.field(&record.updated_ms.to_le_bytes());
             }
         }
-        match hasher.finish() as i64 {
+        match hash.finish() as i64 {
             0 => 1,
             fingerprint => fingerprint,
         }

@@ -1399,21 +1399,19 @@ fn p3_search_finds_every_providers_sessions_by_their_words(cx: &mut gpui::TestAp
             assert_eq!(claude_row.0.label, "Kestrel audit");
             assert_eq!(claude_row.1, vec!["cc-search-1".to_owned()], "its body comes from its own transcript");
 
-            // A Muse row's fingerprint is exactly the pre-P3 formula, so
-            // upgrading writes only the new provider rows (a changed
-            // formula rewrote all 2,612 rows of a real store once, 23 s).
+            // Index rows without a provider record depend only on their own fields and index timestamp.
             {
-                use std::hash::{Hash, Hasher};
                 let (row, body_ids, fingerprint) =
                     rows.iter().find(|(row, _, _)| row.session_id == "muse-search-1").expect("muse row");
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                (&row.session_id, &row.label, &row.title, &row.first_prompt, &row.body, &row.project, &row.workspace)
-                    .hash(&mut hasher);
-                for id in body_ids {
-                    id.hash(&mut hasher);
-                    harness.session_list.read(cx).index.get(id).and_then(|entry| entry.updated_at_us).hash(&mut hasher);
+                let mut hash = baaz_core::stable_hash::StableHash::default();
+                for field in [&row.session_id, &row.label, &row.title, &row.first_prompt, &row.body, &row.project] {
+                    hash.field(field.as_bytes());
                 }
-                assert_eq!(*fingerprint, hasher.finish() as i64, "a Muse row's fingerprint is unchanged by P3");
+                hash.optional(row.workspace.as_deref().map(str::as_bytes));
+                assert_eq!(body_ids, &["muse-search-1"]);
+                hash.field(b"muse-search-1");
+                hash.optional(Some(&7_i64.to_le_bytes()));
+                assert_eq!(*fingerprint, hash.finish() as i64);
             }
             let owners = harness.search_body_owners(cx);
             assert_eq!(owners.len(), 2, "muse ids are never read from provider files");

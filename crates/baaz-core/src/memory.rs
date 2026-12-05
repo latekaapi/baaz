@@ -496,14 +496,11 @@ pub const MARKS: &str = "memory-marks";
 
 /// The index's stamp: a hash of its text; `None` with no notes.
 pub fn index_stamp(dir: &Path) -> Option<String> {
-    use std::hash::{Hash as _, Hasher as _};
     let text = std::fs::read_to_string(dir.join(INDEX)).ok()?;
     if text.trim().is_empty() {
         return None;
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hasher);
-    Some(format!("{:016x}", hasher.finish()))
+    Some(format!("{:016x}", crate::stable_hash::StableHash::of(text.as_bytes())))
 }
 
 fn mark_path(state_dir: &Path, session: &str) -> Option<PathBuf> {
@@ -573,6 +570,15 @@ mod tests {
 
     fn note(title: &str) -> Note {
         Note { title: title.into(), description: "Postcodes are validated per country".into(), kind: "project".into(), body: "CA and GB branch.".into() }
+    }
+
+    #[test]
+    fn persistent_hash_for_the_memory_index_is_fixed() {
+        let dir = temp("stamp-vector");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(INDEX), b"hello").unwrap();
+        assert_eq!(index_stamp(&dir).as_deref(), Some("a430d84680aabd0b"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

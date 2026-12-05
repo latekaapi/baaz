@@ -63,10 +63,7 @@ fn dir() -> PathBuf {
 
 /// The file name stem for `url`.
 fn stem(url: &str) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    url.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    format!("{:016x}", baaz_core::stable_hash::StableHash::of(url.as_bytes()))
 }
 
 /// A stored icon for `url` from an earlier launch.

@@ -180,11 +180,8 @@ pub fn component(id: &str) -> String {
     if kept == id && !id.is_empty() && id != PRE && id != UNDO {
         return kept;
     }
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    id.hash(&mut hasher);
     let base = if kept.is_empty() { "turn".to_owned() } else { kept.chars().take(80).collect() };
-    format!("{base}-{:08x}", hasher.finish() as u32)
+    format!("{base}-{:08x}", crate::stable_hash::StableHash::of(id.as_bytes()) as u32)
 }
 
 /// `refs/baaz/<key>/<turn>`: the checkpoint after the turn.

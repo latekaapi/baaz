@@ -133,13 +133,14 @@ fn desktop_picture() -> Option<PathBuf> {
 
 /// The cache key: the source's path, size and mtime, hashed.
 fn source_key(path: &Path) -> Option<String> {
-    use std::hash::{Hash, Hasher};
+    use std::os::unix::fs::MetadataExt as _;
     let meta = std::fs::metadata(path).ok()?;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    path.hash(&mut hasher);
-    meta.len().hash(&mut hasher);
-    meta.modified().ok().hash(&mut hasher);
-    Some(format!("{:016x}", hasher.finish()))
+    let mut hash = baaz_core::stable_hash::StableHash::default();
+    hash.field(path.as_os_str().as_encoded_bytes());
+    hash.field(&meta.len().to_le_bytes());
+    hash.field(&meta.mtime().to_le_bytes());
+    hash.field(&meta.mtime_nsec().to_le_bytes());
+    Some(format!("{:016x}", hash.finish()))
 }
 
 /// The picture, decoded and scaled to [`GROUND_MAX`]: PNG and JPEG in
