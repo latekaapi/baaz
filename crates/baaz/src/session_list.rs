@@ -465,12 +465,7 @@ impl SessionList {
         let pending_head = pending.as_deref().and_then(|id| exempt(id, facts.pending_unsent));
         let mut rows: Vec<SessionEntry> = collapsed
             .into_iter()
-            // Hidden rows stay out — side sessions, browser chats, ones
-            // another client made (`side_marker`), "Clear empty" — except
-            // a person's own older hide, which reads as archived. Archived
-            // rows show only under "Show archived".
-            .filter(|entry| !entry.hidden || self.hidden_reads_archived(entry))
-            .filter(|entry| self.show_archived || !self.reads_archived(entry))
+            .filter(|entry| !entry.hidden && (self.show_archived || !entry.archived))
             .filter(|entry| {
                 // An archived row shown on request is explicitly asked for;
                 // the empty filter must not swallow it back. An index-only
@@ -479,7 +474,7 @@ impl SessionList {
                 // still apply above, from the same overrides the real rows
                 // get. Only labelled index entries ever become provisional,
                 // which is what keeps the index's own zero-turn rows out.
-                (self.show_archived && self.reads_archived(entry))
+                (self.show_archived && entry.archived)
                     || self.show_empty
                     || entry.turns_unknown
                     || !entry.is_empty()
@@ -644,40 +639,9 @@ impl SessionList {
         self.cache.borrow().grouping.as_ref().map(|(_, _, pinned)| Rc::clone(pinned)).unwrap_or_default()
     }
 
-    /// Whether `entry` is a session the person hid with an older build's
-    /// `/hide` or row eye, which now reads as archived (docs/82 8.9: Hide
-    /// folded into Archive). Decided: treat, not migrate — nothing is
-    /// rewritten, so the flag means the same to an older build — and the
-    /// Archived page, "Show archived" and Unarchive all take it as archived.
-    /// Only a session with turns: an empty one hidden by "Clear empty
-    /// sessions" or a moved draft stays hidden (an empty draft is not a
-    /// concept), and the side sessions and browser chats Baaz hides itself
-    /// (`side_session`, `browser_chat`, a side marker) never count.
-    pub(crate) fn hidden_reads_archived(&self, entry: &SessionEntry) -> bool {
-        entry.hidden
-            && !entry.side_marker
-            && !self.side_sessions.contains(&entry.id)
-            && !entry.is_empty()
-            && self.overrides.get(&entry.id).is_some_and(|meta| meta.hidden && !meta.side_session && !meta.browser_chat)
-    }
-
-    /// Whether `entry` reads as archived: archived, or hidden by the person
-    /// before Hide folded into Archive ([`Self::hidden_reads_archived`]).
-    pub(crate) fn reads_archived(&self, entry: &SessionEntry) -> bool {
-        entry.archived || self.hidden_reads_archived(entry)
-    }
-
-    /// Whether opening `id` is refused because the list keeps it out of
-    /// view: hidden (and not one that reads as archived while "Show
-    /// archived" lists those), or archived while archived rows are not
-    /// listed. Hidden and archived sessions are never loaded.
+    /// Hidden sessions and unlisted archived sessions cannot be opened.
     pub(crate) fn kept_out(&self, id: &str) -> bool {
-        let Some(meta) = self.overrides.get(id) else { return false };
-        let legacy = self.sessions.iter().find(|entry| entry.id == id).is_some_and(|entry| self.hidden_reads_archived(entry));
-        if meta.hidden && !legacy {
-            return true;
-        }
-        (meta.archived || legacy) && !self.show_archived
+        self.overrides.get(id).is_some_and(|meta| meta.hidden || (meta.archived && !self.show_archived))
     }
 
     /// Whether the sidebar still draws its skeleton rows: until the index

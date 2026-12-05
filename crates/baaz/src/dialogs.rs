@@ -1188,7 +1188,7 @@ impl Harness {
         let old: Vec<(String, String, Option<i64>)> = list
             .sessions
             .iter()
-            .filter(|entry| list.reads_archived(entry) && entry.updated.timestamp_millis() < cutoff)
+            .filter(|entry| entry.archived && entry.updated.timestamp_millis() < cutoff)
             .map(|entry| (entry.provider.as_str().to_owned(), entry.id.clone(), list.index.get(&entry.id).and_then(|e| e.updated_at_us)))
             .collect();
         if old.is_empty() {

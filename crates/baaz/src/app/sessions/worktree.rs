@@ -380,16 +380,10 @@ impl Harness {
     /// archived gets it back first, off the UI thread (folder added on its
     /// branch, its work put back unstaged, re-locked), and the rows return
     /// once that is done, so no session opens onto a missing folder. With
-    /// no worktree among them the rows return at once. A person's hide from
-    /// before Hide folded into Archive comes off with it (it read as
-    /// archived, [`crate::session_list::SessionList::hidden_reads_archived`]);
-    /// the hides Baaz keeps for its own side sessions and browser chats stay.
+    /// no worktree among them the rows return at once.
     pub(crate) fn unarchive_with_worktrees(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         fn unarchive(meta: &mut SessionMeta) {
             meta.archived = false;
-            if !meta.side_session && !meta.browser_chat {
-                meta.hidden = false;
-            }
         }
         let members = self.worktree_members(&ids, cx);
         if members.is_empty() {
