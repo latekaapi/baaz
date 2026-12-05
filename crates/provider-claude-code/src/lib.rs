@@ -138,9 +138,10 @@ pub struct ClaudeCodeAdapter {
     /// Host→child control `request_id` sequence (`baaz-ctl-…`), shared by
     /// `initialize`, `set_model` and `apply_flag_settings` alike.
     control_seq: Mutex<u64>,
-    /// Every host→child control line addressed, in order — written to the
-    /// child when one runs, recorded regardless so tests can read the
-    /// bytes a spawn would carry.
+    /// Every host→child control line addressed, in order, with or without
+    /// a child: what tests read. Test builds only — the shipped app keeps
+    /// no copy of what it sent.
+    #[cfg(test)]
     sent_control: Mutex<Vec<String>>,
     workspace: Mutex<Option<PathBuf>>,
     /// The session's `OpenSession.env` (or `ResumeSession.env`): every
@@ -389,6 +390,7 @@ impl ClaudeCodeAdapter {
             requested_mode: Mutex::new(None),
             hub,
             control_seq: Mutex::new(1),
+            #[cfg(test)]
             sent_control: Mutex::new(Vec::new()),
             workspace: Mutex::new(None),
             session_env: Mutex::new(Vec::new()),
@@ -721,8 +723,8 @@ impl ClaudeCodeAdapter {
         id
     }
 
-    /// Address one host→child control request: recorded always, written
-    /// when a child runs, and TRACKED from the send until the child's
+    /// Address one host→child control request: written when a child runs
+    /// (recorded in test builds), and TRACKED from the send until the child's
     /// answer confirms or refuses it (see [`ControlHub`]). With no child
     /// there is nothing to deliver to, so the line is recorded but not
     /// delivered — an admission the child never saw, matching
@@ -731,6 +733,7 @@ impl ClaudeCodeAdapter {
     /// applied. A delivery failure untracks at once: no answer can arrive
     /// for a line the child never took.
     fn send_control(&self, line: &str, pending: PendingControl) -> Result<(), ProviderError> {
+        #[cfg(test)]
         self.sent_control.lock().expect("sent control mutex").push(line.to_owned());
         let request_id = pending.request_id.clone();
         self.hub.track(pending);
@@ -981,7 +984,10 @@ impl ClaudeCodeAdapter {
         let request_id = self.next_control_id();
         let on = wanted == PermissionMode::DenyUnmatched;
         let (line, reply) = self.hub.send_read_only_layer(request_id.clone(), wanted);
+        #[cfg(test)]
         self.sent_control.lock().expect("sent control mutex").push(line);
+        #[cfg(not(test))]
+        let _ = line;
         let delivered = match reply {
             Some(reply) => reply
                 .recv()

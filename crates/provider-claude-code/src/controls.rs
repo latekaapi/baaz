@@ -262,7 +262,8 @@ pub struct ControlHub {
     pub(crate) stdin: Mutex<Option<(u64, StdinWriter)>>,
     /// `mcp_status` and MCP-refresh `apply_flag_settings` lines the hub
     /// addressed, in order (`baaz-mcp-…` ids), recorded whether or not a
-    /// child took them — what tests read.
+    /// child took them — what tests read. Test builds only.
+    #[cfg(test)]
     pub(crate) mcp_sent: Mutex<Vec<String>>,
     /// The `baaz-mcp-…` request id sequence.
     mcp_seq: AtomicU64,
@@ -300,6 +301,7 @@ impl ControlHub {
             child_epoch: AtomicU64::new(0),
             child_lost: AtomicBool::new(false),
             stdin: Mutex::new(None),
+            #[cfg(test)]
             mcp_sent: Mutex::new(Vec::new()),
             mcp_seq: AtomicU64::new(0),
             mcp: Mutex::new(McpLayer::default()),
@@ -370,6 +372,7 @@ impl ControlHub {
             "request": request,
         })
         .to_string();
+        #[cfg(test)]
         self.mcp_sent.lock().expect("mcp sent mutex").push(line.clone());
         let mut pending = PendingControl::bare(kind, request_id.clone());
         pending.wanted_mcp = wanted_mcp;
@@ -573,6 +576,7 @@ impl ControlHub {
         self.effort_relaunch_due.clear_poison();
         self.confirmed_model.clear_poison();
         self.stdin.clear_poison();
+        #[cfg(test)]
         self.mcp_sent.clear_poison();
         self.mcp.clear_poison();
     }
