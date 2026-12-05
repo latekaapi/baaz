@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 
-use serde::{de, Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 /// How the sidebar groups its rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,12 +145,8 @@ pub enum SortBy {
 /// Which right-pane kind was last shown, so reopening restores it. Task
 /// T3's ⌘K rows reuse [`RightKind::label`]; task T4's `right:<kind>` step
 /// verb parses [`RightKind::slug`].
-///
-/// B8 merged the old Diff review and Git changes into one [`RightKind::Changes`]
-/// view (this session's edits on top, the rest of the working tree below).
-/// A stored pre-merge `diff`/`git` still loads, as `Changes`
-/// ([`RightKind::parse`]), and writes back as `changes`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RightKind {
     /// An embedded browser.
     Browser,
@@ -163,25 +159,6 @@ pub enum RightKind {
     Terminal,
     /// What the session's agent started in Baaz's terminal (docs/82 6.5).
     Tasks,
-}
-
-impl Serialize for RightKind {
-    /// The [`RightKind::slug`]: the legacy aliases write as `changes`, so a
-    /// stored `diff`/`git` migrates the moment anything re-saves the file.
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.slug())
-    }
-}
-
-impl<'de> Deserialize<'de> for RightKind {
-    /// The inverse of [`RightKind::slug`], through [`RightKind::parse`]: the
-    /// pre-merge `diff`/`git` slugs load as `Changes`, like `changes` does.
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        RightKind::parse(&text).ok_or_else(|| {
-            de::Error::unknown_variant(text.as_str(), &["browser", "changes", "files", "terminal", "tasks", "diff", "git"])
-        })
-    }
 }
 
 impl Default for RightKind {
@@ -236,11 +213,7 @@ impl RightKind {
     }
 
     /// The inverse of [`RightKind::slug`]: `None` for an unknown string.
-    /// The pre-merge slugs `diff` and `git` load as `Changes`, so persisted
-    /// layouts and step scripts written before B8 keep opening the merged
-    /// view instead of failing. (Stored JSON deserialises straight to
-    /// `Changes` too — no read ever produces the legacy variants — and
-    /// [`right_kind`] normalises an in-memory legacy value on read.)
+    /// Step scripts also accept the short pane aliases.
     pub fn parse(s: &str) -> Option<RightKind> {
         match s {
             "browser" | "page" => Some(RightKind::Browser),
@@ -578,7 +551,7 @@ pub struct Layout {
     pub right_width: Option<f32>,
     /// Which of the three right-pane kinds was last shown, so reopening
     /// restores it. `None` is "never opened": [`RightKind::Files`]. A stored
-    /// pre-merge `diff`/`git` reads back as [`RightKind::Changes`].
+    /// the saved pane kind.
     #[serde(rename = "rightKind", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::lenient")]
     pub right_kind: Option<RightKind>,
     /// The kind the lower pane shows, stacked under the first (docs/82
@@ -1227,22 +1200,14 @@ mod tests {
     }
 
     #[test]
-    fn pre_merge_slugs_and_stores_load_as_changes() {
-        // B8b: layouts persisted as `diff` or `git` load as `Changes`, and
-        // every write lands as `changes` — the legacy kinds never reach a
-        // file again. `parse` and `right_kind` map the in-memory aliases
-        // onto Changes the same way.
+    fn pane_commands_and_stored_kinds() {
         assert_eq!(RightKind::parse("diff"), Some(RightKind::Changes));
         assert_eq!(RightKind::parse("git"), Some(RightKind::Changes));
         assert_eq!(RightKind::parse("changes"), Some(RightKind::Changes));
-        for slug in ["diff", "git", "changes"] {
-            let layout: Layout = serde_json::from_str(&format!("{{\"rightKind\":{slug:?}}}")).unwrap();
-            assert_eq!(layout.right_kind, Some(RightKind::Changes), "{slug} loads as Changes");
-            assert_eq!(right_kind(&layout), RightKind::Changes, "{slug} reads as Changes");
-            // And re-saving writes `changes`, migrating the legacy slug.
-            let text = serde_json::to_string(&layout).unwrap();
-            assert!(text.contains("\"rightKind\":\"changes\""), "{slug} re-saves as changes: {text}");
-        }
+        let layout: Layout = serde_json::from_str(r#"{"rightKind":"changes"}"#).unwrap();
+        assert_eq!(layout.right_kind, Some(RightKind::Changes));
+        assert_eq!(right_kind(&layout), RightKind::Changes);
+        assert!(serde_json::to_string(&layout).unwrap().contains(r#""rightKind":"changes""#));
         assert_eq!(serde_json::to_string(&RightKind::Changes).unwrap(), "\"changes\"");
         assert_eq!(serde_json::to_string(&RightKind::Files).unwrap(), "\"files\"");
         assert_eq!(serde_json::to_string(&RightKind::Browser).unwrap(), "\"browser\"");

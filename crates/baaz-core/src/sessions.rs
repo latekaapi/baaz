@@ -665,23 +665,6 @@ mod tests {
         assert_eq!((newer.open, newer.kind, newer.lower), (true, crate::layout::RightKind::Changes, None));
     }
 
-    #[test]
-    fn legacy_pane_kinds_load_and_resave_as_changes() {
-        // B8b: session facts written with the pre-merge `diff`/`git` kinds
-        // loads onto the merged Changes view, and re-saving writes
-        // `changes` — the legacy kinds never reach the file again.
-        for slug in ["diff", "git"] {
-            let meta: SessionMeta =
-                serde_json::from_str(&format!("{{\"right\":{{\"open\":true,\"kind\":{slug:?}}}}}")).unwrap();
-            assert_eq!(
-                meta.right.as_ref().map(|right| right.kind),
-                Some(crate::layout::RightKind::Changes),
-                "{slug} loads as Changes"
-            );
-            let text = serde_json::to_string(&meta).unwrap();
-            assert!(text.contains("\"kind\":\"changes\""), "{slug} re-saves as changes: {text}");
-        }
-    }
 
     #[test]
     fn a_shell_command_loses_its_prompt_but_keeps_its_words() {
