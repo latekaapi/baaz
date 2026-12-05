@@ -128,6 +128,11 @@ struct Core {
     usage: Mutex<Option<provider::UsageReport>>,
     /// The crash count that paces [`MuseHub::reconnect`].
     respawns: Mutex<RespawnBackoff>,
+    /// One reconnect at a time: held while one runs, with how the last one
+    /// ended. A call that waited on another's answers with that one's end.
+    reconnecting: Mutex<Option<Result<(), ProviderError>>>,
+    /// Reconnects finished, so a waiting call can tell another ran.
+    reconnects: AtomicU64,
     /// Set by [`MuseHub::shutdown`]: the hub is hung up for good, and a
     /// reconnect (the app hears the hang-up as a lost connection) refuses
     /// instead of spawning a child nobody will stop.
@@ -194,6 +199,8 @@ impl MuseHub {
                 picks: Mutex::new(HashMap::new()),
                 usage: Mutex::new(None),
                 respawns: Mutex::new(RespawnBackoff::default()),
+                reconnecting: Mutex::new(None),
+                reconnects: AtomicU64::new(0),
                 shut: AtomicBool::new(false),
             }),
         }
@@ -376,7 +383,25 @@ impl MuseHub {
     /// later ones wait longer ([`RespawnBackoff`]), and once too many fall
     /// inside the window this refuses — the caller reports the wire down,
     /// and a person's Reconnect calls [`Self::forgive_crashes`] first.
+    ///
+    /// One at a time: a call made while another runs (a lost connection
+    /// and a person's Reconnect together) waits for it and answers with how
+    /// it ended — one child, one crash counted, and its refusals reported
+    /// once, by the call that ran.
     pub fn reconnect(&self) -> Result<Vec<(String, ProviderError)>, ProviderError> {
+        let seen = self.core.reconnects.load(Ordering::SeqCst);
+        let mut last = self.core.reconnecting.lock().unwrap_or_else(|p| p.into_inner());
+        if self.core.reconnects.load(Ordering::SeqCst) != seen {
+            return last.clone().unwrap_or(Ok(())).map(|()| Vec::new());
+        }
+        let answer = self.respawn_and_resume();
+        *last = Some(answer.as_ref().map(|_| ()).map_err(Clone::clone));
+        self.core.reconnects.fetch_add(1, Ordering::SeqCst);
+        answer
+    }
+
+    /// [`Self::reconnect`]'s work, under its lock.
+    fn respawn_and_resume(&self) -> Result<Vec<(String, ProviderError)>, ProviderError> {
         if self.core.shut.load(Ordering::SeqCst) {
             return Err(ProviderError::Unavailable { reason: "the Muse connection was shut down".into() });
         }
