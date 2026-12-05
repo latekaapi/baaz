@@ -834,7 +834,7 @@ fn shellexpand(path: &str) -> String {
 /// window and the `muse serve` child survive, so Cmd-Tab and the Dock bring
 /// the same session back. Quitting still goes through the app-quit hook, and
 /// `--screenshot` runs quit themselves through [`shot::capture_and_quit`].
-fn open_shell_window(args: &Args, cx: &mut App) -> (WindowHandle<Root>, crate::runtime::CaptureToken) {
+fn open_shell_window(args: &Args, keymap_warnings: Vec<String>, cx: &mut App) -> (WindowHandle<Root>, crate::runtime::CaptureToken) {
     let bounds = match args.screenshot {
         // A capture renders at the display's top-left, away from the
         // pointer, so no hover state leaks into the PNG.
@@ -870,6 +870,7 @@ fn open_shell_window(args: &Args, cx: &mut App) -> (WindowHandle<Root>, crate::r
             let args = args.clone();
             move |window, cx| {
                 let view = cx.new(|cx| app::Harness::new(args.clone(), capture.clone(), window, cx));
+                view.read(cx).overlays.clone().update(cx, |overlays, cx| overlays.keymap_warnings(keymap_warnings, cx));
                 // The Chromium key router installs here, where the window is
                 // created — before any page can take the keyboard — not
                 // where `cef_backend` first builds a page. The install is
@@ -1114,7 +1115,7 @@ fn main() {
     let reopen_args = args.clone();
     app.on_reopen(move |cx| {
         if cx.windows().is_empty() {
-            let _ = open_shell_window(&reopen_args, cx);
+            let _ = open_shell_window(&reopen_args, Vec::new(), cx);
         } else {
             cx.activate(true);
         }
@@ -1148,11 +1149,11 @@ fn main() {
         }
         // 4. The app's own keys, then the native menu bar: macOS reads each
         // menu item's shortcut from the keymap, so the menus come second.
-        app::bind_keys(cx);
+        let keymap_warnings = app::bind_keys(cx);
         app::set_menus(cx);
 
         crate::log::boot_mark("window-open-requested");
-        let (handle, capture) = open_shell_window(&args, cx);
+        let (handle, capture) = open_shell_window(&args, keymap_warnings, cx);
         // The `on_open_urls` kick above schedules its drain on the
         // foreground executor, which needs the running app.
         crate::external_urls::note_shell_app(cx.to_async());

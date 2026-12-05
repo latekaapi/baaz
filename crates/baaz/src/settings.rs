@@ -1074,7 +1074,8 @@ impl SettingsPage {
     /// file is now, and stop a recording on a row the change may have
     /// moved.
     pub(crate) fn reinstall_keymap(&mut self, cx: &mut Context<Self>) {
-        crate::app::bind_keys(cx);
+        let warnings = crate::app::bind_keys(cx);
+        self.overlays.update(cx, |overlays, cx| overlays.keymap_warnings(warnings, cx));
         self.refresh_shortcuts();
         self.recording = None;
         cx.notify();
@@ -1129,8 +1130,7 @@ impl SettingsPage {
                     .unwrap_or(false);
                 self.recording = None;
                 if accepted {
-                    self.refresh_shortcuts();
-                    crate::app::bind_keys(cx);
+                    self.reinstall_keymap(cx);
                 }
             }
             ShortcutEdit::Clear => {
@@ -1148,8 +1148,7 @@ impl SettingsPage {
                     .unwrap_or(false);
                 self.recording = None;
                 if accepted {
-                    self.refresh_shortcuts();
-                    crate::app::bind_keys(cx);
+                    self.reinstall_keymap(cx);
                 }
             }
             ShortcutEdit::Cancel => {
@@ -2516,8 +2515,12 @@ impl SettingsPage {
         let bindings = &self.shortcuts;
         let differs = shortcuts_differ_from_defaults(bindings);
         let restore = cx.listener(|this: &mut Self, _: &(), _, cx| {
-            crate::keymap::restore_defaults();
-            this.reinstall_keymap(cx);
+            match crate::keymap::restore_defaults() {
+                Ok(_) => this.reinstall_keymap(cx),
+                Err(error) => this.overlays.update(cx, |overlays, cx| {
+                    overlays.toast("Couldn’t restore shortcuts", error.to_string(), cx);
+                }),
+            }
         });
         let mut column = settings_sections_stack();
         let mut header_row = h_flex().w_full().flex_none().items_center().gap(px(scale::SP_3));

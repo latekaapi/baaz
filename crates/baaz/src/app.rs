@@ -377,11 +377,10 @@ const MAX_TITLE_READS: usize = 12;
 /// opens, after a Settings › Shortcuts edit, and when the window regains
 /// focus with the file changed since this last ran (a hand edit through
 /// "Open keymap", docs/82 8.8) — one small file, read once per change. A refused user entry is
-/// never silent — every warning [`crate::keymap::load`] collects goes
-/// through `baaz_log!`, the app's diagnostics surface.
-pub fn bind_keys(cx: &mut App) {
-    crate::keymap::note_installed();
+/// logged and returned so the window can show it.
+pub fn bind_keys(cx: &mut App) -> Vec<String> {
     let loaded = crate::keymap::load();
+    crate::keymap::note_installed();
     for warning in &loaded.warnings {
         crate::baaz_log!("{warning}");
     }
@@ -389,6 +388,7 @@ pub fn bind_keys(cx: &mut App) {
     // it on every (re)install so a rebinding moves the claimed keys too.
     crate::keymap::refresh_claimed_keys(&loaded.bindings);
     cx.bind_keys(loaded.bindings);
+    loaded.warnings
 }
 
 /// The native menu bar.
@@ -8872,6 +8872,49 @@ mod tests {
         let vc = cx.add_empty_window();
         let baaz = boot_harness(vc, dir);
         (vc, baaz)
+    }
+
+    #[gpui::test]
+    fn shortcuts_edit_keeps_the_malformed_file_and_names_it_in_a_toast(cx: &mut gpui::TestAppContext) {
+        let state = shortcut_state("shortcut-corrupt");
+        let (vc, baaz) = shortcut_harness(cx, &state.2);
+        let bytes = b"[{\"bindings\":{\"cmd-t\":\"NewSession\",}}]";
+        let path = state.2.join("keymap.json");
+        std::fs::write(&path, bytes).unwrap();
+        let id = gpui::SharedString::from(crate::settings::shortcut_row_id("NewSession", Some("AuiRoot")));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| {
+            h.settings_page.update(cx, |page, cx| {
+                page.reinstall_keymap(cx);
+                page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-y".into()), cx);
+            });
+        }));
+        let aside = std::fs::read_dir(&state.2).unwrap().flatten()
+            .find(|entry| entry.file_name().to_string_lossy().starts_with("keymap.json.corrupt-"))
+            .expect("the original keymap is set aside");
+        assert_eq!(std::fs::read(aside.path()).unwrap(), bytes);
+        let name = aside.file_name().into_string().unwrap();
+        assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).toasts.iter()
+            .any(|toast| toast.body.contains(&name))), "the toast names the saved file");
+        assert!(std::fs::read_to_string(path).unwrap().contains("cmd-y"));
+        restore_shortcut_state(state);
+    }
+
+    #[gpui::test]
+    fn shortcuts_edit_in_a_read_only_directory_shows_the_save_error(cx: &mut gpui::TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let state = shortcut_state("shortcut-save-error");
+        let (vc, baaz) = shortcut_harness(cx, &state.2);
+        let id = gpui::SharedString::from(crate::settings::shortcut_row_id("NewSession", Some("AuiRoot")));
+        let before = std::fs::metadata(&state.2).unwrap().permissions();
+        std::fs::set_permissions(&state.2, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let error = vc.update(|_, cx| baaz.read(cx).settings_page.clone().update(cx, |page, cx| {
+            page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-y".into()), cx);
+            page.shortcut_errors.get(id.as_ref()).cloned()
+        }));
+        std::fs::set_permissions(&state.2, before).unwrap();
+        assert!(error.is_some_and(|message| message.contains("keymap.json")), "the Shortcuts row reports the failed save");
+        assert!(!state.2.join("keymap.json").exists());
+        restore_shortcut_state(state);
     }
 
     /// X5: setting a binding through the handler path writes the temp keymap

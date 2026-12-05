@@ -473,6 +473,13 @@ impl Overlays {
         self.push_toast(|id| ToastData::new(id, title.into(), body.into()).kind(ToastKind::Neutral), cx)
     }
 
+    /// Startup and live shortcut reloads use the same visible file warning.
+    pub(crate) fn keymap_warnings(&mut self, warnings: Vec<String>, cx: &mut gpui::Context<Self>) {
+        if !warnings.is_empty() {
+            self.toast("Check your shortcuts", warnings.join("\n"), cx);
+        }
+    }
+
     /// Stack the toast `make` builds under the next id, and return the id.
     fn push_toast(&mut self, make: impl FnOnce(String) -> ToastData, cx: &mut gpui::Context<Self>) -> String {
         self.next_toast += 1;

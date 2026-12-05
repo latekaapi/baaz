@@ -37,9 +37,8 @@
 //!
 //! A hand-edited file must never stop the app, and a keymap whose failure is
 //! invisible is worse than one that refuses (docs/16-keymap.md §3.2). Every
-//! refused entry warns — collected in [`LoadedKeymap::warnings`] and logged
-//! by [`crate::app::bind_keys`] through `baaz_log!`, the app's diagnostics
-//! surface — and leaves the default installed:
+//! refused entry leaves the default installed. [`crate::app::bind_keys`]
+//! logs the warnings and returns them for the window's toast.
 //!
 //! * unknown action → warn, keep the default;
 //! * invalid context (not one of the table's) or unparseable keystroke → warn;
@@ -48,9 +47,9 @@
 //!   the reserved list exists for: it refuses at load, not only in the
 //!   Settings UI, so a hand-edited file cannot rebind ⌘Q.
 //!
-//! A missing file loads silently (there is nothing to report); a truncated
-//! or unparseable one warns once and yields the defaults, per
-//! [`crate::store`]'s best-effort-read rule. Under `BAAZ_DETERMINISTIC=1`
+//! A missing file loads silently. A malformed file is renamed beside the
+//! original path and the window names that copy. The built-in bindings
+//! apply until a valid file replaces it. Under `BAAZ_DETERMINISTIC=1`
 //! the user file is ignored entirely, exactly as `layout::read` returns the
 //! defaults, so a personal keymap cannot move the Shortcuts capture.
 //!
@@ -736,8 +735,7 @@ pub struct LoadedKeymap {
     pub bindings: Vec<gpui::KeyBinding>,
     /// One line per refused user-file entry (unknown action, invalid
     /// context, bad keystroke, duplicate, reserved) plus one for a
-    /// truncated or unparseable file. [`crate::app::bind_keys`] logs these
-    /// through `baaz_log!`; the sibling Settings UI can show them as-is.
+    /// truncated or unparseable file. The window shows these after installation.
     pub warnings: Vec<String>,
 }
 
@@ -759,16 +757,10 @@ pub(crate) fn load_from_path(path: &std::path::Path, ignore_user: bool) -> Loade
     if ignore_user {
         return LoadedKeymap { bindings, warnings };
     }
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        // Missing (or unreadable): the defaults, silently. There is nothing
-        // to report about a file the person never wrote.
-        Err(_) => return LoadedKeymap { bindings, warnings },
-    };
-    let blocks: Vec<UserBlock> = match serde_json::from_str(&text) {
+    let blocks = match read_preserving_malformed(path) {
         Ok(blocks) => blocks,
         Err(error) => {
-            warnings.push(format!("keymap.json is malformed ({error}); using the built-in shortcuts"));
+            warnings.push(format!("{error}. Using the built-in shortcuts."));
             return LoadedKeymap { bindings, warnings };
         }
     };
@@ -939,11 +931,14 @@ pub enum KeymapError {
     InvalidContext(String),
     /// The keystroke does not parse as a single keystroke.
     InvalidKeystroke(String),
+    /// Reading, preserving or saving the user's file failed.
+    File(String),
 }
 
 impl std::fmt::Display for KeymapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            KeymapError::File(message) => f.write_str(message),
             KeymapError::Reserved { keystroke, reason } => {
                 write!(f, "{keystroke:?} is reserved: {reason}")
             }
@@ -981,22 +976,38 @@ fn check_write(
     Ok((action.to_string(), key, normalise_context(context)))
 }
 
-/// Read the user file's blocks best-effort: missing or malformed is no
-/// blocks, so a write never fails on a file the loader already tolerates.
-/// (A malformed file is replaced by the write — its contents were already
-/// refused at load, so nothing live is lost.)
-fn read_blocks(path: &std::path::Path) -> Vec<UserBlock> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+/// A missing file means defaults. Passive readers of the shortcut list
+/// leave recovery to installation or an explicit edit, which can tell the user.
+fn read_blocks(path: &std::path::Path) -> std::io::Result<Vec<UserBlock>> {
+    let bytes = match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
+    serde_json::from_slice(&bytes).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
-/// Write blocks back through [`crate::store`]'s atomic rule: beside itself
-/// and renamed.
-fn write_blocks(path: &std::path::Path, blocks: &[UserBlock]) -> std::io::Result<()> {
-    let text = serde_json::to_vec_pretty(blocks).unwrap_or_else(|_| b"[]".to_vec());
-    crate::store::write_atomic(path, &text)
+/// An install or edit that discovers malformed data preserves the original
+/// bytes beside the file. The edit that found the error stops so its row
+/// can show where they went. A later edit can start from the defaults.
+fn read_preserving_malformed(path: &std::path::Path) -> Result<Vec<UserBlock>, KeymapError> {
+    match read_blocks(path) {
+        Ok(blocks) => Ok(blocks),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            let name = format!("keymap.json.corrupt-{}", uuid::Uuid::new_v4());
+            std::fs::rename(path, path.with_file_name(&name)).map_err(|cause| {
+                KeymapError::File(format!("Couldn’t set aside malformed keymap.json ({error}): {cause}"))
+            })?;
+            Err(KeymapError::File(format!("keymap.json is malformed ({error}). The original was kept as {name}")))
+        }
+        Err(error) => Err(KeymapError::File(format!("Couldn’t read keymap.json: {error}"))),
+    }
+}
+
+/// Write the edited bindings atomically before refreshing their live state.
+fn write_blocks(path: &std::path::Path, blocks: &[UserBlock]) -> Result<(), KeymapError> {
+    let failed = |error| KeymapError::File(format!("Couldn’t save keymap.json: {error}"));
+    let bytes = serde_json::to_vec_pretty(blocks).map_err(std::io::Error::other).map_err(failed)?;
+    crate::store::write_atomic(path, &bytes).map_err(failed)
 }
 
 /// Drop empty blocks so the file stays hand-readable.
@@ -1016,7 +1027,7 @@ fn prune_blocks(blocks: &mut Vec<UserBlock>) {
 pub fn set_binding(action: &str, keystroke: &str, context: Option<&str>) -> Result<(), KeymapError> {
     let (action, key, context) = check_write(action, keystroke, context)?;
     let path = path();
-    let mut blocks = read_blocks(&path);
+    let mut blocks = read_preserving_malformed(&path)?;
     let context_key = context.clone().unwrap_or_default();
     for block in &mut blocks {
         if normalise_context(block.context.as_deref()).unwrap_or_default() != context_key {
@@ -1039,7 +1050,7 @@ pub fn set_binding(action: &str, keystroke: &str, context: Option<&str>) -> Resu
         }
     }
     prune_blocks(&mut blocks);
-    let _ = write_blocks(&path, &blocks);
+    write_blocks(&path, &blocks)?;
     refresh_claimed_from_disk();
     Ok(())
 }
@@ -1064,7 +1075,7 @@ pub fn clear_binding(action: &str, context: Option<&str>) -> Result<(), KeymapEr
         .map(|row| normalise_keystroke(row.keystroke))
         .collect();
     let path = path();
-    let mut blocks = read_blocks(&path);
+    let mut blocks = read_preserving_malformed(&path)?;
     let mut changed = false;
     for block in &mut blocks {
         if normalise_context(block.context.as_deref()).unwrap_or_default() != context_key {
@@ -1079,7 +1090,7 @@ pub fn clear_binding(action: &str, context: Option<&str>) -> Result<(), KeymapEr
     }
     prune_blocks(&mut blocks);
     if changed {
-        let _ = write_blocks(&path, &blocks);
+        write_blocks(&path, &blocks)?;
     }
     refresh_claimed_from_disk();
     Ok(())
@@ -1088,13 +1099,16 @@ pub fn clear_binding(action: &str, context: Option<&str>) -> Result<(), KeymapEr
 /// Forget every user-set binding, restoring the shipped defaults: the
 /// Shortcuts page's "Restore defaults". Removes the user file when one
 /// exists; `false` is "already default".
-pub fn restore_defaults() -> bool {
-    let restored = match std::fs::remove_file(path()) {
+pub fn restore_defaults() -> Result<bool, KeymapError> {
+    let path = path();
+    read_preserving_malformed(&path)?;
+    let restored = match std::fs::remove_file(path) {
         Ok(()) => true,
-        Err(_) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(KeymapError::File(format!("Couldn’t remove keymap.json: {error}"))),
     };
     refresh_claimed_from_disk();
-    restored
+    Ok(restored)
 }
 
 /// Unbind an action in a context: write `null` at its current effective
@@ -1121,7 +1135,7 @@ pub fn unbind_binding(action: &str, context: Option<&str>) -> Result<(), KeymapE
     }
     let context_key = context.clone().unwrap_or_default();
     let path = path();
-    let mut blocks = read_blocks(&path);
+    let mut blocks = read_preserving_malformed(&path)?;
     for block in &mut blocks {
         if normalise_context(block.context.as_deref()).unwrap_or_default() != context_key {
             continue;
@@ -1141,7 +1155,7 @@ pub fn unbind_binding(action: &str, context: Option<&str>) -> Result<(), KeymapE
         }
     }
     prune_blocks(&mut blocks);
-    let _ = write_blocks(&path, &blocks);
+    write_blocks(&path, &blocks)?;
     refresh_claimed_from_disk();
     Ok(())
 }
@@ -1182,11 +1196,10 @@ pub fn effective_bindings() -> Vec<EffectiveBinding> {
         .filter(|row| row.action != "NoAction")
         .map(|row| (row.action.to_string(), normalise_keystroke(row.keystroke), normalise_context(row.context)))
         .collect();
-    let blocks = read_blocks(&path());
     let (accepted, _) = if crate::runtime::state_isolated() {
         (Vec::new(), Vec::new())
     } else {
-        resolve_user_blocks(&blocks)
+        resolve_user_blocks(&read_blocks(&path()).unwrap_or_default())
     };
     for entry in accepted {
         rows.retain(|(_, key, context)| {
@@ -1699,8 +1712,7 @@ mod tests {
     }
 
     /// A truncated file boots with exactly the defaults and warns once for
-    /// the whole file — per the store's best-effort-read rule, never an
-    /// error the person has to see.
+    /// the whole file, including where the original can be found.
     #[test]
     fn malformed_file_boots_with_defaults_and_warns_once() {
         let path = user_file("malformed", "{ truncated");
