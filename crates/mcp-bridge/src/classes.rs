@@ -7,8 +7,10 @@
 //! annotations `tools/list` advertises ([`ToolEntry::annotations`]), and
 //! the answer each session mode gives a call ([`ToolEntry::answer`]) —
 //! Claude Code's allow and deny rules, the Codex pump's answer at the
-//! elicitation, the Muse/ACP host's answer. A tool the table does not name
-//! has no class, and a ratchet test fails on it.
+//! elicitation, the Muse/ACP host's answer — and the app's tool socket
+//! refuses, by the same answer, what the calling session's mode refuses.
+//! A tool the table does not name has no class, and a ratchet test fails
+//! on it.
 
 use aui_protocol::PermissionMode;
 use serde_json::{Value, json};

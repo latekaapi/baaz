@@ -963,10 +963,13 @@ impl TerminalService {
         Some(if newest < LONG_RUN { PACE_SOON } else { PACE_LONG_RUN })
     }
 
-    pub fn drain(&self, cx: &mut App) {
+    /// Answer what the socket threads queued and poll what still waits.
+    /// `modes` reads a calling session's mode; `None` (no live session of
+    /// that id) leaves the call to its token alone.
+    pub fn drain(&self, cx: &mut App, modes: &ModeOf<'_>) {
         let jobs: Vec<Job> = self.shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..).collect();
         for job in jobs {
-            self.execute(job, cx);
+            self.execute(job, cx, modes);
         }
         self.poll_runs(cx);
         self.poll_marks(cx);
@@ -981,7 +984,7 @@ impl TerminalService {
         self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
     }
 
-    fn execute(&self, job: Job, cx: &mut App) {
+    fn execute(&self, job: Job, cx: &mut App, modes: &ModeOf<'_>) {
         // A provider lane outgrows its spawn-time request id (Codex serves
         // the server-minted thread id from then on): route the call under
         // the id the lane answers as now. Terminal tools key tabs by project
@@ -995,6 +998,17 @@ impl TerminalService {
                 return;
             }
         };
+        // The session's mode refuses here what it refuses on the cards —
+        // one table, `mcp_bridge::classes`, which the providers' hosts
+        // answer by too — so a call that reaches the socket without its
+        // provider having refused it (a token read off another process, a
+        // provider whose mapping missed a tool) still cannot run what the
+        // mode forbids. A call the mode asks about cannot be told from one
+        // the provider already carded, so only a refusal is enforced here.
+        if let Some(refusal) = modes(cx, &session).and_then(|mode| mode_refusal(&job.tool, &job.params, mode)) {
+            send(&job.reply, &job.id, false, json!({"error": refusal}));
+            return;
+        }
         // docs/90 11.8 (F-125), 12.1 (A-01): the harness is asked about
         // every command before it is typed, whatever provider the session is
         // on; it lets one through where the mode or the person already did.
@@ -1290,6 +1304,20 @@ fn serve_conn(stream: UnixStream, shared: Arc<Shared>) {
             return;
         }
     }
+}
+
+/// How [`TerminalService::drain`] reads a calling session's mode: the
+/// harness asks the session's runtime.
+pub type ModeOf<'a> = dyn Fn(&App, &str) -> Option<aui_protocol::PermissionMode> + 'a;
+
+/// The start of the refusal for a tool the calling session's mode refuses.
+pub const REFUSED_MODE: &str = "refused by this session's mode";
+
+/// The refusal `mode` gives `tool` on the cards, when it refuses it
+/// ([`mcp_bridge::classes::answer_call`]).
+fn mode_refusal(tool: &str, params: &Value, mode: aui_protocol::PermissionMode) -> Option<String> {
+    (mcp_bridge::classes::answer_call(tool, params, mode)? == mcp_bridge::classes::ToolAnswer::Refuse)
+        .then(|| format!("{REFUSED_MODE} ({}): {tool} may not run here", mode.label()))
 }
 
 /// The refusal for a call without its session's bridge token (docs/85 10.0).
@@ -2804,6 +2832,23 @@ mod tests {
         tool: &str,
         params: Value,
     ) -> Value {
+        call_judged(cx, fx, session, tool, params, None)
+    }
+
+    /// No mode is known for any session: calls are judged by their token.
+    fn unjudged(_: &App, _: &str) -> Option<aui_protocol::PermissionMode> {
+        None
+    }
+
+    /// [`call_as`] with the calling session in `mode`.
+    fn call_judged(
+        cx: &mut gpui::TestAppContext,
+        fx: &Fixture,
+        session: &str,
+        tool: &str,
+        params: Value,
+        mode: Option<aui_protocol::PermissionMode>,
+    ) -> Value {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let request = serde_json::to_string(&json!({
             "id": id,
@@ -2820,7 +2865,7 @@ mod tests {
         stream.flush().expect("request flushes");
         let mut reader = BufReader::new(stream);
         for _ in 0..400 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &|_, _| mode));
             if let Some(reply) = try_recv(&mut reader, id) {
                 return reply;
             }
@@ -2844,6 +2889,48 @@ mod tests {
             .and_then(Value::as_str)
             .expect("refusal names itself")
             .to_owned()
+    }
+
+    /// The service refuses what the calling session's mode refuses on the
+    /// cards — one table, `mcp_bridge::classes`, for both — before anything
+    /// runs, though the call carries its valid token; what the mode lets
+    /// through is not refused here. Every tool, every mode.
+    #[gpui::test]
+    fn each_mode_refuses_on_the_socket_what_it_refuses_on_the_cards(cx: &mut gpui::TestAppContext) {
+        use aui_protocol::PermissionMode::{AllowAll, DenyUnmatched, OnRequest, PromptUnmatched};
+        use mcp_bridge::classes::{answer_call, ToolAnswer, TOOL_TABLE};
+        for mode in [AllowAll, OnRequest, PromptUnmatched, DenyUnmatched] {
+            let session = format!("mode-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
+            let fx = fixture(cx, &session);
+            fx.service.set_pane_hook(|_, call| {
+                let tool = call.tool.clone();
+                call.answer(Ok(json!({"hooked": tool})));
+            });
+            for entry in TOOL_TABLE {
+                let card = answer_call(entry.name, &json!({}), mode).expect("every tool has a class");
+                // Past sessions and notes are read on a worker thread from
+                // the database: where the mode lets one through, the
+                // table's own tests cover it, and nothing is read here.
+                if card != ToolAnswer::Refuse && super::super::memory_tools::MEMORY_TOOL_NAMES.contains(&entry.name) {
+                    continue;
+                }
+                let reply = call_judged(cx, &fx, &session, entry.name, json!({}), Some(mode));
+                let refused = reply["ok"] == json!(false)
+                    && reply.pointer("/error/error").and_then(Value::as_str).is_some_and(|error| error.starts_with(REFUSED_MODE));
+                assert_eq!(refused, card == ToolAnswer::Refuse, "{} in {mode:?}: the card says {card:?}, the socket said {reply}", entry.name);
+            }
+        }
+    }
+
+    /// A Read-only session's `terminal_run` that reaches the socket is
+    /// refused there, and nothing is typed: it used to run with no card,
+    /// trusting the provider to have refused it.
+    #[gpui::test]
+    fn a_read_only_terminal_run_is_refused_and_types_nothing(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "ro-run");
+        let reply = call_judged(cx, &fx, "ro-run", "terminal_run", json!({"command": "echo read-only"}), Some(aui_protocol::PermissionMode::DenyUnmatched));
+        assert!(err_text(&reply).starts_with(REFUSED_MODE), "refused by the mode: {reply}");
+        assert!(cx.update(|cx| fx.host.read(cx).tabs_for(&fx.root).is_empty()), "no tab opened, nothing typed");
     }
 
     /// docs/85 13.1: a pane tool reaches the harness's hook with the
@@ -3149,7 +3236,7 @@ mod tests {
             stream.write_all(format!("{request}\n").as_bytes()).expect("request writes");
             let mut reader = BufReader::new(stream);
             for _ in 0..100 {
-                cx.update(|cx| fx.service.drain(cx));
+                cx.update(|cx| fx.service.drain(cx, &unjudged));
                 if let Some(reply) = try_recv(&mut reader, id) {
                     return reply;
                 }
@@ -3242,7 +3329,7 @@ mod tests {
         // The accept thread queues asynchronously (it polls every 50 ms):
         // drain until the run is in flight, then observe it mid-flight.
         for _ in 0..400 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             if fx.service.pending_runs() == 1 {
                 break;
             }
@@ -3254,7 +3341,7 @@ mod tests {
             if reply.is_some() {
                 break;
             }
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             reply = try_recv(&mut reader, id);
         }
         let reply = reply.expect("the D closes the run");
@@ -3274,7 +3361,7 @@ mod tests {
         assert_eq!(out.get("duration_ms"), Some(&json!(0)));
         assert_eq!(fx.service.pending_runs(), 0, "wait:none never pends");
         for _ in 0..6 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             cx.read(|cx| fx.host.read(cx).get("t1").expect("tab").session.read(cx).pump());
         }
         cx.read(|cx| {
@@ -3800,7 +3887,7 @@ mod tests {
             // The pump task's exact shape: the service drains inside a
             // Harness update, so a hook that touches the Harness re-enters.
             vc.update(|_, cx| {
-                harness.update(cx, |harness, cx| harness.terminal_service.drain(cx));
+                harness.update(cx, |harness, cx| harness.drain_agent_tools(cx));
             });
             reply = try_recv(&mut reader, id);
             if reply.is_some() {
@@ -3927,7 +4014,7 @@ mod tests {
         stream.flush().expect("request flushes");
         let mut reader = BufReader::new(stream);
         for _ in 0..300 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             cx.dispatcher.advance_clock(Duration::from_millis(60));
             cx.run_until_parked();
             if let Some(reply) = try_recv(&mut reader, id) {
@@ -4145,18 +4232,18 @@ mod tests {
         }
         let _opening = bsend(&fx, "worker", "browser_navigate", json!({"url": "https://own.example/"}));
         for _ in 0..200 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             if asked.load(Ordering::Relaxed) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         for _ in 0..5 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
         }
         assert!(fx.service.jobs.borrow().iter().any(|job| job.opens && job.view.is_none()), "it waits for a page of its own");
         fx.service.register_browser("worker", own.clone());
-        cx.update(|cx| fx.service.drain(cx));
+        cx.update(|cx| fx.service.drain(cx, &unjudged));
         assert!(
             !fx.service.jobs.borrow().iter().any(|job| job.view.as_ref() == Some(&lead_page)),
             "and never runs on its lead's"
@@ -4193,7 +4280,7 @@ mod tests {
     /// Drains until the reply to `id` lands.
     fn breceive(cx: &mut gpui::TestAppContext, fx: &Fixture, reader: &mut BufReader<UnixStream>, id: u64) -> Value {
         for _ in 0..2000 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             if let Some(reply) = try_recv(reader, id) {
                 return reply;
             }
@@ -4208,7 +4295,7 @@ mod tests {
         // was scheduled, and failed by chance.
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while std::time::Instant::now() < deadline {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             if check() {
                 return;
             }
@@ -4228,7 +4315,7 @@ mod tests {
         let activity = fx.service.agent_activity("sb-pay").expect("the line has something to show");
         assert_eq!(activity.asking.expect("asking").kind, "Pay");
         for _ in 0..50 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
         }
         assert!(try_recv(&mut reader, id).is_none(), "the tool waits as long as the person takes");
         fx.service.answer_person("sb-pay", false);
@@ -4275,7 +4362,7 @@ mod tests {
         fx.service.take_over("sb-hold");
         let (mut reader, id) = bsend(&fx, "sb-hold", "browser_snapshot", json!({}));
         for _ in 0..200 {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
         }
         assert!(try_recv(&mut reader, id).is_none(), "held while the person drives");
         assert!(fx.service.agent_activity("sb-hold").expect("activity").held);
@@ -4329,7 +4416,7 @@ mod tests {
         assert_eq!(cx.read(|cx| fx.host.read(cx).tasks.running_counts()), vec![("s1".to_owned(), 1)]);
         // F-380: a server left running keeps its agent mark and does not
         // keep the pump awake.
-        cx.update(|cx| fx.service.drain(cx));
+        cx.update(|cx| fx.service.drain(cx, &unjudged));
         assert_eq!(fx.service.pace(), None, "nothing is waiting");
         assert_eq!(cx.read(|cx| fx.host.read(cx).get("t1").expect("tab").session.read(cx).blocks()[0].author), BlockAuthor::Agent);
         // A scripted tab has no shell of its own: Stop refuses, says why,
@@ -4681,7 +4768,7 @@ mod tests {
             provider::runtime::foreground_group(shell as i32)
         };
         let (main_group, tree_group) = loop {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             if let (Some(a), Some(b)) = (group_of(cx, &mine), group_of(cx, &theirs)) {
                 break (a, b);
             }
@@ -4714,7 +4801,7 @@ mod tests {
             result(&call_as(cx, &fx, "s-main", "terminal_run", json!({"command": "sleep 60", "tab": tab, "wait": "none"})));
             let deadline = Instant::now() + Duration::from_secs(15);
             while group_of(cx, tab).is_none() {
-                cx.update(|cx| fx.service.drain(cx));
+                cx.update(|cx| fx.service.drain(cx, &unjudged));
                 assert!(Instant::now() < deadline, "the command never took the foreground");
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -4768,7 +4855,7 @@ mod tests {
         // terminal's foreground in a group of its own.
         let deadline = Instant::now() + Duration::from_secs(15);
         let (id, group) = loop {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             let rows = polled_rows(cx, &fx, "s1");
             let group = cx.read(|cx| fx.host.read(cx).tasks.running_groups().first().copied());
             if let (Some(row), Some(group)) = (rows.first(), group) {
@@ -4805,7 +4892,7 @@ mod tests {
         }
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             let rows = polled_rows(cx, &fx, "s1");
             if rows[0].state == TaskState::Stopped {
                 break;
@@ -4837,7 +4924,7 @@ mod tests {
         result(&call(cx, &fx, "terminal_run", json!({"command": "sh -c 'trap \"\" TERM HUP; sleep 60'", "tab": tab, "wait": "none"})));
         let deadline = Instant::now() + Duration::from_secs(15);
         let group = loop {
-            cx.update(|cx| fx.service.drain(cx));
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
             polled_rows(cx, &fx, "s1");
             if let Some(group) = cx.read(|cx| fx.host.read(cx).tasks.running_groups().first().copied()) {
                 break group;

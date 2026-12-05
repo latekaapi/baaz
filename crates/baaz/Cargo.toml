@@ -55,6 +55,9 @@ baaz-browser-core.workspace = true
 # keeps `provider_muse::client` out of this crate.
 provider.workspace = true
 provider-muse.workspace = true
+# The one class table of Baaz's own tools, which the socket service enforces
+# as the providers' hosts do.
+mcp-bridge.workspace = true
 # P4: the effort picker reads the Codex catalog shape and the Claude Code
 # reason from the adapters that own them, never from a Baaz-side copy.
 provider-codex = { path = "../provider-codex" }

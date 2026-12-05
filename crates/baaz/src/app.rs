@@ -1072,7 +1072,7 @@ impl Harness {
                 }
                 let alive = this.update(cx, |this, cx| {
                     let before = seen.unwrap_or_else(|| this.terminal_service.activity_print());
-                    this.terminal_service.drain(cx);
+                    this.drain_agent_tools(cx);
                     // The line and the task folders follow the agent's page work:
                     // a window at rest draws nothing until told.
                     let now = this.terminal_service.activity_print();
@@ -1847,6 +1847,14 @@ impl Harness {
         }
         self.terminal_service.register_session(session_id, project_root);
         self.terminal_dock.update(cx, |dock, _| dock.note_provider(session_id, provider));
+    }
+
+    /// One pass of the tool socket's queue ([`TerminalService::drain`]),
+    /// each call judged by its session's mode as the session's runtime has
+    /// it now.
+    pub(crate) fn drain_agent_tools(&self, cx: &mut Context<Self>) {
+        let (registry, active) = (&self.registry, self.active.as_ref());
+        self.terminal_service.drain(cx, &|cx, session| registry.find_runtime(active, session, cx).map(|runtime| runtime.read(cx).mode()));
     }
 
     /// The right-pane toggle (⌘⌥B, and the header's PanelRight button):
