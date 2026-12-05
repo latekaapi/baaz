@@ -393,12 +393,7 @@ pub fn capture_and_quit(
                             .ok()
                             .map(|baaz| {
                                 let harness = baaz.read(cx);
-                                harness
-                                    .args
-                                    .steps
-                                    .iter()
-                                    .cloned()
-                                    .collect::<Vec<_>>()
+                                harness.args.steps.clone()
                             })
                             .unwrap_or_default()
                     })
