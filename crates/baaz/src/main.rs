@@ -1228,6 +1228,10 @@ fn main() {
                                             this.flush_stores();
                                             this.browser.update(cx, |browser, cx| browser.flush_at_quit(cx));
                                             crate::layout::Layout::save(cx);
+                                            // The process exits without
+                                            // dropping the window, so the
+                                            // tool socket is removed here.
+                                            this.terminal_service.shut_down();
                                             // A clean quit: the database's
                                             // open marker goes (docs/85 11.4).
                                             baaz_core::db::mark_clean_exit();

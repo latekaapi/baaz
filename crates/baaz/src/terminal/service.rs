@@ -27,7 +27,9 @@
 //! the session's token (`{id, session, token, tool, params}`, minted by
 //! `provider::bridge_token` and handed to the bridge by environment); a
 //! wrong or missing one is refused before the call is queued (docs/85 10.0). The socket file is removed
-//! when the service drops (quit).
+//! at quit ([`shut_down`][TerminalService::shut_down], which the app's quit
+//! hook calls because a quit exits without dropping the window) and when
+//! the service drops (its window's Harness is freed).
 //!
 //! Every `terminal_run`, and every command line `terminal_send` types at the
 //! prompt of a tab the agent opened, is recorded on the host as the calling
@@ -1087,20 +1089,27 @@ impl TerminalService {
     }
 }
 
-impl Drop for TerminalService {
-    fn drop(&mut self) {
-        // Quit removes the socket — but only when this window bound it. A
-        // second window's service never owned the name, so it leaves the
-        // first window's socket alone. Joining the listener first makes the
-        // removal deterministic: no still-bound socket can answer a probe
-        // and no fresh bind after a crash can be mistaken for ours.
+impl TerminalService {
+    /// Stop serving and remove the socket — but only when this window bound
+    /// it. A second window's service never owned the name, so it leaves the
+    /// first window's socket alone. Joining the listener first makes the
+    /// removal deterministic: no still-bound socket can answer a probe and
+    /// no fresh bind after a crash can be mistaken for ours. The quit path
+    /// calls this (a quit exits without dropping the window's views); a
+    /// drop calls it too. A second call does nothing.
+    pub fn shut_down(&self) {
         self.shutdown.store(true, Ordering::Release);
-        if let Some(accept) = self.accept.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
-            let _ = accept.join();
-        }
+        let Some(accept) = self.accept.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return };
+        let _ = accept.join();
         if self.owned {
             let _ = std::fs::remove_file(&self.socket_path);
         }
+    }
+}
+
+impl Drop for TerminalService {
+    fn drop(&mut self) {
+        self.shut_down();
     }
 }
 
@@ -3710,6 +3719,40 @@ mod tests {
         let owned = vc.update(|_, cx| harness.read(cx).terminal_service.owned);
         assert!(owned, "the isolated Harness owns its terminal socket");
         harness
+    }
+
+    /// A window's Harness, once nothing else holds it, is freed — the
+    /// service's hooks hold it weakly, so they keep no cycle through the
+    /// service it owns — and the service's drop removes the socket file.
+    #[gpui::test]
+    fn a_released_harness_is_freed_and_its_socket_goes(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let tmp = TmpDir::new();
+        let vc = cx.add_empty_window();
+        let harness = harness_with_socket(vc, &tmp.path);
+        let socket = vc.update(|_, cx| harness.read(cx).terminal_service.socket_path().to_path_buf());
+        assert!(socket.exists(), "the Harness bound its socket");
+        let weak = harness.downgrade();
+        drop(harness);
+        vc.run_until_parked();
+        assert!(weak.upgrade().is_none(), "the Harness entity is freed");
+        assert!(!socket.exists(), "its socket file is removed");
+    }
+
+    /// The quit path: a quit exits without dropping the window, so the quit
+    /// hook shuts the service down, which removes the socket; a second
+    /// shut-down and the later drop remove nothing else.
+    #[gpui::test]
+    fn shutting_down_at_quit_removes_the_socket(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "quit-1");
+        let socket = fx.service.socket_path().to_path_buf();
+        assert!(UnixStream::connect(&socket).is_ok(), "the service answers");
+        fx.service.shut_down();
+        assert!(!socket.exists(), "quit removes the socket");
+        std::fs::write(&socket, b"another process's file").expect("a file at the name");
+        fx.service.shut_down();
+        drop(fx.service);
+        assert!(socket.exists(), "a second shut-down and the drop leave the name alone");
     }
 
     /// `terminal_run` through the real Harness wiring: the Harness `new`

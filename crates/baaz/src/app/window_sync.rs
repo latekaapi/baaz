@@ -266,7 +266,7 @@ impl Harness {
         // terminal dock's, kept alive by its tab (docs/90 F-319). Its
         // element may mount in the next frame; if not, the root takes the
         // keyboard.
-        cx.on_next_frame(window, move |this, window, cx| {
+        Self::after_next_frame(window, cx, move |this, window, cx| {
             let still = window.focused(cx).as_ref() == Some(&gone);
             if still && !this.focus_root.contains_focused(window, cx) {
                 window.focus(&this.focus_root, cx);
@@ -321,6 +321,16 @@ impl Harness {
         let _ = cx;
     }
 
+    /// `f` at the top of the window's next frame, holding the Harness
+    /// weakly (gpui's own `on_next_frame` holds it strongly until that
+    /// frame): a frame that never comes keeps nothing alive.
+    pub(crate) fn after_next_frame(window: &Window, cx: &Context<Self>, f: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let _ = this.update(cx, |this, cx| f(this, window, cx));
+        });
+    }
+
     /// Queue one floats sync for the frame after the next layout (see
     /// [`Self::sync_floats`]): the anchors it reads — the page rects, the
     /// window's frame — are the ones that frame laid out.
@@ -329,7 +339,7 @@ impl Harness {
             return;
         }
         self.run_on_main(cx, |_, window, cx| {
-            cx.on_next_frame(window, |this, window, cx| {
+            Self::after_next_frame(window, cx, |this, window, cx| {
                 this.window_sync.floats_queued = false;
                 this.sync_floats(window, cx);
             });
@@ -426,7 +436,7 @@ impl Harness {
                 cx.notify();
             });
         }
-        cx.on_next_frame(window, move |this, window, cx| this.transcript_sweep_tick(sweep, window, cx));
+        Self::after_next_frame(window, cx, move |this, window, cx| this.transcript_sweep_tick(sweep, window, cx));
     }
 
     /// The frame trace's per-tick row, from `render` — the one instrument it

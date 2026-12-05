@@ -966,46 +966,57 @@ impl Harness {
         // focused, so the person's keyboard stays where it was while they
         // watch. Deferred for the same re-entrancy reason as the dock hook
         // below: the hook runs inside `drain`, inside a Harness update.
-        let browser_harness = cx.entity();
+        //
+        // Every hook holds the Harness weakly: the service is a field of the
+        // Harness, so a strong handle here would keep both alive forever and
+        // the service's drop (which removes the socket file) would never
+        // run. A hook that fires after the Harness is gone does nothing,
+        // and the caller hears the tools are unavailable.
+        let browser_harness = cx.entity().downgrade();
         this.terminal_service.set_browser_open_hook(move |cx: &mut App, session: String| {
             let harness = browser_harness.clone();
             cx.defer(move |cx| {
-                harness.update(cx, |harness, cx| harness.open_browser_for_agent(&session, cx));
+                let _ = harness.update(cx, |harness, cx| harness.open_browser_for_agent(&session, cx));
             });
         });
         // docs/85 13.1–13.4: the pane tools, answered on the UI thread
         // after the drain that queued them (same re-entrancy rule).
-        let pane_harness = cx.entity();
+        let pane_harness = cx.entity().downgrade();
         this.terminal_service.set_pane_hook(move |cx: &mut App, call| {
             let harness = pane_harness.clone();
             cx.defer(move |cx| {
-                harness.update(cx, |harness, cx| harness.pane_tool_call(call, cx));
+                let _ = harness.update(cx, |harness, cx| harness.pane_tool_call(call, cx));
             });
         });
         // docs/90 11.8, 12.1: a command through the terminal tools, judged
         // by the calling session's mode and what the person allowed it.
-        let ask_harness = cx.entity();
+        let ask_harness = cx.entity().downgrade();
         this.terminal_service.set_ask_hook(move |cx: &mut App, ask| {
             let harness = ask_harness.clone();
-            cx.defer(move |cx| harness.update(cx, |harness, cx| harness.terminal_ask(ask, cx)));
+            cx.defer(move |cx| {
+                let _ = harness.update(cx, |harness, cx| harness.terminal_ask(ask, cx));
+            });
         });
         // docs/90 2.4: session_read reads a session's live runtime too.
-        let turns_harness = cx.entity();
+        let turns_harness = cx.entity().downgrade();
         this.terminal_service.set_live_turns_hook(move |cx: &mut App, session: String, reply| {
             let harness = turns_harness.clone();
             cx.defer(move |cx| {
-                let live = harness.update(cx, |harness, cx| {
-                    let runtime = harness.registry.find_runtime(harness.active.as_ref(), &session, cx)?;
-                    runtime.read(cx).session().map(|session| session.turns.clone())
-                });
+                let live = harness
+                    .update(cx, |harness, cx| {
+                        let runtime = harness.registry.find_runtime(harness.active.as_ref(), &session, cx)?;
+                        runtime.read(cx).session().map(|session| session.turns.clone())
+                    })
+                    .ok()
+                    .flatten();
                 reply(live);
             });
         });
-        let tabs_harness = cx.entity();
+        let tabs_harness = cx.entity().downgrade();
         this.terminal_service.set_browser_tabs_hook(move |cx: &mut App, call| {
             let harness = tabs_harness.clone();
             cx.defer(move |cx| {
-                harness.update(cx, |harness, cx| harness.agent_tabs_call(call, cx));
+                let _ = harness.update(cx, |harness, cx| harness.agent_tabs_call(call, cx));
             });
         });
         // When the agent runs something the terminal shows where it sits —
