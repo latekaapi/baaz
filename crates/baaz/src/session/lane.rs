@@ -7374,6 +7374,62 @@ mod tests {
         vc.run_until_parked();
     }
 
+    #[gpui::test]
+    fn evicted_view_reopens_with_card_text_and_ticked_answers(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("evicted-card");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let harness = boot_harness(vc, &state.2);
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        deliver_deny_with_reason_card(&tx, vc);
+        let mut deltas = question_deltas();
+        if let Delta::BlockAdded { block: Block::Question { multi, .. }, .. } = &mut deltas[1] {
+            *multi = true;
+        }
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".into()), deltas }).unwrap();
+        vc.run_until_parked();
+        let weak = view.downgrade();
+        vc.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.refresh_render_cache(cx);
+                v.select_option("q-1".into(), 0, cx);
+                v.select_option("q-1".into(), 1, cx);
+                v.clarify_question("q-1".into(), window, cx);
+                v.step_feedback("Either region works.", window, cx).unwrap();
+                v.toggle_feedback("ap-1".into(), Some("decline".into()), window, cx);
+                v.step_feedback("Keep the existing file.", window, cx).unwrap();
+            });
+            harness.update(cx, |h, cx| {
+                h.registry.park("s-1".into(), view, cx);
+                let drafts = h.registry.parked_with_words(cx);
+                assert!(h.registry.evict_idle(&drafts, 0, cx).is_empty());
+                assert!(h.registry.parked("s-1").is_none(), "the cap evicted the view");
+            });
+        });
+        vc.run_until_parked();
+        assert!(weak.upgrade().is_none());
+        vc.update(|window, cx| harness.update(cx, |h, cx| {
+            let (runtime, parked) = h.registry.take("s-1").expect("the waiting session survived");
+            assert!(parked.is_none());
+            let host = SessionHost {
+                provider_id: "codex".into(), workspace: runtime.read(cx).workspace.clone(),
+                overlays: h.overlays.clone(), capture: Default::default(), terminal_host: None,
+            };
+            let reopened = cx.new(|cx| SessionView::over(runtime, host, window, cx));
+            reopened.update(cx, |v, cx| {
+                v.refresh_render_cache(cx);
+                let cards = v.card_intents(window, cx);
+                assert_eq!(cards.feedback_text, "Keep the existing file.");
+                assert_eq!(cards.feedback_open, Some(("ap-1".into(), "decline".into())));
+                assert_eq!(cards.clarify_open.as_deref(), Some("q-1"));
+                assert_eq!(v.clarify.read(cx).value().to_string(), "Either region works.");
+                assert_eq!(cards.selections.get("q-1"), Some(&vec![0, 1]));
+            });
+        }));
+        restore_state(state);
+    }
+
     /// The provider settles the denial and finishes the turn, as Claude
     /// Code does after a deny: the card leaves `Pending`, the turn ends.
     fn settle_denied(

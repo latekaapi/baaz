@@ -142,7 +142,7 @@ impl SessionRegistry {
         &mut self,
         keep: &HashSet<String>,
         limit: usize,
-        cx: &App,
+        cx: &mut App,
     ) -> Vec<(String, Entity<SessionRuntime>)> {
         // A runtime that already lost its view takes no view slot; it stays
         // only while it has work in hand, and goes whole once it is idle —
@@ -162,7 +162,9 @@ impl SessionRegistry {
             } else if surviving.contains(&parked.id) {
                 stay.push(parked);
             } else if parked.runtime.read(cx).must_stay_alive() {
-                parked.view = None;
+                if let Some(view) = parked.view.take() {
+                    view.update(cx, |view, cx| view.park_card_drafts(cx));
+                }
                 stay.push(parked);
             } else {
                 evicted.push((parked.id, parked.runtime));

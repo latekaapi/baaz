@@ -1600,17 +1600,24 @@ impl SessionView {
         // (live 2026-10-17). The same walk finds whether each still waits.
         let mut feedback_live = false;
         let mut clarify_live = false;
+        let mut live_questions = HashSet::new();
+        let keep_picks = !self.selections.is_empty() || !self.previews.is_empty();
         let stored = &self.runtime.read(cx).store.side().stored_outputs;
         for site in &self.card_sites {
-            // A turn that is over settles its cards for key purposes, as it
-            // does for the row (`row_pending`): nothing can answer them.
+            // An approval on a completed turn can no longer be answered.
+            // The newest turn can still end on a question awaiting input.
             let over = self.runtime.read(cx).turn_over(&site.turn_id);
             if !over {
                 for (id, choices) in &site.pending {
                     pending = Some((id.clone(), choices.clone()));
                     feedback_live |= self.feedback_open.as_ref().is_some_and(|(open, _)| open == id);
                 }
+            }
+            if !site.questions.is_empty() && (!over || self.runtime.read(cx).ended_on_questions(&self.cached_turns[site.turn_ix])) {
                 for id in &site.questions {
+                    if keep_picks {
+                        live_questions.insert(id.as_str());
+                    }
                     clarify_live |= self.clarify_open.as_ref() == Some(id);
                 }
             }
@@ -1629,6 +1636,8 @@ impl SessionView {
         }
         self.cached_full_output = Rc::new(full_output);
         self.cached_pending_approval = pending;
+        self.selections.retain(|id, _| live_questions.contains(id.as_str()));
+        self.previews.retain(|id, _| live_questions.contains(id.as_str()));
         if !feedback_live {
             self.feedback_open = None;
         }

@@ -218,6 +218,8 @@ pub struct SessionRuntime {
     /// `userInputId` then `questionId`. MSP settles the whole prompt at once, so
     /// the app holds the earlier answers until the last question is answered.
     pub(super) answers: HashMap<String, HashMap<String, provider::QuestionAnswer>>,
+    /// Unfinished card answers while the session has no view under the cap.
+    pub(super) parked_card_drafts: Option<Box<ParkedCardDrafts>>,
     /// docs/85 14.2: escalation cards Baaz put up (card id → task id and
     /// the offered options): answered here, never sent to the provider.
     pub(super) escalations: HashMap<String, (String, Vec<String>)>,
@@ -577,6 +579,7 @@ impl SessionRuntime {
             billing_hold: None,
             shared_child_starting: false,
             answers: HashMap::new(),
+            parked_card_drafts: None,
             escalations: HashMap::new(),
             last_event_ms: baaz_core::clock::now_ms() as i64,
             workers: Vec::new(),

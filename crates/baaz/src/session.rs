@@ -513,6 +513,18 @@ impl RestoredPrompt {
     }
 }
 
+/// Only the card inputs that need to outlive an evicted view. The runtime
+/// holds these ordinary values while the text fields and their window go away.
+struct ParkedCardDrafts {
+    feedback: Option<((String, String), String)>,
+    /// Explicit “Explain instead” intent. A free-text-only question opens automatically.
+    clarify_open: Option<String>,
+    /// The text and its question, including an automatically opened field.
+    clarification: Option<(String, String)>,
+    selections: HashMap<String, Vec<usize>>,
+    previews: HashMap<String, Vec<usize>>,
+}
+
 /// What the session needs the application to do about something.
 pub enum SessionEvent {
     /// docs/85 14.9: the Workers block's ↗: open that worker beside this
@@ -1348,7 +1360,8 @@ impl SessionView {
         let events = cx.subscribe_in(&runtime, window, |this: &mut Self, _, event: &RuntimeEvent, window, cx| {
             this.on_runtime_event(event, window, cx);
         });
-        Self {
+        let parked = runtime.update(cx, |rt, _| rt.parked_card_drafts.take());
+        let mut view = Self {
             runtime,
             project_name: None,
             composer,
@@ -1430,6 +1443,46 @@ impl SessionView {
             handoff_pack_hidden: None,
             handoff_pack_reply_hidden: None,
             _subscriptions: vec![subscription, layout_watch, redraw, events],
+        };
+        if let Some(drafts) = parked {
+            view.restore_card_drafts(*drafts, window, cx);
+        }
+        view
+    }
+
+    /// Give the waiting session its unfinished answers before the registry
+    /// drops this view. Widget entities, focus and subscriptions stay here.
+    pub(crate) fn park_card_drafts(&mut self, cx: &mut Context<Self>) {
+        let clarification = self.open_clarify(cx).map(|id| (id, self.clarify.read(cx).value().to_string()));
+        if self.feedback_open.is_none() && clarification.is_none() && self.selections.is_empty() && self.previews.is_empty() {
+            return;
+        }
+        let drafts = ParkedCardDrafts {
+            feedback: self.feedback_open.take().map(|choice| (choice, self.feedback.read(cx).value().to_string())),
+            clarify_open: self.clarify_open.take(),
+            clarification,
+            selections: std::mem::take(&mut self.selections),
+            previews: std::mem::take(&mut self.previews),
+        };
+        self.runtime.as_mut(cx).parked_card_drafts = Some(Box::new(drafts));
+    }
+
+    fn restore_card_drafts(&mut self, drafts: ParkedCardDrafts, window: &mut Window, cx: &mut Context<Self>) {
+        let (feedback_open, feedback_text) = drafts.feedback.unzip();
+        self.feedback_open = feedback_open;
+        self.clarify_open = drafts.clarify_open;
+        self.selections = drafts.selections;
+        self.previews = drafts.previews;
+        // The provider could have settled a card while nobody drew it. Use
+        // the fresh card list before seeding either text field.
+        self.refresh_render_cache(cx);
+        if let Some(text) = feedback_text.filter(|_| self.feedback_open.is_some()) {
+            self.feedback.update(cx, |field, cx| field.set_value(text, window, cx));
+        }
+        if let Some((id, text)) = drafts.clarification {
+            if self.open_clarify(cx).as_ref() == Some(&id) {
+                self.clarify.update(cx, |field, cx| field.set_value(text, window, cx));
+            }
         }
     }
 
@@ -2976,8 +3029,8 @@ impl SessionRuntime {
     }
 
     /// Whether shutting this session down would lose work: a turn in
-    /// flight, an approval or question waiting on the person, or a start
-    /// still on the wire. Eviction never shuts such a runtime down — it
+    /// flight, a refused draft awaiting its composer, a pending card, or a
+    /// start still on the wire. Eviction never shuts such a runtime down — it
     /// may drop the view, never the runtime (docs/81 A F1).
     pub(crate) fn must_stay_alive(&self) -> bool {
         self.is_sending()
