@@ -265,22 +265,7 @@ pub fn write_authored(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
 /// renamed to `<name>.corrupt-<unix secs>` — never overwritten — and
 /// reported; its `.bak` is read in its place when that parses.
 pub fn read_json<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path) -> T {
-    read_migrated(path, |value| value)
-}
-
-/// [`read_json`] with a migration step between the parse and the type: the
-/// file's JSON passes through `migrate` first, so an older layout can be
-/// rewritten into the current one before it is read (the [`JsonStore`]
-/// version hook). A file whose migrated value still does not fit `T` is set
-/// aside like one that does not parse.
-pub fn read_migrated<T: serde::de::DeserializeOwned + Default>(
-    path: &std::path::Path,
-    migrate: fn(serde_json::Value) -> serde_json::Value,
-) -> T {
-    let parse = |text: &str| -> Result<T, String> {
-        let value: serde_json::Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
-        serde_json::from_value(migrate(value)).map_err(|error| error.to_string())
-    };
+    let parse = |text: &str| serde_json::from_str::<T>(text);
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return T::default(),
@@ -343,8 +328,7 @@ where
 ///   writer; [`Self::flush`] blocks until everything queued is on disk (the
 ///   quit and window-close durability point).
 /// * Writes go through [`write_authored`] (`.bak` first, a failure
-///   reported); reads through [`read_migrated`] (quarantine on a bad parse,
-///   the `.bak` read instead, and the store's migration hook).
+///   reported). Reads use [`read_json`] and recover damaged files from a backup.
 pub struct JsonStore<T> {
     /// The path under the state directory (`"tabs.json"`,
     /// `"Browser/tabs.json"`), resolved against [`support_dir`] per call so
@@ -353,8 +337,6 @@ pub struct JsonStore<T> {
     /// How long [`Self::save_soon`] waits for more changes (750 ms unless
     /// the store says).
     delay: std::time::Duration,
-    /// The version hook: the file's JSON before it is read as `T`.
-    migrate: fn(serde_json::Value) -> serde_json::Value,
     /// How the value becomes bytes (pretty JSON unless the store says).
     encode: fn(&T) -> Option<Vec<u8>>,
     /// The next snapshot's generation.
@@ -400,10 +382,6 @@ fn pretty<T: serde::Serialize>(value: &T) -> Option<Vec<u8>> {
     serde_json::to_vec_pretty(value).ok()
 }
 
-fn identity(value: serde_json::Value) -> serde_json::Value {
-    value
-}
-
 impl<T> JsonStore<T>
 where
     T: serde::Serialize + serde::de::DeserializeOwned + Default + Send + 'static,
@@ -413,19 +391,12 @@ where
         Self {
             name,
             delay: std::time::Duration::from_millis(750),
-            migrate: identity,
             encode: pretty::<T>,
             next: std::sync::atomic::AtomicU64::new(1),
             queue: std::sync::Mutex::new(Queue { pending: Vec::new(), written: Vec::new(), writing: false }),
             changed: std::sync::Condvar::new(),
             writer: std::sync::OnceLock::new(),
         }
-    }
-
-    /// The version hook: rewrite an older file's JSON before it is read.
-    pub const fn with_migration(mut self, migrate: fn(serde_json::Value) -> serde_json::Value) -> Self {
-        self.migrate = migrate;
-        self
     }
 
     /// How the value becomes bytes, for a store that keeps only part of it
@@ -440,9 +411,9 @@ where
         support_dir().join(self.name)
     }
 
-    /// The stored value, or the default ([`read_migrated`]). Blocking.
+    /// The stored value, or the default ([`read_json`]). Blocking.
     pub fn read(&self) -> T {
-        read_migrated(&self.path(), self.migrate)
+        read_json(&self.path())
     }
 
     /// Queue `value` for the writer thread, written as soon as it gets to it.
@@ -664,30 +635,6 @@ mod tests {
         assert_eq!(ORDERED.read(), vec![10], "the first directory's save still landed");
         let _ = std::fs::remove_dir_all(&other);
         restore(old, dir);
-    }
-
-    /// The version hook runs between the parse and the type.
-    #[test]
-    fn the_migration_hook_reads_an_older_layout() {
-        fn wrap(value: serde_json::Value) -> serde_json::Value {
-            match value {
-                serde_json::Value::Object(_) => value,
-                bare => serde_json::json!({ "items": bare }),
-            }
-        }
-        #[derive(Default, serde::Deserialize, PartialEq, Debug)]
-        struct Current {
-            items: Vec<u32>,
-        }
-        let dir = std::env::temp_dir().join(format!("baaz-migration-hook-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("old.json");
-        std::fs::write(&path, "[1,2]").unwrap();
-        let read: Current = read_migrated(&path, wrap);
-        assert_eq!(read, Current { items: vec![1, 2] });
-        assert!(path.exists(), "a file the hook can read is never set aside");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

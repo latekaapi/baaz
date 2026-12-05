@@ -387,8 +387,7 @@ newest snapshot wins. `save_soon` waits 750 ms to coalesce a burst.
 `flush` blocks until the queue is on disk (quit and window close). Writes go
 through `write_authored`: the current file is kept as `<name>.bak` (a hard
 link, else a copy), then the new bytes are written to a temp file, fsynced
-with their directory and renamed. Reads go through `read_migrated`: a
-store's migration hook runs first, and a file that will not parse is renamed
+with their directory and renamed. Reads go through `read_json`. A file that will not parse is renamed
 to `<name>.corrupt-<unix secs>` and its `.bak` is read instead. Every
 problem is queued and shown as one toast per problem.
 
@@ -396,7 +395,7 @@ problem is queued and shown as one toast per problem.
 |---|---|---|---|
 | `baaz.db` | `db/` (one writer thread) | SQLite, WAL, `user_version` steps | `session` (facts, titles, record: provider, workspace, turns, origin), `turn` (usage ledger, bubble texts), `attachment`, `prompt_history`, `import_job`/`import_item`, `migration_journal`, `account` and `worktree` (empty until something fills them), `meta`. Canonical |
 | `session-meta.json`, `session-cache.json`, `sessions.json`, `provider-sessions.json`, `history.json`, `import-journal.json`, `session-migration-journal.json`, `sent/<id>.json` | (retired) | read once by the first-launch import; never written or renamed (a forgotten session's `sent/<id>.json` goes with it) | the backup of what `baaz.db` imported |
-| `projects.json` | `projects.rs` | JsonStore, with a migration | projects, defaults, last picks. Canonical |
+| `projects.json` | `projects.rs` | JsonStore | projects, defaults, last picks. Canonical |
 | `provider.json` | `providers.rs` | JsonStore | the last provider picked |
 | `layout.json` | `layout.rs` | JsonStore | window layout, mode, right pane, browser and agent prefs |
 | `Browser/tabs.json` | `browser/tabs.rs` | JsonStore (`save_soon`) | open tabs and spaces |

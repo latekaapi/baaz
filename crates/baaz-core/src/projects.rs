@@ -22,10 +22,6 @@ use serde::{Deserialize, Serialize};
 /// The schema version new files are written with.
 const VERSION: u32 = 1;
 
-fn default_version() -> u32 {
-    VERSION
-}
-
 /// The per-project defaults a new session starts with (decision D35): the
 /// last-used model, effort and approval mode, and whether it starts in a
 /// worktree (docs/82 6.1). `--approval-mode` still wins over the stored
@@ -34,13 +30,8 @@ fn default_version() -> u32 {
 /// All three are keyed by provider wire id (`"muse"`, `"claude-code"`,
 /// `"codex"`): a pick on one lane never becomes another lane's start model,
 /// and Full access picked on one CLI never follows the person to the next
-/// (docs/82 5.5). Files written before the keying still read: a lone
-/// `modelId`/`effort` migrates onto the `muse` entry (a `modelId` that is
-/// obviously another lane's is dropped instead — see
-/// [`looks_foreign_to_muse`]); a lone `approvalMode` migrates onto every
-/// registered provider that declares that mode, so nobody loses it; and
-/// serializing always writes the keyed shape.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+/// (docs/82 5.5).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDefaults {
     /// The model id per provider, as `session/start` spells it.
@@ -52,11 +43,18 @@ pub struct ProjectDefaults {
     pub efforts: std::collections::BTreeMap<String, String>,
     /// The approval mode per provider, as [`mode_name`] spells it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(deserialize_with = "valid_modes")]
     pub modes: std::collections::BTreeMap<String, String>,
     /// Whether a new session here starts in its own worktree (docs/82
     /// 6.1). The project's own setting, never a last pick.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
+}
+
+fn valid_modes<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<std::collections::BTreeMap<String, String>, D::Error> {
+    let mut modes = std::collections::BTreeMap::<String, String>::deserialize(reader)?;
+    modes.retain(|_, mode| parse_mode(mode).is_some());
+    Ok(modes)
 }
 
 /// An approval mode from its stored name (`allowAll`, `onRequest`,
@@ -108,72 +106,6 @@ pub fn standing_to_keep(
 }
 
 const PLAN_OVER: &str = "plan+";
-
-/// The pre-keying shape of [`ProjectDefaults`]: what old `projects.json`
-/// files carry. Never written, only read for migration.
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RawProjectDefaults {
-    #[serde(default)]
-    models: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    efforts: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    model_id: Option<String>,
-    #[serde(default)]
-    effort: Option<String>,
-    #[serde(default)]
-    modes: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    approval_mode: Option<String>,
-    #[serde(default)]
-    worktree: bool,
-}
-
-impl<'de> Deserialize<'de> for ProjectDefaults {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = RawProjectDefaults::deserialize(deserializer)?;
-        let mut models = raw.models;
-        let mut efforts = raw.efforts;
-        if let Some(legacy) = raw.model_id.map(|id| id.trim().to_owned()).filter(|id| !id.is_empty()) {
-            if !models.contains_key(crate::providers::ProviderId::shared_child().as_str())
-                && !looks_foreign_to_muse(&legacy)
-            {
-                models.insert(crate::providers::ProviderId::shared_child().as_str().to_owned(), legacy);
-            }
-        }
-        if let Some(legacy) = raw.effort.map(|id| id.trim().to_owned()).filter(|id| !id.is_empty()) {
-            if !efforts.contains_key(crate::providers::ProviderId::shared_child().as_str()) {
-                efforts.insert(crate::providers::ProviderId::shared_child().as_str().to_owned(), legacy);
-            }
-        }
-        // One mode for every provider (before 5.5): it becomes each
-        // registered provider's own entry where that provider declares the
-        // mode, unless the file already keys one for it.
-        let mut modes: std::collections::BTreeMap<String, String> =
-            raw.modes.into_iter().filter(|(_, name)| parse_mode(name).is_some()).collect();
-        if let Some(legacy) = raw.approval_mode.as_deref().and_then(parse_mode) {
-            for id in crate::providers::ProviderId::all() {
-                if id.descriptor().mode(legacy).is_some() {
-                    modes.entry(id.defaults_key().to_owned()).or_insert_with(|| mode_name(legacy).to_owned());
-                }
-            }
-        }
-        Ok(Self { models, efforts, modes, worktree: raw.worktree })
-    }
-}
-
-/// Whether `id` is obviously another lane's model, never a muse one: the
-/// Codex `gpt-*` family and the `claude-*` aliases. Anything else migrates
-/// onto the `muse` entry, and the muse start path drops whatever its own
-/// cached catalog does not list (see [`muse_start_model`]).
-fn looks_foreign_to_muse(id: &str) -> bool {
-    let lower = id.to_lowercase();
-    lower.starts_with("gpt-") || lower.starts_with("codex") || lower.starts_with("claude-")
-}
 
 impl ProjectDefaults {
     /// This provider's stored model, if any. Empty spellings read as no
@@ -274,8 +206,7 @@ fn now_secs() -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Projects {
-    /// The schema version; files that predate it still read.
-    #[serde(default = "default_version")]
+    /// The schema version.
     pub version: u32,
     /// The current project: the open session's project, else the last used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,24 +243,8 @@ fn is_default_picks(picks: &ProjectDefaults) -> bool {
     *picks == ProjectDefaults::default()
 }
 
-/// The adoptions' one writer ([`crate::store::JsonStore`]), with the
-/// version hook.
-static STORE: crate::store::JsonStore<Projects> =
-    crate::store::JsonStore::new("projects.json").with_migration(migrate);
-
-/// The version hook: a file older than [`VERSION`] is brought forward here
-/// before it is read. Files without the field (version 0) share version
-/// 1's layout, so today this only stamps the version; the next schema
-/// change adds its step here rather than in a scattered default.
-fn migrate(mut value: serde_json::Value) -> serde_json::Value {
-    if let Some(fields) = value.as_object_mut() {
-        let stored = fields.get("version").and_then(serde_json::Value::as_u64).unwrap_or(0);
-        if stored < u64::from(VERSION) {
-            fields.insert("version".into(), VERSION.into());
-        }
-    }
-    value
-}
+/// Adopted projects and their provider defaults.
+static STORE: crate::store::JsonStore<Projects> = crate::store::JsonStore::new("projects.json");
 
 /// Read the store. Blocking; call it off the UI thread.
 pub fn read() -> Projects {
@@ -918,30 +833,14 @@ mod tests {
         }
     }
 
-    /// The one mode a pre-5.5 file kept for every provider becomes each
-    /// declaring provider's own (nothing lost), a keyed entry already there
-    /// wins, and a pick on one provider never moves another's.
     #[test]
-    fn the_legacy_mode_migrates_to_every_provider_that_declares_it() {
+    fn provider_mode_picks_are_independent() {
         use aui_protocol::PermissionMode;
-        let migrated: ProjectDefaults = serde_json::from_value(
-            serde_json::json!({"approvalMode": "allowAll", "modes": {"codex": "denyUnmatched"}}),
-        )
-        .expect("defaults read");
-        for id in crate::providers::ProviderId::all() {
-            let expected = if id.as_str() == "codex" {
-                Some(PermissionMode::DenyUnmatched)
-            } else if id.descriptor().mode(PermissionMode::AllowAll).is_some() {
-                Some(PermissionMode::AllowAll)
-            } else {
-                None
-            };
-            assert_eq!(migrated.mode_for(id.as_str()), expected, "{}", id.as_str());
-        }
-        let mut picks = migrated.clone();
+        let mut picks = ProjectDefaults::default();
+        picks.note_mode("codex", PermissionMode::DenyUnmatched);
         picks.note_mode("claude-code", PermissionMode::PromptUnmatched);
         assert_eq!(picks.mode_for("claude-code"), Some(PermissionMode::PromptUnmatched));
-        assert_eq!(picks.mode_for("muse"), migrated.mode_for("muse"), "a pick on one provider moves no other");
+        assert_eq!(picks.mode_for("muse"), None, "a pick on one provider moves no other");
         assert_eq!(picks.mode_for("codex"), Some(PermissionMode::DenyUnmatched));
     }
 
@@ -1331,8 +1230,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_model_id_loads_as_the_muse_default_and_round_trips() {
-        // A pre-keying store: one project with a lone `modelId` + `effort`.
+    fn keyed_model_defaults_round_trip() {
         let text = serde_json::json!({
             "version": 1,
             "current": null,
@@ -1345,8 +1243,8 @@ mod tests {
                 "addedAt": "2026-09-13T10:00:00Z",
                 "lastOpenedAt": "2026-09-13T10:00:00Z",
                 "defaults": {
-                    "modelId": "muse-spark-1.3",
-                    "effort": "high",
+                    "models": {"muse": "muse-spark-1.3"},
+                    "efforts": {"muse": "high"},
                 },
             }],
         });
@@ -1362,20 +1260,6 @@ mod tests {
         assert!(written.get("modelId").is_none(), "the legacy spelling is never rewritten");
         let again: Projects = serde_json::from_value(back).expect("rewritten store loads");
         assert_eq!(again, projects);
-        // A foreign `modelId` is not kept for muse at all.
-        let text = serde_json::json!({
-            "version": 1,
-            "projects": [{
-                "id": "bbb",
-                "root": "/work/b",
-                "name": "b",
-                "defaults": { "modelId": "gpt-6-astra" },
-            }],
-        });
-        let projects: Projects = serde_json::from_value(text).expect("foreign modelId loads");
-        let defaults = &projects.projects.iter().find(|p| p.id == "bbb").expect("bbb").defaults;
-        assert_eq!(defaults.model_for("muse"), None);
-        assert_eq!(defaults.model_for("codex"), None);
     }
 
     /// Two adoptions on disk, one whose root is gone: the store keeps both,
