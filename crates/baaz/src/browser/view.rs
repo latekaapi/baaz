@@ -80,7 +80,7 @@ pub(crate) struct BrowserView {
     pub shot_pending: HashSet<String>,
     /// The tab model: tabs per session and per Space, persisted.
     pub tabs: Tabs,
-    /// Whether [`Tabs`] has been loaded and migrated yet. Lazy: the
+    /// Whether [`Tabs`] has been loaded yet. Lazy: the
     /// registry is built before the session facts are read, so the first
     /// browser use loads.
     pub tabs_loaded: bool,

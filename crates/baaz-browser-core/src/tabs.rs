@@ -1,18 +1,13 @@
 //! Browser tabs: the pure tab model (B2a-H1). No gpui types here.
 //!
-//! A tab belongs to a **space** (the browser's own: Personal, Work; older
-//! project-filed tabs moved into folders, see [`Tabs::ensure_spaces`]) and
+//! A tab belongs to a **space** (Personal or another browser space) and
 //! to an **owner**: the person, or one session. In Sessions mode the right
 //! pane shows the active session's page; Browse mode shows the space's person
 //! tabs plus one task folder per session that owns tabs.
 //!
 //! [`Tabs`] is ordered (the strip order), tracks each owner's active tab,
 //! and keeps the last 20 closed tabs for reopen. It serialises to
-//! `$BAAZ_STATE_DIR/Browser/tabs.json` through [`crate::store`]; on load,
-//! [`Tabs::migrate_from_overrides`] gives every session with a stored
-//! `RightState.browser_url` and no tabs yet one session tab with that URL,
-//! so older builds' restore survives the upgrade — and the session's active
-//! tab keeps writing `browser_url`, so older builds still restore too.
+//! `$BAAZ_STATE_DIR/Browser/tabs.json` through [`crate::store`].
 
 use std::collections::HashMap;
 
@@ -52,12 +47,7 @@ pub fn active_key(owner: &Owner, space: Option<&str>) -> String {
 pub struct Tab {
     /// Stable identity, from [`Tabs::next_id`].
     pub id: TabId,
-    /// The Space this tab belongs to (a [`Space`] id). `None` only in an
-    /// older file, before [`Tabs::ensure_spaces`] — which also moved the
-    /// project ids older builds kept here into folders — or for a session's
-    /// tab its migration opened with the session's project
-    /// ([`Tabs::migrate_from_overrides`]); a session's tabs show in every
-    /// Space, so nothing reads that value as a Space.
+    /// The space this tab belongs to. Session tabs are visible across spaces.
     pub space: Option<String>,
     /// The person, or one session.
     pub owner: Owner,
@@ -121,7 +111,7 @@ fn folder_open_default() -> bool {
     true
 }
 
-/// The first space's id: every person tab lands here on migration.
+/// The first browser space.
 pub const PERSONAL: &str = "personal";
 
 /// How many closed tabs [`Tabs::closed`] keeps for reopen.
@@ -149,13 +139,7 @@ pub struct Tabs {
     /// Recently closed tabs, oldest first, capped at [`CLOSED_CAP`].
     #[serde(default)]
     pub closed: Vec<Tab>,
-    /// Session ids whose `browser_url` migration already ran: the
-    /// migration runs only once per session, so a closed last tab never
-    /// resurrects from a stale `browser_url`.
-    #[serde(default)]
-    pub migrated: Vec<String>,
-    /// The browser's spaces, in chip order. Empty until
-    /// [`Tabs::ensure_spaces`] migrates an older file.
+    /// Browser spaces in chip order.
     #[serde(default)]
     pub spaces: Vec<Space>,
     /// The space Browse shows.
@@ -185,7 +169,6 @@ impl PartialEq for Tabs {
             && self.active == other.active
             && self.next_id == other.next_id
             && self.closed == other.closed
-            && self.migrated == other.migrated
             && self.spaces == other.spaces
             && self.current_space == other.current_space
             && self.folders == other.folders
@@ -601,13 +584,8 @@ impl Tabs {
     /// Give every session with a stored `browser_url` and no tabs yet one
     /// session tab with that URL (its `space` is the session's project, as
     /// the older file had it; a session's tabs show in every Space).
-    /// Give an older file its spaces (owner decision 2026-10-11): one space,
-    /// "Personal", becomes current; every person tab moves into it, and the
-    /// tabs that belonged to a project go into a folder named after that
-    /// project (`project_name` resolves the id; unknown ids keep the id).
-    /// Each project's remembered active tab carries over as Personal's when
-    /// Personal has none yet. Answers whether anything changed; idempotent.
-    pub fn ensure_spaces(&mut self, project_name: impl Fn(&str) -> Option<String>) -> bool {
+    /// Create the initial Personal space or repair an invalid current selection.
+    pub fn ensure_spaces(&mut self) -> bool {
         if !self.spaces.is_empty() {
             if !self.spaces.iter().any(|space| space.id == self.current_space) {
                 self.current_space = self.spaces[0].id.clone();
@@ -617,31 +595,6 @@ impl Tabs {
         }
         self.spaces.push(Space { id: PERSONAL.to_owned(), name: "Personal".to_owned(), own_signins: false });
         self.current_space = PERSONAL.to_owned();
-        let mut folder_of: HashMap<String, String> = HashMap::new();
-        let mut moved_active: Option<TabId> = None;
-        let projects: Vec<Option<String>> =
-            self.tabs.iter().filter(|tab| tab.owner == Owner::Person).map(|tab| tab.space.clone()).collect();
-        for project in projects.iter().flatten() {
-            if folder_of.contains_key(project) {
-                continue;
-            }
-            let id = self.next_group_id("folder");
-            let name = project_name(project).unwrap_or_else(|| project.clone());
-            self.folders.push(Folder { id: id.clone(), space: PERSONAL.to_owned(), name, open: true });
-            folder_of.insert(project.clone(), id);
-        }
-        for tab in self.tabs.iter_mut().filter(|tab| tab.owner == Owner::Person) {
-            let old_key = active_key(&Owner::Person, tab.space.as_deref());
-            if moved_active.is_none() && self.active.get(&old_key) == Some(&tab.id) {
-                moved_active = Some(tab.id);
-            }
-            tab.folder = tab.space.as_ref().and_then(|project| folder_of.get(project).cloned());
-            tab.space = Some(PERSONAL.to_owned());
-        }
-        self.active.retain(|key, _| !key.starts_with("person:"));
-        if let Some(id) = moved_active {
-            self.active.insert(active_key(&Owner::Person, Some(PERSONAL)), id);
-        }
         self.bump();
         true
     }
@@ -780,39 +733,6 @@ impl Tabs {
         Some(held)
     }
 
-    /// Answers whether any tab was created; the caller persists on true.
-    /// Each session migrates only once ([`Tabs::migrated`]): a session
-    /// whose last tab closed stays closed instead of resurrecting from a
-    /// stale `browser_url`.
-    pub fn migrate_from_overrides(
-        &mut self,
-        overrides: &crate::sessions::Overrides,
-    ) -> bool {
-        let mut made = false;
-        let mut sessions: Vec<(String, Option<String>, String)> = overrides
-            .iter()
-            .filter_map(|(id, meta)| {
-                meta.right
-                    .as_ref()
-                    .and_then(|right| right.browser_url.clone())
-                    .map(|url| (id.clone(), meta.project.clone(), url))
-            })
-            .collect();
-        sessions.sort();
-        for (session, project, url) in sessions {
-            if self.migrated.contains(&session) {
-                continue;
-            }
-            self.migrated.push(session.clone());
-            let owner = Owner::Session(session);
-            if self.tabs.iter().any(|tab| tab.owner == owner) {
-                continue;
-            }
-            self.open(project, owner, &url, None);
-            made = true;
-        }
-        made
-    }
 }
 
 /// `$BAAZ_STATE_DIR/Browser/tabs.json`: the tab model's home. The `Browser`
@@ -850,7 +770,7 @@ pub fn write(tabs: &Tabs) {
 }
 
 /// Read the store like every store read — a missing file is an empty model
-/// and migration refills it; an unparseable one is set aside and its `.bak`
+/// and an unparseable one is set aside and its `.bak`
 /// read instead ([`crate::store::read_json`]). Under
 /// `BAAZ_DETERMINISTIC=1` the store is never read: captures boot an empty
 /// model. Repairs `next_id` past every id the file holds (live and
@@ -877,24 +797,7 @@ pub fn load() -> Tabs {
     for tab in &mut tabs.tabs {
         tab.last_shown = Some(now);
     }
-    forget_devtools_pages(&mut tabs);
     tabs
-}
-
-/// Tabs the DevTools front end took over before its browser was kept apart
-/// (aui-cef `foreign`, owner screenshot 2026-10-11) stored `devtools://` as
-/// their address: reopened, that is a disconnected DevTools page. They come
-/// back as blank tabs (the page they held was overwritten), and closed ones
-/// are forgotten.
-fn forget_devtools_pages(tabs: &mut Tabs) {
-    for tab in &mut tabs.tabs {
-        if tab.url.starts_with("devtools:") {
-            tab.url = BLANK.to_owned();
-            tab.title = String::new();
-            tab.favicon = None;
-        }
-    }
-    tabs.closed.retain(|tab| !tab.url.starts_with("devtools:"));
 }
 
 /// Now, as ms since the epoch: the clock behind `last_shown`, download rates
@@ -1014,9 +917,6 @@ mod tests {
         Owner::Session(id.to_owned())
     }
 
-    /// Owner screenshot 2026-10-11: a tab DevTools took over stored the
-    /// front end's address; reopened it was a dead DevTools page. Loading
-    /// turns it back into a blank tab and forgets closed ones.
     #[test]
     fn a_spared_page_is_looked_at_once_a_minute_not_without_end() {
         let timeout = super::discard_timeout_secs() * 1000;
@@ -1024,23 +924,6 @@ mod tests {
         assert_eq!(super::discard_wait(10 + timeout + 1_000, 10), 60_000);
         assert_eq!(super::discard_wait(10 + timeout * 9, 10), 60_000);
     }
-
-    #[test]
-    fn loading_forgets_devtools_pages() {
-        let mut model = tabs();
-        let hijacked = model.open(None, Owner::Person, "devtools://devtools/bundled/devtools_app.html", None);
-        let page = model.open(None, Owner::Person, "https://a.example/", None);
-        model.tabs.iter_mut().find(|tab| tab.id == hijacked).expect("tab").title = "DevTools - a.example/".to_owned();
-        let mut closed = model.get(page).expect("tab").clone();
-        closed.url = "devtools://devtools/x".to_owned();
-        model.closed.push(closed);
-        forget_devtools_pages(&mut model);
-        let tab = model.get(hijacked).expect("the tab stays");
-        assert_eq!((tab.url.as_str(), tab.title.as_str()), (BLANK, ""));
-        assert_eq!(model.get(page).expect("tab").url, "https://a.example/", "real pages untouched");
-        assert!(model.closed.is_empty(), "closed DevTools pages are forgotten");
-    }
-
     #[test]
     fn opening_selects_and_appends_in_order() {
         let mut model = tabs();
@@ -1299,33 +1182,6 @@ mod tests {
     }
 
     #[test]
-    fn migration_gives_each_stored_url_one_session_tab() {
-        let _guard = crate::store::test_env_lock();
-        let mut model = tabs();
-        let mut overrides = crate::sessions::Overrides::new();
-        overrides.insert(
-            "s-1".into(),
-            crate::sessions::SessionMeta {
-                project: Some("p1".into()),
-                right: Some(crate::sessions::RightState {
-                    browser_url: Some("https://a.example/".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-        overrides.insert("s-2".into(), crate::sessions::SessionMeta::default());
-        assert!(model.migrate_from_overrides(&overrides));
-        let owned = model.tabs_of(&session("s-1"));
-        assert_eq!(owned.len(), 1);
-        assert_eq!(owned[0].url, "https://a.example/");
-        assert_eq!(owned[0].space.as_deref(), Some("p1"));
-        // A second load migrates nothing: the session has a tab now.
-        assert!(!model.migrate_from_overrides(&overrides));
-        assert_eq!(model.tabs_of(&session("s-1")).len(), 1);
-    }
-
-    #[test]
     fn tabs_round_trip_through_json() {
         let _guard = crate::store::test_env_lock();
         let old = std::env::var_os("BAAZ_STATE_DIR");
@@ -1465,71 +1321,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn migration_runs_only_once_per_session() {
-        let _guard = crate::store::test_env_lock();
-        let mut model = tabs();
-        let mut overrides = crate::sessions::Overrides::new();
-        overrides.insert(
-            "s-1".into(),
-            crate::sessions::SessionMeta {
-                project: Some("p1".into()),
-                right: Some(crate::sessions::RightState {
-                    browser_url: Some("https://a.example/".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-        assert!(model.migrate_from_overrides(&overrides));
-        assert_eq!(model.tabs_of(&session("s-1")).len(), 1);
-        // The session's last tab closes …
-        let id = model.tabs_of(&session("s-1"))[0].id;
-        assert!(model.activate(id));
-        assert_eq!(model.close(id), None);
-        // … and the stale browser_url migrates nothing: the tab stays dead.
-        assert!(!model.migrate_from_overrides(&overrides));
-        assert!(model.tabs_of(&session("s-1")).is_empty());
-    }
     fn names(model: &Tabs, space: &str) -> Vec<String> {
         model.folders_in(space).iter().map(|f| f.name.clone()).collect()
     }
 
     #[test]
-    fn ensure_spaces_migrates_person_tabs_into_personal_and_is_idempotent() {
+    fn ensure_spaces_initializes_personal_once() {
         let mut model = tabs();
-        let a = model.open(Some("p1".into()), Owner::Person, "https://a.example/", None);
-        let b = model.open(Some("p1".into()), Owner::Person, "https://b.example/", None);
-        let c = model.open(Some("p2".into()), Owner::Person, "https://c.example/", None);
-        let d = model.open(None, Owner::Person, "https://d.example/", None);
-        let s = model.open(Some("p1".into()), session("s"), "https://s.example/", None);
-        assert!(model.activate(a));
-        let session_before = model.get(s).cloned().unwrap();
-        assert!(model.ensure_spaces(|id| Some(format!("Name {id}"))));
+        assert!(model.ensure_spaces());
         assert_eq!(model.spaces.len(), 1);
         assert_eq!(model.spaces[0].id, PERSONAL);
         assert_eq!(model.spaces[0].name, "Personal");
         assert_eq!(model.current_space, PERSONAL);
-        assert_eq!(names(&model, PERSONAL), vec!["Name p1", "Name p2"]);
-        let f1 = model.folders.iter().find(|f| f.name == "Name p1").unwrap().id.clone();
-        let f2 = model.folders.iter().find(|f| f.name == "Name p2").unwrap().id.clone();
-        assert_eq!(model.get(a).unwrap().folder.as_deref(), Some(f1.as_str()));
-        assert_eq!(model.get(b).unwrap().folder.as_deref(), Some(f1.as_str()));
-        assert_eq!(model.get(c).unwrap().folder.as_deref(), Some(f2.as_str()));
-        assert_eq!(model.get(d).unwrap().folder, None);
-        for id in [a, b, c, d] {
-            assert_eq!(model.get(id).unwrap().space.as_deref(), Some("personal"));
-        }
-        assert_eq!(model.get(s).unwrap(), &session_before);
-        assert_eq!(model.active_of(&Owner::Person, Some(PERSONAL)), Some(a));
         let snapshot = model.clone();
-        assert!(!model.ensure_spaces(|id| Some(format!("Other {id}"))));
+        assert!(!model.ensure_spaces());
         assert_eq!(model, snapshot);
     }
 
     fn with_space() -> Tabs {
         let mut model = tabs();
-        model.ensure_spaces(|_| None);
+        model.ensure_spaces();
         model
     }
 

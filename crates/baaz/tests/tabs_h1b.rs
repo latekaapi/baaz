@@ -71,7 +71,7 @@ fn close_and_discard_unregister_the_agent_page() {
 }
 
 /// A closed session tab never resurrects: the last close clears the stored
-/// `browser_url`, and the migration runs only once per session.
+/// URL.
 #[test]
 fn a_closed_last_tab_never_resurrects() {
     let body = browser_source();
@@ -80,10 +80,6 @@ fn a_closed_last_tab_never_resurrects() {
         "the last close forgets the session's stored browser_url"
     );
     let tabs = source("browser/tabs.rs");
-    assert!(
-        tabs.contains("pub migrated: Vec<String>"),
-        "migrated session ids persist in tabs.json"
-    );
     assert!(
         tabs.contains("tabs.next_id = tabs.next_id.max(max + 1);"),
         "load repairs next_id past every stored tab"

@@ -80,24 +80,14 @@ impl Harness {
         self.browser.read(cx).tab_owner_for_key(&self.browser_key(cx))
     }
 
-    /// Load the tab model on first use and migrate older restores: every
-    /// session with a stored `browser_url` and no tabs yet gets one
-    /// session tab with that URL. Persists when either step changed the
-    /// model.
+    /// Load the browser model and ensure it has a current space.
     pub(crate) fn ensure_tabs_loaded(&mut self, cx: &mut gpui::App) {
         if self.browser.read(cx).tabs_loaded {
             return;
         }
         self.browser.update(cx, |browser, _| browser.tabs_loaded = true);
         self.browser.update(cx, |browser, _| browser.tabs = tabs::load());
-        let list = self.session_list.clone();
-        let mut changed = self.browser.update(cx, |browser, cx| browser.tabs.migrate_from_overrides(&list.read(cx).overrides));
-        // Spaces are the browser's own (docs/27 v2): an older file's
-        // per-project person tabs become Personal's folders, once.
-        self.browser.update(cx, |browser, cx| {
-            let projects = &list.read(cx).projects;
-            changed |= browser.tabs.ensure_spaces(|id| projects.projects.iter().find(|p| p.id == id).map(|p| p.name.clone()))
-        });
+        let changed = self.browser.update(cx, |browser, _| browser.tabs.ensure_spaces());
         if changed {
             self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         }
@@ -422,9 +412,7 @@ impl Harness {
     /// picks the neighbour to activate and the agent tools follow it (or
     /// lose the session's page when none is left). Closing a background
     /// tab rebuilds and re-registers nothing. A session's last tab also
-    /// clears its stored `browser_url`, so the tab never resurrects from
-    /// the old restore — and the migration runs only once per session, so
-    /// it stays closed.
+    /// clears its stored URL.
     pub(crate) fn close_tab(
         &mut self,
         key: &str,
@@ -590,8 +578,7 @@ impl BrowserView {
     }
 
     /// The browser space Browse shows: person tabs are keyed by it, never by
-    /// the project (docs/27 §4.2). Before the tab file loads (or in a test
-    /// that skips the migration) it reads as Personal.
+    /// the project. Before the tab file loads it reads as Personal.
     pub(crate) fn browse_space(&self) -> Option<String> {
         let current = &self.tabs.current_space;
         Some(if current.is_empty() { tabs::PERSONAL.to_owned() } else { current.clone() })

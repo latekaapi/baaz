@@ -26,4 +26,4 @@ pub mod tabs;
 
 // The core's modules and logging macro, under the `crate::` paths these
 // modules named when they lived in the app.
-use baaz_core::{baaz_log, runtime, sessions, store};
+use baaz_core::{baaz_log, runtime, store};

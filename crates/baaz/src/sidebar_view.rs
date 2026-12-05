@@ -3522,7 +3522,7 @@ mod tests {
             baaz.update(cx, |h, cx| {
                 crate::layout::Layout::stage(cx, |layout| layout.mode = crate::layout::Mode::Browse);
                 h.browser.update(cx, |browser, _| browser.tabs_loaded = true);
-                h.browser.update(cx, |browser, _| browser.tabs.ensure_spaces(|_| None));
+                h.browser.update(cx, |browser, _| browser.tabs.ensure_spaces());
                 let space = h.browser.read(cx).browse_space();
                 let folder = h.browser.update(cx, |bv, _| bv.tabs.add_folder(crate::browser::tabs::PERSONAL, "Reading"));
                 let filed = h.browser.update(cx, |browser, _| browser.tabs.open(space.clone(), Owner::Person, "https://filed.example/", None));
@@ -3568,7 +3568,7 @@ mod tests {
         });
         h.invalidate_list(cx);
         h.browser.update(cx, |browser, _| browser.tabs_loaded = true);
-        h.browser.update(cx, |browser, _| browser.tabs.ensure_spaces(|_| None));
+        h.browser.update(cx, |browser, _| browser.tabs.ensure_spaces());
     }
 
     /// docs/82 8.4: Browse's footer says how many sessions wait and names
