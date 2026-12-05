@@ -339,9 +339,6 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     schema::migrate(&mut conn)?;
     if let Some(state_dir) = path.parent() {
         json_import::run_once(&mut conn, state_dir)?;
-        // docs/90 9.1: once, the Muse sessions the old rule showed get
-        // their record, and the mirror of Muse's store goes.
-        listing::adopt_shown(&mut conn)?;
     }
     if on_disk {
         integrity::refresh_rolling_backup(&conn, path);
