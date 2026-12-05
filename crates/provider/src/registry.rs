@@ -607,7 +607,7 @@ mod tests {
     static PLAIN: ProviderDescriptor = ProviderDescriptor {
         key: "plain",
         label: "Plain",
-        icon: ProviderId::Pi,
+        icon: ProviderId::Acp,
         binaries: &["plain"],
         env_overrides: &[],
         install_command: None,
