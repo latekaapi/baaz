@@ -82,7 +82,7 @@ See `docs/06-billing.md` for the full picture.
 | `BAAZ_HOVER_TRACE=1` | Hover-card diagnosis tracing to stderr (`baaz-hover:` lines for the row report, `note_row_hover`, the delay timer, card-builder result changes, and the rows' GPUI hover state at most once per second). Off by default and cheap when off. |
 | `BAAZ_FRAME_STATS=1` | Records per-frame render timing (see `--bench` and `docs/02-app.md`). |
 | `BAAZ_FRAME_TRACE=1` | Traces the normal window's paint cadence to `$BAAZ_STATE_DIR/frame-trace.log`, so a scripted gesture on `--replay` becomes a measurement (`scripts/frame-trace.py`). |
-| `BAAZ_DETERMINISTIC=1` | Freezes anything that would otherwise vary run to run (relative timestamps, etc.), so a `--screenshot` capture is byte-identical across runs. Used throughout `scripts/captures.sh`. |
+| `BAAZ_DETERMINISTIC=1` | Freezes anything that would otherwise vary run to run (relative timestamps, etc.), so a `--screenshot` capture is byte-identical across runs. Every `scripts/uiprobe.py` capture sets it. |
 
 ## The scripting surface: `--replay`, `--steps`, `--screenshot`
 
@@ -142,7 +142,7 @@ BAAZ_STATE_DIR="$(mktemp -d)" cargo run -p baaz -- \
   it.
 
 See `docs/03-composer.md` and `docs/04-approvals.md` for the full step-verb
-tables, and `scripts/captures.sh` for the capture set this project's own
+tables, and `scripts/uiprobe.py` for the capture set this project's own
 docs and tests are built from. Two transcript verbs hold a highlight for a
 screenshot without touching the pointer: `select-text:<turn>:<from>-<to>`
 (the turn's first paragraph, byte offsets clamped to it) and

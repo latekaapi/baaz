@@ -7,7 +7,7 @@
 # shot is a `--replay` of a fixture, so the whole set costs nothing: no
 # server, no turn. `BAAZ_SHOT_NATIVE=1` keeps the display's own pixels
 # rather than downsampling to logical ones, so the images stay crisp on a
-# retina screen — the regression suite in `scripts/captures.sh` does the
+# retina screen — the regression captures in `scripts/uiprobe.py` do the
 # opposite, because logical pixels are what make two machines agree.
 #
 # The account row reads "Replay" in every one of them. That is what a
