@@ -1169,8 +1169,8 @@ fn complete(tier: &Tier) -> bool {
 /// meter; [`Tier::status_lines`] prints the true number.
 ///
 /// `observed_at_ms` is not consulted here: this builder trusts its input,
-/// and currency is the callers' job. [`probe_primary`] and
-/// [`tier_from_changed_current`] admit only observations made after the
+/// and currency is the callers' job. [`probe_primary_confirmed`] and
+/// [`tier_from_report_current`] admit only observations made after the
 /// current credential was installed ([`observation_is_current`]), because the
 /// wire carries no account or credential identity and the host serves its
 /// last observation across a sign-out and sign-in on the same connection. A
@@ -1250,26 +1250,6 @@ fn restore_known_plan(tier: &mut Tier, raw_tier: &str, auth_mtime_secs: Option<u
     }
 }
 
-/// One `usage/read` result object → the tier it names, or `None` when the
-/// host has observed nothing (the `{}` case: the `usage` key absent, never
-/// `null`) or the result does not decode.
-///
-/// `None` is **not** [`Tier::Unavailable`]: it is "not known yet", and the
-/// caller falls through to the pty fallback ([`probe`]) rather than settling
-/// for unknown.
-#[cfg(any(test, feature = "test-support"))]
-pub fn tier_from_read_value(value: &serde_json::Value) -> Option<Tier> {
-    provider_muse::usage::report_from_read(value).and_then(|report| tier_from_report(&report))
-}
-
-/// One `usage/changed` notification's params → the tier it names, or `None`
-/// when the params do not decode. A malformed frame never clears a known
-/// tier: the caller keeps what it had.
-#[cfg(any(test, feature = "test-support"))]
-pub fn tier_from_changed(params: &serde_json::Value) -> Option<Tier> {
-    provider_muse::usage::report_from_changed(params).and_then(|report| tier_from_report(&report))
-}
-
 /// One usage reading → the tier it names, when the observation belongs to
 /// the credential now installed.
 ///
@@ -1286,12 +1266,6 @@ pub fn tier_from_report_current(report: &UsageReport, auth_mtime_secs: Option<u6
     let mut tier = tier_from_report(report)?;
     restore_known_plan(&mut tier, report.plan.as_deref().unwrap_or_default(), auth_mtime_secs);
     Some(tier)
-}
-
-/// [`tier_from_report_current`] over `usage/changed` params, for tests.
-#[cfg(any(test, feature = "test-support"))]
-pub fn tier_from_changed_current(params: &serde_json::Value, auth_mtime_secs: Option<u64>) -> Option<Tier> {
-    tier_from_report_current(&provider_muse::usage::report_from_changed(params)?, auth_mtime_secs)
 }
 
 /// Whether a reading belongs to the credential now installed
@@ -1346,13 +1320,6 @@ pub fn report_names_plan(report: &UsageReport) -> bool {
     report.plan.as_deref().is_some_and(is_human_plan_name)
 }
 
-/// [`report_names_plan`] over a wire value (`usage/changed` params or a
-/// `usage/read` result), for tests.
-#[cfg(any(test, feature = "test-support"))]
-pub fn wire_names_plan(value: &serde_json::Value) -> bool {
-    wire_report(value).is_some_and(|report| report_names_plan(&report))
-}
-
 /// Whether a usage observation may become the tier, given the tier `held`
 /// now.
 ///
@@ -1368,25 +1335,6 @@ pub fn wire_names_plan(value: &serde_json::Value) -> bool {
 /// still settles the kind, as it always did.
 pub fn report_settles_kind(report: &UsageReport, held: Option<&Tier>) -> bool {
     report_names_plan(report) || matches!(held, Some(Tier::Subscription { .. }))
-}
-
-/// [`report_settles_kind`] over a wire value, for tests.
-#[cfg(any(test, feature = "test-support"))]
-pub fn wire_settles_kind(value: &serde_json::Value, held: Option<&Tier>) -> bool {
-    wire_report(value).is_some_and(|report| report_settles_kind(&report, held))
-}
-
-/// A wire usage value — a `usage/read` result or `usage/changed` params —
-/// as the reading the hub would hand over.
-#[cfg(any(test, feature = "test-support"))]
-pub fn wire_report(value: &serde_json::Value) -> Option<UsageReport> {
-    provider_muse::usage::report_from_read(value).or_else(|| provider_muse::usage::report_from_changed(value))
-}
-
-/// [`tier_from_report_current`] over a `usage/read` result, for tests.
-#[cfg(any(test, feature = "test-support"))]
-pub fn tier_from_read_current(value: &serde_json::Value, auth_mtime_secs: Option<u64>) -> Option<Tier> {
-    tier_from_report_current(&provider_muse::usage::report_from_read(value)?, auth_mtime_secs)
 }
 
 /// Whether the tier carries usable numbers for the Muse usage snapshot: a
@@ -1410,32 +1358,6 @@ pub fn cached_probed_at() -> Option<u64> {
     cached.probed_at_secs
 }
 
-/// Decide the primary oracle's answer from an already-read `usage/read`
-/// result object.
-///
-/// Testable by construction: the wire read (`Command::ReadUsage`) and the
-/// scrape ([`probe`]) both live outside, so a test drives this directly with
-/// a fixed result object and a recording fallback — no live connection, no
-/// pseudo-terminal. A current observation ([`tier_from_read_current`])
-/// answers at once and the fallback never runs; anything else — no result
-/// (a read failure), no observation (the `{}` cold host), a stale one from a
-/// previous login, or no credential at all — runs the fallback, which stays
-/// the only oracle that can say pay-as-you-go.
-///
-/// Every error is a `String` that is safe to show: it names what went wrong,
-/// never what the terminal said.
-#[cfg(any(test, feature = "test-support"))]
-pub fn probe_primary(
-    read: Option<&serde_json::Value>,
-    auth_mtime_secs: Option<u64>,
-    fallback: impl FnOnce() -> Result<Tier, String>,
-) -> Result<Tier, String> {
-    if let Some(tier) = read.and_then(|value| tier_from_read_current(value, auth_mtime_secs)) {
-        return Ok(tier);
-    }
-    fallback()
-}
-
 /// How many extra PTY probes a provisional answer may cost: the first answer
 /// plus up to two more, each pair [`PAYG_CONFIRM_INTERVAL`] apart.
 pub const PAYG_CONFIRM_EXTRA_ATTEMPTS: usize = 2;
@@ -1457,8 +1379,19 @@ pub fn is_auth_fresh(auth_mtime_secs: Option<u64>, now_secs: u64) -> bool {
     }
 }
 
-/// [`probe_primary`] with a provisional pay-as-you-go: the card's
-/// pay-as-you-go answer is never trusted from a single probe, and neither is
+/// Decide the tier from an already-read usage reading, else the card.
+///
+/// Testable by construction: the wire read (`Command::ReadUsage`) and the
+/// scrape ([`probe`]) both live outside, so a test drives this directly with
+/// a fixed reading and a recording fallback — no live connection, no
+/// pseudo-terminal. A current reading that names its plan
+/// ([`tier_from_report_current`]) answers at once and the fallback never
+/// runs; anything else — no reading (a read failure or the `{}` cold host),
+/// a stale one from a previous login, or no credential at all — runs the
+/// fallback, which stays the only oracle that can say pay-as-you-go.
+///
+/// The card's pay-as-you-go answer is provisional: it is never trusted
+/// from a single probe, and neither is
 /// any card answer probed within [`AUTH_FRESH_WINDOW_SECS`] of a credential
 /// refresh. A provisional answer re-probes on the caller's thread — the app
 /// calls this on the background path, where it keeps the existing
@@ -2655,9 +2588,10 @@ mod tests {
     /// the status lines print the true number.
     #[test]
     fn usage_read_some_builds_the_subscription_verbatim() {
-        // Through the call site's own arm (`tier_from_read_value`, what the
-        // wire read feeds the probe): a helper pinned below the arm would
-        // keep passing with the arm reverted to `None`.
+        // Through what production runs: the hub's decode of the read, then
+        // the admitting arm (`tier_from_report_current`) the app calls — a
+        // helper pinned below the arm would keep passing with the arm
+        // reverted to `None`. The credential predates the observation.
         let result = serde_json::json!({
             "usage": {
                 "observedAtMs": 1_786_000_000_000u64,
@@ -2670,7 +2604,8 @@ mod tests {
                 },
             },
         });
-        let tier = tier_from_read_value(&result).expect("Some(usage) is an answer, not a fallback");
+        let report = provider_muse::usage::report_from_read(&result).expect("Some(usage) is a reading");
+        let tier = tier_from_report_current(&report, Some(1_785_999_000)).expect("Some(usage) is an answer, not a fallback");
         let Tier::Subscription { plan, current_pct, weekly_pct, resets, usage_unavailable } = &tier else {
             panic!("expected a subscription, got {tier:?}");
         };
@@ -2694,9 +2629,26 @@ mod tests {
     #[test]
     fn usage_read_empty_falls_through_to_the_fallback() {
         let cold: serde_json::Value = serde_json::json!({});
-        assert_eq!(tier_from_read_value(&cold), None, "the {{}} case falls through, it is not Unavailable");
-        // The reading the hub hands over says the same: nothing observed.
-        assert_eq!(provider_muse::usage::report_from_read(&cold), None);
+        // The reading the hub hands over: nothing observed.
+        let report = provider_muse::usage::report_from_read(&cold);
+        assert_eq!(report, None);
+        // ...so the decision falls through to the card rather than settling
+        // for unknown.
+        let mtime = 1_786_000_000u64;
+        let mut scraped = false;
+        let tier = probe_primary_confirmed(
+            report.as_ref(),
+            Some(mtime),
+            mtime + 3600,
+            || {
+                scraped = true;
+                Ok(test_subscription())
+            },
+            || {},
+        )
+        .expect("the fallback answers");
+        assert!(scraped, "the {{}} case falls through, it is not Unavailable");
+        assert_eq!(tier, test_subscription());
     }
 
     /// A `usage/changed` notification replaces an already-known tier in place
@@ -2717,7 +2669,10 @@ mod tests {
             "weekly": { "resetsAtMs": 1_786_012_200_000u64, "usedPercent": 9 },
             "window": { "resetsAtMs": 1_786_003_020_000u64, "usedPercent": 4, "windowDurationMins": 300 },
         });
-        let updated = tier_from_changed(&params).expect("a well-formed notification is an answer");
+        let mtime = Some(1_785_999_000);
+        let updated = provider_muse::usage::report_from_changed(&params)
+            .and_then(|report| tier_from_report_current(&report, mtime))
+            .expect("a well-formed notification is an answer");
         assert_ne!(updated, known, "the notification moves the tier it found");
         let Tier::Subscription { current_pct, weekly_pct, .. } = &updated else {
             panic!("expected a subscription, got {updated:?}");
@@ -2726,8 +2681,9 @@ mod tests {
         assert_eq!(*weekly_pct, Some(9));
         // A frame that does not decode keeps the known tier: the caller only
         // replaces on `Some`.
-        assert_eq!(tier_from_changed(&serde_json::json!({"tier": 7})), None);
-        assert_eq!(tier_from_changed(&serde_json::json!({})), None);
+        for malformed in [serde_json::json!({"tier": 7}), serde_json::json!({})] {
+            assert_eq!(provider_muse::usage::report_from_changed(&malformed).and_then(|report| tier_from_report_current(&report, mtime)), None);
+        }
     }
 
     /// The wire's reset clauses speak the card's register, in local time:
@@ -2743,7 +2699,8 @@ mod tests {
     }
 
     /// One `usage/read` result object with a chosen arrival stamp, for
-    /// driving the decision ([`probe_primary`]) without a live connection.
+    /// driving the decision ([`probe_primary_confirmed`]) without a live
+    /// connection.
     fn test_read(observed_at_ms: u64) -> serde_json::Value {
         serde_json::json!({
             "usage": {
@@ -2761,17 +2718,23 @@ mod tests {
 
     /// A fresh observation answers from the wire and the scrape never runs.
     ///
-    /// This drives the decision ([`probe_primary`]), not the pure builders
-    /// below it: deleting the primary-oracle path fails here first.
+    /// This drives the decision ([`probe_primary_confirmed`]), not the pure
+    /// builders below it: deleting the primary-oracle path fails here first.
     #[test]
     fn primary_fresh_observation_answers_without_the_scrape() {
         let mtime = 1_786_000_000u64;
         let read = test_read((mtime + 120) * 1000);
         let mut scraped = false;
-        let tier = probe_primary(Some(&read), Some(mtime), || {
-            scraped = true;
-            Ok(Tier::PayAsYouGo)
-        })
+        let tier = probe_primary_confirmed(
+            provider_muse::usage::report_from_read(&read).as_ref(),
+            Some(mtime),
+            mtime + 3600,
+            || {
+                scraped = true;
+                Ok(Tier::PayAsYouGo)
+            },
+            || {},
+        )
         .expect("a current observation is an answer, not a fallback");
         assert!(!scraped, "the fallback must not run when the wire answers");
         let Tier::Subscription { plan, current_pct, weekly_pct, .. } = &tier else {
@@ -2795,10 +2758,16 @@ mod tests {
         let mtime = 1_786_000_000u64;
         let read = test_read((mtime - 60) * 1000);
         let mut scraped = false;
-        let tier = probe_primary(Some(&read), Some(mtime), || {
-            scraped = true;
-            Ok(Tier::PayAsYouGo)
-        })
+        let tier = probe_primary_confirmed(
+            provider_muse::usage::report_from_read(&read).as_ref(),
+            Some(mtime),
+            mtime + 3600,
+            || {
+                scraped = true;
+                Ok(Tier::PayAsYouGo)
+            },
+            || {},
+        )
         .expect("the fallback answers");
         assert!(scraped, "a previous login's observation must not be trusted");
         assert_eq!(tier, Tier::PayAsYouGo);
@@ -2812,19 +2781,31 @@ mod tests {
         let mtime = 1_786_000_000u64;
         let mut scraped = false;
         let read = test_read(mtime * 1000 + 500);
-        let tier = probe_primary(Some(&read), Some(mtime), || {
-            scraped = true;
-            Ok(Tier::PayAsYouGo)
-        })
+        let tier = probe_primary_confirmed(
+            provider_muse::usage::report_from_read(&read).as_ref(),
+            Some(mtime),
+            mtime + 3600,
+            || {
+                scraped = true;
+                Ok(Tier::PayAsYouGo)
+            },
+            || {},
+        )
         .expect("the fallback answers");
         assert!(scraped, "same-second is not strictly newer, so it falls through");
         assert_eq!(tier, Tier::PayAsYouGo);
         let mut scraped = false;
         let read = test_read((mtime + 120) * 1000);
-        let tier = probe_primary(Some(&read), None, || {
-            scraped = true;
-            Ok(Tier::PayAsYouGo)
-        })
+        let tier = probe_primary_confirmed(
+            provider_muse::usage::report_from_read(&read).as_ref(),
+            None,
+            mtime + 3600,
+            || {
+                scraped = true;
+                Ok(Tier::PayAsYouGo)
+            },
+            || {},
+        )
         .expect("the fallback answers");
         assert!(scraped, "no credential trusts nothing");
         assert_eq!(tier, Tier::PayAsYouGo);
@@ -2834,10 +2815,16 @@ mod tests {
     #[test]
     fn primary_no_observation_falls_through_to_the_scrape() {
         let mut scraped = false;
-        let tier = probe_primary(None, Some(1_786_000_000), || {
-            scraped = true;
-            Ok(Tier::PayAsYouGo)
-        })
+        let tier = probe_primary_confirmed(
+            None,
+            Some(1_786_000_000),
+            1_786_003_600,
+            || {
+                scraped = true;
+                Ok(Tier::PayAsYouGo)
+            },
+            || {},
+        )
         .expect("the fallback answers");
         assert!(scraped, "nothing observed means the scrape decides");
         assert_eq!(tier, Tier::PayAsYouGo);
@@ -2855,9 +2842,10 @@ mod tests {
             "window": { "resetsAtMs": 1_786_003_020_000u64, "usedPercent": 4, "windowDurationMins": 300 },
         });
         // Decoding still works; admission is the gate.
-        assert!(tier_from_changed(&stale).is_some());
+        let stale = provider_muse::usage::report_from_changed(&stale).expect("a stale notification still decodes");
+        assert!(tier_from_report(&stale).is_some());
         assert_eq!(
-            tier_from_changed_current(&stale, Some(mtime)),
+            tier_from_report_current(&stale, Some(mtime)),
             None,
             "a previous login's notification must not update the tier"
         );
@@ -2867,14 +2855,15 @@ mod tests {
             "weekly": { "resetsAtMs": 1_786_012_200_000u64, "usedPercent": 9 },
             "window": { "resetsAtMs": 1_786_003_020_000u64, "usedPercent": 4, "windowDurationMins": 300 },
         });
-        let updated = tier_from_changed_current(&fresh, Some(mtime))
+        let fresh = provider_muse::usage::report_from_changed(&fresh).expect("a fresh notification decodes");
+        let updated = tier_from_report_current(&fresh, Some(mtime))
             .expect("a current notification is an answer");
         let Tier::Subscription { current_pct, weekly_pct, .. } = &updated else {
             panic!("expected a subscription, got {updated:?}");
         };
         assert_eq!(*current_pct, Some(4));
         assert_eq!(*weekly_pct, Some(9));
-        assert_eq!(tier_from_changed_current(&fresh, None), None, "no credential trusts nothing");
+        assert_eq!(tier_from_report_current(&fresh, None), None, "no credential trusts nothing");
     }
 
     /// A plan string fit to show names the plan in words. The wire (muse
@@ -2968,7 +2957,9 @@ mod tests {
             "weekly": { "resetsAtMs": 1_786_012_200_000u64, "usedPercent": 9 },
             "window": { "resetsAtMs": 1_786_003_020_000u64, "usedPercent": 4, "windowDurationMins": 300 },
         });
-        let tier = tier_from_changed_current(&params, Some(mtime)).expect("a current notification is an answer");
+        let tier = provider_muse::usage::report_from_changed(&params)
+            .and_then(|report| tier_from_report_current(&report, Some(mtime)))
+            .expect("a current notification is an answer");
         let Tier::Subscription { plan, current_pct, weekly_pct, .. } = &tier else {
             panic!("expected a subscription, got {tier:?}");
         };
@@ -3471,7 +3462,9 @@ mod tests {
                 "windowDurationMins": 300,
             },
         });
-        let tier = tier_from_changed_current(&changed, Some(mtime)).expect("a current wire read builds");
+        let tier = provider_muse::usage::report_from_changed(&changed)
+            .and_then(|report| tier_from_report_current(&report, Some(mtime)))
+            .expect("a current wire read builds");
         let Tier::Subscription { current_pct, weekly_pct, usage_unavailable, .. } = &tier else {
             panic!("expected a subscription, got {tier:?}");
         };
@@ -3515,7 +3508,7 @@ mod tests {
         let read = test_read((mtime + 60) * 1000);
         let calls = std::cell::Cell::new(0);
         let tier = probe_primary_confirmed(
-            wire_report(&read).as_ref(),
+            provider_muse::usage::report_from_read(&read).as_ref(),
             Some(mtime),
             mtime + 3600,
             scripted_probe(vec![Ok(Tier::PayAsYouGo)], &calls),
@@ -3535,7 +3528,7 @@ mod tests {
             },
         });
         assert!(
-            tier_from_changed_current(&changed, Some(mtime)).is_some(),
+            provider_muse::usage::report_from_changed(&changed).and_then(|report| tier_from_report_current(&report, Some(mtime))).is_some(),
             "a current usage/changed replaces a remembered pay-as-you-go"
         );
     }
@@ -3599,15 +3592,16 @@ mod usage_fraction_tests {
     /// never decides the kind; a reading naming its plan still does.
     #[test]
     fn a_numeric_wire_reading_never_decides_the_plan_kind() {
-        let numeric = wire_usage("27681631238169137");
-        let named = wire_usage("Muse Code High Usage");
-        assert!(!wire_settles_kind(&numeric, Some(&Tier::PayAsYouGo)), "never over a pay-as-you-go");
-        assert!(!wire_settles_kind(&numeric, None), "never over an unknown plan");
-        assert!(!wire_settles_kind(&numeric, Some(&Tier::Unavailable("x".into()))));
-        assert!(wire_settles_kind(&numeric, Some(&test_subscription())), "it refreshes a known subscription");
-        assert!(wire_settles_kind(&named, Some(&Tier::PayAsYouGo)), "a named plan still settles the kind");
-        let read = serde_json::json!({"usage": numeric});
-        assert!(!wire_names_plan(&read), "the usage/read shape too");
+        let numeric_wire = wire_usage("27681631238169137");
+        let numeric = provider_muse::usage::report_from_changed(&numeric_wire).expect("a numeric reading decodes");
+        let named = provider_muse::usage::report_from_changed(&wire_usage("Muse Code High Usage")).expect("a named reading decodes");
+        assert!(!report_settles_kind(&numeric, Some(&Tier::PayAsYouGo)), "never over a pay-as-you-go");
+        assert!(!report_settles_kind(&numeric, None), "never over an unknown plan");
+        assert!(!report_settles_kind(&numeric, Some(&Tier::Unavailable("x".into()))));
+        assert!(report_settles_kind(&numeric, Some(&test_subscription())), "it refreshes a known subscription");
+        assert!(report_settles_kind(&named, Some(&Tier::PayAsYouGo)), "a named plan still settles the kind");
+        let read = provider_muse::usage::report_from_read(&serde_json::json!({"usage": numeric_wire})).expect("the usage/read shape decodes");
+        assert!(!report_names_plan(&read), "the usage/read shape too");
     }
 
     /// The probe's wire arm answers only for a reading that names its plan:
@@ -3620,7 +3614,7 @@ mod usage_fraction_tests {
         read["usage"]["tier"] = serde_json::json!("27681631238169137");
         let calls = std::cell::Cell::new(0);
         let tier = probe_primary_confirmed(
-            wire_report(&read).as_ref(),
+            provider_muse::usage::report_from_read(&read).as_ref(),
             Some(mtime),
             mtime + 3600,
             scripted_probe(vec![Ok(Tier::PayAsYouGo), Ok(Tier::PayAsYouGo)], &calls),
