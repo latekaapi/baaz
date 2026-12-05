@@ -988,9 +988,6 @@ fn main() {
     // source, browser backend, capture hooks), decided once before anything
     // reads state.
     crate::runtime::install(crate::runtime::Runtime::new(crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some())));
-    // The product renamed (harness → Baaz) with its state directory: move the
-    // old default aside once, before anything reads state.
-    crate::store::migrate_legacy_support_dir();
     // Every `baaz_log!` line also lands in `<state dir>/logs/baaz.log`: a
     // Finder launch has no stderr anyone reads (the 2026-10-31 hang left
     // nothing behind).

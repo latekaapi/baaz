@@ -362,7 +362,7 @@ Delete, Upload, Sign in), then the Ask mode.
 
 `<S>` is `~/Library/Application Support/baaz`, or `BAAZ_STATE_DIR` when set.
 Unit tests and deterministic captures that set no dir use a per-process temp
-dir. `store::migrate_legacy_support_dir` moves the pre-rename directory once.
+dir.
 
 `baaz.db` (`crates/baaz-core/src/db/`, task 4.12) holds every fact Baaz keeps
 about a session: one `session` row per session keyed `(provider_key,
