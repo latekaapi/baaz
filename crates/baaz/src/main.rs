@@ -923,6 +923,13 @@ fn open_shell_window(args: &Args, cx: &mut App) -> (WindowHandle<Root>, crate::r
     (handle, capture)
 }
 
+fn prepare_state(dir: &std::path::Path) -> Option<PathBuf> {
+    baaz_core::state::prepare(dir).unwrap_or_else(|e| {
+        eprintln!("Cannot prepare state at {}: {e}", dir.display());
+        std::process::exit(1);
+    })
+}
+
 fn main() {
     // docs/85 12.2: Claude Code's PostToolUse hook runs as this binary,
     // once per tool call: answer and leave before anything else starts.
@@ -950,6 +957,9 @@ fn main() {
             Some("--perf-store") => {
                 let dir =
                     argv.next().map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("baaz-perf-store"));
+                if let Some(archive) = prepare_state(&dir) {
+                    eprintln!("kept previous state in {}", archive.display());
+                }
                 perf_budget::run(&dir);
                 return;
             }
@@ -987,10 +997,14 @@ fn main() {
     // source, browser backend, capture hooks), decided once before anything
     // reads state.
     crate::runtime::install(crate::runtime::Runtime::new(crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some())));
+    let archive = prepare_state(&crate::store::support_dir());
     // Every `baaz_log!` line also lands in `<state dir>/logs/baaz.log`: a
     // Finder launch has no stderr anyone reads (the 2026-10-31 hang left
     // nothing behind).
     crate::log::init_file_log(&crate::store::support_dir());
+    if let Some(archive) = archive {
+        crate::baaz_log!("kept previous state in {}", archive.display());
+    }
     crate::log::init_forward();
     // A panic leaves a report in `<state>/crashes/` (docs/82 9.5); nothing
     // is ever sent.

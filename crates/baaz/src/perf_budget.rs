@@ -138,7 +138,7 @@ pub fn run(dir: &Path) -> serde_json::Value {
     let index_path = dir.join("session-index.db");
     // Search lives in the transcript store (docs/87 18.8).
     let search_path = dir.join("transcript.db");
-    for name in ["transcript.db", "transcript.db-wal", "transcript.db-shm", "search.db", "search.db-wal", "search.db-shm"] {
+    for name in ["transcript.db", "transcript.db-wal", "transcript.db-shm"] {
         let _ = std::fs::remove_file(dir.join(name));
     }
     if let Err(error) = write_index(&index_path) {

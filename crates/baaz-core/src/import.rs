@@ -836,12 +836,17 @@ pub fn print_dry_run() {
     let at = std::time::Instant::now();
     let scan = scan_home(&home);
     let scan_ms = at.elapsed().as_secs_f64() * 1000.0;
-    let known: HashSet<String> = crate::provider_sessions::read().into_keys().collect();
-    let projects: ProjectRoots = crate::projects::read()
-        .sorted()
-        .into_iter()
-        .map(|p| (p.id.clone(), p.root.clone()))
-        .collect();
+    let dir = crate::store::support_dir();
+    let (known, projects) = if crate::state::readable(&dir).unwrap_or(false) {
+        let known = crate::db::sessions::preview_ids(&crate::db::path_in(&dir)).unwrap_or_default();
+        let projects = ["projects.json", "projects.json.bak"].iter().find_map(|name| {
+            let file = std::fs::File::open(dir.join(name)).ok()?;
+            serde_json::from_reader::<_, crate::projects::Projects>(file).ok()
+        }).unwrap_or_default().sorted().into_iter().map(|p| (p.id.clone(), p.root.clone())).collect::<ProjectRoots>();
+        (known, projects)
+    } else {
+        (HashSet::new(), ProjectRoots::default())
+    };
     let plan = plan(&scan, &known, &projects, Some(&home));
     let folders: Vec<serde_json::Value> = plan
         .folders

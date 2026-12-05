@@ -34,6 +34,14 @@ pub(crate) struct FrontState {
     records: ProviderSessionStore,
 }
 
+/// Read the import preview's known IDs without opening a writer or initializing a store.
+pub(crate) fn preview_ids(path: &std::path::Path) -> rusqlite::Result<std::collections::HashSet<String>> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = conn.prepare("SELECT provider_session_id FROM session WHERE has_record = 1")?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    rows.collect()
+}
+
 /// The `origin` of a row the window holds no record for: a Muse session
 /// listed by Muse, never opened here.
 pub const ORIGIN_LISTED: &str = "listed";
