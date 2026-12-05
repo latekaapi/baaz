@@ -772,8 +772,8 @@ impl Default for TerminalHost {
 /// silence. Writes and resizes are accepted and ignored — a recording
 /// cannot answer.
 ///
-/// [`aui_terminal::FakePty`]'s shape without its clock, so the
-/// backend is `Send` and can ride [`TerminalSession`]'s reader thread.
+/// Unlike [`aui_terminal::FakePty`] it ignores each chunk's `at`, so a
+/// replay runs as fast as [`TerminalSession`]'s reader thread polls.
 pub(crate) struct ScriptBackend {
     script: Vec<ScriptChunk>,
     next: usize,

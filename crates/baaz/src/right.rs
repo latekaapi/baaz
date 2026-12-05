@@ -146,7 +146,7 @@ pub(crate) enum PreviewContent {
         /// The file's UTF-8 bytes.
         code: String,
     },
-    /// A `.md` file: its bytes in a `doc_pane`.
+    /// A `.md` file: its bytes in a `markdown_view`.
     Markdown {
         /// The file's UTF-8 bytes.
         text: String,

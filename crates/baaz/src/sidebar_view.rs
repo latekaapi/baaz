@@ -1469,7 +1469,8 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::path::Path;
 
-    use aui::nav::{ensure_row_visible, row_index_for_session, sidebar_list_state, virtual_sidebar_view};
+    use aui::data::{arm_ax_probe, take_ax_labels};
+    use aui::nav::{ensure_row_visible, row_index_for_session, sidebar_list_state};
 
     use crate::layout::Layout;
     use crate::projects::Projects;
@@ -1510,46 +1511,85 @@ mod tests {
         assert_eq!(row_detail_seat(&None, &caption(8.0, 140.0, 236.0, 62.0)), None);
     }
 
-    /// The virtual sidebar builds only visible rows for a stress sidebar
-    ///: 200 sessions across 8 projects through the
-    /// baaz's own grouping (flags, folds, rescue) into the library's
-    /// virtual view — the per-frame build budget the div-scroll path could
-    /// never keep. Reverting the sessions area to div-scroll builds all
-    /// 100+ rows and fails this test.
-    struct VirtualProbe {
-        grouping: Grouping,
+    /// The probes' column width, the pane's default.
+    const PROBE_W: f32 = 300.0;
+
+    /// The column the pane mounts: the real [`sidebar_screen`] over a model
+    /// whose only list rows are the grouping's (no search text, nav items,
+    /// pinned rows or Browse), drawn through `state` in a [`PROBE_W`]
+    /// column `height` tall.
+    struct ScreenProbe {
+        model: SidebarModel,
         state: gpui::ListState,
-        built: Rc<Cell<usize>>,
+        height: f32,
     }
 
-    impl Render for VirtualProbe {
+    impl Render for ScreenProbe {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let built = self.built.clone();
-            v_flex().w(px(300.)).h(px(700.)).child(
-                virtual_sidebar_view("probe", self.grouping.clone(), self.state.clone())
-                    .on_row_built(move |_| {
-                        built.set(built.get() + 1);
-                    }),
+            v_flex().w(px(PROBE_W)).h(px(self.height)).child(
+                sidebar_screen("probe", self.model.clone(), self.state.clone()).width(px(PROBE_W)),
             )
         }
     }
 
-    fn draw_probe(
-        vc: &mut gpui::VisualTestContext,
-        grouping: &Grouping,
-        state: &gpui::ListState,
-        built: &Rc<Cell<usize>>,
-    ) -> usize {
-        built.set(0);
-        let host = VirtualProbe { grouping: grouping.clone(), state: state.clone(), built: built.clone() };
-        vc.draw(point(px(0.), px(0.)), gpui::size(px(300.), px(700.)), |_, cx| {
-            cx.new(|_| host).into_any_element()
-        });
-        built.get()
+    /// A Sessions-mode model holding `grouping` and nothing else.
+    fn probe_model(grouping: &Grouping) -> SidebarModel {
+        SidebarModel {
+            mode: Mode::Sessions,
+            search: None,
+            nav: Vec::new(),
+            pinned: Vec::new(),
+            pinned_open: true,
+            grouping: Rc::new(grouping.clone()),
+            selected: None,
+            hovered: None,
+            hovered_group: None,
+            hovered_projects_header: false,
+            highlighted: None,
+            editing: None,
+            row_menu: None,
+            row_menu_offers: RowMenuOffers::default(),
+            row_menu_at: None,
+            loading: false,
+            view_menu_open: false,
+            view_options: ViewOptions::default(),
+            bylines: Bylines::Off,
+            account: SidebarFacts::default().account,
+            browse: None,
+        }
     }
 
+    /// Draws the screen once and returns how many list rows it built: every
+    /// session, project and fold row records its accessible name while it
+    /// is built ("Open session …", "Project …", "Show …"), and nothing
+    /// outside the list does.
+    fn draw_screen(vc: &mut gpui::VisualTestContext, grouping: &Grouping, state: &gpui::ListState, height: f32) -> usize {
+        let host = ScreenProbe { model: probe_model(grouping), state: state.clone(), height };
+        arm_ax_probe(true);
+        take_ax_labels();
+        vc.draw(point(px(0.), px(0.)), gpui::size(px(PROBE_W), px(height)), |_, cx| {
+            cx.new(|_| host).into_any_element()
+        });
+        let labels = take_ax_labels();
+        arm_ax_probe(false);
+        labels
+            .iter()
+            .filter(|label| ["Open session ", "Project ", "Show "].iter().any(|row| label.starts_with(row)))
+            .count()
+    }
+
+    /// One frame of the stress probe: the column at 700 px.
+    fn draw_probe(vc: &mut gpui::VisualTestContext, grouping: &Grouping, state: &gpui::ListState) -> usize {
+        draw_screen(vc, grouping, state, 700.0)
+    }
+
+    /// The sidebar builds only visible rows for a stress sidebar: 200
+    /// sessions across 8 projects through baaz's own grouping (flags,
+    /// folds, rescue) into the screen the pane draws — the per-frame build
+    /// budget the div-scroll path could never keep. Reverting the sessions
+    /// area to div-scroll builds all 100+ rows and fails this test.
     #[gpui::test]
-    fn virtual_sidebar_builds_only_visible_rows_for_a_stress_sidebar(cx: &mut TestAppContext) {
+    fn the_sidebar_builds_only_visible_rows_for_a_stress_sidebar(cx: &mut TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         // On disk, or availability hides every group and the model shrinks
         // to one closed row.
@@ -1613,28 +1653,28 @@ mod tests {
         assert!(deep.is_some_and(|ix| ix > total / 2), "a deep row exists: {deep:?}");
 
         let state = sidebar_list_state(total);
-        let built = Rc::new(Cell::new(0usize));
+        assert_eq!(screen_item_count(&probe_model(&grouping)), total, "the screen lists every flattened row");
         let vc = cx.add_empty_window();
 
-        // Same budget as the library's own test: ~24 rows visible, the
-        // overdraw runway, one boundary row — under a quarter of what a
+        // ~20 rows visible under the column's own rows, the overdraw
+        // runway, one boundary row — under a quarter of what a
         // non-virtualised frame builds.
-        let cold = draw_probe(vc, &grouping, &state, &built);
+        let cold = draw_probe(vc, &grouping, &state);
         assert!(cold <= 48, "cold frame built {cold} rows of {total}");
         assert!(cold > 10, "cold frame built suspiciously few rows: {cold}");
 
-        let warm = draw_probe(vc, &grouping, &state, &built);
+        let warm = draw_probe(vc, &grouping, &state);
         assert!(warm <= 48, "warm frame built {warm} rows of {total}");
 
         state.scroll_by(px(2000.));
-        let scrolled = draw_probe(vc, &grouping, &state, &built);
+        let scrolled = draw_probe(vc, &grouping, &state);
         assert!(scrolled <= 48, "scrolled frame built {scrolled} rows of {total}");
         assert!(state.logical_scroll_top().item_ix > 0, "scroll_by moved the list");
 
         let last = row_index_for_session(&rows, &grouping, &"p7-s24".into()).expect("last session has a row");
         ensure_row_visible(&state, last);
-        draw_probe(vc, &grouping, &state, &built);
-        draw_probe(vc, &grouping, &state, &built);
+        draw_probe(vc, &grouping, &state);
+        draw_probe(vc, &grouping, &state);
         assert!(state.bounds_for_item(last).is_some(), "revealed row has bounds");
         assert_eq!(state.item_is_below_viewport(last), Some(false), "revealed row is on screen");
     }
@@ -2258,29 +2298,24 @@ mod tests {
         crate::test_support::restore_state((guard, old, dir.to_path_buf()));
     }
 
-    /// B3c: the harness's own list state, drawn small enough that a deep
-    /// row starts below the fold.
-    struct B3cListProbe {
-        grouping: Grouping,
-        state: gpui::ListState,
-    }
+    /// B3c: the list viewport the reveal probes draw: small enough that a
+    /// deep row starts below the fold.
+    const B3C_VIEWPORT: f32 = 120.0;
 
-    impl Render for B3cListProbe {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            v_flex().w(px(300.)).h(px(120.)).child(virtual_sidebar_view(
-                "b3c-probe",
-                self.grouping.clone(),
-                self.state.clone(),
-            ))
-        }
-    }
-
+    /// B3c: the harness's own list state through the screen the pane
+    /// draws, the column sized so the list itself is [`B3C_VIEWPORT`] tall.
+    /// The column's own rows (search, new session, account) are measured
+    /// first on a throwaway list state, so the real one only ever sees the
+    /// small viewport.
     fn draw_b3c_list(vc: &mut gpui::VisualTestContext, grouping: &Grouping, state: &gpui::ListState) {
-        let host = B3cListProbe { grouping: grouping.clone(), state: state.clone() };
-        vc.draw(point(px(0.), px(0.)), gpui::size(px(300.), px(120.)), |_, cx| {
-            cx.new(|_| host).into_any_element()
-        });
+        let tall = 900.0;
+        let scratch = sidebar_list_state(screen_item_count(&probe_model(grouping)));
+        draw_screen(vc, grouping, &scratch, tall);
+        let chrome = tall - f32::from(scratch.viewport_bounds().size.height);
+        draw_screen(vc, grouping, state, chrome + B3C_VIEWPORT);
         vc.run_until_parked();
+        let viewport = f32::from(state.viewport_bounds().size.height);
+        assert!((viewport - B3C_VIEWPORT).abs() < 1.0, "the list viewport is {viewport} px, not {B3C_VIEWPORT}");
     }
 
     /// An offline window (`--no-connect`) has no wire: no list will ever
@@ -2503,7 +2538,7 @@ mod tests {
     /// with the arm already consumed.
     #[gpui::test]
     fn b3c_boot_reveal_tracks_its_row_through_staged_loads(cx: &mut TestAppContext) {
-        use aui::nav::StatusGroup;
+        use aui::nav::DateGroup;
 
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (dir, guard, old, args) = b3c_state("reveal");
@@ -2515,7 +2550,7 @@ mod tests {
         // fixed, waits out the staging) before the big batch lands.
         let first: Vec<aui::nav::SessionSummary> =
             (0..3).map(|i| b3c_summary(&format!("s-{i}"), false)).collect();
-        let g1 = Grouping::Status(vec![StatusGroup::new("g", "G", "3", first.clone())]);
+        let g1 = Grouping::Date(vec![DateGroup::new("Today", first.clone())]);
         let rows1 = flatten_sidebar(&g1, false);
         assert_eq!(rows1.len(), 4, "header plus three sessions");
         let g1 = Rc::new(g1);
@@ -2555,7 +2590,7 @@ mod tests {
         let mut second: Vec<aui::nav::SessionSummary> =
             (0..20).map(|i| b3c_summary(&format!("n-{i}"), false)).collect();
         second.extend(first);
-        let g2 = Grouping::Status(vec![StatusGroup::new("g", "G", "23", second)]);
+        let g2 = Grouping::Date(vec![DateGroup::new("Today", second)]);
         let rows2 = flatten_sidebar(&g2, false);
         assert_eq!(rows2.len(), 24, "header plus twenty-three sessions");
         let g2 = Rc::new(g2);
@@ -2629,7 +2664,7 @@ mod tests {
     /// never showed it.
     #[gpui::test]
     fn a_reveal_for_a_far_unmeasured_row_lands_in_a_few_frames(cx: &mut TestAppContext) {
-        use aui::nav::StatusGroup;
+        use aui::nav::DateGroup;
 
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (dir, guard, old, args) = b3c_state("far");
@@ -2637,7 +2672,7 @@ mod tests {
         let baaz = b3c_window(vc, args);
         let pane = vc.update(|_, cx| baaz.read(cx).sidebar_pane.clone());
         let rows: Vec<aui::nav::SessionSummary> = (0..2000).map(|i| b3c_summary(&format!("s-{i}"), false)).collect();
-        let g = Grouping::Status(vec![StatusGroup::new("g", "G", "2000", rows)]);
+        let g = Grouping::Date(vec![DateGroup::new("Today", rows)]);
         let flat = flatten_sidebar(&g, false);
         let g = Rc::new(g);
         vc.update(|_, cx| {

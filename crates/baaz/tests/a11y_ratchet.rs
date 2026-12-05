@@ -6,7 +6,7 @@
 //! in tests here, so this test works at the source level instead: it counts
 //! `.on_click(` occurrences under `crates/baaz/src` whose builder chain (the
 //! ~12 preceding lines) carries neither `accessibility_label` nor
-//! `aria_label` nor a `button(`/`chip(`/`nav_item(`/`sidebar_footer(` call
+//! `aria_label` nor a `button(`/`chip(`/`nav_item(` call
 //! with a visible text label (nor an aui `list_row(`/`dismiss_layer(`, which
 //! take their name as an argument, nor an `interactive(` with its
 //! `.label(`), and pins the count.
@@ -60,7 +60,6 @@ fn has_text_label(window: &str) -> bool {
         "button(\"",
         "chip(\"",
         "nav_item(\"",
-        "sidebar_footer(\"",
         "pane_action(",
         "pane_toggle(",
         "primary_action(",
