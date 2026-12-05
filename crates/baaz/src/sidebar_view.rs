@@ -166,11 +166,9 @@ pub(crate) struct RowDetail {
     /// card gap).
     pub(crate) pane_bounds: Option<Bounds<Pixels>>,
     /// Capture aid (`row-detail:<id>`): pins the hover card open for one
-    /// row, seated at the selected row's bounds — free, no pointer.
+    /// row, seated at that row's live bounds on every render — free, no
+    /// pointer.
     pub(crate) forced: Option<String>,
-    /// The pinned row's window bounds, recorded by `row-detail:` / `hover:`
-    /// from [`SidebarPane::row_bounds`]: what the pinned card seats at.
-    pub(crate) selected_row_bounds: Option<(String, Bounds<Pixels>)>,
     /// Hover-trace state (`BAAZ_HOVER_TRACE=1`, diagnosis only): the last
     /// card result the root drew, so the trace logs only on change.
     pub(crate) trace_last_shown: Option<bool>,

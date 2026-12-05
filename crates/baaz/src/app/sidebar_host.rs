@@ -807,7 +807,7 @@ impl Harness {
     /// The card builder behind [`Self::render_row_detail`], with the reason
     /// a missing card is missing: `not-shown` (still inside the delay),
     /// `no-hovered-row`, `no-trigger`, `no-sidebar-edge`, or the forced
-    /// pin's own misses and unknown rows under `unknown-row` / `forced-*`,
+    /// pin's own miss (`forced-not-laid-out`) and unknown rows under `unknown-row`,
     /// or `modal`: a dialog, a palette or a sheet is up, and a card for what
     /// is under it never draws over it (docs/90 11.8, F-097).
     fn build_row_detail(&mut self, cx: &mut Context<Self>) -> (Option<AnyElement>, &'static str) {
@@ -817,22 +817,26 @@ impl Harness {
             return (None, "modal");
         }
         let detail = &self.sidebar_pane.read(cx).detail;
-        let (forced, selected_row_bounds, shown, hovered_row, trigger, pane_bounds) = (
+        let (forced, shown, hovered_row, trigger, pane_bounds) = (
             detail.forced.clone(),
-            detail.selected_row_bounds.clone(),
             detail.shown,
             detail.hovered_row.clone(),
             detail.trigger,
             detail.pane_bounds,
         );
         let (id, row) = match forced {
+            // The pinned card seats at the row's bounds as laid out this
+            // frame, never a copy taken when the pin was set: a list that
+            // re-measures after the pin (a summary line gaining a PR) would
+            // leave a frozen seat a few pixels off the row.
             Some(id) => {
-                let Some((known, bounds)) = selected_row_bounds else {
-                    return (None, "forced-no-bounds");
+                #[cfg(feature = "probe")]
+                let bounds = self.sidebar_pane.read(cx).row_bounds(&id);
+                #[cfg(not(feature = "probe"))]
+                let bounds: Option<Bounds<Pixels>> = None;
+                let Some(bounds) = bounds else {
+                    return (None, "forced-not-laid-out");
                 };
-                if known != id {
-                    return (None, "forced-id-mismatch");
-                }
                 (id, bounds)
             }
             None => {

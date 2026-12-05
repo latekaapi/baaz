@@ -505,9 +505,10 @@ impl Harness {
     }
 
     /// `row-detail:<session_id>`: capture aid — pin the hover card open for
-    /// one row, seated at the selected row's bounds (pair with `click:` on
-    /// the same id). Empty clears the pin; an id that names no sidebar row
-    /// fails the step. Free: no pointer, no turn.
+    /// one row, seated at that row's live bounds on every render (pair with
+    /// `click:` on the same id). Empty clears the pin; an id that names no
+    /// sidebar row, or a row not laid out now, fails the step. Free: no
+    /// pointer, no turn.
     pub(crate) fn step_row_detail(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let id = rest.trim();
         if !id.is_empty() && !self.session_list.read(cx).sessions.iter().any(|entry| entry.id == id) {
@@ -517,52 +518,41 @@ impl Harness {
         // The pinned card seats at the row's laid-out bounds. A row that is not
         // laid out (scrolled away, a collapsed group, no frame yet) would pin a
         // card that can never draw: fail the step instead of reporting success.
-        let seated = match forced.as_deref() {
-            None => None,
-            Some(id) => Some(
-                self.sidebar_pane
-                    .read(cx)
-                    .row_bounds(id)
-                    .ok_or_else(|| format!("sidebar row `{id}` is not laid out, so no card can seat at it (`wait:` after `click:`?)"))?,
-            ),
-        };
-        self.sidebar_pane.update(cx, |pane, _| {
-            if let (Some(id), Some(bounds)) = (forced.clone(), seated) {
-                pane.detail.selected_row_bounds = Some((id, bounds));
+        if let Some(id) = forced.as_deref() {
+            if self.sidebar_pane.read(cx).row_bounds(id).is_none() {
+                return Err(format!("sidebar row `{id}` is not laid out, so no card can seat at it (`wait:` after `click:`?)"));
             }
-            pane.detail.forced = forced;
-        });
+        }
+        self.sidebar_pane.update(cx, |pane, _| pane.detail.forced = forced);
         cx.notify();
         Ok(())
     }
 
-    /// `hover:<session_id>`: capture aid — deliver the selected row's own
+    /// `hover:<session_id>`: capture aid — deliver the named row's own
     /// hover report, exactly what the row's hover event sends: arms the
     /// card's delay and seats it from the row's bounds, the same side seat
     /// as a real pointer (pair with `click:` on the same id and a `wait:`
-    /// past the delay; empty means the selected row). A real mouse-move
+    /// past the delay; empty means the pinned row). A real mouse-move
     /// event cannot be dispatched from a step — steps run inside a `Harness`
     /// update, and the row's hover handler updates the entity, which panics
     /// re-entrantly (the wheel steps survive it only because their handlers
     /// never touch the entity) — so this makes the report's own call. The
     /// pointer-to-report half lives in the
     /// `hover_report_seats_the_card_without_a_pane_render` test, which
-    /// sweeps a real pointer over the real pane. No selected row bounds
-    /// yet, or an id that is not the selected row, fails the step. Free: no
+    /// sweeps a real pointer over the real pane. Empty names the pinned
+    /// row; no row named or pinned, or a row not laid out, fails the step. Free: no
     /// turn, no wire.
     pub(crate) fn step_hover(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let id = rest.trim();
         let (known, bounds) = {
             let pane = self.sidebar_pane.read(cx);
-            pane.detail
-                .selected_row_bounds
-                .clone()
-                .or_else(|| (!id.is_empty()).then(|| pane.row_bounds(id).map(|bounds| (id.to_owned(), bounds))).flatten())
-                .ok_or("no row bounds yet (name a laid-out row; pair with `click:` and a `wait:`)")?
+            let known = if id.is_empty() { pane.detail.forced.clone() } else { Some(id.to_owned()) }
+                .ok_or("no row named and none pinned (`hover:<id>`)")?;
+            let bounds = pane
+                .row_bounds(&known)
+                .ok_or_else(|| format!("sidebar row `{known}` is not laid out (pair with `click:` and a `wait:`)"))?;
+            (known, bounds)
         };
-        if !id.is_empty() && known != id {
-            return Err(format!("`{id}` is not the selected row (`{known}`); pair with `click:{id}` first"));
-        }
         let seat_edge = self.sidebar_pane.update(cx, |pane, cx| {
             pane.note_row_hover(known.clone(), true, Some(bounds), cx);
             pane.detail.pane_bounds
