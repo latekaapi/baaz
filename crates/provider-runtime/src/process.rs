@@ -92,7 +92,6 @@ impl Identity {
 }
 
 /// When `pid` started, in microseconds since the Unix epoch.
-#[cfg(target_os = "macos")]
 pub fn start_time(pid: i32) -> Option<u64> {
     if pid <= 0 {
         return None;
@@ -106,12 +105,6 @@ pub fn start_time(pid: i32) -> Option<u64> {
         libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, std::ptr::addr_of_mut!(info).cast(), size)
     };
     (written == size).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
-}
-
-/// Elsewhere there is no start time to read, so no identity can be proven.
-#[cfg(not(target_os = "macos"))]
-pub fn start_time(_pid: i32) -> Option<u64> {
-    None
 }
 
 /// Whether `pgid` may be signalled at all: never pid 1 or below (`kill(-1)`
@@ -202,7 +195,6 @@ pub fn interrupt_group(pgid: i32, grace: Duration) -> bool {
 /// holds the foreground itself), when the leader is gone, or when it has no
 /// terminal. Read from the kernel's process table (`proc_pidinfo`): no
 /// process is started.
-#[cfg(target_os = "macos")]
 pub fn foreground_group(session_leader: i32) -> Option<i32> {
     if session_leader <= 1 {
         return None;
@@ -221,12 +213,6 @@ pub fn foreground_group(session_leader: i32) -> Option<i32> {
     let foreground = i32::try_from(info.e_tpgid).ok()?;
     let own = i32::try_from(info.pbi_pgid).ok()?;
     (foreground > 1 && foreground != own && signallable(foreground)).then_some(foreground)
-}
-
-/// Elsewhere there is no process table to read.
-#[cfg(not(target_os = "macos"))]
-pub fn foreground_group(_session_leader: i32) -> Option<i32> {
-    None
 }
 
 /// Poll `done` every few milliseconds until it holds or `limit` passes.
@@ -441,7 +427,6 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// A pipe, both ends close-on-exec in this process.
-#[cfg(target_os = "macos")]
 fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: `fds` holds two ints for `pipe` to fill.
@@ -460,7 +445,6 @@ fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
 
 /// Spawn in a new session with stdin, stdout and stderr on fresh pipes.
 /// Returns the pid and the parent's ends.
-#[cfg(target_os = "macos")]
 fn spawn_piped(
     program: &OsStr,
     args: &[OsString],
@@ -483,34 +467,6 @@ fn spawn_piped(
     // The child's ends are the child's now: ours close here.
     drop((stdin_read, stdout_write, stderr_write));
     Ok((pid, File::from(stdin_write), File::from(stdout_read), File::from(stderr_read)))
-}
-
-/// Elsewhere (no `POSIX_SPAWN_SETSID`): its own process group through
-/// `Command::process_group`, which needs no `pre_exec`.
-#[cfg(not(target_os = "macos"))]
-fn spawn_piped(
-    program: &OsStr,
-    args: &[OsString],
-    env: &[(OsString, OsString)],
-    cwd: Option<&Path>,
-) -> std::io::Result<(i32, File, File, File)> {
-    use std::os::unix::process::CommandExt as _;
-    use std::process::Stdio;
-    let mut command = Command::new(program);
-    command.args(args).env_clear().envs(env.iter().map(|(k, v)| (k, v))).process_group(0);
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    if let Some(cwd) = cwd {
-        command.current_dir(cwd);
-    }
-    let mut child = command.spawn()?;
-    let take = |fd: OwnedFd| File::from(fd);
-    let stdin = take(OwnedFd::from(child.stdin.take().expect("piped")));
-    let stdout = take(OwnedFd::from(child.stdout.take().expect("piped")));
-    let stderr = take(OwnedFd::from(child.stderr.take().expect("piped")));
-    let pid = child.id() as i32;
-    // Reaped through `ChildProcess` from here on.
-    std::mem::forget(child);
-    Ok((pid, stdin, stdout, stderr))
 }
 
 #[cfg(test)]

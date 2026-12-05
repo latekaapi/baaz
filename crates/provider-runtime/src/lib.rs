@@ -28,6 +28,12 @@
 #![deny(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]
 
+// Baaz is a macOS app: the runtime spawns through `posix_spawn` with
+// `POSIX_SPAWN_SETSID` and reads the process table through `proc_pidinfo`,
+// and keeps no fallback for any other system.
+#[cfg(not(target_os = "macos"))]
+compile_error!("provider-runtime (and so Baaz) builds for macOS only");
+
 mod backoff;
 pub mod guard;
 pub mod ledger;
@@ -35,7 +41,6 @@ mod lines;
 mod process;
 pub mod pump;
 mod requests;
-#[cfg(target_os = "macos")]
 pub mod session_spawn;
 pub mod stderr_tail;
 mod stdin;

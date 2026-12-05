@@ -83,7 +83,6 @@ pub use provider_runtime::StderrTail;
 pub use provider_runtime as runtime;
 /// Spawning in a new session without forking (see
 /// [`runtime::session_spawn`]).
-#[cfg(target_os = "macos")]
 pub use provider_runtime::session_spawn;
 /// One line folded without taking the pump down (see [`runtime::guard`]).
 pub use provider_runtime::guard;

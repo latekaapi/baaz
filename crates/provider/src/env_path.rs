@@ -371,7 +371,6 @@ impl Drop for ProbeChild {
 ///
 /// Why no `Command::pre_exec(setsid)`: it makes std fork Baaz, whose child
 /// crashed in libSystem's at-fork handlers — see [`crate::session_spawn`].
-#[cfg(target_os = "macos")]
 fn spawn_probe(shell: &Path) -> Option<ProbeChild> {
     use crate::session_spawn::{spawn_in_new_session, FileAction};
     use std::os::fd::FromRawFd as _;
@@ -408,35 +407,6 @@ fn spawn_probe(shell: &Path) -> Option<ProbeChild> {
     // SAFETY: `read_end` is an open fd owned by nothing else.
     let stdout = unsafe { std::fs::File::from_raw_fd(read_end) };
     Some(ProbeChild { pid, stdout: Some(stdout), reaped: false })
-}
-
-/// Elsewhere (no `POSIX_SPAWN_SETSID`): the session through `pre_exec`.
-#[cfg(not(target_os = "macos"))]
-fn spawn_probe(shell: &Path) -> Option<ProbeChild> {
-    use std::os::unix::process::CommandExt as _;
-    let mut command = std::process::Command::new(shell);
-    // SAFETY: `setsid` is async-signal-safe and touches no Rust state.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = command
-        .arg("-ilc")
-        .arg(SHELL_PROBE)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take().map(|pipe| std::fs::File::from(std::os::fd::OwnedFd::from(pipe)));
-    let pid = libc::pid_t::try_from(child.id()).ok()?;
-    // The pid is reaped through `ProbeChild` from here on.
-    std::mem::forget(child);
-    Some(ProbeChild { pid, stdout, reaped: false })
 }
 
 /// SIGKILL every process in the group `pgid` (the probe shell leads its own

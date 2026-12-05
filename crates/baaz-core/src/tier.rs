@@ -3232,7 +3232,10 @@ mod tests {
     /// No Baaz spawn may fork through `Command::pre_exec`: forking this
     /// many-threaded process let its children die in libSystem's at-fork
     /// handlers before exec (9 Nov). New sessions go through
-    /// `provider::session_spawn`.
+    /// `provider::session_spawn`. Every crate in the workspace is scanned,
+    /// so the provider crates and their runtime — which the app links and
+    /// which spawn most of its children — are covered, and so is any crate
+    /// added later.
     #[test]
     fn no_spawn_forks_through_pre_exec() {
         fn walk(dir: &Path, hits: &mut Vec<String>) {
@@ -3253,10 +3256,31 @@ mod tests {
             }
         }
         let mut hits = Vec::new();
-        // The app and both of its core crates (docs/82 4.11): one process.
+        let mut scanned = Vec::new();
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        for krate in ["baaz", "baaz-core", "baaz-browser-core"] {
-            walk(&crates.join(krate).join("src"), &mut hits);
+        for entry in std::fs::read_dir(&crates).expect("crates dir").flatten() {
+            let src = entry.path().join("src");
+            if src.is_dir() {
+                walk(&src, &mut hits);
+                scanned.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        // The scan must reach what the app links, not only the app itself.
+        for krate in [
+            "baaz",
+            "baaz-core",
+            "baaz-browser-core",
+            "provider",
+            "provider-runtime",
+            "provider-muse",
+            "provider-claude-code",
+            "provider-codex",
+            "provider-acp",
+            "session-store",
+            "transcript-core",
+            "mcp-bridge",
+        ] {
+            assert!(scanned.iter().any(|name| name == krate), "the pre_exec scan missed {krate}: {scanned:?}");
         }
         assert!(hits.is_empty(), "pre_exec forks Baaz: {hits:?}");
     }
