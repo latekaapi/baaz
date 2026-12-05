@@ -17,9 +17,6 @@
 //!   when a turn completes. A path the agent only read is not a file we
 //!   created, so reads, searches, shells and web tools never land here.
 //!
-//! Before 18.8 these tables were a separate `search.db`; its recorded files
-//! are carried over once and the file is deleted ([`open_at`]).
-//!
 //! `rusqlite` with `bundled` already ships FTS5, so no new dependency. Every
 //! function that touches the disk blocks and belongs on `background_spawn`;
 //! the pure helpers ([`snippet_for`], [`created_target`], [`relativize`]) are
@@ -221,10 +218,6 @@ pub fn open_at(path: &std::path::Path) -> Result<Connection, rusqlite::Error> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS files_seen (path TEXT NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY (path, session_id)) WITHOUT ROWID;",
     )?;
-    let old = path.with_file_name("search.db");
-    if path.as_os_str() != ":memory:" && old != path {
-        carry_over_old_index(&connection, &old);
-    }
     // What [`sync_sessions`] last wrote per session: the FTS rowid to delete
     // by (an FTS5 `WHERE session_id = ?` is a full scan of the table) and the
     // fingerprint that says whether the row needs writing at all.
@@ -232,37 +225,6 @@ pub fn open_at(path: &std::path::Path) -> Result<Connection, rusqlite::Error> {
         "CREATE TABLE IF NOT EXISTS sessions_state (session_id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL, fingerprint INTEGER NOT NULL) WITHOUT ROWID;",
     )?;
     Ok(connection)
-}
-
-/// The search index before docs/87 18.8 (`search.db`, beside the store):
-/// its created-files rows (which nothing else can rebuild) move into the
-/// store's tables, then it is deleted with its WAL. Session rows are not
-/// copied: the store's sync writes every one fresh. Best-effort and
-/// one-time: a file that will not attach is deleted all the same.
-fn carry_over_old_index(connection: &Connection, old: &std::path::Path) {
-    if !old.exists() {
-        return;
-    }
-    let quoted = old.to_string_lossy().replace('\'', "''");
-    if connection.execute_batch(&format!("ATTACH DATABASE '{quoted}' AS old")).is_ok() {
-        let same_schema = connection
-            .query_row("SELECT value FROM old.meta WHERE key = 'schema_version'", [], |row| row.get::<_, String>(0))
-            .ok()
-            .is_some_and(|version| version == SCHEMA_VERSION.to_string());
-        if same_schema {
-            let _ = connection.execute_batch(
-                "INSERT INTO files_fts(path, session_id, kind, project, workspace)
-                     SELECT path, session_id, kind, project, workspace FROM old.files_fts
-                     WHERE NOT EXISTS (SELECT 1 FROM files_seen s WHERE s.path = old.files_fts.path AND s.session_id = old.files_fts.session_id);
-                 INSERT OR IGNORE INTO files_seen(path, session_id) SELECT path, session_id FROM old.files_seen;",
-            );
-        }
-        let _ = connection.execute_batch("DETACH DATABASE old");
-    }
-    for side in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{side}", old.display()));
-    }
-    crate::baaz_log!("search: moved into the transcript store; {} deleted", old.display());
 }
 
 /// After a sync (docs/85 10.7): after a big one, merge the FTS segments
@@ -920,41 +882,6 @@ mod tests {
         assert!(after * 2 <= first * 3, "{after} bytes is over 1.5x {first}");
         let hits = query_sessions(&connection, "w17x4", 30);
         assert!(!hits.is_empty(), "the index still finds words");
-        drop(connection);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// docs/87 18.8: a `search.db` left beside the store hands its created
-    /// files over (nothing else can rebuild them) and is deleted; its
-    /// session rows are not copied (the next sync writes them from the store).
-    #[test]
-    fn an_old_search_db_hands_its_files_over_and_goes() {
-        let dir = std::env::temp_dir().join(format!("baaz-search-carry-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
-        let old = dir.join("search.db");
-        {
-            let connection = Connection::open(&old).expect("old");
-            connection
-                .execute_batch(&format!(
-                    "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
-                     INSERT INTO meta VALUES ('schema_version', '{SCHEMA_VERSION}');
-                     CREATE VIRTUAL TABLE sessions_fts USING fts5(session_id UNINDEXED, label, title, first_prompt, body, project, workspace UNINDEXED);
-                     CREATE VIRTUAL TABLE files_fts USING fts5(path, session_id UNINDEXED, kind, project, workspace UNINDEXED);
-                     CREATE TABLE files_seen (path TEXT NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY (path, session_id)) WITHOUT ROWID;
-                     INSERT INTO sessions_fts(session_id, body) VALUES ('s1', 'stale words');
-                     INSERT INTO files_fts VALUES ('src/main.rs', 's1', 'write', 'harness', '/w');
-                     INSERT INTO files_seen VALUES ('src/main.rs', 's1');"
-                ))
-                .expect("old schema");
-        }
-        let connection = open_at(&dir.join("transcript.db")).expect("opens the store");
-        assert_eq!(query_files(&connection, "main", 5).len(), 1, "the created file is still found");
-        assert!(query_sessions(&connection, "stale", 5).is_empty(), "session rows are written fresh by the sync");
-        assert!(!old.exists(), "search.db is gone");
-        record_files(&connection, &[FileRecord { path: "src/main.rs".into(), session_id: "s1".into(), kind: "write".into(), project: String::new(), workspace: "/w".into() }])
-            .expect("record");
-        assert_eq!(query_files(&connection, "main", 5).len(), 1, "a carried file is not recorded twice");
         drop(connection);
         let _ = std::fs::remove_dir_all(&dir);
     }
