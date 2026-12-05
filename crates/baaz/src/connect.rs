@@ -1311,6 +1311,7 @@ impl Harness {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
 
     /// Cancel reaches a login blocked on a silent helper (the person is in
     /// the browser): the watchdog kills the child, the read unblocks, the
@@ -1742,41 +1743,6 @@ mod tests {
         );
     }
 
-    /// A bootable [`crate::Args`] pointed at a hermetic state dir, offline.
-    fn harness_args(dir: &std::path::Path, login: crate::LoginSample) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
     /// The mixed script behind the connect captures: Muse Connected, Claude
     /// signed out, Codex missing.
     fn mixed_script() -> String {
@@ -1793,54 +1759,6 @@ mod tests {
              "enabled": true, "advisory": "None", "checked_at": 1790000000, "usage": null},
         ])
         .to_string()
-    }
-
-    /// Hold the store env lock and point the state, determinism and script
-    /// at a hermetic temp dir. Returns what the caller restores at the end.
-    fn hermetic_scripted(
-        script: Option<&str>,
-    ) -> (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, Option<std::ffi::OsString>, Option<std::ffi::OsString>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "baaz-connect-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("connect state dir");
-        let guard = crate::store::test_env_lock();
-        let old_state = std::env::var_os("BAAZ_STATE_DIR");
-        let old_det = std::env::var_os("BAAZ_DETERMINISTIC");
-        let old_script = std::env::var_os("BAAZ_PROVIDER_STATUS_SCRIPT");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        std::env::set_var("BAAZ_DETERMINISTIC", "1");
-        match script {
-            Some(script) => std::env::set_var("BAAZ_PROVIDER_STATUS_SCRIPT", script),
-            None => std::env::remove_var("BAAZ_PROVIDER_STATUS_SCRIPT"),
-        }
-        (guard, old_state, old_det, old_script, dir)
-    }
-
-    fn restore_scripted(
-        state: (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, Option<std::ffi::OsString>, Option<std::ffi::OsString>, std::path::PathBuf),
-    ) {
-        let (guard, old_state, old_det, old_script, dir) = state;
-        let _ = std::fs::remove_dir_all(&dir);
-        match old_state {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        match old_det {
-            Some(value) => std::env::set_var("BAAZ_DETERMINISTIC", value),
-            None => std::env::remove_var("BAAZ_DETERMINISTIC"),
-        }
-        match old_script {
-            Some(value) => std::env::set_var("BAAZ_PROVIDER_STATUS_SCRIPT", value),
-            None => std::env::remove_var("BAAZ_PROVIDER_STATUS_SCRIPT"),
-        }
-        drop(guard);
     }
 
     /// Task 4.4: the connect screen is its own region entity over the
@@ -1862,7 +1780,7 @@ mod tests {
         let baaz = vc.update(|window, cx| {
             cx.new(|cx| {
                 crate::app::Harness::new(
-                    harness_args(&dir, crate::LoginSample::Connect),
+                    crate::Args { login: crate::LoginSample::Connect, ..crate::Args::test(&dir) },
                     crate::runtime::CaptureToken::default(),
                     window,
                     cx,
@@ -1924,7 +1842,7 @@ mod tests {
         let baaz = vc.update(|window, cx| {
             cx.new(|cx| {
                 crate::app::Harness::new(
-                    harness_args(&dir, crate::LoginSample::Connect),
+                    crate::Args { login: crate::LoginSample::Connect, ..crate::Args::test(&dir) },
                     crate::runtime::CaptureToken::default(),
                     window,
                     cx,
@@ -1976,7 +1894,7 @@ mod tests {
         let baaz = vc.update(|window, cx| {
             cx.new(|cx| {
                 crate::app::Harness::new(
-                    harness_args(&dir, crate::LoginSample::Connect),
+                    crate::Args { login: crate::LoginSample::Connect, ..crate::Args::test(&dir) },
                     crate::runtime::CaptureToken::default(),
                     window,
                     cx,
@@ -2009,7 +1927,7 @@ mod tests {
         let baaz = vc.update(|window, cx| {
             cx.new(|cx| {
                 crate::app::Harness::new(
-                    harness_args(&dir, crate::LoginSample::SignedIn),
+                    crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&dir) },
                     crate::runtime::CaptureToken::default(),
                     window,
                     cx,

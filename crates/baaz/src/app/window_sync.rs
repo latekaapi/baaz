@@ -465,12 +465,12 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::sessions::tests::support::{lane_args, lane_restore, lane_state};
+    use crate::test_support::{hermetic_state, restore_state};
 
     /// The Harness as the window's root, past the login screen, settled.
     fn rooted<'a>(cx: &'a mut gpui::TestAppContext, dir: &std::path::Path) -> (Entity<Harness>, &'a mut gpui::VisualTestContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let mut args = lane_args(dir);
+        let mut args = crate::Args::test(dir);
         args.login = crate::LoginSample::SignedIn;
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
@@ -486,7 +486,7 @@ mod tests {
     /// render can set the title, `tests/render_ratchet.rs`.)
     #[gpui::test]
     fn a_list_event_sets_the_title_with_no_frame(cx: &mut gpui::TestAppContext) {
-        let state = lane_state("title-event");
+        let state = hermetic_state("title-event");
         let other = state.2.join("Other Project");
         std::fs::create_dir_all(&other).expect("the second project's root");
         let (baaz, vc) = rooted(cx, &state.2);
@@ -513,7 +513,7 @@ mod tests {
         vc.run_until_parked();
         assert_eq!(vc.window_title().as_deref(), Some("Other Project"), "the list's event set the title");
         assert_eq!(renders_before_draw.get(), Some(0), "the title pass ran before any frame was drawn");
-        lane_restore(state);
+        restore_state(state);
     }
 
     /// Task 4.9, done-when: the overlay windows follow the overlay stack, not
@@ -523,7 +523,7 @@ mod tests {
     /// draws anything of the root's.
     #[gpui::test]
     fn a_menu_on_the_stack_opens_its_window_off_the_frame(cx: &mut gpui::TestAppContext) {
-        let state = lane_state("panel-sync");
+        let state = hermetic_state("panel-sync");
         let (baaz, vc) = rooted(cx, &state.2);
         vc.update(|_, cx| crate::layout::Layout::update(cx, |layout| layout.mode = crate::layout::Mode::Browse));
         vc.run_until_parked();
@@ -553,6 +553,6 @@ mod tests {
         });
         assert_eq!(opened, Some(crate::overlay::OverlayKind::BrowseMenu), "the next frame's sync opened the menu's window");
         assert_eq!(renders, 0, "with no render of the root's");
-        lane_restore(state);
+        restore_state(state);
     }
 }

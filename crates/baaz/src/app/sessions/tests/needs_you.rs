@@ -47,7 +47,7 @@ fn question(id: &str, answer: Option<aui::protocol::Answer>) -> aui::protocol::B
 
 #[gpui::test]
 fn a_waiting_question_marks_its_row_until_answered_or_its_turn_ends(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("needs-you-question");
+    let state = hermetic_state("needs-you-question");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -139,7 +139,7 @@ fn a_waiting_question_marks_its_row_until_answered_or_its_turn_ends(cx: &mut gpu
 /// opens for the chat in front only.
 #[gpui::test]
 fn the_terminal_opens_only_for_the_chat_in_front(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("terminal-front");
+    let state = hermetic_state("terminal-front");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);

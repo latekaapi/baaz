@@ -35,7 +35,7 @@ fn last_sent(sent: &Sent, starting: &str) -> String {
 
 #[gpui::test]
 fn an_open_codex_session_hears_of_a_memory_change_on_its_next_message(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("memory-notice");
+    let state = hermetic_state("memory-notice");
     let root = folder(&state.2, true);
     let notes = baaz_core::memory::project_dir(&root);
     let _ = std::fs::remove_dir_all(&notes);
@@ -102,7 +102,7 @@ fn memory_rows(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate::s
 #[gpui::test]
 fn a_note_changed_by_a_shell_command_is_a_memory_event(cx: &mut gpui::TestAppContext) {
     use aui::protocol::{Delta, ToolKind, ToolStatus, Turn, TurnMeta};
-    let state = lane_state("memory-any-tool");
+    let state = hermetic_state("memory-any-tool");
     let root = folder(&state.2, true);
     let notes = baaz_core::memory::project_dir(&root);
     let _ = std::fs::remove_dir_all(&notes);

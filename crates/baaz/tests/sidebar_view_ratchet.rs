@@ -15,15 +15,9 @@
 //! a root notify with no change leaves the cached column alone). These pins
 //! read source text so the old machinery cannot come back.
 
-use std::path::{Path, PathBuf};
-
-fn manifest() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn source(rel: &str) -> String {
-    std::fs::read_to_string(manifest().join("src").join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))
-}
+mod support;
+use support::*;
+use std::path::Path;
 
 /// Every `.rs` file under `src`, with its path relative to `src`.
 fn all_sources() -> Vec<(String, String)> {

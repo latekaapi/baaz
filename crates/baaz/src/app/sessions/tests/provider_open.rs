@@ -7,9 +7,9 @@ fn picking_a_non_muse_provider_opens_a_lane_and_starts_no_muse_session(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("open");
+    let state = hermetic_state("open");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -49,7 +49,7 @@ fn picking_a_non_muse_provider_opens_a_lane_and_starts_no_muse_session(
             "a provider sidebar row names the lane session"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/71 §3: a failed open is typed from the refusal's own hint, and
@@ -57,9 +57,9 @@ fn picking_a_non_muse_provider_opens_a_lane_and_starts_no_muse_session(
 #[gpui::test]
 fn a_missing_cli_fails_the_open_typed_not_installed(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("not-installed");
+    let state = hermetic_state("not-installed");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&crate::providers::Registry::test(|id: ProviderId| {
@@ -85,15 +85,15 @@ fn a_missing_cli_fails_the_open_typed_not_installed(cx: &mut gpui::TestAppContex
         assert_eq!(failure.kind.action(), Some(crate::provider_status::FailureAction::Install));
         assert!(failure.message.contains("not found on PATH"), "{}", failure.message);
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn a_failed_provider_connect_surfaces_an_error_and_opens_no_view(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("fail");
+    let state = hermetic_state("fail");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&failing_factory("no child here"));
@@ -120,7 +120,7 @@ fn a_failed_provider_connect_surfaces_an_error_and_opens_no_view(cx: &mut gpui::
         assert_eq!(failure.provider, ProviderId::ClaudeCode);
         assert!(failure.message.contains("no child here"), "the reason survives: {}", failure.message);
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Real keystrokes into the focused window, without parking the
@@ -142,7 +142,7 @@ fn type_unparked(vc: &mut gpui::VisualTestContext, keys: &[&str]) {
 /// view in the landing) and the first block finds no view.
 #[gpui::test]
 fn a_new_provider_session_opens_on_the_click_and_sends_once_it_lands(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("provider-early");
+    let state = hermetic_state("provider-early");
     let (factory, commands) = recording_resumable_factory();
     let (baaz, vc, project) = provider_draft_window(cx, &state.2, factory);
     let provisional = vc.update(|window, cx| {
@@ -198,7 +198,7 @@ fn a_new_provider_session_opens_on_the_click_and_sends_once_it_lands(cx: &mut gp
         assert!(!harness.session_list.read(cx).overrides.contains_key(&provisional), "nor its overrides");
         assert_eq!(harness.open_state.pending_id.as_deref(), Some("s-open"), "the selection follows the id");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// An open that fails (a child that dies on its first breath, QA
@@ -208,7 +208,7 @@ fn a_new_provider_session_opens_on_the_click_and_sends_once_it_lands(cx: &mut gp
 /// back into the new draft, and the next "New session" starts fresh.
 #[gpui::test]
 fn a_failed_provider_open_lands_the_typed_failure_and_retry_keeps_the_send(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("provider-early-fail");
+    let state = hermetic_state("provider-early-fail");
     let (baaz, vc, project) = provider_draft_window(cx, &state.2, failing_factory("no codex here"));
     let provisional = vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
@@ -247,7 +247,7 @@ fn a_failed_provider_open_lands_the_typed_failure_and_retry_keeps_the_send(cx: &
             assert!(!view.read(cx).rt(cx).busy(), "nothing stands busy");
         })
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A view whose start failed takes no send into a busy state: a send
@@ -256,7 +256,7 @@ fn a_failed_provider_open_lands_the_typed_failure_and_retry_keeps_the_send(cx: &
 /// forever. The words go back in the composer instead.
 #[gpui::test]
 fn a_send_on_a_failed_start_never_stands_busy(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("provider-failed-send");
+    let state = hermetic_state("provider-failed-send");
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, failing_factory("no codex here"));
     let view = vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
@@ -270,7 +270,7 @@ fn a_send_on_a_failed_start_never_stands_busy(cx: &mut gpui::TestAppContext) {
         assert!(!view.read(cx).rt(cx).busy(), "no stop square on a session that never started");
         assert_eq!(view.read(cx).draft_text(cx), "hello", "the words are back");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A provider draft that lands moves everything its provisional id
@@ -280,7 +280,7 @@ fn a_send_on_a_failed_start_never_stands_busy(cx: &mut gpui::TestAppContext) {
 /// not fall back to the fold's seeded default.
 #[gpui::test]
 fn a_landed_provider_draft_moves_its_keys_and_keeps_the_requested_mode(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("provider-early-rekey");
+    let state = hermetic_state("provider-early-rekey");
     let (factory, _commands) = recording_resumable_factory();
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
     let provisional = vc.update(|window, cx| {
@@ -312,7 +312,7 @@ fn a_landed_provider_draft_moves_its_keys_and_keeps_the_requested_mode(cx: &mut 
             "the chip keeps the requested mode until the provider reports one"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Closing a provider draft before its child answers forgets the
@@ -320,7 +320,7 @@ fn a_landed_provider_draft_moves_its_keys_and_keeps_the_requested_mode(cx: &mut 
 /// a dead view — and the late answer is hung up, recording nothing.
 #[gpui::test]
 fn closing_an_opening_provider_draft_forgets_it_and_drops_the_late_child(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("provider-early-close");
+    let state = hermetic_state("provider-early-close");
     let (factory, commands) = recording_resumable_factory();
     let (baaz, vc, project) = provider_draft_window(cx, &state.2, factory);
     let closed = vc.update(|window, cx| {
@@ -346,7 +346,7 @@ fn closing_an_opening_provider_draft_forgets_it_and_drops_the_late_child(cx: &mu
         !commands.lock().expect("commands").iter().any(|c| matches!(c, provider::Command::SubmitInput { .. })),
         "nothing was sent to it"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A child that never answers fails visibly past the open timeout: the
@@ -354,7 +354,7 @@ fn closing_an_opening_provider_draft_forgets_it_and_drops_the_late_child(cx: &mu
 /// forgotten; an answer arriving after that is hung up, not attached.
 #[gpui::test]
 fn a_provider_open_past_its_timeout_fails_the_view(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("provider-early-timeout");
+    let state = hermetic_state("provider-early-timeout");
     let (factory, commands) = recording_resumable_factory();
     let (baaz, vc, project) = provider_draft_window(cx, &state.2, factory);
     let provisional = vc.update(|window, cx| {
@@ -386,7 +386,7 @@ fn a_provider_open_past_its_timeout_fails_the_view(cx: &mut gpui::TestAppContext
         assert!(harness.session_list.read(cx).provider_sessions.is_empty());
     });
     assert!(!commands.lock().expect("commands").iter().any(|c| matches!(c, provider::Command::SubmitInput { .. })));
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A provider draft still opening is never evicted from the parked
@@ -394,7 +394,7 @@ fn a_provider_open_past_its_timeout_fails_the_view(cx: &mut gpui::TestAppContext
 /// it holds the sends queued for its child.
 #[gpui::test]
 fn an_opening_provider_draft_is_never_evicted(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("provider-early-evict");
+    let state = hermetic_state("provider-early-evict");
     let (factory, _commands) = recording_resumable_factory();
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
     vc.update(|window, cx| {
@@ -425,15 +425,15 @@ fn an_opening_provider_draft_is_never_evicted(cx: &mut gpui::TestAppContext) {
             assert!(harness.registry.parked_len() <= SESSION_CACHE_LIMIT + 1);
         })
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn opening_a_fork_resumes_it_on_a_new_lane_of_the_same_provider(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("fork");
+    let state = hermetic_state("fork");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&resumable_factory());
@@ -466,15 +466,15 @@ fn opening_a_fork_resumes_it_on_a_new_lane_of_the_same_provider(cx: &mut gpui::T
             "no failure dialog: the resume answered a session"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn new_session_in_routes_a_provider_pick_to_the_lane_offline(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("route");
+    let state = hermetic_state("route");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     // No client: scripted chrome. The pick alone must route past muse.
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| harness.select_new_provider(ProviderId::Codex, cx));
@@ -492,7 +492,7 @@ fn new_session_in_routes_a_provider_pick_to_the_lane_offline(cx: &mut gpui::Test
         );
         assert_eq!(view.read(cx).rt(cx).provider_kind(), ProviderId::Codex);
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-387: "New session" while the draft it would reuse is already the open
@@ -500,9 +500,9 @@ fn new_session_in_routes_a_provider_pick_to_the_lane_offline(cx: &mut gpui::Test
 #[gpui::test]
 fn new_session_leaves_the_page_over_its_draft(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("new-leaves-page");
+    let state = hermetic_state("new-leaves-page");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -525,7 +525,7 @@ fn new_session_leaves_the_page_over_its_draft(cx: &mut gpui::TestAppContext) {
     });
     vc.run_until_parked();
     assert_eq!(open(vc), draft, "the same draft");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-385: ⌘N, or opening another session, over an open menu closes it; left
@@ -534,9 +534,9 @@ fn new_session_leaves_the_page_over_its_draft(cx: &mut gpui::TestAppContext) {
 fn opening_a_session_closes_an_open_menu(cx: &mut gpui::TestAppContext) {
     use crate::overlays::{Menu, MenuKind};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("menu-closes");
+    let state = hermetic_state("menu-closes");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -556,5 +556,5 @@ fn opening_a_session_closes_an_open_menu(cx: &mut gpui::TestAppContext) {
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume_quiet(id, window, cx)));
     vc.run_until_parked();
     assert!(!vc.update(|_, cx| baaz.read(cx).overlays.read(cx).is_open(MenuKind::Account)), "another session");
-    lane_restore(state);
+    restore_state(state);
 }

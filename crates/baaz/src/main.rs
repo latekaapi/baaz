@@ -162,6 +162,11 @@ mod tool_words;
 mod transcript;
 use baaz_core::usage;
 mod watchdog;
+// Under `tests/`, where the ratchets look for test-only code.
+#[cfg(feature = "probe")]
+#[cfg(test)]
+#[path = "tests/support.rs"]
+mod test_support;
 mod wire;
 use baaz_core::render_io;
 // The core's logging macros, under the paths every call site already names
@@ -370,6 +375,75 @@ pub struct Args {
     pub terminal_socket_dir: Option<PathBuf>,
 }
 
+/// What a run that passes no flag and sets no variable gets. [`parse_args`]
+/// starts here and fills in what the launch directory and the environment
+/// decide; a test starts here through `Args::test`.
+impl Default for Args {
+    fn default() -> Self {
+        Args {
+            workspace: PathBuf::from("."),
+            workspace_explicit: false,
+            provider: "meta".into(),
+            provider_explicit: false,
+            program: "muse".into(),
+            theme: None,
+            screenshot: None,
+            #[cfg(feature = "probe")]
+            delay: SHOT_DELAY,
+            session: None,
+            send: None,
+            offline: false,
+            replay: None,
+            steps: Vec::new(),
+            tier: None,
+            print_tier: false,
+            approval_mode: None,
+            login: LoginSample::Choose,
+            login_steps: Vec::new(),
+            #[cfg(feature = "probe")]
+            bench: None,
+            #[cfg(feature = "probe")]
+            bench_cadence: Duration::from_millis(4),
+            #[cfg(feature = "probe")]
+            bench_scroll: bench::BenchScroll::Sweep,
+            #[cfg(feature = "probe")]
+            bench_frames: 600,
+            #[cfg(feature = "probe")]
+            bench_out: None,
+            #[cfg(feature = "probe")]
+            bench_open_turn: false,
+            #[cfg(feature = "probe")]
+            bench_bare: false,
+            #[cfg(feature = "probe")]
+            bench_shell: false,
+            sidebar_fixture: None,
+            no_project: false,
+            terminal_socket_dir: None,
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[cfg(test)]
+impl Args {
+    /// A bootable window's arguments for a test: offline on `echo`, dark,
+    /// with `dir` as its explicit workspace and a short terminal socket dir
+    /// of its own, so nothing the window reads or serves escapes the test.
+    /// A test that needs a variation sets that one field afterwards.
+    pub(crate) fn test(dir: &std::path::Path) -> Args {
+        Args {
+            workspace: dir.to_path_buf(),
+            workspace_explicit: true,
+            provider: "echo".into(),
+            theme: Some(ThemeKind::Dark),
+            delay: Duration::from_millis(500),
+            offline: true,
+            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
+            ..Args::default()
+        }
+    }
+}
+
 #[cfg(feature = "probe")]
 impl Args {
     /// An offline, scripted window's arguments for the headless
@@ -416,49 +490,16 @@ fn parse_args() -> Args {
     let mut args = std::env::args().skip(1);
     let mut out = Args {
         workspace: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        workspace_explicit: false,
         // The spec caps real turns. `echo` does not dodge that cap — it is
         // routed to the real model on a signed-in machine (see the module
         // header) — but it is the cheapest route and the one scripted runs
         // take, so a run that forgot to name a provider lands here rather than
         // on `meta` with its longer, costlier answers.
         provider: std::env::var("BAAZ_PROVIDER").unwrap_or_else(|_| "meta".into()),
-        // Overwritten from the parsed flag and env at the end of parsing.
-        provider_explicit: false,
         program: std::env::var("BAAZ_MUSE").unwrap_or_else(|_| "muse".into()),
-        theme: None,
-        screenshot: None,
-        #[cfg(feature = "probe")]
-        delay: SHOT_DELAY,
-        session: None,
-        send: None,
-        offline: false,
-        replay: None,
-        steps: Vec::new(),
-        tier: None,
-        print_tier: false,
-        approval_mode: None,
-        login: LoginSample::Choose,
-        login_steps: Vec::new(),
-        #[cfg(feature = "probe")]
-        bench: None,
-        #[cfg(feature = "probe")]
-        bench_cadence: Duration::from_millis(4),
-        #[cfg(feature = "probe")]
-        bench_scroll: bench::BenchScroll::Sweep,
-        #[cfg(feature = "probe")]
-        bench_frames: 600,
-        #[cfg(feature = "probe")]
-        bench_out: None,
-        #[cfg(feature = "probe")]
-        bench_open_turn: false,
-        #[cfg(feature = "probe")]
-        bench_bare: false,
-        #[cfg(feature = "probe")]
-        bench_shell: false,
-        sidebar_fixture: None,
-        no_project: false,
-        terminal_socket_dir: None,
+        // `provider_explicit` is overwritten from the parsed flag and env at
+        // the end of parsing.
+        ..Args::default()
     };
     // Resolve it once, here: `session/list` filters on exact path equality and
     // the metadata record carries the path the server resolved, so `/tmp/x`

@@ -7,16 +7,8 @@
 //! (forwarding, the screenshot image block, the tool list). What
 //! remains here is the wiring contract plus pins, below.
 
-use std::path::{Path, PathBuf};
-
-fn manifest() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
-
-fn source(name: &str) -> String {
-    let path = manifest().join("src").join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
-}
+mod support;
+use support::*;
 
 fn workspace_source(name: &str) -> String {
     let path = manifest().join("../../").join(name);

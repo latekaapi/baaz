@@ -18,22 +18,10 @@ const PNG: &[u8] = &[
     0x00, 0x05, 0x00, 0x01, 0x7a, 0x5e, 0xab, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// A session view on the scripted stand-in, not registered anywhere.
-fn view_for(harness: &mut Harness, id: &str, dir: &std::path::Path, window: &mut Window, cx: &mut Context<Harness>) -> Entity<SessionView> {
-    let host = crate::session::SessionHost {
-        provider_id: "echo".to_owned(),
-        workspace: dir.to_string_lossy().into_owned(),
-        overlays: harness.overlays.clone(),
-        capture: crate::runtime::CaptureToken::default(),
-        terminal_host: None,
-    };
-    cx.new(|cx| SessionView::new(id.to_owned(), host, window, cx))
-}
-
 /// A harness with "s-1" open (titled "Fix login") and "s-2" listed
 /// ("Refund page"), then Browse on example.com.
 fn browse_over_a_page(vc: &mut gpui::VisualTestContext, dir: &std::path::Path) -> Entity<Harness> {
-    let baaz = lane_harness(vc, dir);
+    let baaz = boot_harness(vc, dir);
     vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
             let view = view_for(h, "s-1", dir, window, cx);
@@ -105,7 +93,7 @@ fn newest_toast(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> (St
 #[gpui::test]
 fn star_the_fields_ask_and_cmd_j_open_the_card_and_start_no_session(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask");
+    let state = hermetic_state("one-ask");
     let vc = cx.add_empty_window();
     let baaz = browse_over_a_page(vc, &state.2);
     // ✦: the card, ready to type, "This page" standing.
@@ -147,7 +135,7 @@ fn star_the_fields_ask_and_cmd_j_open_the_card_and_start_no_session(cx: &mut gpu
         assert_eq!(h.active.as_ref().expect("open").read(cx).draft_text(cx), "", "the Field's Ask drafts nothing");
         assert!(h.browser.read(cx).parcels.is_empty(), "nothing waits for a session");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// The card's `+` (shown while no chip stands) puts "This page" back; its
@@ -156,7 +144,7 @@ fn star_the_fields_ask_and_cmd_j_open_the_card_and_start_no_session(cx: &mut gpu
 fn the_cards_plus_restores_the_page_and_sum_it_up_asks(cx: &mut gpui::TestAppContext) {
     use aui::browse::agent_window::CardIntent;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-card");
+    let state = hermetic_state("one-ask-card");
     let vc = cx.add_empty_window();
     let baaz = browse_over_a_page(vc, &state.2);
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.browse_ask_page(window, cx)));
@@ -174,15 +162,15 @@ fn the_cards_plus_restores_the_page_and_sum_it_up_asks(cx: &mut gpui::TestAppCon
         assert_eq!(h.active_id(cx).as_deref(), Some("s-1"), "Sum it up opens no session");
         assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse, "Sum it up stays in Browse");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn the_fields_ask_on_a_new_tab_asks_with_no_page(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-blank");
+    let state = hermetic_state("one-ask-blank");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
             let view = view_for(h, "s-1", &state.2, window, cx);
@@ -202,13 +190,13 @@ fn the_fields_ask_on_a_new_tab_asks_with_no_page(cx: &mut gpui::TestAppContext) 
     // `+` on a new tab: still no page to add.
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.card_intent(aui::browse::agent_window::CardIntent::Plus, window, cx)));
     assert!(!page_chip(&baaz, vc), "+ adds no page where none is shown");
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn a_hand_off_stays_on_the_page_and_its_toasts_open_takes_you_there(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-handoff");
+    let state = hermetic_state("one-ask-handoff");
     let vc = cx.add_empty_window();
     let baaz = browse_over_a_page(vc, &state.2);
     vc.update(|window, cx| {
@@ -250,13 +238,13 @@ fn a_hand_off_stays_on_the_page_and_its_toasts_open_takes_you_there(cx: &mut gpu
         assert!(draft.starts_with("From my browser chat"), "the hand-off draft landed in its target, got {draft:?}");
         assert!(h.browser.read(cx).parcels.is_empty(), "taken on landing");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn a_browse_screenshot_asks_which_session_and_goes_to_the_pick_only(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-shot");
+    let state = hermetic_state("one-ask-shot");
     let vc = cx.add_empty_window();
     let baaz = browse_over_a_page(vc, &state.2);
     // "s-2" is parked: loaded, not on screen.
@@ -285,13 +273,13 @@ fn a_browse_screenshot_asks_which_session_and_goes_to_the_pick_only(cx: &mut gpu
     let (title, action) = newest_toast(&baaz, vc);
     assert_eq!(title, "Screenshot added to Refund page");
     assert_eq!(action.as_deref().and_then(crate::overlays::toast_open_target), Some("s-2"));
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn a_cancelled_pick_attaches_nothing_anywhere(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-cancel");
+    let state = hermetic_state("one-ask-cancel");
     let vc = cx.add_empty_window();
     let baaz = browse_over_a_page(vc, &state.2);
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.attach_browser_screenshot(PNG.to_vec(), window, cx)));
@@ -308,15 +296,15 @@ fn a_cancelled_pick_attaches_nothing_anywhere(cx: &mut gpui::TestAppContext) {
         assert!(h.browser.read(cx).parcels.is_empty(), "nothing waits");
         assert_eq!(h.overlays.read(cx).toasts.len(), toasts, "no toast");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn with_the_composer_on_screen_a_screenshot_attaches_without_a_picker(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-visible");
+    let state = hermetic_state("one-ask-visible");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
             let view = view_for(h, "s-1", &state.2, window, cx);
@@ -332,7 +320,7 @@ fn with_the_composer_on_screen_a_screenshot_attaches_without_a_picker(cx: &mut g
         assert!(!h.overlays.read(cx).stack.is_open(LayerKind::AttachPicker), "no picker");
         assert!(!h.active.as_ref().expect("open").read(cx).draft_content_empty(cx), "the visible composer has it");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A maximised pane hides the composer (F-298): pinned notes bring the chat
@@ -341,9 +329,9 @@ fn with_the_composer_on_screen_a_screenshot_attaches_without_a_picker(cx: &mut g
 #[gpui::test]
 fn what_is_added_behind_a_maximised_pane_is_seen(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-maximised");
+    let state = hermetic_state("one-ask-maximised");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
             let view = view_for(h, "s-1", &state.2, window, cx);
@@ -363,7 +351,7 @@ fn what_is_added_behind_a_maximised_pane_is_seen(cx: &mut gpui::TestAppContext) 
             assert!(!h.right_fills(cx), "sent notes bring the chat back");
         })
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A new session's parcel (a pick of "New session in <project>") lands in
@@ -372,7 +360,7 @@ fn what_is_added_behind_a_maximised_pane_is_seen(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn a_new_sessions_parcel_is_keyed_to_its_session(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-new");
+    let state = hermetic_state("one-ask-new");
     let vc = cx.add_empty_window();
     let baaz = browse_over_a_page(vc, &state.2);
     let unrelated = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open"));
@@ -412,7 +400,7 @@ fn a_new_sessions_parcel_is_keyed_to_its_session(cx: &mut gpui::TestAppContext) 
         assert!(h.browser.read(cx).parcels.is_empty(), "the refused open leaves nothing waiting");
         assert_eq!(h.active.clone().expect("open").read(cx).draft_text(cx), "about this page", "appended nowhere");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A parcel waits for its keyed session: an unrelated landing takes
@@ -420,9 +408,9 @@ fn a_new_sessions_parcel_is_keyed_to_its_session(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn a_parcel_waits_for_its_keyed_session(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("one-ask-waits");
+    let state = hermetic_state("one-ask-waits");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (view_a, view_b) = vc.update(|window, cx| {
         baaz.update(cx, |h, cx| (view_for(h, "s-1", &state.2, window, cx), view_for(h, "s-2", &state.2, window, cx)))
     });
@@ -444,7 +432,7 @@ fn a_parcel_waits_for_its_keyed_session(cx: &mut gpui::TestAppContext) {
         assert!(baaz.read(cx).browser.read(cx).parcels.is_empty(), "taken once");
         assert_eq!(view_a.read(cx).draft_text(cx), "");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Owner 2026-11-29: one chat per tab, working where the person watches.
@@ -455,7 +443,7 @@ fn a_parcel_waits_for_its_keyed_session(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_browser_chat_belongs_to_its_tabs_and_opens_new_ones_in_front(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("chat-per-tab");
+    let state = hermetic_state("chat-per-tab");
     let vc = cx.add_empty_window();
     let baaz = browse_over_a_page(vc, &state.2);
     let shown = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).browse_centre_shown(cx).expect("a tab in front"));

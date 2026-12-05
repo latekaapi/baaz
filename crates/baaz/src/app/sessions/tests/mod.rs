@@ -1,9 +1,11 @@
 //! The session lifecycle's tests, split by the module they exercise. The
-//! shared harnesses and factories are [`support`].
+//! shared factories are [`support`]; the hermetic state, the root and the
+//! session views are [`crate::test_support`]'s.
 
 use super::*;
 use super::{boot::*, list::*, open::*, steps::*};
 use support::*;
+use crate::test_support::*;
 
 pub(in crate::app) mod support;
 mod list;

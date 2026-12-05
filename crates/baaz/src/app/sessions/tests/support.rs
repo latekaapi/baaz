@@ -1,70 +1,10 @@
-//! Shared helpers for the session lifecycle tests: lane harnesses, scripted
-//! and resumable provider factories, the fake Muse client.
+//! Shared helpers for the session lifecycle tests: scripted and resumable
+//! provider factories, the fake Muse client. The hermetic state, the root
+//! and the session views come from [`crate::test_support`].
 
 use super::*;
 
-// ------------------------------------------------- W2 provider-lane open
-
-/// A bootable [`crate::Args`] pointed at a hermetic state dir, mirroring
-/// the app tests' helper: no store read or write escapes the temp dir.
-pub(in crate::app) fn lane_args(dir: &std::path::Path) -> crate::Args {
-    crate::Args {
-        workspace: dir.to_path_buf(),
-        workspace_explicit: true,
-        provider: "echo".into(),
-        provider_explicit: false,
-        program: "muse".into(),
-        theme: Some(aui_tokens::ThemeKind::Dark),
-        screenshot: None,
-        delay: std::time::Duration::from_millis(500),
-        session: None,
-        send: None,
-        offline: true,
-        replay: None,
-        steps: Vec::new(),
-        tier: None,
-        print_tier: false,
-        approval_mode: None,
-        login: crate::LoginSample::Choose,
-        login_steps: Vec::new(),
-        bench: None,
-        bench_cadence: std::time::Duration::from_millis(4),
-        bench_scroll: crate::bench::BenchScroll::Sweep,
-        bench_frames: 600,
-        bench_open_turn: false,
-        bench_bare: false,
-        bench_shell: false,
-        bench_out: None,
-        sidebar_fixture: None,
-        no_project: false,
-        terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-    }
-}
-
-pub(in crate::app) fn lane_state(
-    name: &str,
-) -> (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("baaz-w2-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("probe state dir");
-    let guard = crate::store::test_env_lock();
-    let old = std::env::var_os("BAAZ_STATE_DIR");
-    std::env::set_var("BAAZ_STATE_DIR", &dir);
-    (guard, old, dir)
-}
-
-#[allow(clippy::needless_pass_by_value)]
-pub(in crate::app) fn lane_restore(
-    state: (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, std::path::PathBuf),
-) {
-    let (guard, old, dir) = state;
-    let _ = std::fs::remove_dir_all(&dir);
-    match old {
-        Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-        None => std::env::remove_var("BAAZ_STATE_DIR"),
-    }
-    crate::store::hold_test_env_until_the_test_ends(guard);
-}
+// ------------------------------------------------------ provider-lane open
 
 /// A connected scripted provider through the [`crate::providers::Registry`]
 /// seam: what the lane tests drive without spawning a child.
@@ -177,15 +117,6 @@ pub(super) fn mark_muse_up(harness: &mut Harness) {
     harness.providers.install_test_hub(hub);
 }
 
-pub(super) fn lane_harness(
-    vc: &mut gpui::VisualTestContext,
-    dir: &std::path::Path,
-) -> gpui::Entity<Harness> {
-    vc.update(|window, cx| {
-        cx.new(|cx| Harness::new(lane_args(dir), crate::runtime::CaptureToken::default(), window, cx))
-    })
-}
-
 /// A muse child that answers only `session/start`, echoing the id the
 /// start carried, and logs every request line to `log`: what the
 /// start-landing tests drive without a real server.
@@ -247,7 +178,7 @@ pub(super) fn provider_draft_window<'a>(
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     cx.update(crate::app::bind_keys);
     // Past the login screen, so the session's composer is what paints.
-    let mut args = lane_args(dir);
+    let mut args = crate::Args::test(dir);
     args.login = crate::LoginSample::SignedIn;
     let (baaz, vc) =
         cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));

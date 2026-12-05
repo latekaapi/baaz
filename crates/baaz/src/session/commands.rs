@@ -1707,6 +1707,7 @@ pub(crate) fn quoted_prompt(quotes: &[super::QuoteDraft], text: &str) -> String 
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     /// F-193: one comment is the message; several keep their lines and the
     /// message names the files; a bare quote has nothing to say.
     #[test]
@@ -1776,28 +1777,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// Open a view on one provider lane: no child, no wire — the catalog
-    /// and the pick are what these tests drive, offline throughout.
-    fn lane_view(
-        vc: &mut gpui::VisualTestContext,
-        provider_id: &str,
-        session_id: &str,
-    ) -> Entity<SessionView> {
-        let provider_id = provider_id.to_owned();
-        let session_id = session_id.to_owned();
-        vc.update(|window, cx| {
-            let host = SessionHost {
-                provider_id,
-                workspace: "/tmp/p3-model-picker".to_owned(),
-                overlays: cx.new(|_| Overlays::default()),
-                capture: CaptureToken::default(),
-            
-                terminal_host: None,
-};
-            cx.new(|cx| SessionView::new(session_id, host, window, cx))
-        })
-    }
 
     /// The real `model/list` response out of `fixtures/codex/basic.jsonl`,
     /// mapped the way provider-codex's `ListModels` maps it: `displayName`

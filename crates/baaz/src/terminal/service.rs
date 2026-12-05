@@ -3689,42 +3689,6 @@ mod tests {
         assert!(key_bytes_for("bogus").is_err());
     }
 
-    /// Offline `--no-connect` args for a Harness that never spawns a child:
-    /// the same shape the session-lifecycle tests boot.
-    fn harness_args(dir: &Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            bench_out: None,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
     /// A real Harness with its own isolated socket: the test args carry a
     /// unique short dir and the Harness serves it under a unique fake pid,
     /// so this Harness always owns its socket — no ownership loop, no wait
@@ -3736,7 +3700,7 @@ mod tests {
         let harness = vc.update(|window, cx| {
             cx.new(|cx| {
                 crate::app::Harness::new(
-                    harness_args(dir),
+                    crate::Args::test(dir),
                     crate::runtime::CaptureToken::default(),
                     window,
                     cx,

@@ -61,7 +61,7 @@ pub(super) fn session_on<'a>(
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     cx.update(crate::app::bind_keys);
     let state = crate::store::support_dir();
-    let mut args = lane_args(&state);
+    let mut args = crate::Args::test(&state);
     args.login = crate::LoginSample::SignedIn;
     let (baaz, vc) =
         cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
@@ -137,7 +137,7 @@ pub(super) fn turn(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContex
 /// checkpoint of the folder as it is now (F-247).
 #[gpui::test]
 fn a_replayed_turn_takes_no_checkpoint(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("checkpoints-replayed");
+    let state = hermetic_state("checkpoints-replayed");
     let root = folder(&state.2, true);
     let (baaz, vc, id) = session_in(cx, &root);
     turn(&baaz, vc, &id, "a-1", || std::fs::write(root.join("a.txt"), "one\n").expect("edit"));
@@ -176,7 +176,7 @@ pub(super) fn session_uuid_on(id: &str, provider: &str) -> String {
 /// Last turn, and the commit box stands only in All changes.
 #[gpui::test]
 fn a_turn_end_checkpoints_and_its_chip_opens_that_turns_own_diff(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("checkpoints-turns");
+    let state = hermetic_state("checkpoints-turns");
     let root = folder(&state.2, true);
     let (baaz, vc, id) = session_in(cx, &root);
     let file = root.join("a.txt");
@@ -246,7 +246,7 @@ fn a_turn_end_checkpoints_and_its_chip_opens_that_turns_own_diff(cx: &mut gpui::
 /// agent's (docs/90 12.6).
 #[gpui::test]
 fn all_changes_lists_a_shell_edit_under_this_session(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("checkpoints-this-session");
+    let state = hermetic_state("checkpoints-this-session");
     let root = folder(&state.2, true);
     std::fs::write(root.join("before.txt"), "the person's\n").expect("a dirty tree");
     let (baaz, vc, id) = session_in(cx, &root);
@@ -293,7 +293,7 @@ fn all_changes_lists_a_shell_edit_under_this_session(cx: &mut gpui::TestAppConte
 /// today's behaviour.
 #[gpui::test]
 fn a_session_outside_git_takes_no_checkpoint_and_shows_no_scope_row(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("checkpoints-plain");
+    let state = hermetic_state("checkpoints-plain");
     let root = folder(&state.2, false);
     let (baaz, vc, id) = session_in(cx, &root);
     let file = root.join("a.txt");
@@ -318,5 +318,5 @@ pub(super) fn cleanup(root: &std::path::Path, state: (std::sync::MutexGuard<'sta
     crate::db::flush();
     crate::db::close(crate::db::path_in(&state.2));
     let _ = std::fs::remove_dir_all(root);
-    lane_restore(state);
+    restore_state(state);
 }

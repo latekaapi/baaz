@@ -2228,42 +2228,8 @@ mod tests {
         Option<std::ffi::OsString>,
         crate::Args,
     ) {
-        let dir = std::env::temp_dir().join(format!("baaz-b3c-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("probe state dir");
-        let guard = crate::store::test_env_lock();
-        let old = std::env::var_os("BAAZ_STATE_DIR");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        let args = crate::Args {
-            workspace: dir.clone(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        };
+        let (guard, old, dir) = crate::test_support::hermetic_state(tag);
+        let args = crate::Args::test(&dir);
         (dir, guard, old, args)
     }
 
@@ -2289,13 +2255,7 @@ mod tests {
         guard: std::sync::MutexGuard<'static, ()>,
         old: Option<std::ffi::OsString>,
     ) {
-        match old {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        let _ = std::fs::remove_dir_all(dir);
-        drop(guard);
-        let _ = std::fs::remove_dir_all(dir);
+        crate::test_support::restore_state((guard, old, dir.to_path_buf()));
     }
 
     /// B3c: the harness's own list state, drawn small enough that a deep

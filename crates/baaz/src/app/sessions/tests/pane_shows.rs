@@ -31,7 +31,7 @@ fn drawn_on_files(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> O
 /// back, and deleting A drops it.
 #[gpui::test]
 fn an_image_pushed_in_one_session_is_not_drawn_in_another(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("pane-pushed-per-session");
+    let state = hermetic_state("pane-pushed-per-session");
     let root = folder(&state.2, true);
     let (baaz, vc, a) = session_with(cx, &root, scripted_factory());
     let shot = state.2.join("poster.png");
@@ -67,7 +67,7 @@ fn an_image_pushed_in_one_session_is_not_drawn_in_another(cx: &mut gpui::TestApp
 /// is what draws, and the answer names it.
 #[gpui::test]
 fn pane_show_over_a_pushed_view_shows_the_preview_and_says_so(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("pane-show-over-pushed");
+    let state = hermetic_state("pane-show-over-pushed");
     let root = folder(&state.2, true);
     std::fs::write(root.join("brief.md"), "# Brief\n\nSome words.\n").expect("brief.md");
     let (baaz, vc, session) = session_with(cx, &root, scripted_factory());
@@ -138,7 +138,7 @@ fn brief_with_risks_at_74() -> String {
 /// opens the source instead, where the band works.
 #[gpui::test]
 fn a_markdown_file_opened_at_a_line_shows_that_block(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("pane-md-at-line");
+    let state = hermetic_state("pane-md-at-line");
     let root = folder(&state.2, true);
     let brief = brief_with_risks_at_74();
     assert_eq!(brief.lines().nth(73), Some("## Risks and open questions"), "setup: line 74");
@@ -183,7 +183,7 @@ fn a_markdown_file_opened_at_a_line_shows_that_block(cx: &mut gpui::TestAppConte
 /// refused with the reason.
 #[gpui::test]
 fn pane_show_outside_the_project_stays_in_the_pane(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("pane-show-outside");
+    let state = hermetic_state("pane-show-outside");
     let root = folder(&state.2, true);
     let (baaz, vc, session) = session_with(cx, &root, scripted_factory());
     let outside = state.2.join("outside");

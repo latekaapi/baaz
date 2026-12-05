@@ -24,7 +24,7 @@ fn reread(pane: &gpui::Entity<crate::right_pane::RightPane>, vc: &mut gpui::Visu
 /// folded and reopened row too.
 #[gpui::test]
 fn an_open_diff_follows_an_edit_that_keeps_the_counts(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("diff-follows");
+    let state = hermetic_state("diff-follows");
     let root = folder(&state.2, true);
     let (baaz, vc, id) = session_with(cx, &root, scripted_factory());
     let edit = |word: &str| {
@@ -75,7 +75,7 @@ fn an_open_diff_follows_an_edit_that_keeps_the_counts(cx: &mut gpui::TestAppCont
 /// since is not committed but read again, and the next Commit takes it.
 #[gpui::test]
 fn commit_takes_only_what_was_drawn(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("commit-drawn");
+    let state = hermetic_state("commit-drawn");
     let root = folder(&state.2, true);
     let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
     std::fs::write(root.join("greet.ts"), "Hello\n").expect("untracked");
@@ -129,7 +129,7 @@ impl aui_webview::WebBackend for CountingPage {
 /// pane looks at nothing.
 #[gpui::test]
 fn the_files_on_screen_follow_the_disk_without_any_watcher_event(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("unwatched");
+    let state = hermetic_state("unwatched");
     let root = folder(&state.2, true);
     let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
     let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());
@@ -205,7 +205,7 @@ fn the_files_on_screen_follow_the_disk_without_any_watcher_event(cx: &mut gpui::
 /// a diff under an open comment stays as it is, and is read again after.
 #[gpui::test]
 fn a_comment_on_lines_lands_with_its_path_lines_and_note(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("line-comment");
+    let state = hermetic_state("line-comment");
     let root = folder(&state.2, true);
     let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
     let rt = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
@@ -263,7 +263,7 @@ fn a_comment_on_lines_lands_with_its_path_lines_and_note(cx: &mut gpui::TestAppC
 /// message already written for the same files is not asked for twice.
 #[gpui::test]
 fn the_commit_box_survives_a_look_at_another_project(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("commit-box-kept");
+    let state = hermetic_state("commit-box-kept");
     let root = folder(&state.2, true);
     let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
     let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());

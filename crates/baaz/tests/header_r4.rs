@@ -7,40 +7,9 @@
 //! the palette's `Add or switch project` command still opens the Projects
 //! palette, and the empty-state hero still names the project.
 
-use std::path::{Path, PathBuf};
+mod support;
+use support::*;
 
-fn manifest() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
-/// `name` under `src/`; a module the core crates took over (docs/82 4.11)
-/// is read where it lives now: `browser/x.rs` in `baaz-browser-core`,
-/// anything else in `baaz-core`.
-fn resolve(name: &str) -> PathBuf {
-    let app = manifest().join("src").join(name);
-    if app.exists() {
-        return app;
-    }
-    match name.strip_prefix("browser/") {
-        Some(rest) => manifest().join("../baaz-browser-core/src").join(rest),
-        None => manifest().join("../baaz-core/src").join(name),
-    }
-}
-
-
-fn source(name: &str) -> String {
-    let path = resolve(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
-}
-
-/// The body of `fn name` inside `text`: from its declaration to the next
-/// closing brace at the same 4-space impl indent.
-fn fn_body<'a>(text: &'a str, name: &str) -> &'a str {
-    let marker = format!("fn {name}(");
-    let start = text.find(&marker).unwrap_or_else(|| panic!("{name} exists"));
-    let rest = &text[start..];
-    let end = rest.find("\n    }\n").unwrap_or_else(|| panic!("{name} ends"));
-    &rest[..end]
-}
 
 /// Neither centre header renders the picker: no `hd-project` element, no
 /// `Open project menu` label, no crumb builder and no crumb trigger rect.

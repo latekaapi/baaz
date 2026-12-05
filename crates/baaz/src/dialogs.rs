@@ -1376,6 +1376,7 @@ impl Harness {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     use crate::layout::LayoutGlobal as _;
 
     /// The header ⋯'s own rows after the session menu's (docs/82 8.9):
@@ -1427,70 +1428,6 @@ mod tests {
     use crate::session::{SessionHost, SessionView};
     // `cx.new` is `AppContext`'s, and the trait has to be in scope for it.
     use gpui::AppContext as _;
-    use std::path::PathBuf;
-
-    /// A bootable [`crate::Args`] pointed at a hermetic state dir, mirroring
-    /// the helper in `app.rs`'s tests (which this module cannot import).
-    fn test_args(dir: &std::path::Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
-    /// Point `BAAZ_STATE_DIR` at a fresh temp dir for the test's duration,
-    /// restoring whatever was there before.
-    fn hermetic_state(name: &str) -> (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("baaz-palette-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("probe state dir");
-        let guard = crate::store::test_env_lock();
-        let old = std::env::var_os("BAAZ_STATE_DIR");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        (guard, old, dir)
-    }
-
-    /// Undo [`hermetic_state`]: remove the temp dir, put the old value back,
-    /// release the lock so no test leaks its dir into another.
-    #[allow(clippy::needless_pass_by_value)]
-    fn restore_state(
-        state: (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, PathBuf),
-    ) {
-        let (guard, old, dir) = state;
-        let _ = std::fs::remove_dir_all(&dir);
-        match old {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        drop(guard);
-    }
 
     /// The six window commands mutate `layout` with no session open — the
     /// defect this task exists to prevent is `true` without an effect, so
@@ -1507,9 +1444,7 @@ mod tests {
             (Command::RightGit, RightKind::Changes),
             (Command::RightFiles, RightKind::Files),
         ] {
-            let baaz = vc.update(|window, cx| {
-                cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-            });
+            let baaz = boot_harness(vc, &state.2);
             assert!(vc.update(|_, cx| baaz.read(cx).active.is_none()), "{command:?} runs with no session open");
             let handled = vc.update(|window, cx| {
                 baaz.update(cx, |harness, cx| harness.run_window_command(command, window, cx))
@@ -1523,9 +1458,7 @@ mod tests {
             );
         }
         for command in [Command::Terminal, Command::NewTerminalCmd] {
-            let baaz = vc.update(|window, cx| {
-                cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-            });
+            let baaz = boot_harness(vc, &state.2);
             assert!(vc.update(|_, cx| baaz.read(cx).active.is_none()), "{command:?} runs with no session open");
             let handled = vc.update(|window, cx| {
                 baaz.update(cx, |harness, cx| harness.run_window_command(command, window, cx))
@@ -1549,9 +1482,7 @@ mod tests {
         let state = hermetic_state("sides");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let mut window_count = 0;
         for command in Command::ALL {
             let handled = vc.update(|window, cx| {
@@ -1586,9 +1517,7 @@ mod tests {
         let state = hermetic_state("composer-window");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         // The event the composer emits for a window command, delivered the way
         // the session would deliver it.
         for (command, kind) in [
@@ -1622,7 +1551,7 @@ mod tests {
         // is never rendered has no element tree, so no dispatch path and no
         // handlers. `add_empty_window` + `cx.new` gives exactly that.
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         let is_open = |vc: &mut gpui::VisualTestContext| {
             vc.update(|_, cx| baaz.read(cx).overlays.read(cx).palette().is_some())
@@ -1660,7 +1589,7 @@ mod tests {
         let state = hermetic_state("composer-arrows");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
-        let mut args = test_args(&state.2);
+        let mut args = crate::Args::test(&state.2);
         args.replay = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-markdown.jsonl"));
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
@@ -1697,7 +1626,7 @@ mod tests {
         let capture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-markdown.jsonl");
         let want = "Show me the validation summary with code and links.";
         for open in ["first", "second"] {
-            let mut args = test_args(&state.2);
+            let mut args = crate::Args::test(&state.2);
             args.replay = Some(capture.clone());
             let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
             vc.run_until_parked();
@@ -1716,7 +1645,7 @@ mod tests {
     fn a_scripted_replay_opens_no_draft_over_itself(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("replay-steps-no-draft");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let mut args = test_args(&state.2);
+        let mut args = crate::Args::test(&state.2);
         args.replay = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-full.jsonl"));
         args.steps = vec!["top".to_owned()];
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
@@ -1740,7 +1669,7 @@ mod tests {
         let state = hermetic_state("composer-esc-focus");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
-        let mut args = test_args(&state.2);
+        let mut args = crate::Args::test(&state.2);
         args.replay = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-markdown.jsonl"));
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
@@ -1795,7 +1724,7 @@ mod tests {
         let state = hermetic_state("composer-click-elsewhere");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
-        let mut args = test_args(&state.2);
+        let mut args = crate::Args::test(&state.2);
         args.replay = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-markdown.jsonl"));
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
@@ -1827,7 +1756,7 @@ mod tests {
         let state = hermetic_state("composer-hover-arrow");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
-        let mut args = test_args(&state.2);
+        let mut args = crate::Args::test(&state.2);
         args.replay = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-markdown.jsonl"));
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
@@ -1891,7 +1820,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         let rows = |vc: &mut gpui::VisualTestContext| {
             vc.update(|_, cx| baaz.read(cx).palette_view(cx).expect("the palette is open").read(cx).delegate.ids().len())
@@ -1961,7 +1890,7 @@ mod tests {
         // an entity made with `cx.new` — an unrendered entity has no element
         // tree, so no dispatch path and no handlers.
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         let selected = |vc: &mut gpui::VisualTestContext| {
             vc.update(|_, cx| baaz.read(cx).palette_selected(cx))
@@ -2118,7 +2047,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         vc.simulate_keystrokes("cmd-k");
         vc.simulate_keystrokes("down down");
@@ -2147,7 +2076,7 @@ mod tests {
         let state = hermetic_state("add-project");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         let dir = |name: &str| {
             let dir = state.2.join(name);
@@ -2222,7 +2151,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         // Projects has a query field; Commands has one too. Resume and Fork
         // do not, but they are empty without sessions, so Projects is the
@@ -2303,7 +2232,7 @@ mod tests {
         let state = hermetic_state("commands-query");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         // The field is the palette's own, made on its first frame.
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_palette(PaletteKind::Commands, cx)));
@@ -2348,9 +2277,7 @@ mod tests {
         vc: &mut gpui::VisualTestContext,
         state_dir: &std::path::Path,
     ) -> (gpui::Entity<Harness>, gpui::Entity<SessionView>) {
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(state_dir), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, state_dir);
         let view = vc.update(|window, cx| {
             let host = SessionHost {
                 provider_id: "echo".to_owned(),
@@ -2454,9 +2381,7 @@ mod tests {
         vc: &mut gpui::VisualTestContext,
         state_dir: &std::path::Path,
     ) -> gpui::Entity<Harness> {
-        vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(state_dir), crate::runtime::CaptureToken::default(), window, cx))
-        })
+        boot_harness(vc, state_dir)
     }
 
     /// D4: the corner stack draws in the corner window only in Browse, and
@@ -2536,7 +2461,7 @@ mod tests {
     ) -> (gpui::Entity<Harness>, gpui::Entity<SessionView>, &'a mut gpui::VisualTestContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
-        let mut args = test_args(dir);
+        let mut args = crate::Args::test(dir);
         args.replay = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-markdown.jsonl"));
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
@@ -2724,7 +2649,7 @@ mod tests {
         use crate::overlay_stack::{Entry, Layer};
         let state = hermetic_state("stack-covers");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx));
+        let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
         let covered = |vc: &mut gpui::VisualTestContext| vc.update(|window, cx| baaz.read(cx).page_covers(window, cx).base.overlay_open);
         assert!(!covered(vc), "nothing open, nothing covers");
@@ -2789,7 +2714,7 @@ mod tests {
     fn a_narrowed_transcript_keeps_its_end_and_its_progress_row(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("narrowed-end");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let mut args = test_args(&state.2);
+        let mut args = crate::Args::test(&state.2);
         args.login = crate::LoginSample::SignedIn;
         args.replay = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/synthetic-full.jsonl"));
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));

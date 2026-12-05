@@ -12,11 +12,8 @@
 //! The look itself is probe-verified (`skills-page`, `skills-add-menu`,
 //! `skills-import-preview`); what is mechanically pinnable lives here.
 
-use std::path::{Path, PathBuf};
-
-fn manifest() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
+mod support;
+use support::*;
 
 fn read_fixture(name: &str) -> serde_json::Value {
     let path = manifest().join("tests/fixtures/skills").join(name);

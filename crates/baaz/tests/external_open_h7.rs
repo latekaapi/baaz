@@ -11,12 +11,9 @@
 //! step onto wikipedia when the module is loaded and its entry table
 //! read at runtime.
 
-use std::path::{Path, PathBuf};
+mod support;
+use support::*;
 use std::process::Command;
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/").parent().expect("root/").to_path_buf()
-}
 
 /// The bundle script parses: `sh -n` executes the shell parser over it
 /// and fails on any syntax error.

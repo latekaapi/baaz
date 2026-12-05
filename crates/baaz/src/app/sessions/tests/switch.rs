@@ -16,9 +16,9 @@ use super::*;
 #[gpui::test]
 fn q4_pending_provider_switch_hides_the_previous_transcript(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4-pending");
+    let state = hermetic_state("q4-pending");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -123,7 +123,7 @@ fn q4_pending_provider_switch_hides_the_previous_transcript(cx: &mut gpui::TestA
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Q4c (c): while a provider reopen is pending the pane is neutral —
@@ -138,9 +138,9 @@ fn q4_pending_provider_switch_hides_the_previous_transcript(cx: &mut gpui::TestA
 #[gpui::test]
 fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4c-pane");
+    let state = hermetic_state("q4c-pane");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -307,7 +307,7 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Q4b (b): clicking the still-active session while its replacement
@@ -320,9 +320,9 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn q4b_clicking_the_active_session_cancels_without_reopening(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4b-stay");
+    let state = hermetic_state("q4b-stay");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, commands) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -418,7 +418,7 @@ fn q4b_clicking_the_active_session_cancels_without_reopening(cx: &mut gpui::Test
         vec!["s-codex-old".to_owned()],
         "exactly one resume dispatched — the click on the active session reopened nothing"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Q4b (c): clicking another stored session while its reopen is
@@ -433,9 +433,9 @@ fn q4b_clicking_the_active_session_cancels_without_reopening(cx: &mut gpui::Test
 #[gpui::test]
 fn q4b_late_landing_never_steals_the_centre(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4b-supersede");
+    let state = hermetic_state("q4b-supersede");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, commands) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -581,7 +581,7 @@ fn q4b_late_landing_never_steals_the_centre(cx: &mut gpui::TestAppContext) {
         vec!["s-codex-old".to_owned(), "s-codex-second".to_owned()],
         "both opens ran — the first landed stale and stole nothing"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Q4c (a): a fork open pending (`open_forked_on_provider` sets no
@@ -594,9 +594,9 @@ fn q4b_late_landing_never_steals_the_centre(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn q4c_fork_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4c-fork");
+    let state = hermetic_state("q4c-fork");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, commands) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -692,7 +692,7 @@ fn q4c_fork_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
         vec!["s-codex-old".to_owned(), "s-fork".to_owned()],
         "both resumes ran — the fork's finish landed stale and stole nothing"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Q4c (b): a retried reopen pending (`retry_provider_open` re-runs
@@ -704,9 +704,9 @@ fn q4c_fork_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn q4c_retry_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4c-retry");
+    let state = hermetic_state("q4c-retry");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -806,7 +806,7 @@ fn q4c_retry_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
         vec!["s-codex-old".to_owned()],
         "the retry ran — its finish landed stale and stole nothing"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Q4c (d): cancelling a pending reopen back to the still-open
@@ -817,9 +817,9 @@ fn q4c_retry_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn q4c_cancel_back_to_the_open_session_rearms_focus(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4c-cancel");
+    let state = hermetic_state("q4c-cancel");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -883,7 +883,7 @@ fn q4c_cancel_back_to_the_open_session_rearms_focus(cx: &mut gpui::TestAppContex
             assert_eq!(view.read(cx).rt(cx).session_id, first, "no switch ever landed");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Q4b (d): while a provider reopen is pending, harness actions target
@@ -894,9 +894,9 @@ fn q4c_cancel_back_to_the_open_session_rearms_focus(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn q4b_actions_target_nothing_while_pending(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("q4b-quiet");
+    let state = hermetic_state("q4b-quiet");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -957,7 +957,7 @@ fn q4b_actions_target_nothing_while_pending(cx: &mut gpui::TestAppContext) {
             assert!(fired.get(), "actions run again once the destination opens");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
@@ -965,9 +965,9 @@ fn switch_provider_replaces_the_fresh_draft_without_leaking_its_view(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("switch");
+    let state = hermetic_state("switch");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     // A fresh muse draft first: scripted chrome opens it locally. Muse is
     // named: it is not the default (Claude Code is first in the one order).
     vc.update(|window, cx| {
@@ -1007,7 +1007,7 @@ fn switch_provider_replaces_the_fresh_draft_without_leaking_its_view(
             "the discarded draft names no project's draft anymore"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
@@ -1015,9 +1015,9 @@ fn switch_provider_through_the_handler_leaves_one_row_and_one_open(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("w6-switch");
+    let state = hermetic_state("w6-switch");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, opens) = counting_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -1066,7 +1066,7 @@ fn switch_provider_through_the_handler_leaves_one_row_and_one_open(
         assert_eq!(rows[0].id, view.read(cx).rt(cx).session_id, "the row is the replacement");
         assert!(!harness.open_state.switch_pending, "the switch landed");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2b: `SwitchProvider` swaps the view in place. Until the replacement
@@ -1082,9 +1082,9 @@ fn y2b_switch_keeps_old_view_until_open_lands_and_carries_draft(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2b-inplace");
+    let state = hermetic_state("y2b-inplace");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, opens) = counting_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -1149,7 +1149,7 @@ fn y2b_switch_keeps_old_view_until_open_lands_and_carries_draft(
         assert_eq!(total, 1, "exactly one view exists after the swap");
         assert!(!harness.open_state.switch_pending, "the switch landed");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2b: a switch's replacement is drawn on the click, so a failed open
@@ -1159,9 +1159,9 @@ fn y2b_switch_keeps_old_view_until_open_lands_and_carries_draft(
 #[gpui::test]
 fn y2b_failed_open_fails_on_the_replacement_with_the_text(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2b-fail");
+    let state = hermetic_state("y2b-fail");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -1209,7 +1209,7 @@ fn y2b_failed_open_fails_on_the_replacement_with_the_text(cx: &mut gpui::TestApp
         assert!(!harness.open_state.switch_pending, "the verbs are released");
         assert!(harness.registry.parked_len() == 0, "the old draft closed");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Fire a real `SwitchProvider` event on the active view.
@@ -1241,9 +1241,9 @@ fn y2b2_set_draft(vc: &mut gpui::VisualTestContext, baaz: &gpui::Entity<Harness>
 #[gpui::test]
 fn y2b2_clicking_another_session_parks_the_switched_draft(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2b2-click");
+    let state = hermetic_state("y2b2-click");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1304,7 +1304,7 @@ fn y2b2_clicking_another_session_parks_the_switched_draft(cx: &mut gpui::TestApp
     assert_eq!(locked.shutdowns, vec![first.clone()], "only the replaced draft's child hangs up");
     assert!(!locked.shutdowns.contains(&landed));
     drop(locked);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Switching an unsent draft's provider is as instant as New session:
@@ -1315,9 +1315,9 @@ fn y2b2_clicking_another_session_parks_the_switched_draft(cx: &mut gpui::TestApp
 fn a_draft_switch_draws_the_new_provider_before_its_child_answers(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{PermissionMode, ReasoningEffort};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("switch-instant");
+    let state = hermetic_state("switch-instant");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1352,7 +1352,7 @@ fn a_draft_switch_draws_the_new_provider_before_its_child_answers(cx: &mut gpui:
     });
     assert_eq!(shared.inner.lock().expect("y2b2").shutdowns, vec![old], "its child hung up");
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2b2 case 2: ⌘N while the switched draft's child is still answering
@@ -1361,9 +1361,9 @@ fn a_draft_switch_draws_the_new_provider_before_its_child_answers(cx: &mut gpui:
 #[gpui::test]
 fn y2b2_new_session_reopens_the_switched_draft(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2b2-new");
+    let state = hermetic_state("y2b2-new");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1395,7 +1395,7 @@ fn y2b2_new_session_reopens_the_switched_draft(cx: &mut gpui::TestAppContext) {
     assert_eq!(locked.created.len(), 2, "the lane plus the switch's open, no third");
     assert_eq!(locked.shutdowns, vec![old], "only the replaced draft's child hangs up");
     drop(locked);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2b2 case 3: two quick switches supersede cleanly — the second
@@ -1406,9 +1406,9 @@ fn y2b2_new_session_reopens_the_switched_draft(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn y2b2_second_switch_supersedes_the_first(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2b2-twice");
+    let state = hermetic_state("y2b2-twice");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1455,7 +1455,7 @@ fn y2b2_second_switch_supersedes_the_first(cx: &mut gpui::TestAppContext) {
     assert_eq!(locked.shutdowns.len(), 2, "the replaced lane and the discarded open shut down");
     assert_ne!(live, old, "the replacement is a fresh session");
     drop(locked);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2b2: closing the switched draft while its child is still answering
@@ -1464,9 +1464,9 @@ fn y2b2_second_switch_supersedes_the_first(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn y2b2_closing_the_switched_draft_discards_its_open(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2b2-close");
+    let state = hermetic_state("y2b2-close");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1500,16 +1500,16 @@ fn y2b2_closing_the_switched_draft_discards_its_open(cx: &mut gpui::TestAppConte
     assert_eq!(locked.created.len(), 2, "the lane plus one switch open");
     assert_eq!(locked.shutdowns.len(), 2, "the replaced lane and the discarded open shut down");
     drop(locked);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F6: quit hangs up a browser chat's child too.
 #[gpui::test]
 fn quit_hangs_up_the_browser_chat(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f6-chat-quit");
+    let state = hermetic_state("f6-chat-quit");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1530,7 +1530,7 @@ fn quit_hangs_up_the_browser_chat(cx: &mut gpui::TestAppContext) {
     let locked = shared.inner.lock().expect("y2b2");
     assert!(locked.shutdowns.contains(&chat), "the chat's child hangs up at quit, drew {:?}", locked.shutdowns);
     drop(locked);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Gate 4 (PM-12): quitting left `muse serve` and three `mcp-bridge`
@@ -1542,9 +1542,9 @@ fn quit_hangs_up_the_browser_chat(cx: &mut gpui::TestAppContext) {
 fn quit_ends_the_shared_child_and_its_whole_group(cx: &mut gpui::TestAppContext) {
     use provider::runtime::Identity;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("pm12-quit");
+    let state = hermetic_state("pm12-quit");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     // `<program> serve <pids>`: the stand-in's argv as the hub spawns it.
     let script = state.2.join("muse-stand-in.sh");
     std::fs::write(
@@ -1600,7 +1600,7 @@ fn quit_ends_the_shared_child_and_its_whole_group(cx: &mut gpui::TestAppContext)
     }
     let left: Vec<i32> = group.iter().filter(|who| who.is_alive()).map(|who| who.pid).collect();
     assert!(left.is_empty(), "quit left these running: {left:?}");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2b2: quitting (which hangs up every lane child) while the switched
@@ -1609,9 +1609,9 @@ fn quit_ends_the_shared_child_and_its_whole_group(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn y2b2_quit_discards_the_switched_drafts_open(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2b2-quit");
+    let state = hermetic_state("y2b2-quit");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1638,15 +1638,15 @@ fn y2b2_quit_discards_the_switched_drafts_open(cx: &mut gpui::TestAppContext) {
     assert!(locked.shutdowns.contains(&old), "the replaced lane hangs up, drew {:?}", locked.shutdowns);
     assert_eq!(locked.shutdowns.len(), 2, "plus the discarded open, drew {:?}", locked.shutdowns);
     drop(locked);
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn a_late_finishing_earlier_open_never_steals_the_lane(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("w6-epoch");
+    let state = hermetic_state("w6-epoch");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, opens) = counting_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1681,15 +1681,15 @@ fn a_late_finishing_earlier_open_never_steals_the_lane(cx: &mut gpui::TestAppCon
         assert_eq!(rows[0].id, view.read(cx).rt(cx).session_id, "the row is the winner");
         assert!(!harness.open_state.switch_pending, "the switch landed");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn closing_a_provider_view_hangs_up_its_child(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("close");
+    let state = hermetic_state("close");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
             harness.select_new_provider(ProviderId::Codex, cx);
@@ -1713,7 +1713,7 @@ fn closing_a_provider_view_hangs_up_its_child(cx: &mut gpui::TestAppContext) {
     // The shutdown itself is proven in the lane tests (dropping a lane
     // view hangs up its child: a later command is refused as shut
     // down); here the close path above called it outright.
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.4 (F-013, F-011): a draft's provider switch changes only that
@@ -1723,9 +1723,9 @@ fn closing_a_provider_view_hangs_up_its_child(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_draft_switch_leaves_the_default_and_cmd_n_and_the_footer_follow_it(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("default-provider");
+    let state = hermetic_state("default-provider");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -1768,7 +1768,7 @@ fn a_draft_switch_leaves_the_default_and_cmd_n_and_the_footer_follow_it(cx: &mut
     vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
     vc.run_until_parked();
     assert_eq!(open_kind(vc), ProviderId::Muse, "⌘N after a switch still opens on the default");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.4 (F-041's `/status` note): a session's `/status` names its

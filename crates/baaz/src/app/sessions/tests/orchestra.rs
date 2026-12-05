@@ -14,7 +14,7 @@ fn error_text(out: &serde_json::Value) -> String {
 
 #[gpui::test]
 fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra");
+    let state = hermetic_state("orchestra");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -102,7 +102,7 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
 /// that worktree in Read-only, whatever the lead's mode.
 #[gpui::test]
 fn a_writer_gets_its_own_worktree_and_its_reviewer_reads_it_read_only(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-roles");
+    let state = hermetic_state("orchestra-roles");
     let root = folder(&state.2, true);
     let (factory, _) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -177,7 +177,7 @@ pub(super) fn commit_in(folder: &str, file: &str, text: &str) {
 /// escalation pauses its task and the person's answer resumes it.
 #[gpui::test]
 fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-verdict");
+    let state = hermetic_state("orchestra-verdict");
     let root = folder(&state.2, true);
     // The project's own check: always passes once there is a commit.
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
@@ -300,7 +300,7 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
 /// and Baaz's next check judges the revised ones.
 #[gpui::test]
 fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-amend");
+    let state = hermetic_state("orchestra-amend");
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
@@ -373,7 +373,7 @@ fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
 /// would have to write is refused.
 #[gpui::test]
 fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-effort");
+    let state = hermetic_state("orchestra-effort");
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/packs.ts"), "export {}\n").unwrap();
@@ -427,7 +427,7 @@ fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAp
 /// `task_stop` clears a worker's parked approval the same way.
 #[gpui::test]
 fn the_persons_stop_in_a_worker_stops_its_task_and_settles_the_lead(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-person-stop");
+    let state = hermetic_state("orchestra-person-stop");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -505,7 +505,7 @@ fn park_approval(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate:
 /// a pending start replays; the person's view never moves.
 #[gpui::test]
 fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-restart");
+    let state = hermetic_state("orchestra-restart");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -536,7 +536,7 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
 /// instead of waiting for "needs you".
 #[gpui::test]
 fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-stall");
+    let state = hermetic_state("orchestra-stall");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -582,7 +582,7 @@ fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppCon
 /// twice.
 #[gpui::test]
 fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-unreported");
+    let state = hermetic_state("orchestra-unreported");
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
@@ -680,7 +680,7 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
 /// that has not passed is refused.
 #[gpui::test]
 fn task_land_merges_passed_work_and_stops_at_a_conflict(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-land");
+    let state = hermetic_state("orchestra-land");
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
@@ -729,7 +729,7 @@ fn task_land_merges_passed_work_and_stops_at_a_conflict(cx: &mut gpui::TestAppCo
 /// lists what stayed on the branch.
 #[gpui::test]
 fn task_land_stops_on_the_persons_files_and_can_land_without_them(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-land-skip");
+    let state = hermetic_state("orchestra-land-skip");
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).unwrap();
     std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
@@ -783,7 +783,7 @@ fn task_land_stops_on_the_persons_files_and_can_land_without_them(cx: &mut gpui:
 /// git) reaches a local bare remote.
 #[gpui::test]
 fn three_sessions_then_land_and_push(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-watch-land");
+    let state = hermetic_state("orchestra-watch-land");
     let root = folder(&state.2, true);
     let bare = root.with_file_name(format!("{}-remote.git", root.file_name().unwrap().to_string_lossy()));
     let _ = std::fs::remove_dir_all(&bare);
@@ -844,7 +844,7 @@ fn three_sessions_then_land_and_push(cx: &mut gpui::TestAppContext) {
 /// prompt instead waits in the composer, unsent.
 #[gpui::test]
 fn session_new_runs_the_prompt_nested_under_its_opener_or_drafts_it(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("session-new");
+    let state = hermetic_state("session-new");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -905,7 +905,7 @@ fn session_new_runs_the_prompt_nested_under_its_opener_or_drafts_it(cx: &mut gpu
 /// session model is not offered).
 #[gpui::test]
 fn agents_available_lists_models_an_agent_can_name(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("agents-models");
+    let state = hermetic_state("agents-models");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -931,7 +931,7 @@ fn agents_available_lists_models_an_agent_can_name(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn pane_show_terminal_puts_the_terminal_in_the_right_pane(cx: &mut gpui::TestAppContext) {
     use crate::layout::{LayoutGlobal as _, TerminalPlace};
-    let state = lane_state("pane-show-terminal");
+    let state = hermetic_state("pane-show-terminal");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -957,7 +957,7 @@ fn pane_show_terminal_puts_the_terminal_in_the_right_pane(cx: &mut gpui::TestApp
 /// and no "Stopped".
 #[gpui::test]
 fn a_worker_that_reported_finishes_its_turn(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-report-mid-turn");
+    let state = hermetic_state("orchestra-report-mid-turn");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -989,7 +989,7 @@ fn a_worker_that_reported_finishes_its_turn(cx: &mut gpui::TestAppContext) {
 /// as a finished one is kept.
 #[gpui::test]
 fn a_waiting_worker_does_not_keep_the_mac_awake(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-keep-awake");
+    let state = hermetic_state("orchestra-keep-awake");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -1013,7 +1013,7 @@ fn a_waiting_worker_does_not_keep_the_mac_awake(cx: &mut gpui::TestAppContext) {
 /// the open session.
 #[gpui::test]
 fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-beside-finished");
+    let state = hermetic_state("orchestra-beside-finished");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -1078,7 +1078,7 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
 /// provider, the state and whether each is open; the caller is marked.
 #[gpui::test]
 fn session_list_names_sessions_as_the_sidebar_does_and_a_rename_shows_next_call(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("session-list");
+    let state = hermetic_state("session-list");
     let root = folder(&state.2, true);
     let (factory, _) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -1114,7 +1114,7 @@ fn session_list_names_sessions_as_the_sidebar_does_and_a_rename_shows_next_call(
 /// waits is refused, and a settled turn lets it through again.
 #[gpui::test]
 fn a_message_between_sessions_marks_the_receivers_row_and_repeats_are_throttled(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("session-message");
+    let state = hermetic_state("session-message");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -1178,7 +1178,7 @@ fn a_message_between_sessions_marks_the_receivers_row_and_repeats_are_throttled(
 /// too, and a watcher that leaves the list is dropped.
 #[gpui::test]
 fn session_watch_with_notify_tells_the_watcher_once_when_the_session_finishes(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("session-watch-notify");
+    let state = hermetic_state("session-watch-notify");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -1229,7 +1229,7 @@ fn session_watch_with_notify_tells_the_watcher_once_when_the_session_finishes(cx
 /// task_send takes one too; one outside the folder or /tmp is refused.
 #[gpui::test]
 fn a_delegate_takes_its_brief_from_a_file(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("brief-file");
+    let state = hermetic_state("brief-file");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -1258,7 +1258,7 @@ fn a_delegate_takes_its_brief_from_a_file(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::TestAppContext) {
     use aui::transcript::{CriteriaTask, CriterionLine, CriterionState, WorkerRow, WorkerState};
-    let state = lane_state("orchestra-tall-summary");
+    let state = hermetic_state("orchestra-tall-summary");
     let root = folder(&state.2, true);
     let (baaz, vc, _lead) = session_with(cx, &root, scripted_factory());
     vc.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
@@ -1293,7 +1293,7 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
 /// agent's word.
 #[gpui::test]
 fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("orchestra-land-unproven");
+    let state = hermetic_state("orchestra-land-unproven");
     let root = folder(&state.2, true);
     let (factory, _) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);

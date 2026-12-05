@@ -11,9 +11,9 @@ use crate::sidebar::SessionRow as _;
 #[gpui::test]
 fn a_lane_lost_twice_keeps_its_transcript_and_grows_the_banner(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("lost-twice");
+    let state = hermetic_state("lost-twice");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -53,7 +53,7 @@ fn a_lane_lost_twice_keeps_its_transcript_and_grows_the_banner(cx: &mut gpui::Te
         assert!(view.read(cx).rt(cx).child_failure().is_none(), "Retry revives and stands the failure down");
         assert!(baaz.read(cx).active.as_ref() == Some(&view), "the same view throughout");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/71 §6: a Claude Code or Codex turn's outcome reaches the row's
@@ -62,9 +62,9 @@ fn a_lane_lost_twice_keeps_its_transcript_and_grows_the_banner(cx: &mut gpui::Te
 #[gpui::test]
 fn a_lane_turn_outcome_moves_the_rows_failed_state(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("turn-outcome");
+    let state = hermetic_state("turn-outcome");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -97,7 +97,7 @@ fn a_lane_turn_outcome_moves_the_rows_failed_state(cx: &mut gpui::TestAppContext
         let error = baaz.read(cx).session_list.read(cx).overrides.get(&session_id).and_then(|meta| meta.last_error.clone());
         assert!(error.is_none(), "a later success stands it down");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Task 3.1: a turn that finishes anywhere but the open session read at
@@ -106,9 +106,9 @@ fn a_lane_turn_outcome_moves_the_rows_failed_state(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn unread_is_set_by_an_unseen_finish_and_cleared_by_reading(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("unread");
+    let state = hermetic_state("unread");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -159,7 +159,7 @@ fn unread_is_set_by_an_unseen_finish_and_cleared_by_reading(cx: &mut gpui::TestA
         let error = harness.session_list.read(cx).overrides.get(&session_id).and_then(|meta| meta.last_error.clone());
         assert_eq!(error.as_deref(), Some("the agent exited"), "a lost child is recorded as failed");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Task 3.3: a session in the background that moves to needing the
@@ -169,12 +169,12 @@ fn unread_is_set_by_an_unseen_finish_and_cleared_by_reading(cx: &mut gpui::TestA
 #[gpui::test]
 fn a_background_session_needing_you_posts_and_badges(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("attention");
+    let state = hermetic_state("attention");
     // The test platform, like macOS, shows nothing outside an app with
     // an identity (an unbundled `cargo run` posts nothing).
     cx.update(|cx| cx.set_app_identity("sh.baaz.test", "Baaz"));
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -242,7 +242,7 @@ fn a_background_session_needing_you_posts_and_badges(cx: &mut gpui::TestAppConte
     assert_eq!(shown.len(), shown_before + 2, "the finish is announced");
     assert_eq!(shown.last().expect("posted").body.as_ref(), "Finished");
     assert_eq!(vc.update(|_, cx| crate::attention::Notifier::badge(cx)), Some(0), "the badge clears");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Task 3.4: ⌘⇧J (`jump_to_next_waiting`) opens the waiting sessions
@@ -251,9 +251,9 @@ fn a_background_session_needing_you_posts_and_badges(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn jump_to_next_waiting_cycles_in_order(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("next-waiting");
+    let state = hermetic_state("next-waiting");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -304,7 +304,7 @@ fn jump_to_next_waiting_cycles_in_order(cx: &mut gpui::TestAppContext) {
         }
     });
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.toggle_needs_you_filter(cx)));
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// The W5b draft arm: a record with no settled turns holds no history
@@ -316,9 +316,9 @@ fn a_provider_draft_with_no_turns_opens_fresh_instead_of_resuming(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("draft-reopen");
+    let state = hermetic_state("draft-reopen");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, commands) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -392,7 +392,7 @@ fn a_provider_draft_with_no_turns_opens_fresh_instead_of_resuming(
             "the reopened record is the fresh one"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// The W5 title arm through the real rejoin: a generated title the
@@ -400,9 +400,9 @@ fn a_provider_draft_with_no_turns_opens_fresh_instead_of_resuming(
 #[gpui::test]
 fn a_generated_title_lands_on_a_provider_row(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("retitle");
+    let state = hermetic_state("retitle");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -431,7 +431,7 @@ fn a_generated_title_lands_on_a_provider_row(cx: &mut gpui::TestAppContext) {
         let row = harness.session_list.read(cx).sessions.iter().find(|entry| entry.id == open_id).expect("the row");
         assert_eq!(row.label, "Shiny generated", "the auto-title names the provider row");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A finished provider turn counts: one real send through the lane
@@ -442,9 +442,9 @@ fn a_generated_title_lands_on_a_provider_row(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_finished_provider_turn_counts_and_moves_the_record(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("turn-count");
+    let state = hermetic_state("turn-count");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -486,7 +486,7 @@ fn a_finished_provider_turn_counts_and_moves_the_record(cx: &mut gpui::TestAppCo
         assert!(row.turns >= 1, "the row reads the counted turn, held {}", row.turns);
         assert!(!row.is_empty(), "a counted session is never empty");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A retry of a first turn that never settled keeps the generated
@@ -497,9 +497,9 @@ fn a_finished_provider_turn_counts_and_moves_the_record(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn a_retried_first_send_keeps_the_generated_title(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("retry-title");
+    let state = hermetic_state("retry-title");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -552,7 +552,7 @@ fn a_retried_first_send_keeps_the_generated_title(cx: &mut gpui::TestAppContext)
             "the header reads the generated title"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3b: a parked session finishing its turn flips its row from Working
@@ -563,9 +563,9 @@ fn a_retried_first_send_keeps_the_generated_title(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn a_parked_session_finishing_its_turn_settles_its_row(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3b-park-turn");
+    let state = hermetic_state("b3b-park-turn");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -655,7 +655,7 @@ fn a_parked_session_finishing_its_turn_settles_its_row(cx: &mut gpui::TestAppCon
             "Working becomes Settled without activating"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F8, docs/82 4.12: a truncated store the first launch imports
@@ -664,13 +664,13 @@ fn a_parked_session_finishing_its_turn_settles_its_row(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn a_truncated_sessions_store_is_left_as_it_is_with_a_toast(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f8-truncated");
+    let state = hermetic_state("f8-truncated");
     let path = state.2.join(crate::db::json_import::SESSIONS_LEGACY);
     let damaged = br#"{"s-1":{"name":"My session","pinn"#;
     std::fs::write(&path, damaged).expect("seed");
     let _ = crate::store::take_problems();
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.raise_store_problems(cx)));
     let titles: Vec<String> = vc.update(|_, cx| {
         baaz.read(cx).overlays.read(cx).toasts.iter().map(|toast| toast.title.to_string()).collect()
@@ -691,7 +691,7 @@ fn a_truncated_sessions_store_is_left_as_it_is_with_a_toast(cx: &mut gpui::TestA
         .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
         .count();
     assert_eq!(aside, 0, "nothing was set aside");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F9: a store that keeps failing to write raises one toast,
@@ -699,9 +699,9 @@ fn a_truncated_sessions_store_is_left_as_it_is_with_a_toast(cx: &mut gpui::TestA
 #[gpui::test]
 fn repeated_write_failures_raise_one_toast(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f9-write-fails");
+    let state = hermetic_state("f9-write-fails");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let blocked = state.2.join("blocked").join("layout.json");
     std::fs::create_dir_all(blocked.join("inside")).expect("a directory where the file goes");
     let _ = crate::store::take_problems();
@@ -713,28 +713,7 @@ fn repeated_write_failures_raise_one_toast(cx: &mut gpui::TestAppContext) {
         baaz.read(cx).overlays.read(cx).toasts.iter().map(|toast| toast.title.to_string()).collect()
     });
     assert_eq!(titles, vec!["Couldn't save layout.json".to_owned()]);
-    lane_restore(state);
-}
-
-/// A plain view standing in for a browser chat, with its record marked.
-fn chat_view(
-    harness: &mut Harness,
-    id: &str,
-    window: &mut gpui::Window,
-    cx: &mut Context<Harness>,
-) -> Entity<SessionView> {
-    let host = SessionHost {
-        provider_id: ProviderId::Codex.as_str().to_owned(),
-        workspace: harness.workspace(cx),
-        overlays: harness.overlays.clone(),
-        capture: crate::runtime::CaptureToken::default(),
-        terminal_host: None,
-    };
-    harness.set_override(id, |meta| {
-        meta.hidden = true;
-        meta.browser_chat = true;
-    }, cx);
-    cx.new(|cx| SessionView::new(id.to_owned(), host, window, cx))
+    restore_state(state);
 }
 
 /// docs/81 A F5: a browser chat's events reach the window (a Dialog here;
@@ -742,9 +721,9 @@ fn chat_view(
 #[gpui::test]
 fn a_browser_chat_is_subscribed(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f5-chat-subscribed");
+    let state = hermetic_state("f5-chat-subscribed");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let chat = vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
             let chat = chat_view(harness, "s-chat", window, cx);
@@ -762,7 +741,7 @@ fn a_browser_chat_is_subscribed(cx: &mut gpui::TestAppContext) {
         baaz.read(cx).overlays.read(cx).dialog().map(|dialog| dialog.title.to_string())
     });
     assert_eq!(title.as_deref(), Some("From the chat"), "the chat's event reached on_session_event");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F7: asking again while the chat is busy replaces it on the
@@ -771,9 +750,9 @@ fn a_browser_chat_is_subscribed(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_replaced_busy_browser_chat_stays_alive(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f7-chat-replaced");
+    let state = hermetic_state("f7-chat-replaced");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let busy = vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
             let busy = chat_view(harness, "s-chat-busy", window, cx);
@@ -808,7 +787,7 @@ fn a_replaced_busy_browser_chat_stays_alive(cx: &mut gpui::TestAppContext) {
         let harness = baaz.read(cx);
         assert!(!harness.registry.is_parked("s-chat-busy"), "one holder at a time");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F4: a Codex-style rename of a browser chat (provisional id
@@ -816,9 +795,9 @@ fn a_replaced_busy_browser_chat_stays_alive(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f4-chat-rekey");
+    let state = hermetic_state("f4-chat-rekey");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.insert("req-1".into(), vec![("Page".into(), "https://a.test".into())]));
@@ -829,7 +808,7 @@ fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
             assert_eq!(harness.sidebar_pane.read(cx).reveal_unknown, Some(("thread-9".into(), 3)));
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F3: a parked session finishing a turn this window ran lands
@@ -839,9 +818,9 @@ fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
 fn a_parked_finish_records_its_own_byline(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Block, Session, Turn, TurnMeta};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f3-parked-byline");
+    let state = hermetic_state("f3-parked-byline");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -908,7 +887,7 @@ fn a_parked_finish_records_its_own_byline(cx: &mut gpui::TestAppContext) {
         assert!(open.and_then(|m| m.last_ask.as_deref()).is_none(), "the open session's byline is untouched");
         assert!(open.and_then(|m| m.derived_title.as_deref()).is_none(), "the open session's title is untouched");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/85 10.4: a compaction settling on an unfocused session is nobody's
@@ -919,9 +898,9 @@ fn a_parked_finish_records_its_own_byline(cx: &mut gpui::TestAppContext) {
 fn a_parked_compaction_lands_no_byline_count_or_notification(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Block, MarkerKind, Session, Turn, TurnMeta};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("s10-parked-compaction");
+    let state = hermetic_state("s10-parked-compaction");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -983,7 +962,7 @@ fn a_parked_compaction_lands_no_byline_count_or_notification(cx: &mut gpui::Test
         assert!(!row.unread, "no unread mark");
         assert_eq!(Some(row.session_state()), before, "the row's state does not move, so nothing is announced");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F2/F17 (docs/81 A): the boot-time field subscriptions — the search
@@ -996,9 +975,9 @@ fn a_parked_compaction_lands_no_byline_count_or_notification(cx: &mut gpui::Test
 fn field_subscriptions_survive_opening_a_session(cx: &mut gpui::TestAppContext) {
     use gpui_kit::base::input::InputEvent;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f2-field-subs");
+    let state = hermetic_state("f2-field-subs");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -1037,7 +1016,7 @@ fn field_subscriptions_survive_opening_a_session(cx: &mut gpui::TestAppContext) 
         "apikey",
         "Enter in the key field submits"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3b: a parked session whose pending approval was answered with "Deny
@@ -1047,9 +1026,9 @@ fn field_subscriptions_survive_opening_a_session(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn a_parked_cancelled_approval_stops_reading_needs_approval(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3b-park-approval");
+    let state = hermetic_state("b3b-park-approval");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -1169,7 +1148,7 @@ fn a_parked_cancelled_approval_stops_reading_needs_approval(cx: &mut gpui::TestA
             "the answered, ended turn no longer reads Needs approval"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3b lane-level: a provider view over a scripted child, with the
@@ -1366,9 +1345,9 @@ fn a_removed_turn_refreshes_the_row(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn deleting_a_provider_session_forgets_it_entirely(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("delete");
+    let state = hermetic_state("delete");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -1414,7 +1393,7 @@ fn deleting_a_provider_session_forgets_it_entirely(cx: &mut gpui::TestAppContext
             "the database forgets it too"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// D-8: forgetting a provider session also removes what Baaz kept for it —
@@ -1425,9 +1404,9 @@ fn deleting_a_provider_session_forgets_it_entirely(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn forgetting_a_session_clears_its_files_and_offers_its_transcript_for_the_trash(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("forget-files");
+    let state = hermetic_state("forget-files");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let id = "c0de0000-0000-4000-8000-00000000f0f0";
     let kept: Vec<std::path::PathBuf> = ["sent/x/a.png", "handoff/x.json"]
         .iter()
@@ -1478,30 +1457,9 @@ fn forgetting_a_session_clears_its_files_and_offers_its_transcript_for_the_trash
     });
     assert!(!crate::provider_sessions::read().contains_key(id));
     assert!(!crate::sessions::read().contains_key(id));
-    lane_restore(state);
+    restore_state(state);
 }
 
-
-/// Open a Codex lane over the quiet double and return its id, runtime and
-/// view: the session the no-view tests below drive by folding the lane's
-/// events into the runtime, as the drain task would.
-fn open_quiet_lane(
-    vc: &mut gpui::VisualTestContext,
-    baaz: &gpui::Entity<Harness>,
-) -> (String, gpui::Entity<crate::session::SessionRuntime>, gpui::Entity<SessionView>) {
-    vc.update(|window, cx| {
-        baaz.update(cx, |harness, cx| {
-            let workspace = harness.workspace(cx);
-            harness.open_on_provider(ProviderId::Codex, None, workspace, window, cx);
-        });
-    });
-    vc.run_until_parked();
-    vc.update(|_, cx| {
-        let view = baaz.read(cx).active.clone().expect("the lane opened");
-        let runtime = view.read(cx).runtime().clone();
-        (runtime.read(cx).session_id.clone(), runtime, view)
-    })
-}
 
 /// One user turn and its assistant turn, as a lane's deltas.
 fn exchange(user: &str, assistant: &str, text: &str) -> Vec<aui_protocol::Delta> {
@@ -1547,9 +1505,9 @@ fn finished(turn_id: &str) -> aui_protocol::Delta {
 #[gpui::test]
 fn a_session_runs_to_completion_with_no_view(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("no-view-turn");
+    let state = hermetic_state("no-view-turn");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -1629,7 +1587,7 @@ fn a_session_runs_to_completion_with_no_view(cx: &mut gpui::TestAppContext) {
         view.update(cx, |view, cx| view.refresh_render_cache(cx));
         assert_eq!(view.read(cx).last_answer_text(), "Done with no view", "the new view shows the finished turn");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F14: a reopen's replay of N finished turns is one
@@ -1639,9 +1597,9 @@ fn a_session_runs_to_completion_with_no_view(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn reopening_n_turns_emits_one_history_replayed_and_settles_once(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("f14-replay");
+    let state = hermetic_state("f14-replay");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -1701,7 +1659,7 @@ fn reopening_n_turns_emits_one_history_replayed_and_settles_once(cx: &mut gpui::
     assert_eq!(finishes.get(), 1, "the live turn is a ProviderTurnFinished");
     assert_eq!(replays.borrow().len(), 1, "and no second replay");
     assert_eq!(settles() - before, 2, "one more settle, for the live turn");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/82 4.8 (D Q5 #2): a streamed entry update redraws its view and
@@ -1711,9 +1669,9 @@ fn reopening_n_turns_emits_one_history_replayed_and_settles_once(cx: &mut gpui::
 #[gpui::test]
 fn a_streamed_entry_redraws_its_view_and_never_the_root(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("stream-redraw");
+    let state = hermetic_state("stream-redraw");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -1768,7 +1726,7 @@ fn a_streamed_entry_redraws_its_view_and_never_the_root(cx: &mut gpui::TestAppCo
         view.update(cx, |view, cx| view.refresh_render_cache(cx));
         assert_eq!(view.read(cx).last_answer_text(), "The first words and then some", "the view draws the chunk");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/82 6.5: a session whose agent's terminal task still runs carries
@@ -1777,9 +1735,9 @@ fn a_streamed_entry_redraws_its_view_and_never_the_root(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn a_rows_running_tasks_open_that_session_on_its_tasks(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("tasks-row");
+    let state = hermetic_state("tasks-row");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -1821,7 +1779,7 @@ fn a_rows_running_tasks_open_that_session_on_its_tasks(cx: &mut gpui::TestAppCon
         assert!(layout.right_open, "the pane opens");
         assert_eq!(layout.right_kind, Some(crate::layout::RightKind::Tasks), "on Tasks");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// `child-lost-twice` (gate 6): a live session whose child dies twice in
@@ -1830,9 +1788,9 @@ fn a_rows_running_tasks_open_that_session_on_its_tasks(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn a_child_lost_twice_turns_the_live_row_failed(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("lost-twice-row");
+    let state = hermetic_state("lost-twice-row");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -1890,5 +1848,5 @@ fn a_child_lost_twice_turns_the_live_row_failed(cx: &mut gpui::TestAppContext) {
     let failed = Some((crate::sidebar::SessionState::Failed, aui_tokens::AgentState::Failed));
     assert_eq!(stored(vc), failed, "the stored row reads Failed");
     assert_eq!(drawn(vc), failed, "the drawn row reads Failed live, as a relaunched one does");
-    lane_restore(state);
+    restore_state(state);
 }

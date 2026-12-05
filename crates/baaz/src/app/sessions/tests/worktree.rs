@@ -104,7 +104,7 @@ pub(super) fn window<'a>(
 ) -> (gpui::Entity<Harness>, &'a mut gpui::VisualTestContext, String) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     cx.update(crate::app::bind_keys);
-    let mut args = lane_args(state);
+    let mut args = crate::Args::test(state);
     args.login = crate::LoginSample::SignedIn;
     let (baaz, vc) =
         cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
@@ -134,7 +134,7 @@ pub(super) fn cleanup(root: &std::path::Path, state: (std::sync::MutexGuard<'sta
     crate::db::flush();
     crate::db::close(crate::db::path_in(&state.2));
     let _ = std::fs::remove_dir_all(root);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// The scripted session that edits only its worktree: with the project's
@@ -145,7 +145,7 @@ pub(super) fn cleanup(root: &std::path::Path, state: (std::sync::MutexGuard<'sta
 /// clean. The session row is tied to the worktree row.
 #[gpui::test]
 fn a_session_with_the_worktree_default_on_runs_and_writes_only_in_its_worktree(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-default");
+    let state = hermetic_state("worktree-default");
     let root = repo(&state.2);
     let (factory, seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -218,7 +218,7 @@ fn a_session_with_the_worktree_default_on_runs_and_writes_only_in_its_worktree(c
 /// it would do nothing.
 #[gpui::test]
 fn worktree_on_and_off_move_an_unsent_draft_and_the_unused_worktree_goes(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-toggle");
+    let state = hermetic_state("worktree-toggle");
     let root = repo(&state.2);
     let (factory, seen) = recording_factory();
     let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
@@ -317,7 +317,7 @@ fn row_of(state: &std::path::Path, id: &str) -> baaz_core::worktrees::Worktree {
 /// does the same.
 #[gpui::test]
 fn archiving_a_worktree_session_preserves_and_removes_it_and_unarchive_restores_it(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-archive");
+    let state = hermetic_state("worktree-archive");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -376,7 +376,7 @@ fn archiving_a_worktree_session_preserves_and_removes_it_and_unarchive_restores_
 /// agent: nothing changes and a toast says why.
 #[gpui::test]
 fn a_busy_worktree_session_is_not_archived(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-archive-busy");
+    let state = hermetic_state("worktree-archive-busy");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -402,7 +402,7 @@ fn a_busy_worktree_session_is_not_archived(cx: &mut gpui::TestAppContext) {
 /// worktree of its own. A folder whose other session is idle shows none.
 #[gpui::test]
 fn a_session_opened_where_another_is_working_is_warned_once(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("shared-folder");
+    let state = hermetic_state("shared-folder");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
@@ -476,7 +476,7 @@ fn a_session_opened_where_another_is_working_is_warned_once(cx: &mut gpui::TestA
 /// comes down when the other session stops working there.
 #[gpui::test]
 fn the_shared_folder_warning_goes_when_the_other_session_stops(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("shared-folder-free");
+    let state = hermetic_state("shared-folder-free");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
@@ -517,7 +517,7 @@ fn the_shared_folder_warning_goes_when_the_other_session_stops(cx: &mut gpui::Te
 #[gpui::test]
 fn a_reopened_worktree_session_resumes_with_its_variables(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("worktree-resume-env");
+    let state = hermetic_state("worktree-resume-env");
     let root = repo(&state.2);
     let worktree = baaz_core::worktrees::create(&baaz_core::worktrees::CreateSpec {
         state_dir: &state.2,
@@ -528,7 +528,7 @@ fn a_reopened_worktree_session_resumes_with_its_variables(cx: &mut gpui::TestApp
     })
     .expect("a worktree");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, commands) = recording_resumable_factory();
     let folder = worktree.path.to_string_lossy().into_owned();
     vc.update(|_, cx| {
@@ -561,7 +561,7 @@ fn a_reopened_worktree_session_resumes_with_its_variables(cx: &mut gpui::TestApp
     crate::db::flush();
     crate::db::close(crate::db::path_in(&state.2));
     let _ = std::fs::remove_dir_all(&root);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Rule 13: "Move back to project folder" is offered only on a provider
@@ -570,7 +570,7 @@ fn a_reopened_worktree_session_resumes_with_its_variables(cx: &mut gpui::TestApp
 /// says so rather than doing nothing.
 #[gpui::test]
 fn move_back_is_offered_only_where_the_provider_resumes_in_a_named_folder(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-move-back-gate");
+    let state = hermetic_state("worktree-move-back-gate");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -596,7 +596,7 @@ fn move_back_is_offered_only_where_the_provider_resumes_in_a_named_folder(cx: &m
 /// record names the root and the session reopens there.
 #[gpui::test]
 fn move_back_hands_the_changes_to_the_root_and_reopens_there(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-move-back");
+    let state = hermetic_state("worktree-move-back");
     let root = repo(&state.2);
     let (factory, seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -638,7 +638,7 @@ fn move_back_hands_the_changes_to_the_root_and_reopens_there(cx: &mut gpui::Test
 /// starts there, never in whatever now sits at the old path.
 #[gpui::test]
 fn unarchive_into_a_taken_folder_moves_the_session_with_it(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-unarchive-taken");
+    let state = hermetic_state("worktree-unarchive-taken");
     let root = repo(&state.2);
     let (factory, seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -679,7 +679,7 @@ fn unarchive_into_a_taken_folder_moves_the_session_with_it(cx: &mut gpui::TestAp
 /// the row, and its click refuses.
 #[gpui::test]
 fn the_project_menu_flips_the_worktree_default_only_in_git(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-menu");
+    let state = hermetic_state("worktree-menu");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -719,7 +719,7 @@ fn record_folder(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext,
 /// gone, and its banner says so.
 #[gpui::test]
 fn a_session_whose_worktree_landed_and_went_is_rehomed_and_told(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-landed");
+    let state = hermetic_state("worktree-landed");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -758,7 +758,7 @@ fn a_session_whose_worktree_landed_and_went_is_rehomed_and_told(cx: &mut gpui::T
 /// composer, no turn starts, and the window marks the session missing.
 #[gpui::test]
 fn the_first_send_after_the_folder_went_is_held(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-first-send");
+    let state = hermetic_state("worktree-first-send");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -791,7 +791,7 @@ fn the_first_send_after_the_folder_went_is_held(cx: &mut gpui::TestAppContext) {
 /// its record names the chosen folder, the mark and the banner go.
 #[gpui::test]
 fn a_session_whose_folder_went_holds_its_sends_until_located(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-missing");
+    let state = hermetic_state("worktree-missing");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -833,7 +833,7 @@ fn a_session_whose_folder_went_holds_its_sends_until_located(cx: &mut gpui::Test
 /// words in the composer come back once.
 #[gpui::test]
 fn locating_a_projects_own_folder_moves_the_project(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("project-moved");
+    let state = hermetic_state("project-moved");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -888,7 +888,7 @@ fn locating_a_projects_own_folder_moves_the_project(cx: &mut gpui::TestAppContex
 /// stay there — and never build output.
 #[gpui::test]
 fn a_session_worktree_gets_its_own_clone_of_the_projects_dependencies(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-deps");
+    let state = hermetic_state("worktree-deps");
     let root = repo(&state.2);
     std::fs::write(root.join(".gitignore"), "node_modules/\ntarget/\n").expect("ignore");
     git(&root, &["add", "-A"]);
@@ -918,7 +918,7 @@ fn a_session_worktree_gets_its_own_clone_of_the_projects_dependencies(cx: &mut g
 /// made when it lands.
 #[gpui::test]
 fn the_toggle_while_the_draft_opens_moves_it_once_it_lands(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("worktree-toggle-opening");
+    let state = hermetic_state("worktree-toggle-opening");
     let root = repo(&state.2);
     let (factory, seen) = recording_factory();
     let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
@@ -999,7 +999,7 @@ fn a_worktree_sessions_agent_jobs_show_in_its_dock_and_end_with_its_worktree(cx:
     if !std::path::Path::new("/bin/zsh").exists() {
         return;
     }
-    let state = lane_state("worktree-jobs");
+    let state = hermetic_state("worktree-jobs");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);

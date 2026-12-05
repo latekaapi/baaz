@@ -49,9 +49,9 @@ fn an_absolute_root_survives_and_a_relative_one_joins_the_launch_dir() {
 #[gpui::test]
 fn search_rows_skip_side_sessions_by_every_mark(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("search-side-marks");
+    let state = hermetic_state("search-side-marks");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             for id in ["s-plain", "s-set", "s-meta", "s-marker"] {
@@ -72,7 +72,7 @@ fn search_rows_skip_side_sessions_by_every_mark(cx: &mut gpui::TestAppContext) {
             assert_eq!(ids, vec!["s-plain".to_owned()], "only the ordinary session is searchable");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Speed P1 (docs/61 §4a): the boot rows, the list reply and every
@@ -83,9 +83,9 @@ fn search_rows_skip_side_sessions_by_every_mark(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn boot_rows_reply_and_rejoin_read_one_label(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("saved-list-boot-rows");
+    let state = hermetic_state("saved-list-boot-rows");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let wire: crate::list_cache::ListedRow = serde_json::from_value(serde_json::json!({
         "sessionId": "s-chain",
         "createdAt": "2026-10-01T00:00:00Z",
@@ -154,7 +154,7 @@ fn boot_rows_reply_and_rejoin_read_one_label(cx: &mut gpui::TestAppContext) {
             assert!(row.label.ends_with('\u{2026}'));
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A second boot install (the index reconcile landing before the list
@@ -165,9 +165,9 @@ fn boot_rows_reply_and_rejoin_read_one_label(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_second_boot_install_keeps_every_row(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("second-boot-install");
+    let state = hermetic_state("second-boot-install");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             for id in ["s-a", "s-b", "s-c"] {
@@ -186,7 +186,7 @@ fn a_second_boot_install_keeps_every_row(cx: &mut gpui::TestAppContext) {
             assert_eq!(ids(harness, cx), ["s-a", "s-b", "s-c", "s-d"], "nothing drops, the new row joins");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Signed out, nothing asks for a list, so the sidebar must not go on
@@ -194,9 +194,9 @@ fn a_second_boot_install_keeps_every_row(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_signed_out_account_settles_the_sidebar(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("signed-out-settles");
+    let state = hermetic_state("signed-out-settles");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| {
@@ -217,9 +217,9 @@ fn a_signed_out_account_settles_the_sidebar(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_sidebar_paints_boot_rows_before_the_list_reply(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("boot-rows-paint");
+    let state = hermetic_state("boot-rows-paint");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| list.sessions.retain(|e| e.local));
@@ -257,7 +257,7 @@ fn the_sidebar_paints_boot_rows_before_the_list_reply(cx: &mut gpui::TestAppCont
             assert!(!visible.contains(&"s-zero".to_owned()), "a known-empty row is filtered before the reply too");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// `visible_sessions` (docs/51 P2): the sidebar's filtered, collapsed,
@@ -269,9 +269,9 @@ fn the_sidebar_paints_boot_rows_before_the_list_reply(cx: &mut gpui::TestAppCont
 #[ignore = "bench: run with --ignored --nocapture"]
 fn bench_visible_sessions(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("bench-visible-sessions");
+    let state = hermetic_state("bench-visible-sessions");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             let base = crate::clock::now_local();
@@ -302,7 +302,7 @@ fn bench_visible_sessions(cx: &mut gpui::TestAppContext) {
             c.final_summary();
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Speed S4 #2 (docs/51 §10): the UI-thread work one finished Muse turn
@@ -313,9 +313,9 @@ fn bench_visible_sessions(cx: &mut gpui::TestAppContext) {
 #[ignore = "bench: run with --ignored --nocapture"]
 fn bench_turn_settle(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("bench-turn-settle");
+    let state = hermetic_state("bench-turn-settle");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             let (sessions, index) = crate::perf_turn::sidebar_fixture();
@@ -329,7 +329,7 @@ fn bench_turn_settle(cx: &mut gpui::TestAppContext) {
             eprintln!("bench_turn_settle {report}");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Speed S4: a row whose time, turns or words moved is patched into the
@@ -339,9 +339,9 @@ fn bench_turn_settle(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_patched_row_leaves_the_list_a_rebuild_would(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("patched-row");
+    let state = hermetic_state("patched-row");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             let (sessions, index) = crate::perf_turn::sidebar_fixture();
@@ -375,7 +375,7 @@ fn a_patched_row_leaves_the_list_a_rebuild_would(cx: &mut gpui::TestAppContext) 
             assert_ne!(harness.session_list.read(cx).epoch, epoch, "a filtered field rebuilds");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Speed S4: one session's search row, built alone, is the row the
@@ -383,9 +383,9 @@ fn a_patched_row_leaves_the_list_a_rebuild_would(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn a_scoped_search_row_is_the_whole_build_s_row(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("scoped-search-row");
+    let state = hermetic_state("scoped-search-row");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             let (sessions, index) = crate::perf_turn::sidebar_fixture();
@@ -437,7 +437,7 @@ fn a_scoped_search_row_is_the_whole_build_s_row(cx: &mut gpui::TestAppContext) {
             assert_eq!(Harness::search_scoped_rebuild_count(), 1, "one session's override syncs one row");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Perf P1: an override edit that changes nothing settles nothing. A
@@ -447,9 +447,9 @@ fn a_scoped_search_row_is_the_whole_build_s_row(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn an_override_edit_that_changes_nothing_settles_nothing(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("override-noop");
+    let state = hermetic_state("override-noop");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             // Indexed, so the edit is not the inert new-session case.
@@ -463,7 +463,7 @@ fn an_override_edit_that_changes_nothing_settles_nothing(cx: &mut gpui::TestAppC
             assert_eq!(harness.session_list.read(cx).overrides.get("s-known").and_then(|meta| meta.project.clone()), Some("p-1".into()));
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B7fix2: the handoff destination inherits pane state through the
@@ -473,9 +473,9 @@ fn an_override_edit_that_changes_nothing_settles_nothing(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn handoff_destination_pane_state_skips_the_list_settle(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("handoff-carry-cheap");
+    let state = hermetic_state("handoff-carry-cheap");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let carried = crate::sessions::RightState {
         open: true,
         // B8b: every load AND write uses `changes` — the carried kind
@@ -514,7 +514,7 @@ fn handoff_destination_pane_state_skips_the_list_settle(cx: &mut gpui::TestAppCo
         Some(carried),
         "the restore flushes the carried state to disk at once"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/50 P1: with Muse unavailable the sidebar settles on the provider
@@ -522,9 +522,9 @@ fn handoff_destination_pane_state_skips_the_list_settle(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn muse_never_gates_the_other_providers_rows(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p1-ungate");
+    let state = hermetic_state("p1-ungate");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| list.sessions_loaded = false);
@@ -551,7 +551,7 @@ fn muse_never_gates_the_other_providers_rows(cx: &mut gpui::TestAppContext) {
             harness.args.offline = true;
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/50 P2: a Codex session's title comes from Codex (through the
@@ -559,9 +559,9 @@ fn muse_never_gates_the_other_providers_rows(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_provider_sessions_title_comes_from_its_own_provider(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p2-title");
+    let state = hermetic_state("p2-title");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<crate::providers::ProviderId>::new()));
     {
         let asked = asked.clone();
@@ -597,7 +597,7 @@ fn a_provider_sessions_title_comes_from_its_own_provider(cx: &mut gpui::TestAppC
             Some("Parser Panic Fix")
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// P4: a Muse session's title takes the same one-shot path as the
@@ -606,9 +606,9 @@ fn a_provider_sessions_title_comes_from_its_own_provider(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn a_muse_sessions_title_rides_a_recorded_hidden_side_session(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p4-muse-title");
+    let state = hermetic_state("p4-muse-title");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let log = state.2.join("requests.log");
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<crate::providers::ProviderId>::new()));
     {
@@ -646,7 +646,7 @@ fn a_muse_sessions_title_rides_a_recorded_hidden_side_session(cx: &mut gpui::Tes
             Some("Ferry Route Chart")
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/82 7.3: a merged read archives the PR's sessions only with
@@ -657,11 +657,11 @@ fn a_muse_sessions_title_rides_a_recorded_hidden_side_session(cx: &mut gpui::Tes
 fn a_merged_pr_archives_its_session_once_and_only_when_asked(cx: &mut gpui::TestAppContext) {
     use crate::layout::LayoutGlobal as _;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("pr-merge-archive");
+    let state = hermetic_state("pr-merge-archive");
     let folder = std::fs::canonicalize(&state.2).expect("state dir").join("acme");
     std::fs::create_dir_all(&folder).expect("folder");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let merged = crate::git_ops::pr_fixture("merged").expect("recorded");
     let open = crate::git_ops::pr_fixture("failing").expect("recorded");
     vc.update(|_, cx| {
@@ -724,7 +724,7 @@ fn a_merged_pr_archives_its_session_once_and_only_when_asked(cx: &mut gpui::Test
     assert!(!archived(vc, "s-pr"));
     read(vc, &merged);
     assert!(!archived(vc, "s-pr"), "a PR settles its session once");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/82 8.9: Hide folded into Archive. A session a person hid with an
@@ -735,9 +735,9 @@ fn a_merged_pr_archives_its_session_once_and_only_when_asked(cx: &mut gpui::Test
 #[gpui::test]
 fn a_person_hidden_session_reads_as_archived_and_comes_back(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("hidden-reads-archived");
+    let state = hermetic_state("hidden-reads-archived");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             for (id, turns) in [("s-hid", 2), ("s-empty", 0), ("s-side", 3), ("s-open", 1)] {
@@ -788,7 +788,7 @@ fn a_person_hidden_session_reads_as_archived_and_comes_back(cx: &mut gpui::TestA
         assert!(!meta.hidden && !meta.archived, "unarchived and unhidden");
         assert!(list.overrides.get("s-side").is_some_and(|meta| meta.hidden), "the side session keeps Baaz's hide");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A Muse list row as `session/list` gives it.
@@ -811,9 +811,9 @@ fn listed(id: &str, root: &str, turns: u64) -> crate::list_cache::ListedRow {
 #[gpui::test]
 fn a_listed_session_shows_only_when_baaz_holds_it(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("held-rule");
+    let state = hermetic_state("held-rule");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| list.sessions.retain(|e| e.local));
@@ -846,7 +846,7 @@ fn a_listed_session_shows_only_when_baaz_holds_it(cx: &mut gpui::TestAppContext)
             assert_eq!(visible(harness, cx), ["m-made-before", "m-pinned", "m-recorded"]);
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.1: search covers the sessions Baaz shows — a held Muse
@@ -854,9 +854,9 @@ fn a_listed_session_shows_only_when_baaz_holds_it(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn search_finds_a_held_muse_session_and_not_an_unknown_one(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("held-search");
+    let state = hermetic_state("held-search");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             for id in ["m-held", "m-unknown"] {
@@ -869,7 +869,7 @@ fn search_finds_a_held_muse_session_and_not_an_unknown_one(cx: &mut gpui::TestAp
             assert_eq!(ids, vec!["m-held".to_owned()]);
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.1 (F-050): Add project suggests only folders the shown
@@ -878,13 +878,13 @@ fn search_finds_a_held_muse_session_and_not_an_unknown_one(cx: &mut gpui::TestAp
 #[gpui::test]
 fn add_project_suggests_only_folders_of_shown_sessions(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("held-suggest");
+    let state = hermetic_state("held-suggest");
     // Real folders outside the state dir and outside any temp folder (a
     // temp-folder run is scripted and never shown).
     let shown_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let leaked_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| list.sessions.retain(|e| e.local));
@@ -908,7 +908,7 @@ fn add_project_suggests_only_folders_of_shown_sessions(cx: &mut gpui::TestAppCon
             assert_eq!(added, ["src"]);
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.1: a Muse session made in Baaz has its record when it opens,
@@ -916,9 +916,9 @@ fn add_project_suggests_only_folders_of_shown_sessions(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn a_muse_session_made_here_is_recorded_at_creation(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("held-created");
+    let state = hermetic_state("held-created");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -941,7 +941,7 @@ fn a_muse_session_made_here_is_recorded_at_creation(cx: &mut gpui::TestAppContex
         assert_eq!(record.provider, ProviderId::Muse.as_str());
         assert!(harness.session_list.read(cx).holds(&id));
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A Muse child that answers `initialize` and `session/list` (one page:
@@ -981,7 +981,7 @@ done
 fn a_wiped_state_lists_no_muse_session_it_did_not_make(cx: &mut gpui::TestAppContext) {
     use provider::ProviderAdapter as _;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("wiped-list");
+    let state = hermetic_state("wiped-list");
     assert!(crate::list_cache::load_saved().is_none_or(|kept| kept.sessions.is_empty()), "a fresh baaz.db keeps no list");
     let row = |id: &str, prompt: &str| {
         serde_json::json!({
@@ -998,7 +998,7 @@ fn a_wiped_state_lists_no_muse_session_it_did_not_make(cx: &mut gpui::TestAppCon
         row("m-made-here", "a session this state made"),
     ]);
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| list.sessions.retain(|e| e.local));
@@ -1031,5 +1031,5 @@ fn a_wiped_state_lists_no_muse_session_it_did_not_make(cx: &mut gpui::TestAppCon
     // (The held record above lives in memory only, so baaz.db holds no
     // row for it either: what matters is that no other one gets a row.)
     assert!(kept.iter().all(|id| !id.starts_with("m-old")), "baaz.db mirrors none of Muse's other sessions: {kept:?}");
-    lane_restore(state);
+    restore_state(state);
 }

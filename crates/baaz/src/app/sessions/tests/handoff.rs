@@ -158,9 +158,9 @@ fn open_b3_destination(
 #[gpui::test]
 fn land_shows_the_prefix_before_the_pack_submits(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3-land");
+    let state = hermetic_state("b3-land");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let dest = open_b3_destination(vc, &baaz);
     // Landing itself, before the pack's submit round-trips.
     vc.update(|_, cx| {
@@ -219,7 +219,7 @@ fn land_shows_the_prefix_before_the_pack_submits(cx: &mut gpui::TestAppContext) 
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3: the destination row joins the chain at land — one row for the
@@ -227,9 +227,9 @@ fn land_shows_the_prefix_before_the_pack_submits(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn a_handoff_destination_row_joins_the_chain_at_land(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3-chain");
+    let state = hermetic_state("b3-chain");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let dest = open_b3_destination(vc, &baaz);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| harness.land_handoff_destination(dest.clone(), cx));
@@ -242,7 +242,7 @@ fn a_handoff_destination_row_joins_the_chain_at_land(cx: &mut gpui::TestAppConte
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3: no title side session ever starts for a handoff destination —
@@ -251,9 +251,9 @@ fn a_handoff_destination_row_joins_the_chain_at_land(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn a_handoff_destination_never_starts_a_title_side_session(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3-title");
+    let state = hermetic_state("b3-title");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let dest = open_b3_destination(vc, &baaz);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -272,7 +272,7 @@ fn a_handoff_destination_never_starts_a_title_side_session(cx: &mut gpui::TestAp
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3: a pack turn that ends failed fails the handoff — `turn/started`
@@ -282,9 +282,9 @@ fn a_handoff_destination_never_starts_a_title_side_session(cx: &mut gpui::TestAp
 #[gpui::test]
 fn a_pack_turn_that_fails_fails_the_handoff(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3-pack-fail");
+    let state = hermetic_state("b3-pack-fail");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let reason = "model `gpt-6-astra` does not exist or you lack access";
     let pack_full = "Continuing a session handed off from Claude Code. Context follows.\n\n## Original goal\nChart the ferry routes";
     // A muse destination with the pack submitted and acknowledged: the run is Active,
@@ -418,7 +418,7 @@ fn a_pack_turn_that_fails_fails_the_handoff(cx: &mut gpui::TestAppContext) {
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3fix: landing stands the summary wait down, and anything arriving
@@ -429,9 +429,9 @@ fn a_pack_turn_that_fails_fails_the_handoff(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_late_summary_after_ack_leaves_the_extractive_pack(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3fix-late-summary");
+    let state = hermetic_state("b3fix-late-summary");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let dest = open_b3_destination(vc, &baaz);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -521,7 +521,7 @@ fn a_late_summary_after_ack_leaves_the_extractive_pack(cx: &mut gpui::TestAppCon
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3fix: a pack reply that completes — even one the model answered —
@@ -531,9 +531,9 @@ fn a_late_summary_after_ack_leaves_the_extractive_pack(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn a_completed_pack_turn_activates_and_a_later_failure_stays_out(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3fix-pack-ok");
+    let state = hermetic_state("b3fix-pack-ok");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let pack_full = "Continuing a session handed off from Claude Code. Context follows.\n\n## Original goal\nChart the ferry routes";
     // A muse destination with the pack submitted: the run is Prepared,
     // the row exists, the chain links are in place.
@@ -711,7 +711,7 @@ fn a_completed_pack_turn_activates_and_a_later_failure_stays_out(cx: &mut gpui::
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3fix: the destination view closing before the ack fails the
@@ -720,9 +720,9 @@ fn a_completed_pack_turn_activates_and_a_later_failure_stays_out(cx: &mut gpui::
 #[gpui::test]
 fn a_destination_closed_before_ack_fails_the_handoff(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3fix-dest-closed");
+    let state = hermetic_state("b3fix-dest-closed");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let dest = open_b3_destination(vc, &baaz);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| harness.land_handoff_destination(dest.clone(), cx));
@@ -768,7 +768,7 @@ fn a_destination_closed_before_ack_fails_the_handoff(cx: &mut gpui::TestAppConte
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B3fix: the destination session erroring out before the ack fails
@@ -777,9 +777,9 @@ fn a_destination_closed_before_ack_fails_the_handoff(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn a_destination_error_before_ack_fails_the_handoff(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b3fix-dest-error");
+    let state = hermetic_state("b3fix-dest-error");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     // A muse destination with the pack submitted but never acked.
     vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
@@ -847,7 +847,7 @@ fn a_destination_error_before_ack_fails_the_handoff(cx: &mut gpui::TestAppContex
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// X3b, sidebar half (Y2a: view-time collapse): storage keeps every
@@ -858,9 +858,9 @@ fn a_destination_error_before_ack_fails_the_handoff(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn opening_a_chain_member_opens_the_head(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("x3b-chain");
+    let state = hermetic_state("x3b-chain");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| seed_mixed_chain(harness, cx));
     });
@@ -934,7 +934,7 @@ fn opening_a_chain_member_opens_the_head(cx: &mut gpui::TestAppContext) {
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2a: restart from the local stores alone — before any wire list —
@@ -942,9 +942,9 @@ fn opening_a_chain_member_opens_the_head(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_restart_from_stores_shows_the_titled_chain_row(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2a-restart");
+    let state = hermetic_state("y2a-restart");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             seed_mixed_chain(harness, cx);
@@ -966,7 +966,7 @@ fn a_restart_from_stores_shows_the_titled_chain_row(cx: &mut gpui::TestAppContex
             assert!(row.pinned, "the source's pin survives the hop");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2a: the destination's first real message is a live turn, never a
@@ -975,9 +975,9 @@ fn a_restart_from_stores_shows_the_titled_chain_row(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn a_destinations_first_real_message_keeps_the_chain_title(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2a-first-send");
+    let state = hermetic_state("y2a-first-send");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             seed_mixed_chain(harness, cx);
@@ -1016,7 +1016,7 @@ fn a_destinations_first_real_message_keeps_the_chain_title(cx: &mut gpui::TestAp
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2a3: storage keeps every member row across a provider rebuild, a
@@ -1025,9 +1025,9 @@ fn a_destinations_first_real_message_keeps_the_chain_title(cx: &mut gpui::TestAp
 #[gpui::test]
 fn y2a3_storage_survives_a_rebuild_and_live_state_ors_into_the_head(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2a3-live");
+    let state = hermetic_state("y2a3-live");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             seed_mixed_chain(harness, cx);
@@ -1071,7 +1071,7 @@ fn y2a3_storage_survives_a_rebuild_and_live_state_ors_into_the_head(cx: &mut gpu
             assert_eq!(header, row.label, "header title == selected row title");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2a3: a non-handoff session whose first words start with
@@ -1081,9 +1081,9 @@ fn y2a3_storage_survives_a_rebuild_and_live_state_ors_into_the_head(cx: &mut gpu
 #[gpui::test]
 fn y2a3_a_non_handoff_pack_shaped_message_keeps_title_and_byline(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2a3-prefix");
+    let state = hermetic_state("y2a3-prefix");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| {
@@ -1141,7 +1141,7 @@ fn y2a3_a_non_handoff_pack_shaped_message_keeps_title_and_byline(cx: &mut gpui::
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Y2a3: the chain index builds once per storage change — repeated
@@ -1150,9 +1150,9 @@ fn y2a3_a_non_handoff_pack_shaped_message_keeps_title_and_byline(cx: &mut gpui::
 #[gpui::test]
 fn y2a3_the_chain_index_builds_once_per_storage_change(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("y2a3-index");
+    let state = hermetic_state("y2a3-index");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             seed_mixed_chain(harness, cx);
@@ -1190,7 +1190,7 @@ fn y2a3_the_chain_index_builds_once_per_storage_change(cx: &mut gpui::TestAppCon
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// X3b, sidebar half: the fallback divider's source link bypasses the
@@ -1198,9 +1198,9 @@ fn y2a3_the_chain_index_builds_once_per_storage_change(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn the_fallback_source_link_opens_the_source_itself(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("x3b-bypass");
+    let state = hermetic_state("x3b-bypass");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| {
@@ -1252,7 +1252,7 @@ fn the_fallback_source_link_opens_the_source_itself(cx: &mut gpui::TestAppContex
             "the explicit source path bypasses the redirect"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// X3d: a two-member chain indexes as one search row under the head,
@@ -1260,9 +1260,9 @@ fn the_fallback_source_link_opens_the_source_itself(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn x3d_a_chain_indexes_once_under_the_head(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("x3d-search");
+    let state = hermetic_state("x3d-search");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| {
@@ -1319,7 +1319,7 @@ fn x3d_a_chain_indexes_once_under_the_head(cx: &mut gpui::TestAppContext) {
             assert_eq!(hits[0].session_id, "search-new", "a match in an early member returns the head");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// P3 (docs/50): Claude Code and Codex sessions are search rows of their
@@ -1329,7 +1329,7 @@ fn x3d_a_chain_indexes_once_under_the_head(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn p3_search_finds_every_providers_sessions_by_their_words(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p3-search");
+    let state = hermetic_state("p3-search");
     let workspace = state.2.join("work");
     std::fs::create_dir_all(&workspace).expect("workspace");
     // Claude Code's stored transcript, under Baaz's own claude-home.
@@ -1360,7 +1360,7 @@ fn p3_search_finds_every_providers_sessions_by_their_words(cx: &mut gpui::TestAp
     )
     .expect("codex rollout");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             let root = Some(workspace.to_string_lossy().into_owned());
@@ -1449,7 +1449,7 @@ fn p3_search_finds_every_providers_sessions_by_their_words(cx: &mut gpui::TestAp
             assert_eq!((stats.written, stats.unchanged), (1, 2), "{stats:?}");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// X3d: the chain row matches the transcript — each destination hides
@@ -1458,9 +1458,9 @@ fn p3_search_finds_every_providers_sessions_by_their_words(cx: &mut gpui::TestAp
 #[gpui::test]
 fn x3d_chain_counts_match_the_transcript(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("x3d-counts");
+    let state = hermetic_state("x3d-counts");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| {
@@ -1508,5 +1508,5 @@ fn x3d_chain_counts_match_the_transcript(cx: &mut gpui::TestAppContext) {
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }

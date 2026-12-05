@@ -11,9 +11,9 @@ use super::*;
 #[gpui::test]
 fn z4_a_failed_reopen_lands_inline_on_the_clicked_session(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("z4-reopen");
+    let state = hermetic_state("z4-reopen");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -82,7 +82,7 @@ fn z4_a_failed_reopen_lands_inline_on_the_clicked_session(cx: &mut gpui::TestApp
             assert!(crate::layout::Layout::get(cx).right_open, "the failure lands on the failed session's pane");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Z4: Retry on the inline failure re-runs the reopen — a factory that
@@ -91,9 +91,9 @@ fn z4_a_failed_reopen_lands_inline_on_the_clicked_session(cx: &mut gpui::TestApp
 #[gpui::test]
 fn z4_retry_after_a_failed_reopen_opens_the_real_session(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("z4-retry");
+    let state = hermetic_state("z4-retry");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -172,7 +172,7 @@ fn z4_retry_after_a_failed_reopen_opens_the_real_session(cx: &mut gpui::TestAppC
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A reopen replays settled history, and a replayed settle counted
@@ -185,9 +185,9 @@ fn z4_retry_after_a_failed_reopen_opens_the_real_session(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn a_replayed_reopen_asks_no_model_for_anything(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("replay-no-model");
+    let state = hermetic_state("replay-no-model");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(ProviderId, String)>::new()));
     {
         let asked = asked.clone();
@@ -257,7 +257,7 @@ fn a_replayed_reopen_asks_no_model_for_anything(cx: &mut gpui::TestAppContext) {
             "a reopen leaves the byline alone"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// An imported session whose folder is no Baaz project shows like any
@@ -266,9 +266,9 @@ fn a_replayed_reopen_asks_no_model_for_anything(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn an_imported_session_from_an_unadopted_folder_shows_in_unfiled(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("import-unfiled");
+    let state = hermetic_state("import-unfiled");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let folder = state.2.join("cockpit");
     std::fs::create_dir_all(&folder).expect("the folder");
     let folder = folder.to_string_lossy().into_owned();
@@ -306,7 +306,7 @@ fn an_imported_session_from_an_unadopted_folder_shows_in_unfiled(cx: &mut gpui::
         let unfiled = groups.iter().find(|g| g.id.as_ref() == crate::sidebar::OTHER_GROUP).expect("an Unfiled group");
         assert!(unfiled.sessions.iter().any(|row| row.id.as_ref() == "imp-1"), "the row is in Unfiled");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Opening a session is never activity, whatever its record counted:
@@ -318,9 +318,9 @@ fn an_imported_session_from_an_unadopted_folder_shows_in_unfiled(cx: &mut gpui::
 #[gpui::test]
 fn a_reopen_that_replays_more_than_the_record_counted_keeps_the_rows_time(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("replay-keeps-time");
+    let state = hermetic_state("replay-keeps-time");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, _commands) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -355,7 +355,7 @@ fn a_reopen_that_replays_more_than_the_record_counted_keeps_the_rows_time(cx: &m
         assert_eq!(record.updated_ms, 1_700_000_000_000, "opening is not activity: the record keeps its time");
         assert_eq!(row_time(harness, cx), before, "the row keeps its time, so it keeps its place");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// The W5 reopen arm, end to end at the seam: a provider session
@@ -366,9 +366,9 @@ fn a_reopen_that_replays_more_than_the_record_counted_keeps_the_rows_time(cx: &m
 #[gpui::test]
 fn a_provider_session_reopens_with_its_history_after_a_restart(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("reopen");
+    let state = hermetic_state("reopen");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, commands) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -497,7 +497,7 @@ fn a_provider_session_reopens_with_its_history_after_a_restart(cx: &mut gpui::Te
         "the replayed turn is in the store: {:?}",
         kept.iter().map(|turn| turn.id().to_owned()).collect::<Vec<_>>()
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 // ------------------------------------------------- P4-B Muse records
@@ -611,7 +611,7 @@ fn p4b_harness(
     dir: &std::path::Path,
     answer: MuseResume,
 ) -> (gpui::Entity<Harness>, std::sync::Arc<std::sync::Mutex<Vec<provider::Command>>>) {
-    let baaz = lane_harness(vc, dir);
+    let baaz = boot_harness(vc, dir);
     let (factory, commands) = muse_resume_factory(answer);
     let workspace = dir.to_string_lossy().into_owned();
     vc.update(|_, cx| {
@@ -668,7 +668,7 @@ fn pages_of(commands: &std::sync::Arc<std::sync::Mutex<Vec<provider::Command>>>)
 #[gpui::test]
 fn a_muse_reopen_without_a_record_writes_one_from_its_row_then_reads_it(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p4b-muse-reopen");
+    let state = hermetic_state("p4b-muse-reopen");
     let vc = cx.add_empty_window();
     let (baaz, commands) = p4b_harness(vc, &state.2, MuseResume::Ok);
     assert!(vc.update(|_, cx| baaz.read(cx).session_list.read(cx).provider_sessions.is_empty()), "no record before the open");
@@ -727,7 +727,7 @@ fn a_muse_reopen_without_a_record_writes_one_from_its_row_then_reads_it(cx: &mut
         assert_eq!(view.read(cx).rt(cx).session_id, "s-muse-old");
         assert_eq!(harness.session_list.read(cx).provider_sessions.get("s-muse-old").map(|r| r.turns), Some(3));
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/85 11.1: with a fresh copy in Baaz's own transcript store, a
@@ -737,7 +737,7 @@ fn a_muse_reopen_without_a_record_writes_one_from_its_row_then_reads_it(cx: &mut
 #[gpui::test]
 fn a_reopen_with_a_fresh_stored_transcript_pages_nothing(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("s11-store-reopen");
+    let state = hermetic_state("s11-store-reopen");
     let vc = cx.add_empty_window();
     let (baaz, commands) = p4b_harness(vc, &state.2, MuseResume::Ok);
     vc.update(|_, cx| {
@@ -776,7 +776,7 @@ fn a_reopen_with_a_fresh_stored_transcript_pages_nothing(cx: &mut gpui::TestAppC
     vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.resume_quiet("s-muse-old".into(), window, cx)));
     vc.run_until_parked();
     assert!(pages_of(&commands) >= 1, "a stale copy pages from the provider");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-227: a session reopens in the mode and effort it was left in, not in
@@ -786,7 +786,7 @@ fn a_reopen_with_a_fresh_stored_transcript_pages_nothing(cx: &mut gpui::TestAppC
 fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{PermissionMode, ReasoningEffort};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("own-mode-reopen");
+    let state = hermetic_state("own-mode-reopen");
     let vc = cx.add_empty_window();
     let (baaz, commands) = p4b_harness(vc, &state.2, MuseResume::Ok);
     let workspace = state.2.to_string_lossy().into_owned();
@@ -871,7 +871,7 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
     drop(runtime);
     let (_, runtime) = reopen(vc);
     assert!(!vc.update(|_, cx| runtime.read(cx).plan_mode()), "and out of it once it was turned off");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A Muse session another window holds still opens through the one
@@ -880,7 +880,7 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_held_elsewhere_muse_reopen_lands_read_only_under_the_lease_notice(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p4b-held");
+    let state = hermetic_state("p4b-held");
     let vc = cx.add_empty_window();
     let (baaz, commands) =
         p4b_harness(vc, &state.2, MuseResume::Refused(provider::RefusalHint::HeldElsewhere));
@@ -895,7 +895,7 @@ fn a_held_elsewhere_muse_reopen_lands_read_only_under_the_lease_notice(cx: &mut 
         assert!(harness.overlays.read(cx).dialog().is_none(), "no dialog");
     });
     assert!(pages_of(&commands) >= 1, "the history still pages in");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A stale history the resume already regenerated pages in anyway:
@@ -903,7 +903,7 @@ fn a_held_elsewhere_muse_reopen_lands_read_only_under_the_lease_notice(cx: &mut 
 #[gpui::test]
 fn a_stale_history_muse_reopen_pages_in_anyway(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p4b-stale");
+    let state = hermetic_state("p4b-stale");
     let vc = cx.add_empty_window();
     let (baaz, commands) =
         p4b_harness(vc, &state.2, MuseResume::Refused(provider::RefusalHint::StaleHistory));
@@ -917,14 +917,14 @@ fn a_stale_history_muse_reopen_pages_in_anyway(cx: &mut gpui::TestAppContext) {
         assert!(harness.open_state.provider_open_error.is_none(), "not a failed open");
     });
     assert!(pages_of(&commands) >= 1, "the history pages in");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Any other refusal fails the reopen inline, like a Codex reopen's.
 #[gpui::test]
 fn a_refused_muse_reopen_fails_inline(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p4b-gone");
+    let state = hermetic_state("p4b-gone");
     let vc = cx.add_empty_window();
     let (baaz, _commands) =
         p4b_harness(vc, &state.2, MuseResume::Refused(provider::RefusalHint::SessionGone));
@@ -935,7 +935,7 @@ fn a_refused_muse_reopen_fails_inline(cx: &mut gpui::TestAppContext) {
         assert_eq!(failure.provider, ProviderId::Muse);
         assert_eq!(failure.session_id.as_deref(), Some("s-muse-old"));
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/70 §4: a Muse turn moves one row through the view's own lane
@@ -946,7 +946,7 @@ fn a_refused_muse_reopen_fails_inline(cx: &mut gpui::TestAppContext) {
 fn a_muse_turn_moves_one_row_and_never_relists(cx: &mut gpui::TestAppContext) {
     use crate::session::SessionEvent;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p4b-turn");
+    let state = hermetic_state("p4b-turn");
     let vc = cx.add_empty_window();
     let (baaz, _commands) = p4b_harness(vc, &state.2, MuseResume::Ok);
     vc.update(|_, cx| {
@@ -1037,7 +1037,7 @@ fn a_muse_turn_moves_one_row_and_never_relists(cx: &mut gpui::TestAppContext) {
         });
     });
     vc.run_until_parked();
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Live check of 7ff7f92: a state dir holding a Muse record but not
@@ -1050,9 +1050,9 @@ fn a_muse_turn_moves_one_row_and_never_relists(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_record_never_conjures_rows_for_chain_members_it_does_not_hold(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("p4b-ghost-rows");
+    let state = hermetic_state("p4b-ghost-rows");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.session_list.update(cx, |list, _| list.sessions.clear());
@@ -1113,7 +1113,7 @@ fn a_record_never_conjures_rows_for_chain_members_it_does_not_hold(cx: &mut gpui
             assert_eq!(dest.label, "Chain title");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// An unknown provider id in a record is refused as unknown — never
@@ -1142,9 +1142,9 @@ fn a_records_provider_parses_strictly() {
 #[gpui::test]
 fn reselecting_a_live_session_never_builds_a_second_lane(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("reselect");
+    let state = hermetic_state("reselect");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, commands) = recording_resumable_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1213,7 +1213,7 @@ fn reselecting_a_live_session_never_builds_a_second_lane(cx: &mut gpui::TestAppC
         !after.iter().any(|command| matches!(command, provider::Command::ResumeSession { .. })),
         "a parked live session is never resumed again, sent {after:?}"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.3 (F-005): the relaunch's decision — a saved session that is
@@ -1234,9 +1234,9 @@ fn a_relaunch_resumes_the_saved_session_unless_it_is_put_away_or_gone() {
 #[gpui::test]
 fn the_landed_session_is_saved_and_archive_or_delete_forgets_it(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("last-session");
+    let state = hermetic_state("last-session");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -1262,7 +1262,7 @@ fn the_landed_session_is_saved_and_archive_or_delete_forgets_it(cx: &mut gpui::T
     assert_eq!(last(vc).as_deref(), Some(second.as_str()));
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.delete_provider_session(&second, cx)));
     assert_eq!(last(vc), None, "deleting it forgets it");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.9 (F-152): a session born from a draft this run — the first
@@ -1275,9 +1275,9 @@ fn the_landed_session_is_saved_and_archive_or_delete_forgets_it(cx: &mut gpui::T
 fn a_draft_landed_by_its_first_send_is_the_session_a_relaunch_reopens(cx: &mut gpui::TestAppContext) {
     use crate::onboarding::FolderIntent;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("last-session-draft");
+    let state = hermetic_state("last-session-draft");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -1306,7 +1306,7 @@ fn a_draft_landed_by_its_first_send_is_the_session_a_relaunch_reopens(cx: &mut g
     // A fresh boot: the layout as read from disk, a new window, a live wire.
     vc.update(|_, cx| crate::layout::Layout::stage(cx, |layout| *layout = crate::layout::read()));
     let vc2 = cx.add_empty_window();
-    let again = lane_harness(vc2, &state.2);
+    let again = boot_harness(vc2, &state.2);
     vc2.run_until_parked();
     vc2.update(|window, cx| {
         again.update(cx, |harness, cx| {
@@ -1322,5 +1322,5 @@ fn a_draft_landed_by_its_first_send_is_the_session_a_relaunch_reopens(cx: &mut g
     vc2.run_until_parked();
     let reopened = vc2.update(|_, cx| again.read(cx).active.clone().map(|view| view.read(cx).rt(cx).session_id.clone()));
     assert_eq!(reopened.as_deref(), Some(id.as_str()), "the relaunch reopens the session born from the draft");
-    lane_restore(state);
+    restore_state(state);
 }

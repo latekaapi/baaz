@@ -2063,6 +2063,7 @@ fn friendly_size(size: u64) -> String {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     /// docs/90 10.3: a `file://` page's file, decoded; other pages have none.
     #[test]
     fn a_file_page_names_its_file_and_no_other_page_does() {
@@ -2569,79 +2570,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A bootable [`crate::Args`] pointed at a hermetic state dir, mirroring
-    /// the app tests' own helper for the one handler test that needs a real
-    /// [`Harness`](crate::app::Harness).
-    fn harness_args(dir: &std::path::Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
-    /// Point `BAAZ_STATE_DIR` at a fresh temp dir, restoring whatever was
-    /// there before. The caller restores with [`restore_harness_dir`].
-    fn hermetic_harness_dir(
-        name: &str,
-    ) -> (
-        std::sync::MutexGuard<'static, ()>,
-        Option<std::ffi::OsString>,
-        std::path::PathBuf,
-    ) {
-        let dir = std::env::temp_dir().join(format!("baaz-right-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("probe state dir");
-        let guard = crate::store::test_env_lock();
-        let old = std::env::var_os("BAAZ_STATE_DIR");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        (guard, old, dir)
-    }
-
-    /// Undo [`hermetic_harness_dir`].
-    #[allow(clippy::needless_pass_by_value)]
-    fn restore_harness_dir(
-        state: (
-            std::sync::MutexGuard<'static, ()>,
-            Option<std::ffi::OsString>,
-            std::path::PathBuf,
-        ),
-    ) {
-        let (guard, old, dir) = state;
-        let _ = std::fs::remove_dir_all(&dir);
-        match old {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        drop(guard);
-    }
-
     // ── the inert handlers, invoked directly ──
 
     /// Select and Toggle no longer toast: they preview and expand through
@@ -2649,14 +2577,14 @@ mod tests {
     /// Only Search stays inert.
     #[gpui::test]
     fn files_select_and_toggle_act_instead_of_toasting(cx: &mut TestAppContext) {
-        let state = hermetic_harness_dir("files-actions");
+        let state = hermetic_state("files-actions");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
         let baaz = vc.update(|window, cx| {
             use gpui::AppContext as _;
             cx.new(|cx| {
                 Harness::new(
-                    harness_args(&state.2),
+                    crate::Args::test(&state.2),
                     crate::runtime::CaptureToken::default(),
                     window,
                     cx,
@@ -2719,7 +2647,7 @@ mod tests {
                 .map(|node| node.id.to_string())
                 .collect::<Vec<_>>()
         );
-        restore_harness_dir(state);
+        restore_state(state);
     }
 
     /// Task 4.3: the pane is its own entity. A refresh of a real git
@@ -2729,10 +2657,10 @@ mod tests {
     /// (the root composes it uncached).
     #[gpui::test]
     fn a_refresh_lands_on_the_pane_without_notifying_the_root(cx: &mut TestAppContext) {
-        use gpui::{AppContext as _, IntoElement as _};
+        use gpui::IntoElement as _;
         use std::cell::Cell;
         use std::rc::Rc;
-        let state = hermetic_harness_dir("pane-entity");
+        let state = hermetic_state("pane-entity");
         let repo = state.2.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
@@ -2763,9 +2691,7 @@ mod tests {
             });
         });
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(harness_args(&repo), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &repo);
         macro_rules! draw {
             () => {
                 vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(1440.), gpui::px(900.)), |_, _| {
@@ -2774,12 +2700,7 @@ mod tests {
             };
         }
         // Signed in, so the shell (and the pane in it) draws.
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        sign_in(vc, &baaz);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.refresh_right_now(cx)));
         vc.run_until_parked();
         let pane = vc.update(|_, cx| baaz.read(cx).right_pane.clone());
@@ -2815,17 +2736,17 @@ mod tests {
         assert_eq!(root_notes.get(), 0, "the root is not notified for the pane's own data");
         draw!();
         assert_eq!(crate::right_pane::drawn_changes(), Some(2), "the next frame draws the new row too");
-        restore_harness_dir(state);
+        restore_state(state);
     }
 
     /// Owner 2026-10-31: the code preview soft-wraps by default; the Wrap
     /// button and ⌥Z flip it for every file and keep it in the layout.
     #[gpui::test]
     fn the_code_preview_wraps_and_alt_z_flips_it(cx: &mut TestAppContext) {
-        let state = hermetic_harness_dir("files-wrap");
+        let state = hermetic_state("files-wrap");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         std::fs::write(state.2.join("long.py"), format!("x = {}\n", "1 + ".repeat(200))).unwrap();
         vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.show_right(crate::layout::RightKind::Files, cx)));
@@ -2844,7 +2765,7 @@ mod tests {
         assert!(!vc.update(|_, cx| crate::layout::Layout::get(cx).code_wrap), "the toggle turns wrapping off, in the layout");
         vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.right_pane.update(cx, |pane, cx| pane.toggle_code_wrap(cx))));
         assert!(vc.update(|_, cx| crate::layout::Layout::get(cx).code_wrap), "the Wrap button turns it back on");
-        restore_harness_dir(state);
+        restore_state(state);
     }
 
     /// Z7a: the Browser pane's nav actions belong to the webview now, not to
@@ -2857,10 +2778,10 @@ mod tests {
     /// person's own words are gone on with.
     #[gpui::test]
     fn a_suggested_commit_message_is_typed_over(cx: &mut TestAppContext) {
-        let state = hermetic_harness_dir("commit-suggestion");
+        let state = hermetic_state("commit-suggestion");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         let root = state.2.clone();
         let mut opened_with = |message: &str, edited: bool| {
@@ -2884,10 +2805,10 @@ mod tests {
     /// land. The person's own words stay.
     #[gpui::test]
     fn a_suggestion_goes_with_the_files_it_was_for(cx: &mut TestAppContext) {
-        let state = hermetic_harness_dir("commit-suggestion-ticks");
+        let state = hermetic_state("commit-suggestion-ticks");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         let root = state.2.clone();
         let mut unticked = |message: &str, edited: bool, late: Option<&str>| {
@@ -3113,10 +3034,10 @@ mod tests {
     #[gpui::test]
     fn a_file_drag_that_ends_elsewhere_uncovers_the_page(cx: &mut TestAppContext) {
         use gpui::{ExternalPaths, FileDropEvent, PlatformInput};
-        let state = hermetic_harness_dir("drop-cover");
+        let state = hermetic_state("drop-cover");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         vc.run_until_parked();
         let at = gpui::point(gpui::px(700.0), gpui::px(400.0));
@@ -3144,7 +3065,7 @@ mod tests {
             vc.run_until_parked();
             assert!(!covered(vc), "{name}: the cover comes off when the drag ends");
         }
-        restore_harness_dir(state);
+        restore_state(state);
     }
 
     /// F-028: an agent's `browser_navigate` in a session that is not on
@@ -3153,10 +3074,10 @@ mod tests {
     /// waited out the job and answered "the page did not answer".
     #[gpui::test]
     fn an_agent_in_a_background_session_gets_its_page(cx: &mut TestAppContext) {
-        let state = hermetic_harness_dir("agent-page");
+        let state = hermetic_state("agent-page");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(harness_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         vc.run_until_parked();
         let page = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).terminal_service.test_browser_state("bg-agent"));
@@ -3169,6 +3090,6 @@ mod tests {
             "bg-agent",
             "the session is not the one on screen"
         );
-        restore_harness_dir(state);
+        restore_state(state);
     }
 }

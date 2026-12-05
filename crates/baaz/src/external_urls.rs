@@ -298,8 +298,8 @@ impl Harness {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     use super::*;
-    use gpui::AppContext as _;
 
     #[test]
     fn http_and_https_open_tabs() {
@@ -425,15 +425,7 @@ mod tests {
         let state = hermetic_state("external-order");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         let urls = vec![
             "https://first.example/".to_owned(),
             "https://second.example/".to_owned(),
@@ -476,9 +468,7 @@ mod tests {
         let state = hermetic_state("external-queued");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 h.connect_screen.update(cx, |screen, _| screen.show());
@@ -533,64 +523,5 @@ mod tests {
             assert_eq!(active, tabs.last().map(|tab| tab.id), "the last queued URL ends active");
         });
         restore_state(state);
-    }
-
-    // The hermetic helpers mirror `crate::app::tests` (baaz is a binary,
-    // so sibling test modules cannot reach them): a fresh `BAAZ_STATE_DIR`
-    // per test, restored at the end.
-    fn test_args(dir: &std::path::Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
-    fn hermetic_state(name: &str) -> (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("baaz-external-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("probe state dir");
-        let guard = crate::store::test_env_lock();
-        let old = std::env::var_os("BAAZ_STATE_DIR");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        (guard, old, dir)
-    }
-
-    fn restore_state(
-        state: (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, std::path::PathBuf),
-    ) {
-        let (guard, old, dir) = state;
-        let _ = std::fs::remove_dir_all(&dir);
-        match old {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        drop(guard);
     }
 }

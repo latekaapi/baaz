@@ -14,10 +14,6 @@ fn row(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> Option
     vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).new_row().cloned())
 }
 
-fn runtime(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> gpui::Entity<SessionRuntime> {
-    vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone())
-}
-
 /// A second repository beside the first, adopted (not current).
 fn second_repo(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, state: &std::path::Path) -> (std::path::PathBuf, String) {
     let root = repo(&state.with_file_name(format!("{}-two", state.file_name().expect("named").to_string_lossy())));
@@ -29,7 +25,7 @@ fn second_repo(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, s
 /// project's default) — and a session that sent shows neither control.
 #[gpui::test]
 fn the_row_shows_on_an_unsent_draft_and_goes_after_a_send(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("new-row-shows");
+    let state = hermetic_state("new-row-shows");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -51,7 +47,7 @@ fn the_row_shows_on_an_unsent_draft_and_goes_after_a_send(cx: &mut gpui::TestApp
 /// The toggle's first state is the project's default.
 #[gpui::test]
 fn the_toggle_starts_at_the_projects_default(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("new-row-default");
+    let state = hermetic_state("new-row-default");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -70,13 +66,13 @@ fn the_toggle_starts_at_the_projects_default(cx: &mut gpui::TestAppContext) {
 /// draft moves the row says so and a second flip is refused.
 #[gpui::test]
 fn the_toggle_moves_the_draft_into_a_worktree_and_back(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("new-row-toggle");
+    let state = hermetic_state("new-row-toggle");
     let root = repo(&state.2);
     let (factory, seen) = recording_factory();
     let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
     vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
     vc.run_until_parked();
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_toggle_worktree(rt.clone(), cx)));
     let moving = vc.update(|_, cx| rt.read(cx).is_moving());
     assert!(moving, "the old draft shows the move in flight");
@@ -90,7 +86,7 @@ fn the_toggle_moves_the_draft_into_a_worktree_and_back(cx: &mut gpui::TestAppCon
         let seen = seen.lock().expect("seen");
         assert_eq!(seen.get(seen.len() - 2), Some(&worktree), "its lane reopened there");
     }
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_toggle_worktree(rt, cx)));
     vc.run_until_parked();
     let (_, back) = active(&baaz, vc);
@@ -107,7 +103,7 @@ fn the_toggle_moves_the_draft_into_a_worktree_and_back(cx: &mut gpui::TestAppCon
 /// project is the pick, and the old draft's lane is gone.
 #[gpui::test]
 fn picking_another_project_moves_the_draft(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("new-row-move");
+    let state = hermetic_state("new-row-move");
     let root = repo(&state.2);
     let (factory, seen, shutdowns) = recording_factory_counting();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);
@@ -135,7 +131,7 @@ fn picking_another_project_moves_the_draft(cx: &mut gpui::TestAppContext) {
     assert_eq!(ids.first(), Some(&format!("p:{project}")), "the draft's own project first: {ids:?}");
     assert!(ids.contains(&format!("p:{other}")), "the other projects: {ids:?}");
     assert_eq!(ids.last().map(String::as_str), Some(CHOOSE_FOLDER_ROW), "then Choose a folder: {ids:?}");
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_folder_pick(rt.clone(), &FolderPick::Project(other.clone()), cx)));
     vc.run_until_parked();
     let (new_id, folder) = active(&baaz, vc);
@@ -156,14 +152,10 @@ fn picking_another_project_moves_the_draft(cx: &mut gpui::TestAppContext) {
         vec![root.to_string_lossy().into_owned(), other_root.to_string_lossy().into_owned()], "two opens: the root, then the pick");
     let name = vc.update(|_, cx| baaz.read(cx).session_list.read(cx).projects.find(&other).expect("adopted").name.clone());
     assert_eq!(row(&baaz, vc).map(|row| row.folder), Some(name), "the control names the pick");
-    let again = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.move_draft_to_project(runtime_of(harness, cx), &other, cx)));
+    let again = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.move_draft_to_project(active_runtime(harness, cx), &other, cx)));
     assert!(again.is_err(), "already there: refused");
     let _ = std::fs::remove_dir_all(&other_root);
     cleanup(&root, state);
-}
-
-fn runtime_of(harness: &Harness, cx: &gpui::App) -> gpui::Entity<SessionRuntime> {
-    harness.active.clone().expect("open").read(cx).runtime().clone()
 }
 
 /// "Choose a folder…" (the panel's answer, through its seam): the folder
@@ -171,7 +163,7 @@ fn runtime_of(harness: &Harness, cx: &gpui::App) -> gpui::Entity<SessionRuntime>
 /// folder outside git offers no worktree.
 #[gpui::test]
 fn choosing_a_folder_adopts_it_and_moves_the_draft(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("new-row-choose");
+    let state = hermetic_state("new-row-choose");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, _project) = window(cx, &state.2, &root, factory);
@@ -181,7 +173,7 @@ fn choosing_a_folder_adopts_it_and_moves_the_draft(cx: &mut gpui::TestAppContext
     let plain = plain.canonicalize().expect("canonical");
     vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
     vc.run_until_parked();
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.move_draft_to_folder(rt, &plain, cx))).expect("moves");
     vc.run_until_parked();
     let (_, folder) = active(&baaz, vc);
@@ -199,11 +191,11 @@ fn choosing_a_folder_adopts_it_and_moves_the_draft(cx: &mut gpui::TestAppContext
 /// reopen in a worktree.
 #[gpui::test]
 fn a_local_draft_offers_no_worktree(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("new-row-local");
+    let state = hermetic_state("new-row-local");
     let root = repo(&state.2);
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     cx.update(crate::app::bind_keys);
-    let mut args = lane_args(&state.2);
+    let mut args = crate::Args::test(&state.2);
     args.login = crate::LoginSample::SignedIn;
     let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
     vc.run_until_parked();
@@ -214,7 +206,7 @@ fn a_local_draft_offers_no_worktree(cx: &mut gpui::TestAppContext) {
     assert!(super::super::open::is_local_draft(&id), "a local draft: {id}");
     let row = row(&baaz, vc).expect("the row shows");
     assert_eq!(row.worktree, None, "no toggle without a lane");
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     let refused = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.move_draft_worktree(rt, true, cx)));
     assert!(refused.is_err());
     cleanup(&root, state);
@@ -225,7 +217,7 @@ fn a_local_draft_offers_no_worktree(cx: &mut gpui::TestAppContext) {
 /// one whose facts still hold is handed back as it is.
 #[gpui::test]
 fn a_draft_starts_again_when_what_it_read_changed(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("new-row-stale");
+    let state = hermetic_state("new-row-stale");
     let root = repo(&state.2);
     let (factory, _seen) = recording_factory();
     let (baaz, vc, project) = window(cx, &state.2, &root, factory);

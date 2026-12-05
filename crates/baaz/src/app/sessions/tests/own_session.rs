@@ -41,7 +41,7 @@ fn finished(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate::sess
 
 #[gpui::test]
 fn the_agent_renames_compacts_archives_and_hands_off_its_own_session(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("own-session");
+    let state = hermetic_state("own-session");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);

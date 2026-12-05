@@ -10,7 +10,7 @@ use super::*;
 
 #[gpui::test]
 fn a_session_an_agent_starts_has_a_link_that_opens_it(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("session-links");
+    let state = hermetic_state("session-links");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -39,7 +39,7 @@ fn a_session_an_agent_starts_has_a_link_that_opens_it(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn continue_in_opens_the_destination_in_the_sources_mode(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("handoff-mode");
+    let state = hermetic_state("handoff-mode");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, source) = session_with(cx, &root, factory);

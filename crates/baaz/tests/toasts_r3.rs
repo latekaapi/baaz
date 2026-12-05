@@ -12,31 +12,9 @@
 //! are pinned in source text like `browse_h5.rs`, since no headless run
 //! can show the corner window over a real Chromium page.
 
-use std::path::{Path, PathBuf};
+mod support;
+use support::*;
 use std::process::Command;
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/").parent().expect("root/").to_path_buf()
-}
-
-fn manifest() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
-
-fn source(name: &str) -> String {
-    let path = manifest().join("src").join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
-}
-
-/// The body of `fn name` inside `text`: from its declaration to the next
-/// closing brace at the same 4-space impl indent.
-fn fn_body<'a>(text: &'a str, name: &str) -> &'a str {
-    let marker = format!("fn {name}(");
-    let start = text.find(&marker).unwrap_or_else(|| panic!("{name} exists"));
-    let rest = &text[start..];
-    let end = rest.find("\n    }\n").unwrap_or_else(|| panic!("{name} ends"));
-    &rest[..end]
-}
 
 /// The probe module's `ENTRIES` table, loaded at runtime and printed as
 /// JSON: the table `boot()` dispatches on, not the file's text.

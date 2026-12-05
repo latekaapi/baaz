@@ -8,7 +8,7 @@ use super::*;
 
 #[gpui::test]
 fn the_usage_page_splits_the_ledger_and_follows_its_controls(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("usage-page");
+    let state = hermetic_state("usage-page");
     let root = folder(&state.2, true);
     let (factory, _) = recording_factory_numbered(true);
     let (baaz, vc, _) = session_with(cx, &root, factory);
@@ -54,9 +54,9 @@ type ClaudeMaxLane<'a> = (
 fn claude_max_lane<'a>(cx: &'a mut gpui::TestAppContext, name: &str) -> ClaudeMaxLane<'a> {
     use crate::provider_status::{Auth, ProviderStatus};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state(name);
+    let state = hermetic_state(name);
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -119,7 +119,7 @@ fn a_fresh_claude_subscription_turn_reads_at_api_prices(cx: &mut gpui::TestAppCo
     let usage = vc.update(|_, cx| baaz.read(cx).settings_facts(cx).usage.expect("the usage facts"));
     assert!(usage.total.contains("\u{2248} $0.28 at API prices"), "{}", usage.total);
     assert!(!usage.total.contains("billed"), "{}", usage.total);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.10 (F-155): `/status` in a Claude Code session names Claude's
@@ -133,7 +133,7 @@ fn status_in_a_claude_session_names_claudes_plan(cx: &mut gpui::TestAppContext) 
     assert!(detail.starts_with("Account: me@example.com \u{b7} Claude Max"), "{detail}");
     assert!(!detail.contains("Muse"), "{detail}");
     assert!(!detail.contains("Current usage"), "{detail}");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 9.10 (F-153): macOS refusing the launch's request — with an
@@ -145,9 +145,9 @@ fn a_refused_notification_request_reads_off_and_the_page_says_so(cx: &mut gpui::
     use crate::attention::{Notifier, NotifyAuth};
     let _auth = crate::attention::AUTH_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("notify-refused");
+    let state = hermetic_state("notify-refused");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     Notifier::stub_authorization(NotifyAuth::Allowed);
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("notifications", cx)));
     vc.run_until_parked();
@@ -174,5 +174,5 @@ fn a_refused_notification_request_reads_off_and_the_page_says_so(cx: &mut gpui::
     vc.run_until_parked();
     draw(vc);
     assert!(vc.debug_bounds("settings-notifications-open-system").is_none(), "granted: no line");
-    lane_restore(state);
+    restore_state(state);
 }

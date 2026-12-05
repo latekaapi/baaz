@@ -13,11 +13,8 @@
 //! the page, the switch, the confirm and the menu together. Remove any
 //! arm and its pin names the regression.
 
-use std::path::{Path, PathBuf};
-
-fn manifest() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
+mod support;
+use support::*;
 
 fn read_repo(relative: &str) -> String {
     let path = manifest().join("..").join("..").join(relative);

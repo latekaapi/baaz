@@ -142,10 +142,6 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
     (factory, sent)
 }
 
-fn runtime(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> gpui::Entity<SessionRuntime> {
-    vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone())
-}
-
 /// The dialog up now: title, body, primary label, action, target.
 fn dialog(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> Option<(String, String, &'static str, DialogAction, Option<String>)> {
     vc.update(|_, cx| {
@@ -178,7 +174,7 @@ fn press_toast_undo(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestConte
 /// Send `text`, then fold the stand-in's reply (the user turn, its own
 /// turn, the finish) as the lane would, its checkpoints landed.
 fn send(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, text: &str) {
-    let runtime = runtime(baaz, vc);
+    let runtime = runtime_of(baaz, vc);
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_or_queue(text.to_owned(), cx)));
     vc.run_until_parked();
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_drain_provider(cx)));
@@ -199,7 +195,7 @@ fn read(root: &std::path::Path, path: &str) -> String {
 /// the preface having gone — the next send says so.
 #[gpui::test]
 fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("undo-turn");
+    let state = hermetic_state("undo-turn");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory();
     let (baaz, vc, id) = session_with(cx, &root, factory);
@@ -208,7 +204,7 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
         std::fs::write(root.join("new.txt"), "agent\n").expect("create");
     });
     std::fs::write(root.join("mine.txt"), "mine\n").expect("the person's file, after the turn");
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| {
         assert!(rt.read(cx).turn_undoable("h-1"), "a finished turn with both checkpoints offers Undo");
         assert_eq!(rt.read(cx).last_undoable_turn().as_deref(), Some("h-1"));
@@ -273,12 +269,12 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
 /// nothing.
 #[gpui::test]
 fn undo_is_absent_while_a_turn_runs_and_on_a_turn_without_checkpoints(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("undo-absent");
+    let state = hermetic_state("undo-absent");
     let root = folder(&state.2, true);
     let (factory, _) = recording_factory();
     let (baaz, vc, id) = session_with(cx, &root, factory);
     turn(&baaz, vc, &id, "h-1", || std::fs::write(root.join("a.txt"), "changed\n").expect("edit"));
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| assert!(rt.read(cx).turn_undoable("h-1")));
     // A second turn starts and is still running.
     vc.update(|_, cx| {
@@ -303,12 +299,12 @@ fn undo_is_absent_while_a_turn_runs_and_on_a_turn_without_checkpoints(cx: &mut g
 /// checkpoints, so nothing offers Undo or Revert.
 #[gpui::test]
 fn a_turn_without_checkpoints_offers_no_undo(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("undo-plain");
+    let state = hermetic_state("undo-plain");
     let root = folder(&state.2, false);
     let (factory, _) = recording_factory();
     let (baaz, vc, id) = session_with(cx, &root, factory);
     turn(&baaz, vc, &id, "h-1", || std::fs::write(root.join("a.txt"), "changed\n").expect("edit"));
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| {
         let r = rt.read(cx);
         assert!(r.undo_offered().is_none() && !r.turn_undoable("h-1") && !r.undo_ready(), "no checkpoints, no Undo");
@@ -325,7 +321,7 @@ fn a_turn_without_checkpoints_offers_no_undo(cx: &mut gpui::TestAppContext) {
 /// preface that had not gone yet); in a turn's scope only that turn's part.
 #[gpui::test]
 fn revert_file_through_the_confirm_and_the_toasts_undo(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("undo-revert");
+    let state = hermetic_state("undo-revert");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory();
     // Twelve committed lines, so the turn's edit and the person's are
@@ -406,7 +402,7 @@ pub(super) fn reply(rx: &std::sync::mpsc::Receiver<String>) -> serde_json::Value
 /// file in Changes.
 #[gpui::test]
 fn the_agents_revert_waits_for_the_confirm_and_answers_what_happened(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("pane-revert");
+    let state = hermetic_state("pane-revert");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory();
     let lines = |edits: &[(usize, &str)]| -> String {
@@ -432,7 +428,7 @@ fn the_agents_revert_waits_for_the_confirm_and_answers_what_happened(cx: &mut gp
     assert_eq!(sent.lock().expect("sent").last().map(|s| s.0.clone()).as_deref(), Some("hello"), "the agent asked: no preface tells it again");
 
     // Turns are numbered as the pane numbers them: the session's agent turns.
-    let rt = runtime(&baaz, vc);
+    let rt = runtime_of(&baaz, vc);
     let n = vc.update(|_, cx| rt.read(cx).assistant_turn_ids().iter().position(|t| t == "h-1").expect("h-1 is an agent turn") + 1);
     let turn_n = format!("turn_{n}");
     // Declined: the dismissal (Cancel, Escape and the scrim all land here).
@@ -479,7 +475,7 @@ fn the_agents_revert_waits_for_the_confirm_and_answers_what_happened(cx: &mut gp
 /// taken as named.
 #[gpui::test]
 fn the_agents_commit_leaves_what_the_person_changed(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("pane-commit-own");
+    let state = hermetic_state("pane-commit-own");
     let root = folder(&state.2, true);
     let (factory, _) = recording_factory_numbered(true);
     let (baaz, vc, id) = session_with(cx, &root, factory);
@@ -534,7 +530,7 @@ fn the_agents_commit_leaves_what_the_person_changed(cx: &mut gpui::TestAppContex
 /// remote only on the person's yes; a dismissed approval pushes nothing.
 #[gpui::test]
 fn the_agents_commit_goes_through_the_box_and_its_push_waits_for_the_person(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("pane-commit");
+    let state = hermetic_state("pane-commit");
     let root = folder(&state.2, true);
     let bare = root.with_file_name(format!("{}-remote.git", root.file_name().expect("named").to_string_lossy()));
     let _ = std::fs::remove_dir_all(&bare);

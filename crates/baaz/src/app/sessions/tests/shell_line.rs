@@ -47,7 +47,7 @@ fn enter(vc: &mut gpui::VisualTestContext, baaz: &gpui::Entity<Harness>, text: &
 }
 
 fn a_shell_line_reaches_the_next_message(cx: &mut gpui::TestAppContext, provider_id: ProviderId, name: &str) {
-    let state = lane_state(name);
+    let state = hermetic_state(name);
     let root = folder(&state.2, false);
     let (factory, sent) = recording_factory();
     let (baaz, vc, _id) = session_on(cx, &root, factory, provider_id);
@@ -102,7 +102,7 @@ fn a_lone_bang_is_words(cx: &mut gpui::TestAppContext) {
     assert!(crate::session::is_shell_line("!git status"));
     assert!(crate::session::is_shell_line("!"));
     assert!(!crate::session::is_shell_line("git status!"));
-    let state = lane_state("shell-line-bang");
+    let state = hermetic_state("shell-line-bang");
     let root = folder(&state.2, false);
     let (factory, sent) = recording_factory();
     let (baaz, vc, _id) = session_on(cx, &root, factory, ProviderId::Codex);

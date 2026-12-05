@@ -1691,6 +1691,7 @@ fn step_notify_auth(rest: &str) -> StepResult {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     use super::{all_window_steps, LOGIN_VERBS, SESSION_VERBS, WINDOW_VERBS};
     use crate::layout::LayoutGlobal as _;
     use std::collections::BTreeSet;
@@ -1870,71 +1871,6 @@ mod tests {
         assert!(super::is_session_step("provider"));
     }
 
-    use std::path::PathBuf;
-
-    use crate::app::Harness;
-    // `cx.new` is `AppContext`'s, and the trait has to be in scope for it.
-    use gpui::AppContext as _;
-
-    /// A real `Harness` would read and write the developer's state dir, so
-    /// point `BAAZ_STATE_DIR` at a fresh temp dir for the test's duration.
-    /// Mirrors the `app.rs` hermetic helper: the lock keeps two tests from
-    /// sharing a dir.
-    fn hermetic_state(name: &str) -> (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("baaz-steps-right-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("probe state dir");
-        let guard = crate::store::test_env_lock();
-        let old = std::env::var_os("BAAZ_STATE_DIR");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        (guard, old, dir)
-    }
-
-    #[allow(clippy::needless_pass_by_value)]
-    fn restore_state(state: (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, PathBuf)) {
-        let (guard, old, dir) = state;
-        let _ = std::fs::remove_dir_all(&dir);
-        match old {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        drop(guard);
-    }
-
-    fn step_test_args(dir: &std::path::Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
     /// Every slug in `RightKind::ALL` opens the pane on that kind through
     /// `step_right`, with no session open.
     #[gpui::test]
@@ -1942,9 +1878,7 @@ mod tests {
         let state = hermetic_state("slugs");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(step_test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         for kind in crate::layout::RightKind::ALL {
             vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_right(kind.slug(), cx))).expect("a known kind opens");
             assert!(
@@ -1963,9 +1897,7 @@ mod tests {
         let state = hermetic_state("toggle-fail");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(step_test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let start = vc.update(|_, cx| crate::layout::Layout::get(cx).right_open);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_right("", cx))).expect("empty toggles");
         assert_eq!(
@@ -2001,9 +1933,7 @@ mod tests {
         let state = hermetic_state("lower-verbs");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(step_test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let layout = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| crate::layout::Layout::get(cx).clone());
         let split = vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_right_split("0.4", cx)));
         assert!(split.is_err(), "no lower pane, no divider: {split:?}");
@@ -2046,9 +1976,7 @@ mod tests {
         let state = hermetic_state("maximise-step");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(step_test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let step = |vc: &mut gpui::VisualTestContext, rest: &str| vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_right_maximise(rest, window, cx)));
         // Side-by-side tests swap `BAAZ_STATE_DIR`: start from a known layout.
         vc.update(|_, cx| crate::layout::Layout::stage(cx, |l| {
@@ -2075,9 +2003,7 @@ mod tests {
         let state = hermetic_state("width");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(step_test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         // Start somewhere the default is NOT, or the assertion below passes
         // whether or not the verb touches the field — the hermetic state opens
         // at RIGHT_WIDTH, which is the very value most captures ask for.

@@ -9,10 +9,6 @@ use super::undo::recording_factory_numbered;
 use super::*;
 use baaz_core::goals::GoalState;
 
-fn runtime_of(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> gpui::Entity<SessionRuntime> {
-    vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone())
-}
-
 fn goal_of(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext) -> baaz_core::goals::Goal {
     vc.update(|_, cx| rt.read(cx).goal.clone().expect("a goal"))
 }
@@ -44,7 +40,7 @@ fn with_check(root: &std::path::Path, command: &str) {
 /// the goal is met, recorded in baaz.db.
 #[gpui::test]
 fn a_goal_from_the_message_runs_the_check_and_ends_met(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-met");
+    let state = hermetic_state("goal-met");
     let root = folder(&state.2, true);
     // Fails once (and leaves the file), then passes.
     with_check(&root, "test -f done.txt || (touch done.txt; echo not yet; false)");
@@ -83,7 +79,7 @@ fn a_goal_from_the_message_runs_the_check_and_ends_met(cx: &mut gpui::TestAppCon
 /// the grace.
 #[gpui::test]
 fn a_native_goal_that_carries_on_by_itself_gets_no_message(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-native-continues");
+    let state = hermetic_state("goal-native-continues");
     let root = folder(&state.2, true);
     with_check(&root, "test -f done.txt || (touch done.txt; false)");
     let (factory, sent) = recording_factory_numbered(true);
@@ -106,7 +102,7 @@ fn a_native_goal_that_carries_on_by_itself_gets_no_message(cx: &mut gpui::TestAp
 /// the third identical failure blocks the goal and asks the person.
 #[gpui::test]
 fn the_same_failure_three_turns_running_blocks_the_goal(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-stuck");
+    let state = hermetic_state("goal-stuck");
     let root = folder(&state.2, true);
     with_check(&root, "echo F test_mul; false");
     let (factory, sent) = recording_factory_numbered(true);
@@ -133,7 +129,7 @@ fn the_same_failure_three_turns_running_blocks_the_goal(cx: &mut gpui::TestAppCo
 /// not this goal's.
 #[gpui::test]
 fn the_agent_saying_blocked_blocks_the_goal_at_once(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-provider-blocked");
+    let state = hermetic_state("goal-provider-blocked");
     let root = folder(&state.2, true);
     with_check(&root, "false");
     let (factory, sent) = recording_factory_numbered(true);
@@ -163,7 +159,7 @@ fn the_agent_saying_blocked_blocks_the_goal_at_once(cx: &mut gpui::TestAppContex
 /// the progress note is written once and replaced, never duplicated.
 #[gpui::test]
 fn the_ceiling_pauses_the_goal_and_the_progress_note_is_replaced(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-ceiling");
+    let state = hermetic_state("goal-ceiling");
     let root = folder(&state.2, true);
     with_check(&root, "true");
     let (factory, sent) = recording_factory_numbered(true);
@@ -211,7 +207,7 @@ fn the_ceiling_pauses_the_goal_and_the_progress_note_is_replaced(cx: &mut gpui::
 /// and a typed `/goal clear` stops it.
 #[gpui::test]
 fn a_possible_goal_offers_a_chip_and_a_typed_goal_clears(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-offer");
+    let state = hermetic_state("goal-offer");
     let root = folder(&state.2, true);
     with_check(&root, "false");
     let (factory, sent) = recording_factory_numbered(true);
@@ -249,7 +245,7 @@ fn a_possible_goal_offers_a_chip_and_a_typed_goal_clears(cx: &mut gpui::TestAppC
 /// resumes it by itself.
 #[gpui::test]
 fn a_usage_limit_waits_and_resumes_by_itself(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-usage");
+    let state = hermetic_state("goal-usage");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, session) = session_with(cx, &root, factory);
@@ -280,7 +276,7 @@ fn a_usage_limit_waits_and_resumes_by_itself(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_relaunch_resends_a_running_goal_once(cx: &mut gpui::TestAppContext) {
     for (provider, native) in [(acp(), false), (ProviderId::Codex, true)] {
-        let state = lane_state(&format!("goal-resend-{}", provider.as_str()));
+        let state = hermetic_state(&format!("goal-resend-{}", provider.as_str()));
         let root = folder(&state.2, true);
         with_check(&root, "true");
         let (factory, sent) = recording_factory_numbered(true);
@@ -347,7 +343,7 @@ fn has_stopped_row(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestC
 /// the agent it is over (F-078).
 #[gpui::test]
 fn stop_on_the_pill_ends_the_goal_and_never_the_turn(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-stop-codex");
+    let state = hermetic_state("goal-stop-codex");
     let root = folder(&state.2, true);
     with_check(&root, "false");
     let (factory, sent) = recording_factory_numbered(true);
@@ -381,7 +377,7 @@ fn stop_on_the_pill_ends_the_goal_and_never_the_turn(cx: &mut gpui::TestAppConte
 /// answered, Stop ends the goal and that turn runs on.
 #[gpui::test]
 fn stopping_a_claude_goal_never_stops_the_persons_own_turn(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-stop-claude-own");
+    let state = hermetic_state("goal-stop-claude-own");
     let root = folder(&state.2, true);
     with_check(&root, "false");
     let (factory, sent) = recording_factory_numbered(true);
@@ -413,7 +409,7 @@ fn stopping_a_claude_goal_never_stops_the_persons_own_turn(cx: &mut gpui::TestAp
 /// with `/goal clear` after it; a typed `/goal clear` takes the same path.
 #[gpui::test]
 fn a_claude_goal_stop_drops_the_held_goal_or_clears_it_after_the_turn(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-stop-claude");
+    let state = hermetic_state("goal-stop-claude");
     let root = folder(&state.2, true);
     with_check(&root, "false");
     let (factory, sent) = recording_factory_numbered(true);
@@ -462,7 +458,7 @@ fn finish_turn_with(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTest
 /// ends in "?" is not an ask: the goal's next message goes.
 #[gpui::test]
 fn the_goal_loop_waits_for_the_person_and_never_answers_for_them(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-waits");
+    let state = hermetic_state("goal-waits");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, acp());
@@ -510,7 +506,7 @@ fn the_goal_loop_waits_for_the_person_and_never_answers_for_them(cx: &mut gpui::
 /// command is not attached to a goal that does not name it.
 #[gpui::test]
 fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-named-check");
+    let state = hermetic_state("goal-named-check");
     let root = folder(&state.2, true);
     with_check(&root, "npm run unit");
     let (factory, sent) = recording_factory_numbered(true);
@@ -533,7 +529,7 @@ fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppCont
     assert_eq!(pill.check.as_deref(), Some("Check: npm test"));
     cleanup(&root, state);
     // Claude Code: the `/goal` line is the condition as typed (H2).
-    let state = lane_state("goal-named-check-claude");
+    let state = hermetic_state("goal-named-check-claude");
     let root = folder(&state.2, true);
     with_check(&root, "npm test");
     let (factory, sent) = recording_factory_numbered(true);
@@ -554,7 +550,7 @@ fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppCont
 /// not met by a turn's end, only by its own `complete`.
 #[gpui::test]
 fn a_goal_is_judged_by_the_check_found_when_judging_or_the_providers_word(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-judge-codex");
+    let state = hermetic_state("goal-judge-codex");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, _) = session_with(cx, &root, factory);
@@ -571,7 +567,7 @@ fn a_goal_is_judged_by_the_check_found_when_judging_or_the_providers_word(cx: &m
     assert_eq!((goal.state, goal.check.as_deref(), goal.last_check.as_deref()), (GoalState::Met, Some("true"), Some("true: passed")), "{goal:?}");
     cleanup(&root, state);
     // No check named: Codex's own `complete` is the only judge.
-    let state = lane_state("goal-judge-codex-native");
+    let state = hermetic_state("goal-judge-codex-native");
     let root = folder(&state.2, true);
     with_check(&root, "true");
     let (factory, _sent) = recording_factory_numbered(true);
@@ -599,7 +595,7 @@ fn a_goal_is_judged_by_the_check_found_when_judging_or_the_providers_word(cx: &m
 /// all means no signal, so the person does.
 #[gpui::test]
 fn a_claude_goal_is_judged_by_its_own_goal_status(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-judge-claude");
+    let state = hermetic_state("goal-judge-claude");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::ClaudeCode);
@@ -642,7 +638,7 @@ fn a_claude_goal_is_judged_by_its_own_goal_status(cx: &mut gpui::TestAppContext)
 /// provider reaches the evaluator today.)
 #[gpui::test]
 fn a_goal_nothing_can_judge_works_on_until_the_person_stops_it(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-judge-person");
+    let state = hermetic_state("goal-judge-person");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, factory, acp());
@@ -668,7 +664,7 @@ fn a_goal_nothing_can_judge_works_on_until_the_person_stops_it(cx: &mut gpui::Te
 /// its own toward it; Muse's own `complete` meets a goal with no check.
 #[gpui::test]
 fn a_muse_goal_is_muses_own(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-muse-native");
+    let state = hermetic_state("goal-muse-native");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
@@ -701,7 +697,7 @@ fn a_muse_goal_is_muses_own(cx: &mut gpui::TestAppContext) {
 /// its time is counted from the start, at a frozen `now`.
 #[gpui::test]
 fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-live-codex");
+    let state = hermetic_state("goal-live-codex");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, session) = session_with(cx, &root, factory);
@@ -728,7 +724,7 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
     assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "all inside one turn");
     cleanup(&root, state);
     // Muse: the running turn's share of its session total.
-    let state = lane_state("goal-live-muse");
+    let state = hermetic_state("goal-live-muse");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
@@ -760,7 +756,7 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
 /// "resume". `/goal` is in the `/` menu on every provider.
 #[gpui::test]
 fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-relaunch");
+    let state = hermetic_state("goal-relaunch");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, session) = session_with(cx, &root, factory);
@@ -849,7 +845,7 @@ fn muse_goal_turn_frames(session: &str) -> (Vec<serde_json::Value>, serde_json::
 /// goal turn is the 3.8 probe's own frames.
 #[gpui::test]
 fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-muse-once");
+    let state = hermetic_state("goal-muse-once");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
@@ -942,7 +938,7 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
 #[gpui::test]
 fn a_muse_goal_held_for_its_check_is_set_only_when_the_check_fails(cx: &mut gpui::TestAppContext) {
     for (check, expect) in [("true", GoalState::Met), ("false", GoalState::Running)] {
-        let state = lane_state(&format!("goal-muse-check-{check}"));
+        let state = hermetic_state(&format!("goal-muse-check-{check}"));
         let root = folder(&state.2, true);
         let (factory, sent) = recording_factory_numbered(true);
         let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
@@ -993,7 +989,7 @@ fn muse_usage(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContex
 #[gpui::test]
 fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
     for muse_woke_a_turn in [false, true] {
-        let state = lane_state(&format!("goal-muse-quit-{muse_woke_a_turn}"));
+        let state = hermetic_state(&format!("goal-muse-quit-{muse_woke_a_turn}"));
         let root = folder(&state.2, true);
         let (factory, sent) = recording_factory_numbered(true);
         let (baaz, vc, session) = super::checkpoints::session_on(cx, &root, factory, ProviderId::Muse);
@@ -1090,7 +1086,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
 /// goal themselves runs at once.
 #[gpui::test]
 fn a_goal_asks_about_a_declared_check_and_never_about_the_persons_own(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("goal-declared-check");
+    let state = hermetic_state("goal-declared-check");
     let root = folder(&state.2, true);
     with_check(&root, "true");
     let (factory, _sent) = recording_factory_numbered(true);

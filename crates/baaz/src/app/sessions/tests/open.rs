@@ -68,7 +68,7 @@ impl Drop for TierWindow {
             None => std::env::remove_var("MUSE_AUTH_PATH"),
         }
         if let Some(state) = self.state.take() {
-            lane_restore(state);
+            restore_state(state);
         }
     }
 }
@@ -79,7 +79,7 @@ fn tier_window<'a>(
     cx: &'a mut gpui::TestAppContext,
 ) -> (TierWindow, &'a mut gpui::VisualTestContext, gpui::Entity<Harness>) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state(name);
+    let state = hermetic_state(name);
     let auth = state.2.join("auth.json");
     std::fs::write(&auth, auth_json).expect("the fixture auth.json");
     let old_auth = std::env::var_os("MUSE_AUTH_PATH");
@@ -87,7 +87,7 @@ fn tier_window<'a>(
     let dir = state.2.clone();
     let guard = TierWindow { state: Some(state), old_auth };
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &dir);
+    let baaz = boot_harness(vc, &dir);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.auth = Auth::SignedIn(crate::auth::Identity {
@@ -250,9 +250,9 @@ fn a_muse_lane_open_reprobes_only_past_the_gap(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_new_session_opens_on_the_click_and_its_row_needs_no_list(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("new-early");
+    let state = hermetic_state("new-early");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let log = state.2.join("requests.log");
     let project = vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -288,7 +288,7 @@ fn a_new_session_opens_on_the_click_and_its_row_needs_no_list(cx: &mut gpui::Tes
     let requests = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(requests.contains("\"session/start\""), "the start was sent: {requests}");
     assert!(!requests.contains("session/list"), "no list round trip for one row: {requests}");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A start that fails lands the typed failure view (QA 2026-10-30), not
@@ -298,9 +298,9 @@ fn a_new_session_opens_on_the_click_and_its_row_needs_no_list(cx: &mut gpui::Tes
 #[gpui::test]
 fn a_failed_early_start_keeps_the_view_and_frees_the_draft(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("new-early-fail");
+    let state = hermetic_state("new-early-fail");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let project = vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             mark_muse_up(harness);
@@ -324,7 +324,7 @@ fn a_failed_early_start_keeps_the_view_and_frees_the_draft(cx: &mut gpui::TestAp
         assert!(!harness.open_state.drafts.contains_key(&project), "the next New session starts fresh");
         assert!(!harness.session_list.read(cx).sessions.iter().any(|entry| entry.id == minted), "no row for it");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 F C1 / docs/82 0.9: a new session with no project starts in
@@ -334,9 +334,9 @@ fn a_failed_early_start_keeps_the_view_and_frees_the_draft(cx: &mut gpui::TestAp
 fn an_unfiled_session_never_starts_in_the_launch_directory(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     for provider in [ProviderId::Codex, ProviderId::ClaudeCode, ProviderId::Muse] {
-        let state = lane_state(&format!("unfiled-home-{}", provider.as_str()));
+        let state = hermetic_state(&format!("unfiled-home-{}", provider.as_str()));
         let vc = cx.add_empty_window();
-        let baaz = lane_harness(vc, &state.2);
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| {
             baaz.update(cx, |harness, cx| {
                 harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -358,7 +358,7 @@ fn an_unfiled_session_never_starts_in_the_launch_directory(cx: &mut gpui::TestAp
         });
         let home = projects::default_workspace().to_string_lossy().into_owned();
         assert_eq!(workspace.as_deref(), Some(home.as_str()), "{provider:?} starts in the default workspace");
-        lane_restore(state);
+        restore_state(state);
     }
 }
 
@@ -372,13 +372,13 @@ fn the_first_runs_folder_step_opens_the_composer_where_it_says(cx: &mut gpui::Te
     use crate::onboarding::FolderIntent;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     for (provider, drop) in [(ProviderId::ClaudeCode, true), (ProviderId::Codex, false)] {
-        let state = lane_state(&format!("first-run-folder-{}", provider.as_str()));
+        let state = hermetic_state(&format!("first-run-folder-{}", provider.as_str()));
         let folder = state.2.join("acme-web");
         std::fs::create_dir_all(&folder).expect("the dropped folder");
         // A project's root is canonical (`/private/var/…` on macOS).
         let folder = folder.canonicalize().expect("the folder exists");
         let vc = cx.add_empty_window();
-        let baaz = lane_harness(vc, &state.2);
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| {
             baaz.update(cx, |harness, cx| {
                 harness.providers = harness.providers.with_opens_of(&parking_factory());
@@ -422,7 +422,7 @@ fn the_first_runs_folder_step_opens_the_composer_where_it_says(cx: &mut gpui::Te
             assert_eq!(crate::layout::Layout::get(cx).onboarding.regions, crate::layout::Once::Done, "Escape dismisses it");
             assert!(baaz.update(cx, |harness, cx| !harness.dismiss_regions_strip(cx)), "nothing left to dismiss");
         });
-        lane_restore(state);
+        restore_state(state);
     }
 }
 
@@ -434,9 +434,9 @@ fn the_first_runs_folder_step_opens_the_composer_where_it_says(cx: &mut gpui::Te
 fn the_default_browser_offer_rises_once(cx: &mut gpui::TestAppContext) {
     use crate::layout::Once;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("default-browser-offer");
+    let state = hermetic_state("default-browser-offer");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             crate::layout::Layout::update(cx, |layout| layout.onboarding.default_browser = Once::NotYet);
@@ -457,14 +457,14 @@ fn the_default_browser_offer_rises_once(cx: &mut gpui::TestAppContext) {
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::Done, "moot when Baaz is the default");
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/82 0.14: ⌘Q with a parked session's turn running asks first and
 /// names it; with nothing running it quits without asking.
 #[gpui::test]
 fn quit_asks_when_a_turn_is_running(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("quit-turn-running");
+    let state = hermetic_state("quit-turn-running");
     let (factory, _commands) = recording_resumable_factory();
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
     let asked_idle = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.maybe_confirm_quit(cx)));
@@ -497,7 +497,7 @@ fn quit_asks_when_a_turn_is_running(cx: &mut gpui::TestAppContext) {
         .expect("a dialog");
     assert_eq!(action, crate::overlays::DialogAction::QuitWithWorkRunning);
     assert_eq!(title, "Quit while an agent is working?");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 7.10 (F-048): quitting under a streaming turn keeps it. The
@@ -507,7 +507,7 @@ fn quit_asks_when_a_turn_is_running(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn quit_during_a_turn_keeps_what_streamed_and_says_baaz_quit(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Block, Delta, MarkerKind, Turn, TurnMeta};
-    let state = lane_state("quit-keeps-stream");
+    let state = hermetic_state("quit-keeps-stream");
     let (factory, _commands) = recording_resumable_factory();
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
     vc.update(|window, cx| {
@@ -568,7 +568,7 @@ fn quit_during_a_turn_keeps_what_streamed_and_says_baaz_quit(cx: &mut gpui::Test
     .expect("it reads")
     .expect("the session is kept");
     assert!(quit_row(&kept) && streamed(&kept), "the store holds the partial and the row: {kept:?}");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-189: a quit while a card waited. The reopened card asked "Once" and
@@ -576,7 +576,7 @@ fn quit_during_a_turn_keeps_what_streamed_and_says_baaz_quit(cx: &mut gpui::Test
 #[gpui::test]
 fn a_reopened_session_asks_for_nothing_and_runs_nothing(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{ApprovalBodyKind, ApprovalState, Block, ToolKind, ToolStatus, Turn, TurnMeta};
-    let state = lane_state("reopen-settled");
+    let state = hermetic_state("reopen-settled");
     let (factory, _commands) = recording_resumable_factory();
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
     let blocks = vec![
@@ -601,7 +601,7 @@ fn a_reopened_session_asks_for_nothing_and_runs_nothing(cx: &mut gpui::TestAppCo
     });
     assert!(matches!(&shown[0], Block::ToolCall { status: ToolStatus::Cancelled, .. }), "{shown:?}");
     assert!(matches!(&shown[1], Block::Approval { state: ApprovalState::Cancelled { .. }, .. }), "{shown:?}");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/81 A F1: a parked session with a turn running is never evicted —
@@ -610,7 +610,7 @@ fn a_reopened_session_asks_for_nothing_and_runs_nothing(cx: &mut gpui::TestAppCo
 /// runtime, which is still alive and settles (docs/82 4.8).
 #[gpui::test]
 fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("busy-never-evicted");
+    let state = hermetic_state("busy-never-evicted");
     let (factory, _commands) = recording_resumable_factory();
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
     let busy_id = "s-busy".to_owned();
@@ -703,7 +703,7 @@ fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
         })
     });
     drop(runtime);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// New session, open another session, New session again — twice over:
@@ -712,9 +712,9 @@ fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
 /// default, the "another" being a stored Codex session either way.
 fn new_after_open_lands_a_draft(cx: &mut gpui::TestAppContext, name: &str, provider: ProviderId) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state(name);
+    let state = hermetic_state(name);
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let log = state.2.join("requests.log");
     let (factory, _) = recording_resumable_factory();
     vc.update(|_, cx| {
@@ -774,7 +774,7 @@ fn new_after_open_lands_a_draft(cx: &mut gpui::TestAppContext, name: &str, provi
     let third = new_lands_a_draft(vc, "third new");
     assert_eq!(first, second, "the project's unsent draft is reused, not a second one");
     assert_eq!(second, third, "and again");
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
@@ -796,9 +796,9 @@ fn new_after_open_lands_a_draft_on_codex(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn what_is_done_while_the_start_is_on_the_wire_goes_when_it_lands(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("new-early-queue");
+    let state = hermetic_state("new-early-queue");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let log = state.2.join("requests.log");
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -840,7 +840,7 @@ fn what_is_done_while_the_start_is_on_the_wire_goes_when_it_lands(cx: &mut gpui:
         requests.lines().any(|line| line.contains("\"session/resume\"") && line.contains(":read-only")),
         "{requests}"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A start answered under another id than the minted one fails the
@@ -849,9 +849,9 @@ fn what_is_done_while_the_start_is_on_the_wire_goes_when_it_lands(cx: &mut gpui:
 #[gpui::test]
 fn a_start_answered_under_another_id_fails_the_view(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("new-early-foreign");
+    let state = hermetic_state("new-early-foreign");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let log = state.2.join("requests.log");
     let project = vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -887,7 +887,7 @@ fn a_start_answered_under_another_id_fails_the_view(cx: &mut gpui::TestAppContex
     });
     let requests = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(!requests.contains("turn/start"), "nothing was sent to a session that never landed: {requests}");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// V1: "New session" (sidebar row, ⌘N) while the Skills page is open
@@ -898,9 +898,9 @@ fn a_start_answered_under_another_id_fails_the_view(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn a_new_session_leaves_the_skills_page(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("v1-skills-new");
+    let state = hermetic_state("v1-skills-new");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.select_new_provider(ProviderId::Codex, cx);
@@ -916,7 +916,7 @@ fn a_new_session_leaves_the_skills_page(cx: &mut gpui::TestAppContext) {
         assert!(harness.active.is_some(), "the new session opened");
         assert!(!harness.skills_open(cx), "New session leaves the Skills page");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// V1: Escape leaves the Skills page from any focus the window's own
@@ -926,9 +926,9 @@ fn a_new_session_leaves_the_skills_page(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn escape_leaves_the_skills_page_from_outside_it(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("v1-skills-esc");
+    let state = hermetic_state("v1-skills-esc");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.auth = Auth::SignedIn(crate::auth::Identity {
@@ -945,7 +945,7 @@ fn escape_leaves_the_skills_page_from_outside_it(cx: &mut gpui::TestAppContext) 
     vc.update(|_, cx| {
         assert!(!baaz.read(cx).skills_open(cx), "Escape leaves the Skills page");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// V1: Escape closes the composer's provider menu. The chip picker
@@ -955,9 +955,9 @@ fn escape_leaves_the_skills_page_from_outside_it(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn escape_closes_the_composer_provider_menu(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("v1-menu-esc");
+    let state = hermetic_state("v1-menu-esc");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -993,7 +993,7 @@ fn escape_closes_the_composer_provider_menu(cx: &mut gpui::TestAppContext) {
             "Escape closes the composer's provider menu"
         );
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// V1: Escape closes the composer's `+` menu. It once was plain view
@@ -1002,9 +1002,9 @@ fn escape_closes_the_composer_provider_menu(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn escape_closes_the_composer_plus_menu(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("v1-plus-esc");
+    let state = hermetic_state("v1-plus-esc");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
@@ -1037,15 +1037,15 @@ fn escape_closes_the_composer_plus_menu(cx: &mut gpui::TestAppContext) {
         let open = harness.active.clone().expect("the lane opened").read(cx).plus_open(cx);
         assert!(!open, "Escape closes the composer's `+` menu");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn a_reopened_muse_session_is_muse_whatever_the_new_session_default(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b2-muse-reopen");
+    let state = hermetic_state("b2-muse-reopen");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     for default in [ProviderId::Codex, ProviderId::ClaudeCode] {
         vc.update(|window, cx| {
             baaz.update(cx, |harness, cx| {
@@ -1063,7 +1063,7 @@ fn a_reopened_muse_session_is_muse_whatever_the_new_session_default(cx: &mut gpu
             );
         });
     }
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Adopt the harness workspace as a project holding `defaults`
@@ -1119,9 +1119,9 @@ fn b2fix_project(
 #[gpui::test]
 fn a_provider_draft_requests_the_projects_remembered_model(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("remembered-model");
+    let state = hermetic_state("remembered-model");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     b2fix_project(vc, &baaz, "claude-code", &[("claude-code", "opus[1m]")], &[]);
     vc.update(|_, cx| {
@@ -1147,7 +1147,7 @@ fn a_provider_draft_requests_the_projects_remembered_model(cx: &mut gpui::TestAp
     // Claude Code's thread takes a model at any point: its open names
     // none, so the CLI's own default stands until the pick is sent.
     assert_eq!(shared.inner.lock().expect("y2b2").models, [None], "no --model at a Claude Code open");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/85-evidence/s17: a Codex thread takes its model at its start, and a
@@ -1157,9 +1157,9 @@ fn a_provider_draft_requests_the_projects_remembered_model(cx: &mut gpui::TestAp
 #[gpui::test]
 fn a_codex_draft_starts_its_thread_on_the_remembered_model(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("codex-start-model");
+    let state = hermetic_state("codex-start-model");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     b2fix_project(vc, &baaz, "codex", &[("codex", "gpt-remembered")], &[]);
     vc.update(|_, cx| {
@@ -1179,7 +1179,7 @@ fn a_codex_draft_starts_its_thread_on_the_remembered_model(cx: &mut gpui::TestAp
         let view = baaz.read(cx).active.clone().expect("the draft landed");
         assert_eq!(view.read(cx).rt(cx).model_id(), "gpt-remembered");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A model picked on a landed, unsent Codex draft restarts it on the pick
@@ -1190,9 +1190,9 @@ fn a_codex_draft_starts_its_thread_on_the_remembered_model(cx: &mut gpui::TestAp
 #[gpui::test]
 fn a_model_picked_before_the_first_turn_restarts_a_codex_draft(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("codex-restart-model");
+    let state = hermetic_state("codex-restart-model");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     b2fix_project(vc, &baaz, "codex", &[], &[]);
     vc.update(|_, cx| {
@@ -1261,7 +1261,7 @@ fn a_model_picked_before_the_first_turn_restarts_a_codex_draft(cx: &mut gpui::Te
         let active = baaz.read(cx).active.clone().expect("still open");
         assert_eq!(active.read(cx).rt(cx).session_id, "y2b2-2", "the session keeps its id");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Owner 2026-10-21: a new session in harness set to Full access and
@@ -1274,9 +1274,9 @@ fn a_model_picked_before_the_first_turn_restarts_a_codex_draft(cx: &mut gpui::Te
 fn a_pick_in_one_project_starts_the_next_session_in_another(cx: &mut gpui::TestAppContext) {
     use crate::session::SessionEvent;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("last-picks");
+    let state = hermetic_state("last-picks");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     let first = b2fix_project(vc, &baaz, "claude-code", &[], &[]);
     let other_root = std::env::temp_dir().join(format!("baaz-last-picks-{}", std::process::id()));
@@ -1319,7 +1319,7 @@ fn a_pick_in_one_project_starts_the_next_session_in_another(cx: &mut gpui::TestA
         assert_eq!(crate::overlays::effort_label(effort), "Medium", "Medium carries into {second}");
     });
     let _ = std::fs::remove_dir_all(&other_root);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 11.9 (F-127): a session whose mode came with it — its draft was
@@ -1328,9 +1328,9 @@ fn a_pick_in_one_project_starts_the_next_session_in_another(cx: &mut gpui::TestA
 #[gpui::test]
 fn a_draft_starts_in_the_mode_last_used_on_its_provider(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("last-used-mode");
+    let state = hermetic_state("last-used-mode");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     b2fix_project(vc, &baaz, "claude-code", &[("claude-code", "sonnet")], &[]);
     vc.update(|_, cx| {
@@ -1376,7 +1376,7 @@ fn a_draft_starts_in_the_mode_last_used_on_its_provider(cx: &mut gpui::TestAppCo
         })
     });
     assert_eq!(stored(vc), aui_protocol::PermissionMode::AllowAll);
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// A Claude Code draft whose project remembers Haiku and defaults to
@@ -1386,9 +1386,9 @@ fn a_draft_starts_in_the_mode_last_used_on_its_provider(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn a_draft_on_a_remembered_haiku_opens_in_ask(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("remembered-haiku");
+    let state = hermetic_state("remembered-haiku");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     let project = b2fix_project(vc, &baaz, "claude-code", &[("claude-code", "haiku")], &[]);
     vc.update(|_, cx| {
@@ -1419,7 +1419,7 @@ fn a_draft_on_a_remembered_haiku_opens_in_ask(cx: &mut gpui::TestAppContext) {
         [Some(aui_protocol::PermissionMode::PromptUnmatched)],
         "the child is asked to start in Ask"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/82 5.5: the stored mode is per project per provider. Full access
@@ -1428,9 +1428,9 @@ fn a_draft_on_a_remembered_haiku_opens_in_ask(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_mode_picked_on_one_provider_never_starts_another(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("mode-per-provider");
+    let state = hermetic_state("mode-per-provider");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, shared) = y2b2_factory();
     let _project = b2fix_project(vc, &baaz, "claude-code", &[("claude-code", "sonnet")], &[]);
     let workspace = vc.update(|_, cx| baaz.read(cx).workspace(cx));
@@ -1454,7 +1454,7 @@ fn a_mode_picked_on_one_provider_never_starts_another(cx: &mut gpui::TestAppCont
         [Some(aui_protocol::PermissionMode::DenyUnmatched)],
         "the Claude Code child starts in Claude Code's own stored mode"
     );
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B2fix: with a muse view's catalog loaded, a Codex default is never
@@ -1464,9 +1464,9 @@ fn a_mode_picked_on_one_provider_never_starts_another(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn a_codex_default_survives_a_loaded_muse_catalog(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b2fix-codex-kept");
+    let state = hermetic_state("b2fix-codex-kept");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let project = b2fix_project(vc, &baaz, "codex", &[("codex", "gpt-6-astra")], &["muse-spark-1.3"]);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -1479,16 +1479,16 @@ fn a_codex_default_survives_a_loaded_muse_catalog(cx: &mut gpui::TestAppContext)
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B2fix: the same guard for the Claude Code lane.
 #[gpui::test]
 fn a_claude_code_default_survives_a_loaded_muse_catalog(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b2fix-claude-kept");
+    let state = hermetic_state("b2fix-claude-kept");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let project =
         b2fix_project(vc, &baaz, "claude-code", &[("claude-code", "claude-opus-4")], &["muse-spark-1.3"]);
     vc.update(|_, cx| {
@@ -1502,7 +1502,7 @@ fn a_claude_code_default_survives_a_loaded_muse_catalog(cx: &mut gpui::TestAppCo
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B2fix: a handoff destination to muse with a foreign project default
@@ -1513,9 +1513,9 @@ fn a_claude_code_default_survives_a_loaded_muse_catalog(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn a_handoff_destination_to_muse_drops_a_foreign_default(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b2fix-handoff-muse");
+    let state = hermetic_state("b2fix-handoff-muse");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let project = b2fix_project(vc, &baaz, "muse", &[("muse", "gpt-6-astra")], &["muse-spark-1.3"]);
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -1532,16 +1532,16 @@ fn a_handoff_destination_to_muse_drops_a_foreign_default(cx: &mut gpui::TestAppC
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// B2fix: a muse start whose stored default the catalog lists keeps it.
 #[gpui::test]
 fn a_muse_start_keeps_a_listed_model(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("b2fix-muse-kept");
+    let state = hermetic_state("b2fix-muse-kept");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let project =
         b2fix_project(vc, &baaz, "muse", &[("muse", "muse-spark-1.3")], &["muse-spark-1.3"]);
     vc.update(|_, cx| {
@@ -1555,15 +1555,15 @@ fn a_muse_start_keeps_a_listed_model(cx: &mut gpui::TestAppContext) {
             );
         });
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn a_second_new_while_a_switch_is_in_flight_starts_nothing(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("w6-new-twice");
+    let state = hermetic_state("w6-new-twice");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let (factory, opens) = counting_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -1589,7 +1589,7 @@ fn a_second_new_while_a_switch_is_in_flight_starts_nothing(cx: &mut gpui::TestAp
         assert!(view.read(cx).rt(cx).provider_kind() != ProviderId::Muse, "it rides the provider lane");
         assert!(!harness.open_state.switch_pending, "the switch landed");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-207: words, a comment on lines and a pasted text left in a session's
@@ -1597,7 +1597,7 @@ fn a_second_new_while_a_switch_is_in_flight_starts_nothing(cx: &mut gpui::TestAp
 /// switching through more sessions than the cap keeps never loses them.
 #[gpui::test]
 fn unsent_words_outlive_the_cap_and_a_quit(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("unsent-words");
+    let state = hermetic_state("unsent-words");
     let (factory, _commands) = recording_resumable_factory();
     let (baaz, vc, _project) = provider_draft_window(cx, &state.2, factory);
     let location = crate::session::QuoteLocation { path: "calc.py".into(), first: 13, last: 14, side: crate::session::QuoteSide::File };

@@ -11,7 +11,7 @@ use super::*;
 /// open is in flight opens nothing more.
 #[gpui::test]
 fn a_message_opens_the_session_it_is_for_and_a_second_select_opens_nothing(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("send-unopened");
+    let state = hermetic_state("send-unopened");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -61,7 +61,7 @@ fn a_message_opens_the_session_it_is_for_and_a_second_select_opens_nothing(cx: &
 /// paths never land in the composer. Text still pastes as text.
 #[gpui::test]
 fn files_copied_in_finder_paste_as_attachments(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("paste-files");
+    let state = hermetic_state("paste-files");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, _lead) = session_with(cx, &root, factory);
@@ -88,7 +88,7 @@ fn files_copied_in_finder_paste_as_attachments(cx: &mut gpui::TestAppContext) {
 /// delay runs out under the dialog is not drawn over it.
 #[gpui::test]
 fn a_hover_card_never_draws_over_a_dialog(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("hover-under-dialog");
+    let state = hermetic_state("hover-under-dialog");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -124,7 +124,7 @@ fn a_hover_card_never_draws_over_a_dialog(cx: &mut gpui::TestAppContext) {
 /// that command runs it; one swapped under the confirm is shown again.
 #[gpui::test]
 fn a_new_run_command_is_shown_before_it_runs(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("run-shown");
+    let state = hermetic_state("run-shown");
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).expect("dir");
     std::fs::write(root.join(".baaz/project.toml"), "run = \"npm run dev\"\n").expect("toml");
@@ -151,7 +151,7 @@ fn a_new_run_command_is_shown_before_it_runs(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_new_setup_command_is_shown_before_it_runs(cx: &mut gpui::TestAppContext) {
     use baaz_core::worktrees;
-    let state = lane_state("setup-shown");
+    let state = hermetic_state("setup-shown");
     let root = folder(&state.2, true);
     std::fs::create_dir_all(root.join(".baaz")).expect("dir");
     std::fs::write(root.join(".baaz/project.toml"), "setup = \"touch set-up\"\n").expect("toml");

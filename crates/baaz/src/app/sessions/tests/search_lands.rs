@@ -23,7 +23,7 @@ fn open_find(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> (Strin
 /// query; a session row resumes it.
 #[gpui::test]
 fn the_command_palettes_search_row_opens_search_with_the_query(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("search-row");
+    let state = hermetic_state("search-row");
     let root = folder(&state.2, true);
     let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
     vc.update(|window, cx| {
@@ -46,7 +46,7 @@ fn the_command_palettes_search_row_opens_search_with_the_query(cx: &mut gpui::Te
 /// place — the find bar seeded — and is never reopened (1.1).
 #[gpui::test]
 fn a_search_pick_of_the_open_session_seeds_its_find_bar(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("search-pick-open");
+    let state = hermetic_state("search-pick-open");
     let root = folder(&state.2, true);
     let (baaz, vc, id) = session_with(cx, &root, scripted_factory());
     let before = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").entity_id());
@@ -63,7 +63,7 @@ fn a_search_pick_of_the_open_session_seeds_its_find_bar(cx: &mut gpui::TestAppCo
 /// session's title, never as a `$ <file>` output.
 #[gpui::test]
 fn a_citations_open_selects_the_session_at_the_hit(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("search-citation-open");
+    let state = hermetic_state("search-citation-open");
     let root = folder(&state.2, true);
     let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.session_list.update(cx, |list, _| list.sessions.push(chain_muse_entry("s-old", "Git rebase vs merge", 2)))));
@@ -101,7 +101,7 @@ fn a_citations_open_selects_the_session_at_the_hit(cx: &mut gpui::TestAppContext
 /// put the row on the top edge with "notes" hidden above it.
 #[gpui::test]
 fn a_far_search_pick_keeps_its_project_head_in_view(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("search-far-head");
+    let state = hermetic_state("search-far-head");
     let root = folder(&state.2, false);
     let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
     // Twenty-five projects above "notes", fifteen below, four sessions each.

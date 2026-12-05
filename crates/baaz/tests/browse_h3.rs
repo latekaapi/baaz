@@ -7,35 +7,9 @@
 //! their doc rows, the two probe entries, and the tab menu's rows (with the later rows absent). Each
 //! assertion fails on the pre-H3 code.
 
-use std::path::{Path, PathBuf};
+mod support;
+use support::*;
 
-fn manifest() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
-/// `name` under `src/`; a module the core crates took over (docs/82 4.11)
-/// is read where it lives now: `browser/x.rs` in `baaz-browser-core`,
-/// anything else in `baaz-core`.
-fn resolve(name: &str) -> PathBuf {
-    let app = manifest().join("src").join(name);
-    if app.exists() {
-        return app;
-    }
-    match name.strip_prefix("browser/") {
-        Some(rest) => manifest().join("../baaz-browser-core/src").join(rest),
-        None => manifest().join("../baaz-core/src").join(name),
-    }
-}
-
-
-fn source(name: &str) -> String {
-    let path = resolve(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
-}
-
-fn repo_file(name: &str) -> String {
-    let path = manifest().join("../../").join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
-}
 
 /// Every Browse tab action is declared and handled at the window root,
 /// so it fires while a native page holds the keyboard (the claimed set

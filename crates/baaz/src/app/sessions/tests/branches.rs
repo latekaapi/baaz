@@ -10,7 +10,7 @@ use super::*;
 #[gpui::test]
 fn a_branch_forks_through_the_answer_nests_and_counts(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Block, Delta, Turn, TurnMeta};
-    let state = lane_state("branch");
+    let state = hermetic_state("branch");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, source) = session_with(cx, &root, factory);
@@ -66,7 +66,7 @@ fn a_muse_branch_opens_in_its_own_worktree_at_the_turns_checkpoint(cx: &mut gpui
 
 fn branch_in_worktree(cx: &mut gpui::TestAppContext, provider_id: ProviderId, name: &str) {
     use aui_protocol::{Delta, Turn};
-    let state = lane_state(name);
+    let state = hermetic_state(name);
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, source) = session_on(cx, &root, factory, provider_id);
@@ -115,7 +115,7 @@ fn branch_in_worktree(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
 #[gpui::test]
 fn a_branch_in_a_folder_without_git_shares_it(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Delta, Turn};
-    let state = lane_state("branch-nogit");
+    let state = hermetic_state("branch-nogit");
     let root = folder(&state.2, false);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, source) = session_with(cx, &root, factory);
@@ -160,7 +160,7 @@ fn a_muse_branch_lands_named_from_its_source(cx: &mut gpui::TestAppContext) {
 
 fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, name: &str) {
     use aui_protocol::{Block, Delta, ReasoningEffort, Turn, TurnMeta};
-    let state = lane_state(name);
+    let state = hermetic_state(name);
     let root = folder(&state.2, false);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, source) = session_on(cx, &root, factory, provider_id);

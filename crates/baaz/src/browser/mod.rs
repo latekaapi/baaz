@@ -549,6 +549,7 @@ pub(crate) fn face_types(label: &str) -> bool {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     use crate::layout::LayoutGlobal as _;
     use super::{
         annotations_draft_block, browser_centre_bounds, browser_page_bounds, browser_pane_showing,
@@ -1065,78 +1066,6 @@ mod tests {
         );
     }
 
-    /// A bootable [`crate::Args`] pointed at a hermetic state dir, mirroring
-    /// the app tests' helper: no store read or write escapes the temp dir.
-    fn routing_args(dir: &std::path::Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::SignedIn,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            bench_out: None,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
-    /// A hermetic state dir for the routed-keystroke test: the store lock
-    /// plus `BAAZ_STATE_DIR` pointed at a throwaway dir.
-    fn routing_state(
-        name: &str,
-    ) -> (
-        std::sync::MutexGuard<'static, ()>,
-        Option<std::ffi::OsString>,
-        std::path::PathBuf,
-    ) {
-        let dir = std::env::temp_dir().join(format!("baaz-route-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("probe state dir");
-        let guard = crate::store::test_env_lock();
-        let old = std::env::var_os("BAAZ_STATE_DIR");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        (guard, old, dir)
-    }
-
-    /// Undo [`routing_state`]: drop the throwaway dir and hand the
-    /// environment back.
-    fn routing_restore(
-        state: (
-            std::sync::MutexGuard<'static, ()>,
-            Option<std::ffi::OsString>,
-            std::path::PathBuf,
-        ),
-    ) {
-        let (guard, old, dir) = state;
-        let _ = std::fs::remove_dir_all(&dir);
-        match old {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        drop(guard);
-    }
-
     /// Entering Browse lands on the new-tab page with its field focused
     /// (B2a live pass: typing went nowhere after ⌥⌘B and after ⌘T).
     #[gpui::test]
@@ -1144,10 +1073,10 @@ mod tests {
         use gpui::Focusable as _;
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("ntfocus");
+        let state = hermetic_state("ntfocus");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1191,10 +1120,10 @@ mod tests {
         );
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("cmdw");
+        let state = hermetic_state("cmdw");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1239,10 +1168,10 @@ mod tests {
         );
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("cmdw-last");
+        let state = hermetic_state("cmdw-last");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1291,10 +1220,10 @@ mod tests {
     fn routed_page_keystrokes_dispatch_after_the_harness_lease(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("lease");
+        let state = hermetic_state("lease");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1353,7 +1282,7 @@ mod tests {
             vc.update(|_, cx| baaz.read(cx).settings_open(cx)),
             "⌘, from the page opens Settings"
         );
-        routing_restore(state);
+        restore_state(state);
     }
 
     /// B2a-H1: two tabs in one session are two live pages; only the active
@@ -1367,10 +1296,10 @@ mod tests {
     fn browse_sidebar_tab_routes_session_tabs_by_owner(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("sidebar-owner");
+        let state = hermetic_state("sidebar-owner");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1394,10 +1323,10 @@ mod tests {
     fn two_session_tabs_hold_two_pages_with_one_live(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("tabs");
+        let state = hermetic_state("tabs");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1480,7 +1409,7 @@ mod tests {
             });
         });
         vc.run_until_parked();
-        routing_restore(state);
+        restore_state(state);
     }
 
     /// B2a-H1b: closing a background tab drops only its page — the active
@@ -1491,10 +1420,10 @@ mod tests {
     fn closing_tabs_follows_only_the_active_tab(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("tabs-close");
+        let state = hermetic_state("tabs-close");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1554,7 +1483,7 @@ mod tests {
             });
         });
         vc.run_until_parked();
-        routing_restore(state);
+        restore_state(state);
     }
 
     /// B2a-H1c: closing a person tab while another project is current still
@@ -1568,10 +1497,10 @@ mod tests {
     ) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
-        let state = routing_state("tabs-space");
+        let state = hermetic_state("tabs-space");
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(
-                routing_args(&state.2),
+                crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(&state.2) },
                 crate::runtime::CaptureToken::default(),
                 window,
                 cx,
@@ -1611,7 +1540,7 @@ mod tests {
             });
         });
         vc.run_until_parked();
-        routing_restore(state);
+        restore_state(state);
     }
 }
 

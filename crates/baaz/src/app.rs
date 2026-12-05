@@ -5546,6 +5546,7 @@ impl Harness {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     use super::find_docs_dir;
     use crate::layout::LayoutGlobal as _;
     use crate::sidebar::SessionRow as _;
@@ -5553,69 +5554,6 @@ mod tests {
     // `cx.new` is `AppContext`'s, and the trait has to be in scope for it.
     use gpui::AppContext as _;
     use std::path::PathBuf;
-
-    /// A bootable [`crate::Args`] pointed at a hermetic state dir.
-    fn test_args(dir: &std::path::Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
-    /// Point `BAAZ_STATE_DIR` at a fresh temp dir for the test's duration,
-    /// restoring whatever was there before. Returns the lock guard, the old
-    /// value and the dir; the caller restores and drops them at the end.
-    fn hermetic_state(name: &str) -> (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("baaz-right-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("probe state dir");
-        let guard = crate::store::test_env_lock();
-        let old = std::env::var_os("BAAZ_STATE_DIR");
-        std::env::set_var("BAAZ_STATE_DIR", &dir);
-        (guard, old, dir)
-    }
-
-    /// Undo [`hermetic_state`]: remove the temp dir, put the old value back,
-    /// release the lock so no test leaks its dir into another.
-    #[allow(clippy::needless_pass_by_value)]
-    fn restore_state(
-        state: (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, PathBuf),
-    ) {
-        let (guard, old, dir) = state;
-        let _ = std::fs::remove_dir_all(&dir);
-        match old {
-            Some(value) => std::env::set_var("BAAZ_STATE_DIR", value),
-            None => std::env::remove_var("BAAZ_STATE_DIR"),
-        }
-        crate::store::hold_test_env_until_the_test_ends(guard);
-    }
 
     /// K1: a root-context shortcut's precondition survives an overlay
     /// closing. The palette opens and closes over the model, then one draw
@@ -5633,9 +5571,7 @@ mod tests {
         let state = hermetic_state("shortcut-repro");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_right(cx)));
         assert!(vc.update(|_, cx| crate::layout::Layout::get(cx).right_open));
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_palette(PaletteKind::Commands, cx)));
@@ -5660,13 +5596,10 @@ mod tests {
     /// and its arm reads wrong here.
     #[gpui::test]
     fn dock_hint_names_the_tab_owner_or_no_agent(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext as _;
         let state = hermetic_state("dock-hint");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = state.2.clone();
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
@@ -5713,13 +5646,10 @@ mod tests {
     /// opener only when no session is open.
     #[gpui::test]
     fn dock_hint_names_the_session_on_screen_over_the_tab_opener(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext as _;
         let state = hermetic_state("dock-hint-active");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = state.2.clone();
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
@@ -5783,15 +5713,7 @@ mod tests {
         let state = hermetic_state("browser-lazy");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         draw_shell(&mut *vc, &baaz);
         assert!(
             vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.is_empty()),
@@ -5822,9 +5744,7 @@ mod tests {
         let state = hermetic_state("browser-close-release");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let (id, weak) = vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 // Load the saved tabs first, as the app does before any tab
@@ -5850,15 +5770,7 @@ mod tests {
         let state = hermetic_state("browser-restore-focus");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
@@ -5912,15 +5824,7 @@ mod tests {
         let state = hermetic_state("browser-person-focus");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         draw_shell(&mut *vc, &baaz);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Browser, cx)));
@@ -5948,9 +5852,7 @@ mod tests {
         let state = hermetic_state("toggle");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let start = vc.update(|_, cx| crate::layout::Layout::get(cx).right_open);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_right(cx)));
         assert_eq!(
@@ -5976,9 +5878,7 @@ mod tests {
         let state = hermetic_state("settings-pane-guard");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("general", cx)));
         assert!(vc.update(|_, cx| baaz.read(cx).settings_open(cx)));
@@ -6038,9 +5938,7 @@ mod tests {
         let state = hermetic_state("dock-entity");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         // Two scripted tabs on the project (FakePty: no shell runs).
         for title in ["one", "two"] {
             let opened = vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_terminal_dock(title, window, cx)));
@@ -6077,9 +5975,7 @@ mod tests {
         let state = hermetic_state(name);
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let opened = vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_terminal_dock("zsh", window, cx)));
         assert!(opened.is_ok(), "the scripted tab opens: {opened:?}");
         let root = vc.update(|_, cx| baaz.read(cx).current_project(cx).map(|project| project.root.clone())).expect("the hermetic workspace is the project");
@@ -6122,7 +6018,7 @@ mod tests {
         let state = hermetic_state("dock-close-focus");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
-        let args = test_args(&state.2);
+        let args = crate::Args::test(&state.2);
         let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         vc.run_until_parked();
         let opened = vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_terminal_dock("zsh", window, cx)));
@@ -6186,9 +6082,7 @@ mod tests {
         let state = hermetic_state("right-lower-close");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         use crate::layout::RightKind;
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.select_right(RightKind::Changes, cx)));
@@ -6215,9 +6109,7 @@ mod tests {
         let state = hermetic_state("right-lower-restore");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         use crate::layout::RightKind;
         vc.update(|window, cx| {
@@ -6254,9 +6146,7 @@ mod tests {
         let state = hermetic_state("skills-entity");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let opened = vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_skills("add-menu", window, cx)));
         assert!(opened.is_ok(), "the fixture page opens: {opened:?}");
         vc.run_until_parked();
@@ -6294,9 +6184,7 @@ mod tests {
         let state = hermetic_state("settings-entity");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let opened = vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_settings("shortcuts", cx)));
         assert!(opened.is_ok(), "the page opens: {opened:?}");
         vc.run_until_parked();
@@ -6401,7 +6289,7 @@ mod tests {
         state_dir: &std::path::Path,
         url: &str,
     ) -> (gpui::Entity<Harness>, crate::browser::TabId, std::rc::Rc<std::cell::RefCell<aui_webview::FakeWebBackend>>) {
-        let baaz = vc.update(|window, cx| cx.new(|cx| Harness::new(test_args(state_dir), crate::runtime::CaptureToken::default(), window, cx)));
+        let baaz = boot_harness(vc, state_dir);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_tab_new(url, window, cx))).expect("the tab opens");
         vc.run_until_parked();
@@ -6610,9 +6498,7 @@ mod tests {
         let state = hermetic_state("browser-view-reconcile");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_tab_new("https://a.example/", window, cx)))
             .expect("the tab opens");
@@ -6664,9 +6550,7 @@ mod tests {
         let state = hermetic_state("browse-space-leave");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         vc.run_until_parked();
         let spaces = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).tabs.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
@@ -6699,9 +6583,7 @@ mod tests {
         let state = hermetic_state("tabs-persons-tab");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let theirs = vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
                 h.ensure_tabs_loaded(cx);
@@ -6729,15 +6611,7 @@ mod tests {
         let state = hermetic_state("right-page-close");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Browser, cx)));
         draw_shell(&mut *vc, &baaz);
@@ -6787,9 +6661,7 @@ mod tests {
         let state = hermetic_state("settings-palette-keep");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("sidebar", cx)));
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_palette(PaletteKind::Commands, cx)));
@@ -6820,15 +6692,7 @@ mod tests {
         let state = hermetic_state("palette-kept-focus");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         let first = vc.update(|_, cx| baaz.read(cx).active.clone().expect("a session is open"));
         vc.update(|window, cx| {
@@ -6868,9 +6732,7 @@ mod tests {
         let state = hermetic_state("settings-switch-exit");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("sidebar", cx)));
         assert!(vc.update(|_, cx| baaz.read(cx).settings_open(cx)));
@@ -6911,15 +6773,7 @@ mod tests {
         let state = hermetic_state("settings-focus");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         draw_shell(&mut *vc, &baaz);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("general", cx)));
@@ -6957,9 +6811,7 @@ mod tests {
         let state = hermetic_state("toggle-cheap");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         Harness::reset_search_rebuild_count();
         assert!(
@@ -7019,9 +6871,7 @@ mod tests {
         let state = hermetic_state("right-debounced-persist");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Changes, cx)));
         assert!(
@@ -7069,15 +6919,7 @@ mod tests {
         let state = hermetic_state("browser-construct-once");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         // The open action builds, with no frame drawn yet.
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Browser, cx)));
@@ -7118,9 +6960,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let state = hermetic_state("field-keyboard");
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         let page = vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
@@ -7148,9 +6988,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let state = hermetic_state("complete-row");
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         // Two person tabs whose URLs match different queries.
         let (alpha, beta) = vc.update(|_, cx| {
@@ -7219,9 +7057,7 @@ mod tests {
         let state = hermetic_state("sidebar-shared");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         macro_rules! open {
             () => {
                 vc.update(|_, cx| crate::layout::Layout::get(cx).sidebar_open)
@@ -7268,9 +7104,7 @@ mod tests {
         let state = hermetic_state("mode-round-trip");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.select_right(RightKind::Files, cx)));
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_fixture_session("Fix ledger chart", window, cx)))
             .expect("the fixture session opens");
@@ -7320,9 +7154,7 @@ mod tests {
         let state = hermetic_state("settings-set-engine");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_settings_set("search-engine=kagi", cx)))
             .expect("the verb lands on Kagi");
         assert_eq!(
@@ -7359,15 +7191,7 @@ mod tests {
         let state = hermetic_state("browse-vertical-tabs");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         for url in ["https://www.wikipedia.org/", "https://docs.rs/"] {
             vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_tab_new(url, window, cx))).expect("the tab opens");
@@ -7388,15 +7212,7 @@ mod tests {
         let state = hermetic_state("browse-page-rect");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| h.step_tab_new("https://www.wikipedia.org/", window, cx))
@@ -7430,15 +7246,7 @@ mod tests {
         let state = hermetic_state("browse-omni-anchor");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| h.step_tab_new("https://www.wikipedia.org/", window, cx))
@@ -7462,13 +7270,8 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         // A real window root (not `draw_shell`'s free element): the panel
         // rides a deferred draw, which needs the window's own frame.
-        let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx));
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx));
+        sign_in(vc, &baaz);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| h.step_tab_new("https://www.wikipedia.org/", window, cx))
@@ -7506,9 +7309,7 @@ mod tests {
         let state = hermetic_state("skills-header-top");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 h.args.login = crate::LoginSample::SignedIn;
@@ -7543,9 +7344,7 @@ mod tests {
         let state = hermetic_state("skills-corner-toast");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 h.args.login = crate::LoginSample::SignedIn;
@@ -7579,9 +7378,7 @@ mod tests {
         let state = hermetic_state("skills-column");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 h.args.login = crate::LoginSample::SignedIn;
@@ -7621,9 +7418,7 @@ mod tests {
         let state = hermetic_state("settings-default-provider");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 h.args.login = crate::LoginSample::SignedIn;
@@ -7667,15 +7462,7 @@ mod tests {
         std::env::set_var("BAAZ_IMPORT_OWNER_HOME", &owner);
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         vc.run_until_parked();
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
@@ -7709,9 +7496,7 @@ mod tests {
         let state = hermetic_state("settings-back-top");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
                 h.args.login = crate::LoginSample::SignedIn;
@@ -7741,15 +7526,7 @@ mod tests {
         let state = hermetic_state("settings-browser-page");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("browser", cx)));
         assert_eq!(
             vc.update(|_, cx| baaz.read(cx).settings_section(cx)),
@@ -7777,15 +7554,7 @@ mod tests {
         let state = hermetic_state("chromium-row-tab");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        let baaz = boot_signed_in(vc, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("browser", cx)));
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.open_chromium_settings(window, cx)));
         vc.update(|_, cx| {
@@ -7828,9 +7597,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let state = hermetic_state("blur-no-steal");
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
@@ -7877,9 +7644,7 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let state = hermetic_state("select-new-page");
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
         let (first, second) = vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
@@ -7926,9 +7691,7 @@ mod tests {
         let state = hermetic_state("rename-beats-debounce");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         // Arm the debounced pane save, then rename inside its window: the
         // rename writes synchronously and supersedes the armed write.
@@ -7968,9 +7731,7 @@ mod tests {
         let state = hermetic_state("quit-flush");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Changes, cx)));
         assert!(
@@ -8020,19 +7781,14 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         for no_project in [false, true] {
             let (baaz, vc) = cx.add_window_view(|window, cx| {
-                let mut args = test_args(&state.2);
+                let mut args = crate::Args::test(&state.2);
                 args.no_project = no_project;
                 Harness::new(args, crate::runtime::CaptureToken::default(), window, cx)
             });
             // The boot lands on the login screen; the hero only renders in
             // the signed-in shell, so step past it with the sample identity
             // (no child runs behind it — the chrome draws, the wire idles).
-            vc.update(|window, cx| {
-                baaz.update(cx, |h, cx| {
-                    h.args.login = crate::LoginSample::SignedIn;
-                    h.apply_login_sample(window, cx);
-                })
-            });
+            sign_in(vc, &baaz);
             vc.run_until_parked();
             // A resize forces a draw; without one no frame settles and the
             // bounds below would miss the picker trivially.
@@ -8081,7 +7837,7 @@ mod tests {
         let state = hermetic_state("long-title");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         let long = "w".repeat(2000);
         vc.update(|_, cx| {
@@ -8119,9 +7875,7 @@ mod tests {
         let state = hermetic_state("show");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         assert!(vc.update(|_, cx| baaz.read(cx).active.is_none()), "no session is open");
         for kind in crate::layout::RightKind::ALL {
             vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(kind, cx)));
@@ -8163,9 +7917,7 @@ mod tests {
         let state = hermetic_state("select");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         assert!(vc.update(|_, cx| baaz.read(cx).active.is_none()), "no session is open");
         for kind in crate::layout::RightKind::ALL {
             vc.update(|_, cx| baaz.update(cx, |h, cx| h.select_right(kind, cx)));
@@ -8194,9 +7946,7 @@ mod tests {
         let state = hermetic_state("shot");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let shot = state.2.join("shot-01.png");
         image::RgbaImage::new(4, 3).save(&shot).expect("a picture");
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.select_right(crate::layout::RightKind::Browser, cx)));
@@ -8244,9 +7994,7 @@ mod tests {
         let state = hermetic_state("maximise");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         use crate::layout::{Layout, RightKind};
         let maximised = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| Layout::get(cx).right_maximised);
         let fills = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).right_fills(cx));
@@ -8349,21 +8097,13 @@ mod tests {
     /// previews are per session too.
     #[gpui::test]
     fn the_right_pane_is_per_session_and_restores_without_animating(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext as _;
         use gpui::prelude::*;
         let state = hermetic_state("right-per-session");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         // The shell (and its snap-consuming frame) only renders signed in.
-        vc.update(|window, cx| {
-            baaz.update(cx, |h, cx| {
-                h.args.login = crate::LoginSample::SignedIn;
-                h.apply_login_sample(window, cx);
-            })
-        });
+        sign_in(vc, &baaz);
         std::fs::write(state.2.join("Cargo.toml"), "[package]\n").expect("preview fixture");
         // Small helpers as macros: closures would all borrow `vc` mutably
         // and refuse to coexist.
@@ -8451,9 +8191,7 @@ mod tests {
                 split: None,
             })
         );
-        let baaz2 = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz2 = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz2.update(cx, |h, cx| h.resume("sess-a".to_owned(), window, cx)));
         assert!(vc.update(|_, cx| crate::layout::Layout::get(cx).right_open), "A restores Changes after restart");
         assert_eq!(
@@ -8469,9 +8207,7 @@ mod tests {
         open_session!("sess-a");
         open_session!("sess-b");
         assert_eq!((pane!().0, pane!().1), (true, Some(crate::layout::RightKind::Browser)));
-        let baaz3 = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz3 = boot_harness(vc, &state.2);
         vc.update(|window, cx| baaz3.update(cx, |h, cx| h.resume("sess-b".to_owned(), window, cx)));
         assert!(!vc.update(|_, cx| crate::layout::Layout::get(cx).right_open), "an empty Page pane does not come back");
         open_session!("sess-a");
@@ -8515,9 +8251,7 @@ mod tests {
         let state = hermetic_state("right-pure");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let dir = std::env::temp_dir().join(format!("baaz-right-pure-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("purity probe dir");
@@ -8574,9 +8308,7 @@ mod tests {
         let state = hermetic_state("right-refresh");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| {
             baaz.update(cx, |harness, cx| harness.show_right(crate::layout::RightKind::Files, cx))
         });
@@ -8612,9 +8344,7 @@ mod tests {
         let state = hermetic_state("right-preview-follows");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| {
             baaz.update(cx, |harness, cx| harness.show_right(crate::layout::RightKind::Files, cx))
         });
@@ -8658,9 +8388,7 @@ mod tests {
         let state = hermetic_state("url-link-browser");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         let view = vc.update(|_, cx| baaz.read(cx).active.clone().expect("a session"));
         vc.update(|_, cx| {
@@ -8702,9 +8430,7 @@ mod tests {
         let state = hermetic_state("folder-link-reveal");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = vc
             .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
             .expect("the hermetic workspace is adopted at boot");
@@ -8769,9 +8495,7 @@ mod tests {
         let state = hermetic_state("file-link-preview");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = vc
             .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
             .expect("the hermetic workspace is adopted at boot");
@@ -8841,9 +8565,7 @@ mod tests {
         let state = hermetic_state("html-in-page");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = vc
             .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
             .expect("the hermetic workspace is adopted at boot");
@@ -8895,9 +8617,7 @@ mod tests {
         let state = hermetic_state("files-html");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = vc
             .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
             .expect("the hermetic workspace is adopted at boot");
@@ -8935,9 +8655,7 @@ mod tests {
         let state = hermetic_state("md-comment");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = vc
             .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
             .expect("the hermetic workspace is adopted at boot");
@@ -8967,9 +8685,7 @@ mod tests {
         let state = hermetic_state("md-follow");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let root = vc
             .update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root))
             .expect("the hermetic workspace is adopted at boot");
@@ -9017,9 +8733,7 @@ mod tests {
         let state = hermetic_state("drags");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| {
                 h.begin_resize(100.0, cx);
@@ -9162,9 +8876,7 @@ mod tests {
     ) -> (&'a mut gpui::VisualTestContext, gpui::Entity<Harness>) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(dir), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, dir);
         (vc, baaz)
     }
 
@@ -9281,9 +8993,7 @@ mod tests {
         let state = hermetic_state("hub-rows");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         let row = |baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext| {
             vc.update(|_, cx| baaz.read(cx).session_list.read(cx).sessions.iter().find(|e| e.id == "s-bg").cloned().expect("the row"))
         };
@@ -9351,9 +9061,7 @@ mod tests {
         let state = hermetic_state("list-live-row");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        let baaz = vc.update(|window, cx| {
-            cx.new(|cx| Harness::new(test_args(&state.2), crate::runtime::CaptureToken::default(), window, cx))
-        });
+        let baaz = boot_harness(vc, &state.2);
         open_test_session(&mut *vc, &baaz, &state.2);
         fn idle_row(id: &str) -> crate::sidebar::SessionEntry {
             crate::sidebar::SessionEntry {

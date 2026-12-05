@@ -1941,6 +1941,7 @@ impl SessionRuntime {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    use crate::test_support::*;
     /// docs/81 A F25: the newest question is the last to arrive, not the
     /// largest id string ("q-9" > "q-10" as strings).
     #[test]
@@ -1955,55 +1956,6 @@ mod tests {
     use super::*;
     use crate::layout::LayoutGlobal as _;
     use gpui::Entity;
-
-    /// A provider-lane view over a connected scripted provider, with the
-    /// sender half of its lane channel held back for the test to drive.
-    fn open_lane_view(
-        vc: &mut gpui::VisualTestContext,
-        session_id: &str,
-    ) -> (Entity<SessionView>, futures::channel::mpsc::UnboundedSender<provider::ProviderEvent>) {
-        open_lane_view_as(vc, session_id, "codex")
-    }
-
-    /// [`open_lane_view`] on a named provider lane.
-    fn open_lane_view_as(
-        vc: &mut gpui::VisualTestContext,
-        session_id: &str,
-        provider_id: &str,
-    ) -> (Entity<SessionView>, futures::channel::mpsc::UnboundedSender<provider::ProviderEvent>) {
-        open_lane_view_on(vc, session_id, provider_id, provider::scripted::ScriptedProvider::new())
-    }
-
-    /// [`open_lane_view_as`] over a given stand-in — one with a capability
-    /// taken away ([`provider::scripted::ScriptedProvider::refusing`]), for
-    /// the tests of how a refusal reads.
-    fn open_lane_view_on(
-        vc: &mut gpui::VisualTestContext,
-        session_id: &str,
-        provider_id: &str,
-        mut adapter: provider::scripted::ScriptedProvider,
-    ) -> (Entity<SessionView>, futures::channel::mpsc::UnboundedSender<provider::ProviderEvent>) {
-        use provider::ProviderAdapter as _;
-
-        adapter
-            .connect(&provider::ConnectInfo::new("baaz", "0.0.0"))
-            .expect("a scripted provider connects");
-        let provider = provider::Provider::new(adapter);
-        let (tx, rx) = futures::channel::mpsc::unbounded();
-        let session_id = session_id.to_owned();
-        let view = vc.update(|window, cx| {
-            let host = SessionHost {
-                provider_id: provider_id.to_owned(),
-                workspace: "/tmp/w1-lane".to_owned(),
-                overlays: cx.new(|_| crate::overlays::Overlays::default()),
-                capture: crate::runtime::CaptureToken::default(),
-            
-                terminal_host: None,
-};
-            cx.new(|cx| SessionView::new_on_provider(session_id, provider, rx, host, window, cx))
-        });
-        (view, tx)
-    }
 
     /// Submit through the gate and forward what the scripted provider emits
     /// onto the lane channel, the way the connection bridge does.
@@ -3147,51 +3099,6 @@ mod tests {
         }
 
         fn shutdown(&mut self) {}
-    }
-
-    /// A provider-lane view over the recording double, with the sender half
-    /// of its lane channel held back for the test to drive.
-    fn open_recording_view(
-        vc: &mut gpui::VisualTestContext,
-        session_id: &str,
-        provider_id: &str,
-        adapter: RecordingProvider,
-    ) -> (Entity<SessionView>, futures::channel::mpsc::UnboundedSender<provider::ProviderEvent>) {
-        open_recording_view_in(vc, session_id, provider_id, adapter, "/tmp/w3-lane")
-    }
-
-    /// [`open_recording_view`] in a folder of the test's own: what a test
-    /// that writes project state (memory notes) needs, so lane tests sharing
-    /// `/tmp/w3-lane` never see it.
-    fn open_recording_view_in(
-        vc: &mut gpui::VisualTestContext,
-        session_id: &str,
-        provider_id: &str,
-        adapter: RecordingProvider,
-        workspace: &str,
-    ) -> (Entity<SessionView>, futures::channel::mpsc::UnboundedSender<provider::ProviderEvent>) {
-        use provider::ProviderAdapter as _;
-        let mut adapter = adapter;
-        adapter
-            .connect(&provider::ConnectInfo::new("baaz", "0.0.0"))
-            .expect("a recording provider connects");
-        let provider = provider::Provider::new(adapter);
-        let (tx, rx) = futures::channel::mpsc::unbounded();
-        let session_id = session_id.to_owned();
-        let provider_id = provider_id.to_owned();
-        let view = vc.update(|window, cx| {
-            let host = SessionHost {
-                provider_id,
-                workspace: workspace.to_owned(),
-                overlays: cx.new(|_| crate::overlays::Overlays::default()),
-                capture: crate::runtime::CaptureToken::default(),
-            
-                terminal_host: None,
-};
-            cx.new(|cx| SessionView::new_on_provider(session_id, provider, rx, host, window, cx))
-        });
-        vc.run_until_parked();
-        (view, tx)
     }
 
     /// Forward what the recording double emitted onto the lane channel, the
@@ -7321,43 +7228,6 @@ mod tests {
 
     // ------------------------------------- live 2026-10-17: a settled field
 
-    /// A bootable [`crate::Args`] for a [`crate::app::Harness`] root in a
-    /// hermetic state dir, mirroring the helper in `dialogs.rs`'s tests
-    /// (which this module cannot import).
-    fn harness_args(dir: &std::path::Path) -> crate::Args {
-        crate::Args {
-            workspace: dir.to_path_buf(),
-            workspace_explicit: true,
-            provider: "echo".into(),
-            provider_explicit: false,
-            program: "muse".into(),
-            theme: Some(aui_tokens::ThemeKind::Dark),
-            screenshot: None,
-            delay: std::time::Duration::from_millis(500),
-            session: None,
-            send: None,
-            offline: true,
-            replay: None,
-            steps: Vec::new(),
-            tier: None,
-            print_tier: false,
-            approval_mode: None,
-            login: crate::LoginSample::Choose,
-            login_steps: Vec::new(),
-            bench: None,
-            bench_cadence: std::time::Duration::from_millis(4),
-            bench_scroll: crate::bench::BenchScroll::Sweep,
-            bench_frames: 600,
-            bench_out: None,
-            bench_open_turn: false,
-            bench_bare: false,
-            bench_shell: false,
-            sidebar_fixture: None,
-            no_project: false,
-            terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
-        }
-    }
-
     /// A window whose root is the real application, with the bound keymap,
     /// showing a provider lane over the recording double — so keys travel
     /// the real dispatch path: the composer holder's key context, the
@@ -7374,7 +7244,7 @@ mod tests {
     ) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         cx.update(crate::app::bind_keys);
-        let args = harness_args(sandbox.state_dir());
+        let args = crate::Args::test(sandbox.state_dir());
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(args, crate::runtime::CaptureToken::default(), window, cx)
         });
@@ -8026,7 +7896,7 @@ mod tests {
     fn a_setting_flip_reaches_every_reader_through_the_layout_global(cx: &mut gpui::TestAppContext) {
         let sandbox = crate::providers::TestEnvSandbox::enter("layout-global-readers");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-        let args = harness_args(sandbox.state_dir());
+        let args = crate::Args::test(sandbox.state_dir());
         let (baaz, vc) = cx.add_window_view(|window, cx| {
             crate::app::Harness::new(args, crate::runtime::CaptureToken::default(), window, cx)
         });

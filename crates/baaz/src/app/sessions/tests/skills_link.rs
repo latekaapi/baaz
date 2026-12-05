@@ -33,7 +33,7 @@ fn folder_ask(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, se
 /// sheet; a source that is none is refused.
 #[gpui::test]
 fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("skills-add");
+    let state = hermetic_state("skills-add");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -111,7 +111,7 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
 /// typed link.
 #[gpui::test]
 fn the_link_sheet_takes_typing_and_enter_continues(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("skills-link-keys");
+    let state = hermetic_state("skills-link-keys");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, _lead) = session_with(cx, &root, factory);
@@ -140,7 +140,7 @@ fn the_link_sheet_takes_typing_and_enter_continues(cx: &mut gpui::TestAppContext
 /// behind it took them, and a space flipped the selected skill's switch.
 #[gpui::test]
 fn a_sheet_keeps_the_keys_typed_in_it(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("skills-sheet-keys");
+    let state = hermetic_state("skills-sheet-keys");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, _lead) = session_with(cx, &root, factory);

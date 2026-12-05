@@ -40,7 +40,7 @@ fn sent_text(sent: &Sent, starting: &str) -> String {
 
 #[gpui::test]
 fn a_download_in_a_session_page_is_reported_to_the_session_and_its_agent(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("download-report");
+    let state = hermetic_state("download-report");
     let root = folder(&state.2, false);
     let (factory, sent) = recording_factory();
     let (baaz, vc, id) = session_with(cx, &root, factory);

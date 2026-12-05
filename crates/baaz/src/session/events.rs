@@ -250,6 +250,7 @@ mod tests {
     //! view's commands reach the real hub and client, and what the hub would
     //! report back (a queued row, a reclaimed prompt) is folded in as the
     //! neutral events it sends. No network, no sign-in, no model.
+    use crate::test_support::*;
     use super::*;
     use gpui::Entity;
     use std::time::{Duration, Instant};
@@ -351,36 +352,6 @@ for line in sys.stdin:
                 .filter_map(|v| v.pointer("/params/mode").and_then(|m| m.as_str()).map(str::to_owned))
                 .collect()
         }
-    }
-
-    /// A view on a Muse lane of a hub over the stub, attached to `s-1`.
-    fn open_live_view(vc: &mut gpui::VisualTestContext, hub: provider_muse::MuseHub, workspace: &str) -> Entity<SessionView> {
-        use provider::ProviderAdapter as _;
-        let mut lane = hub.lane();
-        lane.connect(&crate::conn::connect_info()).expect("the stub shakes hands");
-        let provider = provider::Provider::new(lane);
-        provider
-            .send(provider::Command::ResumeSession {
-                request_id: "r-1".into(),
-                session_id: "s-1".into(),
-                cursor: None,
-                metadata_only: true,
-                mode: None,
-                workspace: None,
-                env: Vec::new(),
-            })
-            .expect("the stub resumes");
-        let (provider, events) = crate::conn::gate_quiet(provider);
-        vc.update(|window, cx| {
-            let host = crate::session::SessionHost {
-                provider_id: "meta".to_owned(),
-                workspace: workspace.to_owned(),
-                overlays: cx.new(|_| crate::overlays::Overlays::default()),
-                capture: crate::runtime::CaptureToken::default(),
-                terminal_host: None,
-            };
-            cx.new(|cx| SessionView::new_on_provider("s-1".to_owned(), provider, events, host, window, cx))
-        })
     }
 
     /// What the hub reports for `s-1`, folded into the view.

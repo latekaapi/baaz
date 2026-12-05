@@ -8,17 +8,13 @@ use crate::terminal::service::{AskKind, Runs, TerminalAsk};
 
 type Typed = std::sync::mpsc::Receiver<Result<(), String>>;
 
-fn runtime_of(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Entity<crate::session::runtime::SessionRuntime> {
-    vc.update(|_, cx| baaz.update(cx, |h, cx| h.registry.find_runtime(h.active.as_ref(), id, cx))).expect("open")
-}
-
 /// docs/90 12.1 (A-01): a worker's first terminal command in Auto waits on a
 /// card of its own, which marks its row Needs you; once the person allows
 /// its lead's terminal, the worker's commands go through, its pushes do not.
 #[gpui::test]
 fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppContext) {
     use aui_protocol::PermissionMode;
-    let state = lane_state("terminal-ask");
+    let state = hermetic_state("terminal-ask");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -35,7 +31,7 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
         rx
     };
     let pending = |vc: &mut gpui::VisualTestContext, id: &str| {
-        let runtime = runtime_of(&baaz, vc, id);
+        let runtime = runtime_by_id(&baaz, vc, id);
         vc.update(|_, cx| runtime.read(cx).pending_external_approvals().iter().map(|ask| ask.0.clone()).collect::<Vec<_>>())
     };
     let waits = ask(vc, &worker, AskKind::Command);
@@ -46,7 +42,7 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
     // The person allows the lead's terminal.
     let led = ask(vc, &lead, AskKind::Command);
     let id = pending(vc, &lead)[0].clone();
-    let runtime = runtime_of(&baaz, vc, &lead);
+    let runtime = runtime_by_id(&baaz, vc, &lead);
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
     assert!(matches!(led.try_recv(), Ok(Ok(()))));
     assert!(matches!(ask(vc, &worker, AskKind::Command).try_recv(), Ok(Ok(()))), "the lead's answer covers it");
@@ -59,7 +55,7 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
 /// F-376: a lead is not put away from over a worker at work.
 #[gpui::test]
 fn a_lead_is_not_archived_or_deleted_while_its_worker_works(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("archive-lead");
+    let state = hermetic_state("archive-lead");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -67,7 +63,7 @@ fn a_lead_is_not_archived_or_deleted_while_its_worker_works(cx: &mut gpui::TestA
     assert_eq!(out["ok"], true, "{out}");
     vc.run_until_parked();
     let worker = vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.keys().next().cloned()).expect("a worker");
-    let runtime = runtime_of(&baaz, vc, &worker);
+    let runtime = runtime_by_id(&baaz, vc, &worker);
     assert!(vc.update(|_, cx| runtime.read(cx).is_sending()), "its brief runs");
     let archived = |vc: &mut gpui::VisualTestContext| {
         vc.update(|_, cx| {
@@ -91,7 +87,7 @@ fn refusal(out: &serde_json::Value) -> String {
 }
 
 pub(super) fn set_mode(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, mode: aui_protocol::PermissionMode) {
-    let runtime = runtime_of(baaz, vc, id);
+    let runtime = runtime_by_id(baaz, vc, id);
     vc.update(|_, cx| runtime.update(cx, |rt, _| rt.set_mode_for_test(mode)));
 }
 
@@ -100,7 +96,7 @@ pub(super) fn set_mode(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext,
 /// opens at most five an hour, each said in words the agent can act on.
 #[gpui::test]
 fn an_agent_opens_five_sessions_an_hour_and_they_open_none(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("session-fan-out");
+    let state = hermetic_state("session-fan-out");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -144,7 +140,7 @@ fn an_agent_opens_five_sessions_an_hour_and_they_open_none(cx: &mut gpui::TestAp
 /// watch each other. What the person sends is never counted.
 #[gpui::test]
 fn two_sessions_answering_each_other_stop(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("session-loop");
+    let state = hermetic_state("session-loop");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -152,7 +148,7 @@ fn two_sessions_answering_each_other_stop(cx: &mut gpui::TestAppContext) {
     let other = out["result"]["session"].as_str().expect("a session").to_owned();
     vc.run_until_parked();
     // The person writes there as often as they like.
-    let runtime = runtime_of(&baaz, vc, &other);
+    let runtime = runtime_by_id(&baaz, vc, &other);
     for n in 0..20 {
         vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_or_queue(format!("Mine {n}"), cx)));
     }
@@ -194,7 +190,7 @@ fn two_sessions_answering_each_other_stop(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut gpui::TestAppContext) {
     use aui_protocol::PermissionMode::{AllowAll, DenyUnmatched, OnRequest, PromptUnmatched};
-    let state = lane_state("session-wake");
+    let state = hermetic_state("session-wake");
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -208,12 +204,12 @@ fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut 
         waits
     };
     let card = |vc: &mut gpui::VisualTestContext| {
-        let runtime = runtime_of(&baaz, vc, &lead);
+        let runtime = runtime_by_id(&baaz, vc, &lead);
         vc.update(|_, cx| runtime.read(cx).pending_external_approvals().first().map(|ask| ask.0.clone()))
     };
     let press = |vc: &mut gpui::VisualTestContext, choice: &str| {
         let id = card(vc).expect("a card in the sending session");
-        let runtime = runtime_of(&baaz, vc, &lead);
+        let runtime = runtime_by_id(&baaz, vc, &lead);
         vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, choice.into(), None, cx)));
         vc.run_until_parked();
     };
@@ -255,7 +251,7 @@ fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut 
     let waits = ask(vc, "Over there");
     assert!(card(vc).is_some() && !got("Over there"), "another project");
     // The turn ends first: the agent hears so, nothing is sent.
-    let runtime = runtime_of(&baaz, vc, &lead);
+    let runtime = runtime_by_id(&baaz, vc, &lead);
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.withdraw_turn_taps(cx)));
     vc.run_until_parked();
     assert!(refusal(&reply(&waits)).contains("nothing was sent"));
@@ -271,7 +267,7 @@ fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut 
 /// docs/90 12.3: the budget a lead names is at most a goal's own ceiling.
 #[gpui::test]
 fn a_delegated_budget_stops_at_the_goal_ceiling(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("delegate-budget");
+    let state = hermetic_state("delegate-budget");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -306,13 +302,13 @@ fn an_hour_moves_with_the_clock() {
 }
 
 pub(super) fn cards(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Vec<(String, String)> {
-    let runtime = runtime_of(baaz, vc, id);
+    let runtime = runtime_by_id(baaz, vc, id);
     vc.update(|_, cx| runtime.read(cx).pending_external_approvals().iter().map(|ask| (ask.0.clone(), ask.1.clone())).collect())
 }
 
 pub(super) fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, choice: &str) {
     let card = cards(baaz, vc, id).first().cloned().expect("a card").0;
-    let runtime = runtime_of(baaz, vc, id);
+    let runtime = runtime_by_id(baaz, vc, id);
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(card, choice.into(), None, cx)));
     vc.run_until_parked();
 }
@@ -325,7 +321,7 @@ pub(super) fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, i
 #[gpui::test]
 fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestAppContext) {
     use aui_protocol::PermissionMode::{AllowAll, OnRequest};
-    let state = lane_state("agent-check");
+    let state = hermetic_state("agent-check");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -382,7 +378,7 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
     // This session is the terminal's too, and frees no push.
     answer(&baaz, vc, &lead, "session");
     assert_eq!(reply(&waits)["ok"], true);
-    let runtime = runtime_of(&baaz, vc, &lead);
+    let runtime = runtime_by_id(&baaz, vc, &lead);
     assert!(vc.update(|_, cx| runtime.read(cx).allows_terminal()));
     let waits = watch(vc, "make check && git push --force");
     assert!(cards(&baaz, vc, &lead)[0].1.contains("remote"), "a push's card: {:?}", cards(&baaz, vc, &lead));
@@ -400,7 +396,7 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
 /// agreed it runs unasked until it changes.
 #[gpui::test]
 fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::TestAppContext) {
-    let state = lane_state("declared-check");
+    let state = hermetic_state("declared-check");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
@@ -423,7 +419,7 @@ fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::T
     use baaz_core::tasks::Status;
     let first = work(vc, "one");
     assert_eq!(cards(&baaz, vc, &lead).len(), 1, "asked in the lead, in Full access too");
-    let runtime = runtime_of(&baaz, vc, &lead);
+    let runtime = runtime_by_id(&baaz, vc, &lead);
     let answers = vc.update(|_, cx| runtime.read(cx).pending_answers());
     assert_eq!(answers, [provider::ApprovalAnswer::AlwaysHere, provider::ApprovalAnswer::Deny], "a yes that is kept is not called Once");
     answer(&baaz, vc, &lead, "deny");
@@ -450,13 +446,13 @@ fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::T
 #[gpui::test]
 fn an_opened_session_opens_another_when_the_person_asks_there(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Delta, Turn, TurnMeta};
-    let state = lane_state("person-asks-there");
+    let state = hermetic_state("person-asks-there");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
     let child = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Look", "title": "child"})))["result"]["session"].as_str().expect("a session").to_owned();
     vc.run_until_parked();
-    let runtime = runtime_of(&baaz, vc, &child);
+    let runtime = runtime_by_id(&baaz, vc, &child);
     let fold = |vc: &mut gpui::VisualTestContext, deltas: Vec<Delta>| {
         let session_id = Some(child.clone());
         vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id, deltas }], cx)));

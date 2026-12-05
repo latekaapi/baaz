@@ -11,17 +11,6 @@ use crate::browser::{Owner, TabId};
 use crate::overlay_stack::LayerKind;
 use baaz_browser_core::signins::SignIns;
 
-fn view_for(harness: &mut Harness, id: &str, dir: &std::path::Path, window: &mut Window, cx: &mut Context<Harness>) -> Entity<SessionView> {
-    let host = crate::session::SessionHost {
-        provider_id: "echo".to_owned(),
-        workspace: dir.to_string_lossy().into_owned(),
-        overlays: harness.overlays.clone(),
-        capture: crate::runtime::CaptureToken::default(),
-        terminal_host: None,
-    };
-    cx.new(|cx| SessionView::new(id.to_owned(), host, window, cx))
-}
-
 /// "s-1" open in Sessions with one session tab on `url`, its page live;
 /// answers that tab.
 fn session_with_a_page(vc: &mut gpui::VisualTestContext, baaz: &Entity<Harness>, dir: &std::path::Path, url: &str) -> TabId {
@@ -52,9 +41,9 @@ fn page_of(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, tab: TabId)
 #[gpui::test]
 fn the_page_shows_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("page-two-sizes");
+    let state = hermetic_state("page-two-sizes");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let (page, url) = page_of(&baaz, vc, tab);
     // Its row in Browse's list: that tab, its one page, still the session's.
@@ -89,7 +78,7 @@ fn the_page_shows_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestA
     assert_eq!(after, page, "the same page entity came back: nothing reloaded");
     assert_eq!(after_url, url, "and it did not navigate");
     assert_eq!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).browser_builds), builds, "no page was built on the way back");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Which sign-ins `tab`'s live page was built in.
@@ -100,9 +89,9 @@ fn built_in(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, tab: TabId
 #[gpui::test]
 fn keep_this_tab_hands_the_session_tab_to_the_person_and_loads_it_again(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("keep-tab");
+    let state = hermetic_state("keep-tab");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let (page, url) = page_of(&baaz, vc, tab);
     assert_eq!(built_in(&baaz, vc, tab), Some(SignIns::Sessions));
@@ -133,7 +122,7 @@ fn keep_this_tab_hands_the_session_tab_to_the_person_and_loads_it_again(cx: &mut
     assert_eq!(built_in(&baaz, vc, tab), Some(SignIns::Browse));
     // A person's tab cannot be kept again.
     assert!(!vc.update(|_, cx| baaz.update(cx, |h, cx| h.keep_tab(tab, cx))));
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 12.7: every way a page is built, and whose sign-ins it gets. A
@@ -142,9 +131,9 @@ fn keep_this_tab_hands_the_session_tab_to_the_person_and_loads_it_again(cx: &mut
 #[gpui::test]
 fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("page-signins");
+    let state = hermetic_state("page-signins");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let page = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let built = |vc: &mut gpui::VisualTestContext, tab| built_in(&baaz, vc, tab);
     assert_eq!(built(vc, page), Some(SignIns::Sessions), "the session's Page");
@@ -210,7 +199,7 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
     });
     assert_eq!(built(vc, person), Some(SignIns::Space(space)));
     assert_eq!(built(vc, page), Some(SignIns::Sessions));
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-219: a click on the Page's address opens the field with the keyboard in
@@ -219,9 +208,9 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
 fn a_click_on_the_address_keeps_the_keyboard_in_its_field(cx: &mut gpui::TestAppContext) {
     use gpui::Focusable as _;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("address-click");
+    let state = hermetic_state("address-click");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let page = vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.get(&tab).cloned().expect("built"));
     vc.update(|window, cx| {
@@ -232,7 +221,7 @@ fn a_click_on_the_address_keeps_the_keyboard_in_its_field(cx: &mut gpui::TestApp
         let input = page.read(cx).address_input().expect("the field");
         assert!(input.focus_handle(cx).is_focused(window), "typing goes into the address");
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 12.7: "Open in Browse" is the address as the person's own tab,
@@ -240,9 +229,9 @@ fn a_click_on_the_address_keeps_the_keyboard_in_its_field(cx: &mut gpui::TestApp
 #[gpui::test]
 fn open_in_browse_loads_the_address_as_the_persons_tab(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("open-in-browse");
+    let state = hermetic_state("open-in-browse");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let before = page_of(&baaz, vc, tab);
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.handle_browser_intent(aui_webview::WebviewIntent::OpenInBrowse, window, cx)));
@@ -267,7 +256,7 @@ fn open_in_browse_loads_the_address_as_the_persons_tab(cx: &mut gpui::TestAppCon
             assert_eq!(h.shown_signins_line(cx).as_deref(), Some("Uses your sessions\u{2019} sign-ins, not Browse\u{2019}s."));
         })
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 12.7: clearing the sessions' sign-ins asks, then closes their
@@ -275,9 +264,9 @@ fn open_in_browse_loads_the_address_as_the_persons_tab(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("clear-signins");
+    let state = hermetic_state("clear-signins");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let root = baaz_browser_core::signins::root();
     let old = baaz_browser_core::signins::sessions_folder(&root);
@@ -305,7 +294,7 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
     vc.executor().advance_clock(std::time::Duration::from_secs(3));
     vc.run_until_parked();
     assert!(!root.join(&old).exists(), "the old sign-ins are deleted");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// docs/90 12.7: the hand-over says whose sign-in it is on a session's page,
@@ -313,9 +302,9 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn the_sign_in_hand_over_says_it_is_for_sessions(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("signin-note");
+    let state = hermetic_state("signin-note");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let ask = |kind: &str| crate::browser::automation::PersonAsk { kind: kind.into(), detail: "Sign in to GitHub".into(), approval: false };
     vc.update(|_, cx| {
         baaz.update(cx, |h, cx| {
@@ -325,15 +314,15 @@ fn the_sign_in_hand_over_says_it_is_for_sessions(cx: &mut gpui::TestAppContext) 
             assert_eq!(h.sign_in_note(&ask("captcha"), "s-1", cx), None);
         })
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 #[gpui::test]
 fn send_page_and_selection_draft_the_page_into_the_composer_on_screen(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("send-page");
+    let state = hermetic_state("send-page");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     // No selection read yet: the selection is not offered and not sent.
     assert!(!vc.update(|_, cx| baaz.read(cx).tab_offers(tab, cx).send_selection));
@@ -360,7 +349,7 @@ fn send_page_and_selection_draft_the_page_into_the_composer_on_screen(cx: &mut g
     assert!(vc.update(|window, cx| baaz.update(cx, |h, cx| h.send_tab_page(tab, true, window, cx))));
     let draft = vc.update(|_, cx| baaz.read(cx).active.as_ref().expect("open").read(cx).draft_text(cx));
     assert!(draft.ends_with(&format!("> {}", aui_webview::fake::FAKE_SELECTION)), "the selection is quoted, got {draft:?}");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// Rule 13: each menu offers a row only where it works — Send page on a
@@ -373,9 +362,9 @@ fn the_rows_show_only_where_they_work(cx: &mut gpui::TestAppContext) {
     use crate::browser::{field_command_offered, FieldAction};
     use aui::screens::sidebar::{MenuOffers, PageAction};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("rows-work");
+    let state = hermetic_state("rows-work");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let session_tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let (person_tab, blank_tab, chat_tab) = vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
@@ -423,7 +412,7 @@ fn the_rows_show_only_where_they_work(cx: &mut gpui::TestAppContext) {
         assert!(!field_command_offered(FieldAction::Page(hidden), offers), "{hidden:?} is not listed");
     }
     assert!(field_command_offered(FieldAction::ForgetSite, offers), "the other commands stay");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-173: a session whose agent waits for the person on its page reads as
@@ -433,9 +422,9 @@ fn the_rows_show_only_where_they_work(cx: &mut gpui::TestAppContext) {
 fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestAppContext) {
     use baaz_core::sidebar::{NeedKind, SessionState};
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("page-asks-row");
+    let state = hermetic_state("page-asks-row");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     let row = |vc: &mut gpui::VisualTestContext| {
         vc.executor().advance_clock(std::time::Duration::from_secs(3));
@@ -453,7 +442,7 @@ fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestApp
     assert_eq!(asked.question_text(), Some("Sign in to GitHub"));
     vc.update(|_, cx| baaz.read(cx).terminal_service.answer_person("s-1", true));
     assert_eq!(row(vc).question_text(), None, "answered, it no longer waits");
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-292: Stop on the hand-over did nothing, and the agent waited on.
@@ -461,9 +450,9 @@ fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestApp
 #[gpui::test]
 fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("page-stop");
+    let state = hermetic_state("page-stop");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     vc.update(|_, cx| {
         baaz.update(cx, |h, cx| {
@@ -475,7 +464,7 @@ fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
             assert_eq!(h.terminal_service.session_asking(), None);
         })
     });
-    lane_restore(state);
+    restore_state(state);
 }
 
 /// F-273: a session's old pages go to sleep past the limit and keep their
@@ -484,9 +473,9 @@ fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_sessions_old_pages_sleep_and_wake_for_a_tool(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let state = lane_state("pages-sleep");
+    let state = hermetic_state("pages-sleep");
     let vc = cx.add_empty_window();
-    let baaz = lane_harness(vc, &state.2);
+    let baaz = boot_harness(vc, &state.2);
     let first = session_with_a_page(vc, &baaz, &state.2, "https://example.com/0");
     vc.update(|window, cx| baaz.update(cx, |h, _| h.window_sync.handle = Some(window.window_handle())));
     let call = |vc: &mut gpui::VisualTestContext, params: serde_json::Value| -> serde_json::Value {
