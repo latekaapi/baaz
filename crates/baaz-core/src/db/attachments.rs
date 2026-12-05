@@ -114,7 +114,7 @@ pub fn load(conn: &Connection, provider: &str, session_id: &str) -> rusqlite::Re
     let mut items: Vec<(i64, SentItem)> = Vec::new();
     while let Some(row) = rows.next()? {
         let ordinal: i64 = row.get(0)?;
-        let turn_id: Option<String> = row.get(1)?;
+        let turn_id: String = row.get(1)?;
         let text: String = row.get(2)?;
         let kind: String = row.get(3)?;
         let body: String = row.get(4)?;

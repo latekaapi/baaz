@@ -3517,11 +3517,11 @@ mod tests {
                 view.runtime().clone().update(cx, |rt, cx| rt.fold_provider_events(events, cx));
                 view.refresh_render_cache(cx);
                 // Something sent with an attachment pairs with a user turn.
-                let text = match view.cached_turns.iter().find(|turn| matches!(&***turn, Turn::User { .. })).map(|t| &**t) {
-                    Some(Turn::User { text, .. }) => text.clone(),
+                let (turn_id, text) = match view.cached_turns.iter().find(|turn| matches!(&***turn, Turn::User { .. })).map(|t| &**t) {
+                    Some(Turn::User { id, text, .. }) => (id.clone(), text.clone()),
                     _ => panic!("the capture has a user turn"),
                 };
-                view.runtime().as_mut(cx).sent_items.push(crate::sent::SentItem { text, annotations: Some(Default::default()), ..Default::default() });
+                view.runtime().as_mut(cx).sent_items.push(crate::sent::SentItem { turn_id, text, annotations: Some(Default::default()), ..Default::default() });
                 view.refresh_render_full(None, crate::layout::Layout::get(cx).fold_finished_turns, cx);
                 for n in 0..5 {
                     for event in renamed_turn(&mut folder, &last_turn, 900 + n) {

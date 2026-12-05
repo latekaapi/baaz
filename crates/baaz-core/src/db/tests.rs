@@ -72,7 +72,7 @@ fn the_windows_snapshots_write_one_row_per_session() {
     // A row with a sent turn stays when the window lets go of it.
     let uuid = uuid_of(&conn, "codex", "d-1").unwrap();
     conn.execute(
-        "INSERT INTO attachment(id, session_id, ordinal, position, sent_text, kind, body) VALUES ('a', ?1, 0, 0, 't', 'file', '{}')",
+        "INSERT INTO attachment(id, session_id, turn_id, ordinal, position, sent_text, kind, body) VALUES ('a', ?1, 'u-1', 0, 0, 't', 'file', '{}')",
         params![uuid],
     )
     .unwrap();
@@ -248,7 +248,7 @@ fn display_texts_are_keyed_by_turn() {
     let displays = super::turns::displays(&conn, "codex", "s").unwrap();
     assert_eq!(displays.by_turn["u-1"], "First");
     assert_eq!(displays.by_turn["u-2"], "Second");
-    assert!(displays.by_text.is_empty(), "a keyed row never answers by text");
+    assert!(displays.branch_inputs.is_empty(), "a keyed row never answers by text");
 }
 
 /// F-184: a branch shows its source's bubbles, and only by their text: the
@@ -263,8 +263,8 @@ fn a_branch_keeps_its_sources_bubble_texts() {
     super::turns::copy_displays(&conn, "muse", "b", "b-2").unwrap();
     for branch in ["b", "b-2"] {
         let displays = super::turns::displays(&conn, "muse", branch).unwrap();
-        assert_eq!(displays.by_text.len(), 1, "{branch}");
-        assert_eq!(displays.by_text["hi\n\n<baaz-notice>\nx\n</baaz-notice>"], "hi");
+        assert_eq!(displays.branch_inputs.len(), 1, "{branch}");
+        assert_eq!(displays.branch_inputs["hi\n\n<baaz-notice>\nx\n</baaz-notice>"], "hi");
         assert!(displays.by_turn.is_empty());
     }
     super::turns::copy_displays(&conn, "muse", "nobody", "c").unwrap();
@@ -277,7 +277,7 @@ fn a_branch_takes_what_its_source_was_sent_with() {
     let mut conn = super::open_memory();
     let dir = temp("branch-sent");
     let attachment = serde_json::from_value(serde_json::json!({"name": "calc.py", "kind": "file", "size_bytes": 3, "meta": null, "state": {"kind": "ready"}, "path": null, "quote_of": null})).unwrap();
-    let item = crate::sent::SentItem { text: "swap them".into(), attachments: vec![attachment], annotations: None, turn_id: Some("u-1".into()) };
+    let item = crate::sent::SentItem { text: "swap them".into(), attachments: vec![attachment], annotations: None, turn_id: "u-1".into() };
     super::attachments::append(&mut conn, "codex", "s", &item, &dir).unwrap();
     for _ in 0..2 {
         super::attachments::copy_to_branch(&mut conn, "codex", "s", "b").unwrap();

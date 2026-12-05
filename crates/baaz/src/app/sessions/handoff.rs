@@ -725,8 +725,7 @@ impl Harness {
         };
         let divider = crate::handoff_snapshot::fallback_text(from);
         view.update(cx, |view, cx| {
-            let display = view.runtime().clone().update(cx, |rt, _| rt.pack_display_fallback());
-            view.runtime().clone().update(cx, |rt, cx| rt.show_handoff_prefix(origin, Vec::new(), divider, None, display, cx));
+            view.runtime().clone().update(cx, |rt, cx| rt.show_handoff_prefix(origin, Vec::new(), divider, None, None, cx));
         });
     }
 

@@ -234,19 +234,6 @@ impl SessionView {
 }
 
 impl SessionRuntime {
-    /// A pack-derived bubble text from before snapshots existed: the display
-    /// map's value whose full text starts with the pack header. What hides
-    /// the pack bubble for a pair made before this change, where no snapshot
-    /// names the pack.
-    pub(crate) fn pack_display_fallback(&mut self) -> Option<String> {
-        self.ensure_display_overrides();
-        self.display_overrides.as_ref().and_then(|displays| {
-            displays.by_text.iter()
-                .find(|(full, _)| full.starts_with(crate::handoff_snapshot::PACK_HEAD_PREFIX))
-                .map(|(_, display)| display.clone())
-        })
-    }
-
     /// Submit the pack as the destination's first turn: the full pack text
     /// goes to the model, the user bubble shows only the short summary.
     /// The ack comes back as [`SessionEvent::HandoffPackAccepted`]

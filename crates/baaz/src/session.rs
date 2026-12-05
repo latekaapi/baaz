@@ -1601,10 +1601,6 @@ impl SessionRuntime {
         if display.trim().is_empty() || display == full_text || full_text.len() > 131_072 {
             return;
         }
-        self.ensure_display_overrides();
-        if let Some(displays) = self.display_overrides.as_mut() {
-            displays.by_text.insert(full_text.clone(), display.clone());
-        }
         if self.pending_displays.len() < 64 {
             self.pending_displays.push((full_text, display));
         }
@@ -1612,9 +1608,7 @@ impl SessionRuntime {
 
     /// The bubble text for an echoed provider user turn: a submit waiting
     /// for this echo is kept under the turn now, in the database too; else
-    /// what was kept for this turn, else (a turn recorded before turns were
-    /// keyed, or a provider whose replay renames its turns) what was kept
-    /// for its text.
+    /// what was kept for this turn or inherited from its branch source.
     pub(crate) fn display_override_for(&mut self, turn_id: &str, text: &str) -> Option<String> {
         self.ensure_display_overrides();
         if let Some(at) = self.pending_displays.iter().position(|(full, display)| full == text || display == text) {
@@ -1632,7 +1626,7 @@ impl SessionRuntime {
             return Some(display);
         }
         let displays = self.display_overrides.as_ref()?;
-        displays.by_turn.get(turn_id).or_else(|| displays.by_text.get(text)).cloned()
+        displays.by_turn.get(turn_id).or_else(|| displays.branch_inputs.get(text)).cloned()
     }
 
     /// Whether this session has sent anything yet: folded turns, or a turn

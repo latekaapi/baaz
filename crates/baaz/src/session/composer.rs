@@ -1437,7 +1437,7 @@ impl SessionRuntime {
         if attachments.is_empty() && annotations.is_none() {
             return;
         }
-        let item = crate::sent::SentItem { text: text.to_owned(), attachments, annotations, turn_id: Some(turn_id.to_owned()) };
+        let item = crate::sent::SentItem { text: text.to_owned(), attachments, annotations, turn_id: turn_id.to_owned() };
         crate::sent::append(&self.provider_id, &self.session_id, item.clone());
         self.sent_items.push(item);
     }

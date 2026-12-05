@@ -18,15 +18,15 @@
 //! scripted [`AuthCommander`] below, and every binary run sets
 //! `BAAZ_STATE_DIR=$(mktemp -d)`.
 
-use aui::data::{button, card, settings_row, switch, SwitchIntent, SETTINGS_ROW_GAP};
+use aui::data::{settings_row, switch, SwitchIntent};
 use aui_tokens::TextRole;
 #[cfg(feature = "probe")]
 #[cfg(test)]
 use aui::overlay::{SettingsRow, SettingsSection};
 use aui::screens::{ProviderAction, ProviderActionDef, ProviderCardData, ProviderIntent, StatusLine};
-use aui_tokens::{scale, ActiveAui, AuiStyled};
+use aui_tokens::{ActiveAui, AuiStyled};
 use gpui::{prelude::*, px, AnyElement, App, Context, SharedString, Window};
-use aui::util::{h_flex, v_flex};
+use aui::util::v_flex;
 
 use crate::app::Harness;
 use crate::settings::SettingsPage;

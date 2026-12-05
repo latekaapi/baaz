@@ -3999,7 +3999,7 @@ mod tests {
         }
         let mut draw = |text: String| -> (bool, bool) {
             let mut folds = quiet_folds();
-            let item = crate::sent::SentItem { text: text.clone(), annotations: Some(batch.clone()), turn_id: Some("u-0".into()), ..Default::default() };
+            let item = crate::sent::SentItem { text: text.clone(), annotations: Some(batch.clone()), turn_id: "u-0".into(), ..Default::default() };
             folds.sent = Rc::new(HashMap::from([("u-0".to_owned(), item)]));
             let turn = Turn::User { id: "u-0".into(), text, attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
             let probe = RowProbe { turn, folds };

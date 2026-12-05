@@ -30,10 +30,8 @@ pub struct SentItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotations: Option<SentAnnotations>,
     /// The user turn this was sent with: the optimistic bubble's id until
-    /// the provider's echo replaces it, then the provider's turn id. `None`
-    /// for turns recorded before ids were kept, which pair by text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn_id: Option<String>,
+    /// the provider's echo replaces it.
+    pub turn_id: String,
 }
 
 /// A Browse annotation batch as sent.
@@ -163,11 +161,6 @@ pub fn pair(turns: &[Rc<Turn>], items: &[SentItem]) -> HashMap<String, SentItem>
     out
 }
 
-/// Whether `item` waits to be paired by text: it has no turn id, or only the
-/// optimistic bubble's (a send that never saw its echo before a restart).
-fn pairs_by_text(item: &SentItem) -> bool {
-    item.turn_id.as_deref().is_none_or(|id| id.starts_with(OPTIMISTIC_PREFIX))
-}
 
 /// The id prefix of the optimistic bubble a send folds before its echo.
 pub const OPTIMISTIC_PREFIX: &str = "optimistic-";
@@ -193,25 +186,25 @@ pub fn pair_from(
     } else {
         cursors.truncate(from + 1);
     }
-    let by_text: Vec<usize> = (0..items.len()).filter(|&ix| pairs_by_text(&items[ix])).collect();
+    let optimistic: Vec<usize> = (0..items.len()).filter(|&ix| items[ix].turn_id.starts_with(OPTIMISTIC_PREFIX)).collect();
     let mut next = cursors[from];
     for turn in &turns[from.min(turns.len())..] {
         if let Turn::User { id, text, .. } = turn.as_ref() {
-            let keyed = items.iter().position(|item| item.turn_id.as_deref() == Some(id.as_str()));
+            let keyed = items.iter().position(|item| item.turn_id == *id);
             let found = match keyed {
                 // A keyed item that would also pair by text (the optimistic
                 // bubble's) moves the text cursor past itself.
                 Some(ix) => {
-                    if let Some(at) = by_text.iter().position(|&candidate| candidate == ix) {
+                    if let Some(at) = optimistic.iter().position(|&candidate| candidate == ix) {
                         next = next.max(at + 1);
                     }
                     Some(ix)
                 }
-                None => by_text[next.min(by_text.len())..]
+                None => optimistic[next.min(optimistic.len())..]
                     .iter()
                     .position(|&ix| items[ix].text.trim() == text.trim())
                     .map(|offset| {
-                        let ix = by_text[next + offset];
+                        let ix = optimistic[next + offset];
                         next += offset + 1;
                         ix
                     }),
@@ -240,12 +233,12 @@ mod tests {
             text: text.into(),
             attachments: vec![Attachment { name: name.into(), kind: AttachmentKind::File, size_bytes: Some(1), meta: None, state: UploadState::Ready, path: None, quote_of: None }],
             annotations: None,
-            turn_id: None,
+            turn_id: format!("{OPTIMISTIC_PREFIX}{name}"),
         }
     }
 
     fn keyed(text: &str, name: &str, turn: &str) -> SentItem {
-        SentItem { turn_id: Some(turn.into()), ..sent(text, name) }
+        SentItem { turn_id: turn.into(), ..sent(text, name) }
     }
 
     #[test]
@@ -319,7 +312,7 @@ mod tests {
         assert!(load("codex", old).is_empty(), "nothing is left under the provisional id");
         bind_turn("codex", new, "optimistic-r1", "turn-7");
         let bound = load("codex", new);
-        assert_eq!(bound[1].turn_id.as_deref(), Some("turn-7"));
+        assert_eq!(bound[1].turn_id, "turn-7");
     }
 
     #[test]

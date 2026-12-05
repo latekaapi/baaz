@@ -130,21 +130,14 @@ pub fn count_ledger(conn: &Connection, session_id: &str) -> usize {
     .max(0) as usize
 }
 
-/// The bubble texts a session's submits showed: by the user turn's id, and,
-/// for rows recorded before the turn was known (imported), by the text the
-/// provider echoes.
+/// Display text for local turns and inputs inherited by a branch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Displays {
     /// User turn id → bubble text.
     pub by_turn: HashMap<String, String>,
-    /// Echoed text → bubble text, for rows with no real turn id.
-    pub by_text: HashMap<String, String>,
+    /// Copies from the branch source, whose provider assigns new turn IDs.
+    pub branch_inputs: HashMap<String, String>,
 }
-
-/// The prefix of a turn id that stands for no real turn of its session: a
-/// display text imported from before turns were known, or a branch's copy of
-/// its source's ([`copy_displays`]).
-pub const LEGACY_TURN_PREFIX: &str = "legacy-display-";
 
 /// Record the bubble text `display` for the user turn `turn_id`, whose
 /// model-visible text was `input_text`.
@@ -161,7 +154,7 @@ pub fn note_display(
     super::exec(conn, 
         "INSERT INTO turn(session_id, turn_id, role, input_text, display_text, finished_at)
          VALUES (?1, ?2, 'user', ?3, ?4, ?5)
-         ON CONFLICT(session_id, turn_id) DO UPDATE SET input_text = excluded.input_text,
+         ON CONFLICT(session_id, turn_id) DO UPDATE SET role = CASE WHEN turn.role = 'branch-input' THEN excluded.role ELSE turn.role END, input_text = excluded.input_text,
             display_text = excluded.display_text",
         params![uuid, turn_id, input_text, display, super::now_ms()],
     )?;
@@ -178,11 +171,10 @@ pub fn copy_displays(conn: &Connection, provider: &str, source: &str, branch: &s
     super::exec(
         conn,
         "INSERT INTO turn(session_id, turn_id, role, input_text, display_text, finished_at)
-         SELECT ?2, CASE WHEN substr(turn_id, 1, length(?3)) = ?3 THEN turn_id ELSE ?3 || turn_id END,
-                role, input_text, display_text, finished_at
-         FROM turn WHERE session_id = ?1 AND role = 'user' AND input_text IS NOT NULL AND display_text IS NOT NULL
+         SELECT ?2, turn_id, 'branch-input', input_text, display_text, finished_at
+         FROM turn WHERE session_id = ?1 AND role IN ('user', 'branch-input') AND input_text IS NOT NULL AND display_text IS NOT NULL
          ON CONFLICT(session_id, turn_id) DO NOTHING",
-        params![from, to, LEGACY_TURN_PREFIX],
+        params![from, to],
     )?;
     Ok(())
 }
@@ -193,17 +185,17 @@ pub fn displays(conn: &Connection, provider: &str, session_id: &str) -> rusqlite
     let mut out = Displays::default();
     let Some(uuid) = super::sessions::read_row(conn, provider, session_id)? else { return Ok(out) };
     let mut statement = conn.prepare_cached(
-        "SELECT turn_id, input_text, display_text FROM turn
-         WHERE session_id = ?1 AND role = 'user' AND display_text IS NOT NULL",
+        "SELECT turn_id, input_text, display_text, role FROM turn
+         WHERE session_id = ?1 AND role IN ('user', 'branch-input') AND display_text IS NOT NULL",
     )?;
     let mut rows = statement.query(params![uuid])?;
     while let Some(row) = rows.next()? {
         let turn_id: String = row.get(0)?;
         let input: Option<String> = row.get(1)?;
         let display: String = row.get(2)?;
-        if turn_id.starts_with(LEGACY_TURN_PREFIX) {
+        if row.get::<_, String>(3)? == "branch-input" {
             if let Some(input) = input {
-                out.by_text.insert(input, display);
+                out.branch_inputs.insert(input, display);
             }
         } else {
             out.by_turn.insert(turn_id, display);

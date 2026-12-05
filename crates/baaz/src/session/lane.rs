@@ -1769,8 +1769,8 @@ impl SessionRuntime {
     /// database.
     fn bind_sent_turn(&mut self, bubble: &str, turn: &str) {
         let mut bound = false;
-        for item in self.sent_items.iter_mut().filter(|item| item.turn_id.as_deref() == Some(bubble)) {
-            item.turn_id = Some(turn.to_owned());
+        for item in self.sent_items.iter_mut().filter(|item| item.turn_id == bubble) {
+            item.turn_id = turn.to_owned();
             bound = true;
         }
         if bound {
@@ -6568,10 +6568,10 @@ mod tests {
             .expect("the lane channel is open");
         });
         vc.run_until_parked();
-        let keyed = |items: &[crate::sent::SentItem]| -> Vec<(Option<String>, String)> {
+        let keyed = |items: &[crate::sent::SentItem]| -> Vec<(String, String)> {
             items.iter().map(|item| (item.turn_id.clone(), item.attachments[0].name.clone())).collect()
         };
-        let want = vec![(Some("u-1".to_owned()), "one.txt".to_owned()), (Some("u-2".to_owned()), "two.txt".to_owned())];
+        let want = vec![("u-1".to_owned(), "one.txt".to_owned()), ("u-2".to_owned(), "two.txt".to_owned())];
         vc.update(|_, cx| assert_eq!(keyed(&view.read(cx).rt(cx).sent_items), want, "in memory"));
         crate::db::flush();
         assert_eq!(keyed(&crate::sent::load("codex", session)), want, "and in baaz.db");

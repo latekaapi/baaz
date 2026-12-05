@@ -152,7 +152,7 @@ CREATE TABLE turn(
 CREATE TABLE attachment(
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
-    turn_id TEXT,
+    turn_id TEXT NOT NULL,
     ordinal INTEGER NOT NULL,
     position INTEGER NOT NULL,
     sent_text TEXT NOT NULL,
