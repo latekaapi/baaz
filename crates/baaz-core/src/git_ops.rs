@@ -137,8 +137,9 @@ impl Drop for Job {
     }
 }
 
-/// Start `git <args>` in `root` without waiting. `stdin` is written and
-/// closed first when given (a commit message).
+/// Start `git <args>` in `root` without waiting. `stdin`, when given (a
+/// commit message, a path list), is written and closed while the output is
+/// read.
 pub fn spawn(program: &str, root: &Path, args: &[&str], stdin: Option<&str>, merge_stderr: bool) -> Option<Job> {
     spawn_with_env(program, root, args, stdin, merge_stderr, &[])
 }
@@ -169,8 +170,16 @@ pub fn spawn_with_env(
         .env("GIT_EDITOR", "true")
         .env("GH_PROMPT_DISABLED", "1");
     let mut child = command.spawn().ok()?;
+    // Written on its own thread while the reader below drains stdout: a
+    // command that answers as it reads (`check-ignore --stdin` fed every
+    // path a `.worktreeinclude` matched) would otherwise fill its stdout
+    // pipe while this thread is still blocked writing, and neither side
+    // would ever move. The pipe closes when the writer is done.
     if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        let _ = pipe.write_all(text.as_bytes());
+        let text = text.to_owned();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
     }
     let mut stdout = child.stdout.take()?;
     let stderr = child.stderr.take();
@@ -1030,6 +1039,24 @@ pub fn create_pr(root: &Path, base: &str, head: &str, title: &str, body: &str, d
 
 #[cfg(test)]
 mod tests {
+
+    /// A megabyte of input to a command that answers as it reads (as
+    /// `check-ignore --stdin` does) finishes: the input is written while
+    /// the output is drained, so neither side waits on a full pipe.
+    #[test]
+    fn a_megabyte_of_stdin_to_an_echoing_command_finishes() {
+        let dir = std::env::temp_dir();
+        let input: String = "path/to/an/ignored/file.txt\n".repeat(1024 * 1024 / 28 + 1);
+        let expected = input.len();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let finished = spawn("cat", &dir, &[], Some(&input), false)
+                .and_then(|job| job.finish(Instant::now() + Duration::from_secs(20)));
+            let _ = tx.send(finished.map(|f| (f.ok, f.text.len())));
+        });
+        let result = rx.recv_timeout(Duration::from_secs(30)).expect("spawn returned within 30 s, not stuck writing stdin");
+        assert_eq!(result, Some((true, expected)), "cat echoed every byte and exited cleanly");
+    }
 
     /// docs/90 1.7: `read_tree` on a folder that is not a checkout, 20
     /// times, leaves no `<defunct>` child of this process; a dropped job of
