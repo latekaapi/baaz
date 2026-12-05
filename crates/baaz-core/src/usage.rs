@@ -58,16 +58,14 @@ pub struct UsageRow {
     /// Cost of the turn in US dollars.
     pub cost_usd: f64,
     /// Which lane served the turn: `"muse"`, `"claude-code"` or `"codex"`.
-    /// `""` on rows written before the tag existed (schema version 2 and
-    /// earlier) — never `NULL`, so the column needs no null handling.
+    /// Empty when the caller did not supply a provider.
     pub provider: String,
     /// A compaction, not a person's turn (docs/85 10.4): written with
     /// `role = 'compaction'`, so the ledger counts its cost and every
     /// per-turn reader (`role = 'assistant'`) leaves it out.
     pub compaction: bool,
     /// How the login that ran the turn pays (docs/90 9.5):
-    /// [`provider::BillingMode::as_str`], `""` when not known (rows from
-    /// before the column). Only `perToken` makes a cost "billed"; a
+    /// [`provider::BillingMode::as_str`], `""` when unknown. Only `perToken` makes a cost "billed"; a
     /// subscription's reported cost is an estimate at API prices.
     pub billing: String,
 }

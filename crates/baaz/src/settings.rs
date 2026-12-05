@@ -2402,8 +2402,6 @@ impl SettingsPage {
         settings_sections_stack()
             .child(self.settings_group("Providers", rows, cx))
             .child(self.settings_default_provider_group(&statuses, cx))
-            // The one-time move of Baaz's older sessions into its own
-            // homes, while any remain (B4M).
             .child(
                 h_flex()
                     .w_full()

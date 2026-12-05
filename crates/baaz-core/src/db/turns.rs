@@ -203,4 +203,3 @@ pub fn displays(conn: &Connection, provider: &str, session_id: &str) -> rusqlite
     }
     Ok(out)
 }
-

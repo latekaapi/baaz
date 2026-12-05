@@ -162,4 +162,3 @@ pub fn load_both(conn: &Connection) -> rusqlite::Result<ListAndIndex> {
     });
     Ok((listing, index))
 }
-

@@ -8,8 +8,8 @@
 //! (`sent/<session>/<uuid>.<ext>`) so a tile still has its picture after a
 //! restart. Each sent turn is keyed by its user turn (D-3): the optimistic
 //! bubble's id when it is sent, the provider's own turn id once its echo
-//! replaces the bubble ([`bind_turn`]). Turns recorded before turn ids were
-//! kept pair with their turn by text, in order.
+//! replaces the bubble ([`bind_turn`]). Pending sends and inherited branch
+//! inputs can be matched in order until the provider supplies their IDs.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -149,7 +149,7 @@ pub fn extension_for(media_type: &str) -> &'static str {
 }
 
 /// Pairs the session's user turns with what was sent: a sent turn keyed by
-/// a turn's id goes to that turn; the rest pair by text, in order — each
+/// a turn's id goes to that turn. Pending sends pair by text in order: each
 /// goes to the first user turn after the previous match whose text is the
 /// same (trimmed). Turns sent before this store existed, or from another
 /// app, pair with nothing.
@@ -159,7 +159,6 @@ pub fn pair(turns: &[Rc<Turn>], items: &[SentItem]) -> HashMap<String, SentItem>
     pair_from(turns, items, 0, &mut Vec::new(), &mut out);
     out
 }
-
 
 /// The id prefix of the optimistic bubble a send folds before its echo.
 pub const OPTIMISTIC_PREFIX: &str = "optimistic-";

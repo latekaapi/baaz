@@ -1217,8 +1217,7 @@ mod tests {
             muse_start_model(Some("muse-spark-1.3".to_owned()), &listed).as_deref(),
             Some("muse-spark-1.3")
         );
-        // A stored id the catalog omits (a foreign pick kept through
-        // migration) is dropped, so muse starts on its own default.
+        // A stored id absent from the catalog leaves the provider on its default.
         assert_eq!(muse_start_model(Some("gpt-6-astra".to_owned()), &listed), None);
         // Nothing stored stays nothing.
         assert_eq!(muse_start_model(None, &listed), None);
@@ -1248,10 +1247,10 @@ mod tests {
                 },
             }],
         });
-        let projects: Projects = serde_json::from_value(text).expect("old projects.json loads");
+        let projects: Projects = serde_json::from_value(text).expect("the project store loads");
         let defaults = &projects.projects.iter().find(|p| p.id == "aaa").expect("aaa").defaults;
         assert_eq!(defaults.model_for("muse").as_deref(), Some("muse-spark-1.3"));
-        assert_eq!(defaults.model_for("codex"), None, "the old id never leaks to another lane");
+        assert_eq!(defaults.model_for("codex"), None, "a provider reads its own picks");
         assert_eq!(defaults.effort_for("muse").as_deref(), Some("high"));
         // Round-trips in the keyed shape: no `modelId` is written back.
         let back = serde_json::to_value(&projects).expect("serializes");
