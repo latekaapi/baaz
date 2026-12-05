@@ -37,7 +37,11 @@ def rust_readers(files, readers):
             path = (source.parent / name).resolve()
             if path in files:
                 readers[path] = source
-        for name in re.findall(r'\.join\("([^"]+)"\)', code):
+        # Test launchers pass these manifest-relative paths to the interpreter.
+        # A temporary directory can contain the same name as a fixture.
+        for name in re.findall(
+            r'(?:Path::new|PathBuf::from)\(env!\("CARGO_MANIFEST_DIR"\)\)\s*\.join\("([^"]+)"\)', code
+        ):
             path = (crate / name).resolve()
             if path in files:
                 readers[path] = source
