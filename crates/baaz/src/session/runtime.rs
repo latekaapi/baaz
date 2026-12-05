@@ -78,7 +78,9 @@ pub struct SessionRuntime {
     /// docs/90 6.11 (F-142): the project's memory folder as the last tool
     /// call left it, so a change there by any tool is a memory event.
     pub(super) memory_watch: lane::MemoryWatch,
-    /// The workspace the session runs in, for the header and the empty state.
+    /// The workspace the session runs in, for the header and the empty
+    /// state, and the key its prompt history is written under. Never
+    /// reassigned.
     pub(super) workspace: String,
     /// The spans sent quotes were taken from, by (source turn, words): what
     /// a click on the sent quote flashes. This session's quotes only — a
@@ -338,8 +340,6 @@ pub struct SessionRuntime {
     pub(super) created_files_through: Option<usize>,
     /// Where the composer is in this workspace's prompt history.
     pub(super) history: history::Cursor,
-    /// The canonical workspace key the history file is written under.
-    pub(super) workspace_key: String,
     /// Queued turns whose unqueue is in flight, with the intent and the text
     /// captured when the row's button was clicked.
     pub(super) unqueueing: HashMap<String, PendingUnqueue>,
@@ -522,13 +522,12 @@ impl SessionRuntime {
     /// A runtime over `session_id` with no lane yet: every field but the
     /// lane, which [`Self::install_lane`] or an opening lane sets.
     pub(crate) fn new(session_id: String, provider_id: String, workspace: String) -> Self {
-        let workspace_key = workspace.clone();
         let branches_share_folder = !crate::runtime::captures() && !in_git_folder(&workspace);
         let checkpoints = crate::checkpoints::Recorder::new(super::checkpoints::checkpoint_folder(&workspace));
         let sent_items = crate::sent::load(&provider_id, &session_id);
         let goal = restored_goal(&session_id);
         Self {
-            store: session_store::SessionStore::new(&session_id, aui_protocol::Provider::Muse, workspace_key.clone()),
+            store: session_store::SessionStore::new(&session_id, aui_protocol::Provider::Muse, workspace.clone()),
             read_only: false,
             #[cfg(feature = "probe")]
             #[cfg(test)]
@@ -617,7 +616,6 @@ impl SessionRuntime {
             sent_items,
             created_files_through: None,
             history: history::Cursor::new(Vec::new()),
-            workspace_key,
             unqueueing: HashMap::new(),
             full_outputs: HashMap::new(),
             fake_context: None,

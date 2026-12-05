@@ -58,7 +58,7 @@ impl SessionRuntime {
     /// Called once when the view opens; the whole-file JSON round-trip never
     /// runs on the UI thread any more.
     pub fn load_history(&mut self, cx: &mut Context<Self>) {
-        let key = self.workspace_key.clone();
+        let key = self.workspace.clone();
         self.wire_call(cx, move || history::read(&key), |this: &mut Self, entries, _cx| {
             // Nothing draws the cursor (only ↑/↓ read it): no redraw.
             this.history.set(entries);
@@ -74,7 +74,7 @@ impl SessionRuntime {
         if text.trim().is_empty() {
             return;
         }
-        let key = self.workspace_key.clone();
+        let key = self.workspace.clone();
         self.wire_call(cx, move || history::append(&key, &text), |this: &mut Self, entries, _cx| {
             this.history.set(entries);
         });
