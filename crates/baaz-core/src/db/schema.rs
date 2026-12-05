@@ -30,7 +30,7 @@ pub(crate) fn initialize(
             format!("unsupported schema version {stored} (expected {expected})")
         ))?;
         if let Some(path) = conn.path().filter(|s| !s.is_empty()).map(std::path::Path::new) {
-            super::integrity::before_migration(path, stored, super::integrity::free_bytes(path))
+            super::integrity::before_migration(conn, path, stored, super::integrity::free_bytes(path))
                 .map_err(rusqlite::Error::InvalidParameterName)?;
         }
         sql

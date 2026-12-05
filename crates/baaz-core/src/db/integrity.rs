@@ -6,7 +6,7 @@
 //!   `PRAGMA quick_check` first; a file that fails it is set aside and the
 //!   newest backup is restored in its place, with one toast
 //!   ([`crate::store::StoreProblem::DatabaseRestored`]).
-//! * **Backups.** Before a migration step runs, the file is copied to
+//! * **Backups.** Before an update, SQLite snapshots the open database in
 //!   `baaz.db.pre-v<N>` (N the version it was at) — after checking the disk
 //!   has room for it. Once a day, a clean open also refreshes `baaz.db.bak`
 //!   (`VACUUM INTO`). The restore takes the newest of these.
@@ -73,19 +73,37 @@ pub fn newest_good_backup(path: &Path) -> Option<PathBuf> {
 /// After an unclean exit: a file that fails its check is set aside and the
 /// newest good backup takes its place. Returns what was restored, when
 /// anything was.
-pub fn repair_after_unclean_exit(path: &Path) -> Option<PathBuf> {
-    if !path.exists() || quick_check(path) {
-        return None;
+pub fn repair_after_unclean_exit(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    // Opening a WAL database can rebuild its shared-memory file. Check a
+    // private snapshot so the original sidecars can be preserved verbatim.
+    let valid = crate::state::inspect_database(path, |db| {
+        db.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
+    })?;
+    match valid {
+        Ok(value) if value == "ok" => return Ok(None),
+        Err(error) if !crate::state::is_corruption(&error) => return Err(std::io::Error::other(error)),
+        _ => {}
     }
     let backup = newest_good_backup(path);
-    let aside = path.with_extension(format!("db.damaged-{}", crate::usage::now_ms()));
-    let _ = std::fs::rename(path, &aside);
-    for side in ["db-wal", "db-shm"] {
-        let _ = std::fs::remove_file(path.with_extension(side));
+    let aside = path.with_extension(format!("db.damaged-{}-{}", crate::usage::now_ms(), uuid::Uuid::new_v4()));
+    // Keep the main file in place until its sidecars have landed. Propagate
+    // filesystem errors so the caller cannot initialize over a failed repair.
+    for suffix in ["-shm", "-wal", ""] {
+        let source = crate::state::sidecar(path, suffix);
+        match std::fs::rename(source, crate::state::sidecar(&aside, suffix)) {
+            Ok(()) => {}
+            Err(e) if !suffix.is_empty() && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
     }
     match &backup {
         Some(backup) => {
-            let _ = std::fs::copy(backup, path);
+            let tmp = path.with_extension(format!("db.restore-{}", uuid::Uuid::new_v4()));
+            std::fs::copy(backup, &tmp)?;
+            std::fs::rename(tmp, path)?;
             crate::store::report(crate::store::StoreProblem::DatabaseRestored {
                 from: backup.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             });
@@ -94,7 +112,7 @@ pub fn repair_after_unclean_exit(path: &Path) -> Option<PathBuf> {
             error: format!("baaz.db was damaged and no backup was good; it was kept as {}", aside.display()),
         }),
     }
-    backup
+    Ok(backup)
 }
 
 /// Free bytes on the volume holding `path`.
@@ -111,15 +129,16 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
 /// Before a migration from `version`: the disk must hold a copy of the file
 /// and room for the step (twice its size, plus 16 MB), and the copy is
 /// taken. `Err` refuses the migration with its reason.
-pub fn before_migration(path: &Path, version: i32, free: Option<u64>) -> Result<(), String> {
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+pub fn before_migration(conn: &Connection, path: &Path, version: i32, free: Option<u64>) -> Result<(), String> {
+    let pragma = |name| conn.pragma_query_value(None, name, |row| row.get::<_, u64>(0)).map_err(|e| e.to_string());
+    let size = pragma("page_count")?.saturating_mul(pragma("page_size")?);
     let need = size.saturating_mul(2) + 16 * 1024 * 1024;
     if let Some(free) = free {
         if free < need {
             return Err(format!("only {free} bytes free; a database update needs {need}"));
         }
     }
-    std::fs::copy(path, pre_migration_backup(path, version)).map(|_| ()).map_err(|error| format!("no backup before the update ({error})"))
+    snapshot(conn, &pre_migration_backup(path, version)).map_err(|error| format!("no backup before the update ({error})"))
 }
 
 /// Refresh the rolling backup when it is missing or a day old.
@@ -133,12 +152,19 @@ pub fn refresh_rolling_backup(conn: &Connection, path: &Path) {
     if fresh {
         return;
     }
-    let tmp = path.with_extension("db.bak.tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let quoted = tmp.to_string_lossy().replace('\'', "''");
-    if conn.execute_batch(&format!("VACUUM INTO '{quoted}'")).is_ok() {
-        let _ = std::fs::rename(&tmp, &backup);
+    let _ = snapshot(conn, &backup);
+}
+
+/// Publish only a completed SQLite snapshot; an earlier backup survives failure.
+fn snapshot(conn: &Connection, target: &Path) -> Result<(), String> {
+    let tmp = target.with_extension(format!("db.snapshot-{}", uuid::Uuid::new_v4()));
+    let name = tmp.to_str().ok_or("backup path is not UTF-8")?;
+    let result = conn.execute("VACUUM INTO ?1", [name]).map_err(|e| e.to_string())
+        .and_then(|_| std::fs::rename(&tmp, target).map_err(|e| e.to_string()));
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
     }
+    result
 }
 
 #[cfg(test)]
@@ -172,7 +198,7 @@ mod tests {
         assert!(!quick_check(&path), "the damage is seen");
         mark_open(&path);
         assert!(last_exit_unclean(&path));
-        let restored = repair_after_unclean_exit(&path).expect("restored");
+        let restored = repair_after_unclean_exit(&path).unwrap().expect("restored");
         assert_eq!(restored, rolling_backup(&path));
         let conn = Connection::open(&path).unwrap();
         let value: String = conn.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
@@ -188,8 +214,44 @@ mod tests {
         let dir = temp("whole");
         let path = dir.join("baaz.db");
         good_db(&path, "fine");
-        assert_eq!(repair_after_unclean_exit(&path), None);
+        assert_eq!(repair_after_unclean_exit(&path).unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pre_migration_backup_contains_commits_still_in_the_wal() {
+        let dir = temp("wal-backup");
+        let path = dir.join("baaz.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE t(v); PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO t VALUES ('committed');").unwrap();
+        assert!(std::fs::metadata(path.with_extension("db-wal")).unwrap().len() > 0);
+        before_migration(&conn, &path, 4, Some(u64::MAX)).unwrap();
+        let backup = Connection::open(pre_migration_backup(&path, 4)).unwrap();
+        let count: i64 = backup.query_row("SELECT count(*) FROM t WHERE v='committed'", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 1, "the backup includes the committed WAL row");
+        drop((conn, backup));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_sidecars_are_kept_with_the_original_database() {
+        let dir = temp("keep-sidecars");
+        let path = dir.join("baaz.db");
+        good_db(&rolling_backup(&path), "good");
+        for (suffix, bytes) in [("", "damaged main"), ("-wal", "damaged WAL"), ("-shm", "damaged SHM")] {
+            std::fs::write(dir.join(format!("baaz.db{suffix}")), bytes).unwrap();
+        }
+        repair_after_unclean_exit(&path).unwrap().expect("restore");
+        let main = std::fs::read_dir(&dir).unwrap().map(Result::unwrap).map(|e| e.path()).find(|p| {
+            p.file_name().unwrap().to_str().unwrap().contains(".damaged-") && std::fs::read(p).unwrap() == b"damaged main"
+        }).expect("damaged main");
+        for (suffix, bytes) in [("-wal", "damaged WAL"), ("-shm", "damaged SHM")] {
+            let mut name = main.as_os_str().to_owned();
+            name.push(suffix);
+            assert_eq!(std::fs::read(PathBuf::from(name)).expect("archived sidecar"), bytes.as_bytes());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -197,8 +259,9 @@ mod tests {
         let dir = temp("room");
         let path = dir.join("baaz.db");
         good_db(&path, "x");
-        assert!(before_migration(&path, 4, Some(1024)).is_err(), "too little room is refused");
-        before_migration(&path, 4, Some(u64::MAX)).expect("room");
+        let conn = Connection::open(&path).unwrap();
+        assert!(before_migration(&conn, &path, 4, Some(1024)).is_err(), "too little room is refused");
+        before_migration(&conn, &path, 4, Some(u64::MAX)).expect("room");
         assert!(pre_migration_backup(&path, 4).exists());
         assert!(free_bytes(&dir).is_some_and(|free| free > 0));
         let _ = std::fs::remove_dir_all(&dir);

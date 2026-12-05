@@ -300,7 +300,9 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     // backups beside it.
     let on_disk = path.as_os_str() != ":memory:" && !path.as_os_str().is_empty();
     if on_disk && integrity::last_exit_unclean(path) {
-        integrity::repair_after_unclean_exit(path);
+        integrity::repair_after_unclean_exit(path).map_err(|error| rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR), Some(format!("could not preserve or restore the database: {error}")),
+        ))?;
     }
     let mut conn = Connection::open(path)?;
     let _ = conn.busy_timeout(BUSY_TIMEOUT);
