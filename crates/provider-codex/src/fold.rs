@@ -2075,25 +2075,18 @@ impl CodexFold {
                 // The echo carries the whole submitted input; a submit
                 // that recorded `display_text` shows the short text
                 // instead, while the model still received the full text.
-                if self.builder.has_turn(item.id()) {
-                    return;
-                }
                 let full = item.text();
                 if let Some(at) = self.answer_echoes.iter().position(|sent| sent == full) {
-                    self.answer_echoes.remove(at);
+                    // An older bubble with the same words cannot consume the answer.
+                    if !self.builder.has_turn(item.id()) {
+                        self.answer_echoes.remove(at);
+                    }
                     return;
-                }
-                // The person wrote instead of answering on the cards: their
-                // message is the answer.
-                if self.live_turn.as_deref() == Some(turn_id) {
-                    self.dissolve_asks();
                 }
                 // docs/90 F-095: the submit's bubble text names the turn's
                 // first echo only — a steer echoed later in the same turn
                 // shows its own words (or its own recorded display text).
-                let by_turn = self.display_by_turn.remove(turn_id);
-                let text = by_turn
-                    .as_ref()
+                let text = self.display_by_turn.get(turn_id)
                     .or_else(|| self.display_by_text.get(full))
                     .map_or(full, String::as_str)
                     .to_owned();
@@ -2112,18 +2105,22 @@ impl CodexFold {
                         quote_of: None,
                     })
                     .collect();
-                if self.live_turn.as_deref() == Some(turn_id) && self.live_ask.is_none() {
-                    self.live_ask = Some((turn_id.to_owned(), item.id().to_owned(), text.clone()));
-                }
-                self.builder.push(Delta::TurnStarted {
+                let opened = self.builder.push(Delta::TurnStarted {
                     turn: Turn::User {
                         id: item.id().to_owned(),
-                        text,
+                        text: text.clone(),
                         attachments,
                         mentions: Vec::new(),
                         timestamp: None,
                     },
                 });
+                if opened {
+                    self.display_by_turn.remove(turn_id);
+                    if self.live_turn.as_deref() == Some(turn_id) {
+                        self.dissolve_asks();
+                        self.live_ask.get_or_insert_with(|| (turn_id.to_owned(), item.id().to_owned(), text));
+                    }
+                }
             }
             "reasoning" => {
                 if item.text().is_empty() {

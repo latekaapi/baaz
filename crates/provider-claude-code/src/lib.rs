@@ -1900,7 +1900,8 @@ impl ClaudeCodeAdapter {
             fold.note_submission_line(&turn_id, &uuid);
             bubble
         };
-        if !bubble.is_empty() {
+        let drew_bubble = !bubble.is_empty();
+        if drew_bubble {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas: bubble });
         }
         let sent = match self.child.lock().expect("child mutex").as_mut() {
@@ -1913,7 +1914,7 @@ impl ClaudeCodeAdapter {
             let retracted = {
                 let mut fold = self.fold.lock().expect("fold mutex");
                 fold.forget_submission(&turn_id);
-                fold.retract_submitted_user_turn(&uuid)
+                if drew_bubble { fold.retract_submitted_user_turn(&uuid) } else { Vec::new() }
             };
             if !retracted.is_empty() {
                 let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas: retracted });

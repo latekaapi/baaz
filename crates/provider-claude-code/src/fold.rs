@@ -568,9 +568,9 @@ pub struct ClaudeFold {
     /// Counter for the streamed blocks' keys.
     stream_seq: u64,
     tools: HashMap<String, ToolSite>,
-    /// Echo uuids already rendered as user turns, so a replayed fixture
-    /// never mints the same bubble twice.
-    user_echoes: HashSet<String>,
+    /// Echoes to suppress even though this fold has no matching bubble:
+    /// history shown by a previous fold, and the internal compact command.
+    suppressed_echoes: HashSet<String>,
     /// Full submitted text → the bubble text (`SubmitInput.display_text`):
     /// the replayed echo carries the whole input, so the user turn shows
     /// the short text instead. The model still received the full text.
@@ -926,7 +926,7 @@ impl ClaudeFold {
     /// own, never the person's — `echo_uuid` is the uuid of the `/compact`
     /// line, whose echo must not bubble. Returns the turn's deltas.
     pub fn begin_compaction(&mut self, echo_uuid: &str) -> Vec<Delta> {
-        self.user_echoes.insert(echo_uuid.to_owned());
+        self.suppressed_echoes.insert(echo_uuid.to_owned());
         self.compactions += 1;
         let key = format!("{}{}", COMPACTION_TURN_PREFIX, self.compactions);
         self.open.push(key.clone());
@@ -1557,7 +1557,9 @@ impl ClaudeFold {
         if let Some(open) = self.assistant_turn.clone() {
             return open;
         }
-        if self.builder.has_turn(message_id) {
+        // A live turn starts now (its rows tick from here); a replayed
+        // turn keeps its filed `None`.
+        if !self.builder.open_turn(message_id, self.live.then(epoch_ms_now)) {
             return message_id.to_owned();
         }
         self.open.push(message_id.to_owned());
@@ -1579,9 +1581,6 @@ impl ClaudeFold {
                 self.turn_aliases.push((accepted, message_id.to_owned()));
             }
         }
-        // A live turn starts now (its rows tick from here); a replayed
-        // turn keeps its filed `None`.
-        self.builder.open_turn(message_id, self.live.then(epoch_ms_now));
         message_id.to_owned()
     }
 
@@ -1926,7 +1925,7 @@ impl ClaudeFold {
     /// An empty uuid marks nothing: it could never match an echo.
     pub fn mark_user_echo_seen(&mut self, uuid: &str) {
         if !uuid.is_empty() {
-            self.user_echoes.insert(uuid.to_owned());
+            self.suppressed_echoes.insert(uuid.to_owned());
         }
     }
 
@@ -1950,9 +1949,7 @@ impl ClaudeFold {
     /// the bubble leaves the transcript, and the uuid may bubble again.
     /// Nothing drawn, nothing to undo.
     pub fn retract_submitted_user_turn(&mut self, uuid: &str) -> Vec<Delta> {
-        if self.user_echoes.remove(uuid) {
-            self.builder.push(Delta::TurnRemoved { turn_id: uuid.to_owned() });
-        }
+        self.builder.remove_turn(uuid);
         self.builder.take()
     }
 
@@ -1960,7 +1957,9 @@ impl ClaudeFold {
     /// turn: the bubble the pre-replay CLI never sent. Exactly once per
     /// echo uuid — a replayed fixture must not mint the bubble twice.
     fn apply_user_text(&mut self, uuid: &str, text: &str, images: &[crate::frame::UserImage]) {
-        if uuid.is_empty() || !self.user_echoes.insert(uuid.to_owned()) {
+        // Only a fresh prompt closes the previous reply. A repeated echo
+        // must leave that reply streaming and its Stop marker alone.
+        if uuid.is_empty() || self.suppressed_echoes.contains(uuid) || self.builder.has_turn(uuid) {
             return;
         }
         self.stop_marked = None;

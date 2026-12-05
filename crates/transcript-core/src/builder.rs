@@ -211,6 +211,9 @@ impl TranscriptBuilder {
     /// lands).
     fn emit(&mut self, delta: Delta, key: Option<String>) -> bool {
         let turn_id = match &delta {
+            // A replayed start must also stay out of the emitted stream:
+            // the consumer would otherwise append the duplicate to its copy.
+            Delta::TurnStarted { turn } if self.has_turn(turn.id()) => return false,
             Delta::TurnStarted { turn } | Delta::TurnReplaced { turn } => turn.id().to_owned(),
             Delta::TextDelta { turn_id, .. }
             | Delta::BlockAdded { turn_id, .. }
@@ -288,7 +291,7 @@ impl TranscriptBuilder {
     }
 
     /// Emit a delta that addresses no block by key (a user turn, a removal
-    /// by turn id, a provider's own delta): applied and passed through.
+    /// by turn id, a provider's own delta). A repeated start is dropped.
     pub fn push(&mut self, delta: Delta) -> bool {
         self.emit(delta, None)
     }
@@ -296,9 +299,6 @@ impl TranscriptBuilder {
     /// Open an assistant turn unless one with this id is already in the
     /// transcript. `true` when it was opened now.
     pub fn open_turn(&mut self, turn_id: &str, timestamp: Option<u64>) -> bool {
-        if self.has_turn(turn_id) {
-            return false;
-        }
         self.emit(
             Delta::TurnStarted {
                 turn: Turn::Assistant {
@@ -309,8 +309,7 @@ impl TranscriptBuilder {
                 },
             },
             None,
-        );
-        true
+        )
     }
 
     /// Add `block` to `turn_id`, filed under `key` when given (a key
@@ -555,6 +554,32 @@ mod tests {
             session.apply(delta);
         }
         session
+    }
+
+    #[test]
+    fn known_turn_ids_reject_replayed_starts_without_emitting() {
+        let mut builder = TranscriptBuilder::new(Provider::Codex);
+        let user = |words: &str| Delta::TurnStarted {
+            turn: Turn::User {
+                id: "echo".into(), text: words.into(), attachments: vec![], mentions: vec![], timestamp: None,
+            },
+        };
+        assert!(builder.push(user("original")));
+        assert!(builder.open_turn("reply", None));
+        builder.add("reply", Some("block"), text("answer"));
+        let before = builder.session().clone();
+        let first = replayed(&mut builder);
+        assert_eq!(first, before);
+
+        assert!(!builder.push(user("redelivered echo")));
+        assert!(!builder.open_turn("reply", Some(100)));
+        assert!(!builder.open_turn("echo", None));
+        assert!(builder.take().is_empty());
+        assert_eq!(builder.session(), &before);
+        assert_eq!(builder.block("block"), Some(&text("answer")));
+
+        assert!(builder.remove_turn("echo"));
+        assert!(builder.push(user("retried submission")));
     }
 
     #[test]
