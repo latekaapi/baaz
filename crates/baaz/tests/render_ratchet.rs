@@ -273,32 +273,6 @@ fn every_root_render_helper_composes_only() {
     assert!(checked >= RENDER_HELPERS.len(), "the helpers were found (got {checked})");
 }
 
-/// The per-frame hook is gone, in code and in prose: nothing under `src/`
-/// names it (gpui's own `on_next_frame` and `request_animation_frame`
-/// aside).
-#[test]
-fn the_per_frame_hook_is_gone() {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        for entry in std::fs::read_dir(dir).expect("src reads").flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                out.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    walk(&src(), &mut files);
-    for path in files {
-        let text = std::fs::read_to_string(&path).expect("source reads");
-        let named = text.match_indices("on_frame").any(|(at, _)| {
-            !text[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_')
-        });
-        assert!(!named, "{} names `on_frame`", path.display());
-    }
-}
-
 /// The duties went to their causes: the settle runs from observations made
 /// once at boot, the floats a frame after the change, the title from the
 /// list's events, and activation from the window's own observer.

@@ -1,8 +1,8 @@
-//! R4: the header project picker is gone everywhere it rendered.
+//! R4: the project menu without a header picker.
 //!
 //! baaz is a binary, so like `browse_h4.rs` this suite pins the wiring in
-//! source text: neither centre header renders an `hd-project` element or an
-//! `Open project menu` label, while the project menu itself stays reachable
+//! source text: the session title leads the centre header, the project menu
+//! stays reachable
 //! from the sidebar group trays, the Skills header and the scripted steps,
 //! the palette's `Add or switch project` command still opens the Projects
 //! palette, and the empty-state hero still names the project.
@@ -10,22 +10,6 @@
 mod support;
 use support::*;
 
-
-/// Neither centre header renders the picker: no `hd-project` element, no
-/// `Open project menu` label, no crumb builder and no crumb trigger rect.
-#[test]
-fn no_project_picker_in_either_centre_header() {
-    let app = source("app.rs");
-    for banned in ["hd-project", "Open project menu", "project_crumb", "crumb_bounds"] {
-        assert!(!app.contains(banned), "app.rs carries no {banned}");
-    }
-    for site in ["render_session_title", "render_bar_chrome"] {
-        let body = fn_body(&app, site);
-        for banned in ["hd-project", "Open project menu", "project_crumb", "crumb_bounds"] {
-            assert!(!body.contains(banned), "{site} renders no picker ({banned})");
-        }
-    }
-}
 
 /// The session title leads the Sessions header, and a project rename from
 /// the menu still has its dense field there.

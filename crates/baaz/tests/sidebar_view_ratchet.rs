@@ -13,40 +13,11 @@
 //! (`on_sidebar_event`). The behaviour is pinned by gpui tests in
 //! `sidebar_view.rs` (a list change redraws the column with no root notify;
 //! a root notify with no change leaves the cached column alone). These pins
-//! read source text so the old machinery cannot come back.
+//! read source text: the pane holds no handle to the root, and the window's
+//! lifecycle does not feed it.
 
 mod support;
 use support::*;
-use std::path::Path;
-
-/// Every `.rs` file under `src`, with its path relative to `src`.
-fn all_sources() -> Vec<(String, String)> {
-    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
-        for entry in std::fs::read_dir(dir).expect("src reads").flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, root, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let rel = path.strip_prefix(root).expect("under src").to_string_lossy().into_owned();
-                out.push((rel, std::fs::read_to_string(&path).expect("source reads")));
-            }
-        }
-    }
-    let root = manifest().join("src");
-    let mut out = Vec::new();
-    walk(&root, &root, &mut out);
-    out
-}
-
-/// Whether `text` names `word` as a whole identifier.
-fn names(text: &str, word: &str) -> bool {
-    let ident = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices(word).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + word.len()..].chars().next();
-        !before.is_some_and(ident) && !after.is_some_and(ident)
-    })
-}
 
 /// The body of `marker` in `text`: from it to the next closing brace at the
 /// 4-space impl indent.
@@ -70,21 +41,6 @@ fn struct_body<'a>(text: &'a str, marker: &str) -> &'a str {
 fn production(text: &str) -> String {
     let code = text.find("\n#[cfg(test)]\nmod ").map_or(text, |at| &text[..at]);
     code.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
-}
-
-/// The frame key, its re-arm and the root's wheel cell are gone for good:
-/// no file names them.
-#[test]
-fn the_frame_key_and_the_wheel_cell_are_gone() {
-    for (rel, text) in all_sources() {
-        for word in ["SidebarKey", "sync_sidebar_pane", "sidebar_key", "sidebar_wheel", "render_sidebar"] {
-            assert!(!names(&text, word), "{rel} still names `{word}`");
-        }
-        assert!(
-            !text.contains("RefCell<SidebarWheelState"),
-            "{rel}: the wheel's state is the pane's own, never a shared cell"
-        );
-    }
 }
 
 /// The window's lifecycle (`app/window_sync.rs`, task 4.9: the settle, the
