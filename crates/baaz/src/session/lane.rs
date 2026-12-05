@@ -702,9 +702,6 @@ impl SessionRuntime {
                 if let Some(text) = self.store.command_text(&accepted).map(str::to_owned) {
                     self.remember_command(&turn_id, &text);
                 }
-                if self.turn_aliases.len() >= super::MAX_COMPLETED_TURNS {
-                    self.turn_aliases.clear();
-                }
                 self.turn_aliases.insert(accepted, turn_id);
             }
             provider::ProviderEvent::QuestionRaised { session_id, question_id, headline } => {
@@ -776,10 +773,7 @@ impl SessionRuntime {
                 if session_id != self.session_id {
                     return;
                 }
-                if self.completed_turns.len() >= super::MAX_COMPLETED_TURNS {
-                    self.completed_turns.clear();
-                }
-                self.completed_turns.insert(turn_id.clone());
+                self.completed_turns.insert(turn_id.clone(), ());
                 if self.running.as_ref().is_some_and(|running| running.turn_id == turn_id) {
                     self.checkpoint_running_ended(cx);
                     self.clear_running();
@@ -1260,10 +1254,7 @@ impl SessionRuntime {
                     }
                 },
                 Delta::TurnFinished { turn_id, meta, .. } => {
-                    if self.completed_turns.len() >= super::MAX_COMPLETED_TURNS {
-                        self.completed_turns.clear();
-                    }
-                    self.completed_turns.insert(turn_id.clone());
+                    self.completed_turns.insert(turn_id.clone(), ());
                     // The chip's fallback: the last finished turn's model.
                     // Replayed history lands here first, so a reopened
                     // session names its model before any live turn runs —
@@ -2178,6 +2169,33 @@ mod tests {
                 "the needs-you banner lights for a lane approval too"
             );
         });
+    }
+
+    #[gpui::test]
+    fn recent_finished_turns_stay_settled_across_the_cap(cx: &mut gpui::TestAppContext) {
+        use provider::ProviderEvent::{TurnIdentified, TurnRunning, TurnSettled};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (view, _tx) = open_lane_view_as(vc, "s-1", "meta");
+        vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, cx| {
+            let cap = super::super::MAX_COMPLETED_TURNS;
+            for n in 0..=cap {
+                let turn_id = format!("t-{n}");
+                rt.on_provider_event(TurnIdentified {
+                    session_id: "s-1".into(), accepted: format!("ack-{n}"), turn_id: turn_id.clone(),
+                }, cx);
+                rt.on_provider_event(TurnSettled {
+                    session_id: "s-1".into(), turn_id, outcome: provider::facts::TurnOutcome::Completed,
+                }, cx);
+            }
+            let recent = format!("t-{}", cap - 1);
+            rt.on_provider_event(TurnRunning { session_id: "s-1".into(), turn_id: recent.clone() }, cx);
+            assert!(!rt.busy(), "a replayed start for a recent finish raised Stop");
+            assert!(rt.provider_turn_finished(&recent));
+            assert!(rt.provider_turn_finished(&format!("ack-{}", cap - 1)));
+            assert!(!rt.provider_turn_finished("t-0"), "the oldest finish was evicted");
+            assert_eq!(rt.streamed_turn_id("ack-0"), "ack-0", "the oldest alias was evicted");
+        }));
     }
 
     /// The facts a provider reports beside its transcript drive the same

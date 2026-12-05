@@ -955,11 +955,38 @@ pub(crate) struct HeldSend {
 /// The id prefix of a held send's row in the queued strip.
 pub(crate) const HELD_ROW_PREFIX: &str = "held-";
 
-/// How many completed turn ids a view remembers. A `turn/started` for a
-/// remembered id is a re-delivered start from a re-attach, not new work —
-/// and must not mark the view running (item 3). Turn ids accumulate one per
-/// turn; past this many the set resets rather than growing without bound.
+/// A runtime keeps the most recent distinct turn ids in arrival order.
 const MAX_COMPLETED_TURNS: usize = 1024;
+
+#[derive(Default)]
+struct RecentTurns<V> {
+    entries: HashMap<String, V>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl<V> RecentTurns<V> {
+    fn insert(&mut self, id: String, value: V) {
+        if let Some(previous) = self.entries.get_mut(&id) {
+            *previous = value;
+            return;
+        }
+        if self.order.len() == MAX_COMPLETED_TURNS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.order.push_back(id.clone());
+        self.entries.insert(id, value);
+    }
+
+    fn get(&self, id: &str) -> Option<&V> {
+        self.entries.get(id)
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.entries.contains_key(id)
+    }
+}
 
 /// Why a queued row is being unqueued, which decides what happens to its text
 /// when `turn/unqueued` lands.
@@ -2190,7 +2217,7 @@ impl SessionRuntime {
         });
         for turn in &turns {
             if let aui_protocol::Turn::Assistant { id, meta, .. } = turn {
-                self.completed_turns.insert(id.clone());
+                self.completed_turns.insert(id.clone(), ());
                 if crate::providers::claude_code_is_model_id(&meta.model) || (!meta.model.is_empty() && self.provider_kind() != ProviderId::ClaudeCode) {
                     self.history_model = Some(meta.model.clone());
                 }

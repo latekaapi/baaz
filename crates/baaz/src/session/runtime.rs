@@ -92,7 +92,7 @@ pub struct SessionRuntime {
     pub(super) running: Option<Running>,
     /// Turn ids this view already saw complete. A `turn/started` for one of
     /// them is the re-attach replay, not new work, and never marks running.
-    pub(super) completed_turns: HashSet<String>,
+    pub(super) completed_turns: RecentTurns<()>,
     /// docs/90 1.4 (F-073, F-019): a provider turn a mid-turn steer split,
     /// by the provider's turn id: each later part's block offset in that
     /// turn and the id it draws under. See `lane::split_steers`.
@@ -102,7 +102,7 @@ pub struct SessionRuntime {
     /// CLI names the turn). Everything keyed by an ack's id resolves
     /// through [`SessionRuntime::streamed_turn_id`]. Bounded like
     /// `completed_turns`.
-    pub(super) turn_aliases: HashMap<String, String>,
+    pub(super) turn_aliases: RecentTurns<String>,
     /// A `turn/start` is in flight and no `turn/started` has arrived yet.
     pub(super) submitting: bool,
     /// Optimistic user turns folded at send, oldest first, waiting on the
@@ -553,9 +553,9 @@ impl SessionRuntime {
             sent_quote_spans: HashMap::new(),
             last_tick_secs: None,
             running: None,
-            completed_turns: HashSet::new(),
+            completed_turns: RecentTurns::default(),
             steer_splits: HashMap::new(),
-            turn_aliases: HashMap::new(),
+            turn_aliases: RecentTurns::default(),
             submitting: false,
             pending_optimistic: Vec::new(),
             held: Vec::new(),
