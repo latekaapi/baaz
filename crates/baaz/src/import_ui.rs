@@ -997,7 +997,7 @@ impl ImportSheetView {
             let waiting = div()
                 .px(px(SHEET_PAD_X))
                 .pt(px(scale::SP_4))
-                .role_in(TextRole::Caption, cx)
+                .text_role(TextRole::Caption, cx)
                 .text_color(p.fg_muted)
                 .child("Looking for earlier sessions on this Mac…")
                 .into_any_element();
@@ -1014,7 +1014,7 @@ impl ImportSheetView {
             div()
                 .px(px(SHEET_PAD_X))
                 .pt(px(scale::SP_4))
-                .role_in(TextRole::Caption, cx)
+                .text_role(TextRole::Caption, cx)
                 .text_color(p.fg_muted)
                 .child(format!(
                     "Earlier {} sessions, by the folder they ran in. Folders that are Baaz \
@@ -1043,7 +1043,7 @@ impl ImportSheetView {
                     .items_center()
                     .border_b_1()
                     .border_color(p.line)
-                    .role_in(TextRole::Micro, cx)
+                    .text_role(TextRole::Micro, cx)
                     .text_color(p.ink_4)
                     .child(div().flex_1().child("Folder"))
                     .child("Sessions"),
@@ -1051,11 +1051,11 @@ impl ImportSheetView {
         if listed.is_empty() {
             list = list.child(
                 div()
-                    .h(aui_tokens::Metrics::active().control)
+                    .h(cx.aui().metrics.control)
                     .px(px(scale::SP_4))
                     .flex()
                     .items_center()
-                    .role_in(TextRole::Caption, cx)
+                    .text_role(TextRole::Caption, cx)
                     .text_color(p.fg_muted)
                     .child(if choose.none_left {
                         "No earlier sessions on this Mac that are not in Baaz already."
@@ -1116,7 +1116,7 @@ impl ImportSheetView {
                 .gap(px(scale::SP_3))
                 .px(px(SHEET_PAD_X))
                 .pt(px(scale::SP_3))
-                .role_in(TextRole::Caption, cx)
+                .text_role(TextRole::Caption, cx)
                 .child(
                     checkbox("import-skip-scripted", if skip { CheckboxState::On } else { CheckboxState::Off }, false)
                         .accessibility_label(format!("Skip scripted runs, {} of them", thousands(scripted)))
@@ -1134,7 +1134,7 @@ impl ImportSheetView {
             div()
                 .px(px(SHEET_PAD_X))
                 .pt(px(scale::SP_3))
-                .role_in(TextRole::Caption, cx)
+                .text_role(TextRole::Caption, cx)
                 .text_color(p.ink_4)
                 .child(format!(
                     "They stay where they are: nothing is copied or moved, and {} keep using \
@@ -1168,7 +1168,7 @@ impl ImportSheetView {
             .px(px(SHEET_PAD_X))
             .pt(px(scale::SP_5))
             .gap(px(scale::SP_2))
-            .role_in(TextRole::Body, cx)
+            .text_role(TextRole::Body, cx)
             .role(gpui::Role::Status)
             .aria_label(format!("Importing {} of {}, {folder}", thousands(done), thousands(total)))
             .child(div().text_color(p.ink).child(format!("Importing {} of {}…", thousands(done), thousands(total))))
@@ -1187,7 +1187,7 @@ impl ImportSheetView {
         let note = div()
             .px(px(SHEET_PAD_X))
             .pt(px(scale::SP_3))
-            .role_in(TextRole::Caption, cx)
+            .text_role(TextRole::Caption, cx)
             .text_color(p.ink_4)
             .child(
                 "Reading each session\u{2019}s first prompt and words for search. You can close this; it keeps \
@@ -1213,7 +1213,7 @@ impl ImportSheetView {
             .px(px(SHEET_PAD_X))
             .pt(px(scale::SP_5))
             .gap(px(scale::SP_2))
-            .role_in(TextRole::Body, cx)
+            .text_role(TextRole::Body, cx)
             .child(div().text_color(p.ink).child(run.result.clone()));
         if unreadable > 0 {
             big = big.child(div().text_color(p.fg_muted).child(format!(
@@ -1226,7 +1226,7 @@ impl ImportSheetView {
             .px(px(SHEET_PAD_X))
             .pt(px(scale::SP_3))
             .gap(px(scale::SP_2))
-            .role_in(TextRole::Caption, cx)
+            .text_role(TextRole::Caption, cx)
             .text_color(p.ink_4);
         if unreadable > 0 {
             let toggle = Self::ask(ImportSheetEvent::ToggleUnreadable, cx);
@@ -1261,13 +1261,13 @@ impl ImportSheetView {
                     div()
                         .truncate()
                         .font_family(scale::FONT_MONO)
-                        .role_size(TextRole::Micro)
+                        .role_size(TextRole::Micro, cx)
                         .text_color(p.fg_muted)
                         .child(crate::layout::tilde_path(path)),
                 );
             }
             if unreadable > UNREADABLE_LISTED {
-                list = list.child(div().role_size(TextRole::Micro).text_color(p.ink_4).child(format!("and {} more", unreadable - UNREADABLE_LISTED)));
+                list = list.child(div().role_size(TextRole::Micro, cx).text_color(p.ink_4).child(format!("and {} more", unreadable - UNREADABLE_LISTED)));
             }
             body.push(list.into_any_element());
         }
@@ -1356,11 +1356,11 @@ fn folder_row(
     let label = if parent.is_empty() { name.to_owned() } else { format!("{name}, in {parent}") };
     let mut row = h_flex()
         .id(id.clone())
-        .h(aui_tokens::Metrics::active().control)
+        .h(cx.aui().metrics.control)
         .px(px(scale::SP_4))
         .gap(px(scale::SP_3))
         .items_center()
-        .role_in(TextRole::Caption, cx)
+        .text_role(TextRole::Caption, cx)
         .role(gpui::Role::ListItem)
         .aria_label(SharedString::from(label.clone()));
     if hairline {
@@ -1385,13 +1385,13 @@ fn folder_row(
                         .min_w_0()
                         .truncate()
                         .font_family(scale::FONT_MONO)
-                        .role_size(TextRole::Micro)
+                        .role_size(TextRole::Micro, cx)
                         .text_color(p.ink_4)
                         .child(parent.to_owned()),
                 ),
         );
     if let Some(tag) = tag {
-        row = row.child(div().flex_none().role_in(TextRole::Micro, cx).text_color(p.ink_4).child(tag));
+        row = row.child(div().flex_none().text_role(TextRole::Micro, cx).text_color(p.ink_4).child(tag));
     }
     for (provider, n) in [(ProviderId::ClaudeCode, counts.0), (ProviderId::Codex, counts.1)] {
         if n == 0 {
@@ -1429,7 +1429,7 @@ pub(crate) fn card_line_row(
         .py(px(CARD_PAD_Y))
         .text_color(p.fg_muted)
         .child(icon(IconName::Clock).size(px(scale::ICON_SM)).color(p.fg_muted))
-        .child(div().flex_1().min_w_0().role_in(TextRole::Caption, cx).child(line.text.clone()));
+        .child(div().flex_1().min_w_0().text_role(TextRole::Caption, cx).child(line.text.clone()));
     if let Some(label) = line.button {
         let mut btn = button(SharedString::from(format!("import-card-open-{provider}")), label)
             .size(ButtonSize::Row)

@@ -109,7 +109,7 @@ pub(crate) fn folder_step(
         .aria_label("Drop a folder here to work in it")
         .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(p.accent_ring))
         .child(icon(IconName::Folder).size(px(scale::ICON_DEFAULT)).color(p.fg_muted))
-        .child(div().text_role(TextRole::Body).text_color(p.fg_muted).child("Drop a folder here"));
+        .child(div().text_role(TextRole::Body, cx).text_color(p.fg_muted).child("Drop a folder here"));
     v_flex()
         .id("first-run-folder")
         .size_full()
@@ -133,10 +133,10 @@ pub(crate) fn folder_step(
                 .child(
                     v_flex()
                         .gap(px(scale::SP_2))
-                        .child(div().text_role(TextRole::Title).text_color(p.ink).child("Where will you work?"))
+                        .child(div().text_role(TextRole::Title, cx).text_color(p.ink).child("Where will you work?"))
                         .child(
                             div()
-                                .text_role(TextRole::Body)
+                                .text_role(TextRole::Body, cx)
                                 .text_color(p.fg_muted)
                                 .child("Pick the folder of a project. Its sessions, changes and files stay together, and the agent works in it."),
                         ),
@@ -161,7 +161,7 @@ pub(crate) fn folder_step(
                                 .on_click(choose),
                         ),
                 )
-                .child(div().text_role(TextRole::Caption).text_color(p.fg_muted).child(skip_line)),
+                .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(skip_line)),
         )
         .into_any_element()
 }
@@ -212,9 +212,9 @@ pub(crate) fn regions_strip(dismiss: impl Fn(&gpui::ClickEvent, &mut Window, &mu
                         .gap(px(scale::SP_3))
                         .items_center()
                         .child(icon(region.glyph).size(px(scale::ICON_SM)).color(p.fg_muted))
-                        .child(div().text_role(TextRole::Body).text_color(p.ink).child(region.name)),
+                        .child(div().text_role(TextRole::Body, cx).text_color(p.ink).child(region.name)),
                 )
-                .child(div().text_role(TextRole::Caption).text_color(p.fg_muted).child(region.holds)),
+                .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(region.holds)),
         );
     }
     h_flex()
@@ -275,7 +275,7 @@ pub(crate) fn default_browser_strip(answer: impl Fn(bool, &mut Window, &mut App)
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .ui(TextRole::Body)
+                .ui(TextRole::Body, cx)
                 .text_color(p.ink)
                 .role(gpui::Role::Label)
                 .aria_label(OFFER_TEXT)

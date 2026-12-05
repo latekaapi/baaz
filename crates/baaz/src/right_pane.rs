@@ -1420,8 +1420,8 @@ impl RightPane {
         let header = aui::workbench::pane_subheader(cx)
             .px(px(scale::SP_3))
             .gap(px(scale::SP_2))
-            .child(gpui::div().flex_1().min_w(px(0.0)).truncate().text_role(TextRole::Body).text_color(p.ink).child(title))
-            .child(gpui::div().flex_none().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(format!("{provider} · {mode_word}")))
+            .child(gpui::div().flex_1().min_w(px(0.0)).truncate().text_role(TextRole::Body, cx).text_color(p.ink).child(title))
+            .child(gpui::div().flex_none().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(format!("{provider} · {mode_word}")))
             .child(centre)
             .child(maximise)
             .child(close);

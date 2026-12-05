@@ -1333,10 +1333,10 @@ impl SettingsPage {
         ));
         for (index, crumb) in crumbs.iter().enumerate() {
             if index > 0 {
-                trail = trail.child(div().flex_none().role_in(TextRole::Body, cx).text_color(p.ink_4).child("/"));
+                trail = trail.child(div().flex_none().text_role(TextRole::Body, cx).text_color(p.ink_4).child("/"));
             }
             let last = index + 1 == crumbs.len();
-            let crumb_el = div().flex_none().role_in(TextRole::Body, cx).text_color(if last { p.ink } else { p.fg_muted }).child(crumb.clone());
+            let crumb_el = div().flex_none().text_role(TextRole::Body, cx).text_color(if last { p.ink } else { p.fg_muted }).child(crumb.clone());
             // Every crumb but the page itself is a link to its page (owner,
             // 2026-10-29: the crumbs looked clickable and were not).
             let crumb_el = match settings_crumb_target(&self.state.section, index) {
@@ -1447,7 +1447,7 @@ impl SettingsPage {
                                 div()
                                     .id("settings-h1")
                                     .flex_none()
-                                    .role_in(TextRole::Title, cx)
+                                    .text_role(TextRole::Title, cx)
                                     .text_color(p.ink)
                                     .role(gpui::Role::Heading)
                                     .aria_label(format!("Settings page, {title}"))
@@ -1456,7 +1456,7 @@ impl SettingsPage {
                             .child(
                                 div()
                                     .flex_none()
-                                    .role_in(TextRole::Body, cx)
+                                    .text_role(TextRole::Body, cx)
                                     .text_color(p.fg_muted)
                                     .child(blurb.to_string()),
                             ),
@@ -1512,7 +1512,7 @@ impl SettingsPage {
                 gpui_kit::component::input::Textarea::new(&self.branch_prefix)
                     .appearance(false)
                     .bordered(false)
-                    .role_size(TextRole::Body)
+                    .role_size(TextRole::Body, cx)
                     .h_auto()
                     .whitespace_nowrap()
                     .into_any_element(),
@@ -2432,7 +2432,7 @@ impl SettingsPage {
                     .child(
                         div()
                             .flex_1()
-                            .role_in(TextRole::Caption, cx)
+                            .text_role(TextRole::Caption, cx)
                             .text_color(p.fg_muted)
                             .child("Signing a CLI out signs it out on this Mac.".to_string()),
                     )
@@ -2552,7 +2552,7 @@ impl SettingsPage {
                     gpui_kit::component::input::Textarea::new(&self.search)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Body)
+                        .role_size(TextRole::Body, cx)
                         .h_auto()
                         .whitespace_nowrap()
                         .into_any_element(),
@@ -2632,7 +2632,7 @@ impl SettingsPage {
                 .control(
                     div()
                         .id("settings-reserved-keys")
-                        .role_in(TextRole::Caption, cx)
+                        .text_role(TextRole::Caption, cx)
                         .text_color(p.ink)
                         .role(gpui::Role::Label)
                         .aria_label(format!("Reserved terminal keys, {}", shown.join(", ")))
@@ -2725,7 +2725,7 @@ impl SettingsPage {
                     div()
                         .id("settings-archived-empty")
                         .w_full()
-                        .role_in(TextRole::Body, cx)
+                        .text_role(TextRole::Body, cx)
                         .text_color(p.fg_muted)
                         .role(gpui::Role::Label)
                         .aria_label("No archived sessions")

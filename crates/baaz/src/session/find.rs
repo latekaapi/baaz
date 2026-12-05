@@ -628,7 +628,7 @@ impl SessionView {
                 div()
                     .id("transcript-find-count")
                     .flex_none()
-                    .ui(TextRole::Caption)
+                    .ui(TextRole::Caption, cx)
                     .text_color(p.fg_muted)
                     .role(gpui::Role::Label)
                     .aria_label(count_ax)

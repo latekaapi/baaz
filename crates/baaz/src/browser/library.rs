@@ -271,8 +271,8 @@ impl LibraryPage {
                         .min_w(px(0.0))
                         .px(px(scale::SP_2))
                         .py(px(scale::SP_1))
-                        .child(div().truncate().ui(TextRole::Body).text_color(p.ink).child(title.clone()))
-                        .child(div().truncate().ui(TextRole::Caption).text_color(p.fg_muted).child(crate::browser::toolbar::display_url(&mark.url))),
+                        .child(div().truncate().ui(TextRole::Body, cx).text_color(p.ink).child(title.clone()))
+                        .child(div().truncate().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(crate::browser::toolbar::display_url(&mark.url))),
                 )
                 .role("link")
                 .label(format!("Open {title}"))
@@ -365,7 +365,7 @@ impl LibraryPage {
                 .w_full()
                 .role(gpui::Role::Group)
                 .aria_label(day.clone())
-                .child(div().pb(px(scale::SP_2)).ui(TextRole::Caption).text_color(p.fg_muted).child(day));
+                .child(div().pb(px(scale::SP_2)).ui(TextRole::Caption, cx).text_color(p.fg_muted).child(day));
             for (index, visit) in visits.into_iter().enumerate() {
                 let title = if visit.title.is_empty() { visit.url.clone() } else { visit.title.clone() };
                 let url = visit.url.clone();
@@ -384,7 +384,7 @@ impl LibraryPage {
                         .gap(px(scale::SP_3))
                         .border_b_1()
                         .border_color(p.line)
-                        .child(div().flex_none().w(px(scale::SP_7 * 1.5)).ui(TextRole::Caption).text_color(p.fg_muted).child(local_time(visit.last_ms, "%H:%M")))
+                        .child(div().flex_none().w(px(scale::SP_7 * 1.5)).ui(TextRole::Caption, cx).text_color(p.fg_muted).child(local_time(visit.last_ms, "%H:%M")))
                         .child(div().flex_1().min_w(px(0.0)).child(
                             aui::interact::interactive(
                                 SharedString::from(format!("library-visit-{key}")),
@@ -393,8 +393,8 @@ impl LibraryPage {
                                     .min_w(px(0.0))
                                     .px(px(scale::SP_2))
                                     .py(px(scale::SP_1))
-                                    .child(div().truncate().ui(TextRole::Body).text_color(p.ink).child(title.clone()))
-                                    .child(div().truncate().ui(TextRole::Caption).text_color(p.fg_muted).child(crate::browser::toolbar::display_url(&visit.url))),
+                                    .child(div().truncate().ui(TextRole::Body, cx).text_color(p.ink).child(title.clone()))
+                                    .child(div().truncate().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(crate::browser::toolbar::display_url(&visit.url))),
                             )
                             .role("link")
                             .label(format!("Open {title}"))
@@ -436,7 +436,7 @@ fn local_time(ms: u64, format: &str) -> String {
 
 fn empty_line(text: &'static str, cx: &App) -> AnyElement {
     let p = cx.aui().colors;
-    div().py(px(scale::SP_5)).ui(TextRole::Body).text_color(p.fg_muted).child(text).into_any_element()
+    div().py(px(scale::SP_5)).ui(TextRole::Body, cx).text_color(p.fg_muted).child(text).into_any_element()
 }
 
 impl Render for LibraryPage {
@@ -513,7 +513,7 @@ impl Render for LibraryPage {
                                         .flex_1()
                                         .min_w(px(0.0))
                                         .truncate()
-                                        .ui(TextRole::Title)
+                                        .ui(TextRole::Title, cx)
                                         .text_color(p.ink)
                                         .role(gpui::Role::Heading)
                                         .aria_label(heading.clone())

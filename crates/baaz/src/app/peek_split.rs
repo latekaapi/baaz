@@ -225,7 +225,7 @@ impl Harness {
                                 .border_1()
                                 .border_color(p.line_strong)
                                 .shadow(p.floating_shadow())
-                                .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(caption))
+                                .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(caption))
                                 .child(
                                     div()
                                         .id("browse-peek-to-tab")
@@ -236,7 +236,7 @@ impl Harness {
                                         .cursor_pointer()
                                         .role(gpui::Role::Button)
                                         .aria_label("Open Peek as a tab")
-                                        .text_role(TextRole::Caption)
+                                        .text_role(TextRole::Caption, cx)
                                         .text_color(p.fg)
                                         .child("Open as tab")
                                         .on_click(to_tab),

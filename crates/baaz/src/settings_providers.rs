@@ -25,7 +25,7 @@ use aui_tokens::TextRole;
 use aui::overlay::{SettingsRow, SettingsSection};
 use aui::screens::{ProviderAction, ProviderActionDef, ProviderCardData, ProviderIntent, StatusLine};
 use aui_tokens::{scale, ActiveAui, AuiStyled};
-use gpui::{prelude::*, px, AnyElement, Context, SharedString, Window};
+use gpui::{prelude::*, px, AnyElement, App, Context, SharedString, Window};
 use aui::util::{h_flex, v_flex};
 
 use crate::app::Harness;
@@ -492,11 +492,11 @@ impl SettingsPage {
     /// or removes a server in a CLI's own files.
     pub(crate) fn settings_mcp_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
-        let state_word = |key: String, word: &'static str, label: String| {
+        let state_word = |key: String, word: &'static str, label: String, cx: &App| {
             gpui::div()
                 .id(SharedString::from(format!("settings-mcp-state-{key}")))
                 .flex_none()
-                .ui(TextRole::Caption)
+                .ui(TextRole::Caption, cx)
                 .text_color(p.fg_muted)
                 .role(gpui::Role::Label)
                 .aria_label(label)
@@ -512,7 +512,7 @@ impl SettingsPage {
             rows.push(
                 settings_row(BAAZ_MCP_SERVER)
                     .description("Baaz's terminal and browser tools. Every session has them.")
-                    .control(state_word(format!("{}-baaz", id.as_str()), "Always on", format!("baaz server, {}: always on", id.label())))
+                    .control(state_word(format!("{}-baaz", id.as_str()), "Always on", format!("baaz server, {}: always on", id.label()), cx))
                     .into_any_element(),
             );
             if any_added {
@@ -524,7 +524,7 @@ impl SettingsPage {
                 rows.push(
                     settings_row("Added in Baaz")
                         .description(detail)
-                        .control(state_word(format!("{}-added", id.as_str()), word, format!("Servers added in Baaz, {}: {}", id.label(), word.to_lowercase())))
+                        .control(state_word(format!("{}-added", id.as_str()), word, format!("Servers added in Baaz, {}: {}", id.label(), word.to_lowercase()), cx))
                         .into_any_element(),
                 );
             }
@@ -546,6 +546,7 @@ impl SettingsPage {
                             format!("{}-{}", id.as_str(), entry.name),
                             word,
                             format!("{kind} {}, {}: {}", entry.name, id.label(), word.to_lowercase()),
+                            cx,
                         ));
                     }
                     rows.push(row.into_any_element());
@@ -605,9 +606,9 @@ impl SettingsPage {
         let go = cx.listener(|_: &mut Self, _: &(), _, cx| cx.emit(crate::settings::SettingsEvent::MigrateSessions));
         let toggle = cx.listener(|this: &mut Self, _: &(), _, cx| this.toggle_migration_paths(cx));
         let mut text = v_flex().flex_1().min_w_0().child(
-            gpui::div().text_color(p.ink).ui(TextRole::Body).semibold().child(SharedString::from(title)),
+            gpui::div().text_color(p.ink).ui(TextRole::Body, cx).semibold().child(SharedString::from(title)),
         ).child(
-            gpui::div().text_color(p.fg_muted).ui(TextRole::Caption).child(crate::session_migration::row_caption()),
+            gpui::div().text_color(p.fg_muted).ui(TextRole::Caption, cx).child(crate::session_migration::row_caption()),
         );
         if self.migration_paths_expanded {
             let mut list = v_flex().gap(px(scale::SP_1)).pt(px(scale::SP_1));
@@ -615,7 +616,7 @@ impl SettingsPage {
                 list = list.child(
                     gpui::div()
                         .text_color(p.fg_muted)
-                        .ui(TextRole::Caption)
+                        .ui(TextRole::Caption, cx)
                         .child(SharedString::from(path)),
                 );
             }

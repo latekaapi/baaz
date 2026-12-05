@@ -982,6 +982,7 @@ impl Harness {
             cx.aui().colors,
             self.rename.focus_handle(cx).is_focused(window),
             cx.entity().downgrade(),
+            cx,
         )
     }
 
@@ -996,6 +997,7 @@ impl Harness {
         p: Palette,
         focused: bool,
         baaz: WeakEntity<Self>,
+        cx: &App,
     ) -> AnyElement {
         div()
             .w_full()
@@ -1022,7 +1024,7 @@ impl Harness {
                     // wrapper is the fixed box that keeps the row's height;
                     // the editor centres in it and may overhang the border by
                     // a pixel or two of line box, which draws nothing.
-                    .child(dense_field(rename).h_auto().whitespace_nowrap().overflow_x_hidden()),
+                    .child(dense_field(rename, cx).h_auto().whitespace_nowrap().overflow_x_hidden()),
             )
             .into_any_element()
     }

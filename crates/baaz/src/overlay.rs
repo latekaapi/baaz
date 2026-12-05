@@ -1569,14 +1569,14 @@ impl Harness {
         separator.a *= 0.6;
         let inset = metrics.item_px / 2.0;
         let label = |text: &'static str, cx: &App| {
-            div().h(metrics.control_md).px(metrics.item_px).flex().items_center().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(text)
+            div().h(metrics.control_md).px(metrics.item_px).flex().items_center().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(text)
         };
         let field = |name: &'static str, value: String, cx: &App| {
             v_flex()
                 .px(metrics.item_px)
                 .py(gpui::px(scale::SP_1))
-                .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(name))
-                .child(div().text_role(TextRole::Body).text_color(p.fg).child(value))
+                .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(name))
+                .child(div().text_role(TextRole::Body, cx).text_color(p.fg).child(value))
         };
         let (headline, detail) = if secure {
             ("Connection is secure", "Information you send to this site, like passwords or card numbers, stays private.")
@@ -1594,7 +1594,7 @@ impl Harness {
                     .px(metrics.item_px)
                     .pt(metrics.item_px)
                     .pb(gpui::px(scale::SP_1))
-                    .text_role(TextRole::Body)
+                    .text_role(TextRole::Body, cx)
                     .semibold()
                     .text_color(p.fg)
                     .truncate()
@@ -1611,13 +1611,13 @@ impl Harness {
                         v_flex()
                             .flex_1()
                             .min_w(gpui::px(0.0))
-                            .child(div().text_role(TextRole::Body).text_color(if secure { p.fg } else { p.danger }).child(headline))
-                            .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(detail)),
+                            .child(div().text_role(TextRole::Body, cx).text_color(if secure { p.fg } else { p.danger }).child(headline))
+                            .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(detail)),
                     ),
             );
         // docs/90 12.7: whose sign-ins this page has.
         if let Some(line) = self.shown_signins_line(cx) {
-            panel = panel.child(div().px(metrics.item_px).pb(gpui::px(scale::SP_2)).role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(line));
+            panel = panel.child(div().px(metrics.item_px).pb(gpui::px(scale::SP_2)).text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(line));
         }
         if let Some(cert) = cert {
             let date = |secs: i64| {
@@ -1642,8 +1642,8 @@ impl Harness {
                         .px(metrics.item_px)
                         .pt(gpui::px(scale::SP_1))
                         .pb(metrics.item_px)
-                        .child(div().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child("SHA-256 fingerprint"))
-                        .child(div().role_in(TextRole::Micro, cx).font_family(aui_tokens::scale::FONT_MONO).text_color(p.fg).child(cert.sha256.clone())),
+                        .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child("SHA-256 fingerprint"))
+                        .child(div().text_role(TextRole::Micro, cx).font_family(aui_tokens::scale::FONT_MONO).text_color(p.fg).child(cert.sha256.clone())),
                 );
             }
         }

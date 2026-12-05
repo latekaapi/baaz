@@ -2550,9 +2550,9 @@ impl Harness {
             .h(px(MENU_ROW_H))
             .px(metrics.item_px)
             .gap(metrics.gap)
-            .child(div().flex_1().min_w_0().truncate().text_role(TextRole::Body).child(label.to_owned()))
+            .child(div().flex_1().min_w_0().truncate().text_role(TextRole::Body, cx).child(label.to_owned()))
             // Shortcut hints: `t-micro` in `ink-4` (docs/83 §7).
-            .children(hint.map(|hint| div().flex_none().role_in(TextRole::Micro, cx).text_color(p.ink_4).child(hint.to_owned())));
+            .children(hint.map(|hint| div().flex_none().text_role(TextRole::Micro, cx).text_color(p.ink_4).child(hint.to_owned())));
         interactive(id, content).role("menuitem").label(label.to_owned()).on_click(click)
     }
 
@@ -2646,7 +2646,7 @@ impl Harness {
                     div()
                         .id("browse-find-count")
                         .flex_none()
-                        .ui(TextRole::Caption)
+                        .ui(TextRole::Caption, cx)
                         .text_color(p.fg_muted)
                         .role(gpui::Role::Label)
                         .aria_label(format!("{active} of {total} matches"))
@@ -2658,7 +2658,7 @@ impl Harness {
                     div()
                         .id("browse-find-count")
                         .flex_none()
-                        .ui(TextRole::Caption)
+                        .ui(TextRole::Caption, cx)
                         .text_color(p.fg_muted)
                         .role(gpui::Role::Label)
                         .aria_label("No matches yet")
@@ -2728,7 +2728,7 @@ impl Harness {
                 div()
                     .id("browse-permission-host")
                     .flex_none()
-                    .ui(TextRole::Body)
+                    .ui(TextRole::Body, cx)
                     .semibold()
                     .text_color(p.ink)
                     // The host, as the toolbar shows it (userinfo and scheme
@@ -2744,7 +2744,7 @@ impl Harness {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .ui(TextRole::Body)
+                    .ui(TextRole::Body, cx)
                     .text_color(p.ink)
                     .role(gpui::Role::Label)
                     .aria_label(sentence.clone())
@@ -2790,8 +2790,8 @@ impl Harness {
             .gap(px(scale::SP_3))
             .role(gpui::Role::Group)
             .aria_label("This page stopped")
-            .child(div().ui(TextRole::Subtitle).text_color(p.ink).child("This page stopped"))
-            .child(div().ui(TextRole::Caption).text_color(p.fg_muted).child(reason))
+            .child(div().ui(TextRole::Subtitle, cx).text_color(p.ink).child("This page stopped"))
+            .child(div().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(reason))
             .child(reload)
             .into_any_element()
     }
@@ -2813,7 +2813,7 @@ impl Harness {
         if downloads.is_empty() {
             // R4: the button is always in the footer; an empty list says so.
             menu = menu.child(
-                div().w_full().px(cx.aui().metrics.item_px).py(px(scale::SP_2)).ui(TextRole::Body).text_color(p.fg_muted).child("No downloads yet."),
+                div().w_full().px(cx.aui().metrics.item_px).py(px(scale::SP_2)).ui(TextRole::Body, cx).text_color(p.fg_muted).child("No downloads yet."),
             );
             let folder = self.browse_menu_row(
                 "browse-downloads-folder",
@@ -2853,14 +2853,14 @@ impl Harness {
                     div()
                         .w_full()
                         .truncate()
-                        .ui(TextRole::Body)
+                        .ui(TextRole::Body, cx)
                         .text_color(p.ink)
                         .child(download.file_name.clone()),
                 )
                 .child(
                     div()
                         .id(("browse-download-line", id))
-                        .ui(TextRole::Micro)
+                        .ui(TextRole::Micro, cx)
                         .text_color(p.fg_muted)
                         .role(gpui::Role::Label)
                         .aria_label(detail.clone())
@@ -3008,7 +3008,7 @@ impl Harness {
             .items_center()
             .gap(px(scale::SP_3))
             .text_color(p.ink)
-            .ui(TextRole::Body)
+            .ui(TextRole::Body, cx)
             .semibold();
         // A project rename (from the project menu) swaps the lead for the
         // same dense field the sidebar row uses; the commit path is the
@@ -3413,7 +3413,7 @@ impl Harness {
                     .child(
                         div()
                             .w_full()
-                            .ui(TextRole::Caption)
+                            .ui(TextRole::Caption, cx)
                             .text_color(p.fg_muted)
                             .child("Loading history…"),
                     ),
@@ -3632,11 +3632,11 @@ impl Harness {
                     .shadow(p.floating_shadow())
                     // FF's composer text: subtitle 14/20 at weight 400 (our
                     // Subtitle role carries the semibold heading weight).
-                    .text_role(TextRole::Subtitle)
+                    .text_role(TextRole::Subtitle, cx)
                     .font_weight(gpui::FontWeight::NORMAL),
             )
         };
-        let asks = div().flex_none().role_in(TextRole::Micro, cx).text_color(p.fg_muted).child("⌘↵ asks");
+        let asks = div().flex_none().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child("⌘↵ asks");
         let field: AnyElement = if editing {
             shell(true).child(lit(true)).child(div().flex_1().min_w_0().child(self.browse_address_input(window, cx))).child(asks).into_any_element()
         } else {
@@ -3671,7 +3671,7 @@ impl Harness {
                         .px(metrics.item_px)
                         .flex()
                         .items_center()
-                        .role_in(TextRole::Caption, cx)
+                        .text_role(TextRole::Caption, cx)
                         .text_color(p.fg_muted)
                         .child("Pick up where you left off"),
                 );
@@ -3716,7 +3716,7 @@ impl Harness {
                                 .items_center()
                                 .justify_center()
                                 .bg(p.surface(4))
-                                .role_in(TextRole::Micro, cx)
+                                .text_role(TextRole::Micro, cx)
                                 .semibold()
                                 .text_color(p.fg_muted)
                                 // The title's own letter: `tab_initial` reads an
@@ -3734,9 +3734,9 @@ impl Harness {
                         .items_center()
                         .text_color(if lit { p.fg } else { p.fg_muted })
                         .child(div().flex_none().size(metrics.icon).flex().items_center().justify_center().child(lead))
-                        .child(div().flex_shrink(1.0).min_w_0().truncate().text_role(TextRole::Body).child(row.title.clone()))
+                        .child(div().flex_shrink(1.0).min_w_0().truncate().text_role(TextRole::Body, cx).child(row.title.clone()))
                         .child(div().flex_1())
-                        .child(div().flex_none().pl(px(scale::SP_4)).role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(row.detail.clone())),
+                        .child(div().flex_none().pl(px(scale::SP_4)).text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(row.detail.clone())),
                 );
                 let (verb, key) = match &target {
                     crate::browser::PickupTarget::Tab(_) => ("Open", "browse-pickup"),
@@ -3900,7 +3900,7 @@ impl Harness {
             if let Some(header) = header {
                 rows_list = rows_list.item_static(
                     Self::OMNI_HEADER_BASE + index,
-                    div().h(metrics.control_md).px(metrics.item_px).flex().items_center().role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(header),
+                    div().h(metrics.control_md).px(metrics.item_px).flex().items_center().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(header),
                 );
             }
             last_kind = Some(row.suggestion.kind);
@@ -3917,18 +3917,18 @@ impl Harness {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_role(TextRole::Body)
+                        .text_role(TextRole::Body, cx)
                         .text_color(if lit { p.fg } else { p.fg_muted })
                         .child(row.suggestion.title.clone()),
                 );
             // A history row's address, or the line its words matched (R4).
             if let Some(detail) = row.suggestion.detail.clone() {
                 item = item.child(
-                    div().flex_shrink(1.0).min_w_0().max_w(gpui::relative(0.5)).truncate().role_in(TextRole::Micro, cx).text_color(p.fg_muted).child(detail),
+                    div().flex_shrink(1.0).min_w_0().max_w(gpui::relative(0.5)).truncate().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child(detail),
                 );
             }
             if !row.suggestion.hint.is_empty() {
-                item = item.child(div().flex_none().role_in(TextRole::Micro, cx).text_color(p.fg_muted).child(row.suggestion.hint.clone()));
+                item = item.child(div().flex_none().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child(row.suggestion.hint.clone()));
             }
             rows_list = rows_list.item(
                 index,
@@ -3959,7 +3959,7 @@ impl Harness {
             .aria_label("Browse, no tabs")
             .child(
                 div()
-                    .ui(TextRole::Caption)
+                    .ui(TextRole::Caption, cx)
                     .text_color(p.fg_muted)
                     .child("No tabs — ⌘T for a new tab"),
             )
@@ -4585,9 +4585,9 @@ impl Harness {
             .px(px(scale::SP_7))
             // The empty-state type (docs/83 §7): title Subtitle, the
             // sentence Body `fg-muted`, any detail Caption.
-            .child(div().text_role(aui_tokens::TextRole::Subtitle).text_color(p.ink).child(title))
-            .child(div().text_role(aui_tokens::TextRole::Body).text_color(p.fg_muted).child(sentence))
-            .children(detail.map(|detail| div().text_role(aui_tokens::TextRole::Caption).text_color(p.fg_muted).child(detail)));
+            .child(div().text_role(aui_tokens::TextRole::Subtitle, cx).text_color(p.ink).child(title))
+            .child(div().text_role(aui_tokens::TextRole::Body, cx).text_color(p.fg_muted).child(sentence))
+            .children(detail.map(|detail| div().text_role(aui_tokens::TextRole::Caption, cx).text_color(p.fg_muted).child(detail)));
         if !failure.stderr_excerpt.is_empty() {
             // The child's own last words, verbatim and at most twelve
             // lines: what a person (or a bug report) needs to tell a
@@ -4606,7 +4606,7 @@ impl Harness {
                     // §1 rule 3), as the dialog's detail block (2.8).
                     .rounded(px(scale::R_SM))
                     .bg(p.surface_3)
-                    .mono(TextRole::Caption)
+                    .mono(TextRole::Caption, cx)
                     .text_color(p.fg_muted)
                     .child(failure.stderr_excerpt.join("\n")),
             );
@@ -4661,10 +4661,10 @@ impl Harness {
                 .pb(px(HERO_LIFT))
                 .on_drop(drop)
                 .child(crate::mascot::boot_mascot(window, cx))
-                .child(div().text_role(aui_tokens::TextRole::Title).text_color(p.ink).child("Ready when you are"))
+                .child(div().text_role(aui_tokens::TextRole::Title, cx).text_color(p.ink).child("Ready when you are"))
                 .child(
                     div()
-                        .text_role(aui_tokens::TextRole::Body)
+                        .text_role(aui_tokens::TextRole::Body, cx)
                         .text_color(p.fg_muted)
                         .child("Start a session now, or add a project folder to work in."),
                 )
@@ -4687,10 +4687,10 @@ impl Harness {
             .gap(px(scale::SP_3))
             .pb(px(HERO_LIFT))
             .child(crate::mascot::empty_mascot(window, cx))
-            .child(div().text_role(aui_tokens::TextRole::Subtitle).text_color(p.ink).child(self.workspace_name(cx)))
+            .child(div().text_role(aui_tokens::TextRole::Subtitle, cx).text_color(p.ink).child(self.workspace_name(cx)))
             .child(
                 div()
-                    .text_role(aui_tokens::TextRole::Body)
+                    .text_role(aui_tokens::TextRole::Body, cx)
                     .text_color(p.fg_muted)
                     // A list still loading is not an empty one (docs/90 F-400).
                     .child(if self.visible_sessions(cx).is_empty() && !self.session_list.read(cx).loading() {

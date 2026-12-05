@@ -26,7 +26,7 @@ use aui::workbench::{
 use aui_icons::IconName;
 use aui::util::{h_flex, v_flex, ElementExt as _};
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, IntoElement, Pixels, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, IntoElement, Pixels, ScrollHandle, SharedString, Window};
 use gpui_kit::base::input::{InputState, TextareaState};
 use gpui_kit::component::input::Textarea;
 
@@ -1757,7 +1757,7 @@ pub(crate) fn changes_screen(
             let target = crate::right_quote::diff_target(&root_buf, &change.path);
             let held = cache.line_select.range_for(&target);
             let geometry = cache.line_select.geometry.clone();
-            let body = move || -> AnyElement {
+            let body = move |cx: &App| -> AnyElement {
                 match diff {
                     Some(diff) => {
                         let d: Arc<Diff> = diff.clone();
@@ -1780,7 +1780,7 @@ pub(crate) fn changes_screen(
                         if notes.is_empty() {
                             diff_el
                         } else {
-                            div().flex().flex_col().w_full().child(diff_el).child(comment_block(&path, &notes, note_line, note_fg, muted)).into_any_element()
+                            div().flex().flex_col().w_full().child(diff_el).child(comment_block(&path, &notes, note_line, note_fg, muted, cx)).into_any_element()
                         }
                     }
                     // Live 2026-10-19: a binary file opened onto an empty box.
@@ -1789,7 +1789,7 @@ pub(crate) fn changes_screen(
                         .px(px(scale::SP_6))
                         .flex()
                         .items_center()
-                        .text_role(TextRole::Body)
+                        .text_role(TextRole::Body, cx)
                         .text_color(muted)
                         .child("Binary file — no text diff.")
                         .into_any_element(),
@@ -1930,7 +1930,7 @@ fn scope_row(root: &Path, labels: Vec<SharedString>, choices: Vec<crate::right_s
     h_flex()
         .id("right-changes-scope")
         .flex_none()
-        .h(aui_tokens::Metrics::active().control)
+        .h(cx.aui().metrics.control)
         .px(px(LIST_INSET))
         .items_center()
         .child(aui::data::tabs("right-changes-scope-tabs", "Changes scope", labels, active).on_select(move |ix, window, cx| pick(&ix, window, cx)))
@@ -1946,7 +1946,7 @@ fn tick_slot(tick: impl IntoElement) -> gpui::Div {
 fn loading_body(cx: &Context<RightPane>) -> gpui::Div {
     v_flex().pt(px(scale::SP_2)).px(px(LIST_INSET)).child(changes_caption("right-changes-loading-cap", "This session", None, true, cx)).children(SKELETON_WIDTHS.iter().map(|w| {
         h_flex()
-            .h(aui_tokens::Metrics::active().control)
+            .h(cx.aui().metrics.control)
             .gap(px(scale::SP_3))
             .pl(px(scale::SP_6))
             .pr(px(scale::SP_3))
@@ -1992,7 +1992,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
                         .on_action(cx.listener(move |this, _: &crate::app::CommitMessage, _, cx| this.commit_changes(&r1, cx)))
                         .on_mouse_down_out(cx.listener(move |this, _, _, cx| this.settle_commit_message(&r2, cx)))
                         .key_context("CommitMessage")
-                        .child(Textarea::new(&editor).appearance(false).bordered(false).role_size(TextRole::Body).line_height(px(EDITOR_LH)))
+                        .child(Textarea::new(&editor).appearance(false).bordered(false).role_size(TextRole::Body, cx).line_height(px(EDITOR_LH)))
                         .into_any_element()
                 }
                 None => {
@@ -2171,7 +2171,7 @@ fn amend_row(on: bool, root: &Path, cx: &mut Context<RightPane>) -> AnyElement {
         .px(px(scale::SP_2))
         .gap(px(scale::SP_3))
         .items_center()
-        .text_role(TextRole::Body)
+        .text_role(TextRole::Body, cx)
         .text_color(p.fg_muted)
         .child(
             checkbox("right-commit-amend", if on { CheckboxState::On } else { CheckboxState::Off }, false)
@@ -2234,7 +2234,7 @@ fn pr_form_view(ui: &ChangesUi, root: &Path, tree: &GitTree, menu: bool, window:
             "Description",
             well_input(
                 v_flex()
-                    .child(Textarea::new(&body).appearance(false).bordered(false).role_size(TextRole::Body).line_height(px(EDITOR_LH)))
+                    .child(Textarea::new(&body).appearance(false).bordered(false).role_size(TextRole::Body, cx).line_height(px(EDITOR_LH)))
                     .child(div().mt(px(scale::SP_3)).text_color(p.fg_muted).child(if drafting { "Drafting from this session…" } else { "Drafted from this session · edit freely" })),
                 150.0,
                 body_focused,
@@ -2274,7 +2274,7 @@ fn pr_form_view(ui: &ChangesUi, root: &Path, tree: &GitTree, menu: bool, window:
 /// docs/85 13.3: agents' comments on lines of `path`, under its diff: one
 /// row each, "Line N · author" over the text, a hairline at the left (flat
 /// spec: lines, not cards).
-fn comment_block(path: &str, notes: &[crate::pane_tools::LineComment], line: gpui::Hsla, fg: gpui::Hsla, muted: gpui::Hsla) -> AnyElement {
+fn comment_block(path: &str, notes: &[crate::pane_tools::LineComment], line: gpui::Hsla, fg: gpui::Hsla, muted: gpui::Hsla, cx: &App) -> AnyElement {
     let mut block = div().id(SharedString::from(format!("right-comments:{path}"))).flex().flex_col().gap(px(scale::SP_2)).px(px(scale::SP_6)).py(px(scale::SP_2));
     for note in notes {
         block = block.child(
@@ -2284,8 +2284,8 @@ fn comment_block(path: &str, notes: &[crate::pane_tools::LineComment], line: gpu
                 .pl(px(scale::SP_3))
                 .border_l_1()
                 .border_color(line)
-                .child(div().text_role(TextRole::Caption).text_color(muted).child(format!("Line {} · {}", note.line, note.author)))
-                .child(div().text_role(TextRole::Body).text_color(fg).child(note.text.clone())),
+                .child(div().text_role(TextRole::Caption, cx).text_color(muted).child(format!("Line {} · {}", note.line, note.author)))
+                .child(div().text_role(TextRole::Body, cx).text_color(fg).child(note.text.clone())),
         );
     }
     block.into_any_element()

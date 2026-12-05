@@ -120,7 +120,7 @@ pub(crate) fn tasks_body(rows: &[TaskRow], cx: &mut Context<RightPane>) -> AnyEl
             .p(px(scale::SP_4))
             .role(gpui::Role::Status)
             .aria_label(EMPTY_LINE)
-            .text_role(TextRole::Body)
+            .text_role(TextRole::Body, cx)
             .text_color(p.fg_muted)
             .child(EMPTY_LINE)
             .into_any_element();
@@ -151,7 +151,7 @@ pub(crate) fn tasks_body(rows: &[TaskRow], cx: &mut Context<RightPane>) -> AnyEl
 /// on hover), its state, its port, its duration, and Stop while it runs.
 fn task_row(row: &TaskRow, cx: &mut Context<RightPane>) -> AnyElement {
     let p = cx.aui().colors;
-    let metrics = aui_tokens::Metrics::active();
+    let metrics = cx.aui().metrics;
     let state_ink = match row.state {
         TaskState::Exited(code) if code != 0 => p.danger,
         TaskState::Running => p.fg,
@@ -177,16 +177,16 @@ fn task_row(row: &TaskRow, cx: &mut Context<RightPane>) -> AnyElement {
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .mono(TextRole::Mono)
+                .mono(TextRole::Mono, cx)
                 .text_color(p.fg)
                 .tooltip(aui::data::tip(command.clone()))
                 .child(command.clone()),
         )
-        .child(div().flex_none().text_role(TextRole::Caption).text_color(state_ink).child(row.state.label()));
+        .child(div().flex_none().text_role(TextRole::Caption, cx).text_color(state_ink).child(row.state.label()));
     if let Some(port) = row.port {
-        line = line.child(div().flex_none().mono(TextRole::Caption).text_color(p.fg_muted).child(format!(":{port}")));
+        line = line.child(div().flex_none().mono(TextRole::Caption, cx).text_color(p.fg_muted).child(format!(":{port}")));
     }
-    line = line.child(div().flex_none().mono(TextRole::Caption).text_color(p.fg_muted).child(duration_label(row.duration)));
+    line = line.child(div().flex_none().mono(TextRole::Caption, cx).text_color(p.fg_muted).child(duration_label(row.duration)));
     if row.state.running() {
         let id = row.id;
         let stop = cx.listener(move |this: &mut RightPane, _: &gpui::ClickEvent, _, cx| {

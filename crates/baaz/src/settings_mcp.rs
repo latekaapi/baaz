@@ -344,15 +344,15 @@ impl SettingsPage {
             let mut column = v_flex()
                 .w_full()
                 .gap(px(scale::SP_2))
-                .child(div().flex_none().ui(TextRole::Caption).text_color(cx.aui().colors.fg_muted).child(label))
+                .child(div().flex_none().ui(TextRole::Caption, cx).text_color(cx.aui().colors.fg_muted).child(label))
                 .child(
                     aui::data::field_frame(id, state, window, cx)
                         .flex_none()
                         .w_full()
-                        .child(Textarea::new(state).appearance(false).bordered(false).role_size(TextRole::Body).h_auto().into_any_element()),
+                        .child(Textarea::new(state).appearance(false).bordered(false).role_size(TextRole::Body, cx).h_auto().into_any_element()),
                 );
             if let Some(hint) = hint {
-                column = column.child(div().flex_none().w_full().ui(TextRole::Caption).text_color(cx.aui().colors.fg_muted).child(hint));
+                column = column.child(div().flex_none().w_full().ui(TextRole::Caption, cx).text_color(cx.aui().colors.fg_muted).child(hint));
             }
             column
         };
@@ -370,7 +370,7 @@ impl SettingsPage {
         let mut card = v_flex()
             .w_full()
             .gap(px(scale::SP_3))
-            .child(div().flex_none().role_in(TextRole::Title, cx).text_color(p.ink).child(title))
+            .child(div().flex_none().text_role(TextRole::Title, cx).text_color(p.ink).child(title))
             .child(field("settings-mcp-sheet-name", "Name", Some("Letters, digits, - and _ · how agents see its tools."), &name, window, cx))
             .child(
                 segmented("settings-mcp-sheet-kind", labels, active)
@@ -390,12 +390,12 @@ impl SettingsPage {
             div()
                 .flex_none()
                 .w_full()
-                .ui(TextRole::Caption)
+                .ui(TextRole::Caption, cx)
                 .text_color(p.fg_muted)
                 .child(format!("Values are kept in your Keychain and reach a session only as its own environment, never a file or a command line.{keep}")),
         );
         if let Some(error) = error {
-            card = card.child(div().flex_none().w_full().ui(TextRole::Body).text_color(p.warning).child(error));
+            card = card.child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.warning).child(error));
         }
         let primary = if editing { "Save" } else { "Add server" };
         card = card.child(

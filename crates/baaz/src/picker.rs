@@ -370,7 +370,7 @@ impl<D: PickerDelegate> Picker<D> {
             gpui_kit::component::input::Textarea::new(field)
                 .appearance(false)
                 .bordered(false)
-                .text_size(aui_tokens::TextRole::Subtitle.size())
+                .text_size(aui_tokens::TextRole::Subtitle.size(cx))
                 .h_auto()
                 .whitespace_nowrap()
                 .into_any_element()

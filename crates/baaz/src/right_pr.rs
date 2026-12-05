@@ -287,7 +287,7 @@ pub(crate) fn pr_detail_view(pr: &PullRequest, root: &Path, can_act: bool, _wind
 
 fn quiet_line(id: &'static str, text: &'static str, cx: &mut Context<RightPane>) -> AnyElement {
     let p = cx.aui().colors;
-    div().id(id).h(px(scale::H_MD)).px(px(scale::SP_4)).flex().items_center().text_role(TextRole::Body).text_color(p.fg_muted).child(text).into_any_element()
+    div().id(id).h(px(scale::H_MD)).px(px(scale::SP_4)).flex().items_center().text_role(TextRole::Body, cx).text_color(p.fg_muted).child(text).into_any_element()
 }
 
 /// One check: its state glyph, name and state; Send to agent when it
@@ -304,11 +304,11 @@ fn check_row(i: usize, check: &PrCheck, can_act: bool, cx: &mut Context<RightPan
         .id(SharedString::from(format!("right-pr-check-{i}")))
         .role(gpui::Role::Row)
         .aria_label(format!("{}: {}", check.name, check_word(check.state)))
-        .h(aui_tokens::Metrics::active().control)
+        .h(cx.aui().metrics.control)
         .px(px(scale::SP_3))
         .gap(px(scale::SP_3))
         .items_center()
-        .text_role(TextRole::Body)
+        .text_role(TextRole::Body, cx)
         .child(div().flex_none().child(glyph))
         .child(div().min_w(px(0.0)).flex_1().truncate().text_color(p.fg).child(check.name.clone()))
         .child(div().flex_none().text_color(if check.state == CheckState::Failing { p.danger } else { p.fg_muted }).child(check_word(check.state)));
@@ -340,7 +340,7 @@ fn comment_block(i: usize, comment: &PrComment, can_act: bool, cx: &mut Context<
         .gap(px(scale::SP_2))
         .items_center()
         .min_w(px(0.0))
-        .text_role(TextRole::Body)
+        .text_role(TextRole::Body, cx)
         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(comment.author.clone()));
     head = match &comment.kind {
         CommentKind::Line { path, line, old_side } => head.child(
@@ -348,7 +348,7 @@ fn comment_block(i: usize, comment: &PrComment, can_act: bool, cx: &mut Context<
                 .min_w(px(0.0))
                 .truncate()
                 .font_family(scale::FONT_MONO)
-                .role_size(TextRole::Caption)
+                .role_size(TextRole::Caption, cx)
                 .text_color(p.fg_muted)
                 .child(format!("{path}:{line}{}", if *old_side { " (removed)" } else { "" })),
         ),
@@ -381,7 +381,7 @@ fn comment_block(i: usize, comment: &PrComment, can_act: bool, cx: &mut Context<
         .child(head)
         .child(
             v_flex()
-                .text_role(TextRole::Body)
+                .text_role(TextRole::Body, cx)
                 .text_color(if changes { p.fg } else { p.fg_muted })
                 .children(lines.into_iter().map(|l| div().min_w(px(0.0)).truncate().child(l)))
                 .when(cut, |d| d.child(div().text_color(p.ink_4).child("…"))),

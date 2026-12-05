@@ -224,21 +224,21 @@ impl SkillsPage {
         let mut card = v_flex()
             .w_full()
             .gap(px(scale::SP_3))
-            .child(div().flex_none().role_in(TextRole::Title, cx).text_color(p.ink).child(TITLE))
+            .child(div().flex_none().text_role(TextRole::Title, cx).text_color(p.ink).child(TITLE))
             .child(
                 aui::data::field_frame("skills-link-field", &self.link, window, cx).flex_none().w_full().child(
                     Textarea::new(&self.link)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Body)
+                        .role_size(TextRole::Body, cx)
                         .h_auto()
                         .whitespace_nowrap()
                         .into_any_element(),
                 ),
             )
-            .child(div().flex_none().w_full().ui(TextRole::Caption).text_color(p.fg_muted).child(hint));
+            .child(div().flex_none().w_full().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(hint));
         if let Some(error) = error {
-            card = card.child(div().flex_none().w_full().ui(TextRole::Body).text_color(p.warning).child(error));
+            card = card.child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.warning).child(error));
         }
         let mut go = button("skills-link-read", "Continue").primary().accessibility_label("Read the link");
         go = if reading { go.disabled(true) } else { go.on_click(read) };

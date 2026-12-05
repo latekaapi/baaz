@@ -4,7 +4,7 @@
 How it counts, and why the count is complete:
 
 * Since task 2.10 the only text-sizing entry points in aui-tokens'
-  `AuiStyled` take a `TextRole` (`text_role`, `role_in`, `ui`, `mono`,
+  `AuiStyled` take a `TextRole` (`text_role`, `ui`, `mono`,
   `role_size`); the px entry points (`text_px`, `scaled`, `text_role_in`, the
   f32 `ui`/`mono`) are deleted, so the compiler rejects a literal size there.
   Every production mention of `TextRole::<Role>` is therefore a site that

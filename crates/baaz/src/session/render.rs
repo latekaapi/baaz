@@ -71,14 +71,14 @@ fn sent_row(at: usize, text: &str, cx: &gpui::App) -> AnyElement {
         .role(gpui::Role::Status)
         .aria_label(format!("Sent, not read yet: {text}"))
         .w_full()
-        .h(aui_tokens::Metrics::active().control)
+        .h(cx.aui().metrics.control)
         .gap(px(scale::SP_3))
         .px(px(scale::SP_4))
         .rounded(px(scale::SP_2))
         .border_1()
         .border_color(p.line)
         .bg(p.surface_1)
-        .ui(TextRole::Caption)
+        .ui(TextRole::Caption, cx)
         .text_color(p.ink)
         .child(div().flex_none().text_color(p.fg_muted).child("Sent, not read yet"))
         .child(div().flex_1().min_w(px(0.0)).truncate().child(text.replace('\n', " ")))
@@ -2019,7 +2019,7 @@ impl SessionView {
                     Textarea::new(&self.feedback)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Caption),
+                        .role_size(TextRole::Caption, cx),
                 )
                 .into_any_element()
         });
@@ -2031,7 +2031,7 @@ impl SessionView {
                     Textarea::new(&self.clarify)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Caption),
+                        .role_size(TextRole::Caption, cx),
                 )
                 .into_any_element()
         });
@@ -2451,7 +2451,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         );
         let mut body = v_flex().w_full().gap(px(scale::SP_2));
         if let Some(detail) = failure.kind.detail(&failure.message, &sentence, &failure.stderr_excerpt) {
-            body = body.child(div().ui(TextRole::Caption).text_color(p.fg_muted).child(detail));
+            body = body.child(div().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(detail));
         }
         if !failure.stderr_excerpt.is_empty() {
             // The child's own last words, verbatim and at most twelve lines.
@@ -2468,7 +2468,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                     .bg(p.surface_2)
                     .border_1()
                     .border_color(p.line)
-                    .mono(TextRole::Caption)
+                    .mono(TextRole::Caption, cx)
                     .text_color(p.fg_muted)
                     .child(failure.stderr_excerpt[lines..].join("\n")),
             );

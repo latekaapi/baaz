@@ -170,7 +170,7 @@ impl Render for BookmarkView {
         let all = self.folders.clone();
         let folder_name = bookmarks::folder_path(&all, folder);
         let label = |text: &'static str, cx: &gpui::App| {
-            div().px(metrics.item_px).pt(px(scale::SP_2)).pb(px(scale::SP_1)).role_in(TextRole::Caption, cx).text_color(p.fg_muted).child(text)
+            div().px(metrics.item_px).pt(px(scale::SP_2)).pb(px(scale::SP_1)).text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(text)
         };
         let field_box = |inner: gpui::AnyElement| {
             h_flex()
@@ -202,8 +202,8 @@ impl Render for BookmarkView {
                     .gap(px(scale::SP_2))
                     .items_center()
                     .child(icon(IconName::StarFill).size(metrics.icon).color(p.fg))
-                    .child(div().flex_1().text_role(TextRole::Body).semibold().text_color(p.fg).child("Bookmarked"))
-                    .child(div().role_in(TextRole::Micro, cx).text_color(p.fg_muted).child("⌘D")),
+                    .child(div().flex_1().text_role(TextRole::Body, cx).semibold().text_color(p.fg).child("Bookmarked"))
+                    .child(div().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child("⌘D")),
             )
             .child(label("Name", cx))
             .child(field_box(aui::a11y_text::a11y_text_input("bookmark-name", "Bookmark name", &name, cx).flex_1().min_w(px(0.0)).text_color(p.fg).into_any_element()))
@@ -221,7 +221,7 @@ impl Render for BookmarkView {
                             .gap(px(scale::SP_2))
                             .items_center()
                             .child(icon(IconName::Folder).size(px(13.0)).color(p.fg_muted))
-                            .child(div().flex_1().truncate().text_role(TextRole::Body).text_color(p.fg).child(folder_name))
+                            .child(div().flex_1().truncate().text_role(TextRole::Body, cx).text_color(p.fg).child(folder_name))
                             .child(icon(IconName::ChevronDown).size(px(11.0)).color(p.fg_muted))
                             .into_any_element(),
                     )),
@@ -248,7 +248,7 @@ impl Render for BookmarkView {
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("Move to {path}")))
                         .on_click(pick)
-                        .child(div().flex_1().truncate().text_role(TextRole::Body).text_color(p.fg).child(path))
+                        .child(div().flex_1().truncate().text_role(TextRole::Body, cx).text_color(p.fg).child(path))
                         .when(id == folder, |d| d.child(icon(IconName::Check).size(px(12.0)).color(p.fg))),
                 );
             }

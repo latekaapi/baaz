@@ -228,7 +228,7 @@ impl Render for ChromeImportView {
             div()
                 .px(px(SHEET_PAD_X))
                 .pt(px(scale::SP_4))
-                .role_in(TextRole::Caption, cx)
+                .text_role(TextRole::Caption, cx)
                 .text_color(p.fg_muted)
                 .child(text)
                 .into_any_element()
@@ -271,7 +271,7 @@ impl Render for ChromeImportView {
                         .control(
                             h_flex()
                                 .gap(px(scale::SP_4))
-                                .child(div().role_in(TextRole::Body, cx).text_color(p.fg_muted).child(word(n)))
+                                .child(div().text_role(TextRole::Body, cx).text_color(p.fg_muted).child(word(n)))
                                 .child(
                                     checkbox(SharedString::from(format!("{id}-box")), if on { CheckboxState::On } else { CheckboxState::Off }, false)
                                         .accessibility_label(SharedString::from(format!("{label}, {}", word(n))))
@@ -306,7 +306,7 @@ impl Render for ChromeImportView {
                     div()
                         .px(px(SHEET_PAD_X))
                         .pt(px(scale::SP_5))
-                        .role_in(TextRole::Body, cx)
+                        .text_role(TextRole::Body, cx)
                         .text_color(p.ink)
                         .child(format!(
                             "Imported {} bookmarks and {} pages of history.",

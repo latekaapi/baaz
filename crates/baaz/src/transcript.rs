@@ -2105,7 +2105,7 @@ fn fold_header_row(turn_id: &str, plan: &FoldPlan, open: bool, folds: &Folds, cx
         .w_full()
         .hover_group()
         .child(fold)
-        .child(div().absolute().top_0().right_0().h(aui::transcript::quiet_row_h()).flex().items_center().reveal_on_hover(false).child(action))
+        .child(div().absolute().top_0().right_0().h(aui::transcript::quiet_row_h(cx)).flex().items_center().reveal_on_hover(false).child(action))
         .into_any_element()
 }
 
@@ -2117,11 +2117,11 @@ pub fn undone_note(text: &str, cx: &App) -> AnyElement {
     let p = cx.aui().colors;
     div()
         .w_full()
-        .h(aui::transcript::quiet_row_h())
+        .h(aui::transcript::quiet_row_h(cx))
         .px(px(aui::transcript::QUIET_ROW_BLEED))
         .flex()
         .items_center()
-        .text_role(TextRole::Caption)
+        .text_role(TextRole::Caption, cx)
         .text_color(p.fg_muted)
         .child(text.to_owned())
         .into_any_element()
@@ -2376,7 +2376,7 @@ fn skill_load_row(id: ElementId, name: &str, folds: &Folds, cx: &mut App) -> Any
     let scope = folds.skill_scopes.get(name).cloned();
     let mut row = aui::transcript::quiet_status_row(id, aui_icons::icon(IconName::Sparkle).size(px(14.0)).color(p.fg_muted))
         .part(div().flex_none().child("Loaded skill"))
-        .part(div().flex_none().mono(TextRole::Caption).child(name.to_owned()));
+        .part(div().flex_none().mono(TextRole::Caption, cx).child(name.to_owned()));
     if let Some(scope) = scope {
         row = row.part(div().flex_none().text_color(p.ink_4).child(format!("· {scope}")));
     }
@@ -3325,8 +3325,8 @@ pub fn empty_state(provider: crate::providers::ProviderId, display: &str, cx: &m
                 .justify_center()
                 .child(aui_icons::provider_mark(provider.icon()).size(px(24.0))),
         )
-        .child(div().mt(px(12.0)).ui(TextRole::Title).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.ink).child(display.to_owned()))
-        .child(div().mt(px(6.0)).ui(TextRole::Body).text_color(p.fg_muted).child(provider.composer_placeholder()))
+        .child(div().mt(px(12.0)).ui(TextRole::Title, cx).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.ink).child(display.to_owned()))
+        .child(div().mt(px(6.0)).ui(TextRole::Body, cx).text_color(p.fg_muted).child(provider.composer_placeholder()))
         .into_any_element()
 }
 

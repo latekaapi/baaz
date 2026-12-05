@@ -158,14 +158,14 @@ pub(crate) fn track_screen(sheet: &TrackSheet, root: &Path, cx: &mut Context<Rig
         .back_label("Back to changes")
         .on_back(cx.listener(move |this, _, _, cx| this.close_track_sheet(&back, cx)))
         .into_any_element();
-    let line = |text: String| div().ui(TextRole::Body).text_color(p.fg).child(text);
-    let muted = |text: String| div().ui(TextRole::Body).text_color(p.fg_muted).child(text);
-    let heading = |text: &str| div().ui(TextRole::Caption).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.fg_muted).child(text.to_owned());
+    let line = |text: String| div().ui(TextRole::Body, cx).text_color(p.fg).child(text);
+    let muted = |text: String| div().ui(TextRole::Body, cx).text_color(p.fg_muted).child(text);
+    let heading = |text: &str| div().ui(TextRole::Caption, cx).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.fg_muted).child(text.to_owned());
     let file_row = |path: &str, size: u64| {
         h_flex()
             .gap(px(scale::SP_3))
-            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().font_family(scale::FONT_MONO).ui(TextRole::Caption).text_color(p.fg).child(path.to_owned()))
-            .child(div().flex_none().ui(TextRole::Caption).text_color(p.fg_muted).child(size_words(size)))
+            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().font_family(scale::FONT_MONO).ui(TextRole::Caption, cx).text_color(p.fg).child(path.to_owned()))
+            .child(div().flex_none().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(size_words(size)))
     };
     let mut body = v_flex().id("right-track-sheet").size_full().overflow_y_scroll().p(px(scale::SP_4)).pb(px(96.0)).gap(px(scale::SP_4));
     let (plan, making) = match sheet {
