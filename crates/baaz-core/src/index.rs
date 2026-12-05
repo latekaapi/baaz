@@ -341,20 +341,6 @@ pub fn save_saved(index: &HashMap<String, IndexEntry>) -> bool {
     true
 }
 
-/// The last saved read, or an empty map (no file yet, or one this build
-/// cannot parse — the next read rewrites it).
-pub fn load_cache(path: &std::path::Path) -> HashMap<String, IndexEntry> {
-    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
-}
-
-/// Write a read as the old `index-cache.json` did: what the tests and the
-/// perf runs use to make a pre-11.2 file (docs/85 11.2 keeps the read in
-/// baaz.db instead, [`save_saved`]).
-#[cfg(any(test, feature = "test-support"))]
-pub fn save_cache(path: &std::path::Path, index: &HashMap<String, IndexEntry>) -> bool {
-    serde_json::to_vec(index).ok().is_some_and(|bytes| crate::store::write_atomic(path, &bytes).is_ok())
-}
-
 /// Muse's `search_text` for `ids` with the `updated_at_us` it belongs to,
 /// keyed by session id; ids with no row (or no text) are absent.
 ///
@@ -519,9 +505,6 @@ mod tests {
         assert_eq!(changed["s1"].title, "Fix the parser", "a moved stamp is refetched");
         assert_eq!(changed["s2"].title, "carried over", "an unchanged stamp is carried, not read");
         assert_eq!(changed["s3"], full["s3"], "a row the cache lacks is read");
-        let cache = dir.join("cache.json");
-        save_cache(&cache, &changed);
-        assert_eq!(load_cache(&cache), changed, "the cache round-trips");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

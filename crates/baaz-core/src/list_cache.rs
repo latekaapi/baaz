@@ -15,7 +15,6 @@
 //! [`FULL_EVERY`], and whenever a filtered listing fails.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
@@ -239,22 +238,6 @@ pub fn save_saved(listing: &ListCache<ListedRow>) {
             crate::baaz_log!("db: the session list was not kept ({error})");
         }
     });
-}
-
-/// The saved copy, or `None` (no file, or one this build cannot read).
-pub fn load<R: Row>(path: &Path) -> Option<ListCache<R>> {
-    let bytes = std::fs::read(path).ok()?;
-    let cache: ListCache<R> = serde_json::from_slice(&bytes).ok()?;
-    (cache.version == VERSION).then_some(cache)
-}
-
-/// Save a copy as the old `session-list-cache.json` did: the tests' way to
-/// make a pre-11.2 file (docs/85 11.2 keeps the list in baaz.db).
-#[cfg(any(test, feature = "test-support"))]
-pub fn save<R: Row>(path: &Path, cache: &ListCache<R>) {
-    if let Ok(bytes) = serde_json::to_vec(cache) {
-        let _ = crate::store::write_atomic(path, &bytes);
-    }
 }
 
 fn parse(stamp: &str) -> Option<DateTime<Utc>> {
@@ -586,20 +569,4 @@ mod tests {
         assert_eq!(short, "short");
     }
 
-    #[test]
-    fn the_copy_round_trips_and_a_foreign_version_is_no_copy() {
-        let dir = std::env::temp_dir().join(format!("baaz-list-cache-{}", std::process::id()));
-        let path = dir.join("session-list-cache.json");
-        let mut s = server(three());
-        let copy = run(None, &mut s, NOW).save.expect("saved");
-        save(&path, &copy);
-        assert_eq!(load(&path), Some(copy.clone()));
-        let mut old = copy;
-        old.version = VERSION + 1;
-        save(&path, &old);
-        assert_eq!(load::<Session>(&path), None);
-        std::fs::write(&path, b"not json").expect("write");
-        assert_eq!(load::<Session>(&path), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

@@ -6,9 +6,7 @@
 //! what Muse's index knows of it (`index_facts`, JSON; `created_by` as a
 //! column: the made-by-another-client rule). A Muse session Baaz never held
 //! has no row: baaz.db no longer mirrors Muse's whole store (4,651 rows,
-//! 36 MB on a fresh state, F-005). `session-list-cache.json` and
-//! `index-cache.json` are no longer written: their contents live here, and
-//! the old files are imported once and removed.
+//! 36 MB on a fresh state).
 
 use std::collections::HashMap;
 
@@ -169,25 +167,6 @@ pub fn load_both(conn: &Connection) -> rusqlite::Result<ListAndIndex> {
         sessions,
     });
     Ok((listing, index))
-}
-
-/// The one-time import of the old cache files next to the database (they
-/// were caches: imported here, then removed).
-pub(crate) fn import_old_files(conn: &mut Connection, state_dir: &std::path::Path) -> rusqlite::Result<()> {
-    let list_file = state_dir.join("session-list-cache.json");
-    // Every row, as the old files held them: the upgrade adoption that
-    // runs next ([`adopt_shown`]) decides which the sidebar showed.
-    if let Some(listing) = crate::list_cache::load::<ListedRow>(&list_file) {
-        save_listing_rows(conn, &listing, true)?;
-    }
-    let index_file = state_dir.join("index-cache.json");
-    let index = crate::index::load_cache(&index_file);
-    if !index.is_empty() {
-        save_index_rows(conn, &index, true)?;
-    }
-    let _ = std::fs::remove_file(list_file);
-    let _ = std::fs::remove_file(index_file);
-    Ok(())
 }
 
 /// One listed row [`adopt_shown`] weighs: its uuid, provider key, session

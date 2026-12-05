@@ -390,10 +390,7 @@ fn a_damaged_database_after_an_unclean_exit_opens_from_its_backup() {
     );
 }
 
-/// docs/85 11.2: baaz.db is the one list source. The old list and index
-/// cache files are imported at the first open and removed; Muse rows never
-/// opened in Baaz get session rows of their own (with `created_by`); the
-/// kept list and index read back exactly as saved, in the server's order.
+/// The kept list and index read back in server order.
 #[test]
 fn the_list_and_index_live_in_the_session_table() {
     let dir = temp("listing");
@@ -406,19 +403,20 @@ fn the_list_and_index_live_in_the_session_table() {
             crate::list_cache::ListedRow { session_id: "m-1".into(), title: Some("First".into()), turn_count: 3, updated_at: "2026-11-01T00:00:00Z".into(), ..Default::default() },
         ],
     };
-    std::fs::write(dir.join("session-list-cache.json"), serde_json::to_vec(&listing).unwrap()).unwrap();
     let mut index = std::collections::HashMap::new();
     index.insert("m-1".to_owned(), crate::index::IndexEntry { title: "First".into(), created_by: Some("baaz".into()), ..Default::default() });
-    std::fs::write(dir.join("index-cache.json"), serde_json::to_vec(&index).unwrap()).unwrap();
     let path = super::path_in(&dir);
     super::as_writer(|| {
-        let mut conn = super::open_at(&path).expect("opens and imports");
-        assert!(!dir.join("session-list-cache.json").exists() && !dir.join("index-cache.json").exists(), "the old files are gone");
+        let mut conn = super::open_at(&path).expect("opens");
+        for row in &listing.sessions {
+            let uuid = rows::ensure_session(&conn, "muse", &row.session_id, rows::ORIGIN_BAAZ).unwrap();
+            conn.execute("UPDATE session SET has_record = 1 WHERE id = ?1", [uuid]).unwrap();
+        }
+        super::listing::save_listing(&mut conn, &listing).unwrap();
+        super::listing::save_index(&mut conn, &index).unwrap();
         assert_eq!(super::listing::load_listing(&conn).unwrap(), Some(listing.clone()), "the list reads back in order");
         assert_eq!(super::listing::load_index(&conn).unwrap(), index, "the index facts read back");
         assert_eq!(super::listing::load_both(&conn).unwrap(), (Some(listing.clone()), index.clone()), "one query, both");
-        // Both were shown by the old rule (made by Baaz, or no maker
-        // known): the upgrade adopted them (docs/90 9.1).
         assert!(uuid_of(&conn, "muse", "m-2").is_some(), "an adopted Muse session has a row");
         assert_eq!(count(&conn, "session"), 2);
         let created_by: Option<String> =

@@ -402,7 +402,7 @@ problem is queued and shown as one toast per problem.
 | `search.db` | `search.rs` | SQLite FTS5 | `sessions_fts` (regenerable) and `files_fts` (files agents wrote; refilled only as turns complete) |
 | `Browser/browser.db` | `browser/history.rs`, `browser/bookmarks.rs` | SQLite | browsing history and bookmarks |
 | `Browser/Chromium/`, `Browser/cef.log`, `Browser/adblock/` | CEF, `browser/adblock.rs` | the engine's own | browser profile, log, filter lists |
-| `tier.json`, `provider-status.json`, `index-cache.json`, `session-list-cache.json`, `provider-paths.json`, `claude-code-last-model.json`, `keymap.json` | `tier.rs`, `provider_status.rs`, `index.rs`, `list_cache.rs`, `details.rs`, `providers.rs`, `keymap.rs` | `write_atomic` directly | probe and list caches (regenerable), the path overrides and the keymap (authored) |
+| `tier.json`, `provider-status.json`, `provider-paths.json`, `claude-code-last-model.json`, `keymap.json` | `tier.rs`, `provider_status.rs`, `details.rs`, `providers.rs`, `keymap.rs` | `write_atomic` directly | probe and list caches (regenerable), the path overrides and the keymap (authored) |
 | `session-migration.consented`, `.dismissed` | `session_migration.rs` | marker files | the migration's consent and dismissal |
 | `onboarding_completed` | `provider_status.rs` | marker file | first-run flag |
 | `sent/<id>/` | `sent.rs` | files | the pictures each turn was sent with (the rows are `attachment` in `baaz.db`); removed when the session is forgotten |

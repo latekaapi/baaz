@@ -339,11 +339,6 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     schema::migrate(&mut conn)?;
     if let Some(state_dir) = path.parent() {
         json_import::run_once(&mut conn, state_dir)?;
-        // docs/85 11.2: the old list and index cache files, once.
-        if schema::meta(&conn, "list_files_imported")?.is_none() {
-            listing::import_old_files(&mut conn, state_dir)?;
-            schema::set_meta(&conn, "list_files_imported", "1")?;
-        }
         // docs/90 9.1: once, the Muse sessions the old rule showed get
         // their record, and the mirror of Muse's store goes.
         listing::adopt_shown(&mut conn)?;
