@@ -35,23 +35,6 @@ pub fn db_path() -> PathBuf {
 /// How many rows one palette section shows.
 pub const LIMIT: usize = 12;
 
-/// The FTS schema version, stamped in `meta`. FTS5 cannot add a column, so
-/// a version bump drops and recreates both tables: `sessions_fts` is rebuilt
-/// from the list anyway, and `files_fts` starts empty (a completed turn
-/// re-records its session's files on the next completion).
-///
-/// 3 added the indexed `project` column. Before it, the only reason typing a
-/// project's name found anything was that its path happened to appear in
-/// transcript text, so it worked in some sessions and not others for no
-/// reason a person could see.
-///
-/// 4 (docs/85 11.3): `sessions_fts` stems its words (Porter: "questions"
-/// finds "question"), and `sessions_tri` holds each row's names and code
-/// identifiers under a trigram tokenizer, so a part of a name finds it
-/// (`DateRange` finds `parseDateRange`). Trigram rows share their session's
-/// `sessions_fts` rowid.
-const SCHEMA_VERSION: u32 = 4;
-
 /// One session row to index.
 pub struct SessionRow {
     /// The Muse session id.
@@ -165,66 +148,7 @@ pub fn with_writer<R>(work: impl FnOnce(&mut Connection) -> R) -> Result<R, rusq
 /// [`open`] against an explicit path, which is what the tests use
 /// (`:memory:` included).
 pub fn open_at(path: &std::path::Path) -> Result<Connection, rusqlite::Error> {
-    // The store's own schema and settings first (WAL, incremental vacuum,
-    // its format stamp): these tables are guests in its file.
-    let connection = crate::transcripts::open_at(path)?;
-    // FTS5 is a property of the linked SQLite, not of the file: prove it
-    // once per process on a scratch connection rather than with a schema
-    // write (CREATE + DROP) on every open, which used to run per palette
-    // keystroke and invalidate every other connection's statements.
-    fts5_available()?;
-    connection.execute_batch("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);")?;
-    let stored: u32 = connection
-        .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |row| {
-            row.get::<_, String>(0)
-        })
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    if stored != SCHEMA_VERSION {
-        // FTS5 cannot add a column: drop both tables and recreate them with
-        // `workspace UNINDEXED`. `sessions_fts` is rebuilt from the list on
-        // the next refresh; `files_fts` starts empty and fills again as turns
-        // complete.
-        connection.execute_batch(
-            "DROP TABLE IF EXISTS sessions_fts;
-             DROP TABLE IF EXISTS files_fts;
-             DROP TABLE IF EXISTS files_seen;
-             DROP TABLE IF EXISTS sessions_state;
-             DROP TABLE IF EXISTS sessions_tri;
-             CREATE VIRTUAL TABLE sessions_fts USING fts5(session_id UNINDEXED, label, title, first_prompt, body, project, workspace UNINDEXED, tokenize='porter unicode61');
-             CREATE VIRTUAL TABLE sessions_tri USING fts5(session_id UNINDEXED, words, tokenize='trigram');
-             CREATE VIRTUAL TABLE files_fts USING fts5(path, session_id UNINDEXED, kind, project, workspace UNINDEXED);
-             CREATE TABLE files_seen (path TEXT NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY (path, session_id)) WITHOUT ROWID;",
-        )?;
-        connection.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?1)",
-            params![SCHEMA_VERSION.to_string()],
-        )?;
-        // The fingerprint described the table just dropped.
-        connection.execute("DELETE FROM meta WHERE key = 'sessions_fingerprint'", [])?;
-    } else {
-        connection.execute_batch(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(session_id UNINDEXED, label, title, first_prompt, body, project, workspace UNINDEXED, tokenize='porter unicode61');
-             CREATE VIRTUAL TABLE IF NOT EXISTS sessions_tri USING fts5(session_id UNINDEXED, words, tokenize='trigram');
-             CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(path, session_id UNINDEXED, kind, project, workspace UNINDEXED);",
-        )?;
-    }
-    // Dedupe for `files_fts`, which cannot hold a unique index of its own:
-    // an FTS5 table has no constraints, so `(path, session_id)` used to be
-    // checked with a `SELECT` per record — a full-text scan each time
-    // (finding `support-4`). This ordinary table carries the key, and
-    // `INSERT OR IGNORE` on it both dedupes and says whether the row was new.
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS files_seen (path TEXT NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY (path, session_id)) WITHOUT ROWID;",
-    )?;
-    // What [`sync_sessions`] last wrote per session: the FTS rowid to delete
-    // by (an FTS5 `WHERE session_id = ?` is a full scan of the table) and the
-    // fingerprint that says whether the row needs writing at all.
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS sessions_state (session_id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL, fingerprint INTEGER NOT NULL) WITHOUT ROWID;",
-    )?;
-    Ok(connection)
+    crate::transcripts::open_at(path)
 }
 
 /// After a sync (docs/85 10.7): after a big one, merge the FTS segments
@@ -249,25 +173,6 @@ pub fn tidy_after_sync(connection: &Connection, written: usize) {
 
 /// How many rows a sync must write before its FTS segments are merged.
 pub const OPTIMIZE_AFTER: usize = 20;
-
-/// Whether this process's SQLite has FTS5, proven once on a scratch
-/// in-memory connection.
-fn fts5_available() -> Result<(), rusqlite::Error> {
-    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let ok = *OK.get_or_init(|| {
-        Connection::open_in_memory()
-            .and_then(|scratch| scratch.execute_batch("CREATE VIRTUAL TABLE smoke USING fts5(x);"))
-            .is_ok()
-    });
-    if ok {
-        Ok(())
-    } else {
-        Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-            Some("no fts5 in this sqlite".into()),
-        ))
-    }
-}
 
 /// Replace the whole session index with `rows`.
 ///
@@ -1025,31 +930,6 @@ mod tests {
         assert!(!matches_scope(files[0].workspace.as_deref(), Some("/work/b")));
         assert!(matches_scope(files[0].workspace.as_deref(), None));
         assert!(!matches_scope(None, Some("/work/b")));
-    }
-
-    #[test]
-    fn an_old_database_migrates_to_the_workspace_schema() {
-        let dir = std::env::temp_dir().join(format!("baaz-search-migrate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("transcript.db");
-        // What the previous build left behind: the old shapes, no `meta`.
-        let old = Connection::open(&path).expect("old db");
-        old.execute_batch(
-            "CREATE VIRTUAL TABLE sessions_fts USING fts5(session_id UNINDEXED, label, title, first_prompt, body);
-             CREATE VIRTUAL TABLE files_fts USING fts5(path, session_id UNINDEXED, kind);
-             INSERT INTO sessions_fts(session_id, label, title, first_prompt, body) VALUES ('s1', 'old', 'old', '', 'generics everywhere');",
-        )
-        .expect("old rows");
-        drop(old);
-        // Opening migrates: the old rows are gone, the new columns exist.
-        let mut migrated = open_at(&path).expect("migrated db");
-        assert!(query_sessions(&migrated, "generics", LIMIT).is_empty());
-        rebuild_sessions(&mut migrated, &[session_row("s1", "generics everywhere", Some("/work/a"))])
-            .expect("rebuild");
-        let hits = query_sessions(&migrated, "generics", LIMIT);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].workspace.as_deref(), Some("/work/a"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The regression: the palette listed sessions on an

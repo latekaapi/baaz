@@ -14,8 +14,7 @@
 //! * **The UI thread never touches SQLite.** Every connection access
 //!   asserts [`check_off_ui`] (the assert `browser.db`'s worker has used
 //!   since 4.5a) and that it runs on the writer thread.
-//! * **Migrations go through `PRAGMA user_version`**, each step one
-//!   transaction ([`schema`]). The file is in WAL mode.
+//! * The schema is created in one transaction and stamped with `PRAGMA user_version`.
 //! * **Multi-row writes are one transaction**: a snapshot of the session
 //!   list, a journal, or a sent turn.
 
@@ -303,7 +302,6 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     if on_disk && integrity::last_exit_unclean(path) {
         integrity::repair_after_unclean_exit(path);
     }
-    let fresh_file = !path.exists();
     let mut conn = Connection::open(path)?;
     let _ = conn.busy_timeout(BUSY_TIMEOUT);
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
@@ -312,13 +310,6 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     // memory; the statement cache holds every statement the jobs reuse.
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;")?;
     conn.set_prepared_statement_cache_capacity(64);
-    // A migration ahead: room on the disk, and a copy first (11.4).
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if on_disk && !fresh_file && (1..schema::VERSION).contains(&version) {
-        if let Err(why) = integrity::before_migration(path, version, integrity::free_bytes(path)) {
-            return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), Some(why)));
-        }
-    }
     schema::migrate(&mut conn)?;
     if on_disk {
         integrity::refresh_rolling_backup(&conn, path);

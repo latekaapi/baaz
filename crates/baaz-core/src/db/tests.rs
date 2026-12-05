@@ -188,35 +188,15 @@ fn the_ledger_has_time_indexes() {
     assert!(plan.contains("turn_provider_finished"), "{plan}");
 }
 
-/// docs/85 14.1 and 15.1 migrations, from real-shaped data: a version-5
-/// file (the first-launch import of real-shaped stores, then its ledger)
-/// reaches version 7 with the task and goal tables, every session and turn
-/// as they were.
+/// A new schema can queue a task and persist a session goal.
 #[test]
-fn versions_six_and_seven_add_the_task_and_goal_records_and_move_nothing() {
-    let dir = temp("v6");
-    let path = super::path_in(&dir);
-    let meta = aui_protocol::TurnMeta { model: "m".into(), tokens_in: 10, ..aui_protocol::TurnMeta::default() };
-    let (turns_before, sessions_before) = super::as_writer(|| {
-        let mut conn = super::open_at(&path).expect("opens");
-        let rows: Vec<_> = (0..3).map(|n| crate::usage::row_from_finished("s-v6", "v", &format!("t-{n}"), n, &meta).with_provider("codex")).collect();
-        super::turns::record_ledger(&mut conn, &rows).expect("ledger");
-        conn.execute_batch("DROP TABLE branch; DROP TABLE usage_daily; DROP TABLE goal; DROP TABLE task_outbox; DROP TABLE task; PRAGMA user_version = 5;").expect("back to the version-5 shape");
-        (count(&conn, "turn"), count(&conn, "session"))
-    });
-    super::close(path.clone());
-    super::as_writer(|| {
-        let mut conn = super::open_at(&path).expect("reopens");
-        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, super::schema::VERSION);
-        assert_eq!((count(&conn, "turn"), count(&conn, "session")), (turns_before, sessions_before), "nothing else moved");
-        let goal = crate::goals::Goal::new("s-v6", "codex", "tests pass", None, true, crate::goals::limits_for(provider::BillingMode::Subscription), 1);
-        super::goals::save(&conn, &goal).expect("the goal table takes a goal");
-        let task = crate::tasks::sample("t-1", crate::tasks::Status::Queued);
-        super::tasks::save_with(&mut conn, &task, Some(&crate::tasks::Effect::Start { generation: 0 })).expect("the new tables take a task");
-        assert_eq!(super::tasks::load(&conn, "t-1").unwrap(), Some(task));
-    });
-    super::close(path);
+fn a_fresh_schema_stores_tasks_and_goals() {
+    let mut conn = super::open_memory();
+    let goal = crate::goals::Goal::new("s-v6", "codex", "tests pass", None, true, crate::goals::limits_for(provider::BillingMode::Subscription), 1);
+    super::goals::save(&conn, &goal).expect("the goal table takes a goal");
+    let task = crate::tasks::sample("t-1", crate::tasks::Status::Queued);
+    super::tasks::save_with(&mut conn, &task, Some(&crate::tasks::Effect::Start { generation: 0 })).expect("the new tables take a task");
+    assert_eq!(super::tasks::load(&conn, "t-1").unwrap(), Some(task));
 }
 
 /// docs/85 10.4: a compaction's ledger row is marked `role = 'compaction'`:

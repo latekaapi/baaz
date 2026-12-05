@@ -6,15 +6,6 @@
 
 use rusqlite::{params, Connection};
 
-/// Version 10's table.
-pub(crate) const V10: &str = "
-CREATE TABLE IF NOT EXISTS opened(
-    session TEXT PRIMARY KEY,
-    opener TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-";
-
 /// Record that `opener`'s agent opened `session`.
 pub fn record(conn: &Connection, session: &str, opener: &str, at: i64) -> rusqlite::Result<()> {
     super::check_writer("record opened");

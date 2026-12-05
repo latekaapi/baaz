@@ -8,22 +8,6 @@
 
 use rusqlite::{params, Connection};
 
-/// Version 8's table.
-pub(crate) const V8: &str = "
-CREATE TABLE IF NOT EXISTS usage_daily(
-    day TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    project TEXT NOT NULL,
-    turns INTEGER NOT NULL,
-    tokens_in INTEGER NOT NULL,
-    tokens_out INTEGER NOT NULL,
-    cache_read INTEGER NOT NULL,
-    cost_usd REAL NOT NULL,
-    PRIMARY KEY(day, provider, model, project)
-);
-";
-
 /// A day as the table keys it (`2026-11-26`, local time), from ms.
 pub fn day_of(ms: i64) -> String {
     use chrono::TimeZone as _;

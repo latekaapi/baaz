@@ -1,330 +1,53 @@
-//! The database's tables and the steps between their versions.
-//!
-//! `PRAGMA user_version` says which step a file has reached; each step is
-//! one transaction that ends by stamping its number, so an interrupted step
-//! leaves the previous version whole. A file stamped with a version this
-//! build has never seen is refused (never rewritten): a newer Baaz wrote it.
-//! What the tables hold (docs/81 B §c.2, as built):
-//!
-//! * `worktree`: a session's worktree (docs/82 6.1, [`crate::worktrees`]):
-//!   its folder, branch, the commit it was cut from, the project root it
-//!   belongs to, its block of ten ports (unique among rows) and when its
-//!   setup script ran; while it is archived (docs/82 6.2), when, and the
-//!   hidden ref and branch head its snapshot is. `session.worktree_id`
-//!   points here.
-//! * `session`: one row per session, keyed `(provider_key,
-//!   provider_session_id)`: the same id under two providers is two rows
-//!   (D-10). `id` is Baaz's own uuid, what every child row points at.
-//!   `provider_key` is `''` for a session Baaz has no provider record for
-//!   yet (a Muse row never opened here, a draft): the first record re-keys
-//!   that row in place. Every title is a column of this row
-//!   (`SessionMeta::title`). `has_meta` and `has_record` say which of the
-//!   window's two views of the row ([`crate::sessions::Overrides`],
-//!   [`crate::provider_sessions::ProviderSessionStore`]) hold it; a row
-//!   with neither (one the ledger or a sent turn made) is not listed.
-//! * `turn`: one row per turn, keyed by the session's uuid and the
-//!   provider's turn id. An assistant turn carries the ledger (tokens, cost:
-//!   `cost_usd` is `NULL` with `cost_source = 'unknown'` when the provider
-//!   never says, never a `0.0` that reads as free); a user turn carries the
-//!   bubble text its submit showed (`display_text`) and the text the
-//!   provider echoes (`input_text`).
-//! * `attachment`: what a turn was sent with, one row per attachment,
-//!   keyed by the user turn's id (`NULL` for rows imported from before
-//!   turns were known); `ordinal` is the sent turn's place in the session,
-//!   `position` the attachment's place in it.
-//! * `prompt_history`: the composer's prompt history per workspace.
-//! * `import_job` / `import_item`: the import journal (what Undo removes);
-//!   an item names its session by provider and id, so it can name a row
-//!   that has not landed yet.
-//! * `meta`: saved listing metadata.
-//! * `task` / `task_outbox` (version 6, docs/85 14.1): orchestration's task
-//!   record and the side effects its changes still owe ([`super::tasks`]).
-//! * `goal` (version 7, docs/85 15.1): one goal per session
-//!   ([`super::goals`]).
-//! * `usage_daily` (version 8, docs/85 16.1): the ledger rolled up by day,
-//!   provider, model and project ([`super::usage_daily`]).
-//! * `branch` (version 9, docs/85 16.3): which session branched from which,
-//!   at which message ([`super::branches`]).
-//! * `opened` (version 10, owner 2026-11-28): which session an agent
-//!   opened with `session_new`, and the session that opened it
-//!   ([`super::opened`]).
-//! * Version 11 (docs/90 9.5): `turn.billing`, how the turn's login paid,
-//!   and `usage_daily.estimate_usd`, a subscription's cost at API prices.
-//! * Version 12 (docs/90 F-207): `session.draft`, what the composer held
-//!   unsent when Baaz quit.
-//! * Version 13 (docs/90 F-227): `session.mode` and `session.effort`, what
-//!   the session last stood in and reopens in.
-//!
-//! Not here: `projects.json` (projects are not keyed by session, and the
-//! plan row moves only the session stores), the regenerable caches and
-//! preferences, the hand-off snapshots (copies of a transcript, kept as
-//! files) and the transcripts themselves (the providers' own files).
+//! Database initialization and schema version checks.
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection};
 
-/// The schema this build writes.
-pub const VERSION: i32 = 13;
+/// The schema written by this build.
+pub const VERSION: i32 = 14;
 
-/// Step 1: every table.
-const V1: &str = "
-CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE worktree(
-    id TEXT PRIMARY KEY,
-    project_id TEXT,
-    path TEXT NOT NULL UNIQUE,
-    branch TEXT,
-    created_by_session TEXT
-);
-CREATE TABLE session(
-    provider_key TEXT NOT NULL,
-    provider_session_id TEXT NOT NULL,
-    id TEXT NOT NULL UNIQUE,
-    project_id TEXT,
-    worktree_id TEXT REFERENCES worktree(id),
-    workspace_path TEXT,
-    origin TEXT NOT NULL DEFAULT 'baaz',
-    name TEXT,
-    handoff_title TEXT,
-    generated_title TEXT,
-    provider_title TEXT,
-    first_prompt TEXT,
-    derived_title TEXT,
-    title_attempted INTEGER NOT NULL DEFAULT 0,
-    pinned INTEGER NOT NULL DEFAULT 0,
-    archived INTEGER NOT NULL DEFAULT 0,
-    hidden INTEGER NOT NULL DEFAULT 0,
-    side_session INTEGER NOT NULL DEFAULT 0,
-    browser_chat INTEGER NOT NULL DEFAULT 0,
-    unread INTEGER NOT NULL DEFAULT 0,
-    handoff_to TEXT,
-    handoff_from TEXT,
-    handoff_from_provider TEXT,
-    last_summary TEXT,
-    last_ask TEXT,
-    last_error TEXT,
-    right_state TEXT,
-    has_meta INTEGER NOT NULL DEFAULT 0,
-    has_record INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER,
-    updated_at INTEGER,
-    turns INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(provider_key, provider_session_id)
-);
-CREATE INDEX session_by_bare_id ON session(provider_session_id);
-CREATE TABLE turn(
-    session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
-    turn_id TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'assistant',
-    view_cursor TEXT,
-    finished_at INTEGER,
-    model TEXT,
-    duration_ms INTEGER,
-    tokens_in INTEGER,
-    tokens_out INTEGER,
-    reasoning INTEGER,
-    cache_read INTEGER,
-    cache_write INTEGER,
-    cached_tokens INTEGER,
-    cost_usd REAL,
-    cost_source TEXT NOT NULL DEFAULT 'unknown',
-    provider TEXT NOT NULL DEFAULT '',
-    input_text TEXT,
-    display_text TEXT,
-    PRIMARY KEY(session_id, turn_id)
-);
-CREATE TABLE attachment(
-    session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
-    turn_id TEXT NOT NULL,
-    ordinal INTEGER NOT NULL,
-    position INTEGER NOT NULL,
-    sent_text TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    body TEXT NOT NULL,
-    PRIMARY KEY(session_id, ordinal, position)
-);
-CREATE TABLE prompt_history(
-    workspace_path TEXT NOT NULL,
-    ordinal INTEGER NOT NULL,
-    text TEXT NOT NULL,
-    PRIMARY KEY(workspace_path, ordinal)
-);
-CREATE TABLE import_job(
-    id TEXT PRIMARY KEY,
-    started_at INTEGER NOT NULL
-);
-CREATE TABLE import_item(
-    job_id TEXT NOT NULL REFERENCES import_job(id) ON DELETE CASCADE,
-    ordinal INTEGER NOT NULL,
-    provider_key TEXT NOT NULL,
-    provider_session_id TEXT NOT NULL,
-    PRIMARY KEY(job_id, ordinal)
-);
-";
-
-/// Step 2 (docs/82 6.1): what a worktree row needs beyond its path and
-/// branch. `port` is the first of the worktree's block of ten; two live
-/// rows never share one.
-const V2: &str = "
-ALTER TABLE worktree ADD COLUMN project_root TEXT;
-ALTER TABLE worktree ADD COLUMN base TEXT;
-ALTER TABLE worktree ADD COLUMN port INTEGER;
-ALTER TABLE worktree ADD COLUMN created_at INTEGER;
-ALTER TABLE worktree ADD COLUMN setup_at INTEGER;
-CREATE UNIQUE INDEX worktree_by_port ON worktree(port);
-";
-
-/// Step 3 (docs/82 6.2): an archived worktree's snapshot. `archived_at`
-/// is set while its folder is gone; `preserved_ref` names the hidden ref
-/// holding its uncommitted work and `preserved_head` the commit its branch
-/// was on.
-const V3: &str = "
-ALTER TABLE worktree ADD COLUMN archived_at INTEGER;
-ALTER TABLE worktree ADD COLUMN preserved_ref TEXT;
-ALTER TABLE worktree ADD COLUMN preserved_head TEXT;
-";
-
-/// Indexes for queries over the usage ledger.
-const V4: &str = "
-CREATE INDEX IF NOT EXISTS turn_finished ON turn(finished_at);
-CREATE INDEX IF NOT EXISTS turn_provider_finished ON turn(provider, finished_at);
-";
-
-/// Version 5 (docs/85 11.2): Muse's listing and index facts move into the
-/// `session` table ([`super::listing`]), so baaz.db is the one list source.
-/// Added only where missing, so the step is safe to run again.
-const V5: &[(&str, &str)] = &[
-    ("listing", "TEXT"),
-    ("listing_order", "INTEGER"),
-    ("index_facts", "TEXT"),
-];
-
-/// Version 11 (docs/90 9.5): each turn says how its login paid
-/// (`turn.billing`, [`provider::BillingMode::as_str`]; `NULL` before), and
-/// the roll-up keeps a subscription's reported cost apart from a bill
-/// (`usage_daily.estimate_usd`). The roll-up is emptied so the next refresh
-/// rebuilds every day from the ledger. Added only where missing, so the
-/// step is safe to run again.
-const V11: &[(&str, &str, &str)] = &[("turn", "billing", "TEXT"), ("usage_daily", "estimate_usd", "REAL NOT NULL DEFAULT 0")];
-
-/// Version 12's column.
-const V12: &[(&str, &str, &str)] = &[("session", "draft", "TEXT")];
-
-/// Version 13's columns.
-const V13: &[(&str, &str, &str)] = &[("session", "mode", "TEXT"), ("session", "effort", "TEXT")];
-
-/// Add each `(table, column, kind)` the table lacks.
-fn add_missing_columns(tx: &Transaction, columns: &[(&str, &str, &str)]) -> rusqlite::Result<()> {
-    for (table, column, kind) in columns {
-        let have: bool = tx.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1)"),
-            params![column],
-            |row| row.get(0),
-        )?;
-        if !have {
-            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind};"))?;
-        }
-    }
-    Ok(())
-}
-
+/// Open the session schema. No older version has an upgrade path.
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
-    super::check_writer("migrate");
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version > VERSION {
-        return Err(rusqlite::Error::InvalidParameterName(format!(
-            "baaz.db schema version {version} is newer than this build ({VERSION})"
-        )));
-    }
-    if version < 1 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(V1)?;
-        tx.pragma_update(None, "user_version", 1)?;
-        tx.commit()?;
-    }
-    if version < 2 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(V2)?;
-        tx.pragma_update(None, "user_version", 2)?;
-        tx.commit()?;
-    }
-    if version < 3 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(V3)?;
-        tx.pragma_update(None, "user_version", 3)?;
-        tx.commit()?;
-    }
-    if version < 4 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(V4)?;
-        tx.pragma_update(None, "user_version", 4)?;
-        tx.commit()?;
-    }
-    if version < 5 {
-        let tx = conn.transaction()?;
-        let have: Vec<String> = {
-            let mut columns = tx.prepare("SELECT name FROM pragma_table_info('session')")?;
-            let names = columns.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            names
-        };
-        for (column, kind) in V5 {
-            if !have.iter().any(|name| name == column) {
-                tx.execute_batch(&format!("ALTER TABLE session ADD COLUMN {column} {kind};"))?;
-            }
-        }
-        tx.pragma_update(None, "user_version", 5)?;
-        tx.commit()?;
-    }
-    if version < 6 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(super::tasks::V6)?;
-        tx.pragma_update(None, "user_version", 6)?;
-        tx.commit()?;
-    }
-    if version < 7 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(super::goals::V7)?;
-        tx.pragma_update(None, "user_version", 7)?;
-        tx.commit()?;
-    }
-    if version < 8 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(super::usage_daily::V8)?;
-        tx.pragma_update(None, "user_version", 8)?;
-        tx.commit()?;
-    }
-    if version < 9 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(super::branches::V9)?;
-        tx.pragma_update(None, "user_version", 9)?;
-        tx.commit()?;
-    }
-    if version < 10 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(super::opened::V10)?;
-        tx.pragma_update(None, "user_version", 10)?;
-        tx.commit()?;
-    }
-    if version < 11 {
-        let tx = conn.transaction()?;
-        add_missing_columns(&tx, V11)?;
-        tx.execute_batch("DELETE FROM usage_daily;")?;
-        tx.pragma_update(None, "user_version", 11)?;
-        tx.commit()?;
-    }
-    if version < 12 {
-        let tx = conn.transaction()?;
-        add_missing_columns(&tx, V12)?;
-        tx.pragma_update(None, "user_version", 12)?;
-        tx.commit()?;
-    }
-    if version < 13 {
-        let tx = conn.transaction()?;
-        add_missing_columns(&tx, V13)?;
-        tx.pragma_update(None, "user_version", 13)?;
-        tx.commit()?;
-    }
-    Ok(())
+    super::check_writer("initialize schema");
+    initialize(conn, VERSION, include_str!("baaz.sql"), |_| None)
 }
+
+/// Create the complete schema, or run a supported update after taking a backup.
+/// Each database currently supplies no updates. Unknown versions stay intact.
+pub(crate) fn initialize(
+    conn: &mut Connection, expected: i32, schema: &str, update_from: fn(i32) -> Option<&'static str>,
+) -> rusqlite::Result<()> {
+    let version = |conn: &Connection| conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0));
+    let stored = version(conn)?;
+    if stored == expected {
+        return Ok(());
+    }
+    let empty: bool = stored == 0 && conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| row.get::<_, bool>(0))?;
+    let sql = if empty {
+        schema
+    } else {
+        if version(conn)? == expected { return Ok(()); }
+        let sql = update_from(stored).ok_or_else(|| rusqlite::Error::InvalidParameterName(
+            format!("unsupported schema version {stored} (expected {expected})")
+        ))?;
+        if let Some(path) = conn.path().filter(|s| !s.is_empty()).map(std::path::Path::new) {
+            super::integrity::before_migration(path, stored, super::integrity::free_bytes(path))
+                .map_err(rusqlite::Error::InvalidParameterName)?;
+        }
+        sql
+    };
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let locked_version = version(&tx)?;
+    if locked_version == expected {
+        return tx.commit();
+    }
+    if locked_version != stored {
+        return Err(rusqlite::Error::InvalidParameterName(format!("schema version changed to {locked_version} while opening")));
+    }
+    tx.execute_batch(sql)?;
+    tx.pragma_update(None, "user_version", expected)?;
+    tx.commit()
+}
+
 /// A `meta` value.
 pub fn meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     use rusqlite::OptionalExtension as _;

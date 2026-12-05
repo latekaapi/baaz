@@ -7,16 +7,6 @@ use rusqlite::{params, Connection, OptionalExtension as _};
 
 use crate::goals::Goal;
 
-/// Version 7's table.
-pub(crate) const V7: &str = "
-CREATE TABLE IF NOT EXISTS goal(
-    session TEXT PRIMARY KEY,
-    state TEXT NOT NULL,
-    record TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-";
-
 /// Write `goal` (insert or replace by its session).
 pub fn save(conn: &Connection, goal: &Goal) -> rusqlite::Result<()> {
     super::check_writer("save goal");

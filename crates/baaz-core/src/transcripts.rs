@@ -21,9 +21,7 @@
 //! never serves those (its fingerprint never equals a [`LITE`] one), so the
 //! first real reopen rebuilds the row from the provider in full.
 //!
-//! **Format.** [`FORMAT`] is stamped in `meta`; a different stamp drops every
-//! row (the store is rebuilt lazily from the providers as sessions reopen).
-//! Deleting the file is the same rebuild.
+//! The transcript and search index share a schema version.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -34,51 +32,22 @@ pub mod files;
 pub use files::{stored_file, stored_files_in, Homes};
 
 /// The store's format: bump it when a stored turn's shape changes.
-pub const FORMAT: u32 = 1;
+pub const VERSION: i32 = 1;
 
 /// `<state>/transcript.db`.
 pub fn db_path(state: &Path) -> PathBuf {
     state.join("transcript.db")
 }
 
-/// Open (creating) the store at `path`, dropping every row when its format
-/// is not [`FORMAT`].
+/// Open the transcript and its search index at the current schema.
 pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(parent);
     }
-    let conn = Connection::open(path)?;
-    conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_size_limit=8388608;")?;
-    let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()));
-    conn.execute_batch(
-        "PRAGMA synchronous=NORMAL;
-         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
-         CREATE TABLE IF NOT EXISTS session(
-             provider TEXT NOT NULL,
-             session_id TEXT NOT NULL,
-             source TEXT NOT NULL,
-             turns INTEGER NOT NULL,
-             PRIMARY KEY(provider, session_id)) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS turn(
-             provider TEXT NOT NULL,
-             session_id TEXT NOT NULL,
-             seq INTEGER NOT NULL,
-             body TEXT NOT NULL,
-             PRIMARY KEY(provider, session_id, seq)) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS stopped(
-             provider TEXT NOT NULL,
-             session_id TEXT NOT NULL,
-             turn_id TEXT NOT NULL,
-             body TEXT NOT NULL,
-             PRIMARY KEY(provider, session_id, turn_id)) WITHOUT ROWID;",
-    )?;
-    let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
-    let stamped: Option<String> =
-        conn.query_row("SELECT value FROM meta WHERE key = 'format'", [], |row| row.get(0)).optional()?;
-    if stamped.as_deref() != Some(&FORMAT.to_string()) {
-        conn.execute_batch("DELETE FROM turn; DELETE FROM session; DELETE FROM stopped;")?;
-        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('format', ?1)", params![FORMAT.to_string()])?;
-    }
+    let mut conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(2))?;
+    conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_size_limit=8388608; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+    crate::db::schema::initialize(&mut conn, VERSION, include_str!("db/transcript.sql"), |_| None)?;
     Ok(conn)
 }
 
@@ -871,17 +840,15 @@ mod tests {
     }
 
     #[test]
-    fn another_format_drops_every_row_and_a_deleted_file_starts_empty() {
+    fn another_version_is_refused_and_a_deleted_file_starts_empty() {
         let dir = temp("format");
         let path = db_path(&dir);
         {
             let mut conn = open_at(&path).expect("opens");
             write_from(&mut conn, "codex", "t-1", "1:1", &[turn(0)], 0).expect("writes");
-            conn.execute("UPDATE meta SET value = '0' WHERE key = 'format'", []).unwrap();
+            conn.pragma_update(None, "user_version", 9).unwrap();
         }
-        let conn = open_at(&path).expect("reopens");
-        assert_eq!(read(&conn, "codex", "t-1").unwrap(), None, "a format change rebuilds");
-        drop(conn);
+        assert!(open_at(&path).is_err(), "an unknown version is refused");
         std::fs::remove_file(&path).unwrap();
         let conn = open_at(&path).expect("recreated");
         assert_eq!(read(&conn, "codex", "t-1").unwrap(), None);

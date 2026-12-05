@@ -14,27 +14,6 @@ use rusqlite::{params, Connection, OptionalExtension as _};
 
 use crate::tasks::{Effect, OutboxItem, Task};
 
-/// Version 6's tables.
-pub(crate) const V6: &str = "
-CREATE TABLE IF NOT EXISTS task(
-    id TEXT PRIMARY KEY,
-    lead_session TEXT NOT NULL,
-    worker_session TEXT,
-    record TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS task_lead ON task(lead_session);
-CREATE INDEX IF NOT EXISTS task_worker ON task(worker_session);
-CREATE TABLE IF NOT EXISTS task_outbox(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
-    effect TEXT NOT NULL,
-    done_at INTEGER
-);
-CREATE INDEX IF NOT EXISTS task_outbox_pending ON task_outbox(done_at) WHERE done_at IS NULL;
-";
-
 fn record_json(task: &Task) -> String {
     serde_json::to_string(task).expect("a task serialises")
 }

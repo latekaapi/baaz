@@ -6,17 +6,6 @@
 
 use rusqlite::{params, Connection};
 
-/// Version 9's table.
-pub(crate) const V9: &str = "
-CREATE TABLE IF NOT EXISTS branch(
-    session TEXT PRIMARY KEY,
-    source TEXT NOT NULL,
-    message TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS branch_source ON branch(source);
-";
-
 /// Record `session` as a branch of `source` at `message`.
 pub fn record(conn: &Connection, session: &str, source: &str, message: &str, at: i64) -> rusqlite::Result<()> {
     super::check_writer("record branch");
