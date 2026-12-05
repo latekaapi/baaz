@@ -94,12 +94,17 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// Makes `path` run `body` (a shell script): `path` is a link to the one
+/// checked-in `stand_in.sh`, which sources `body` from `<path>.plan.sh`.
+/// Never a fresh executable per case: macOS assesses each new executable
+/// on its first run, one at a time, which held the parallel replay at the
+/// speed of a serial one.
 fn executable(path: &Path, body: &str) {
-    std::fs::write(path, body).expect("wrapper writes");
-    use std::os::unix::fs::PermissionsExt as _;
-    let mut perms = std::fs::metadata(path).expect("wrapper metadata").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path, perms).expect("wrapper executable");
+    let mut plan = path.as_os_str().to_owned();
+    plan.push(".plan.sh");
+    std::fs::write(&plan, body).expect("wrapper plan writes");
+    let launcher = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/conformance/stand_in.sh");
+    std::os::unix::fs::symlink(launcher, path).expect("wrapper link");
 }
 
 /// What one spawn of the fake child plays: a fixture spec for Claude Code

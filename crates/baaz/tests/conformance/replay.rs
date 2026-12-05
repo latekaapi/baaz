@@ -780,8 +780,6 @@ pub fn run(agent: Agent, case: &Case) -> (Trace, Vec<Violation>) {
     (trace, violations)
 }
 
-/// One suite, every adapter, every fixture, no network: each fixture
-/// replayed through its adapter keeps every seam invariant.
 /// What a set of traces exercised, so a green run can say it checked
 /// something: turns, taps, decisions, refusals, questions, interrupts.
 #[derive(Default, Debug)]
@@ -820,45 +818,78 @@ impl Exercised {
     }
 }
 
-#[test]
-fn every_fixture_of_every_adapter_keeps_the_seam_invariants() {
-    let runs: Vec<(Agent, usize, Vec<String>, Exercised)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = ADAPTERS
-            .iter()
-            .map(|adapter| {
-                scope.spawn(move || {
-                    let cases = (adapter.cases)();
-                    let mut failures = Vec::new();
-                    let mut exercised = Exercised::default();
-                    for case in &cases {
-                        let (trace, violations) = run(adapter.agent, case);
-                        exercised.add(&trace);
-                        if !violations.is_empty() {
-                            let listed: Vec<String> = violations.iter().map(ToString::to_string).collect();
-                            failures.push(format!(
-                                "{} ({} entries):\n    {}",
-                                case.name,
-                                trace.entries.len(),
-                                listed.join("\n    ")
-                            ));
-                        }
-                        let events = trace.events().count();
-                        assert!(events > 0, "{}: the replay produced no events at all", case.name);
+/// Replays every fixture of one adapter, several at a time (each fixture
+/// has its own stand-in child and its own folder, so they share nothing),
+/// and asserts the seam invariants held for every one of them.
+fn every_fixture_keeps_the_seam_invariants(agent: Agent) {
+    let adapter = ADAPTERS.iter().find(|adapter| adapter.agent == agent).expect("adapter listed in ADAPTERS");
+    let cases = (adapter.cases)();
+    assert!(!cases.is_empty(), "{agent:?}: no fixtures found");
+    let width = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<(usize, Trace, Vec<Violation>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..width)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let ix = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(case) = cases.get(ix) else { break };
+                        let (trace, violations) = run(agent, case);
+                        done.push((ix, trace, violations));
                     }
-                    (adapter.agent, cases.len(), failures, exercised)
+                    done
                 })
             })
             .collect();
-        handles.into_iter().map(|handle| handle.join().expect("an adapter's replay panicked")).collect()
+        workers.into_iter().flat_map(|worker| worker.join().expect("a replay panicked")).collect()
     });
+    assert_eq!(results.len(), cases.len(), "{agent:?}: every fixture replays once");
+    let mut exercised = Exercised::default();
     let mut failures = Vec::new();
-    for (agent, count, failed, exercised) in &runs {
-        println!("conformance: {agent:?}: {count} fixtures x {} invariants; {exercised:?}", invariants::INVARIANTS.len());
-        assert!(*count > 0, "{agent:?}: no fixtures found");
-        assert!(exercised.turns > 0 && exercised.finished > 0, "{agent:?}: no turn ran: {exercised:?}");
-        failures.extend(failed.iter().cloned());
+    for (ix, trace, violations) in &results {
+        let case = &cases[*ix];
+        exercised.add(trace);
+        if !violations.is_empty() {
+            let listed: Vec<String> = violations.iter().map(ToString::to_string).collect();
+            failures.push(format!("{} ({} entries):\n    {}", case.name, trace.entries.len(), listed.join("\n    ")));
+        }
+        assert!(trace.events().count() > 0, "{}: the replay produced no events at all", case.name);
     }
+    println!("conformance: {agent:?}: {} fixtures x {} invariants; {exercised:?}", cases.len(), invariants::INVARIANTS.len());
+    assert!(exercised.turns > 0 && exercised.finished > 0, "{agent:?}: no turn ran: {exercised:?}");
+    failures.sort();
     assert!(failures.is_empty(), "seam invariants broken:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn every_claude_code_fixture_keeps_the_seam_invariants() {
+    every_fixture_keeps_the_seam_invariants(Agent::ClaudeCode);
+}
+
+#[test]
+fn every_codex_fixture_keeps_the_seam_invariants() {
+    every_fixture_keeps_the_seam_invariants(Agent::Codex);
+}
+
+#[test]
+fn every_muse_fixture_keeps_the_seam_invariants() {
+    every_fixture_keeps_the_seam_invariants(Agent::Muse);
+}
+
+#[test]
+fn every_acp_fixture_keeps_the_seam_invariants() {
+    every_fixture_keeps_the_seam_invariants(Agent::Acp);
+}
+
+/// The suite runs every adapter [`ADAPTERS`] lists: an adapter added there
+/// without its own test above would be replayed by nobody.
+#[test]
+fn every_listed_adapter_has_its_replay_test() {
+    let tested = [Agent::ClaudeCode, Agent::Codex, Agent::Muse, Agent::Acp];
+    for adapter in &ADAPTERS {
+        assert!(tested.contains(&adapter.agent), "{:?} has no `every_*_fixture_keeps_the_seam_invariants` test", adapter.agent);
+    }
 }
 
 /// PM-10 (docs/81 B): what a submission must be folded with is recorded
