@@ -219,14 +219,14 @@ Muse turn, although the incremental listing knows which rows changed.
 | `fold/tail/stress-300_last_200` (at length) | 〃 | 383 µs (~1.9 µs an event: no growth) |
 | `parse_markdown/2048` · `/20480` · `/102400` | agentic-ui `cargo bench -p aui --bench markdown` | 47 µs · 374 µs · **1.90 ms** |
 | `parse_markdown_settled/json_400_rows` | 〃 | 32 µs |
-| `render_cache/stream_turn_at_300` (one turn, ~6 events, apply + refresh) | baaz, ignored test `bench_render_cache` | 192 µs |
+| `render_cache/stream_turn_at_300` (one turn, ~6 events, apply + refresh) | baaz, an ignored test (since deleted) | 192 µs |
 | `render_cache/stream_turn_at_3000` | 〃 | **1.07 ms** |
 | `render_cache/full_300` | 〃 | 110 µs |
-| `visible_sessions/2600_after_a_change` | baaz, ignored test `bench_visible_sessions` | 2.3 ms |
+| `visible_sessions/2600_after_a_change` | baaz, an ignored test (since deleted) | 2.3 ms |
 | `visible_sessions/2600_cached` | 〃 | 22 ns |
 
-Baaz is a binary crate, so its two benches run criterion from ignored tests:
-`cargo test -p baaz --release --bin baaz bench_ -- --ignored --nocapture --test-threads=1`. Every bench asserts its
+Baaz is a binary crate, so its two benches ran criterion from ignored tests. Those were deleted later: they
+asserted no budget, and the budget gate is `baaz --bench` with `scripts/perf-budgets.py`. Every bench asserted its
 input folded (the first render-cache run timed an empty view — wrong session id — at 52 µs and looked plausible).
 
 What they show, for later work, not fixed here: **a new turn costs O(transcript) in the render cache** (5.6× from 300

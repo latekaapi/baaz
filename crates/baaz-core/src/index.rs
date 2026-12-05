@@ -525,37 +525,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Timing on a real copy (`BAAZ_PERF_INDEX`), not a gate.
-    #[test]
-    #[ignore]
-    fn perf_changed_read_against_a_real_copy() {
-        let Some(path) = std::env::var_os("BAAZ_PERF_INDEX") else { return };
-        let path = std::path::PathBuf::from(path);
-        let at = std::time::Instant::now();
-        let full = read_at(&path);
-        eprintln!("PERF full read rows={} in={:?}", full.len(), at.elapsed());
-        let at = std::time::Instant::now();
-        let cold = read_changed(&path, &HashMap::new());
-        eprintln!("PERF changed read, no cache rows={} in={:?}", cold.len(), at.elapsed());
-        let at = std::time::Instant::now();
-        let warm = read_changed(&path, &full);
-        eprintln!("PERF changed read, cache current rows={} in={:?}", warm.len(), at.elapsed());
-        let mut one_stale = full.clone();
-        if let Some(entry) = one_stale.values_mut().next() {
-            entry.updated_at_us = Some(1);
-        }
-        let at = std::time::Instant::now();
-        let _ = read_changed(&path, &one_stale);
-        eprintln!("PERF changed read, one row moved in={:?}", at.elapsed());
-        let cache = std::env::temp_dir().join("baaz-perf-index-cache.json");
-        let at = std::time::Instant::now();
-        save_cache(&cache, &full);
-        eprintln!("PERF save cache bytes={} in={:?}", std::fs::metadata(&cache).map(|m| m.len()).unwrap_or(0), at.elapsed());
-        let at = std::time::Instant::now();
-        let loaded = load_cache(&cache);
-        eprintln!("PERF load cache rows={} in={:?}", loaded.len(), at.elapsed());
-        assert_eq!(cold, full, "the changed read with no cache equals the full read");
-        assert_eq!(warm, full);
-    }
-
 }

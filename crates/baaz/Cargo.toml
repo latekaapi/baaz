@@ -84,11 +84,7 @@ block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString", "NSArray"] }
 raw-window-handle = "0.6"
 
-# The render-cache and sidebar benches (docs/51 P2) run criterion from
-# ignored tests: baaz is a binary crate, so a `benches/` target cannot reach
-# the code it would time. No plots, no rayon.
 [dev-dependencies]
-criterion = { version = "0.5.1", default-features = false }
 # The test platform (`TestAppContext`, `VisualTestContext`): unit tests get it
 # whether or not `probe` is on.
 gpui = { workspace = true, features = ["test-support"] }
