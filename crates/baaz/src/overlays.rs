@@ -89,10 +89,6 @@ pub enum DialogAction {
     RevealCrash,
     /// Flip a space's own sign-ins (R4); the space id rides the dialog.
     SpaceSignIns,
-    /// Move Baaz's own provider sessions into Baaz's homes (B4M): the
-    /// one-time prompt's Move. The plan runs through the journaling
-    /// executor; dismissing any other way moves nothing.
-    MigrateSessions,
     /// Move a forgotten session's transcript, still in Baaz's own home, to
     /// the Trash (D-8). The paths ride the dialog's `archive_target`, one
     /// per line; dismissing any other way keeps them.

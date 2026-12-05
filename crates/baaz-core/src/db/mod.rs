@@ -4,8 +4,7 @@
 //! state dir: the session row (keyed by provider and the provider's own id,
 //! with Baaz's own uuid beside it), its turns (the usage ledger, the bubble
 //! text a submit showed), what each turn was sent with, the prompt history,
-//! the import and migration journals. Before this, those facts were eight
-//! JSON files keyed by a bare session id, rewritten whole on every change.
+//! and the journal of explicit user imports.
 //!
 //! * **One writer.** One thread, `baaz.db`, owns every connection (one per
 //!   state dir a run names; tests point several at once). Work reaches it

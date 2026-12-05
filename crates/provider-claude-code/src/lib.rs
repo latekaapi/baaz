@@ -677,7 +677,7 @@ impl ClaudeCodeAdapter {
         }
     }
 
-    /// The owner's real Claude root for a pre-consent legacy resume:
+    /// The owner's real Claude root for a imported resume:
     /// the test stand-in's `.claude`, else `~/.claude` under the real
     /// `HOME`, else the Baaz-owned home (no owner home is knowable).
     fn owner_config_dir(&self) -> PathBuf {
@@ -697,11 +697,11 @@ impl ClaudeCodeAdapter {
     /// copied `settings.json` from the owner's current file and keep the
     /// home's own `plugins/` ([`crate::home::ensure_entries`]); errors are ignored — the spawn
     /// below reports an unusable home honestly.
-    /// Skipped for a legacy resume: that child reads the owner's home
+    /// Skipped for an imported resume: that child reads the owner's home
     /// itself, and linking the owner onto itself would plant Baaz-home
     /// symlinks inside it.
-    fn prepare_home(&self, legacy: bool) {
-        if legacy {
+    fn prepare_home(&self, imported: bool) {
+        if imported {
             return;
         }
         let home = self.resolved_config_dir();
@@ -1135,13 +1135,10 @@ impl ClaudeCodeAdapter {
         self.sent_control.lock().expect("sent control mutex").clone()
     }
 
-    /// The config dir the history lookup reads for `session_id`: the
-    /// owner's home while its legacy pin stands (the transcript still
-    /// lives there — before consent nothing moved it), else the resolved
-    /// Baaz home.
+    /// Select the transcript directory for a local or explicitly imported session.
     fn config_dir_for(&self, session_id: &str) -> PathBuf {
-        if crate::home::is_legacy_resume(session_id) {
-            match crate::home::legacy_owner_home(session_id) {
+        if crate::home::imported(session_id) {
+            match crate::home::import_override(session_id) {
                 Some(owner) => crate::home::owner_config_dir(&owner),
                 None => self.owner_config_dir(),
             }
@@ -1150,34 +1147,23 @@ impl ClaudeCodeAdapter {
         }
     }
 
-    /// The home override for one spawn: `None` while `session_id`'s
-    /// legacy pin stands (the child keeps the owner's real home — the
-    /// scrub still applies), else the Baaz home's `CLAUDE_CONFIG_DIR`
-    /// pair. Pure over the pin set plus the resolved home, so tests
-    /// drive the routing without spawning.
+    /// Home override for the next child spawn.
     #[cfg(test)]
     fn home_env_for(&self, session_id: &str) -> Option<Vec<(String, String)>> {
         self.spawn_config_for(session_id).map(|config| crate::home::child_env(&config))
     }
 
-    /// The `CLAUDE_CONFIG_DIR` one spawn for `session_id` carries: `None`
-    /// for a legacy pin at the real `HOME` (no override), the pinned owner
-    /// home's `.claude` for a pin at another home (an imported session
-    /// from a fixture, docs/72), else the Baaz home. The ONE answer both
-    /// [`Self::home_env_for`] and the spawns read — the spawns once took
-    /// the Baaz home for every override, so an imported session's child
-    /// looked for its transcript in the wrong config dir and died "No
-    /// conversation found" (docs/72 §6).
+    /// Use the import source for imported sessions, or the Baaz home for local ones.
     fn spawn_config_for(&self, session_id: &str) -> Option<PathBuf> {
-        if crate::home::is_legacy_resume(session_id) {
-            crate::home::legacy_owner_home(session_id).map(|owner| crate::home::owner_config_dir(&owner))
+        if crate::home::imported(session_id) {
+            crate::home::import_override(session_id).map(|owner| crate::home::owner_config_dir(&owner))
         } else {
             Some(self.resolved_config_dir())
         }
     }
 
     /// Spawn `launch` under its session's home ([`Self::spawn_config_for`]):
-    /// a legacy child at the real `HOME` keeps it (no override, the scrub
+    /// an imported child at the real `HOME` keeps it (no override, the scrub
     /// still applies); every other child names its config dir.
     fn spawn_child(&self, launch: &SessionLaunch) -> std::io::Result<RunningChild> {
         let session_env = self.session_env.lock().expect("session env mutex").clone();
@@ -1189,9 +1175,9 @@ impl ClaudeCodeAdapter {
             &with_env
         };
         let config = self.spawn_config_for(&launch.session_id);
-        self.prepare_home(crate::home::is_legacy_resume(&launch.session_id));
+        self.prepare_home(crate::home::imported(&launch.session_id));
         match config {
-            None => RunningChild::spawn_legacy(&self.program, launch, &self.hub),
+            None => RunningChild::spawn_in_owner_home(&self.program, launch, &self.hub),
             Some(config) => RunningChild::spawn(&self.program, &self.with_session_settings(launch.clone()), &self.hub, &config),
         }
     }
@@ -1429,10 +1415,6 @@ impl ClaudeCodeAdapter {
                     .into(),
             });
         }
-        // A pre-consent legacy resume spawns under the owner's home (no
-        // override at the real `HOME`, scrub kept) so `--resume` finds the
-        // transcript where it still lives; everything else spawns
-        // Baaz-homed.
         let running = self.spawn_child(launch).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => ProviderError::launch_refusal(
                 provider::RefusalHint::NotInstalled,
@@ -1838,8 +1820,7 @@ impl ClaudeCodeAdapter {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id, deltas: dropped });
         }
         let (launch, fallback) = self.relaunch_launch(launch)?;
-        // An effort-swap relaunch is still the same session: a legacy
-        // resume keeps the owner's home here too.
+        // An effort change relaunches the session in its original home.
         let running = self.spawn_child(&launch).map_err(|error| {
             ProviderError::Unavailable { reason: format!("could not respawn claude: {error}") }
         })?;
@@ -3377,7 +3358,7 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_pin_withholds_the_home_override_for_that_session_only() {
+    fn an_owner_import_withholds_the_home_override_for_that_session_only() {
         use std::path::PathBuf;
         let id = format!(
             "sess-env-{}-{}",
@@ -3398,10 +3379,10 @@ mod tests {
         );
         // Pinned: no override at all — the child keeps the owner's real
         // home, and history reads it too.
-        crate::home::pin_legacy_resume(&id);
+        crate::home::set_import_home(&id, Some(std::path::Path::new(&std::env::var_os("HOME").unwrap())));
         assert!(
             adapter.home_env_for(&id).is_none(),
-            "a legacy child carries no CLAUDE_CONFIG_DIR"
+            "an imported child carries no CLAUDE_CONFIG_DIR"
         );
         assert!(
             adapter.home_env_for("some-other-session").is_some(),
@@ -3410,7 +3391,7 @@ mod tests {
         // Pinned at another owner home (an imported session from a fixture,
         // docs/72): the child and the history read that home's `.claude`.
         let fixture = PathBuf::from("/tmp/baaz-import-fixture-owner");
-        crate::home::pin_legacy_resume_at(&id, &fixture);
+        crate::home::set_import_home(&id, Some(&fixture));
         let env = adapter.home_env_for(&id).expect("a fixture home is named");
         assert!(
             env.iter().any(|(name, value)| name == "CLAUDE_CONFIG_DIR"
@@ -3418,7 +3399,7 @@ mod tests {
             "the child resumes from the fixture's config dir: {env:?}"
         );
         assert_eq!(adapter.config_dir_for(&id), fixture.join(".claude"), "history reads it too");
-        crate::home::clear_legacy_resume(&id);
+        crate::home::set_import_home(&id, None);
         assert!(adapter.home_env_for(&id).is_some(), "a cleared pin resumes Baaz-homed");
     }
 
@@ -3926,11 +3907,11 @@ mod tests {
         transcript(&owner.join(".claude"), &id, &work);
         let (script, out) = recording_claude("import-resume");
         let adapter = ClaudeCodeAdapter::new(&script.to_string_lossy()).with_config_dir(baaz.clone());
-        crate::home::pin_legacy_resume_at(&id, &owner);
+        crate::home::set_import_home(&id, Some(&owner));
         let ack = resume(&adapter, &id);
         let (cwd, config) = seen_by(&out);
         drop(adapter);
-        crate::home::clear_legacy_resume(&id);
+        crate::home::set_import_home(&id, None);
         assert!(matches!(ack, Ok(Ack::Session { .. })), "resumed: {ack:?}");
         assert_eq!(cwd, work.to_string_lossy(), "the child runs in the session's own folder");
         assert_eq!(config, owner.join(".claude").to_string_lossy(), "and reads the owner home's config dir");
@@ -3954,20 +3935,20 @@ mod tests {
         transcript(&owner.join(".claude"), &gone_id, &root.join("deleted-folder"));
         let (script, out) = recording_claude("gone-resume");
         let adapter = ClaudeCodeAdapter::new(&script.to_string_lossy()).with_config_dir(baaz.clone());
-        crate::home::pin_legacy_resume_at(&gone_id, &owner);
+        crate::home::set_import_home(&gone_id, Some(&owner));
         let ack = resume(&adapter, &gone_id);
         let (_, config) = seen_by(&out);
         drop(adapter);
-        crate::home::clear_legacy_resume(&gone_id);
+        crate::home::set_import_home(&gone_id, None);
         assert!(matches!(ack, Ok(Ack::Session { .. })), "a missing folder still resumes: {ack:?}");
         assert_eq!(config, owner.join(".claude").to_string_lossy());
 
         // No transcript anywhere: refused typed before any spawn.
         let missing = format!("missing-{}", std::process::id());
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(baaz.clone());
-        crate::home::pin_legacy_resume_at(&missing, &owner);
+        crate::home::set_import_home(&missing, Some(&owner));
         let error = resume(&adapter, &missing).expect_err("nothing to resume");
-        crate::home::clear_legacy_resume(&missing);
+        crate::home::set_import_home(&missing, None);
         assert_eq!(error.hint(), provider::RefusalHint::HistoryMissing, "typed: {error:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -6297,7 +6278,7 @@ mod tests {
                 permission_mode: None,
                 env: Vec::new(),
             };
-            let _child = crate::child::RunningChild::spawn_legacy("/bin/sh", &launch, &adapter.hub).expect("sh runs");
+            let _child = crate::child::RunningChild::spawn_in_owner_home("/bin/sh", &launch, &adapter.hub).expect("sh runs");
             let events = adapter.events();
             let lost = loop {
                 match events.recv_timeout(std::time::Duration::from_secs(5)).expect("the exit is reported") {
@@ -6326,7 +6307,7 @@ mod tests {
             permission_mode: None,
             env: Vec::new(),
         };
-        let child = crate::child::RunningChild::spawn_legacy("/bin/sh", &launch, &adapter.hub).expect("sh runs");
+        let child = crate::child::RunningChild::spawn_in_owner_home("/bin/sh", &launch, &adapter.hub).expect("sh runs");
         *adapter.child.lock().expect("child mutex") = Some(child);
         let pid = {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -6433,7 +6414,7 @@ mod tests {
             permission_mode: None,
             env: Vec::new(),
         };
-        let cat = crate::child::RunningChild::spawn_legacy("/bin/cat", &launch, &adapter.hub).expect("cat runs");
+        let cat = crate::child::RunningChild::spawn_in_owner_home("/bin/cat", &launch, &adapter.hub).expect("cat runs");
         *adapter.child.lock().expect("child mutex") = Some(cat);
         let events = adapter.events();
         submit(&adapter).expect("cat takes the line");

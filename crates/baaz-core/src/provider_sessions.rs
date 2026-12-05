@@ -43,8 +43,7 @@ pub struct ProviderSessionRecord {
     /// [`ORIGIN_IMPORTED`] for a Claude Code / Codex session imported from
     /// the owner's own homes (docs/72). An imported session's transcript
     /// stays where its CLI wrote it, so it always resumes pinned on the
-    /// owner's home and is never moved (`session_migration::gate_resume`,
-    /// `plan_migration`). `None` for every session Baaz started.
+    /// owner's home. `None` for sessions started in Baaz.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
 }
@@ -68,10 +67,7 @@ pub type ProviderSessionStore = HashMap<String, ProviderSessionRecord>;
 /// A capture (`BAAZ_DETERMINISTIC=1`, the visual probe) reads none, the same
 /// rule the keymap applies to the user file: a capture must not paint the
 /// owner's real sessions into the sidebar, or every baseline depends on
-/// whatever that machine happened to run. `BAAZ_MIGRATION_FIXTURE` lifts that
-/// rule for the migration probe entry only (`scripts/uiprobe.py`'s
-/// `migrate-sessions`): the records it reads are the fixture its temp state
-/// dir was seeded with, never the owner's.
+/// the machine that ran it.
 pub fn read() -> ProviderSessionStore {
     if !readable() {
         return ProviderSessionStore::new();
@@ -85,7 +81,7 @@ pub fn read() -> ProviderSessionStore {
 
 /// Whether this run reads the records at all ([`read`]'s capture rule).
 pub fn readable() -> bool {
-    !crate::runtime::state_isolated() || std::env::var_os("BAAZ_MIGRATION_FIXTURE").is_some()
+    !crate::runtime::state_isolated()
 }
 
 /// Write the records now: [`save`], then wait for it. Blocking (on the

@@ -227,8 +227,7 @@ impl Harness {
     /// child says otherwise — never a default nobody sent.
     /// The model a new session on `provider_id` in `project` asks for: the
     /// last one picked for that provider there. A stored Muse default rides
-    /// only while the cached Muse catalog still names it — a foreign pick
-    /// kept through migration would fail the turn, so the server's default
+    /// only while the cached Muse catalog still names it. Otherwise the server's default
     /// stands instead; no other provider's default ever meets Muse's catalog.
     pub(crate) fn start_model(&self, provider_id: ProviderId, project: Option<&str>, cx: &gpui::App) -> Option<String> {
         let picks = self.session_list.read(cx).projects.picks(project.and_then(|id| self.session_list.read(cx).projects.find(id)));
@@ -1346,126 +1345,75 @@ impl Harness {
         // because `work` below borrows the record into the background.
         let retry_reopen = ProviderOpenRetry::Reopen(Box::new(record.clone()));
         let retry_id = record.session_id.clone();
-        // The gate reads the registry off the UI thread: cloned up front
-        // for the same reason.
-        let registry = self.session_list.read(cx).provider_sessions.clone();
         let muse_stamp = self.session_list.read(cx).index.get(&record.session_id).and_then(|entry| entry.updated_at_us);
         let mode = self.kept_mode(&record.session_id, provider_id, Some(&workspace), stored_project.as_deref(), cx);
-        let work = move || -> (Result<ProviderOpen, crate::app::OpenFailed>, usize) {
-            // The consent gate, on the background executor: before the
-            // person's Move click an old session resumes from its
-            // original location — the one child pinned on the owner's
-            // home — and nothing moves; after it the lazy move runs
-            // here, ordered before the resume below, through the same
-            // executor the prompt uses. Sessions with nothing
-            // owner-side move nothing either way.
-            let owner = crate::session_migration::owner_home();
+        let work = move || -> Result<ProviderOpen, crate::app::OpenFailed> {
+            crate::import::set_resume_home(&record);
             let state = crate::store::support_dir();
-            let moved = match crate::session_migration::gate_resume(
-                &owner,
-                &state,
-                &registry,
-                &record.provider,
-                &record.session_id,
-            ) {
-                crate::session_migration::ResumeGate::LegacyOwner => {
-                    crate::session_migration::pin_legacy_resume_for(&record);
-                    0
-                }
-                crate::session_migration::ResumeGate::LazyMove => {
-                    let moved = crate::session_migration::ensure_session_moved(
-                        &owner,
-                        &state,
-                        &record.provider,
-                        &record.session_id,
-                    );
-                    if moved > 0 {
-                        crate::session_migration::clear_legacy_resume(
-                            &record.provider,
-                            &record.session_id,
-                        );
-                    }
-                    moved
-                }
-                crate::session_migration::ResumeGate::BaazHome => 0,
+            let provider = factory.open(provider_id)?;
+            crate::log::trace_mark("reopen adapter connected");
+            #[cfg(not(all(test, feature = "probe")))]
+            let (provider, events) = conn::gate(provider);
+            // Two refusals still land the lane (docs/70 §4), for any
+            // adapter that raises them: a stale history the resume
+            // already regenerated pages in anyway, and a session
+            // another window holds opens read-only under the lease
+            // notice. Any other refusal fails the reopen.
+            // A worktree session's child gets its variables back after
+            // a restart, as its open gave them (docs/82 6.2).
+            let env = record
+                .workspace
+                .as_deref()
+                .map(|folder| baaz_core::worktrees::env_for_folder(&state, std::path::Path::new(folder)))
+                .unwrap_or_default();
+            // Baaz's own store first (docs/85 11.1): a fresh copy is
+            // shown as it is and the provider resumes without history.
+            let stored_turns = crate::transcripts::kept_if_fresh(&state, &record.provider, &record.session_id, muse_stamp);
+            let stopped_turns = match stored_turns {
+                Some(_) => Vec::new(),
+                None => crate::transcripts::stopped_turns(&state, &record.provider, &record.session_id),
             };
-            if moved > 0 {
-                crate::baaz_log!("provider reopen: lazy-moved {moved} file(s) for {}", record.session_id);
-            }
-            crate::log::trace_mark("reopen gate done");
-            let result = (|| -> Result<ProviderOpen, crate::app::OpenFailed> {
-                let provider = factory.open(provider_id)?;
-                crate::log::trace_mark("reopen adapter connected");
-                #[cfg(not(all(test, feature = "probe")))]
-                let (provider, events) = conn::gate(provider);
-                // Two refusals still land the lane (docs/70 §4), for any
-                // adapter that raises them: a stale history the resume
-                // already regenerated pages in anyway, and a session
-                // another window holds opens read-only under the lease
-                // notice. Any other refusal fails the reopen.
-                // A worktree session's child gets its variables back after
-                // a restart, as its open gave them (docs/82 6.2).
-                let env = record
-                    .workspace
-                    .as_deref()
-                    .map(|folder| baaz_core::worktrees::env_for_folder(&state, std::path::Path::new(folder)))
-                    .unwrap_or_default();
-                // Baaz's own store first (docs/85 11.1): a fresh copy is
-                // shown as it is and the provider resumes without history.
-                let stored_turns = crate::transcripts::kept_if_fresh(&state, &record.provider, &record.session_id, muse_stamp);
-                let stopped_turns = match stored_turns {
-                    Some(_) => Vec::new(),
-                    None => crate::transcripts::stopped_turns(&state, &record.provider, &record.session_id),
+            crate::log::trace_mark(if stored_turns.is_some() { "reopen from store" } else { "reopen from provider" });
+            let (session_id, lease_held) =
+                match crate::provider_sessions::send_resume(&provider, &record, &provider::new_request_id(), Some(mode), env, stored_turns.is_some()) {
+                    Ok(session_id) => (session_id, false),
+                    Err(error) if error.hint() == provider::RefusalHint::StaleHistory => {
+                        crate::baaz_log!("resume of {} hit a stale history ({error}); paging anyway", record.session_id);
+                        (record.session_id.clone(), false)
+                    }
+                    Err(error) if error.hint() == provider::RefusalHint::HeldElsewhere => {
+                        crate::baaz_log!("resume of {} rejected ({error}); lease notice on the view", record.session_id);
+                        (record.session_id.clone(), true)
+                    }
+                    // The child goes with the provider: its stderr
+                    // travels with the refusal (docs/71 §3).
+                    Err(error) => return Err(crate::app::OpenFailed { error, stderr: provider.stderr_tail() }),
                 };
-                crate::log::trace_mark(if stored_turns.is_some() { "reopen from store" } else { "reopen from provider" });
-                let (session_id, lease_held) =
-                    match crate::provider_sessions::send_resume(&provider, &record, &provider::new_request_id(), Some(mode), env, stored_turns.is_some()) {
-                        Ok(session_id) => (session_id, false),
-                        Err(error) if error.hint() == provider::RefusalHint::StaleHistory => {
-                            crate::baaz_log!("resume of {} hit a stale history ({error}); paging anyway", record.session_id);
-                            (record.session_id.clone(), false)
-                        }
-                        Err(error) if error.hint() == provider::RefusalHint::HeldElsewhere => {
-                            crate::baaz_log!("resume of {} rejected ({error}); lease notice on the view", record.session_id);
-                            (record.session_id.clone(), true)
-                        }
-                        // The child goes with the provider: its stderr
-                        // travels with the refusal (docs/71 §3).
-                        Err(error) => return Err(crate::app::OpenFailed { error, stderr: provider.stderr_tail() }),
-                    };
-                crate::log::trace_mark("reopen resume acked");
-                // Tests drain after the resume, synchronously on the test
-                // executor: the replayed deltas are buffered before the lane
-                // starts, with no forwarding thread.
-                #[cfg(feature = "probe")]
-                #[cfg(test)]
-                let (provider, events) = conn::gate_sync(provider);
-                Ok(ProviderOpen {
-                    provider_id,
-                    provider,
-                    events,
-                    session_id,
-                    project: stored_project.clone(),
-                    workspace: record.workspace.clone().unwrap_or(workspace),
-                    title: stored_title.clone(),
-                    epoch,
-                    lease_held,
-                    stored_turns,
-                    stopped_turns,
-                    fresh_thread_model: None,
-                    origin: recorded_origin(&state, &record.session_id),
-                    resumed_in: (!lease_held).then_some(mode),
-                })
-            })();
-            (result, moved)
+            crate::log::trace_mark("reopen resume acked");
+            // Tests drain after the resume, synchronously on the test
+            // executor: the replayed deltas are buffered before the lane
+            // starts, with no forwarding thread.
+            #[cfg(feature = "probe")]
+            #[cfg(test)]
+            let (provider, events) = conn::gate_sync(provider);
+            Ok(ProviderOpen {
+                provider_id,
+                provider,
+                events,
+                session_id,
+                project: stored_project.clone(),
+                workspace: record.workspace.clone().unwrap_or(workspace),
+                title: stored_title.clone(),
+                epoch,
+                lease_held,
+                stored_turns,
+                stopped_turns,
+                fresh_thread_model: None,
+                origin: recorded_origin(&state, &record.session_id),
+                resumed_in: (!lease_held).then_some(mode),
+            })
         };
-        self.run_open(inline, work, move |this, outcome, window, cx| {
-            let (result, moved) = outcome;
-            // The move changed what waits: refresh the cached plan off the
-            // UI thread so the Providers row follows the lazy move.
-            if moved > 0 {
-                this.invalidate_migration_cache(cx);
-            }
+        self.run_open(inline, work, move |this, result, window, cx| {
             match result {
             Ok(open) => {
                 // The bridge was spawned under the stored id; if the resume

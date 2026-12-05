@@ -368,7 +368,7 @@ dir.
 about a session: one `session` row per session keyed `(provider_key,
 provider_session_id)` with Baaz's own uuid, its `turn` rows (the usage ledger
 and the bubble text a submit showed), its `attachment` rows keyed by the user
-turn, the prompt history, and the import and migration journals. One writer
+turn, the prompt history, and the import journal. One writer
 thread owns every connection; work reaches it as a queued job, so the UI
 thread never touches SQLite (`db::check_off_ui`). Migrations step
 `PRAGMA user_version`; the file is in WAL mode; a multi-row write is one
@@ -399,7 +399,6 @@ problem is queued and shown as one toast per problem.
 | `Browser/browser.db` | `browser/history.rs`, `browser/bookmarks.rs` | SQLite | browsing history and bookmarks |
 | `Browser/Chromium/`, `Browser/cef.log`, `Browser/adblock/` | CEF, `browser/adblock.rs` | the engine's own | browser profile, log, filter lists |
 | `tier.json`, `provider-status.json`, `provider-paths.json`, `claude-code-last-model.json`, `keymap.json` | `tier.rs`, `provider_status.rs`, `details.rs`, `providers.rs`, `keymap.rs` | `write_atomic` directly | probe and list caches (regenerable), the path overrides and the keymap (authored) |
-| `session-migration.consented`, `.dismissed` | `session_migration.rs` | marker files | the migration's consent and dismissal |
 | `onboarding_completed` | `provider_status.rs` | marker file | first-run flag |
 | `sent/<id>/` | `sent.rs` | files | the pictures each turn was sent with (the rows are `attachment` in `baaz.db`); removed when the session is forgotten |
 | `handoff/<dest>.json` | `handoff_snapshot.rs` | `write_atomic` | the source transcript copied at handoff; removed when the destination is forgotten |

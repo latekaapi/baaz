@@ -311,85 +311,6 @@ fn relink_auth_at(owner_auth: &Path, home: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// One owner-side file the sessions migration (B4M) may move: its
-/// absolute source plus its path relative to the Codex home. The target
-/// keeps the same relative path under the Baaz home, so a moved rollout
-/// resumes where the app-server expects it. Never a sqlite file: only
-/// `sessions/` rollouts are ever listed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionSource {
-    /// Absolute owner-side path (`~/.codex/sessions/…`).
-    pub source: PathBuf,
-    /// Path relative to the Codex home (`sessions/YYYY/MM/DD/…`).
-    pub rel: PathBuf,
-}
-
-/// Whether `session_id` is safe to match against file names: thread ids
-/// are server-minted, and anything carrying a separator is refused rather
-/// than walked — a hostile or corrupt id must never escape the sessions
-/// tree.
-fn id_is_safe(session_id: &str) -> bool {
-    !session_id.is_empty()
-        && !session_id.contains('/')
-        && !session_id.contains('\\')
-        && session_id != "."
-        && session_id != ".."
-}
-
-/// Collect the rollout files whose name carries `session_id` under `dir`,
-/// recursing into date directories. The rollout name ends in
-/// `-<thread-id>.jsonl`, so the match keeps that `-` boundary: without it
-/// an id that is a tail of another (`hread-1` of `thread-1`) would claim a
-/// rollout that is not its own.
-fn collect_rollouts(dir: &Path, session_id: &str, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let suffix = format!("-{session_id}.jsonl");
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            collect_rollouts(&path, session_id, out);
-        } else if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().ends_with(suffix.as_str()))
-        {
-            out.push(path);
-        }
-    }
-}
-
-/// The owner-side Codex rollouts for one registered thread id: every
-/// `sessions/**` file whose name ends in `-<id>.jsonl`. Unregistered
-/// rollouts are never listed: only this id is matched. The owner's
-/// `state_5.sqlite` is never touched — Baaz moves files, never the index.
-/// Pure reads; creates nothing.
-pub fn session_sources(owner_home: &Path, session_id: &str) -> Vec<SessionSource> {
-    if !id_is_safe(session_id) {
-        return Vec::new();
-    }
-    let root = owner_home_dir(owner_home);
-    let sessions = root.join("sessions");
-    let mut files = Vec::new();
-    collect_rollouts(&sessions, session_id, &mut files);
-    files
-        .into_iter()
-        .filter_map(|source| {
-            let rel = source.strip_prefix(&root).ok()?.to_path_buf();
-            Some(SessionSource { source, rel })
-        })
-        .filter(|entry| {
-            std::fs::symlink_metadata(&entry.source).is_ok_and(|meta| meta.file_type().is_file())
-        })
-        .collect()
-}
-
-/// The Baaz-home target for a [`SessionSource`] relative path: the same
-/// relative path under `<state_dir>/codex-home`.
-pub fn baaz_target(state_dir: &Path, rel: &Path) -> PathBuf {
-    home_dir(state_dir).join(rel)
-}
-
 /// The child environment addition for an app-server child rooted at
 /// `home`: `CODEX_HOME` naming the Baaz home. Applied on top of the
 /// [`provider::child_env`] scrub — never instead of it.
@@ -397,97 +318,29 @@ pub fn child_env(home: &Path) -> Vec<(String, String)> {
     vec![("CODEX_HOME".to_owned(), home.to_string_lossy().into_owned())]
 }
 
-// ---------------------------------------------------------- legacy resume
+/// An imported session keeps using the provider home it was imported from,
+/// including after the adapter relaunches its child.
+static IMPORT_HOMES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, PathBuf>>> =
+    std::sync::LazyLock::new(Default::default);
 
-/// Threads pinned to resume from the owner's home instead of the Baaz
-/// home: one entry per pre-consent resume the host admitted. The
-/// [`RunningChild`](crate::child::RunningChild) session spawn already
-/// reads the owner's home when its env carries no `CODEX_HOME` (see its
-/// owner-home spawn), so a pin only has to withhold the override — the
-/// scrub still applies. Level-triggered, not one-shot, so the host
-/// clears each entry when the consented lazy move lands it (and all of
-/// them when consent itself lands).
-///
-/// Each pin may carry the owner home it resumes from (P7 import:
-/// [`pin_legacy_resume_at`]); a bare pin means the real `HOME`.
-#[allow(clippy::type_complexity)]
-static LEGACY_RESUME: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, Option<PathBuf>>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-
-/// Pin `session_id` to resume from the owner's home: the host's consent
-/// gate calls this for the one child it admitted, before the spawn.
-pub fn pin_legacy_resume(session_id: &str) {
-    if let Ok(mut pinned) = LEGACY_RESUME.lock() {
-        pinned.insert(session_id.to_owned(), None);
+/// Record the home for this resume, clearing any previous choice for a local session.
+pub fn set_import_home(session_id: &str, home: Option<&Path>) {
+    let mut homes = IMPORT_HOMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(home) = home {
+        homes.insert(session_id.to_owned(), home.to_owned());
+    } else {
+        homes.remove(session_id);
     }
 }
 
-/// Pin `session_id` to resume from `owner_home` (an imported session,
-/// docs/72 §1): the same pin as [`pin_legacy_resume`], naming the home
-/// explicitly — the real `HOME` in production, a fixture owner home in a
-/// probe. The adapter resumes from the real `HOME`'s files unchanged and
-/// points the child at any other home's config dir.
-pub fn pin_legacy_resume_at(session_id: &str, owner_home: &Path) {
-    if let Ok(mut pinned) = LEGACY_RESUME.lock() {
-        pinned.insert(session_id.to_owned(), Some(owner_home.to_path_buf()));
-    }
+pub(crate) fn imported(session_id: &str) -> bool {
+    IMPORT_HOMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(session_id)
 }
 
-/// The owner home `session_id`'s pin names, when it named one other than
-/// the real `HOME` (see [`pin_legacy_resume_at`]); `None` for a bare pin,
-/// for a pin at the real `HOME`, and for an unpinned session.
-pub fn legacy_owner_home(session_id: &str) -> Option<PathBuf> {
-    let home = LEGACY_RESUME.lock().ok()?.get(session_id).cloned().flatten()?;
-    let real = std::env::var_os("HOME").map(PathBuf::from);
-    (real.as_deref() != Some(home.as_path())).then_some(home)
-}
-
-/// Whether `session_id` resumes from the owner's home right now.
-pub fn is_legacy_resume(session_id: &str) -> bool {
-    LEGACY_RESUME.lock().is_ok_and(|pinned| pinned.contains_key(session_id))
-}
-
-/// Drop one legacy pin: what the host calls after the consented lazy
-/// move lands the thread's rollouts under the Baaz home.
-pub fn clear_legacy_resume(session_id: &str) {
-    if let Ok(mut pinned) = LEGACY_RESUME.lock() {
-        pinned.remove(session_id);
-    }
-}
-
-/// Drop every legacy pin: what the host calls when consent lands, so no
-/// later resume keeps reading the owner's home after the move was
-/// admitted.
-pub fn clear_legacy_resumes() {
-    if let Ok(mut pinned) = LEGACY_RESUME.lock() {
-        pinned.clear();
-    }
-}
-
-/// Whether `session_id` should resume from the owner's home: its
-/// rollouts still live only there (owner-side sources exist, no
-/// Baaz-side target does — a thread the move already half-carried
-/// resumes where its rollout is, under the Baaz home) and `consented`
-/// is false. Pure over explicit dirs; the host passes its own consent
-/// read, so this stays testable with temp dirs.
-pub fn legacy_home_for(
-    owner_home: &Path,
-    state_dir: &Path,
-    session_id: &str,
-    consented: bool,
-) -> Option<PathBuf> {
-    if consented {
-        return None;
-    }
-    let sources = session_sources(owner_home, session_id);
-    if sources.is_empty() {
-        return None;
-    }
-    if sources.iter().any(|entry| baaz_target(state_dir, &entry.rel).exists()) {
-        return None;
-    }
-    Some(owner_home_dir(owner_home))
+/// A non-default import home needs an explicit child environment override.
+pub(crate) fn import_override(session_id: &str) -> Option<PathBuf> {
+    let home = IMPORT_HOMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(session_id)?.clone();
+    (std::env::var_os("HOME").as_deref() != Some(home.as_os_str())).then_some(home)
 }
 
 #[cfg(test)]
@@ -904,62 +757,6 @@ mod tests {
     }
 
     #[test]
-    fn session_sources_lists_only_the_registered_thread() {
-        let root = temp_root("sources");
-        let owner = root.join("owner-home");
-        let day = owner.join(".codex").join("sessions").join("2026").join("10").join("02");
-        std::fs::create_dir_all(&day).expect("date dir");
-        std::fs::write(day.join("rollout-2026-10-02-aaa-thread-1.jsonl"), "{}\n")
-            .expect("registered rollout");
-        std::fs::write(day.join("rollout-2026-10-02-bbb-thread-9.jsonl"), "{}\n")
-            .expect("unregistered rollout");
-        // A sqlite db beside the rollouts is never a source.
-        std::fs::write(owner.join(".codex").join("state_5.sqlite"), "db").expect("owner db");
-
-        let found = session_sources(&owner, "thread-1");
-        assert_eq!(found.len(), 1, "only the registered thread: {found:?}");
-        assert_eq!(
-            found[0].rel,
-            PathBuf::from("sessions/2026/10/02/rollout-2026-10-02-aaa-thread-1.jsonl")
-        );
-        assert_eq!(
-            baaz_target(&root.join("state"), &found[0].rel),
-            root.join("state").join("codex-home").join(&found[0].rel),
-            "the target keeps the same relative path under the Baaz home"
-        );
-        assert!(session_sources(&owner, "thread-absent").is_empty(), "absent ids list nothing");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn session_sources_refuses_ids_that_could_escape_the_tree() {
-        let root = temp_root("traversal");
-        let owner = root.join("owner-home");
-        std::fs::create_dir_all(owner.join(".codex").join("sessions")).expect("sessions dir");
-        for hostile in ["../x", "a/b", "..", ""] {
-            assert!(session_sources(&owner, hostile).is_empty(), "refused: {hostile:?}");
-        }
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn the_rollout_match_keeps_the_dash_boundary() {
-        let root = temp_root("boundary");
-        let owner = root.join("owner-home");
-        let day = owner.join(".codex").join("sessions").join("2026").join("10").join("02");
-        std::fs::create_dir_all(&day).expect("date dir");
-        std::fs::write(day.join("rollout-2026-10-02-aaa-thread-1.jsonl"), "{}\n")
-            .expect("registered rollout");
-
-        assert_eq!(session_sources(&owner, "thread-1").len(), 1, "the full id still matches");
-        assert!(
-            session_sources(&owner, "hread-1").is_empty(),
-            "an id that is only a dash-less tail of the thread id claims nothing"
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn the_codex_child_env_names_the_home_and_nothing_scrubbed() {
         let home = PathBuf::from("/tmp/baaz-state/codex-home");
         let env = child_env(&home);
@@ -995,74 +792,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn legacy_resume_withholds_the_home_override_until_consent_or_a_move() {
-        let root = temp_root("legacy");
-        let owner = root.join("owner-home");
-        let state = root.join("state");
-        let day = owner.join(".codex").join("sessions").join("2026").join("10").join("02");
-        std::fs::create_dir_all(&day).expect("date dir");
-        std::fs::write(day.join("rollout-2026-10-02-aaa-thread-1.jsonl"), "{}\n")
-            .expect("owner rollout");
-
-        // Unmoved and unconsented: the owner's home, and a legacy child
-        // carries no `CODEX_HOME` override — the scrub still applies.
-        assert_eq!(
-            legacy_home_for(&owner, &state, "thread-1", false),
-            Some(owner.join(".codex")),
-            "an unmoved thread resumes where its rollout is"
-        );
-        assert_eq!(
-            legacy_home_for(&owner, &state, "thread-1", true),
-            None,
-            "after consent the Baaz home answers"
-        );
-        assert_eq!(legacy_home_for(&owner, &state, "thread-absent", false), None);
-        // A thread the move already half-carried resumes under the Baaz
-        // home, where its rollout is — never a split read.
-        let target = state
-            .join("codex-home")
-            .join("sessions/2026/10/02/rollout-2026-10-02-aaa-thread-1.jsonl");
-        std::fs::create_dir_all(target.parent().expect("parent")).expect("target parent");
-        std::fs::write(&target, "{}\n").expect("moved rollout");
-        assert_eq!(
-            legacy_home_for(&owner, &state, "thread-1", false),
-            None,
-            "a moved rollout resumes under the Baaz home"
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn legacy_pins_are_per_session_and_clearable() {
-        let id = format!(
-            "thread-pin-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        );
-        assert!(!is_legacy_resume(&id));
-        pin_legacy_resume(&id);
-        assert!(is_legacy_resume(&id), "the pinned child resumes legacy");
-        assert!(!is_legacy_resume("some-other-thread"), "pins never leak across sessions");
-        clear_legacy_resume(&id);
-        assert!(!is_legacy_resume(&id), "a landed move clears its pin");
-        // An imported session's pin may name its owner home (docs/72): a
-        // fixture home is reported, a bare pin names none.
-        let fixture = std::env::temp_dir().join("baaz-import-fixture-owner");
-        pin_legacy_resume_at(&id, &fixture);
-        assert!(is_legacy_resume(&id), "a pin at a home is a legacy resume");
-        assert_eq!(legacy_owner_home(&id), Some(fixture.clone()));
-        pin_legacy_resume(&id);
-        assert_eq!(legacy_owner_home(&id), None, "a bare pin names the real HOME");
-        if let Some(real) = std::env::var_os("HOME").map(PathBuf::from) {
-            pin_legacy_resume_at(&id, &real);
-            assert_eq!(legacy_owner_home(&id), None, "a pin at the real HOME changes nothing");
-        }
-        pin_legacy_resume(&id);
-        clear_legacy_resumes();
-        assert!(!is_legacy_resume(&id), "consent clears every pin");
-    }
 }

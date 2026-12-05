@@ -264,11 +264,6 @@ impl Render for DialogView {
         let secondary = match (danger, action) {
             (true, _) => Some("Cancel"),
             (false, DialogAction::Dismiss) => None,
-            // The migration prompt's opt-out: one click, never asked again
-            // (the Providers row stays while moves remain). The scrim and
-            // Escape beside it only close, so an accidental dismissal
-            // re-asks next launch instead of stranding sessions.
-            (false, DialogAction::MigrateSessions) => Some("Not now"),
             (false, DialogAction::RunProject) => Some("Cancel"),
             (false, DialogAction::SetupWorktree) => Some("Skip"),
             (false, _) => Some("Dismiss"),
@@ -934,12 +929,8 @@ impl Harness {
     fn on_dialog_event(&mut self, event: DialogEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             DialogEvent::Primary { action, target } => self.run_dialog_primary(action, target, window, cx),
-            // The migration prompt's secondary is Never-ask-again ("Not
-            // now"); every other secondary only closes.
             DialogEvent::Secondary { action } => {
-                if action == DialogAction::MigrateSessions {
-                    self.dismiss_session_migration(cx);
-                } else if action == DialogAction::UndoChanges {
+                if action == DialogAction::UndoChanges {
                     let target = self.overlays.read(cx).dialog().and_then(|d| d.archive_target.clone());
                     self.close_dialog(cx);
                     self.decline_undo_dialog(target.as_deref(), cx);
@@ -1059,12 +1050,6 @@ impl Harness {
             self.confirm_close_terminal_tab(cx);
             return;
         }
-        // The migration prompt's Move: the full dry-run plan through the
-        // journaling executor. Nothing moved without this click.
-        if action == DialogAction::MigrateSessions {
-            self.confirm_session_migration(cx);
-            return;
-        }
         // The handoff confirm runs before the dialog closes: its frozen
         // facts leave with the dialog.
         if action == DialogAction::HandoffConfirm {
@@ -1092,7 +1077,6 @@ impl Harness {
             | DialogAction::RemoveProject
             | DialogAction::CloseTerminalTab
             | DialogAction::ProviderSignOut
-            | DialogAction::MigrateSessions
             | DialogAction::DeleteSpace
             | DialogAction::ClearHistory
             | DialogAction::ClearSessionSignIns

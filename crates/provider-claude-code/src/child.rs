@@ -144,12 +144,12 @@ impl RunningChild {
     /// (for `ReadAccount`) and locked one line at a time, never for the
     /// whole stream.
     /// Blocking: run it on the background executor.
-    /// Spawn a pre-consent legacy child: the owner's real home, i.e. no
+    /// Spawn a imported child: the owner's real home, i.e. no
     /// `CLAUDE_CONFIG_DIR` override at all. The inherited desktop-agent
     /// env is still scrubbed ([`provider::child_env`]); only the home
     /// stays the owner's, so a `--resume` finds the transcript where it
     /// still lives. Blocking: run it on the background executor.
-    pub fn spawn_legacy(
+    pub fn spawn_in_owner_home(
         program: &str,
         launch: &SessionLaunch,
         hub: &std::sync::Arc<ControlHub>,
@@ -158,7 +158,7 @@ impl RunningChild {
     }
 
     /// Spawn a Baaz-homed child: `CLAUDE_CONFIG_DIR` names `claude_home`
-    /// (see [`spawn_legacy`](Self::spawn_legacy) for the pre-consent
+    /// (see [`spawn_in_owner_home`](Self::spawn_in_owner_home) for the imported
     /// resume without the override). Blocking: run it on the background
     /// executor.
     pub fn spawn(
@@ -180,7 +180,7 @@ impl RunningChild {
         // own directory (docs/90 4.9), so a Dock launch still runs a home install
         // and its `env`-shebang neighbours. The inherited desktop-agent
         // env is scrubbed ([`provider::child_env`]) and, unless this is a
-        // pre-consent legacy resume (`None`: no override, the owner's
+        // imported resume (`None`: no override, the owner's
         // real home), the child writes to the Baaz-owned home
         // ([`crate::home`]), never the owner's `~/.claude` — that is
         // what keeps Baaz sessions out of the desktop app's listing. No

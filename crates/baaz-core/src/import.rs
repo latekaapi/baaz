@@ -4,11 +4,9 @@
 //! `origin: "imported"` plus its search row. Its transcript stays where the
 //! CLI wrote it (`~/.claude/projects/<slug>/<id>.jsonl`,
 //! `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`): nothing here copies,
-//! moves or deletes a file, ever. Resuming one pins the child on the owner's
-//! home (`session_migration::gate_resume` answers `LegacyOwner` for every
-//! imported record, whatever the migration consent).
+//! moves or deletes a file. Resuming an imported session uses the owner home.
 //!
-//! Headless and pure over explicit dirs, like [`crate::session_migration`]:
+//! The import runs against explicit directories.
 //!
 //! * [`scan_dirs`] walks one Claude config dir and one Codex home (through
 //!   [`provider_claude_code::history::stored_transcripts`] and
@@ -52,6 +50,16 @@ pub fn source_names() -> String {
     labels.join(" and ")
 }
 
+/// Select the provider home before a resume and its subsequent relaunches.
+pub fn set_resume_home(record: &ProviderSessionRecord) {
+    let home = record.is_imported().then(owner_home);
+    match record.provider.as_str() {
+        CLAUDE => provider_claude_code::home::set_import_home(&record.session_id, home.as_deref()),
+        CODEX => provider_codex::home::set_import_home(&record.session_id, home.as_deref()),
+        _ => {}
+    }
+}
+
 /// Bytes of a file's head the scan reads at most: the facts it wants sit in
 /// the first few lines, but Codex opens with its whole instructions block.
 const HEAD_BYTES: u64 = 512 * 1024;
@@ -80,8 +88,7 @@ pub fn scan_allowed() -> bool {
 }
 
 /// [`scan_allowed`]'s rule, pure: an isolated run reads the owner's homes only
-/// through a fixture home. The session search and the migration plan follow
-/// the same rule (an isolated state dir listed this machine's real sessions).
+/// through a fixture home. Session search follows the same rule (an isolated state dir listed this machine's real sessions).
 pub fn scan_allowed_for(isolated: bool, fixture_home: bool) -> bool {
     !isolated || fixture_home
 }

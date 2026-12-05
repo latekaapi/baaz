@@ -461,7 +461,7 @@ const REGISTRY: &str = "baaz-core/providers.rs";
 /// What still reaches an adapter crate past the registry, file by file,
 /// each with why. The list may only shrink: a file that stops naming an
 /// adapter must leave it, and a file not listed may not start.
-const WIRE_EXCEPTIONS: [(&str, &str); 18] = [
+const WIRE_EXCEPTIONS: [(&str, &str); 17] = [
     ("app.rs", "the `--bench` replay drives a Muse-format capture event by event (provider_muse::replay)"),
     ("bench.rs", "the bench drives a Muse-format capture"),
     ("perf_turn.rs", "the perf budget folds a Muse-format capture"),
@@ -476,7 +476,6 @@ const WIRE_EXCEPTIONS: [(&str, &str); 18] = [
     ("baaz-core/import.rs", "the import scan reads each CLI's stored transcripts"),
     ("baaz-core/transcripts/files.rs", "the store finds each CLI's stored transcripts"),
     ("baaz-core/provider_status.rs", "the install and sign-in probes (not yet a factory method)"),
-    ("baaz-core/session_migration.rs", "the legacy-home migration moves each CLI's files"),
     ("baaz-core/sessions.rs", "forget finds each CLI's transcript files"),
     ("baaz-core/tier.rs", "Muse's billing tier reads its usage shapes (moves behind provider-muse)"),
     ("baaz-core/utility.rs", "the one-shot CLI completer pins each CLI's home"),

@@ -327,20 +327,15 @@ impl CodexAdapter {
         self.added_mcp.lock().expect("added-mcp mutex").child_env()
     }
 
-    /// The env for one resume spawn: while `session_id`'s legacy pin
-    /// stands, only the session's own variables (the child keeps the
-    /// owner's real home — no `CODEX_HOME` override; the scrub still
-    /// applies in the spawn) or the pinned fixture home's, else the Baaz
-    /// home. Pure over the pin set, so tests drive the
-    /// routing without spawning.
+    /// Build the resume environment for the source of this session.
     fn resume_env_for(&self, session_id: &str) -> Vec<(String, String)> {
-        if crate::home::is_legacy_resume(session_id) {
+        if crate::home::imported(session_id) {
             // A pin at another owner home (a fixture, docs/72) points the
             // child at that home's `.codex`; the real `HOME` needs none.
             // The session's own variables ride either way.
             let mut env = self.session_env.lock().expect("session env mutex").clone();
             env.extend(
-                crate::home::legacy_owner_home(session_id)
+                crate::home::import_override(session_id)
                     .map(|owner| crate::home::child_env(&crate::home::owner_home_dir(&owner)))
                     .unwrap_or_default(),
             );
@@ -358,7 +353,7 @@ impl CodexAdapter {
     /// pinned fixture's), so the home upkeep runs first: not for one that
     /// keeps the owner's real home.
     fn resume_names_a_home(session_id: &str) -> bool {
-        !crate::home::is_legacy_resume(session_id) || crate::home::legacy_owner_home(session_id).is_some()
+        !crate::home::imported(session_id) || crate::home::import_override(session_id).is_some()
     }
 
     /// Best-effort home upkeep before a spawn: ensure the dir and its
@@ -774,9 +769,7 @@ impl CodexAdapter {
         // the stored id directly (a branch: the pin's id, which the host
         // aliases to the fork's on the answer).
         let extra = self.spawn_args_for(session_id);
-        // A pre-consent legacy resume withholds the `CODEX_HOME`
-        // override (the scrub still applies) so `thread/resume` finds
-        // the rollout where it still lives, in the owner's home.
+        // Imported sessions resume in the home containing their rollout.
         let env = self.resume_env_for(session_id);
         if Self::resume_names_a_home(session_id) {
             self.prepare_home();
@@ -1845,7 +1838,7 @@ mod tests {
     }
 
     /// docs/90 11.8 (F-123): every child whose argv names the bridge has its
-    /// session's token in its environment — an open's, a resume's, a legacy
+    /// session's token in its environment — an open's, a resume's, an imported
     /// resume's — and on no argv; without the relay there is none.
     #[test]
     fn the_bridge_token_reaches_the_child_by_environment_only() {
@@ -2977,7 +2970,7 @@ for line in sys.stdin:
         let mut adapter = CodexAdapter::new(&script.to_string_lossy()).with_home(scratch.join("owner-home"));
         adapter.set_state_dir(scratch.join("state"));
         adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
-        crate::home::pin_legacy_resume_at(&id, &fixture);
+        crate::home::set_import_home(&id, Some(&fixture));
         let ack = adapter.dispatch(Command::ResumeSession {
             request_id: "r-resume".into(),
             session_id: id.clone(),
@@ -2988,7 +2981,7 @@ for line in sys.stdin:
             // docs/82 6.2: a worktree session's variables survive a restart.
             env: vec![("BAAZ_PORT".to_owned(), "41030".to_owned())],
         });
-        crate::home::clear_legacy_resume(&id);
+        crate::home::set_import_home(&id, None);
         std::env::remove_var("FAKE_CODEX_ENV_LOG");
         drop(adapter);
         assert!(matches!(ack, Ok(Ack::Session { .. })), "resumed: {ack:?}");
@@ -3012,7 +3005,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn a_legacy_pin_withholds_codex_home_for_that_thread_only() {
+    fn an_owner_import_withholds_codex_home_for_that_thread_only() {
         let id = format!(
             "thread-env-{}-{}",
             std::process::id(),
@@ -3030,10 +3023,10 @@ for line in sys.stdin:
             "the child writes to the Baaz home"
         );
         // Pinned: no override — the child keeps the owner's real home.
-        crate::home::pin_legacy_resume(&id);
+        crate::home::set_import_home(&id, Some(std::path::Path::new(&std::env::var_os("HOME").unwrap())));
         assert!(
             adapter.resume_env_for(&id).is_empty(),
-            "a legacy child carries no CODEX_HOME"
+            "an imported child carries no CODEX_HOME"
         );
         assert!(
             !adapter.resume_env_for("some-other-thread").is_empty(),
@@ -3041,12 +3034,12 @@ for line in sys.stdin:
         );
         // Pinned at another owner home (an imported thread from a fixture,
         // docs/72): the child reads that home's `.codex`.
-        crate::home::pin_legacy_resume_at(&id, std::path::Path::new("/tmp/baaz-import-fixture-owner"));
+        crate::home::set_import_home(&id, Some(std::path::Path::new("/tmp/baaz-import-fixture-owner")));
         assert_eq!(
             adapter.resume_env_for(&id),
             vec![("CODEX_HOME".to_owned(), "/tmp/baaz-import-fixture-owner/.codex".to_owned())],
         );
-        crate::home::clear_legacy_resume(&id);
+        crate::home::set_import_home(&id, None);
         assert!(
             !adapter.resume_env_for(&id).is_empty(),
             "a cleared pin resumes Baaz-homed"

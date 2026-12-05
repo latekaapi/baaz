@@ -185,10 +185,6 @@ pub(crate) struct SessionList {
     pub(crate) show_empty: bool,
     /// Whether archived sessions are listed anyway (the Sessions menu's toggle).
     pub(crate) show_archived: bool,
-    /// The B4M move plan, derived from the session records: the cache
-    /// computed off the UI thread by `Harness::refresh_migration_cache` and
-    /// read by every render, and whether a recompute is running.
-    pub(crate) migration: crate::session_migration::MigrationPlan,
     /// Real session ids with a title generation in flight: their rows read
     /// the pending placeholder until the title lands or the attempt stands
     /// down (auto-titles).
@@ -265,7 +261,6 @@ impl SessionList {
             fetch: ListFetch::default(),
             show_empty: false,
             show_archived: false,
-            migration: crate::session_migration::MigrationPlan::default(),
             titles_pending: HashSet::new(),
             side_sessions: HashSet::new(),
             byline_live: HashSet::new(),

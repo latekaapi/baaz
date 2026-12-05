@@ -136,7 +136,6 @@ use baaz_core::utility;
 use baaz_core::search;
 use baaz_core::sent;
 mod session;
-mod session_migration;
 use baaz_core::sessions;
 mod settings;
 mod skill_folders;

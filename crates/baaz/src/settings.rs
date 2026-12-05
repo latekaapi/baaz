@@ -592,16 +592,6 @@ pub(crate) struct ArchivedRow {
     pub updated: chrono::DateTime<chrono::Local>,
 }
 
-/// The Providers page's one-time move row (B4M), from the root's cached
-/// plan: the title, and the dry-run's paths behind "Show paths".
-#[derive(Clone, Debug)]
-pub(crate) struct MigrationRow {
-    /// "Move N older …".
-    pub title: String,
-    /// One line per planned file.
-    pub paths: Vec<String>,
-}
-
 /// What the page needs from the root: pushed every frame and before every
 /// root call into the page (`Harness::with_settings_page`). Only the open
 /// section's data is gathered — a closed page gets the defaults. Never
@@ -627,8 +617,6 @@ pub(crate) struct SettingsFacts {
     /// Browser › Site permissions and a site's page: every site's kept
     /// answers and zoom.
     pub sites: baaz_browser_core::sites::SiteSettings,
-    /// Providers: the move row, while moves remain.
-    pub migration: Option<MigrationRow>,
     /// A provider sub-page: the import offer under its card.
     pub import_line: Option<crate::import_ui::CardLine>,
     /// Memory: each project's notes, then the personal ones (docs/85 12.3b).
@@ -685,8 +673,6 @@ pub(crate) enum SettingsEvent {
     SetDefaultProvider(ProviderId),
     /// "Set up providers…": the connect screen.
     OpenConnect,
-    /// The move row's Move.
-    MigrateSessions,
     /// The import line's button.
     OpenImportSheet,
     /// Archived: Unarchive this session.
@@ -761,9 +747,6 @@ pub(crate) struct SettingsPage {
     /// Assistant's model menu, the "New sessions start in" menu) are
     /// entries on it.
     pub(crate) overlays: Entity<crate::overlays::Overlays>,
-    /// Whether the move row shows its dry-run path list (B4M): view
-    /// state, never persisted, shut by default.
-    pub(crate) migration_paths_expanded: bool,
     /// What the root told the page (see [`SettingsFacts`]).
     pub(crate) facts: SettingsFacts,
     /// The window's provider facts: a provider card reads the Codex
@@ -816,7 +799,6 @@ impl SettingsPage {
             mcp: Vec::new(),
             mcp_added: Default::default(),
             overlays,
-            migration_paths_expanded: false,
             facts: SettingsFacts::default(),
             model,
             tasks: Vec::new(),
@@ -2422,7 +2404,6 @@ impl SettingsPage {
             .child(self.settings_default_provider_group(&statuses, cx))
             // The one-time move of Baaz's older sessions into its own
             // homes, while any remain (B4M).
-            .children(self.migration_row(cx))
             .child(
                 h_flex()
                     .w_full()
@@ -2859,11 +2840,7 @@ impl Harness {
             overlays.close_palette(cx);
             overlays.close_dialog(cx);
         });
-        // Settings → Providers recomputes the B4M plan off the UI thread:
-        // the row renders the cache (never the walker) and follows when
-        // the recompute lands.
         if target.split('/').next() == Some(crate::settings_providers::PROVIDERS_SECTION_ID) {
-            self.refresh_migration_cache(cx);
             // The import offer on the Claude Code / Codex cards (docs/72):
             // the cached plan renders at once; a stale one recomputes
             // behind it, never on the render path.
@@ -3205,17 +3182,6 @@ impl Harness {
             _ if site_subpage_origin(section).is_some() => {
                 facts.sites = self.browser.read(cx).data.read(cx).sites().clone();
             }
-            "providers" => {
-                let empty: &[crate::session_migration::PlannedMove] = &[];
-                let plan = self.session_list.read(cx).migration.cache.as_ref().map(|cache| cache.plan_for_render()).unwrap_or(empty);
-                if !plan.is_empty() {
-                    let (n_claude, n_codex) = crate::session_migration::session_counts(plan);
-                    facts.migration = Some(MigrationRow {
-                        title: crate::session_migration::prompt_title(n_claude, n_codex),
-                        paths: crate::session_migration::row_paths(plan),
-                    });
-                }
-            }
             _ => {
                 if let Some(id) = provider_subpage_id(section) {
                     facts.import_line = self.import_card_line(id, cx);
@@ -3278,7 +3244,6 @@ impl Harness {
                 repaint = true;
             }
             SettingsEvent::OpenConnect => self.open_connect_screen(cx),
-            SettingsEvent::MigrateSessions => self.confirm_session_migration(cx),
             SettingsEvent::OpenImportSheet => self.open_import_sheet(cx),
             SettingsEvent::Unarchive(id) => self.unarchive_session(id.clone(), cx),
             SettingsEvent::ClearHistory => self.ask_clear_history(cx),

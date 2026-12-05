@@ -68,7 +68,6 @@ pub mod runtime;
 pub mod search;
 pub mod scrub;
 pub mod sent;
-pub mod session_migration;
 pub mod session_tools;
 pub mod sessions;
 pub mod shell_line;

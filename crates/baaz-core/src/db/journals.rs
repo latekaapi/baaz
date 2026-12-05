@@ -1,6 +1,4 @@
-//! The import journal (`import_job`, `import_item`) and the session
-//! migration's journal (`migration_journal`). Each is read whole and
-//! written whole, in one transaction.
+//! The import journal records which sessions each import added.
 
 use rusqlite::{params, Connection};
 
@@ -48,62 +46,6 @@ pub(crate) fn put_import(conn: &Connection, journal: &Journal) -> rusqlite::Resu
                 params![run.id, ordinal as i64, session.provider, session.session_id],
             )?;
         }
-    }
-    Ok(())
-}
-
-/// One finished move: its key, when it landed (Unix seconds) and how.
-pub type Done = (String, u64, String);
-/// One move in flight: its key and when it started (Unix seconds).
-pub type Live = (String, u64);
-
-const DONE: &str = "done";
-const LIVE: &str = "in_progress";
-
-/// The migration journal: finished moves and moves in flight.
-pub fn read_migration(conn: &Connection) -> rusqlite::Result<(Vec<Done>, Vec<Live>)> {
-    super::check_writer("read migration journal");
-    let mut done = Vec::new();
-    let mut live = Vec::new();
-    let mut statement = conn.prepare_cached("SELECT key, state, at, outcome FROM migration_journal ORDER BY key")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let key: String = row.get(0)?;
-        let state: String = row.get(1)?;
-        let at = row.get::<_, i64>(2)?.max(0) as u64;
-        if state == DONE {
-            let outcome: Option<String> = row.get(3)?;
-            done.push((key, at, outcome.unwrap_or_else(|| "moved".into())));
-        } else {
-            live.push((key, at));
-        }
-    }
-    Ok((done, live))
-}
-
-/// Replace the migration journal, in one transaction.
-pub fn write_migration(conn: &mut Connection, done: &[Done], live: &[Live]) -> rusqlite::Result<()> {
-    super::check_writer("write migration journal");
-    let tx = conn.transaction()?;
-    put_migration(&tx, done, live)?;
-    tx.commit()
-}
-
-/// [`write_migration`] inside a caller's transaction (the importer's).
-pub(crate) fn put_migration(conn: &Connection, done: &[Done], live: &[Live]) -> rusqlite::Result<()> {
-    super::exec(conn, "DELETE FROM migration_journal", [])?;
-    for (key, at, outcome) in done {
-        super::exec(conn, 
-            "INSERT OR REPLACE INTO migration_journal(key, state, at, outcome) VALUES (?1, ?2, ?3, ?4)",
-            params![key, DONE, *at as i64, outcome],
-        )?;
-    }
-    for (key, at) in live {
-        // A finished move never goes back to in flight.
-        super::exec(conn, 
-            "INSERT OR IGNORE INTO migration_journal(key, state, at) VALUES (?1, ?2, ?3)",
-            params![key, LIVE, *at as i64],
-        )?;
     }
     Ok(())
 }

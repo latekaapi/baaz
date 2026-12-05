@@ -1341,15 +1341,9 @@ impl Harness {
         if this.current_project.is_some() {
             this.load_menu_sources(std::path::PathBuf::from(this.workspace(cx)), cx);
         }
-        // B4M's one-time prompt: deferred past construction (the hook runs
-        // inside `drain`, where touching the Harness re-enters it — the
-        // defer runs at the end of the effect cycle instead). The offer
-        // itself declines over a connect screen, a capture, a dismissal,
-        // an existing dialog, or an empty plan — building nothing.
-        let migration_harness = cx.entity();
+        let harness = cx.entity();
         cx.defer(move |cx| {
-            migration_harness.update(cx, |harness, cx| {
-                harness.maybe_offer_session_migration(cx);
+            harness.update(cx, |harness, cx| {
                 // Baaz quit unexpectedly last time: say so once (9.5).
                 harness.check_last_crash(cx);
             });
@@ -6186,14 +6180,12 @@ mod tests {
         let escaped = vc.update(|_, cx| baaz.update(cx, |h, cx| h.settings_escape(cx)));
         assert!(escaped, "Escape went to the open page");
         vc.update(|_, cx| page.update(cx, |page, cx| page.open_details(crate::providers::ProviderId::Codex, cx)));
-        vc.update(|_, cx| page.update(cx, |page, cx| page.toggle_migration_paths(cx)));
         vc.update(|_, cx| page.update(cx, |page, cx| page.open_default_menu(cx)));
         vc.run_until_parked();
         vc.update(|_, cx| {
             let shown = page.read(cx);
             assert!(shown.recording.is_none(), "Escape disarmed the row");
             assert!(shown.details_open.contains(&crate::providers::ProviderId::Codex), "Details opened on the page");
-            assert!(shown.migration_paths_expanded, "the path list unfolded on the page");
             assert!(shown.default_menu_open(cx), "the picker's menu opened on the page");
             assert!(baaz.read(cx).settings_open(cx), "the page itself stays open");
             assert!(crate::region::Region::covers_page(shown, cx), "an open page covers Browse's page");

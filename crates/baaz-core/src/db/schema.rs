@@ -39,7 +39,6 @@
 //! * `import_job` / `import_item`: the import journal (what Undo removes);
 //!   an item names its session by provider and id, so it can name a row
 //!   that has not landed yet.
-//! * `migration_journal`: the session migration's crash-resume record.
 //! * `meta`: saved listing metadata.
 //! * `task` / `task_outbox` (version 6, docs/85 14.1): orchestration's task
 //!   record and the side effects its changes still owe ([`super::tasks`]).
@@ -179,12 +178,6 @@ CREATE TABLE import_item(
     provider_key TEXT NOT NULL,
     provider_session_id TEXT NOT NULL,
     PRIMARY KEY(job_id, ordinal)
-);
-CREATE TABLE migration_journal(
-    key TEXT PRIMARY KEY,
-    state TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    outcome TEXT
 );
 INSERT INTO provider(key, label) VALUES
     ('muse', 'Muse'), ('claude-code', 'Claude Code'), ('codex', 'Codex');
