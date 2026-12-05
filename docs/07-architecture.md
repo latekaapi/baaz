@@ -115,7 +115,7 @@ Threads in the `baaz` process, by job:
 | `pid-ledger-sweep` | `crates/provider-runtime/src/ledger.rs` | once at launch: ends the children a Baaz that died left running (only children proven its own) |
 | `muse-bridge-N` | `crates/baaz/src/conn.rs` | one per lane: forwards a crossbeam receiver onto a futures channel the UI task awaits (the name is historical; every provider uses it) |
 | `store:<file>` | `crates/baaz/src/store.rs` | one writer per `JsonStore` file, started on first save |
-| terminal service | `crates/baaz/src/terminal/service.rs` | one listener plus one thread per socket connection; requests are queued and run on the UI thread by `TerminalService::drain` (a 15 ms pump while busy) |
+| terminal service | `crates/baaz/src/terminal/service.rs` | one listener plus one thread per socket connection (at most 64 at once; a request line of at most 4 MiB, sent within 30 s); requests are queued and run on the UI thread by `TerminalService::drain` (a 15 ms pump while busy) |
 | others | various | provider status probes (`provider_status.rs`), git (`git_ops.rs`), `utility.rs`, the stall watchdog, the log writer, quit signals, adblock load, the CEF clone sweep, the Muse billing-tier pty probe (`tier.rs`) |
 
 Every provider event channel is an unbounded crossbeam channel. Every
@@ -500,6 +500,23 @@ These are true of the code today.
   keys a session by provider and id, but the in-memory maps (and every
   holder of a session id in the window) still use the id alone; with two
   rows for one id the list shows the one its record names.
+- **A session's bridge token can be read by any process of the same user.**
+  The token that proves a socket call comes from a session is handed to
+  the bridge (and, on Codex, to the CLI itself) in its environment, and any
+  process running as the same person — an agent's own shell command among
+  them — can read another process's environment (`ps eww`). Such a process
+  can call Baaz's tools *as that session*. What it gains is bounded by that
+  session: the service refuses whatever the session's mode refuses on the
+  cards (one table, `mcp_bridge::classes`), a push still needs the card the
+  session's mode asks for, and a session an agent starts never pushes more
+  freely than its parent could. What is not closed: within the session's
+  own mode, such a call is not told apart from the session's own — in Full
+  access it runs what that session could run unasked, and in Ask a call
+  that the provider would have carded arrives without the card, since the
+  service cannot tell whether the provider already asked. Identifying the
+  caller by the kernel's peer credentials and parent chain was considered
+  and dropped: Muse runs one `muse serve` for every session, so a bridge
+  process cannot be attributed to one session that way.
 - **Stale prose.** `wire.rs` still says the legacy lane carries every
   command; `providers.rs` calls Muse "the legacy pump"; the `login.rs` header
   describes a login screen that no longer exists; the `ProviderAdapter::dispatch`
