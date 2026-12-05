@@ -65,8 +65,8 @@ pub(crate) fn session_lane_up(rides_shared_child: bool, shared_ready: bool) -> b
 }
 
 /// Take a scripted list out of its holder, so a later pass finds nothing to
-/// do: the drain-once rule behind `--steps` and `--login-steps`. Both
-/// runners take through here, so the second caller — a later frame, a later
+/// do: the drain-once rule behind `--steps`. The runner takes through
+/// here, so the second caller — a later frame, a later
 /// activation — always sees an empty list.
 pub(crate) fn drain_steps(steps: &mut Vec<String>) -> Vec<String> {
     std::mem::take(steps)
@@ -300,33 +300,6 @@ impl Harness {
         window.defer(cx, move |window, cx| {
             window.dispatch_event(PlatformInput::MouseMove(gpui::MouseMoveEvent { position: point(px(x), px(y)), ..Default::default() }), cx);
         });
-        Ok(())
-    }
-
-    /// `click-at:<x>,<y>`: a real click at window point (x, y) — a mouse
-    /// move, the press, and the release 120 ms later, dispatched through the
-    /// window as the platform's events are, so hover, press and selection
-    /// paint as under a hand (owner 2026-11-27: the sidebar's click flicker
-    /// was found by filming these). An unparseable point fails the step.
-    /// Free: no turn, no wire.
-    pub(crate) fn step_click_at(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let (x, y) = rest
-            .split_once(',')
-            .and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)))
-            .ok_or_else(|| format!("`{rest}` is not a window point x,y"))?;
-        let position = point(px(x), px(y));
-        window.defer(cx, move |window, cx| {
-            window.dispatch_event(PlatformInput::MouseMove(gpui::MouseMoveEvent { position, ..Default::default() }), cx);
-            window.dispatch_event(PlatformInput::MouseDown(gpui::MouseDownEvent { position, button: gpui::MouseButton::Left, click_count: 1, ..Default::default() }), cx);
-        });
-        let handle = window.window_handle();
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
-            let _ = handle.update(cx, |_, window, cx| {
-                window.dispatch_event(PlatformInput::MouseUp(gpui::MouseUpEvent { position, button: gpui::MouseButton::Left, click_count: 1, ..Default::default() }), cx);
-            });
-        })
-        .detach();
         Ok(())
     }
 

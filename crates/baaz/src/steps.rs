@@ -1,13 +1,13 @@
-//! The scripting surface: `--steps` and `--login-steps`, in one place.
+//! The scripting surface: `--steps`, in one place.
 //!
 //! Every screenshot in `docs/images/` is taken from a command line rather than
-//! from a pointer, and these two flags are how. Until now the verbs lived in
+//! from a pointer, and this flag is how. Until now the verbs lived in
 //! three separate matches — window verbs in `app.rs`, session verbs in
 //! `session.rs`, login verbs in `app.rs` again — with no shared dispatch and
 //! nothing that could say what the whole surface is (finding `app-core-4` /
 //! `app-core-13`). This module is that one place: one parser
-//! ([`split`]), three verb tables ([`WINDOW_VERBS`], [`SESSION_VERBS`],
-//! [`LOGIN_VERBS`]), the two runners, and the tables below that document them.
+//! ([`split`]), two verb tables ([`WINDOW_VERBS`], [`SESSION_VERBS`]), the
+//! runner, and the table below that documents them.
 //!
 //! A handler is a plain function pointer into the entity that owns the state
 //! the verb touches, so the state stays private where it was; what moved here
@@ -25,8 +25,7 @@
 //! point, so this module is the one place that documents them. Only `send:`
 //! and `steer:` reach `turn/start` and bill a real turn (like `--send`);
 //! every other step — including `shell:`, which the **server** runs, and which
-//! is how an approval is raised for nothing — is free. `--login-steps`
-//! reaches `turn/start` nowhere at all, so none of it costs anything.
+//! is how an approval is raised for nothing — is free.
 //!
 //! # `--steps <a;b;c>`
 //!
@@ -89,7 +88,6 @@
 //! | `transcript-find:<query>` | ⌘F's bar on the open transcript with `<query>` typed: every match tinted, the first from the reader's place current and scrolled to (docs/82 7.5); fails on an empty query or no match |
 //! | `transcript-find-next` | ⌘G / ⏎ in the bar: the next match, wrapping; fails with no bar or no match |
 //! | `transcript-find-prev` | ⇧⌘G / ⇧⏎: the previous match, wrapping; fails with no bar or no match |
-//! | `transcript-find-close` | Esc / Done: close the bar and clear every mark; fails with no bar |
 //! | `mid` | jump to the middle of the transcript |
 //! | `end` | jump to the tail of the transcript |
 //! | `expand-groups` | open every folded tool group |
@@ -102,7 +100,6 @@
 //! | `click:<session_id>` | open a session as a sidebar click does (scripting only) — never arms the reveal, never moves the list |
 //! | `palette` / `palette:<query>` | toggle the command palette / open it and type `<query>` in its field |
 //! | `resume` | open the resume picker |
-//! | `fork-picker` | open the fork picker |
 //! | `rename:<name>` | open the sidebar row's inline rename field |
 //! | `empty` | list sessions with no turns anyway |
 //! | `show-archived` | list archived sessions anyway |
@@ -111,7 +108,6 @@
 //! | `sidebar-width:<px>` | settle the sidebar divider at a width |
 //! | `right:<browser\|changes\|files\|terminal\|tasks\|off>` | open the right pane on that kind, idempotently (`off` closes it, empty toggles; `terminal` moves the terminal into the pane); unknown fails the step, free |
 //! | `right-lower:<changes\|files\|terminal\|tasks\|off>` | stack that view below the pane's top one (docs/82 8.1), opening the pane, idempotently (`off` closes the lower pane); the Page, the kind on top, Browse, the Settings page or an unknown kind fails the step, free |
-//! | `right-split:<share>` | settle the lower pane's divider at that share of the pane's height (0.25–0.75, held), as a released drag does; no lower pane showing or a bad number fails the step, free |
 //! | `terminal-place:<bottom\|pane>` | move the terminal there, as its header's place control does (docs/82 8.1), idempotently: the dock opens, or the pane shows it (below an open Page, else on top); the same tabs and ptys either way. Unknown, or the Settings page open, fails the step, free |
 //! | `browse:<url>` | navigate the active session's browser (the home one with no session open), idempotently; empty fails the step, free |
 //! | `tab-new:<url>` | open a tab on `url` (a person tab in Browse mode, otherwise for the shown owner: a session tab in the active session, a person tab with no session open) and select it; empty fails the step, free |
@@ -125,7 +121,6 @@
 //! | `bookmark:<url>\|<title>\|<folder name>` | seed one bookmark (capture-only store) into the named folder, made at the top level when new (default: Bookmarks bar); free |
 //! | `peek:<url>` | ⇧-click: Peek `url` over the shown Browse tab (R4); free |
 //! | `split:<url>` | ⌥-click: open `url` in Split beside the shown Browse tab (R4); free |
-//! | `split-ratio:<0..1>` | set the Split's left share, as dragging its divider does (held to 0.2–0.8); free |
 //! | `chrome-import` | open the Import from Chrome sheet (captures read only `BAAZ_CHROME_ROOT`, never the person's Chrome); free |
 //! | `omnibox:<text>` | focus the Browse address field and type `text` (the dropdown stays open on the typed text; entering Browse with its tab when needed), free |
 //! | `find:<query>` | open the Browse find strip on the shown tab with `query` typed (a scripted "3 of 12" result lands through the poll path); empty fails the step, free; a real engine (a live run) fails the step, since only a capture's scripted page plays it |
@@ -154,7 +149,6 @@
 //! | `quote-lines` | the pane's selection bar's Quote: the held lines go to the open session's composer as a quote with their path and range; fails when no lines are held, their view closed, or no session is open, free |
 //! | `select-md:<path>:<words>` | hold a selection (docs/90 10.1) over the first place `<words>` are drawn in one block of the open rendered Markdown preview of `path`, as a drag would; fails, holding nothing, on empty words, no rendered preview of `path`, or words not drawn in one block, free |
 //! | `md-comment:<note>` | the selection bar's Comment, saved with `<note>`: the selected words, their file and source lines and the note go to the open session's composer as one chip; fails on an empty note, no held selection, its preview closed, or no session open, free |
-//! | `file-rewrite:<path>:<text>` | append the line `<text>` to `path` on disk (written to a temporary and renamed over, as editors save) and run the pane's re-read (docs/90 10.3); fails unless the open preview of `path` then draws `<text>`, and refuses a project outside the temp folder, free |
 //! | `undo-turn:last` | the confirm for the open session's newest undoable turn (docs/82 6.4), through the session menu's path; a capture (which takes no checkpoints and runs in the owner's repository) puts up the confirm from fixture data — the newest agent turn that edited files — and its button cannot apply; no session, another payload or nothing to undo fails the step, free |
 //! | `revert-file:<path>` | the confirm for that changed file in All changes, back to `HEAD` (docs/82 6.4), through the row's path; a capture puts it up from fixture data and its button cannot apply; no session or project, or no such changed row, fails the step, free |
 //! | `tick:<path>` | tick that changed file for the commit in All changes (docs/82 7.2; a setter, never a toggle); no tree read or no such changed row fails the step, free |
@@ -175,20 +169,15 @@
 //! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises (docs/85 13.4, rule 29), with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
 //! | `workers-fixture:<running\|settled>` | the open session as the lead of three fixture workers (docs/85 14.9): their rows nested under it in the sidebar (local rows, nothing runs), its Workers block open, and settled the per-criterion summary; no task row is written; no open session fails the step, free |
 //! | `workers-pane` | a stand-in worker (the window's scripted lane, Read-only) opened beside the open session as the block's ↗ opens one — captures only (fails the step otherwise), free |
-//! | `workers-unfold` | unfold the open session's Workers block (its rows after every worker settled); no workers fails the step, free |
-//! | `worker-beside:<n>` | open the open session's nth worker (from 1) beside it, as its row's ↗ does; no such live worker fails the step, free |
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches" (docs/85 16.3): no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
-//! | `branch-from:<n>` | Branch from here on the open session's nth user message (from 1), for real — it forks on the provider, so **never in a capture** unless the lane is scripted; no session, no such message, or Branch refused (the provider cannot cut at a turn, no finished answer) fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills (docs/85 16.2) for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
 //! | `notify-auth:<off\|denied\|allowed>` | stub macOS's answer about Baaz's notifications (docs/90 9.6): `off` is the never-answered alert; Settings › Notifications reads it; free |
 //! | `usage-fixture` | thirty days of fixture turns (three providers, four models, two projects) in the capture's own baaz.db for Settings › Usage (docs/85 16.1); captures only (fails the step otherwise), free |
 //! | `goal-fixture:<running\|met\|paused\|offer>` | the open session's goal pill in that state (docs/85 15.2), or the offer chip (15.1): a fixture goal (14 minutes, 6 turns, 212k tokens, `cargo test`), no turn sent, no row written; keep-awake follows as it would (15.5; held only outside a capture); no open session or an unknown word fails the step, free |
 //! | `run` | press Run on the open session (docs/82 7.4): the folder's `.baaz/project.toml` `run` starts in a terminal tab of the session's own, listed in Tasks; a Run that still runs is shown, not started again; no session or no `run` declared fails the step — **starts a real process** (captures: a static server in a fixture folder only) |
-//! | `run-stop` | Stop run on the open session: its process group ends; nothing running fails the step |
 //! | `run-wait-preview` (or `run-wait-preview:<s>`) | the runner waits up to that many seconds (30) while the Run's preview port has not answered, then the step checks the session's Page opened on it; gave up, run ended, moved on or no Run fails the step |
 //! | `tasks-fixture` (or `tasks-fixture:<session_id>`) | the Tasks view's capture fixture (docs/82 6.5): four tasks on that session, else the open one — running on :5173, exited 0, exited 1, stopped — with fixed durations and no process behind any; no session, or one that already has tasks, fails the step, free |
 //! | `pages-fixture` (or `pages-fixture:<session_id>[,<n>]`, `pages-fixture:,<n>`) | capture aid (docs/82 8.4): `n` pages (2 by default, 1–9) owned by that sidebar row (the open session with no id), as tabs of its own on fixed `example.com` paths, no page loaded; no such row or no session open, a bad count, or a session that already owns pages fails the step, free |
-//! | `pages-row:<session_id>` | the row's "N pages" click: one page opens the session on its Page, several open Browse on its task folder; a session that owns no pages fails the step, free |
 //! | `browse-footer:<needs-you\|last>` | the Browse footer's row click (docs/82 8.4): "Needs you" (Sessions, its filter on, the first waiting session open) or the last session (Sessions on it); outside Browse, or a row the footer does not show, fails the step, free |
 //! | `tasks-row:<session_id>` | the sidebar row's "N running" click: that session opens with the right pane on Tasks; a session with nothing running fails the step, free |
 //! | `files-reveal:<path>` | reveal the project-relative file or folder in the Files pane through the link's own path (a folder selects with every ancestor expanded and no preview, a file previews banded on the payload's `#L…`/`:line` suffix); empty or project-less fails, free |
@@ -199,10 +188,8 @@
 //! | `resize-end` | end a scripted resize drag through the real divider handler (same log) |
 //! | `resize-sweep:<to_w,step_px>` | march the divider toward `to_w` one `step_px` per rendered frame, logging `baaz: rssweep w=<width> pane=<pane> root=<root> rehint=<0/1>` per tick |
 //! | `sidebar-scroll-sweep:<dy,finger_ticks,tail_ticks>` | a frame-paced sidebar wheel gesture: `dy` for `finger_ticks` rendered frames, then decaying to 5% of `dy` over `tail_ticks` more, one push per tick (the in-process fallback for a real `CGEvent` gesture where the environment cannot confirm a landing window; pair with `BAAZ_FRAME_TRACE=1`) |
-//! | `page-eval:<js>` | run `js` in the Browse centre page (no `;` — it separates steps), e.g. `window.scrollTo(0,900)`; free |
 //! | `site-info` | open the site-information panel (the address row's shield) for the centre page; no page fails the step |
 //! | `pointer:<x>,<y>` | dispatch one mouse move to that window point: the pointer resting on a row, so a following `sidebar-scroll-sweep:` shows hover under a scroll |
-//! | `click-at:<x>,<y>` | a real click at that window point: a move, the press, and the release 120 ms later, through the window's own event path (hover, press and selection paint as they do under a hand) — for filming what a click draws, free |
 //! | `transcript-scroll-sweep:<dy,finger_ticks,tail_ticks>` | the transcript's twin of `sidebar-scroll-sweep:`, pushing the active session's own wheel accumulator |
 //! | `overflow` | open the header's ⋯: the session's one menu plus the rows only the open session has (docs/82 8.9); fails with no session open (the header then shows no ⋯) |
 //! | `view-menu` | open the Sessions caption's view menu |
@@ -218,9 +205,7 @@
 //! | `pin` | pin or unpin the open session |
 //! | `archive` | raise the archive confirmation |
 //! | `archive-confirm` | confirm it |
-//! | `undo-confirm` | press the open Undo / Revert confirm's primary (docs/82 6.4; danger dialogs take no Enter); no such dialog open fails the step |
 //! | `error-dialog:<offline\|blocked\|sorry>` | capture aid: raise a critical error dialog of that family through the real dialog path (empty means `sorry`; an unknown family fails the step), free |
-//! | `crash-now` | panic on purpose: the forced crash of docs/82 9.5's check (the report lands in `<state>/crashes/`, the next launch says so), free |
 //! | `crash-fixture` / `crash-fixture:notice` | capture aid: write a fixed, dated crash report into this run's state dir; `notice` also raises the one-time notice (docs/82 9.5), free |
 //! | `toast:<title>\|<body>` | capture aid: raise a toast through the production toast path (empty title fails the step), free |
 //! | `projects` | open the Projects palette |
@@ -254,7 +239,6 @@
 //! | `centre` | log `baaz: centre hero=<hero> loading=<loading>`: hero vs loading-row paints since the last call (the open-flicker instrument) |
 //! | `key:<keystroke>` | post a real keypress for that `gpui::Keystroke::parse` keystroke through CoreGraphics into Baaz's own pid, exactly like a person's keypress — modifiers plus letters, digits, punctuation, enter, escape, tab, arrows and f1–f12; unknown names fail the step, free |
 //! | `page-focus` | give the active browser page the keyboard, free |
-//! | `page-theme-changed` | Browse: send Chromium's theme-changed notification to every page window (as a macOS appearance or display change does), free |
 //! | `agent-card` | Browse: open or close the agent card as ⌘J and ⌘E do (R3); outside Browse fails the step, free |
 //! | `agent-column` | Browse: dock the card as a column, or undock it (⌘⇧E, R3); outside Browse fails the step, free |
 //! | `browser-chat-fixture:<answer\|steps\|draft>` | Browse: a read-only browser chat with a canned transcript made the card's chat, and the card opened on it — `answer` a one-step answer, `steps` a multi-step chat, `draft` a landed "Draft a reply" (R3), free: no turn |
@@ -270,40 +254,17 @@
 //! | `launch-failed:<provider>[:<crashed\|not-installed\|signed-out\|too-old>[:<session>]]` | land the typed "Couldn't start" view (docs/71 §3) for that provider ("Couldn't reopen" with a session) with sample words and a sample stderr well, as a failed open would; no child, no turn; unknown parts fail the step, free |
 //! | `child-lost` | the open lane hears its child die (`ConnectionLost`), as its adapter would report it: the quiet banner with Retry now; twice in a row grows it into the typed failure (sample stderr well) under the transcript. No child, no turn; no session fails the step, free |
 //! | `signed-out` | raise the signed-out banner above the composer for the open session's provider, as a typed auth failure would; no session fails the step, free |
-//! | `provider-action:<provider>:<recheck\|signin\|signout>` | press that Settings card button through its click's intent handler (`signout` raises the confirm only) — **signs a CLI in or out for real**: live checks run it on throwaway `CLAUDE_CONFIG_DIR` / `CODEX_HOME` homes only; unknown parts fail the step |
-//! | `signout-confirm` | press the open sign-out confirm's Sign out (no such dialog fails the step) — same warning |
 //! | `crumb:<n>` | press the n-th Settings breadcrumb (0-based); the current page's crumb, or a crumb that is no link, fails the step, free |
 //! | `import-open` | open the P7 import sheet (docs/72) on a plan scanned now, synchronously, from the owner home (`BAAZ_IMPORT_OWNER_HOME` in captures); a capture with no fixture home scans nothing and fails the step, free |
-//! | `import-toggle:<folder>` | flip one folder's box on the open import sheet, by its name or its full path; `scripted` flips "Skip scripted runs"; an unknown folder fails the step, free |
 //! | `import-run:[<n>]` | press "Import N sessions"; with `n`, stop after `n` sessions so the progress state holds for a capture; writes records (never files), free |
-//! | `import-undo` | the import toast's Undo for the newest run: removes exactly the records it added, never a file; no run fails the step, free |
 //! | `details:<provider>` | open that provider's Details on its Settings card (`claude-code`, `codex`, `muse`), free |
 //! | `diagnostics:<provider>` | print what "Copy diagnostics" would copy to stderr instead of the clipboard (it runs the CLI's `--version` and auth status), free |
 //! | `skills:<fixture>` (`page`, `empty`, `add-menu`, `import-preview`, `link`, `new`) | open the Skills page on a fixture catalog — no CLI, deterministic, offline; the K3 fixtures layer the Add menu, the import preview and the New dialog over the page fixture, free |
 //! | `terminal-dock:<title>` | capture aid: show the terminal where it sits (the dock, or the pane per `terminal-place:`) over a FakePty-backed tab titled `<title>` (empty is "terminal") and drain its script at once, so two runs render the same bytes, free |
-//! | `folder-new:<name>` | a new folder named `<name>` in the current browser space, holding the active person tab (the new-folder flow, committed), free |
 //! | `space-new:<name>` | add a browser space named `<name>` and make it current, free |
 //! | `wait:<ms>` | let the wire catch up before the next step |
 //! | `wait-idle:<ms>` | wait until a new agent answer has landed in the open session and nothing is sending, at most `<ms>` (docs/85 17.1, the bench); no finished answer by the bound fails the step, free |
-//!
-//! # `--login-steps <a;b;c>`
-//!
-//! Honoured only when the app is really connected (never with `--no-connect`
-//! or `--replay`), run once the login screen is up, with the same parsing.
-//! A step that fails ends the run with a stderr line.
-//!
-//! | step | what it does |
-//! |---|---|
-//! | `account` | start the device flow (the browser opens) |
-//! | `apikey` | open the API-key form |
-//! | `key-from-env:<VAR>` | put the value of environment variable `VAR` into the API-key field |
-//! | `submit` | submit the API-key form |
-//! | `wait:<ms>` | let the wire catch up before the next step |
-//!
-//! The key travels from the environment into the field and then into the wire
-//! call: it never appears in argv, a log or a screenshot argument.
 
-use aui::screens::LoginIntent;
 use gpui::{Context, Window};
 
 use crate::app::Harness;
@@ -416,14 +377,6 @@ pub(crate) struct SessionVerb {
     pub run: fn(&mut SessionView, &str, &mut Window, &mut Context<SessionView>) -> StepResult,
 }
 
-/// A `--login-steps` verb. The handler returns whether the run continues.
-pub(crate) struct LoginVerb {
-    /// What the step says.
-    pub verb: &'static str,
-    /// What it does to the login screen.
-    pub run: fn(&mut Harness, &str, &mut Window, &mut Context<Harness>) -> bool,
-}
-
 /// The window's own `--steps` verbs, tried before the session's.
 ///
 /// `resume` is here and in [`SESSION_VERBS`]; the window's picker wins,
@@ -434,7 +387,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "click", run: |this, rest, window, cx| this.step_open(rest, true, window, cx) },
     WindowVerb { verb: "palette", run: |this, rest, window, cx| this.step_palette(rest, window, cx) },
     WindowVerb { verb: "resume", run: |this, _, _, cx| { this.open_palette(PaletteKind::Resume, cx); Ok(()) } },
-    WindowVerb { verb: "fork-picker", run: |this, _, _, cx| { this.open_palette(PaletteKind::Fork, cx); Ok(()) } },
     WindowVerb { verb: "rename", run: |this, rest, window, cx| this.step_rename(rest, window, cx) },
     WindowVerb { verb: "empty", run: |this, _, _, cx| this.step_toggle_empty(cx) },
     WindowVerb { verb: "sidebar-width", run: |this, rest, _, cx| this.step_sidebar_width(rest, cx) },
@@ -442,7 +394,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "right-width", run: |this, rest, _, cx| this.step_right_width(rest, cx) },
     WindowVerb { verb: "right-maximise", run: |this, rest, window, cx| this.step_right_maximise(rest, window, cx) },
     WindowVerb { verb: "right-lower", run: |this, rest, window, cx| this.step_right_lower(rest, window, cx) },
-    WindowVerb { verb: "right-split", run: |this, rest, _, cx| this.step_right_split(rest, cx) },
     WindowVerb { verb: "terminal-place", run: |this, rest, window, cx| this.step_terminal_place(rest, window, cx) },
     WindowVerb {
         verb: "page-menu",
@@ -460,7 +411,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "tab-close", run: |this, rest, window, cx| this.step_tab_close(rest, window, cx) },
     WindowVerb { verb: "tab-pin", run: |this, rest, _, cx| this.step_tab_pin(rest, cx) },
     WindowVerb { verb: "tab-menu", run: |this, rest, _, cx| this.step_tab_menu(rest, cx) },
-    WindowVerb { verb: "folder-new", run: |this, rest, _, cx| this.step_folder_new(rest, cx) },
     WindowVerb { verb: "space-new", run: |this, rest, _, cx| this.step_space_new(rest, cx) },
     WindowVerb {
         verb: "tab-discard-now",
@@ -471,15 +421,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "bookmark", run: |this, rest, _, cx| this.step_bookmark(rest, cx) },
     WindowVerb { verb: "peek", run: |this, rest, window, cx| this.step_link_gesture(rest, aui_webview::LinkGesture::Peek, window, cx) },
     WindowVerb { verb: "split", run: |this, rest, window, cx| this.step_link_gesture(rest, aui_webview::LinkGesture::Split, window, cx) },
-    WindowVerb {
-        verb: "split-ratio",
-        run: |this, rest, _, cx| {
-            let ratio = rest.trim().parse::<f32>().map_err(|_| format!("`{rest}` is not a number"))?;
-            let ratio = crate::browser::peek_split::clamp_split(ratio);
-            this.browser.update(cx, |bv, cx| bv.split_drag(crate::browser::peek_split::SplitDrag::Move(ratio), cx));
-            Ok(())
-        },
-    },
     WindowVerb { verb: "chrome-import", run: |this, _, _, cx| { this.open_chrome_import(cx); Ok(()) } },
     WindowVerb { verb: "find", run: |this, rest, window, cx| this.step_find(rest, window, cx) },
     WindowVerb { verb: "permission", run: |this, rest, window, cx| this.step_permission(rest, window, cx) },
@@ -507,14 +448,11 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "changes-scope", run: |this, rest, _, cx| this.step_changes_scope(rest, cx) },
     WindowVerb { verb: "select-md", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_select_md(rest, cx)) },
     WindowVerb { verb: "md-comment", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_md_comment(rest, cx)) },
-    WindowVerb { verb: "file-rewrite", run: |this, rest, _, cx| this.with_right_pane(cx, |pane, cx| pane.step_file_rewrite(rest, cx)) },
     WindowVerb { verb: "pane-show", run: |this, rest, _, cx| this.step_pane_show(rest, cx) },
     WindowVerb { verb: "pane-comment", run: |this, rest, _, cx| this.step_pane_comment(rest, cx) },
     WindowVerb { verb: "pane-push-ask", run: |this, rest, _, cx| this.step_pane_push_ask(rest, cx) },
     WindowVerb { verb: "workers-fixture", run: |this, rest, _, cx| this.step_workers_fixture(rest, cx) },
     WindowVerb { verb: "workers-pane", run: |this, _, window, cx| this.step_workers_pane(window, cx) },
-    WindowVerb { verb: "workers-unfold", run: |this, _, _, cx| this.step_workers_unfold(cx) },
-    WindowVerb { verb: "worker-beside", run: |this, rest, _, cx| this.step_worker_beside(rest, cx) },
     WindowVerb { verb: "goal-fixture", run: |this, rest, _, cx| this.step_goal_fixture(rest, cx) },
     WindowVerb { verb: "usage-fixture", run: |_, _, _, _| crate::usage_page::step_usage_fixture() },
     // docs/90 9.6: stub macOS's notification answer (`off`, `denied`,
@@ -522,7 +460,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "notify-auth", run: |_, rest, _, _| step_notify_auth(rest) },
     WindowVerb { verb: "skills-folders-fixture", run: |_, _, _, _| crate::skill_folders::step_fixture() },
     WindowVerb { verb: "branches-fixture", run: |this, rest, _, cx| this.step_branches_fixture(rest, cx) },
-    WindowVerb { verb: "branch-from", run: |this, rest, _, cx| this.step_branch_from(rest, cx) },
     WindowVerb { verb: "tick", run: |this, rest, _, cx| this.step_changes_tick(rest, true, cx) },
     WindowVerb { verb: "untick", run: |this, rest, _, cx| this.step_changes_tick(rest, false, cx) },
     WindowVerb { verb: "changes-branch", run: |this, rest, _, cx| this.step_changes_branch(rest, cx) },
@@ -538,10 +475,8 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "tasks-fixture", run: |this, rest, _, cx| this.step_tasks_fixture(rest, cx) },
     WindowVerb { verb: "tasks-row", run: |this, rest, window, cx| this.step_tasks_row(rest, window, cx) },
     WindowVerb { verb: "pages-fixture", run: |this, rest, _, cx| this.step_pages_fixture(rest, cx) },
-    WindowVerb { verb: "pages-row", run: |this, rest, window, cx| this.step_pages_row(rest, window, cx) },
     WindowVerb { verb: "browse-footer", run: |this, rest, window, cx| this.step_browse_footer(rest, window, cx) },
     WindowVerb { verb: "run", run: |this, _, _, cx| this.step_run(cx) },
-    WindowVerb { verb: "run-stop", run: |this, _, _, cx| this.step_run_stop(cx) },
     WindowVerb { verb: "run-wait-preview", run: |this, _, _, cx| this.step_run_wait_preview(cx) },
     WindowVerb { verb: "undo-turn", run: |this, rest, _, cx| this.step_undo_turn(rest, cx) },
     WindowVerb { verb: "revert-file", run: |this, rest, _, cx| this.step_revert_file(rest, cx) },
@@ -581,8 +516,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "pin", run: |this, rest, _, cx| this.step_pin(rest, cx) },
     WindowVerb { verb: "archive", run: |this, _, _, cx| this.step_archive(cx) },
     WindowVerb { verb: "error-dialog", run: |this, rest, _, cx| this.step_error_dialog(rest, cx) },
-    // The forced crash of docs/82 9.5's check: a panic, on purpose.
-    WindowVerb { verb: "crash-now", run: |_, _, _, _| panic!("crash-now: a crash the check asked for") },
     WindowVerb { verb: "crash-fixture", run: |this, rest, _, cx| this.step_crash_fixture(rest, cx) },
     // docs/85 11.6: the last send's billing mode on a provider
     // (`billing-last:<provider>:<subscription|perToken>`), so a capture
@@ -590,7 +523,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "billing-last", run: |this, rest, _, _| this.step_billing_last(rest) },
     WindowVerb { verb: "toast", run: |this, rest, _, cx| this.step_toast(rest, cx) },
     WindowVerb { verb: "archive-confirm", run: |this, _, window, cx| { this.confirm_archive_dialog(window, cx); Ok(()) } },
-    WindowVerb { verb: "undo-confirm", run: |this, _, _, cx| this.step_undo_confirm(cx) },
     WindowVerb { verb: "show-archived", run: |this, _, _, cx| this.step_toggle_archived(cx) },
     WindowVerb { verb: "projects", run: |this, _, window, cx| this.step_projects(window, cx) },
     WindowVerb { verb: "project", run: |this, rest, _, cx| this.step_adopt(rest, cx) },
@@ -620,12 +552,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "wheel", run: |this, rest, window, cx| this.step_wheel(rest, window, cx) },
     WindowVerb { verb: "sidebar-wheel", run: |this, rest, window, cx| this.step_sidebar_wheel(rest, window, cx) },
     WindowVerb { verb: "pointer", run: |this, rest, window, cx| this.step_pointer(rest, window, cx) },
-    WindowVerb { verb: "click-at", run: |this, rest, window, cx| this.step_click_at(rest, window, cx) },
-    WindowVerb { verb: "page-eval", run: |this, rest, _, cx| {
-        let state = this.browse_centre_state(cx).ok_or("no page is open")?;
-        state.update(cx, |state, _| state.eval_with_result(u64::MAX, rest));
-        Ok(())
-    } },
     WindowVerb { verb: "site-info", run: |this, _, _, cx| {
         let open = this.browse_centre_state(cx).is_some();
         this.overlays.update(cx, |o, cx| o.set(crate::overlay_stack::Layer::SiteInfo, open, cx));
@@ -666,15 +592,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     },
     WindowVerb { verb: "browser-chat-fixture", run: |this, rest, window, cx| this.step_browser_chat_fixture(rest, window, cx) },
     WindowVerb { verb: "handoff-picker", run: |this, _, _, cx| { this.overlays.update(cx, |o, cx| o.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::HandoffPicker), cx)); Ok(()) } },
-    // Chromium's theme-change notification on every page window, as macOS
-    // sends on an appearance or display change: the page ground must stay
-    // white through it (owner 9 Nov: dark margins on Hacker News). Free.
-    WindowVerb { verb: "page-theme-changed", run: |_, _, _, cx| {
-        #[cfg(feature = "cef")]
-        aui_cef::notify_theme_changed();
-        cx.notify();
-        Ok(())
-    } },
     // D5 providers: the setup sheet (`setup:<provider>:<install|signin|update>`)
     // and the connect screen's footer menu. Both run on the connect screen too.
     WindowVerb { verb: "setup", run: |this, rest, window, cx| this.step_setup(rest, window, cx) },
@@ -689,9 +606,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "launch-failed", run: |this, rest, _, cx| this.step_launch_failed(rest, cx) },
     // P7 import (docs/72): the sheet, a folder's box, the run, the Undo.
     WindowVerb { verb: "import-open", run: |this, _, _, cx| this.step_import_open(cx) },
-    WindowVerb { verb: "import-toggle", run: |this, rest, _, cx| this.step_import_toggle(rest, cx) },
     WindowVerb { verb: "import-run", run: |this, rest, _, cx| this.step_import_run(rest, cx) },
-    WindowVerb { verb: "import-undo", run: |this, _, _, cx| this.step_import_undo(cx) },
     WindowVerb {
         verb: "child-lost",
         run: |this, _, _, cx| {
@@ -735,25 +650,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
             Ok(())
         },
     },
-    // A card button as its click delivers it, for live checks of the
-    // sign-in/out round trip on throwaway logins. `signout` only raises
-    // the confirm; `signout-confirm` presses its Sign out.
-    WindowVerb { verb: "provider-action", run: |this, rest, window, cx| this.step_provider_action(rest, window, cx) },
-    WindowVerb {
-        verb: "signout-confirm",
-        run: |this, _, window, cx| {
-            let target = this
-                .overlays
-                .read(cx)
-                .dialog()
-                .filter(|dialog| dialog.action == crate::overlays::DialogAction::ProviderSignOut)
-                .and_then(|dialog| dialog.archive_target.clone());
-            let wire = target.ok_or("no sign-out confirm is open")?;
-            let id = crate::providers::ProviderId::parse_known(&wire).ok_or_else(|| format!("no provider `{wire}`"))?;
-            this.confirm_provider_signout(id, window, cx);
-            Ok(())
-        },
-    },
     WindowVerb {
         verb: "crumb",
         run: |this, rest, _, cx| {
@@ -769,9 +665,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
 ];
 
 impl Harness {
-    /// `provider-action:<provider>:<recheck|signin|signout>`: the Settings
-    /// card's button, through the same intent handler its click reaches.
-    /// An unknown provider or action records a step failure.
     /// `launch-failed:<provider>[:<kind>[:<session>]]`: the typed failure
     /// view with sample words — what a capture of docs/71 §3 needs without a
     /// child. With a session it is a reopen that failed.
@@ -804,22 +697,6 @@ impl Harness {
             retry: crate::app::ProviderOpenRetry::OpenNew { project: None, workspace: self.workspace(cx), draft: String::new() },
         });
         cx.notify();
-        Ok(())
-    }
-
-    pub(crate) fn step_provider_action(&mut self, rest: &str, window: &mut gpui::Window, cx: &mut Context<Self>) -> StepResult {
-        use aui::screens::{ProviderAction, ProviderIntent};
-        let (wire, action) = rest.split_once(':').ok_or("expected <provider>:<action>")?;
-        let action = match action {
-            "recheck" => ProviderAction::Recheck,
-            "signin" => ProviderAction::SignIn,
-            "signout" => ProviderAction::SignOut,
-            other => return Err(format!("no provider action `{other}`")),
-        };
-        if crate::providers::ProviderId::parse_known(wire).is_none() {
-            return Err(format!("no provider `{wire}`"));
-        }
-        self.handle_provider_intent(ProviderIntent { id: wire.to_owned().into(), action }, window, cx);
         Ok(())
     }
 
@@ -988,19 +865,6 @@ impl Harness {
             _ => Some(crate::layout::RightKind::parse(slug).ok_or_else(|| format!("unknown right pane kind `{slug}`"))?),
         };
         self.set_right_lower(kind, window, cx)
-    }
-
-    /// `right-split:<share>`: settle the lower pane's divider at `share` of
-    /// the pane's height, held to 0.25–0.75 like a drag. With no lower pane
-    /// showing there is no divider to settle, and the step fails. Free.
-    pub(crate) fn step_right_split(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
-        let share = rest.trim().parse::<f32>().ok().filter(|share| share.is_finite()).ok_or_else(|| format!("`{rest}` is not a share"))?;
-        let live = crate::layout::Layout::get(cx);
-        if !live.right_open || live.shown_lower().is_none() {
-            return Err("no lower pane is open".into());
-        }
-        self.set_right_split(share, cx);
-        Ok(())
     }
 
     /// `terminal-place:<bottom|pane>`: move the terminal there through its
@@ -1230,7 +1094,6 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     },
     SessionVerb { verb: "transcript-find-next", run: |v, _, _, cx| if v.find_step(true, cx) { Ok(()) } else { Err("transcript-find-next: no bar or no match".into()) } },
     SessionVerb { verb: "transcript-find-prev", run: |v, _, _, cx| if v.find_step(false, cx) { Ok(()) } else { Err("transcript-find-prev: no bar or no match".into()) } },
-    SessionVerb { verb: "transcript-find-close", run: |v, _, window, cx| if v.close_find(window, cx) { Ok(()) } else { Err("transcript-find-close: no bar open".into()) } },
     SessionVerb { verb: "agents-md-suggest", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_agents_md_suggest(cx)) },
     SessionVerb { verb: "steer-mid-turn", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_steer_mid_turn(cx)) },
     SessionVerb { verb: "memory-rows", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_memory_rows(cx)) },
@@ -1318,34 +1181,6 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     // the wire catch up; reaching a table means it slipped through.
     SessionVerb { verb: "wait", run: |_, _, _, _| Err("`wait` belongs to the runner".into()) },
     SessionVerb { verb: "wait-idle", run: |_, _, _, _| Err("`wait-idle` belongs to the runner".into()) },
-];
-
-/// The `--login-steps` verbs.
-pub(crate) const LOGIN_VERBS: &[LoginVerb] = &[
-    LoginVerb {
-        verb: "account",
-        run: |this, _, window, cx| {
-            this.login_intent(LoginIntent::StartAccount, window, cx);
-            true
-        },
-    },
-    LoginVerb {
-        verb: "apikey",
-        run: |this, _, window, cx| {
-            this.login_intent(LoginIntent::UseApiKey, window, cx);
-            true
-        },
-    },
-    LoginVerb { verb: "key-from-env", run: |this, rest, window, cx| this.step_key_from_env(rest, window, cx) },
-    LoginVerb {
-        verb: "submit",
-        run: |this, _, window, cx| {
-            this.login_intent(LoginIntent::SubmitApiKey, window, cx);
-            true
-        },
-    },
-    // As above: the runner owns `wait:<ms>`.
-    LoginVerb { verb: "wait", run: |_, _, _, _| true },
 ];
 
 /// How often a scripted `image:` step asks whether the background decode has
@@ -1478,20 +1313,6 @@ pub(crate) fn head_runs_without_session(steps: &[String]) -> bool {
 /// (today's behaviour) with a log line.
 const SWITCH_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 const SWITCH_WAIT_POLLS: usize = 200;
-
-/// One `--login-steps` item. Returns whether the run continues; a failed or
-/// unknown step ends it with a stderr line.
-pub(crate) fn login_step(this: &mut Harness, step: &str, window: &mut Window, cx: &mut Context<Harness>) -> bool {
-    let (head, rest) = split(step);
-    match LOGIN_VERBS.iter().find(|v| v.verb == head) {
-        Some(verb) => (verb.run)(this, rest, window, cx),
-        None => {
-            record_step_failure(step);
-            crate::baaz_log!("unknown login step `{step}`");
-            false
-        }
-    }
-}
 
 /// `--steps`: drive the open session from the command line.
 ///
@@ -1629,49 +1450,6 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
     this.wire_tasks().push(task);
 }
 
-/// `--login-steps`: drive the login screen from the command line.
-///
-/// Raises the flags the capture waits on exactly like [`run_steps`] does, so
-/// a headless `--screenshot` waits for the login script to finish before the
-/// settling delay.
-pub(crate) fn run_login_steps(this: &mut Harness, cx: &mut Context<Harness>) {
-    let steps = this.take_login_steps();
-    if steps.is_empty() {
-        return;
-    }
-    crate::baaz_log!("login-steps: running {} scripted steps", steps.len());
-    let capture = this.capture.clone();
-    // The login screen is up — the list this runs against needs no boot
-    // session — so readiness holds from the drain, like `maybe_run_steps`
-    // raising it before [`run_steps`].
-    capture.set_steps_ready(true);
-    capture.set_steps_running(true);
-    let task = cx.spawn(async move |this, cx| {
-        for step in steps {
-            STEPS_RAN.fetch_add(1, Ordering::Relaxed);
-            if let Some(ms) = step.strip_prefix("wait:") {
-                let ms: u64 = ms.parse().unwrap_or(0);
-                cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
-                continue;
-            }
-            // `update_in` for the window the field and the focus need.
-            let ran = this.update_in(cx, |this, window, cx| login_step(this, &step, window, cx));
-            match ran {
-                Ok(true) => {}
-                _ => {
-                    crate::baaz_log!("login-steps: `{step}` failed; ending script");
-                    capture.set_steps_running(false);
-                    capture.set_steps_done(true);
-                    return;
-                }
-            }
-        }
-        capture.set_steps_running(false);
-        capture.set_steps_done(true);
-    });
-    this.wire_tasks().push(task);
-}
-
 /// `notify-auth:<off|denied|allowed>` (docs/90 9.6): what macOS says about
 /// Baaz's notifications, for the Settings page's capture. `off` is the
 /// never-answered alert.
@@ -1692,7 +1470,7 @@ fn step_notify_auth(rest: &str) -> StepResult {
 #[cfg(test)]
 mod tests {
     use crate::test_support::*;
-    use super::{all_window_steps, LOGIN_VERBS, SESSION_VERBS, WINDOW_VERBS};
+    use super::{all_window_steps, SESSION_VERBS, WINDOW_VERBS};
     use crate::layout::LayoutGlobal as _;
     use std::collections::BTreeSet;
 
@@ -1727,12 +1505,6 @@ mod tests {
             .chain(SESSION_VERBS.iter().map(|v| v.verb.to_owned()))
             .collect();
         assert_eq!(documented("//! # `--steps <a;b;c>`"), known);
-    }
-
-    #[test]
-    fn every_login_steps_verb_is_documented_and_every_documented_verb_exists() {
-        let known: BTreeSet<String> = LOGIN_VERBS.iter().map(|v| v.verb.to_owned()).collect();
-        assert_eq!(documented("//! # `--login-steps <a;b;c>`"), known);
     }
 
     #[test]
@@ -1924,9 +1696,8 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.1: `right-lower:` and `terminal-place:` are setters (a
-    /// second run lands where the first did), `right-split:` needs a lower
-    /// pane, and every refusal changes nothing.
+    /// `right-lower:` and `terminal-place:` are setters (a second run lands
+    /// where the first did), and every refusal changes nothing.
     #[gpui::test]
     fn the_lower_pane_and_place_verbs_are_idempotent_and_fail_loudly(cx: &mut gpui::TestAppContext) {
         use crate::layout::{RightKind, TerminalPlace};
@@ -1935,8 +1706,6 @@ mod tests {
         let vc = cx.add_empty_window();
         let baaz = boot_harness(vc, &state.2);
         let layout = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| crate::layout::Layout::get(cx).clone());
-        let split = vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_right_split("0.4", cx)));
-        assert!(split.is_err(), "no lower pane, no divider: {split:?}");
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_right("changes", cx))).expect("Changes on top");
         for _ in 0..2 {
             vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_right_lower("files", window, cx))).expect("Files below");
@@ -1947,9 +1716,6 @@ mod tests {
             assert!(result.is_err(), "`{refused}` below must fail");
             assert_eq!(layout(vc).shown_lower(), Some(RightKind::Files), "and change nothing");
         }
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_right_split("0.3", cx))).expect("a lower pane: the divider settles");
-        assert_eq!(layout(vc).split(), 0.3);
-        assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.step_right_split("wide", cx))).is_err());
         for _ in 0..2 {
             vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_right_lower("off", window, cx))).expect("off closes");
             assert_eq!(layout(vc).right_lower, None);

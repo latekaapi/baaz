@@ -100,29 +100,6 @@ impl Harness {
         Ok(())
     }
 
-    /// `folder-new:<name>`: a new folder in the current space holding the
-    /// active person tab, named `<name>` (the new-folder flow, committed).
-    /// A blank name, or no active person tab to put in it, is an `Err` and
-    /// makes no folder.
-    pub(crate) fn step_folder_new(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let name = rest.trim();
-        if name.is_empty() {
-            return Err("no folder name given".into());
-        }
-        self.ensure_tabs_loaded(cx);
-        let space = self.browser.read(cx).browse_space().unwrap_or_default();
-        let tab = self
-            .browser
-            .read(cx)
-            .tabs
-            .active_of(&Owner::Person, Some(&space))
-            .ok_or("no active person tab to put in the folder")?;
-        let id = self.browser.update(cx, |browser, _| browser.tabs.add_folder(&space, name));
-        let moved = self.browser.update(cx, |browser, _| browser.tabs.set_folder(tab, Some(&id)));
-        self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
-        if moved { Ok(()) } else { Err("the active tab did not move into the new folder".into()) }
-    }
-
     /// `space-new:<name>`: add a space named `<name>` (it becomes current).
     /// A blank name is the by-hand default, "Space N" — still a new space,
     /// so it succeeds.

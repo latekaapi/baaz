@@ -18,8 +18,8 @@
 //! * [`Harness::apply_account`] turns one account reading (lane and label)
 //!   into [`Auth`], and
 //!   the probe answer and the `account/changed` notification share it exactly.
-//! * [`Harness::login_intent`] is where every button, the Escape walk and the
-//!   `--login-steps` verbs arrive.
+//! * [`Harness::login_intent`] is where every button and the Escape walk
+//!   arrive.
 //! * The device flow ([`Harness::start_device_flow`]) opens the browser once,
 //!   on entering the device state (**D26**); the URL and the code come back in
 //!   the `account/loginStart` result, never in a notification.
@@ -36,8 +36,8 @@
 //!   explains itself in a toast (**D28**).
 //!
 //! Nothing here logs a URL, a code or a key: the `baaz: login → …` lines
-//! carry the state name and nothing else, which is what lets a headless
-//! `--login-steps` run be followed from a log.
+//! carry the state name and nothing else, so a sign-in can be followed
+//! from a log.
 
 use aui::data::secret_field;
 use aui::overlay::DialogKind;
@@ -127,8 +127,8 @@ impl Login {
         cx.notify();
     }
 
-    /// Move to `state`, with the one stderr line a headless `--login-steps`
-    /// run follows the flow by. The line carries the state name only — never
+    /// Move to `state`, with the one stderr line a log follows the flow
+    /// by. The line carries the state name only — never
     /// a URL, a code or a key. The sheet redraws.
     fn set_state(&mut self, state: LoginState, cx: &mut Context<Self>) {
         crate::baaz_log!("login → {}", login_state_name(&state));
@@ -143,7 +143,7 @@ impl Login {
 }
 
 /// The [`LoginState`] name as the `baaz: login → …` stderr line spells it,
-/// so a headless `--login-steps` run can be followed from a log. No URL,
+/// so a sign-in can be followed from a log. No URL,
 /// code or key ever reaches that line.
 fn login_state_name(state: &LoginState) -> &'static str {
     match state {
@@ -212,8 +212,6 @@ impl Harness {
                 crate::provider_status::note_muse_account_unread();
                 this.tier_retry_settled();
                 this.land_signed_out(cx);
-                #[cfg(feature = "probe")]
-                this.run_login_steps(cx);
                 cx.notify();
             }
         });
@@ -286,8 +284,6 @@ impl Harness {
                 } else if was_in {
                     self.provider_model.update(cx, |model, _| model.muse_signed_out());
                 }
-                #[cfg(feature = "probe")]
-                self.run_login_steps(cx);
                 cx.notify();
             }
         }
@@ -301,8 +297,8 @@ impl Harness {
         self.settle_list_without_wire(cx);
     }
 
-    /// One [`LoginIntent`]: the login screen's buttons, the Escape walk, and
-    /// the `--login-steps` verbs all arrive here. Needs the window for the
+    /// One [`LoginIntent`]: the login screen's buttons and the Escape walk
+    /// arrive here. Needs the window for the
     /// field (focus, clearing) — background completions that touch the field
     /// go through `update_in` to get one.
     pub(crate) fn login_intent(&mut self, intent: LoginIntent, window: &mut Window, cx: &mut Context<Self>) {
@@ -630,48 +626,6 @@ impl Harness {
                         cx,
                     );
                 }
-            }
-        }
-    }
-
-    #[cfg(feature = "probe")]
-    /// `--login-steps <a;b;c>`: drive the login screen from the command line
-    /// so a signed-in capture is reproducible without a pointer. Honoured
-    /// only when the app is really connected — the offline and replay boots
-    /// never call the probe that calls this — one step per item, the same
-    /// `;`-separated parsing as `--steps`. Consumed, so a later re-probe
-    /// does not replay them. The verbs, and the loop that runs them, are
-    /// [`crate::steps`].
-    pub(crate) fn run_login_steps(&mut self, cx: &mut Context<Self>) {
-        crate::steps::run_login_steps(self, cx);
-    }
-
-    #[cfg(feature = "probe")]
-    /// `--login-steps` and `--steps`, taken out of the arguments so a later
-    /// re-probe or refresh cannot replay them. Drains through the same
-    /// [`crate::app::sessions::drain_steps`] as `--steps`: the first caller
-    /// gets the script, every later caller gets nothing.
-    pub(crate) fn take_login_steps(&mut self) -> Vec<String> {
-        crate::app::sessions::drain_steps(&mut self.args.login_steps)
-    }
-
-    #[cfg(feature = "probe")]
-    /// `key-from-env:<VAR>`: put the value of an environment variable into
-    /// the API-key field.
-    ///
-    /// The value travels from the environment into the field and then into
-    /// the wire call: it never appears in argv, a log, or a screenshot
-    /// argument. An unset variable fails naming the variable, not its value.
-    pub(crate) fn step_key_from_env(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match std::env::var(rest) {
-            Ok(value) => {
-                let api_key = self.login.read(cx).api_key.clone();
-                api_key.update(cx, |state, cx| state.set_value(value, window, cx));
-                true
-            }
-            Err(_) => {
-                crate::baaz_log!("login step `key-from-env:{rest}` failed: variable is not set");
-                false
             }
         }
     }

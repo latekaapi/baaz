@@ -448,12 +448,6 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `run-stop`: Stop run on the open session; nothing running fails.
-    pub(crate) fn step_run_stop(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        self.stop_project_run(cx)
-    }
-
-    #[cfg(feature = "probe")]
     /// `run-wait-preview[:<s>]`: the runner waits up to that many seconds
     /// (30 by default) while the preview waits; then this checks the Page
     /// opened on it. Anything else — no Run, gave up, the run ended, the

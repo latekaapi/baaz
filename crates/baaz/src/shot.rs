@@ -15,8 +15,8 @@ use crate::runtime::CaptureToken;
 /// How long a capture that is waiting for an approval will wait.
 const APPROVAL_CEILING: Duration = Duration::from_secs(15);
 /// How long a capture waits for the app to become able to execute a
-/// `--steps`/`--login-steps` list at all — the wire connected and the boot
-/// session decided, or the login screen up — before [`STEPS_START_CEILING`]
+/// `--steps` list at all — the wire connected and the boot
+/// session decided — before [`STEPS_START_CEILING`]
 /// even begins. A hung round-trip behind boot (a `session/list` that never
 /// answers) used to sit inside the start ceiling looking exactly like "no
 /// script was given": the capture took its screenshot of an empty shell and
@@ -26,7 +26,7 @@ const APPROVAL_CEILING: Duration = Duration::from_secs(15);
 /// start, normally a poll or two — rather than masking a boot that never
 /// became ready.
 const STEPS_READY_CEILING: Duration = Duration::from_secs(30);
-/// How long a capture waits for the `--steps`/`--login-steps` task to even
+/// How long a capture waits for the `--steps` task to even
 /// begin, once the app is ready to run it. It is spawned from the same frame
 /// that opens the window, so this is normally a poll or two; the ceiling
 /// only guards a race, never a script.
@@ -190,7 +190,7 @@ fn any_turn_running(handle: WindowHandle<Root>, cx: &AsyncApp) -> bool {
 /// What a capture waits for before it takes the shot and quits.
 #[derive(Clone, Copy, Debug)]
 pub struct CaptureWaits {
-    /// `--steps` or `--login-steps` were given.
+    /// `--steps` were given.
     pub steps: bool,
     /// One of them is a `shell:`, which raises a real, server-minted
     /// approval over a live wire.
@@ -223,8 +223,7 @@ pub struct CaptureWaits {
 /// in a headless capture nothing else wakes the foreground executor, so a
 /// single long sleep starves the background continuations it is waiting for —
 /// `--screenshot` without `--steps` never polled the `probe_account`
-/// continuation, `account/read`'s answer sat unapplied, and `--login-steps`
-/// never ran. The 100 ms wake-ups keep the executor draining completions
+/// continuation, and `account/read`'s answer sat unapplied. The 100 ms wake-ups keep the executor draining completions
 /// while the deadline runs down.
 pub fn capture_and_quit(
     handle: WindowHandle<Root>,
@@ -398,7 +397,6 @@ pub fn capture_and_quit(
                                     .args
                                     .steps
                                     .iter()
-                                    .chain(harness.args.login_steps.iter())
                                     .cloned()
                                     .collect::<Vec<_>>()
                             })

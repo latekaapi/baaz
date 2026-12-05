@@ -293,30 +293,14 @@ pub struct Args {
     /// approval needs — a shell command under `promptUnmatched` raises a real,
     /// server-minted approval and makes no model call.
     pub approval_mode: Option<aui_protocol::PermissionMode>,
-    /// `--login <state>`: which login-screen state `--no-connect` boots
-    /// into for a capture — `choose` (the default), `device`, `apikey`,
-    /// `apikey-error`, `validating`, `error`, `signed-in` (the shell with
-    /// sample identity, for captures past the login screen), or `connect`
+    /// `--login <state>`: which state `--no-connect` boots into for a
+    /// capture — `choose` (the default: the window boots as a launch
+    /// would), `signed-in` (the shell with sample identity), or `connect`
     /// (the first-run providers screen from scripted statuses). Honoured
     /// only without a connection; a live boot decides from stored facts
     /// (`onboarding_completed`, sessions, projects) and lets `account/read`
     /// report without gating the window.
     pub login: LoginSample,
-    /// `--login-steps <a;b;c>`: what to do on the login screen before the
-    /// capture. Honoured only when the app is really connected (never with
-    /// `--no-connect` / `--replay`), run once the login screen is up, one
-    /// step per item, the same `;`-separated parsing as `--steps`. Scripting
-    /// only, like `--steps` above; none of these steps reaches `turn/start`,
-    /// so none of them costs anything. The verbs are in the `steps` module
-    /// with the rest of the scripting surface.
-    ///
-    /// The key a `key-from-env:<VAR>` step carries travels from the
-    /// environment into the field and then into the wire call: it never
-    /// appears in argv, a log or a screenshot argument. After sign-in the
-    /// ordinary `--steps` run as today, so
-    /// `--login-steps 'apikey;key-from-env:MUSE_TEST_KEY;submit;wait:8000'
-    /// --screenshot …` captures the signed-in shell on the API-key lane.
-    pub login_steps: Vec<String>,
     /// `--bench <capture.jsonl>`: stream the capture's `<--` lines through
     /// the fold on a timer while driving the transcript list, and report
     /// element, frame and fold-apply timing plus peak RSS. Free: no child,
@@ -399,7 +383,6 @@ impl Default for Args {
             print_tier: false,
             approval_mode: None,
             login: LoginSample::Choose,
-            login_steps: Vec::new(),
             #[cfg(feature = "probe")]
             bench: None,
             #[cfg(feature = "probe")]
@@ -470,7 +453,6 @@ impl Args {
             print_tier: false,
             approval_mode: None,
             login: LoginSample::Choose,
-            login_steps: Vec::new(),
             bench: None,
             bench_cadence: Duration::from_millis(4),
             bench_scroll: bench::BenchScroll::Sweep,
@@ -556,8 +538,8 @@ fn parse_args() -> Args {
         if out.screenshot.is_some() {
             usage("--bench takes no --screenshot");
         }
-        if !out.steps.is_empty() || !out.login_steps.is_empty() || out.send.is_some() {
-            usage("--bench takes no --steps, --login-steps or --send");
+        if !out.steps.is_empty() || out.send.is_some() {
+            usage("--bench takes no --steps or --send");
         }
         if out.replay.is_some() {
             usage("--bench takes no --replay");
@@ -576,7 +558,6 @@ fn parse_args() -> Args {
     // scripted run is therefore `echo` unless the provider was named explicitly.
     let scripted = out.screenshot.is_some()
         || !out.steps.is_empty()
-        || !out.login_steps.is_empty()
         || out.send.is_some()
         || out.replay.is_some();
     if scripted && !provider_explicit && out.provider != "echo" {
@@ -600,7 +581,7 @@ fn parse_args() -> Args {
 /// benches): a build without the `probe` feature refuses each one by name,
 /// loudly, instead of running a window that ignores it.
 const PROBE_FLAGS: &[&str] = &[
-    "--screenshot", "--screenshot-delay", "--send", "--steps", "--tier", "--login", "--login-steps",
+    "--screenshot", "--screenshot-delay", "--send", "--steps", "--tier", "--login",
     "--no-connect", "--replay", "--bench", "--bench-cadence-ms", "--bench-scroll", "--bench-frames",
     "--bench-open-turn", "--bench-bare", "--sidebar-fixture", "--no-project", "--bench-out",
     "--perf-store", "--perf-turn",
@@ -646,12 +627,8 @@ fn parse_probe_flag(flag: &str, args: &mut impl Iterator<Item = String>, out: &m
                 "choose" => LoginSample::Choose,
                 "signed-in" => LoginSample::SignedIn,
                 "connect" => LoginSample::Connect,
-                other => usage(&format!("--login takes choose|device|apikey|apikey-error|validating|error|signed-in|connect, not `{other}`")),
+                other => usage(&format!("--login takes choose|signed-in|connect, not `{other}`")),
             };
-        }
-        "--login-steps" => {
-            let value = args.next().unwrap_or_else(|| usage("--login-steps needs `;`-separated steps"));
-            out.login_steps = value.split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect();
         }
         "--no-connect" => out.offline = true,
         "--replay" => {
@@ -712,13 +689,13 @@ fn usage(err: &str) -> ! {
          \x20              [--screenshot <out.png>] [--screenshot-delay <ms>] [--no-connect]\n\
          \x20              [--replay <capture.jsonl>] [--tier subscription|payg|unknown]\n\
          \x20              [--print-tier] [--approval-mode <mode>]\n\
-         \x20              [--login <state>] [--login-steps <a;b;c>]\n\
+         \x20              [--login choose|signed-in|connect]\n\
          \x20              [--bench <capture.jsonl>] [--bench-cadence-ms <ms>] [--bench-scroll top|mid|tail|sweep|wheel]\n\
          \x20              [--bench-frames <n>] [--bench-open-turn] [--bench-bare] [--bench-out <file.json>]\n\n\
          environment: BAAZ_PROVIDER=echo routes through echo (NOT free: on a signed-in\n\
          \x20              machine it reaches the real model); BAAZ_MUSE names the binary.\n\
          \x20              --replay and --no-connect are the only runs that cost nothing.\n\n\
-         --send, --steps and --login-steps are scripting-only surfaces (see the `Args`\n\
+         --send and --steps are scripting-only surfaces (see the `Args`\n\
          \x20              doc comments in main.rs for the full step tables). --send and the\n\
          \x20              `send:`/`steer:` steps cost a real turn; every other step is free."
     );
@@ -1111,7 +1088,7 @@ fn main() {
     // land inside a fixed delay (finding F9).
     #[cfg(feature = "probe")]
     let waits = shot::CaptureWaits {
-        steps: !args.steps.is_empty() || !args.login_steps.is_empty(),
+        steps: !args.steps.is_empty(),
         approval: args.steps.iter().any(|step| step.starts_with("shell:")),
         // A replay runs no agent process: no child for the quit to orphan,
         // and no frame that will ever end its turn.

@@ -43,28 +43,7 @@ cargo run -p baaz -- --replay fixtures/msp/transcript-approve.jsonl   # free
 | `--replay <capture.jsonl>` | fold a checked-in wire capture and render it, with no child process at all (implies `--no-connect`). Commands against a replayed session are refused with a banner. Free. |
 | `--bench <capture.jsonl> [--bench-cadence-ms <ms>] [--bench-scroll top\|mid\|tail\|sweep\|wheel] [--bench-frames <n>] [--bench-open-turn] [--bench-bare] [--bench-out <file.json>]` | stream the capture through the fold on a timer while driving the transcript list, and print element / draw / frame / fold-apply timing plus peak RSS (§6). Free: no child, no server. Cadence defaults to 4 ms, scroll to `sweep`, frames to 600. Drives the normal shell; `--bench-bare` drives the transcript alone. Implies `BAAZ_FRAME_STATS`. |
 | `--steps <a;b;c>` | drive the open session from the command line, so a screenshot is reproducible (`docs/03-composer.md` §1, `docs/04-approvals.md` §7). Scripting only — its full verb table, with which steps cost a turn, lives in `main.rs`'s `Args::steps` doc comment; only `send:` and `steer:` bill. Runs exactly once, as soon as the wire is connected and a session is open; the boot session opens without waiting for `session/list`, and a step that cannot run logs instead of vanishing. |
-| `--login <state>` | which login-screen state `--no-connect` boots into for a capture: `choose` (the default), `device`, `apikey`, `apikey-error`, `validating` or `error`. Sample data only. |
-| `--login-steps <a;b;c>` | drive the login screen from the command line, once the login screen is up on a live connection (never with `--no-connect` / `--replay`). After sign-in the ordinary `--steps` run as today. |
-
-`--login-steps`, one step per item, the same `;`-separated parsing as
-`--steps`:
-
-| step | what it does |
-|---|---|
-| `account` | start the device flow (the browser opens) |
-| `apikey` | open the API-key form |
-| `key-from-env:<VAR>` | put the value of environment variable `VAR` into the API-key field |
-| `submit` | submit the API-key form |
-| `wait:<ms>` | let the wire catch up before the next step |
-
-The key travels from the environment into the field and then into the wire
-call: it never appears in argv, a log or a screenshot argument. If `VAR` is
-unset the step fails with a stderr line naming the variable, not its value.
-Every login-state transition prints one stderr line (`baaz: login →
-<state>`, `baaz: account → <lane>`, no secrets), so a headless run can be
-followed from a log: `--login-steps
-'apikey;key-from-env:MUSE_TEST_KEY;submit;wait:8000' --screenshot …` captures
-the signed-in shell on the API-key lane.
+| `--login <state>` | which state `--no-connect` boots into for a capture: `choose` (the default: the window boots as a launch would), `signed-in` (the shell with sample identity) or `connect` (the first-run providers screen). Sample data only. |
 | `--approval-mode <mode>` | the mode every session this window **starts** in. Not the same as the `setmode:` step: `session/start` is the only surface that declares a session's policy, and on this server `session/setApprovalMode` does not reach `promptUnmatched`. |
 | `--tier subscription\|payg\|unknown` | fake the billing probe, for a screenshot of the guard (`docs/06-billing.md`). |
 | `--print-tier` | probe the billing tier, print it and exit, without opening a window. Free. |
@@ -545,7 +524,7 @@ sidebar. The window-level
 `group-branch`, `auto-title`, `auto-summary`,
 `title-pending`, `title-timeout`, `title-land:<text>`, `remove-project:<name>` and
 `remove-confirm`, beside the older `search`,
-`palette`, `resume`, `fork-picker`, `rename`, `hidden` and `empty`.
+`palette`, `resume`, `rename`, `hidden` and `empty`.
 
 Opening a session is `session/resume { excludeItems: true }` to attach, then
 `view/page` forward from the beginning of the view, paging on `nextCursor`

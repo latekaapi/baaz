@@ -182,7 +182,7 @@ skips the picker and forks the nth newest completed turn directly — `1` is the
 newest. A number with no turn behind it is a banner, never a fork of whatever
 the server thinks is newest. Choosing a row, like every fork, only sends
 `session/fork`; the new session opens when the server's resume envelope
-arrives, never before. The picker is scripted as `--steps fork-picker`.
+arrives, never before.
 
 A command can also be **typed in full and sent**. `send()` parses the whole
 line, so `/name Fix the parser` renames the session rather than asking Muse

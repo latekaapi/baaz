@@ -388,7 +388,7 @@ pub struct CaptureFlags {
     /// can tell "not ready yet" apart from "ready, and the script already
     /// finished between two polls".
     steps_ready: std::sync::atomic::AtomicBool,
-    /// Whether the `--steps`/`--login-steps` task reached the end of its
+    /// Whether the `--steps` task reached the end of its
     /// list. Set on every exit path, including the early ones, so the
     /// capture can tell "the script ran to completion" apart from "the drain
     /// never happened".
@@ -429,7 +429,7 @@ impl CaptureToken {
         self.0.pending_approval.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Called by the application around its `--steps` and `--login-steps` loops.
+    /// Called by the application around its `--steps` loop.
     pub fn set_steps_running(&self, running: bool) {
         self.0.steps_running.store(running, std::sync::atomic::Ordering::Relaxed);
     }
@@ -450,7 +450,7 @@ impl CaptureToken {
         self.0.steps_ready.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Called by the application when its `--steps`/`--login-steps` task
+    /// Called by the application when its `--steps` task
     /// ends, on every exit path (see [`CaptureFlags::steps_done`]).
     pub fn set_steps_done(&self, done: bool) {
         self.0.steps_done.store(done, std::sync::atomic::Ordering::Relaxed);

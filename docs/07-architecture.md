@@ -467,7 +467,7 @@ window.
 | `--bench`, `--perf-store`, `--perf-turn` | `crates/baaz/src/bench.rs`, `perf_budget.rs`, `perf_turn.rs` | timing runs |
 | perf budgets | `scripts/perf-budgets.py`, `scripts/perf-budgets.json` | measure store, boot, open, switch, stream and turn costs against budgets |
 | visual probe | `scripts/uiprobe.py` | the `uiprobe/1` adapter: about 120 named offline entries; Tier V diffs them against `design/baseline/` (see `CLAUDE.md`) |
-| live checks | `scripts/baaz-check.sh`, `scripts/clone-leak-check.sh`, `scripts/journeys.sh` | scripted runs of a built app |
+| live checks | `scripts/baaz-check.sh`, `scripts/clone-leak-check.sh` | scripted runs of a built app |
 | tests | `crates/*/tests/`, inline `#[cfg(test)]` | fixtures under `fixtures/` (`msp`, `claude-code`, `codex`, `sidebar`, …) |
 
 ## 8. Known rough edges

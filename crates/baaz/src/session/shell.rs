@@ -280,15 +280,6 @@ impl SessionRuntime {
         });
     }
 
-    /// The nth user message's turn id, from 1 (the `branch-from` step).
-    #[cfg(feature = "probe")]
-    pub(crate) fn nth_user_turn_id(&self, n: usize) -> Option<String> {
-        self.session()?.turns.iter().filter_map(|t| match t {
-            aui_protocol::Turn::User { id, .. } => Some(id.clone()),
-            _ => None,
-        }).nth(n.checked_sub(1)?)
-    }
-
     /// The completed assistant turns, newest first: the rows of the `/fork`
     /// picker. Each row is the turn id, the first line of the user prompt that
     /// started the turn, and the turn's wall-clock time.

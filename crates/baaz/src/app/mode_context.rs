@@ -182,17 +182,6 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `pages-row:<session_id>`: the row's "N pages" click. A session that
-    /// owns no pages fails the step.
-    pub(crate) fn step_pages_row(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let id = rest.trim();
-        if !self.open_session_pages(id.to_owned(), window, cx) {
-            return Err(format!("`{id}` owns no pages"));
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "probe")]
     /// `browse-footer:<needs-you|last>`: the Browse footer's row click.
     /// Outside Browse, or a row the footer does not show, fails the step.
     pub(crate) fn step_browse_footer(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {

@@ -686,30 +686,6 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `import-toggle:<folder>`: flip one folder (its name or cwd), or
-    /// `scripted` for the "Skip scripted runs" box. No open sheet, or no
-    /// such folder in the plan, is an `Err`.
-    pub(crate) fn step_import_toggle(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let rest = rest.trim();
-        let choice = self
-            .import_sheet(cx)
-            .and_then(|s| s.choice)
-            .ok_or("the import sheet is not open")?;
-        if rest == "scripted" {
-            self.set_import_skip_scripted(!choice.skip_scripted, cx);
-            return Ok(());
-        }
-        let cwd = self
-            .import
-            .plan()
-            .and_then(|plan| plan.folders.iter().find(|f| f.cwd == rest || f.name == rest).map(|f| f.cwd.clone()));
-        let cwd = cwd.ok_or_else(|| format!("no folder `{rest}` in the import plan"))?;
-        let on = !choice.ticked.contains(&cwd);
-        self.toggle_import_folder(&cwd, on, cx);
-        Ok(())
-    }
-
-    #[cfg(feature = "probe")]
     /// `import-run[:<n>]`: press Import; with `n`, hold after `n` sessions.
     /// An unparseable `n`, or a press that starts no new run (one already
     /// running, no sheet or plan, nothing chosen left to import), is an
@@ -725,16 +701,6 @@ impl Harness {
         if after.is_none() || after == before {
             return Err("Import started no new run".into());
         }
-        Ok(())
-    }
-
-    #[cfg(feature = "probe")]
-    /// `import-undo`: the toast's Undo for the newest run. No run in the
-    /// journal is an `Err`.
-    pub(crate) fn step_import_undo(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let id = self.import.journal.runs.last().map(|run| run.id.clone()).ok_or("no import run to undo")?;
-        self.session_list.update(cx, |list, _| list.undo_stack.retain(|batch| *batch != crate::app::UndoBatch::Imported(id.clone())));
-        self.undo_import(&id, cx);
         Ok(())
     }
 

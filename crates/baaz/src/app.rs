@@ -44,8 +44,8 @@
 //! * [`crate::billing`] — the tier probe's lifecycle and the banner it hands
 //!   to the open session.
 //! * [`crate::resize`] — the sidebar and right-pane dividers' drags.
-//! * [`crate::steps`] — `--steps` and `--login-steps`: the verb tables, the
-//!   parser and the two runners.
+//! * [`crate::steps`] — `--steps`: the verb tables, the parser and the
+//!   runner.
 //! * [`crate::wire`] — background call, then update.
 
 use std::cell::RefCell;
