@@ -14,7 +14,6 @@ provider = { workspace = true }
 mcp-bridge = { workspace = true }
 aui-protocol = { workspace = true }
 crossbeam-channel = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 transcript-core = { workspace = true }
 
