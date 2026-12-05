@@ -293,7 +293,9 @@ fn the_duties_follow_their_causes() {
         assert!(install.contains(word), "install_window_sync wires `{word}`");
     }
     let floats = functions(&sync).into_iter().find(|(name, _)| name == "queue_floats").expect("queue_floats exists").1;
-    assert!(floats.contains("cx.on_next_frame(window,"), "the floats sync after the layout that moved their anchors");
+    assert!(floats.contains("Self::after_next_frame(window,"), "the floats sync after the layout that moved their anchors");
+    let next_frame = functions(&sync).into_iter().find(|(name, _)| name == "after_next_frame").expect("after_next_frame exists").1;
+    assert!(next_frame.contains("window.on_next_frame("), "after_next_frame runs on the window's next frame");
     let app = std::fs::read_to_string(src().join("app.rs")).expect("app.rs reads");
     assert!(app.contains("this.install_window_sync(window, cx);"), "the root wires its lifecycle when it is built");
     // Synchronously, inside `Harness::new`: deferred, the fold landed after
