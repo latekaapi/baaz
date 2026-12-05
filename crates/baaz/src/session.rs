@@ -475,6 +475,44 @@ pub(crate) struct Draft {
     pub files: Vec<attachments::AttachedFile>,
 }
 
+/// The same chips must still be present before a delayed automatic retry can
+/// send. Chip ids stay stable while an attachment is in the composer.
+fn draft_chip_ids(images: &[images::Image], files: &[attachments::AttachedFile], quotes: &[QuoteDraft]) -> Vec<String> {
+    images.iter().map(|image| &image.id)
+        .chain(files.iter().map(|file| &file.id))
+        .chain(quotes.iter().map(|quote| &quote.id))
+        .cloned().collect()
+}
+
+/// A retract yields to newly typed words. A refused submission belongs back
+/// alongside them, even when the provider answered after the next edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RestoredPrompt {
+    IfEmpty(String),
+    Refused(String),
+}
+
+impl std::ops::Deref for RestoredPrompt {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::IfEmpty(text) | Self::Refused(text) => text,
+        }
+    }
+}
+
+impl RestoredPrompt {
+    fn with_draft(&self, draft: &str) -> String {
+        match self {
+            Self::Refused(text) if !text.is_empty() && !draft.is_empty() => format!("{text}\n\n{draft}"),
+            Self::Refused(_) if !draft.is_empty() => draft.to_owned(),
+            Self::IfEmpty(_) if !draft.trim().is_empty() => draft.to_owned(),
+            _ => self.to_string(),
+        }
+    }
+}
+
 /// What the session needs the application to do about something.
 pub enum SessionEvent {
     /// docs/85 14.9: the Workers block's ↗: open that worker beside this
@@ -1307,8 +1345,8 @@ impl SessionView {
         // notifies it instead (the borrow notifies on drop), which this view
         // also follows.
         let redraw = cx.observe(&runtime, |_, _, cx| cx.notify());
-        let events = cx.subscribe(&runtime, |this: &mut Self, _, event: &RuntimeEvent, cx| {
-            this.on_runtime_event(event, cx);
+        let events = cx.subscribe_in(&runtime, window, |this: &mut Self, _, event: &RuntimeEvent, window, cx| {
+            this.on_runtime_event(event, window, cx);
         });
         Self {
             runtime,
@@ -1408,7 +1446,7 @@ impl SessionView {
     /// What a runtime event asks beyond the redraw: transcript changes keep
     /// the tail; a decision closes the field open on it; card changes
     /// rebuild the cache; stale menus re-read their checks; a toast goes up.
-    fn on_runtime_event(&mut self, event: &RuntimeEvent, cx: &mut Context<Self>) {
+    fn on_runtime_event(&mut self, event: &RuntimeEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             RuntimeEvent::EntriesAppended
             | RuntimeEvent::EntryUpdated
@@ -1420,6 +1458,7 @@ impl SessionView {
                 self.sync_model_menu_check(cx);
                 self.sync_mode_menu_check(cx);
             }
+            RuntimeEvent::RetryDraft { automatic } => self.retry_draft(*automatic, window, cx),
             RuntimeEvent::Changed => {}
             RuntimeEvent::Toast { title, body } => {
                 let (title, body) = (title.clone(), body.clone());
@@ -2476,10 +2515,8 @@ impl SessionView {
         // A refused send restores its words on the next frame; a press
         // before that frame sends them from here rather than from an
         // empty composer.
-        let held = self.runtime.update(cx, |rt, _| rt.pending_prompt.take());
-        if let Some(text) = held {
-            self.dispatch_text(text, window, cx);
-        } else if !self.draft_is_empty(cx) || !self.runtime.read(cx).images.is_empty() || !self.runtime.read(cx).files.is_empty() {
+        self.apply_restored_prompt(window, cx);
+        if !self.draft_is_empty(cx) || self.rt(cx).carries_a_message() {
             self.send(window, cx);
         }
         cx.notify();
@@ -2714,14 +2751,14 @@ impl SessionView {
     /// The composer's words, with any a refused send is handing back.
     #[cfg(test)]
     pub(crate) fn unsent_words(&self, cx: &gpui::App) -> String {
-        let draft = self.draft_text(cx);
-        if draft.trim().is_empty() { self.rt(cx).pending_prompt.clone().unwrap_or_default() } else { draft }
+        self.words_in_hand(cx)
     }
 
     /// An unsent composer's movable content: the text plus whatever is waiting
     /// to go out with the next turn. Moved between sessions when a draft is
     /// retargeted at another project, never cloned.
     pub(crate) fn take_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Draft {
+        self.apply_restored_prompt(window, cx);
         let draft = Draft {
             text: self.composer.read(cx).value().to_string(),
             quotes: self.runtime.update(cx, |rt, _| std::mem::take(&mut rt.quotes)),
@@ -2803,7 +2840,7 @@ impl SessionView {
     /// attached. What decides a retargeted draft may land here without
     /// clobbering anything.
     pub(crate) fn draft_content_empty(&self, cx: &gpui::App) -> bool {
-        self.runtime.read(cx).quotes.is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() && self.composer.read(cx).value().trim().is_empty()
+        self.runtime.read(cx).quotes.is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() && self.words_in_hand(cx).trim().is_empty()
     }
 
     /// Tell the application the draft is not what it was.
@@ -2821,7 +2858,8 @@ impl SessionView {
     /// send handed back (`restore_prompt`) waits for a frame to land in the
     /// field, and a view closed before that frame must not lose it.
     pub(crate) fn words_in_hand(&self, cx: &gpui::App) -> String {
-        self.runtime.read(cx).pending_prompt.clone().unwrap_or_else(|| self.draft_text(cx))
+        let draft = self.draft_text(cx);
+        self.rt(cx).pending_prompt.as_ref().map(|prompt| prompt.with_draft(&draft)).unwrap_or(draft)
     }
 
     /// Put text in the composer. Only the scripted `--send` uses this; a person
@@ -2944,6 +2982,7 @@ impl SessionRuntime {
     pub(crate) fn must_stay_alive(&self) -> bool {
         self.is_sending()
             || self.is_starting()
+            || matches!(self.pending_prompt, Some(RestoredPrompt::Refused(_)))
             || self.has_pending_approval_card()
             || !self.external_approvals.pending().is_empty()
             || !self.external_questions.is_empty()
@@ -3231,8 +3270,9 @@ pub(crate) enum ModeNotice {
 /// do something about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BannerAction {
-    /// Resend a turn that never left, with the text it carried.
-    RetryTurn(String),
+    /// Resend from the composer. An unattended retry checks the original
+    /// words and chip ids before submitting anything the person may have edited.
+    RetryTurn { text: String, chips: Vec<String> },
     /// Re-run a user shell command that never left.
     RetryShell(String),
     /// Open Settings → Providers (a session on a disabled provider).

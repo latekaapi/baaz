@@ -155,20 +155,25 @@ impl SessionView {
             .into_any_element()
     }
 
+    pub(super) fn apply_restored_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rt(cx).pending_prompt.is_none() {
+            return;
+        }
+        if let Some(prompt) = self.runtime.update(cx, |rt, _| rt.pending_prompt.take()) {
+            let current = self.draft_text(cx);
+            let text = prompt.with_draft(&current);
+            if text != current {
+                self.set_draft(text, window, cx);
+            }
+        }
+    }
+
     /// The docked composer band, built live by the application root on every
     /// frame — never inside the cached transcript column (see the
     /// [`gpui::Render`] impl above for why). Cheap next to the transcript:
     /// one textarea element plus closed menus.
     pub fn render_composer_band(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // A restored prompt lands only in an empty composer: a stop's ack
-        // can arrive after the person has started typing the next message,
-        // and that text wins over the retracted one.
-        if let Some(text) = self.runtime.update(cx, |rt, _| rt.pending_prompt.take()) {
-            if self.composer.read(cx).value().trim().is_empty() {
-                self.composer.update(cx, |state, cx| state.set_value(text, window, cx));
-                self.note_draft(cx);
-            }
-        }
+        self.apply_restored_prompt(window, cx);
         // docs/90 7.3: while a turn runs the empty composer says what ⏎
         // does on this provider; otherwise it asks as it always did.
         let placeholder: SharedString = match self.runtime.read(cx).enter_hint() {

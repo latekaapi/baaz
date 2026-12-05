@@ -253,9 +253,9 @@ pub struct SessionRuntime {
     pub(super) retry_started: Option<(String, Instant)>,
     /// A 1 s clock, held only while a countdown is on screen.
     pub(super) countdown: Option<Task<()>>,
-    /// A prompt handed back by a retraction, waiting for a frame with a
+    /// A prompt handed back by a refusal or retraction, waiting for a
     /// `Window` in it to reach the composer.
-    pub(super) pending_prompt: Option<String>,
+    pub(super) pending_prompt: Option<RestoredPrompt>,
     /// The model catalog, fetched when the picker opens. A snapshot: MSP has no
     /// catalog subscription.
     pub(super) models: Vec<ModelCatalogEntry>,
@@ -442,6 +442,8 @@ pub(crate) struct FolderSeen {
 /// reaches the root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeEvent {
+    /// The restored composer should retry its send.
+    RetryDraft { automatic: bool },
     /// Turns arrived at the end of the transcript (a send's bubble, a
     /// provider turn's start): the view refreshes from the first new row
     /// and keeps the tail if the reader was there.

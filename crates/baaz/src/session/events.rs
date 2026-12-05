@@ -95,7 +95,23 @@ impl SessionRuntime {
             crate::baaz_log!("restore_prompt: a framed message is not the person's; not restored");
             return;
         }
-        self.pending_prompt = Some(text);
+        self.pending_prompt = Some(RestoredPrompt::IfEmpty(text));
+        cx.emit(RuntimeEvent::Changed);
+    }
+
+    /// Put this submission back ahead of any chips added while awaiting its ack.
+    pub(super) fn restore_refused_draft(&mut self, draft: Draft, annotations: Option<crate::sent::SentAnnotations>, cx: &mut Context<Self>) {
+        self.images.splice(..0, draft.images);
+        self.files.splice(..0, draft.files);
+        self.quotes.splice(..0, draft.quotes);
+        if self.annotation_draft.is_none() {
+            self.annotation_draft = annotations;
+        }
+        if baaz_core::origin::parse(&draft.text).is_none() {
+            let text = self.pending_prompt.take().map(|prompt| prompt.with_draft(&draft.text)).unwrap_or(draft.text);
+            self.pending_prompt = Some(RestoredPrompt::Refused(text));
+        }
+        cx.emit(SessionEvent::DraftChanged);
         cx.emit(RuntimeEvent::Changed);
     }
 
@@ -407,7 +423,7 @@ for line in sys.stdin:
 
     fn pending_prompt_of(view: &Entity<SessionView>, vc: &mut gpui::VisualTestContext) -> Option<String> {
         vc.run_until_parked();
-        vc.update(|_, cx| view.read(cx).rt(cx).pending_prompt.clone())
+        vc.update(|_, cx| view.read(cx).rt(cx).pending_prompt.as_deref().map(str::to_owned))
     }
 
     /// The reported turn: queue a message, Steer it, the unqueue lands —

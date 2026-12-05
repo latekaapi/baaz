@@ -33,6 +33,7 @@ impl SessionView {
             }
             return;
         }
+        self.apply_restored_prompt(window, cx);
         let text = self.composer.read(cx).value().to_string();
         // The session is still starting: the words as they stand at this
         // Enter are what goes the moment the start lands (`start_landed`),
@@ -65,6 +66,27 @@ impl SessionView {
         self.note_draft(cx);
         self.draft_changed(cx);
         self.dispatch_text(text, window, cx);
+    }
+
+    /// Retry uses the same editable contents as Enter. A delayed retry
+    /// leaves the banner in place if the person changed the draft.
+    pub(super) fn retry_draft(&mut self, automatic: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_restored_prompt(window, cx);
+        let words = self.draft_text(cx);
+        let rt = self.rt(cx);
+        let Some(BannerAction::RetryTurn { text, chips }) = &rt.banner_action else { return };
+        if rt.is_input_locked() || rt.attachments_pending() || (words.trim().is_empty() && !rt.carries_a_message()) {
+            return;
+        }
+        if automatic && (&words != text || draft_chip_ids(&rt.images, &rt.files, &rt.quotes) != *chips) {
+            return;
+        }
+        self.set_draft(String::new(), window, cx);
+        self.draft_changed(cx);
+        self.runtime.update(cx, |rt, cx| {
+            rt.dismiss_banner(cx);
+            rt.submit(words, cx);
+        });
     }
 
     /// What a send does with words already taken from the composer: the
@@ -270,6 +292,9 @@ impl SessionRuntime {
         // the line that frames them for the model. A message that is only a
         // comment on lines (F-193) says the comment, which then goes as its
         // words rather than as the quote's note.
+        let original_text = text.clone();
+        let quotes = self.quotes.clone();
+        let annotations = self.annotation_draft.clone();
         let typed = if text.trim().is_empty() && self.files.is_empty() { comment_words(&mut self.quotes).unwrap_or(text) } else { text };
         let text = baaz_core::attachments::said(&typed, &self.files);
         let request_id = provider::new_request_id();
@@ -332,8 +357,11 @@ impl SessionRuntime {
             effort: crate::projects::effort_string(self.effort),
         };
         self.record_sent(&text, &optimistic_id);
-        self.images.clear();
-        self.files.clear();
+        let draft = Draft {
+            text: original_text, quotes,
+            images: std::mem::take(&mut self.images),
+            files: std::mem::take(&mut self.files),
+        };
         // The first frame after send already shows the turn (X1): fold an
         // optimistic user bubble carrying what the person typed, before
         // the adapter acks. The provider's own user turn replaces it in
@@ -360,13 +388,28 @@ impl SessionRuntime {
         // bubble stands from now on, so nothing looks lost.
         let tail = self.saving_memories();
         self.provider_send(command, cx, move |this, result, cx| {
-            if let (Err(_), Some(notes)) = (&result, preface) {
-                this.put_back_undo_preface(notes);
-            }
-            if result.is_err() && !shell_notes.is_empty() {
-                this.put_back_shell_notes(shell_notes);
-            }
-            this.submitted_provider(result, text, planning, optimistic_id, tail, cx);
+            crate::log::send_mark("ack");
+            let ack = match result {
+                Ok(ack) => ack,
+                Err(error) => {
+                    if let Some(notes) = preface {
+                        this.put_back_undo_preface(notes);
+                    }
+                    if !shell_notes.is_empty() {
+                        this.put_back_shell_notes(shell_notes);
+                    }
+                    this.submitting = false;
+                    this.remove_optimistic_turn(&optimistic_id, cx);
+                    let action = BannerAction::RetryTurn { text: draft.text.clone(), chips: draft_chip_ids(&draft.images, &draft.files, &draft.quotes) };
+                    this.restore_refused_draft(draft, annotations, cx);
+                    if !this.revive_failed(&error, cx) {
+                        this.report_provider_retryable(&error, action, cx);
+                    }
+                    cx.emit(RuntimeEvent::Changed);
+                    return;
+                }
+            };
+            this.submitted_provider(ack, text, planning, optimistic_id, tail, cx);
         });
         cx.emit(RuntimeEvent::Changed);
     }
@@ -375,32 +418,31 @@ impl SessionRuntime {
     /// turn is doing is always the delta stream, never here.
     fn submitted_provider(
         &mut self,
-        result: Result<provider::Ack, provider::ProviderError>,
+        ack: provider::Ack,
         text: String,
         planning: bool,
         optimistic_id: String,
         tail: bool,
         cx: &mut Context<Self>,
     ) {
-        crate::log::send_mark("ack");
-        if let (true, Ok(provider::Ack::TurnAccepted { turn_id, queued: true })) = (planning, &result) {
+        if let (true, provider::Ack::TurnAccepted { turn_id, queued: true }) = (planning, &ack) {
             self.plan_turns.insert(turn_id.clone());
         }
-        match result {
+        match ack {
             // Queued behind a finished reply's tail: the turn reads done, so
             // the words read sent — the bubble stays (no queue-strip row)
             // and the turn's own echo replaces it when it starts.
-            Ok(provider::Ack::TurnAccepted { turn_id, queued: true }) if tail => {
+            provider::Ack::TurnAccepted { turn_id, queued: true } if tail => {
                 self.submitting = false;
                 self.tail_queued.insert(turn_id, optimistic_id);
             }
             // Queued behind the running turn: the queue strip shows it, not
             // a bubble — its user turn arrives when it starts.
-            Ok(provider::Ack::TurnAccepted { queued: true, .. }) => {
+            provider::Ack::TurnAccepted { queued: true, .. } => {
                 self.submitting = false;
                 self.remove_optimistic_turn(&optimistic_id, cx);
             }
-            Ok(provider::Ack::TurnAccepted { turn_id, .. }) => {
+            provider::Ack::TurnAccepted { turn_id, .. } => {
                 // Events can beat acks: when the adapter already said
                 // which turn this ack names, use the streamed id; else
                 // `TurnIdentified` re-keys what this records when it lands.
@@ -430,25 +472,12 @@ impl SessionRuntime {
                     self.plan_turns.insert(turn_id);
                 }
             }
-            Ok(_) => {
+            _ => {
                 self.submitting = false;
                 // No turn carries the input, so the optimistic bubble
                 // must go too — otherwise it sticks with no turn behind
                 // it. The prompt stays sent, as before.
                 self.remove_optimistic_turn(&optimistic_id, cx);
-            }
-            Err(error) => {
-                self.submitting = false;
-                // The turn never left, so the optimistic bubble goes and
-                // the person keeps their words. An `Unsupported` refusal
-                // shows its reason, never silence.
-                self.remove_optimistic_turn(&optimistic_id, cx);
-                // A lost lane whose revive failed: the child died again,
-                // which the lost-child rule owns (docs/71 §2).
-                if !self.revive_failed(&error, cx) {
-                    self.report_provider_retryable(&error, BannerAction::RetryTurn(text.clone()), cx);
-                }
-                self.restore_prompt(text, cx);
             }
         }
         cx.emit(RuntimeEvent::Changed);
@@ -659,8 +688,11 @@ impl SessionRuntime {
             parts: self.provider_parts(wire.clone()),
             effort: crate::projects::effort_string(self.effort),
         };
-        self.images.clear();
-        self.files.clear();
+        let draft = Draft {
+            text, quotes,
+            images: std::mem::take(&mut self.images),
+            files: std::mem::take(&mut self.files),
+        };
         self.unread_steers.retain(|steer| steer.turn_id == turn_id);
         let steer = super::runtime::UnreadSteer { command_id: steer_id.clone(), turn_id, shown, wire };
         self.unread_steers.push(steer);
@@ -670,8 +702,7 @@ impl SessionRuntime {
                 // The steer never landed: the banner says why, and the
                 // words go back in the composer instead of evaporating.
                 this.report_provider_error(&error, cx);
-                this.quotes.splice(0..0, quotes);
-                this.restore_prompt(text, cx);
+                this.restore_refused_draft(draft, None, cx);
             }
         });
         cx.emit(RuntimeEvent::Changed);

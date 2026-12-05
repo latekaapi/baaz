@@ -162,7 +162,11 @@ impl SessionRuntime {
                 // Only if nothing else has happened to the banner since: a
                 // person who dismissed it, or a newer error, wins.
                 if this.banner_action.as_ref() == Some(&action) {
-                    this.run_banner_action(cx);
+                    if matches!(&action, BannerAction::RetryTurn { text, .. } if baaz_core::origin::parse(text).is_none()) {
+                        cx.emit(RuntimeEvent::RetryDraft { automatic: true });
+                    } else {
+                        this.run_banner_action(cx);
+                    }
                 }
             });
         }));
@@ -170,10 +174,16 @@ impl SessionRuntime {
 
     /// Press the banner's action.
     pub fn run_banner_action(&mut self, cx: &mut Context<Self>) {
+        if let Some(BannerAction::RetryTurn { text, .. }) = &self.banner_action {
+            if baaz_core::origin::parse(text).is_none() {
+                cx.emit(RuntimeEvent::RetryDraft { automatic: false });
+                return;
+            }
+        }
         let action = self.banner_action.take();
         self.banner = None;
         match action {
-            Some(BannerAction::RetryTurn(text)) => self.submit(text, cx),
+            Some(BannerAction::RetryTurn { text, .. }) => self.submit(text, cx),
             Some(BannerAction::RetryShell(command)) => self.run_user_shell(command, cx),
             Some(BannerAction::OpenProviders) => cx.emit(SessionEvent::OpenProviders),
             Some(BannerAction::RetryNow) => self.retry_lost_child(cx),
@@ -309,7 +319,7 @@ impl SessionRuntime {
     /// The banner's words and action and the words handed back to the
     /// composer, for the window's tests (docs/90 5.8).
     pub(crate) fn banner_for_test(&self) -> (Option<String>, Option<BannerAction>, Option<String>) {
-        (self.banner.clone(), self.banner_action.clone(), self.pending_prompt.clone())
+        (self.banner.clone(), self.banner_action.clone(), self.pending_prompt.as_deref().map(str::to_owned))
     }
 
     /// docs/90 5.8: whether a send is held because the session's folder is
@@ -419,6 +429,7 @@ impl SessionRuntime {
         };
         if !holds {
             self.banner = None;
+            self.banner_action = None;
         }
     }
 

@@ -2699,7 +2699,7 @@ mod tests {
         pending_questions: Vec<provider::PendingQuestion>,
         catalog: Vec<provider::ModelSummary>,
         catalog_provider: String,
-        fail_submit: bool,
+        submit_error: Option<provider::ProviderError>,
         fail_interrupt: bool,
         usage: Option<provider::UsageReport>,
         /// Approvals already answered: a second decision for one of these
@@ -2837,7 +2837,9 @@ mod tests {
         /// leaves, so the view must drop its optimistic turn and idle.
         fn failing_submit() -> (Self, RecordingHandle) {
             let (adapter, handle) = Self::with_pending(Vec::new(), Vec::new());
-            adapter.inner.state.lock().expect("recording mutex").fail_submit = true;
+            adapter.inner.state.lock().expect("recording mutex").submit_error = Some(provider::ProviderError::Unavailable {
+                reason: "the child is down".into(),
+            });
             (adapter, handle)
         }
 
@@ -2877,7 +2879,7 @@ mod tests {
                     pending_questions: questions,
                     catalog: Vec::new(),
                     catalog_provider: "recording".to_owned(),
-                    fail_submit: false,
+                    submit_error: None,
                     fail_interrupt: false,
                     usage: None,
                     decided: std::collections::HashSet::new(),
@@ -2959,10 +2961,8 @@ mod tests {
                 provider::Command::SubmitInput { session_id, parts, request_id, .. } => {
                     // An open turn, deliberately never finished here: the
                     // test finishes it when it wants the stop button down.
-                    if self.inner.state.lock().expect("recording mutex").fail_submit {
-                        return Err(provider::ProviderError::Unavailable {
-                            reason: "the child is down".into(),
-                        });
+                    if let Some(error) = self.inner.state.lock().expect("recording mutex").submit_error.clone() {
+                        return Err(error);
                     }
                     let text = parts
                         .iter()
@@ -6280,6 +6280,94 @@ mod tests {
             assert!(!view.read(cx).rt(cx).busy(), "the finished turn drops the stop button");
         });
         assert_eq!(user_turns(&view, vc).len(), 1, "the finish keeps the one bubble");
+    }
+
+    #[gpui::test]
+    fn refused_submit_returns_the_complete_draft_for_resend(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("refused-draft");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        handle.inner.state.lock().unwrap().submit_error = Some(provider::ProviderError::Refused(provider::Refusal {
+            title: "Send refused".into(), reason: "Please try again.".into(), hint: provider::RefusalHint::None,
+            severity: provider::Severity::Banner, session_scoped: true,
+        }));
+        let (view, _tx) = open_recording_view(vc, "s-refused", "codex", adapter);
+        let files = vec![
+            crate::attachments::AttachedFile {
+                id: "file-1".into(), name: "note.txt".into(), size_bytes: 4,
+                text: "note".into(), truncated: false, path: Some("note.txt".into()),
+            },
+            crate::attachments::pasted_text("file-2", &"a pasted line\n".repeat(32)),
+        ];
+        let quote = crate::session::QuoteDraft {
+            id: "quote-1".into(), text: "the selected lines".into(), source: Some("source-turn".into()),
+            code: None, span: None, location: None, note: Some("check these".into()),
+        };
+        let annotations = crate::sent::SentAnnotations { address: "example.test/article".into(), ..Default::default() };
+        vc.update(|window, cx| view.update(cx, |view, cx| {
+            view.runtime().update(cx, |rt, cx| {
+                rt.images.push(test_image());
+                rt.files = files.clone();
+                rt.quotes.push(quote.clone());
+                rt.set_annotation_draft(annotations.clone(), cx);
+            });
+            view.set_draft("please review".into(), window, cx);
+            view.send(window, cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(handle.commands_of("submit-input").len(), 1);
+        vc.update(|window, cx| view.update(cx, |view, cx| {
+            let _ = view.render_composer_band(window, cx);
+            assert_eq!(view.draft_text(cx), "please review");
+            let rt = view.rt(cx);
+            assert_eq!(rt.images.len(), 1, "the refused picture is back in the composer");
+            assert_eq!(rt.images[0].base64_data, test_image().base64_data);
+            assert_eq!(rt.files, files);
+            assert_eq!(rt.quotes, [quote]);
+            assert_eq!(rt.annotation_draft.as_ref(), Some(&annotations));
+            handle.inner.state.lock().unwrap().submit_error = None;
+            view.runtime().update(cx, |rt, cx| rt.run_banner_action(cx));
+        }));
+        vc.run_until_parked();
+        assert!(vc.update(|_, cx| view.read(cx).draft_text(cx).is_empty()), "Retry consumed the restored draft");
+        let sends = handle.commands_of("submit-input");
+        assert_eq!(sends.len(), 2);
+        let parts = |command: &provider::Command| match command {
+            provider::Command::SubmitInput { parts, .. } => parts.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(parts(&sends[0]), parts(&sends[1]));
+        baaz_core::db::flush();
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn refused_submit_preserves_the_next_edit_and_the_original_quote_comment(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("refused-comment");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::failing_submit();
+        let (view, _tx) = open_recording_view(vc, "s-comment", "codex", adapter);
+        vc.update(|window, cx| view.update(cx, |v, cx| {
+            v.runtime().as_mut(cx).quotes.push(crate::session::QuoteDraft {
+                id: "quote-1".into(), text: "a line".into(), source: None, code: None, span: None,
+                location: None, note: Some("  keep this comment  ".into()),
+            });
+            v.send(window, cx);
+            v.set_draft("another thought".into(), window, cx);
+            v.runtime().as_mut(cx).files.push(crate::attachments::pasted_text("file-1", "another attachment"));
+        }));
+        vc.run_until_parked();
+        assert_eq!(handle.commands_of("submit-input").len(), 1);
+        vc.update(|window, cx| view.update(cx, |v, cx| {
+            let _ = v.render_composer_band(window, cx);
+            assert_eq!(v.draft_text(cx), "another thought");
+            assert_eq!(v.rt(cx).files[0].text, "another attachment");
+            assert_eq!(v.rt(cx).quotes.first().and_then(|q| q.note.as_deref()), Some("  keep this comment  "));
+        }));
+        baaz_core::db::flush();
+        restore_state(state);
     }
 
     /// X1: a refused submit leaves no optimistic bubble behind and idles:
