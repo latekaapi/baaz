@@ -1361,7 +1361,7 @@ fn deleting_a_provider_session_forgets_it_entirely(cx: &mut gpui::TestAppContext
 }
 
 /// D-8: forgetting a provider session also removes what Baaz kept for it —
-/// its sent pictures (and their pre-database index) and its hand-off
+/// its sent pictures and its hand-off
 /// snapshot — and offers its transcript in Baaz's own home for the Trash
 /// through a dialog: the decision only. The dialog is never confirmed here,
 /// so nothing reaches the Trash and the transcript stays.
@@ -1372,13 +1372,14 @@ fn forgetting_a_session_clears_its_files_and_offers_its_transcript_for_the_trash
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
     let id = "c0de0000-0000-4000-8000-00000000f0f0";
-    let kept: Vec<std::path::PathBuf> = ["sent/x/a.png", "handoff/x.json"]
-        .iter()
-        .map(|rel| state.2.join(rel))
-        .collect();
+    let kept = [
+        state.2.join("sent/x/a.png"),
+        state.2.join("handoff/x.json"),
+        state.2.join(format!("pre-91-2026-01-01/sent/{id}.json")),
+    ];
     let mine = [
         state.2.join(format!("sent/{id}/a1.png")),
-        state.2.join(format!("sent/{id}.json")),
+        state.2.join(format!("sent/{id}/a2.png")),
         state.2.join(format!("handoff/{id}.json")),
     ];
     let transcript = state.2.join(format!("codex-home/sessions/2026/11/19/rollout-2026-11-19T09-00-00-{id}.jsonl"));
@@ -1409,7 +1410,7 @@ fn forgetting_a_session_clears_its_files_and_offers_its_transcript_for_the_trash
         assert!(!path.exists(), "{} goes with the session", path.display());
     }
     for path in &kept {
-        assert!(path.exists(), "{} belongs to another session", path.display());
+        assert!(path.exists(), "{} stays intact", path.display());
     }
     assert!(transcript.exists(), "the transcript is only offered, never removed unasked");
     vc.update(|_, cx| {
