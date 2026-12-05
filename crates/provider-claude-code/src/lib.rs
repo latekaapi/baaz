@@ -36,7 +36,7 @@ use aui_protocol::{Delta, PermissionMode};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use provider::{
     Ack, CapabilitySet, Command, ConnectInfo, Handshake, ModelSummary, PendingApproval,
-    ProviderAdapter, ProviderError, ProviderEvent, ProviderId, SessionSummary,
+    ProviderAdapter, ProviderError, ProviderEvent, ProviderId,
 };
 
 pub use caps::{capabilities, claude_version_supported, CLAUDE_VERSION_FLOOR};
@@ -2030,10 +2030,6 @@ impl ClaudeCodeAdapter {
         marked
     }
 
-    fn stored_deltas(&self, session_id: &str) -> Result<Vec<Delta>, ProviderError> {
-        self.stored_history(session_id).map(|(deltas, _)| deltas)
-    }
-
     /// The stored transcript folded to deltas plus the session's model:
     /// what a reopen shows before any live delta. Still-open turns close
     /// with their stored footers (the file carries no `result` frame), so
@@ -2294,46 +2290,14 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 crate::home::pin_fork(&request_id, &session_id, cut.as_deref());
                 Ok(Ack::Session { session_id: request_id, title: None })
             }
-            Command::ListSessions { workspace, .. } => {
-                let projects = self.resolved_config_dir().join("projects");
-                let mut ids = Vec::new();
-                match workspace {
-                    Some(workspace) => {
-                        let resolved = history::resolve_cwd(std::path::Path::new(&workspace))
-                            .map_err(|_| ProviderError::Unavailable {
-                                reason: format!(
-                                    "workspace {workspace} does not resolve; refusing to guess a slug"
-                                ),
-                            })?;
-                        let dir = projects.join(history::slug_for_cwd(&resolved));
-                        ids.extend(history::stored_session_ids(&dir));
-                    }
-                    None => {
-                        let Ok(entries) = std::fs::read_dir(&projects) else {
-                            return Ok(Ack::SessionIndex { sessions: Vec::new(), next_cursor: None });
-                        };
-                        for entry in entries.filter_map(|entry| entry.ok()) {
-                            ids.extend(history::stored_session_ids(&entry.path()));
-                        }
-                    }
-                }
-                Ok(Ack::SessionIndex {
-                    sessions: ids
-                        .into_iter()
-                        .map(|session_id| SessionSummary { session_id, ..Default::default() })
-                        .collect(),
-                    next_cursor: None,
-                })
-            }
-            Command::ReadSession { session_id, .. } => match self.find_stored(&session_id) {
-                Some(_) => Ok(Ack::SessionRead { session_id, title: None, first_shell_command: None }),
-                None => Err(ProviderError::Unavailable {
-                    reason: format!(
-                        "no stored transcript for session {session_id}: refusing to guess a \
-                         different file"
-                    ),
-                }),
-            },
+            // The app sends these over Muse's shared child only: a Claude
+            // Code session is never listed or read through its lane.
+            Command::ListSessions { .. } => Err(ProviderError::Rejected {
+                reason: "sessions are not listed through the Claude Code lane".into(),
+            }),
+            Command::ReadSession { .. } => Err(ProviderError::Rejected {
+                reason: "sessions are not read through the Claude Code lane".into(),
+            }),
             // `/compact` sent as a user message compacts the session and
             // answers with a `compact_boundary` (probed live 24 and 25 Nov
             // 2026, docs/85-evidence/10.4). It runs as a turn of its own —
@@ -2696,34 +2660,9 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             Command::ClarifyQuestion { session_id, question, text, .. } => {
                 self.settle_ask(&session_id, &question, |fold| fold.answer_ask(&question, fold::AskReply::Text(text)))
             }
-            Command::PageTranscript { session_id, after, limit, backward } => {
-                let deltas = self.stored_deltas(&session_id)?;
-                let len = deltas.len();
-                let limit = (limit as usize).max(1);
-                let (start, end) = if backward {
-                    let end = after
-                        .as_deref()
-                        .and_then(|cursor| cursor.parse::<usize>().ok())
-                        .unwrap_or(len)
-                        .min(len);
-                    (end.saturating_sub(limit), end)
-                } else {
-                    let start = after
-                        .as_deref()
-                        .and_then(|cursor| cursor.parse::<usize>().ok())
-                        .unwrap_or(0)
-                        .min(len);
-                    (start, (start + limit).min(len))
-                };
-                let next_cursor = if backward {
-                    if start > 0 { Some(start.to_string()) } else { None }
-                } else if end < len {
-                    Some(end.to_string())
-                } else {
-                    None
-                };
-                Ok(Ack::TranscriptPage { deltas: deltas[start..end].to_vec(), next_cursor })
-            }
+            Command::PageTranscript { .. } => Err(ProviderError::Rejected {
+                reason: "the stored transcript is replayed by a resume, not paged".into(),
+            }),
             // "Retry now" on a lost child: resume it here, without a
             // turn. A live child needs nothing.
             Command::FollowSession { session_id, .. } => {
@@ -3290,6 +3229,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let _ = std::fs::remove_dir_all(&workspace);
         let _ = std::fs::remove_dir_all(&other_workspace);
+    }
+
+    /// A resume's stored history is found by the session's own slug, or by
+    /// its exact id under another folder's slug directory (a branch or a
+    /// landed session), and never guessed: an absent id, or two files
+    /// claiming one id, is unavailable.
+    #[test]
+    fn stored_history_finds_its_own_file_but_never_guesses() {
+        let _guard = crate::history::tests::lock_config_env();
+        let _cleared = crate::history::tests::SavedConfigDir::clear();
+        // Plant basic.jsonl as the stored transcript for one session under a
+        // fake home, at the resolved slug for a temp cwd — via the REAL slug
+        // function, so this test fails if the slugging logic drifts from the
+        // lookup path (a hand-rolled transform would pass with no slug logic
+        // at all).
+        let root = std::env::temp_dir().join("cc-unit-test-stored-history");
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("work");
+        let home = root.join("home");
+        std::fs::create_dir_all(&cwd).expect("cwd");
+        let resolved = crate::history::resolve_cwd(&cwd).expect("resolves");
+        let slug = crate::history::slug_for_cwd(&resolved);
+        let dir = home.join(".claude").join("projects").join(&slug);
+        std::fs::create_dir_all(&dir).expect("slug dir");
+        let fixture = std::fs::read_to_string(format!(
+            "{}/../../fixtures/claude-code/basic.jsonl",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("fixture reads");
+        std::fs::write(dir.join("sess-stored.jsonl"), &fixture).expect("plant");
+        // The resolver names exactly this file — the lookup below must agree.
+        assert_eq!(
+            crate::history::stored_transcript_path(&cwd, "sess-stored", Some(&home)),
+            Some(dir.join("sess-stored.jsonl"))
+        );
+
+        // A second session under another folder's slug directory, as a branch
+        // or a landed session is: its own id finds it from here.
+        let other_cwd = root.join("other-work");
+        std::fs::create_dir_all(&other_cwd).expect("other cwd");
+        let other_slug =
+            crate::history::slug_for_cwd(&crate::history::resolve_cwd(&other_cwd).expect("other resolves"));
+        assert_ne!(other_slug, slug, "slugs must differ for this test to mean anything");
+        let other_dir = home.join(".claude").join("projects").join(&other_slug);
+        std::fs::create_dir_all(&other_dir).expect("other slug dir");
+        std::fs::write(other_dir.join("sess-moved.jsonl"), &fixture).expect("plant moved");
+
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_home(home.clone()).with_workspace(cwd);
+        let (deltas, _) = adapter.stored_history("sess-stored").expect("the stored session reads");
+        assert!(!deltas.is_empty(), "basic.jsonl folds to real deltas");
+
+        // Unknown session: honest unavailable, never a neighboring file.
+        let error = adapter.stored_history("sess-absent").expect_err("an absent session must not read");
+        assert!(matches!(error, ProviderError::Unavailable { .. }));
+
+        // A session the app keeps in another folder than its file began in
+        // reads by its exact id (docs/90 F-326).
+        let (moved, _) = adapter.stored_history("sess-moved").expect("a moved session reads");
+        assert!(!moved.is_empty(), "the moved file folds too");
+
+        // Two files under that id, neither in its own folder: refused.
+        let twin_dir = home.join(".claude").join("projects").join("-elsewhere");
+        std::fs::create_dir_all(&twin_dir).expect("twin dir");
+        std::fs::write(twin_dir.join("sess-moved.jsonl"), &fixture).expect("plant twin");
+        let error = adapter.stored_history("sess-moved").expect_err("twins are never picked between");
+        assert!(matches!(error, ProviderError::Unavailable { .. }));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// B12fix: stored history goes through the same `isMeta` handling as

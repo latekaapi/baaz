@@ -1,4 +1,4 @@
-//! Seam-level tests: the enforced gate and the stored-history commands.
+//! Seam-level tests: the enforced gate and the stored history a resume replays.
 //!
 //! All offline: no `claude` process is ever spawned. Stored history is
 //! exercised by planting a fixture copy under a fake `$HOME`.
@@ -69,107 +69,17 @@ fn unsupported_is_never_spelled_as_success() {
     assert!(matches!(error, ProviderError::Unavailable { .. }));
 }
 
-#[test]
-fn stored_history_serves_read_and_page_but_never_guesses() {
-    use provider_claude_code::history;
-    // Plant basic.jsonl as the stored transcript for one session under a
-    // fake home, at the resolved slug for a temp cwd — via the REAL slug
-    // function, so this test fails if the slugging logic drifts from the
-    // lookup path (a hand-rolled transform would pass with no slug logic
-    // at all).
-    let root = std::env::temp_dir().join("cc-seam-test-history");
-    let _ = std::fs::remove_dir_all(&root);
-    let cwd = root.join("work");
-    let home = root.join("home");
-    std::fs::create_dir_all(&cwd).expect("cwd");
-    let resolved = history::resolve_cwd(&cwd).expect("resolves");
-    let slug = history::slug_for_cwd(&resolved);
-    let dir = home.join(".claude").join("projects").join(&slug);
-    std::fs::create_dir_all(&dir).expect("slug dir");
-    let fixture = std::fs::read_to_string(format!(
-        "{}/../../fixtures/claude-code/basic.jsonl",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .expect("fixture reads");
-    std::fs::write(dir.join("sess-stored.jsonl"), &fixture).expect("plant");
-    // The resolver names exactly this file — the lookup below must agree.
-    assert_eq!(
-        history::stored_transcript_path(&cwd, "sess-stored", Some(&home)),
-        Some(dir.join("sess-stored.jsonl"))
-    );
-
-    // A second session under another folder's slug directory, as a branch
-    // or a landed session is: its own id finds it from here.
-    let other_cwd = root.join("other-work");
-    std::fs::create_dir_all(&other_cwd).expect("other cwd");
-    let other_slug =
-        history::slug_for_cwd(&history::resolve_cwd(&other_cwd).expect("other resolves"));
-    assert_ne!(other_slug, slug, "slugs must differ for this test to mean anything");
-    let other_dir = home.join(".claude").join("projects").join(&other_slug);
-    std::fs::create_dir_all(&other_dir).expect("other slug dir");
-    std::fs::write(other_dir.join("sess-moved.jsonl"), &fixture).expect("plant moved");
-
-    let adapter =
-        ClaudeCodeAdapter::new(NO_CLI).with_home(home.clone()).with_workspace(cwd);
-    let ack = adapter
-        .dispatch(Command::ReadSession { session_id: "sess-stored".into(), metadata_only: false })
-        .expect("stored session reads");
-    assert!(matches!(ack, Ack::SessionRead { session_id, .. } if session_id == "sess-stored"));
-
-    let ack = adapter
-        .dispatch(Command::PageTranscript {
-            session_id: "sess-stored".into(),
-            after: None,
-            limit: 100,
-            backward: false,
-        })
-        .expect("stored transcript pages");
-    let (deltas, next) = match ack {
-        Ack::TranscriptPage { deltas, next_cursor } => (deltas, next_cursor),
-        other => panic!("expected a page, got {other:?}"),
-    };
-    assert!(!deltas.is_empty(), "basic.jsonl pages to real deltas");
-    assert!(next.is_none(), "one page holds the whole turn");
-
-    // Unknown session: honest unavailable, never a neighboring file.
-    let error = adapter
-        .dispatch(Command::ReadSession { session_id: "sess-absent".into(), metadata_only: false })
-        .expect_err("absent session must not read");
-    assert!(matches!(error, ProviderError::Unavailable { .. }));
-
-    // A session the app keeps in another folder than its file began in
-    // reads by its exact id (docs/90 F-326).
-    let ack = adapter
-        .dispatch(Command::ReadSession { session_id: "sess-moved".into(), metadata_only: false })
-        .expect("a moved session reads");
-    assert!(matches!(ack, Ack::SessionRead { session_id, .. } if session_id == "sess-moved"));
-
-    // Two files under that id, neither in its own folder: refused.
-    let twin_dir = home.join(".claude").join("projects").join("-elsewhere");
-    std::fs::create_dir_all(&twin_dir).expect("twin dir");
-    std::fs::write(twin_dir.join("sess-moved.jsonl"), &fixture).expect("plant twin");
-    for command in [
-        Command::ReadSession { session_id: "sess-moved".into(), metadata_only: false },
-        Command::PageTranscript { session_id: "sess-moved".into(), after: None, limit: 100, backward: false },
-    ] {
-        let error = adapter.dispatch(command).expect_err("twins are never picked between");
-        assert!(matches!(error, ProviderError::Unavailable { .. }));
-    }
-
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// Resume replays the stored transcript exactly once and names the model.
 ///
 /// Plants the live-captured `stored-history.jsonl` (one "Say R1" turn, no
-/// `result` frame in the file) as the stored transcript, then:
-/// * `PageTranscript` folds it to one user bubble, one assistant answer,
-///   and one finish — the finish synthesised from the stored usage, so a
-///   reopened view settles instead of hanging on "working";
+/// `result` frame in the file) as the stored transcript, then
+/// `ResumeSession` (over a stub child — `/usr/bin/true` exits at once, so
+/// no `claude` ever runs) emits it as a `Deltas` event before any live
+/// delta, and:
+/// * the replay folds to one user bubble, one assistant answer, and one
+///   finish — the finish synthesised from the stored usage, so a reopened
+///   view settles instead of hanging on "working";
 /// * the finish carries the stored model (`message.model`);
-/// * `ResumeSession` (over a stub child — `/usr/bin/true` exits at once,
-///   so no `claude` ever runs) emits the same deltas as a `Deltas` event
-///   before any live delta;
 /// * a NEW stream echo (fresh uuid) still bubbles afterwards — the W4d
 ///   seeding swallows only the stored uuid, never the next turn.
 #[test]
@@ -197,23 +107,38 @@ fn resume_replays_stored_history_once_with_its_model() {
     );
     std::fs::write(dir.join(format!("{session_id}.jsonl")), &fixture).expect("plant");
 
-    let adapter =
-        ClaudeCodeAdapter::new(NO_CLI).with_home(home.clone()).with_workspace(cwd.clone());
-
-    // The page a reopen shows: bubble, answer, finish — each exactly once.
-    let ack = adapter
-        .dispatch(Command::PageTranscript {
+    // Resume over a stub child replays the history as an event
+    // (`/usr/bin/true` exits at once with no stdout: the pump ends, the
+    // replay is the only history source).
+    let resumed = ClaudeCodeAdapter::new("/usr/bin/true")
+        .with_home(home)
+        .with_workspace(cwd);
+    let ack = resumed
+        .dispatch(Command::ResumeSession {
+            request_id: "r-1".into(),
             session_id: session_id.into(),
-            after: None,
-            limit: 100,
-            backward: false,
+            cursor: None,
+            metadata_only: false,
+            mode: None,
+            workspace: None,
+            env: Vec::new(),
         })
-        .expect("stored transcript pages");
-    let (deltas, next) = match ack {
-        Ack::TranscriptPage { deltas, next_cursor } => (deltas, next_cursor),
-        other => panic!("expected a page, got {other:?}"),
-    };
-    assert!(next.is_none(), "one page holds the whole turn");
+        .expect("resume lands over the stub");
+    assert!(
+        matches!(ack, Ack::Session { session_id: ref held, .. } if held == session_id),
+        "resume keeps the id: {ack:?}"
+    );
+    let deltas = resumed
+        .events()
+        .try_iter()
+        .filter_map(|event| match event {
+            ProviderEvent::Deltas { deltas, .. } => Some(deltas),
+            _ => None,
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+
+    // What a reopen shows: bubble, answer, finish — each exactly once.
     let bubbles: Vec<&str> = deltas
         .iter()
         .filter_map(|delta| match delta {
@@ -245,38 +170,6 @@ fn resume_replays_stored_history_once_with_its_model() {
     assert_eq!(finishes.len(), 1, "the stored turn closes once, or the view hangs working");
     assert_eq!(finishes[0].model, "claude-opus-5", "the chip's model comes from history");
     assert!(finishes[0].tokens_in > 0, "the footer keeps the stored usage: {:?}", finishes[0]);
-
-    // Resume over a stub child replays the same history as an event
-    // (`/usr/bin/true` exits at once with no stdout: the pump ends, the
-    // replay below is the only history source).
-    let resumed = ClaudeCodeAdapter::new("/usr/bin/true")
-        .with_home(home)
-        .with_workspace(cwd);
-    let ack = resumed
-        .dispatch(Command::ResumeSession {
-            request_id: "r-1".into(),
-            session_id: session_id.into(),
-            cursor: None,
-            metadata_only: false,
-            mode: None,
-            workspace: None,
-            env: Vec::new(),
-        })
-        .expect("resume lands over the stub");
-    assert!(
-        matches!(ack, Ack::Session { session_id: ref held, .. } if held == session_id),
-        "resume keeps the id: {ack:?}"
-    );
-    let replayed = resumed
-        .events()
-        .try_iter()
-        .filter_map(|event| match event {
-            ProviderEvent::Deltas { deltas, .. } => Some(deltas),
-            _ => None,
-        })
-        .flatten()
-        .collect::<Vec<_>>();
-    assert_eq!(replayed, deltas, "resume replays what the page serves — one copy");
 
     // The next turn still bubbles: seeding swallowed the stored uuid only.
     let mut fold = ClaudeFold::new();

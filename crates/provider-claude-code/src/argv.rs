@@ -737,7 +737,7 @@ pub fn without_strict_mcp(mut launch: SessionLaunch) -> SessionLaunch {
 
 /// Open a new session. `--session-id` carries the caller-chosen id, so a
 /// Baaz session id and a Claude Code session id are the same string and
-/// `ReadSession` needs no map (doc §3). The request id doubles as that id:
+/// a resume needs no map (doc §3). The request id doubles as that id:
 /// retrying with the same id re-addrs the same session rather than opening
 /// twice.
 pub fn argv_for_open(

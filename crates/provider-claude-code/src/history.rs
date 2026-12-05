@@ -1,4 +1,4 @@
-//! Stored history: `ReadSession` / `PageTranscript` from disk, not the stream.
+//! Stored history: what a resume replays, read from disk, not the stream.
 //!
 //! A resumed child does not replay its transcript on stdout (doc §3), so
 //! history comes from the stored file:
@@ -108,25 +108,6 @@ pub fn transcript_cwd(transcript: &Path) -> Option<String> {
 /// `cwd` on the first user line, after at most a handful of bookkeeping
 /// lines.
 pub const TRANSCRIPT_CWD_LINES: usize = 200;
-
-/// Session ids with stored transcripts under one slug directory (file stems
-/// of `*.jsonl`), newest first when metadata allows. Absent directory →
-/// empty, honestly.
-pub fn stored_session_ids(dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut ids: Vec<(Option<std::time::SystemTime>, String)> = entries
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("jsonl"))
-        .map(|path| {
-            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
-            (modified, id)
-        })
-        .collect();
-    ids.sort_by_key(|item| std::cmp::Reverse(item.0));
-    ids.into_iter().map(|(_, id)| id).collect()
-}
 
 /// The uuid `--resume-session-at` cuts at for "Branch from here" through
 /// the assistant turn `turn_id` (docs/85 16.3, probed live 26 Nov 2026,
@@ -387,7 +368,6 @@ pub(crate) mod tests {
         std::fs::write(dir.join("sess-1.jsonl"), "{}\n").expect("plant");
         let found = stored_transcript_path(&unresolved, "sess-1", Some(&home));
         assert_eq!(found, Some(dir.join("sess-1.jsonl")));
-        assert_eq!(stored_session_ids(&dir), ["sess-1"]);
         let _ = std::fs::remove_dir_all(&home);
     }
 

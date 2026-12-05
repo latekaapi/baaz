@@ -1419,18 +1419,9 @@ impl ProviderAdapter for CodexAdapter {
                 reason: "thread/list was never captured against a live server; not parsed blind"
                     .into(),
             }),
-            Command::ReadSession { session_id, .. } => {
-                match self.session_id.lock().expect("session mutex").as_deref() {
-                    Some(held) if held == session_id => {
-                        Ok(Ack::SessionRead { session_id, title: None, first_shell_command: None })
-                    }
-                    _ => Err(ProviderError::Rejected {
-                        reason: format!(
-                            "only the live session is readable; {session_id} is not attached"
-                        ),
-                    }),
-                }
-            }
+            Command::ReadSession { .. } => Err(ProviderError::Rejected {
+                reason: "thread/read was never captured against a live server; not parsed blind".into(),
+            }),
             // Compact now: `thread/compact/start` (probed live, docs/85
             // 10.4). Its turn holds one `contextCompaction` row; the app
             // knows the turn by that row (no title, byline, count or
