@@ -4,12 +4,6 @@
 //! one transaction that ends by stamping its number, so an interrupted step
 //! leaves the previous version whole. A file stamped with a version this
 //! build has never seen is refused (never rewritten): a newer Baaz wrote it.
-//!
-//! The usage ledger predates the database. It kept its own version in
-//! `meta.schema_version` (1–3, `crate::usage`); a file that has one is
-//! brought to the ledger's version 3 first, and step 1 copies its rows into
-//! [`TURN`](V1) and leaves the old table where it was.
-//!
 //! What the tables hold (docs/81 B §c.2, as built):
 //!
 //! * `provider`: the three providers, for the foreign keys.
@@ -218,10 +212,7 @@ ALTER TABLE worktree ADD COLUMN preserved_ref TEXT;
 ALTER TABLE worktree ADD COLUMN preserved_head TEXT;
 ";
 
-/// Version 4 (docs/85 10.8): the ledger's reads by time — the usage page,
-/// "this week" — get their indexes. The legacy `usage_turns` copy goes too,
-/// but only when every row of it is already in `turn` ([`drop_copied_ledger`]):
-/// a ledger this build could not read was never copied and stays.
+/// Indexes for queries over the usage ledger.
 const V4: &str = "
 CREATE INDEX IF NOT EXISTS turn_finished ON turn(finished_at);
 CREATE INDEX IF NOT EXISTS turn_provider_finished ON turn(provider, finished_at);
@@ -266,28 +257,6 @@ fn add_missing_columns(tx: &Transaction, columns: &[(&str, &str, &str)]) -> rusq
     Ok(())
 }
 
-/// Drop the legacy `usage_turns` when nothing in it is missing from `turn`.
-/// A table of an unknown shape fails the check and is kept.
-fn drop_copied_ledger(tx: &Transaction) -> rusqlite::Result<()> {
-    let exists = tx.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_turns'", [], |_| Ok(())).is_ok();
-    if !exists {
-        return Ok(());
-    }
-    let missing = tx.query_row(
-        "SELECT count(*) FROM usage_turns u WHERE NOT EXISTS (
-             SELECT 1 FROM turn t JOIN session s ON s.id = t.session_id
-             WHERE s.provider_session_id = u.session_id AND t.turn_id = u.turn_id)",
-        [],
-        |row| row.get::<_, i64>(0),
-    );
-    if missing == Ok(0) {
-        tx.execute_batch("DROP TABLE usage_turns;")?;
-    }
-    Ok(())
-}
-
-/// Bring `conn` to [`VERSION`]: the ledger's own versions first, then every
-/// step this file has not run, each in its own transaction.
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     super::check_writer("migrate");
     let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -297,18 +266,8 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         )));
     }
     if version < 1 {
-        // The ledger's own steps run first so its rows copy in their final
-        // shape. A ledger this build cannot read is left alone and not
-        // copied; the rest of the database works without it.
-        let ledger = crate::usage::upgrade_legacy_ledger(conn);
-        if let Err(error) = &ledger {
-            crate::baaz_log!("db: the old usage ledger is not readable ({error}); it is left as it is and not copied");
-        }
         let tx = conn.transaction()?;
         tx.execute_batch(V1)?;
-        if matches!(ledger, Ok(true)) {
-            copy_ledger(&tx)?;
-        }
         tx.pragma_update(None, "user_version", 1)?;
         tx.commit()?;
     }
@@ -327,7 +286,6 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 4 {
         let tx = conn.transaction()?;
         tx.execute_batch(V4)?;
-        drop_copied_ledger(&tx)?;
         tx.pragma_update(None, "user_version", 4)?;
         tx.commit()?;
     }
@@ -397,44 +355,6 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     }
     Ok(())
 }
-
-/// Copy the ledger's rows into `turn`, each under its session's row (made
-/// when missing). The old table stays.
-fn copy_ledger(tx: &Transaction) -> rusqlite::Result<()> {
-    let mut rows = tx.prepare(
-        "SELECT session_id, view_cursor, turn_id, finished_at_ms, model, duration_ms, tokens_in, tokens_out,
-                reasoning_tokens, cache_read_tokens, cache_write_tokens, cached_tokens, cost_usd, provider
-         FROM usage_turns ORDER BY finished_at_ms",
-    )?;
-    let ledger = rows
-        .query_map([], |row| {
-            Ok(crate::usage::UsageRow {
-                session_id: row.get(0)?,
-                view_cursor: row.get(1)?,
-                turn_id: row.get(2)?,
-                finished_at_ms: row.get(3)?,
-                model: row.get(4)?,
-                duration_ms: row.get(5)?,
-                tokens_in: row.get(6)?,
-                tokens_out: row.get(7)?,
-                reasoning_tokens: row.get(8)?,
-                cache_read_tokens: row.get(9)?,
-                cache_write_tokens: row.get(10)?,
-                cached_tokens: row.get(11)?,
-                cost_usd: row.get(12)?,
-                provider: row.get(13)?,
-                compaction: false,
-                billing: String::new(),
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(rows);
-    for row in &ledger {
-        super::turns::record_ledger_row(tx, row)?;
-    }
-    Ok(())
-}
-
 /// The key `json_import` writes when the JSON stores are in.
 pub const IMPORTED_KEY: &str = "json_import";
 
