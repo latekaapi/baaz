@@ -12,10 +12,10 @@ use crate::client::schema::{
     ModelSelection, SessionCompactParams, SessionForkParams, SessionListParams,
     SessionReadParams, SessionResumeParams, SessionSetApprovalModeParams, SessionSetModelParams,
     SessionStartParams, SessionUserShellParams, TurnInterruptParams, TurnStartParams,
-    TurnSteerParams, TurnUnqueueParams, TurnCancelParams, UserInputAnswer, UserInputAnswerParams,
+    TurnSteerParams, TurnUnqueueParams, UserInputAnswer, UserInputAnswerParams,
     UserInputCancelParams, UserInputClarification, UserInputClarifyParams, UserInputRequestParams,
     ApprovalRequestParams, ViewPageDirection, ViewPageParams, ViewSubscribeParams,
-    ViewUnsubscribeParams, GoalClearParams, GoalPauseParams, GoalResumeParams, GoalSetParams,
+    GoalClearParams, GoalPauseParams, GoalResumeParams, GoalSetParams,
 };
 use crate::client::{MuseClient, MuseError};
 use provider::{Ack, Command, ModelSummary, PendingApproval, PendingQuestion, ProviderError,
@@ -459,16 +459,6 @@ pub fn dispatch(
                 .map_err(transport_error)?;
             Ok(Ack::Accepted)
         }
-        Command::CancelTurn { request_id, session_id, turn } => {
-            client
-                .turn_cancel(&TurnCancelParams {
-                    command_id: request_id,
-                    session_id,
-                    turn_id: turn,
-                })
-                .map_err(transport_error)?;
-            Ok(Ack::Accepted)
-        }
         Command::ReclaimQueued { request_id, session_id, turn } => {
             client
                 .turn_unqueue(&TurnUnqueueParams {
@@ -594,12 +584,6 @@ pub fn dispatch(
         Command::FollowSession { session_id, after } => {
             client
                 .view_subscribe(&ViewSubscribeParams { after, session_id })
-                .map_err(transport_error)?;
-            Ok(Ack::Accepted)
-        }
-        Command::UnfollowSession { session_id } => {
-            client
-                .view_unsubscribe(&ViewUnsubscribeParams { session_id })
                 .map_err(transport_error)?;
             Ok(Ack::Accepted)
         }

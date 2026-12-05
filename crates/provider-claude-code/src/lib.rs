@@ -2575,8 +2575,8 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             // TurnControl is Emulated (docs/82 0.8): ask the child to
             // interrupt, and if the turn has not closed within the grace,
             // end the child and mark the turn interrupted — Stop always
-            // stops. Cancel is the same act on this CLI.
-            Command::InterruptTurn { session_id, .. } | Command::CancelTurn { session_id, .. } => {
+            // stops.
+            Command::InterruptTurn { session_id, .. } => {
                 self.stop_turn(&session_id)
             }
             Command::ReclaimQueued { .. } => Err(ProviderError::Rejected {
@@ -2732,7 +2732,6 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 }
                 Ok(Ack::Accepted)
             }
-            Command::UnfollowSession { .. } => Ok(Ack::Accepted),
             Command::ReadStoredOutput { .. } => Err(ProviderError::unsupported(
                 "read-stored-output",
                 "the CLI exposes no stored-output reference; page the stored transcript instead",

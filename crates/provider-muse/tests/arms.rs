@@ -14,7 +14,7 @@
 //! miss an arm that builds the right object and calls the wrong client
 //! method; asserting the method alone would miss the reviewer's mutation
 //! (emptying `SubmitInput`'s `input`). Where the result maps back into an
-//! [`Ack`], the ack is asserted too. All 29 rows plus `SetGoal`'s three verbs are covered; none is
+//! [`Ack`], the ack is asserted too. All 27 rows plus `SetGoal`'s three verbs are covered; none is
 //! skipped.
 //!
 //! These tests prove the adapter sends the method and params it intends to.
@@ -30,10 +30,10 @@ use provider_muse::client::schema::{
     ApprovalMode, ApprovalRequirementRef, ForkCutPoint, ItemReadOutputParams, ModelListParams,
     ModelSelection, SessionCompactParams, SessionForkParams, SessionListParams, SessionReadParams,
     SessionResumeParams, SessionSetApprovalModeParams, SessionSetModelParams, SessionStartParams,
-    SessionUserShellParams, TurnCancelParams, TurnInterruptParams, TurnStartParams, TurnSteerParams,
+    SessionUserShellParams, TurnInterruptParams, TurnStartParams, TurnSteerParams,
     TurnUnqueueParams, UserInputAnswer, UserInputAnswerParams, UserInputCancelParams,
     UserInputClarification, UserInputClarifyParams, ViewPageDirection, ViewPageParams,
-    ViewSubscribeParams, ViewUnsubscribeParams,
+    ViewSubscribeParams,
 };
 use provider_muse::client::{MuseClient, MuseConfig};
 use provider::{Ack, Command, ConnectInfo, Provider, QuestionAnswer, SubmissionPart};
@@ -473,21 +473,6 @@ fn every_command_arm_sends_its_method_params_and_ack() {
             check_ack: Box::new(accepted),
         },
         Case {
-            name: "cancel-turn",
-            method: "turn/cancel",
-            command: Prepared::Ready(Command::CancelTurn {
-                request_id: "cmd-cancel".into(),
-                session_id: "s-1".into(),
-                turn: None,
-            }),
-            expected_params: params_of!(TurnCancelParams {
-                command_id: "cmd-cancel".into(),
-                session_id: "s-1".into(),
-                turn_id: None,
-            }),
-            check_ack: Box::new(accepted),
-        },
-        Case {
             name: "reclaim-queued",
             method: "turn/unqueue",
             command: Prepared::Ready(Command::ReclaimQueued {
@@ -669,13 +654,6 @@ fn every_command_arm_sends_its_method_params_and_ack() {
             check_ack: Box::new(accepted),
         },
         Case {
-            name: "unfollow-session",
-            method: "view/unsubscribe",
-            command: Prepared::Ready(Command::UnfollowSession { session_id: "s-1".into() }),
-            expected_params: params_of!(ViewUnsubscribeParams { session_id: "s-1".into() }),
-            check_ack: Box::new(accepted),
-        },
-        Case {
             name: "read-stored-output",
             method: "item/readOutput",
             command: Prepared::Ready(Command::ReadStoredOutput {
@@ -774,7 +752,7 @@ fn every_command_arm_sends_its_method_params_and_ack() {
         },
     ];
 
-    assert_eq!(cases.len(), 32, "one row per Command variant, and SetGoal one per goal verb (docs/90 3.8)");
+    assert_eq!(cases.len(), 30, "one row per Command variant, and SetGoal one per goal verb (docs/90 3.8)");
 
     for Case { name, method, command, expected_params, check_ack } in cases {
         let command = match command {

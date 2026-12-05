@@ -134,7 +134,6 @@ error.
 | submit / queue | `SubmitInput { request_id, session_id, parts, display_text, effort }` (`SubmissionPart::Text/Image`, `crates/provider/src/command.rs:17-30`) — `effort` is the chip's neutral level id, `None` for Default | n/a (all lanes `Native`) |
 | steer running turn | `SteerInput { …, expected_turn, parts }` — turn-change race guard | disabled with reason (Claude Code: `SteerTurn Unverified` — attempted, not refused; `crates/provider-claude-code/src/caps.rs:51`) |
 | stop button | `InterruptTurn { turn, retract }` | disabled with reason |
-| non-urgent cancel | `CancelTurn { turn }` | same gate as stop (`TurnControl`) |
 | reclaim queued row | `ReclaimQueued { turn }` — refused if already launched | same gate |
 | approval decide | `DecideApproval { approval, choice, stage_token, feedback }` — `stage_token` is the stale-stage race guard; drain `take_external_outbox()` oldest-first (`crates/baaz/src/session.rs:916`) | approvals `Native` on both new lanes; no disabled state |
 | question answer | `AnswerQuestion { question, answers: Vec<QuestionAnswer> }` | Claude Code `Questions Unavailable` (`crates/provider-claude-code/src/caps.rs:64`): question UI hidden, Coleman prose renders as text; Codex `Unverified` (`crates/baaz/src/providers.rs:184`): attempted |
@@ -147,7 +146,7 @@ error.
 | fork | `ForkSession { session_id, through_turn, metadata_only }` — Claude Code `Native` (`fixtures/claude-code/fork.jsonl`); Codex `Unverified` (`crates/baaz/src/providers.rs:175`): attempted, refusal surfaced | disabled only if a lane ever declares `Unavailable` |
 | compact | `CompactSession { session_id, through_turn }` — Claude Code `Emulated` (`crates/provider-claude-code/src/caps.rs:41`); Codex `Unverified` | same rule |
 | open / resume / read / list | `OpenSession` / `ResumeSession { cursor, metadata_only }` / `ReadSession` / `ListSessions` (§4) | n/a (`SessionLifecycle Native` on both) |
-| transcript page/follow | `PageTranscript` / `FollowSession` / `UnfollowSession` / `ReadStoredOutput` | Codex `Transcript Unverified`: attempted |
+| transcript page/follow | `PageTranscript` / `FollowSession` / `ReadStoredOutput` | Codex `Transcript Unverified`: attempted |
 | `/` commands, skills | client-side (`run_command_with`, `crates/baaz/src/session/composer.rs:340`); no neutral spelling — stay client-side, text in `SubmitInput` | n/a |
 
 ### 2.4 First frame after send: the user bubble and Working from the moment of send

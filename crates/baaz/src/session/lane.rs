@@ -3039,7 +3039,7 @@ mod tests {
                     }
                     Ok(provider::Ack::Accepted)
                 }
-                provider::Command::CancelTurn { .. } | provider::Command::ReclaimQueued { .. } => {
+                provider::Command::ReclaimQueued { .. } => {
                     Ok(provider::Ack::Accepted)
                 }
                 // No auto-resolve, ever: the card waits for the test's

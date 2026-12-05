@@ -499,7 +499,7 @@ impl ProviderAdapter for AcpAdapter {
             Command::SubmitInput { request_id, session_id, parts, display_text, .. } => {
                 self.submit(&request_id, &session_id, &parts, display_text.as_deref())
             }
-            Command::InterruptTurn { session_id, .. } | Command::CancelTurn { session_id, .. } => self.interrupt(&session_id),
+            Command::InterruptTurn { session_id, .. } => self.interrupt(&session_id),
             Command::DecideApproval { session_id, approval, choice, .. } => self.decide(&session_id, &approval, &choice),
             Command::ListPending { session_id } => {
                 self.check_session(&session_id)?;
@@ -528,7 +528,6 @@ impl ProviderAdapter for AcpAdapter {
                 self.revive()?;
                 Ok(Ack::Accepted)
             }
-            Command::UnfollowSession { .. } => Ok(Ack::Accepted),
             Command::ListSessions { .. } => Err(ProviderError::Rejected {
                 reason: "ACP v1 lists no sessions; Baaz keeps its own record of them".into(),
             }),

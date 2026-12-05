@@ -139,7 +139,6 @@ fn refused_commands() -> Vec<(Command, &'static str)> {
             command @ Command::RunShell { .. } => Some((command, "run-shell")),
             command @ Command::SteerInput { .. } => Some((command, "steer-input")),
             command @ Command::InterruptTurn { .. } => Some((command, "interrupt-turn")),
-            command @ Command::CancelTurn { .. } => Some((command, "cancel-turn")),
             command @ Command::ReclaimQueued { .. } => Some((command, "reclaim-queued")),
             command @ Command::ListModels { .. } => Some((command, "list-models")),
             command @ Command::DecideApproval { .. } => Some((command, "decide-approval")),
@@ -148,7 +147,6 @@ fn refused_commands() -> Vec<(Command, &'static str)> {
             command @ Command::DismissQuestion { .. } => Some((command, "dismiss-question")),
             command @ Command::ClarifyQuestion { .. } => Some((command, "clarify-question")),
             command @ Command::PageTranscript { .. } => Some((command, "page-transcript")),
-            command @ Command::UnfollowSession { .. } => Some((command, "unfollow-session")),
             command @ Command::ReadStoredOutput { .. } => Some((command, "read-stored-output")),
             command @ Command::ReadAccount => Some((command, "read-account")),
             command @ Command::ReadUsage => Some((command, "read-usage")),
@@ -187,7 +185,6 @@ fn refused_commands() -> Vec<(Command, &'static str)> {
             turn: None,
             retract: false,
         },
-        Command::CancelTurn { request_id: "r".into(), session_id: "s".into(), turn: None },
         Command::ReclaimQueued { request_id: "r".into(), session_id: "s".into(), turn: "t".into() },
         Command::ListModels { session: None },
         Command::DecideApproval {
@@ -224,7 +221,6 @@ fn refused_commands() -> Vec<(Command, &'static str)> {
             text: "x".into(),
         },
         Command::PageTranscript { session_id: "s".into(), after: None, limit: 10, backward: false },
-        Command::UnfollowSession { session_id: "s".into() },
         Command::ReadStoredOutput {
             session_id: "s".into(),
             item: "i".into(),
@@ -248,7 +244,7 @@ fn refused_commands() -> Vec<(Command, &'static str)> {
     }
     // Backstop for edits to the list itself (duplicates, dropped entries):
     // new variants are caught by `classify`, not by this count.
-    assert_eq!(refused.len(), 23, "the refusal list drifted from the 23 unimplemented commands");
+    assert_eq!(refused.len(), 21, "the refusal list drifted from the 21 unimplemented commands");
     refused
 }
 

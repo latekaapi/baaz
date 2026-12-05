@@ -253,7 +253,7 @@ impl Command {
             }
             Command::SubmitInput { .. } => Capability::SubmitTurn,
             Command::SteerInput { .. } => Capability::SteerTurn,
-            Command::InterruptTurn { .. } | Command::CancelTurn { .. } | Command::ReclaimQueued { .. } => {
+            Command::InterruptTurn { .. } | Command::ReclaimQueued { .. } => {
                 Capability::TurnControl
             }
             Command::ListModels { .. } => Capability::ModelCatalog,
@@ -263,7 +263,6 @@ impl Command {
             | Command::ClarifyQuestion { .. } => Capability::Questions,
             Command::PageTranscript { .. }
             | Command::FollowSession { .. }
-            | Command::UnfollowSession { .. }
             | Command::ReadStoredOutput { .. } => Capability::Transcript,
             Command::ReadAccount
             | Command::ReadUsage

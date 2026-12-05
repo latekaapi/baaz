@@ -1212,7 +1212,6 @@ fn command_session(command: &Command) -> Option<String> {
         Command::SubmitInput { session_id, .. }
         | Command::SteerInput { session_id, .. }
         | Command::InterruptTurn { session_id, .. }
-        | Command::CancelTurn { session_id, .. }
         | Command::ReclaimQueued { session_id, .. }
         | Command::CompactSession { session_id, .. }
         | Command::RunShell { session_id, .. } => Some(session_id.clone()),

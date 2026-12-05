@@ -1541,16 +1541,6 @@ impl ProviderAdapter for CodexAdapter {
                 .map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
             }
-            Command::CancelTurn { session_id, turn, .. } => {
-                // The wire draws no urgent/non-urgent distinction: cancel
-                // rides the same interrupt call.
-                self.dispatch(Command::InterruptTurn {
-                    request_id: String::new(),
-                    session_id,
-                    turn,
-                    retract: false,
-                })
-            }
             Command::ReclaimQueued { .. } => Err(ProviderError::Rejected {
                 reason: "no queued-turn lane was captured on this protocol".into(),
             }),
@@ -1686,7 +1676,6 @@ impl ProviderAdapter for CodexAdapter {
                 }
                 Ok(Ack::Accepted)
             }
-            Command::UnfollowSession { .. } => Ok(Ack::Accepted),
             Command::ReadStoredOutput { .. } => Err(ProviderError::unsupported(
                 "read-stored-output",
                 "the protocol exposes no stored-output reference; follow the live session instead",

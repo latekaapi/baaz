@@ -291,16 +291,6 @@ pub enum Command {
         /// Retract the submission when nothing committed yet.
         retract: bool,
     },
-    /// The non-urgent cancel, on the normal lane rather than the priority
-    /// one [`Command::InterruptTurn`] takes.
-    CancelTurn {
-        /// Client-minted idempotency handle.
-        request_id: String,
-        /// The target session.
-        session_id: String,
-        /// The exact turn to cancel; absent targets the foreground turn.
-        turn: Option<String>,
-    },
     /// Reclaim a queued submission. Not a stop: a reclaim that arrives after
     /// its target launched is refused.
     ReclaimQueued {
@@ -411,11 +401,6 @@ pub enum Command {
         /// Replay history after this position first.
         after: Option<String>,
     },
-    /// Stop following a session. Idempotent; does not unload the session.
-    UnfollowSession {
-        /// The session to stop following.
-        session_id: String,
-    },
     /// Fetch a tool call's stored full output by byte range, for output the
     /// transcript truncated. Read-only; works on loaded and unloaded
     /// sessions.
@@ -470,7 +455,6 @@ impl Command {
             Self::SubmitInput { .. } => "submit-input",
             Self::SteerInput { .. } => "steer-input",
             Self::InterruptTurn { .. } => "interrupt-turn",
-            Self::CancelTurn { .. } => "cancel-turn",
             Self::ReclaimQueued { .. } => "reclaim-queued",
             Self::ListModels { .. } => "list-models",
             Self::DecideApproval { .. } => "decide-approval",
@@ -480,7 +464,6 @@ impl Command {
             Self::ClarifyQuestion { .. } => "clarify-question",
             Self::PageTranscript { .. } => "page-transcript",
             Self::FollowSession { .. } => "follow-session",
-            Self::UnfollowSession { .. } => "unfollow-session",
             Self::ReadStoredOutput { .. } => "read-stored-output",
             Self::ReadAccount => "read-account",
             Self::ReadUsage => "read-usage",
