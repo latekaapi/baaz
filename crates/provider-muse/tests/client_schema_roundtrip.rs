@@ -578,6 +578,23 @@ fn index_constants_match_the_published_schema() {
     assert_eq!(MSP_SERVER_REQUESTS, &["approval/request", "userInput/request"]);
     assert_eq!(MSP_ERROR_DATA_KINDS.len(), 44);
     assert!(SCHEMA_FINGERPRINT.starts_with("sha256:"));
+    let manifest: Value = serde_json::from_str(include_str!("../../../fixtures/msp/msp/manifest.json")).unwrap();
+    assert_eq!(manifest["fingerprint"], SCHEMA_FINGERPRINT);
+    let schema: Value = serde_json::from_str(include_str!("../../../fixtures/msp/msp/msp.schema.json")).unwrap();
+    let declarations = include_str!("../../../fixtures/msp/msp-ts/msp.d.ts");
+    for (key, alias, index) in [
+        ("methods", "MspMethod", MSP_METHODS),
+        ("notifications", "MspNotification", MSP_NOTIFICATIONS),
+        ("requests", "MspServerRequest", MSP_SERVER_REQUESTS),
+    ] {
+        let names: HashSet<_> = index.iter().copied().collect();
+        let published: HashSet<_> = schema[key].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(names, published, "{key} in the JSON schema");
+        let prefix = format!("export type {alias} = ");
+        let variants = declarations.lines().find_map(|line| line.strip_prefix(&prefix)).unwrap();
+        let declared: HashSet<_> = variants.trim_end_matches(';').split(" | ").map(|v| v.trim_matches('"')).collect();
+        assert_eq!(names, declared, "{alias} in the TypeScript declarations");
+    }
     // `session/started` was emitted but unindexed until muse 1.4.9, which indexes it.
     assert!(MSP_NOTIFICATIONS.contains(&"session/started"));
 }

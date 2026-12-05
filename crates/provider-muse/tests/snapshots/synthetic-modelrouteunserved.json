@@ -1,19 +1,6 @@
 [
   {
     "sessionId": "synthetic-modelrouteunserved",
-    "session": {
-      "id": "synthetic-modelrouteunserved",
-      "agent": "muse",
-      "model": "muse-spark-1.3",
-      "mode": "onRequest",
-      "plan": false,
-      "cwd": "/tmp/synthetic",
-      "branch": null,
-      "environment": {
-        "kind": "local"
-      },
-      "turns": []
-    },
     "side": {
       "context": null,
       "cumulative": {

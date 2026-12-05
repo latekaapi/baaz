@@ -5,10 +5,10 @@
 //! lines are fed to the fold; the client→server lines are covered by
 //! `provider_muse::client`'s own round-trip test.
 //!
-//! Snapshots are plain pretty-printed JSON checked in under `tests/snapshots/`.
+//! Side-state snapshots live under `tests/snapshots/`. Transcripts live in
+//! `tests/golden/` and the mirror test checks the fold against the store.
 //! Regenerate them with `UPDATE_SNAPSHOTS=1 cargo test -p provider-muse`, and
-//! read the diff before committing it — a changed snapshot is a changed
-//! transcript.
+//! read the diff before committing it — a changed snapshot means different side state.
 
 use std::path::{Path, PathBuf};
 
@@ -50,14 +50,13 @@ fn replay(path: &Path) -> MuseFold {
     fold
 }
 
-/// Everything the fold produced for one capture, in a stable shape.
+/// Each session's side state after replaying one capture.
 fn snapshot(fold: &MuseFold) -> serde_json::Value {
     let sessions: Vec<serde_json::Value> = fold
         .session_ids()
         .map(|id| {
             serde_json::json!({
                 "sessionId": id,
-                "session": fold.session(id).expect("session exists"),
                 "side": fold.side(id).expect("side state exists"),
             })
         })
@@ -87,7 +86,7 @@ fn every_capture_folds_to_its_snapshot() {
             continue;
         };
         if expected.trim() != actual.trim() {
-            failures.push(format!("{stem}: folded session differs from its snapshot"));
+            failures.push(format!("{stem}: folded side state differs from its snapshot"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

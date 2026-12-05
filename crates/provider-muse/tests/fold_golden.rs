@@ -1,8 +1,8 @@
 //! Golden transcripts for the Muse fold (docs/82 5.3): every capture under
 //! `fixtures/msp/`, folded the way the hub folds it, must produce the
 //! sessions recorded in `tests/golden/` byte for byte — the sessions the
-//! app builds from the deltas, not the fold's own mirror (that one is
-//! `tests/snapshots/`). See `provider/tests/support/golden.rs` for what a
+//! app builds from the deltas. The mirror test compares those sessions
+//! to the fold, and `tests/snapshots/` records its side state. See `provider/tests/support/golden.rs` for what a
 //! golden holds.
 
 #[path = "../../provider/tests/support/golden.rs"]

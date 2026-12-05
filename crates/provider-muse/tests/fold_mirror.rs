@@ -1,6 +1,6 @@
 //! The neutral store a view renders must show exactly what Muse's fold
 //! folded: every capture in `fixtures/msp`, mirrored event by event into one
-//! [`SessionStore`] per session (and the other capture folders beside it), ends equal to the fold's own session.
+//! [`SessionStore`] per session, ends equal to the fold's own session.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,12 +10,10 @@ use provider_muse::client::{frame, MuseEvent};
 use session_store::SessionStore;
 
 fn captures() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    let mut paths: Vec<PathBuf> = ["msp", "msp-experimental", "msp-ts", "msp-ts-experimental"]
-        .iter()
-        .filter_map(|dir| std::fs::read_dir(root.join(dir)).ok())
-        .flatten()
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(root)
+        .expect("Muse capture directory is readable")
+        .map(|entry| entry.expect("capture entry is readable").path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
         .collect();
     paths.sort();

@@ -1,19 +1,6 @@
 [
   {
     "sessionId": "synthetic-empty",
-    "session": {
-      "id": "synthetic-empty",
-      "agent": "muse",
-      "model": "muse-spark-test",
-      "mode": "onRequest",
-      "plan": false,
-      "cwd": "/tmp/synthetic",
-      "branch": null,
-      "environment": {
-        "kind": "local"
-      },
-      "turns": []
-    },
     "side": {
       "context": null,
       "cumulative": {

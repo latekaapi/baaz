@@ -369,9 +369,7 @@ and anything escaping the profile arrives as the usual
 Three `codex app-server` children, stdio JSON-RPC, `initialize` +
 `initialized` then `mcpServerStatus/list` (`ListMcpServerStatusParams`
 is all-optional per `schemas/codex/` v2 aggregate — no thread, no
-turn, nothing reached a model). Raw (tool inputSchemas trimmed to
-names; counts verbatim):
-`fixtures/codex/mcp-inheritance-2026-09-28.json`.
+turn, nothing reached a model). The tables below give the recorded counts.
 
 ## A — bare `app-server` (today's no-relay session): 5 servers, 104 tools
 
