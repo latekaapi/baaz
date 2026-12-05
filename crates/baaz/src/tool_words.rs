@@ -208,7 +208,7 @@ mod tests {
         let table = classes.split("pub const TOOL_TABLE").nth(1).and_then(|rest| rest.split("\n];").next()).expect("the table");
         let names: Vec<&str> = table.lines().filter(|line| !line.trim_start().starts_with("//")).filter_map(|line| line.split('"').nth(1)).collect();
         assert!(names.len() > 40, "{names:?}");
-        let without: Vec<&&str> = names.iter().filter(|name| **name != "ping" && words(name, &[], "").is_none()).collect();
+        let without: Vec<&&str> = names.iter().filter(|name| words(name, &[], "").is_none()).collect();
         assert!(without.is_empty(), "{without:?}");
     }
 

@@ -1,10 +1,10 @@
-//! The stdio bridge: `ping` alone, or the terminal relay beside it.
+//! The stdio bridge: a standalone diagnostic or the session tool relay.
 //!
 //! A smoke-test handle and a route, selected by flags:
 //!
 //! ```bash
 //! mcp-bridge # one built-in `ping` tool on real stdin/stdout
-//! mcp-bridge --terminal --socket <path> --session <id> # + the terminal, browser, memory and pane tools
+//! mcp-bridge --terminal --socket <path> --session <id> # session tools
 //! ```
 //!
 //! Pipe NDJSON requests in, read NDJSON replies out. The terminal and
@@ -58,8 +58,9 @@ fn main() {
         if tool_search {
             registry.set_tool_search(&mcp_bridge::ALWAYS_ON_TOOL_NAMES);
         }
+    } else {
+        mcp_bridge::register_ping(&mut registry).expect("fresh registry takes ping");
     }
-    mcp_bridge::register_ping(&mut registry).expect("fresh registry takes ping");
     let stdin = stdin();
     let mut out = stdout();
     if let Err(e) = serve_loop(BufReader::new(stdin.lock()), &mut out, &registry) {

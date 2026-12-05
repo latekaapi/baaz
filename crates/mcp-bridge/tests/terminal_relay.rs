@@ -2,8 +2,7 @@
 //! schemas and steering, calls forwarded to Baaz's socket, absence
 //! answered — all through the real `serve_loop` path on in-memory buffers,
 //! against a background thread speaking the service's
-//! `{id, session, tool, params}` protocol. `ping` keeps working beside the
-//! every tool.
+//! `{id, session, tool, params}` protocol.
 
 use std::io::{BufRead, BufReader, Cursor, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mcp_bridge::{
-    ToolOutcome, ToolRegistry, browser as browser_relay, serve_loop,
+    ToolRegistry, browser as browser_relay, serve_loop,
     terminal::{INSTRUCTIONS, TOOL_NAMES, TerminalTarget, register_terminal_tools},
 };
 use mcp_bridge::browser::{BROWSER_TOOL_NAMES, register_browser_tools};
@@ -108,14 +107,6 @@ fn registry_for(socket: &std::path::Path, session: &str) -> ToolRegistry {
     register_terminal_tools(&mut registry, &target);
     register_browser_tools(&mut registry, &target);
     registry
-        .register(
-            "ping",
-            "Diagnostic ping: replies PONG.",
-            json!({"type": "object", "properties": {}}),
-            |_| Ok(ToolOutcome::text("PONG")),
-        )
-        .expect("fresh registry takes ping");
-    registry
 }
 
 /// Drive `lines` through one `serve_loop` session; one parsed reply per
@@ -198,10 +189,10 @@ fn tools_list_advertises_every_tool_with_schemas() {
     for name in BROWSER_TOOL_NAMES {
         assert!(names.contains(&name), "listed: {names:?}");
     }
-    assert!(names.contains(&"ping"), "ping stays: {names:?}");
+    assert!(!names.contains(&"ping"), "session tools only: {names:?}");
     assert_eq!(TOOL_NAMES.len(), 8);
     assert_eq!(BROWSER_TOOL_NAMES.len(), 15);
-    assert_eq!(tools.len(), TOOL_NAMES.len() + BROWSER_TOOL_NAMES.len() + 1);
+    assert_eq!(tools.len(), TOOL_NAMES.len() + BROWSER_TOOL_NAMES.len());
     for tool in tools {
         let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
         assert!(
@@ -306,14 +297,13 @@ fn a_gone_socket_answers_unavailable_not_a_crash() {
         _ => json!({}),
     };
     let all: Vec<&&str> = TOOL_NAMES.iter().chain(BROWSER_TOOL_NAMES.iter()).collect();
-    let mut lines: Vec<String> = all
+    let lines: Vec<String> = all
         .iter()
         .enumerate()
         .map(|(i, name)| {
             rpc(i as u64 + 1, "tools/call", json!({"name": name, "arguments": args_for(name)}))
         })
         .collect();
-    lines.push(rpc(100, "tools/call", json!({"name": "ping", "arguments": {}})));
     let replies = run_session(&lines, &registry);
     for (i, name) in all.iter().enumerate() {
         assert_eq!(
@@ -324,33 +314,27 @@ fn a_gone_socket_answers_unavailable_not_a_crash() {
         let expected = if name.starts_with("browser_") { "browser" } else { "terminal" };
         assert!(mcp_bridge::terminal::unavailable_for(name).contains(expected), "{name}");
     }
-    // `ping` is the bridge's own diagnostic, not a forwarded tool: it
-    // answers even with Baaz gone.
-    assert_eq!(content_text(result_of(&replies[all.len()])), "PONG");
+    assert_eq!(replies.len(), all.len());
 }
 
 #[test]
-fn ping_answers_beside_the_terminal_tools() {
-    let path = socket_path();
-    let script =
-        Script { heard: Arc::default(), refuse_tool: None, shutdown: Arc::default() };
-    let worker = serve(&path, &script);
-    let mut registry = ToolRegistry::new();
-    register_terminal_tools(
-        &mut registry,
-        &TerminalTarget { socket: path.clone(), session: "s1".to_owned(), token: None },
-    );
-    registry
-        .register(
-            "ping",
-            "Diagnostic ping: replies PONG.",
-            json!({"type": "object", "properties": {}}),
-            |_| Ok(ToolOutcome::text("PONG")),
-        )
-        .expect("fresh registry takes ping");
-    let replies =
-        run_session(&[rpc(1, "tools/call", json!({"name": "ping", "arguments": {}}))], &registry);
-    assert_eq!(content_text(result_of(&replies[0])), "PONG");
-    script.shutdown.store(true, Ordering::Release);
-    worker.join().expect("server stops");
+fn ping_is_available_only_in_diagnostic_mode() {
+    use std::process::{Command, Stdio};
+    for terminal in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcp-bridge"));
+        if terminal {
+            cmd.args(["--terminal", "--session", "s1", "--socket"]).arg(socket_path());
+        }
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let call = rpc(1, "tools/call", json!({"name": "ping", "arguments": {}}));
+        writeln!(child.stdin.take().unwrap(), "{call}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if terminal {
+            assert!(error_of(&reply).to_string().contains("ping"));
+        } else {
+            assert_eq!(content_text(result_of(&reply)), "PONG");
+        }
+    }
 }

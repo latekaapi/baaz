@@ -226,21 +226,6 @@ impl ToolRegistry {
         self.index.get(name).and_then(|i| self.tools.get(*i))
     }
 
-    /// Number of registered tools.
-    ///
-    /// Nothing in this crate calls it; it is here for the host that will
-    /// build the registry and want to report what it exposed.
-    #[allow(dead_code)]
-    pub fn len(&self) -> usize {
-        self.tools.len()
-    }
-
-    /// Whether no tools are registered. See [`ToolRegistry::len`].
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.tools.is_empty()
-    }
-
     /// Registered tools in registration order.
     pub fn tools(&self) -> &[ToolDef] {
         &self.tools
@@ -355,7 +340,7 @@ pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::Termi
     own_session::register_own_session_tools(registry, target);
 }
 
-/// The diagnostic `ping`, which every bridge serves.
+/// The standalone bridge diagnostic.
 pub fn register_ping(registry: &mut ToolRegistry) -> Result<(), RegistryError> {
     registry.register(
         "ping",
@@ -363,29 +348,6 @@ pub fn register_ping(registry: &mut ToolRegistry) -> Result<(), RegistryError> {
         json!({"type": "object", "properties": {}}),
         |_| Ok(ToolOutcome::text("PONG")),
     )
-}
-
-/// Build the `{"mcpServers":{...}}` config value for this server.
-///
-/// `server_name` is the provider-side name (the probe used `"baazprobe"`),
-/// `command` the bridge binary to spawn, and `args` its argv. Nothing is
-/// hardcoded: the name travels with the value so the adapter lane can pass
-/// it straight into the child's `--mcp-config` file.
-pub fn mcp_config_value(
-    server_name: &str,
-    command: &str,
-    args: &[impl AsRef<str>],
-) -> Value {
-    let args: Vec<Value> =
-        args.iter().map(|a| Value::String(a.as_ref().to_string())).collect();
-    let mut servers = serde_json::Map::new();
-    servers.insert(
-        server_name.to_string(),
-        json!({"type": "stdio", "command": command, "args": args}),
-    );
-    let mut root = serde_json::Map::new();
-    root.insert("mcpServers".to_string(), Value::Object(servers));
-    Value::Object(root)
 }
 
 /// Run the JSON-RPC loop: one NDJSON request per line on `reader`, one
@@ -702,7 +664,7 @@ mod tool_search_tests {
     fn tool_search_lists_five_finds_the_rest_and_runs_them() {
         let mut registry = full();
         let all = call(&registry, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
-        assert_eq!(all["result"]["tools"].as_array().unwrap().len(), registry.len());
+        assert_eq!(all["result"]["tools"].as_array().unwrap().len(), registry.tools().len());
         registry.set_tool_search(&ALWAYS_ON_TOOL_NAMES);
         let listed = call(&registry, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
         let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();

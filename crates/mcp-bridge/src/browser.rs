@@ -224,7 +224,7 @@ pub fn screenshot_path(text: &str) -> Option<&str> {
 /// Forward one call over the terminal socket and render the reply.
 ///
 /// Routing and absence behave exactly like
-/// [`super::terminal::forward_call`]; the only shaping here is the
+/// [`super::terminal::forward_call_with`]; the only shaping here is the
 /// screenshot: a result carrying `image_base64` becomes an MCP image
 /// content block, everything else stays text.
 pub fn forward_browser_call(

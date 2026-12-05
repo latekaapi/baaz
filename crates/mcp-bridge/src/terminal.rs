@@ -183,16 +183,6 @@ pub fn register_terminal_tools(registry: &mut ToolRegistry, target: &TerminalTar
 /// The socket being gone is an answer, not an error ([`UNAVAILABLE`]): the
 /// model reports it and carries on. A served refusal (unknown session, a
 /// busy tab, a user-owned close) is an error, like any failed tool.
-pub fn forward_call(
-    socket: &Path,
-    session: &str,
-    tool: &str,
-    args: &Value,
-) -> Result<ToolOutcome, String> {
-    forward_call_with(socket, session, None, tool, args)
-}
-
-/// [`forward_call`] carrying the session's `token` (docs/85 10.0).
 pub fn forward_call_with(
     socket: &Path,
     session: &str,

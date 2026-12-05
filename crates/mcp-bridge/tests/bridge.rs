@@ -4,7 +4,7 @@
 use std::io::{BufReader, Cursor};
 
 use mcp_bridge::{
-    PROTOCOL_VERSION, ToolOutcome, ToolRegistry, mcp_config_value, serve_loop,
+    PROTOCOL_VERSION, ToolOutcome, ToolRegistry, serve_loop,
 };
 use serde_json::{Value, json};
 
@@ -334,32 +334,4 @@ fn duplicate_registration_is_refused() {
         result_of(&replies[0]).get("content"),
         Some(&json!([{"type": "text", "text": "one"}]))
     );
-}
-
-#[test]
-fn config_value_matches_probe_shape() {
-    let value = mcp_config_value(
-        "baazprobe",
-        "python3",
-        &["/tmp/ccprobe/mcpsrv.py".to_string()],
-    );
-    assert_eq!(
-        value,
-        json!({"mcpServers": {"baazprobe": {
-            "type": "stdio",
-            "command": "python3",
-            "args": ["/tmp/ccprobe/mcpsrv.py"],
-        }}})
-    );
-}
-
-#[test]
-fn config_value_does_not_hardcode_the_name() {
-    let value =
-        mcp_config_value("baaz", "/usr/local/bin/mcp-bridge", &["--quiet".to_string()]);
-    assert_eq!(
-        value.pointer("/mcpServers/baaz/command"),
-        Some(&json!("/usr/local/bin/mcp-bridge"))
-    );
-    assert!(value.pointer("/mcpServers/baazprobe").is_none());
 }

@@ -80,7 +80,7 @@ const fn consent(name: &'static str, destructive: bool) -> ToolEntry {
 
 /// Every tool the bridge registers, by family in contract order. Named,
 /// never defaulted: a new tool has no class until it is listed here.
-pub const TOOL_TABLE: [ToolEntry; 54] = [
+pub const TOOL_TABLE: [ToolEntry; 53] = [
     // The terminal.
     read("terminal_list"),
     act("terminal_open"),
@@ -145,8 +145,6 @@ pub const TOOL_TABLE: [ToolEntry; 54] = [
     act("session_compact"),
     act("session_archive"),
     consent("session_continue_in", false),
-    // The bridge's own diagnostic.
-    read("ping"),
 ];
 
 /// The row for `name`, spelled bare or with a host's prefix

@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 use mcp_bridge::classes::{TOOL_TABLE, entry};
 use mcp_bridge::terminal::TerminalTarget;
-use mcp_bridge::{ToolRegistry, register_baaz_tools, register_ping, serve_loop};
+use mcp_bridge::{ToolRegistry, register_baaz_tools, serve_loop};
 use serde_json::{Value, json};
 
 /// The registry `mcp-bridge --terminal` serves (its socket is never dialled).
@@ -14,7 +14,6 @@ fn full_registry() -> ToolRegistry {
     let mut registry = ToolRegistry::new();
     let target = TerminalTarget { socket: "/nonexistent/baaz.sock".into(), session: "s".into(), token: None };
     register_baaz_tools(&mut registry, &target);
-    register_ping(&mut registry).unwrap();
     registry
 }
 
@@ -97,7 +96,6 @@ fn tools_list_advertises_the_tables_annotations() {
         ("session_compact", &act),
         ("session_archive", &act),
         ("session_continue_in", &act),
-        ("ping", &read),
     ];
     let listed: Vec<(&str, &Value)> = listed.iter().map(|(name, annotations)| (name.as_str(), annotations)).collect();
     assert_eq!(listed, expected);
