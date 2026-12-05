@@ -39,8 +39,7 @@ use crate::providers::ProviderMark as _;
 /// Sessions per background batch: a batch lands as one store write and one
 /// sidebar merge, so the rows appear as the import goes.
 const BATCH: usize = 25;
-/// A cached plan counts as fresh for ten minutes (the migration cache's
-/// rule); renders read it as-is and an older one is recomputed behind it.
+/// Recompute previews older than ten minutes in the background.
 const STALE_SECS: u64 = 600;
 /// Folder rows the sheet lists before the rest fold into "N more folders"
 /// (the board's eight rows).

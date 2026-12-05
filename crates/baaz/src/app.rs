@@ -8066,8 +8066,7 @@ mod tests {
     }
 
     /// Z2: the right pane belongs to each session and a switch restores it
-    /// without animating. A shows the legacy Diff kind (saved and restored
-    /// as Changes) while B shows Browser; every switch restores the shown
+    /// without animating. A shows Changes while B shows Browser; every switch restores the shown
     /// session's pane (B first shows it closed); a restart restores from
     /// the store; the restore arms the pane's `snap` for exactly one frame while
     /// user toggles never arm it; a new session starts closed; Files
@@ -8111,7 +8110,7 @@ mod tests {
                 )
             };
         }
-        // Session A shows Diff; a user change never arms the snap.
+        // Session A shows Changes; a user change never arms the snap.
         open_session!("sess-a");
         show!(crate::layout::RightKind::Changes);
         assert_eq!(pane!(), (true, Some(crate::layout::RightKind::Changes), false));
@@ -8124,7 +8123,7 @@ mod tests {
         // Browser in B; a user change still does not snap.
         show!(crate::layout::RightKind::Browser);
         assert_eq!(pane!(), (true, Some(crate::layout::RightKind::Browser), false));
-        // Back to A: Diff again — open throughout, so no snap. Back to B:
+        // Back to A: Changes again — open throughout, so no snap. Back to B:
         // Browser again, no snap either.
         open_session!("sess-a");
         assert_eq!(pane!(), (true, Some(crate::layout::RightKind::Changes), false));
@@ -8152,8 +8151,7 @@ mod tests {
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_right(cx)));
         open_session!("sess-a");
         draw!();
-        // Restart: the store carries A home as Changes (the save
-        // normalises the legacy Diff kind onto the merged view).
+        // The saved pane survives a restart.
         let disk = crate::sessions::read();
         assert_eq!(
             disk.get("sess-a").and_then(|meta| meta.right.clone()),

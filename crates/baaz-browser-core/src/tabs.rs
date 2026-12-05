@@ -31,9 +31,7 @@ pub enum Owner {
 pub const BLANK: &str = "about:blank";
 
 /// The map key for [`Tabs::active`]: `"person:<space>"` for the person's
-/// tabs in one Space (`""` with none, an older file before
-/// [`Tabs::ensure_spaces`]) or `"session:<id>"` for a session (its tabs
-/// show in every Space, so the id suffices).
+/// tabs in one space or `"session:<id>"` for a session across spaces.
 /// A plain string (not the enum) so the map serialises as JSON.
 pub fn active_key(owner: &Owner, space: Option<&str>) -> String {
     match owner {
@@ -581,9 +579,6 @@ impl Tabs {
         }
     }
 
-    /// Give every session with a stored `browser_url` and no tabs yet one
-    /// session tab with that URL (its `space` is the session's project, as
-    /// the older file had it; a session's tabs show in every Space).
     /// Create the initial Personal space or repair an invalid current selection.
     pub fn ensure_spaces(&mut self) -> bool {
         if !self.spaces.is_empty() {

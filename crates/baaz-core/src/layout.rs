@@ -187,7 +187,6 @@ impl RightKind {
     }
 
     /// The user-visible name: the tab row's labels, and T3's ⌘K labels.
-    /// The legacy aliases label as the view they load into.
     pub fn label(self) -> &'static str {
         match self {
             // D6: the session's one page (docs/43 §2.7); `browser` stays the slug.
@@ -200,8 +199,7 @@ impl RightKind {
     }
 
     /// The machine name: the tab row's ids, and T4's `right:<kind>` verb
-    /// parses these back. The legacy aliases slug as the kind they load
-    /// into, so a stored `diff`/`git` round-trips through `changes`.
+    /// parses these back.
     pub fn slug(self) -> &'static str {
         match self {
             RightKind::Browser => "browser",

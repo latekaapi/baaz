@@ -8,10 +8,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Where stored transcripts live, searched in order: Baaz's own homes
-/// first (every session Baaz opened since B4), then the owner's (a legacy
-/// session that was never moved resumes from there, so it is searched
-/// from there too). Read-only.
+/// Local sessions write to Baaz's homes. Explicitly imported sessions can
+/// still read their transcript from the provider's original home.
 #[derive(Clone, Debug, Default)]
 pub struct Homes {
     /// Claude config dirs (each holds `projects/`).
