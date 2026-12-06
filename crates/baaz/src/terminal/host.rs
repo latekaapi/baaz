@@ -814,7 +814,6 @@ impl TerminalBackend for ScriptBackend {
     }
 }
 
-#[cfg(feature = "probe")]
 /// The threads shutting closed tabs' backends down ([`ClosesOffThread`]).
 static CLOSING: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
 
@@ -874,6 +873,7 @@ fn tab_session(backend: Box<dyn aui_terminal::TerminalBackend + Send>, nonce: &s
     TerminalSession::new(Box::new(ClosesOffThread(Some(backend))), 100, 32).with_nonce(nonce)
 }
 
+#[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
     use super::*;
