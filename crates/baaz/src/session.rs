@@ -213,6 +213,7 @@ const CARET_MENU_CHROME: f32 = 56.0 + 140.0 + 50.0;
 const SKILL_ROWS: usize = 8;
 
 #[cfg(all(test, feature = "probe"))]
+#[path = "session/tests/acp.rs"]
 mod acp_tests;
 mod approvals;
 mod auto_compact;
