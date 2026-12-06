@@ -301,6 +301,20 @@ mod tests {
     use crate::test_support::*;
     use super::*;
 
+    #[gpui::test]
+    fn rejected_url_step_keeps_callback_out_of_diagnostics(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("url-diagnostics");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_signed_in(vc, &state.2);
+        let step = "open-url:custom://callback/private?code=fixture";
+        let error = vc.update(|window, cx| baaz.update(cx, |h, cx| crate::steps::run_one_step(h, step, window, cx))).unwrap_err();
+        crate::steps::record_step_failure(step);
+        let saved = crate::steps::step_failure_names();
+        assert!(!error.contains("/private") && !saved.iter().any(|name| name.contains("/private?code=fixture")));
+        restore_state(state);
+    }
+
     #[test]
     fn http_and_https_open_tabs() {
         assert_eq!(

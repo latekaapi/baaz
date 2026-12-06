@@ -4144,6 +4144,9 @@ mod tests {
         assert!(external_open_in_workspace(&project, &inside).is_some());
         assert!(external_open_in_workspace(&project, &outside).is_none());
         assert!(external_open_in_workspace(&project, &link).is_none());
+        let alias = base.join("workspace-alias");
+        std::os::unix::fs::symlink(&project, &alias).unwrap();
+        assert_eq!(external_open_in_workspace(&alias, &alias.join("document.txt")), Some(inside.canonicalize().unwrap()));
         std::fs::remove_dir_all(base).unwrap();
     }
 

@@ -675,6 +675,16 @@ fn account_of(ack: Ack) -> Result<(AccountLane, Option<String>), ProviderError> 
     }
 }
 
+#[cfg(test)]
+#[test]
+fn account_read_errors_omit_challenge_fields() {
+    let error = account_of(Ack::LoginChallenge {
+        verification_url: Some("https://login.example.test/verify?private".into()),
+        user_code: Some("fixture-code".into()),
+    }).unwrap_err().to_string();
+    assert!(!error.contains("login.example") && !error.contains("fixture-code"));
+}
+
 /// A lane's name in the `account → …` log line (the wire's spelling, as
 /// before).
 fn lane_name(lane: &AccountLane) -> &str {

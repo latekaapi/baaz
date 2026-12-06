@@ -6226,7 +6226,9 @@ mod tests {
         assert!(matches!(page.poll_events().as_slice(), [WebEvent::GotFocus]), "enabling Annotate must not admit an earlier hit");
         events.borrow_mut().push(hit());
         assert!(matches!(page.poll_events().as_slice(), [WebEvent::Annotation(_)]));
+        events.borrow_mut().push(hit());
         page.set_annotate(false);
+        assert!(matches!(page.poll_events().as_slice(), [WebEvent::Annotation(_)]), "a queued user pin survives leaving Annotate");
         events.borrow_mut().push(hit());
         assert!(page.poll_events().is_empty());
     }
@@ -8526,6 +8528,26 @@ mod tests {
                 "a folder reveal previews nothing"
             );
         });
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn project_links_to_outside_text_reveal_in_finder(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("outside-link");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_signed_in(vc, &state.2);
+        vc.update(|_, cx| baaz.update(cx, |h, cx| {
+            let (root, _) = h.right_project(cx).unwrap();
+            let outside = std::env::temp_dir().join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
+            std::fs::write(&outside, "fixture").unwrap();
+            let link = root.join("outside-link.txt");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            h.step_files_reveal("outside-link.txt", cx).unwrap();
+            std::fs::remove_file(link).unwrap();
+            std::fs::remove_file(outside).unwrap();
+            assert!(h.overlays.read(cx).toasts.iter().any(|toast| toast.body.contains("Finder")));
+        }));
         restore_state(state);
     }
 
