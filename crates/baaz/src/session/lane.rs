@@ -4836,6 +4836,87 @@ mod tests {
         });
     }
 
+    fn assert_recorded_refusal_row(
+        cx: &mut gpui::TestAppContext,
+        source: &str,
+        session_id: &str,
+        events: impl IntoIterator<Item = provider::ProviderEvent>,
+        refused: impl Fn(&Block) -> bool,
+    ) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, session_id, source, adapter);
+        for event in events {
+            tx.unbounded_send(event).expect("lane open");
+        }
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let session = view.read(cx).rt(cx).session().expect("recorded session");
+            assert!(
+                session.turns.iter().flat_map(Turn::blocks).any(refused),
+                "{source} retains a refusal row in the transcript",
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn claude_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
+        let capture = include_str!("../../../../fixtures/claude-code/permission-deny.jsonl");
+        let result = capture.lines()
+            .find(|line| {
+                serde_json::from_str::<serde_json::Value>(line)
+                    .is_ok_and(|frame| frame["type"] == "result")
+            })
+            .expect("Claude recording has a result");
+        let frame = provider_claude_code::frame::decode_line(result).expect("Claude result");
+        let deltas = provider_claude_code::fold::ClaudeFold::new().apply(&frame);
+        let session_id = "claude-refused-tool";
+        assert_recorded_refusal_row(cx, "claude-code", session_id, [
+            provider::ProviderEvent::Deltas { session_id: Some(session_id.into()), deltas },
+        ], |block| {
+            matches!(block, Block::Generic { kind, status, .. } if kind == "permission-denial" && status == "denied")
+        });
+    }
+
+    #[gpui::test]
+    fn codex_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
+        let capture = include_str!("../../../../fixtures/codex/mcp-terminal.jsonl");
+        let mut fold = provider_codex::fold::CodexFold::new();
+        let deltas = capture.lines().flat_map(|line| {
+            let (_, frame) = provider_codex::frame::decode_envelope(line).expect("Codex frame");
+            fold.apply(&frame)
+        }).collect();
+        let session_id = "codex-refused-terminal";
+        assert_recorded_refusal_row(cx, "codex", session_id, [
+            provider::ProviderEvent::Deltas { session_id: Some(session_id.into()), deltas },
+        ], |block| {
+            block.as_tool_call().is_some_and(|call| call.status == aui_protocol::ToolStatus::Cancelled)
+        });
+    }
+
+    #[gpui::test]
+    fn muse_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
+        let capture = include_str!("../../../../fixtures/msp/synthetic-refused-terminal.jsonl");
+        let (source, replay) = crate::providers::replay(capture).expect("Muse recording");
+        let session_id = replay.session_id.expect("recording has a session");
+        assert_recorded_refusal_row(cx, source.as_str(), &session_id, replay.events, |block| {
+            block.as_tool_call().is_some_and(|call| {
+                call.status == aui_protocol::ToolStatus::Cancelled && call.verb == "Denied"
+            })
+        });
+    }
+
+    #[gpui::test]
+    fn acp_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
+        let capture = include_str!("../../../../fixtures/acp/permission-deny.jsonl");
+        let replay = provider_acp::replay::fold_recording(capture).expect("ACP fixture");
+        let session_id = replay.session_id.expect("fixture has a session");
+        assert_recorded_refusal_row(cx, "acp", &session_id, replay.events, |block| {
+            matches!(block, Block::Approval { state: ApprovalState::Denied, .. })
+        });
+    }
+
     /// Y1b: a model change the child refuses arrives as a control-error
     /// card — the session banners the CLI's reason and the chip resyncs to
     /// the adapter's active row, never keeps claiming the refused pick, and
