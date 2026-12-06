@@ -82,7 +82,6 @@ pub(crate) use parcels::{NotesParcel, Parcel};
 pub(crate) use parcels::PendingParcel;
 mod permissions;
 mod signins;
-pub(crate) use signins::PageStores;
 pub(crate) use permissions::PermissionAnswer;
 #[cfg(feature = "probe")]
 mod steps;
@@ -323,12 +322,11 @@ const PAGE_CANVAS: (u8, u8, u8, u8) = (255, 255, 255, 255);
 /// and `BAAZ_BROWSER_ENGINE=webkit` does not ask for WebKit. `None` means
 /// "use WKWebView": CEF unavailable, or it failed to open a page (logged).
 #[cfg(feature = "cef")]
-fn cef_backend(window: &Window, url: &str, profile: Option<&str>) -> Option<Box<dyn WebBackend>> {
-    let rgba = PAGE_CANVAS;
+fn cef_backend(window: &Window, url: &str, owner: &baaz_browser_core::signins::SignIns) -> Option<Box<dyn WebBackend>> {
     if !aui_cef::available() || std::env::var("BAAZ_BROWSER_ENGINE").as_deref() == Ok("webkit") {
         return None;
     }
-    match aui_cef::CefBackend::new_at_in(window, url, (0.0, 0.0), (0.0, 0.0), rgba, profile) {
+    match signins::open_cef(owner, &baaz_browser_core::signins::root(), window, url, PAGE_CANVAS, aui_cef::CefBackend::new_at_in) {
         Ok(backend) => Some(Box::new(backend)),
         Err(error) => {
             crate::baaz_log!("browser: no Chromium page ({error}); falling back to WKWebView");
@@ -338,7 +336,7 @@ fn cef_backend(window: &Window, url: &str, profile: Option<&str>) -> Option<Box<
 }
 
 #[cfg(not(feature = "cef"))]
-fn cef_backend(_window: &Window, _url: &str, _profile: Option<&str>) -> Option<Box<dyn WebBackend>> {
+fn cef_backend(_window: &Window, _url: &str, _owner: &baaz_browser_core::signins::SignIns) -> Option<Box<dyn WebBackend>> {
     None
 }
 

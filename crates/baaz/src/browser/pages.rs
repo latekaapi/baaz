@@ -3,7 +3,7 @@
 //! pages, popups and the page intents (screenshot, annotate, draft).
 
 use super::*;
-use baaz_browser_core::signins::{self as profiles, SignIns};
+use baaz_browser_core::signins::SignIns;
 use crate::layout::LayoutGlobal as _;
 
 impl Harness {
@@ -21,15 +21,12 @@ impl Harness {
         let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
         cx.new(|cx| {
             if let Some(window) = window.filter(|_| !fake) {
-                let stores = PageStores::new(signins, &profiles::root());
-                if let Some(backend) = cef_backend(window, initial, stores.cef_profile.as_deref()) {
+                if let Some(backend) = cef_backend(window, initial, signins) {
                     return WebviewState::new(annotation_bridge(backend), cx);
                 }
                 let bg = gpui::Rgba::from(cx.aui().colors.surface_1);
                 let [r, g, b, a] = [bg.r, bg.g, bg.b, bg.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-                match WryBackend::new_at_with_data_store(
-                    window, initial, (0.0, 0.0), (0.0, 0.0), Some((r, g, b, a)), stores.webkit,
-                ) {
+                match signins::open_webkit(signins, window, initial, (r, g, b, a), WryBackend::new_at_with_data_store) {
                     Ok(backend) => return WebviewState::new(annotation_bridge(Box::new(backend)), cx),
                     Err(error) => crate::baaz_log!("browser: no WKWebView ({error}); falling back to the scripted page"),
                 }

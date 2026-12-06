@@ -5,21 +5,26 @@ use super::*;
 use aui_webview::WryDataStore;
 use baaz_browser_core::signins::{self, SignIns};
 
-/// The storage configuration passed to each native page engine.
-pub(crate) struct PageStores {
-    /// A named Chromium request context, or the shared Browse profile.
-    pub(crate) cef_profile: Option<String>,
-    pub(super) webkit: WryDataStore,
+/// Apply the profile at the Chromium constructor boundary.
+#[cfg(any(feature = "cef", test))]
+pub(super) fn open_cef<W, T>(
+    owner: &SignIns, root: &std::path::Path, window: &W, url: &str, rgba: (u8, u8, u8, u8),
+    construct: impl FnOnce(&W, &str, (f32, f32), (f32, f32), (u8, u8, u8, u8), Option<&str>) -> T,
+) -> T {
+    let profile = owner.folder(root);
+    construct(window, url, (0.0, 0.0), (0.0, 0.0), rgba, profile.as_deref())
 }
 
-impl PageStores {
-    pub(crate) fn new(signins: &SignIns, root: &std::path::Path) -> Self {
-        let webkit = match signins {
-            SignIns::Browse => WryDataStore::Default,
-            SignIns::Sessions | SignIns::Space(_) => WryDataStore::NonPersistent,
-        };
-        Self { cef_profile: signins.folder(root), webkit }
-    }
+/// Apply the data store before WebKit loads its first URL.
+pub(super) fn open_webkit<W, T>(
+    owner: &SignIns, window: &W, url: &str, rgba: (u8, u8, u8, u8),
+    construct: impl FnOnce(&W, &str, (f32, f32), (f32, f32), Option<(u8, u8, u8, u8)>, WryDataStore) -> T,
+) -> T {
+    let store = match owner {
+        SignIns::Browse => WryDataStore::Default,
+        SignIns::Sessions | SignIns::Space(_) => WryDataStore::NonPersistent,
+    };
+    construct(window, url, (0.0, 0.0), (0.0, 0.0), Some(rgba), store)
 }
 
 impl Harness {
@@ -185,17 +190,20 @@ mod tests {
 
     #[test]
     fn wk_session_and_browse_receive_different_data_stores() {
-        let root = std::env::temp_dir().join(format!("baaz-store-selection-{}", std::process::id()));
-        let stores = |owner| PageStores::new(&owner, &root);
-        assert_eq!(stores(SignIns::Browse).webkit, WryDataStore::Default);
-        assert_eq!(stores(SignIns::Sessions).webkit, WryDataStore::NonPersistent);
-        assert_eq!(stores(SignIns::Space("work".into())).webkit, WryDataStore::NonPersistent);
+        let store = |owner| open_webkit(
+            &owner, &(), "https://example.com/", (0, 0, 0, 0), |_, _, _, _, _, store| store,
+        );
+        assert_eq!(store(SignIns::Browse), WryDataStore::Default);
+        assert_eq!(store(SignIns::Sessions), WryDataStore::NonPersistent);
+        assert_eq!(store(SignIns::Space("work".into())), WryDataStore::NonPersistent);
     }
 
     #[test]
     fn cef_session_and_browse_receive_different_request_context_configs() {
         let root = std::env::temp_dir().join(format!("baaz-store-selection-{}", std::process::id()));
-        let profile = |owner| PageStores::new(&owner, &root).cef_profile;
+        let profile = |owner| open_cef(
+            &owner, &root, &(), "https://example.com/", (0, 0, 0, 0), |_, _, _, _, _, profile| profile.map(str::to_owned),
+        );
         assert_eq!(profile(SignIns::Browse), None);
         let sessions = profile(SignIns::Sessions).expect("sessions use a named profile");
         let space = profile(SignIns::Space("work".into())).expect("space uses a named profile");

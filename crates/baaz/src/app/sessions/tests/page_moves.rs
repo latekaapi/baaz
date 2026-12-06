@@ -12,7 +12,7 @@ use crate::overlay_stack::LayerKind;
 use baaz_browser_core::signins::SignIns;
 
 fn cef_profile(h: &Harness, tab: TabId, cx: &gpui::App) -> Option<String> {
-    crate::browser::PageStores::new(&h.tab_signins(tab, cx), &baaz_browser_core::signins::root()).cef_profile
+    h.tab_signins(tab, cx).folder(&baaz_browser_core::signins::root())
 }
 
 /// "s-1" open in Sessions with one session tab on `url`, its page live;
