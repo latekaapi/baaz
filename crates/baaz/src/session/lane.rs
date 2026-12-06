@@ -800,12 +800,15 @@ impl SessionRuntime {
                 if session_id != self.session_id {
                     return;
                 }
+                // A finish may already have started the next held submission.
+                if !self.completed_turns.contains(&turn_id) {
+                    self.submitting = false;
+                }
                 self.completed_turns.insert(turn_id.clone(), ());
                 if self.running.as_ref().is_some_and(|running| running.turn_id == turn_id) {
                     self.checkpoint_running_ended(cx);
                     self.clear_running();
                 }
-                self.submitting = false;
                 self.plan_completed(&turn_id, cx);
                 self.record_created_files(cx);
                 if let provider::facts::TurnOutcome::Failed { signed_out: true, .. } = outcome {
@@ -2189,6 +2192,37 @@ mod tests {
                 "the needs-you banner lights for a lane approval too"
             );
         });
+    }
+
+    #[gpui::test]
+    fn a_late_stop_settlement_releases_only_one_held_prompt(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("late-stop-held");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_text("A".into(), cx)));
+        vc.run_until_parked();
+        drain_recording(&view, &tx, vc);
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            let a = rt.running.as_ref().expect("A started").turn_id.clone();
+            rt.send_text("B".into(), cx);
+            rt.send_text("C".into(), cx);
+            assert_eq!(rt.held.len(), 2);
+            rt.interrupt(cx);
+            rt.on_provider_event(finished_turn(&a), cx);
+            rt.on_provider_event(provider::ProviderEvent::TurnSettled {
+                session_id: "s-1".into(), turn_id: a, outcome: provider::facts::TurnOutcome::Interrupted,
+            }, cx);
+            assert!(rt.submitting);
+            assert_eq!(rt.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"]);
+        }));
+        vc.run_until_parked();
+        let sends = handle.commands_of("submit-input");
+        assert_eq!(sends.len(), 2);
+        assert!(matches!(&sends[1], provider::Command::SubmitInput { display_text, .. } if display_text.as_deref() == Some("B")));
+        restore_state(state);
     }
 
     #[gpui::test]
