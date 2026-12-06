@@ -109,7 +109,7 @@ impl BusyLane {
         let worker = thread::spawn(move || lane.send(submit));
         let marker = self.dir.join("state/blocked");
         assert!(wait_for(&marker, WAIT), "{agent:?} never reached its blocking read");
-        // For the pipe test, the script pauses after reading only the first byte.
+        // The child pauses within the large frame, with most of it still unwritten.
         assert!(!worker.is_finished(), "submit must still be in flight");
         worker
     }

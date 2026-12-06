@@ -111,20 +111,26 @@ rounds = ApprovalRound() if mode == "approval-rounds" else None
 threading.Thread(target=rescue, daemon=True).start()
 with (state / "methods").open("w", buffering=1) as log:
     while True:
-        # Consume just one byte of a huge submit. Stop can enqueue an
-        # interrupt while the submit's writer is still blocked in the kernel.
         first = sys.stdin.buffer.read(1)
         if not first:
             break
-        if (state / "submitting").exists() and not (state / "blocked").exists():
-            (state / "blocked").touch()
-            if mode in ("rpc-quit", "rpc-timeout", "approval-timeout"):
-                while not (state / "release").exists():
-                    time.sleep(0.01)
-            else:
-                while not ((state / "drain").exists() or (state / "release").exists()):
-                    time.sleep(0.003)
-        line = rounds.read_claude(first) if rounds and dialect == "claude" else first + sys.stdin.buffer.readline()
+        if rounds and dialect == "claude":
+            line = rounds.read_claude(first)
+        elif (state / "submitting").exists() and not (state / "blocked").exists():
+            # Read only a small prefix of the large frame. A detached
+            # account read can reach stdin ahead of the prompt.
+            prefix = first + sys.stdin.buffer.readline(1024)
+            if b"x" * 128 in prefix and not prefix.endswith(b"\n"):
+                (state / "blocked").touch()
+                if mode in ("rpc-quit", "rpc-timeout", "approval-timeout"):
+                    while not (state / "release").exists():
+                        time.sleep(0.01)
+                else:
+                    while not ((state / "drain").exists() or (state / "release").exists()):
+                        time.sleep(0.003)
+            line = prefix if prefix.endswith(b"\n") else prefix + sys.stdin.buffer.readline()
+        else:
+            line = first + sys.stdin.buffer.readline()
         frame = json.loads(line)
         if rounds and rounds.step(frame, log):
             continue
