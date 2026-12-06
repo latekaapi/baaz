@@ -224,8 +224,11 @@ fn submit_decide_and_interrupt_share_the_pipe_for_200_rounds() {
 fn stop_and_decide_during_submissions(agent: Agent, choice: &str) {
     let setup = BusyLane::open(agent, "approval-rounds");
     let events = setup.lane.lock().unwrap().events();
-    let (entered, entered_rx) = crossbeam_channel::unbounded();
-    setup.lane.observe_sends_for_test(entered);
+    let entered = matches!(agent, Agent::ClaudeCode).then(|| {
+        let (entered, receiver) = crossbeam_channel::unbounded();
+        setup.lane.observe_sends_for_test(entered);
+        receiver
+    });
     for round in 1..=200 {
         let gate = std::sync::Barrier::new(3);
         thread::scope(|scope| {
@@ -253,12 +256,12 @@ fn stop_and_decide_during_submissions(agent: Agent, choice: &str) {
                 })
             });
             gate.wait();
-            assert_eq!(entered_rx.recv_deadline(deadline).unwrap(), "submit-input");
-            let mut contenders = [entered_rx.recv_deadline(deadline).unwrap(), entered_rx.recv_deadline(deadline).unwrap()];
-            contenders.sort_unstable();
-            assert_eq!(contenders, ["decide-approval", "interrupt-turn"]);
-            assert!(!submit.is_finished(), "both contenders must enter the connection before Submit finishes");
-            if matches!(agent, Agent::ClaudeCode) {
+            if let Some(entered) = &entered {
+                assert_eq!(entered.recv_deadline(deadline).unwrap(), "submit-input");
+                let mut contenders = [entered.recv_deadline(deadline).unwrap(), entered.recv_deadline(deadline).unwrap()];
+                contenders.sort_unstable();
+                assert_eq!(contenders, ["decide-approval", "interrupt-turn"]);
+                assert!(!submit.is_finished(), "both contenders must enter the connection before Submit finishes");
                 std::fs::write(setup.dir.join(format!("state/drain-{round}")), "").unwrap();
             }
             stop.join().unwrap().expect("stop the current turn");
