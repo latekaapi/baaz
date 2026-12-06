@@ -157,11 +157,13 @@ fn codex_stop_mid_submit() { stop_mid_submit(Agent::Codex); }
 #[test]
 fn muse_stop_mid_submit() { stop_mid_submit(Agent::Muse); }
 
-fn stop_behind_a_full_pipe(agent: Agent) {
+fn stop_behind_a_full_pipe(agent: Agent, known_turn: bool) {
     let setup = BusyLane::open(agent, "rpc-quit");
     let submit = setup.start_blocked(agent);
-    // A known target isolates delivery of the frame from discovery of the turn id.
-    let stop = setup.stop();
+    let mut stop = setup.stop();
+    if !known_turn {
+        if let Command::InterruptTurn { turn, .. } = &mut stop { *turn = None; }
+    }
     let lane = setup.lane.clone();
     let (done, stopped) = crossbeam_channel::bounded(1);
     let worker = thread::spawn(move || done.send(lane.send(stop)).unwrap());
@@ -174,10 +176,15 @@ fn stop_behind_a_full_pipe(agent: Agent) {
 }
 
 #[test]
-fn codex_stop_does_not_wait_for_a_full_pipe() { stop_behind_a_full_pipe(Agent::Codex); }
+fn codex_stop_without_a_turn_id_does_not_wait_for_a_full_pipe() {
+    stop_behind_a_full_pipe(Agent::Codex, false);
+}
 
 #[test]
-fn muse_stop_does_not_wait_for_a_full_pipe() { stop_behind_a_full_pipe(Agent::Muse); }
+fn codex_stop_does_not_wait_for_a_full_pipe() { stop_behind_a_full_pipe(Agent::Codex, true); }
+
+#[test]
+fn muse_stop_does_not_wait_for_a_full_pipe() { stop_behind_a_full_pipe(Agent::Muse, true); }
 
 #[test]
 fn quit_ends_a_nonreading_child_before_submit_returns() {
