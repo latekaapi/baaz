@@ -532,8 +532,8 @@ impl BrowserView {
                 let placed = chrome::place_popup_tab(&mut self.tabs, opener, &url, foreground);
                 let after = self.tabs.get(opener).and_then(|tab| self.tabs.active_of(&tab.owner, tab.space.as_deref()));
                 crate::baaz_log!(
-                    "browse: open request {url} from tab {} (asked foreground={asked}, shown={:?}) → tab {:?}, active {:?} → {:?}",
-                    opener.0, shown.map(|id| id.0), placed.map(|id| id.0), before.map(|id| id.0), after.map(|id| id.0)
+                    "browse: open request {} from tab {} (asked foreground={asked}, shown={:?}) → tab {:?}, active {:?} → {:?}",
+                    crate::log::log_url(&url), opener.0, shown.map(|id| id.0), placed.map(|id| id.0), before.map(|id| id.0), after.map(|id| id.0)
                 );
                 if placed.is_some() {
                     self.tabs_changed(cx);

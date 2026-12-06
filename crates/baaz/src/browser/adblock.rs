@@ -47,7 +47,7 @@ pub fn start(prefs: &AdblockPrefs) {
                         static BLOCKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                         let n = BLOCKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                         if n == 1 || n % 10 == 0 {
-                            crate::baaz_log!("adblock: {n} requests blocked (latest {kind} {})", crate::browser::history::host_of(url));
+                            crate::baaz_log!("adblock: {n} requests blocked (latest {kind} {})", crate::log::log_url(url));
                         }
                     }
                     block

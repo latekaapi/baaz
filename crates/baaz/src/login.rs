@@ -395,8 +395,8 @@ impl Harness {
                     );
                 }
             },
-            Ok(other) => {
-                crate::baaz_log!("account/loginStart answered {other:?}");
+            Ok(_) => {
+                crate::baaz_log!("account/loginStart returned an unexpected response");
                 this.set_login_state(
                     LoginState::Error {
                         message: "The server started no device flow.".into(),

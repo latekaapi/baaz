@@ -419,7 +419,7 @@ impl Harness {
                 Some(("No preview yet", format!("Nothing answered at {}:{} in {} s. The run goes on.", address.0, address.1, PREVIEW_GIVE_UP.as_secs()))),
             ),
         };
-        crate::baaz_log!("run: preview {url} → {verdict:?}");
+        crate::baaz_log!("run: preview {} → {verdict:?}", crate::log::log_url(url));
         // Nothing drawn reads the preview's progress: no notify.
         host.update(cx, |host, _| host.tasks.set_preview(task, verdict));
         if let Some((title, body)) = note {

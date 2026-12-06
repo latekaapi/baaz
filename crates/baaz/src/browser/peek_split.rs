@@ -171,7 +171,7 @@ impl Harness {
         for (opener, url, gesture) in gestures {
             let person = matches!(self.browser.read(cx).tabs.get(opener).map(|tab| &tab.owner), Some(Owner::Person));
             let in_browse = crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse;
-            crate::baaz_log!("browse: {gesture:?} {url} from tab {}", opener.0);
+            crate::baaz_log!("browse: {gesture:?} {} from tab {}", crate::log::log_url(&url), opener.0);
             match gesture {
                 LinkGesture::Peek if person && in_browse => self.open_peek(opener, &url, window, cx),
                 LinkGesture::Split if person && in_browse => self.open_split(opener, &url, cx),

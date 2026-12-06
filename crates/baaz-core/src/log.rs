@@ -24,6 +24,13 @@ macro_rules! baaz_log {
     }};
 }
 
+/// The origin shown for an address in the app log.
+pub fn log_url(url: &str) -> String {
+    url::Url::parse(url)
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_else(|_| "null".to_owned())
+}
+
 /// The log file's name inside `<state dir>/logs/`.
 pub const LOG_FILE: &str = "baaz.log";
 /// Rotate past this many bytes: `baaz.log` becomes `baaz.log.1` (the old
@@ -325,6 +332,14 @@ pub fn send_reply_painted() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logged_urls_show_only_the_origin() {
+        assert_eq!(log_url("https://name:pass@EXAMPLE.test:8042/private?q=token#fragment"), "https://example.test:8042");
+        for opaque in ["file:///private/file", "about:blank", "mailto:person@example.test", "invalid/private"] {
+            assert_eq!(log_url(opaque), "null");
+        }
+    }
 
     #[test]
     fn the_log_file_rotates_past_its_cap_keeping_one_old_file() {

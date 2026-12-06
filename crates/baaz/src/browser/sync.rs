@@ -508,7 +508,7 @@ impl BrowserView {
             let Some(state) = self.states.get(&id).cloned() else { continue };
             let request = self.next_text_read;
             self.next_text_read += 1;
-            crate::baaz_log!("history: reading the words of {url}");
+            crate::baaz_log!("history: reading the words of {}", crate::log::log_url(&url));
             self.text_reads.insert(request, (id, url, title));
             // The page in front answers on its poll and notifies, which
             // runs this reconcile again to collect the words.
@@ -553,12 +553,12 @@ impl BrowserView {
                     if tab != id {
                         continue;
                     }
-                    if let Err(error) = &answer {
-                        crate::baaz_log!("history: no words for {url} ({error})");
+                    if answer.is_err() {
+                        crate::baaz_log!("history: no words for {}", crate::log::log_url(&url));
                     }
                     if let Ok(text) = answer {
                         let text: String = serde_json::from_str(&text).unwrap_or(text);
-                        crate::baaz_log!("history: kept {} characters of {url}", text.len());
+                        crate::baaz_log!("history: kept {} characters of {}", text.len(), crate::log::log_url(&url));
                         self.data.update(cx, |data, _| data.set_text(&url, &title, &text));
                     }
                 }
@@ -591,7 +591,7 @@ impl BrowserView {
         }
         let Ok(scan) = serde_json::from_str::<Scan>(&text) else { return };
         let Some(css) = adblock::page_css(url, &scan.c, &scan.i) else { return };
-        crate::baaz_log!("adblock: hiding {} ad boxes' rules on {}", css.lines().count(), history::host_of(url));
+        crate::baaz_log!("adblock: hiding {} ad boxes' rules on {}", css.lines().count(), crate::log::log_url(url));
         let request = self.next_text_read;
         self.next_text_read += 1;
         self.cosmetic_injects.insert(request);

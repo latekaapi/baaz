@@ -308,8 +308,8 @@ fn read_usage(slot: &crate::providers::Registry) -> Option<provider::UsageReport
             crate::baaz_log!("usage read → {}", if report.is_some() { "a reading" } else { "nothing observed yet" });
             report
         }
-        Ok(other) => {
-            crate::baaz_log!("usage read answered {other:?}");
+        Ok(_) => {
+            crate::baaz_log!("usage read returned an unexpected response");
             None
         }
         Err(error) => {

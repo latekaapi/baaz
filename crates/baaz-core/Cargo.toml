@@ -45,6 +45,7 @@ libc.workspace = true
 # The `log` crate's lines from the libraries under the app into Baaz's own
 # log file (`log.rs`, `init_forward`).
 log = "0.4"
+url = "2.5"
 # Attachments: spreadsheets, PDFs and archives read as text (`attachments.rs`).
 calamine.workspace = true
 pdf-extract.workspace = true

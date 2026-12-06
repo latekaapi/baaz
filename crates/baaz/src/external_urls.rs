@@ -189,10 +189,10 @@ impl Harness {
             match classify_external_open(&normalized) {
                 ExternalOpen::WebTab(tab) => web.push(tab.to_owned()),
                 ExternalOpen::OwnScheme(own) => {
-                    crate::baaz_log!("open-url: own-scheme url ignored (no handler): {own}")
+                    crate::baaz_log!("open-url: own-scheme url ignored (no handler): {}", crate::log::log_url(own))
                 }
                 ExternalOpen::Ignored(other) => {
-                    crate::baaz_log!("open-url: ignoring non-web url: {other}")
+                    crate::baaz_log!("open-url: ignoring non-web url: {}", crate::log::log_url(other))
                 }
             }
         }
@@ -220,7 +220,7 @@ impl Harness {
         }
         for url in urls {
             if let Err(reason) = self.open_new_tab(url, window, cx) {
-                crate::baaz_log!("open-url: no tab opened for {url}: {reason}");
+                crate::baaz_log!("open-url: no tab opened for {}: {reason}", crate::log::log_url(url));
             }
         }
         // The mode switch (a layout write) and each opened tab redraw the
