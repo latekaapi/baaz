@@ -1780,7 +1780,10 @@ impl ClaudeFold {
         self.last_idle_stop
     }
 
-    pub(crate) fn request_stop(&mut self) -> Option<u64> {
+    pub(crate) fn request_stop(&mut self, turn: Option<&str>) -> Option<u64> {
+        if turn.is_some_and(|turn| !self.open.iter().any(|open| open == turn)) {
+            return None;
+        }
         self.stop_sequence += 1;
         if !self.turn_open() {
             self.last_idle_stop = self.stop_sequence;

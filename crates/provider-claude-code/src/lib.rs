@@ -1485,12 +1485,12 @@ impl ClaudeCodeAdapter {
     /// — if the turn is still open after [`Self::interrupt_grace`] — end the
     /// child and settle the turn interrupted. Blocks for at most the grace;
     /// commands are dispatched off the UI thread.
-    fn stop_turn(&self, session_id: &str) -> Result<Ack, ProviderError> {
+    fn stop_turn(&self, session_id: &str, turn: Option<&str>) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
         let request_id = self.next_control_id();
         let (epoch, sequence, queued) = {
             let mut fold = self.fold.lock().expect("fold mutex");
-            let Some(sequence) = fold.request_stop() else { return Ok(Ack::Accepted) };
+            let Some(sequence) = fold.request_stop(turn) else { return Ok(Ack::Accepted) };
             let epoch = self.hub.child_epoch.load(std::sync::atomic::Ordering::SeqCst);
             let queued = self.queue_control(&interrupt_control_request(&request_id),
                 PendingControl::bare(PendingControlKind::Interrupt, request_id.clone()),
@@ -1889,7 +1889,7 @@ impl ClaudeCodeAdapter {
         let (drew_bubble, queued) = {
             let mut fold = self.fold.lock().expect("fold mutex");
             if fold.last_idle_stop() != last_idle_stop {
-                return Ok(Ack::Accepted);
+                return Err(ProviderError::Rejected { reason: "The prompt was stopped before it was sent.".into() });
             }
             let writer = self.hub.current_writer().ok_or_else(|| ProviderError::Unavailable {
                 reason: "no session child is running".into(),
@@ -2464,8 +2464,8 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             // interrupt, and if the turn has not closed within the grace,
             // end the child and mark the turn interrupted — Stop always
             // stops.
-            Command::InterruptTurn { session_id, .. } => {
-                self.stop_turn(&session_id)
+            Command::InterruptTurn { session_id, turn, .. } => {
+                self.stop_turn(&session_id, turn.as_deref())
             }
             Command::ReclaimQueued { .. } => Err(ProviderError::Rejected {
                 reason: "no queued-turn lane was probed over stream-json stdin".into(),
