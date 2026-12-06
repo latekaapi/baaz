@@ -198,6 +198,7 @@ fn left_on_disk(state: &std::path::Path, id: &str) -> Vec<String> {
 fn deleting_a_session_leaves_nothing_keyed_by_its_id(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let state = hermetic_state("forget-everything");
+    let _disk = baaz_browser_core::tabs::DiskTabStore::enter();
     let repo = repo("delete");
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
@@ -272,6 +273,7 @@ fn archive_then_undo_brings_back_its_tabs_and_its_token(cx: &mut gpui::TestAppCo
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
     let id = open_codex(vc, &baaz);
+    vc.update(|_, cx| baaz.read(cx).session_list.clone().update(cx, |list, _| list.provider_sessions.get_mut(&id).unwrap().turns = 1));
     let token = provider::bridge_token::token_for(&id);
     let tab = session_tab(vc, &baaz, &id);
     let checkpoint = plant_disk(&state.2, "codex", &id, &repo);
@@ -300,14 +302,47 @@ fn archive_then_undo_brings_back_its_tabs_and_its_token(cx: &mut gpui::TestAppCo
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.undo_newest(cx)));
     vc.run_until_parked();
     assert!(shown(vc), "Undo brings its task folder back");
-    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume(id.clone(), window, cx)));
+    // Observe the new child's environment at the resume request itself.
+    let dir = state.2.clone();
+    let child = dir.join("stand-in-server");
+    std::fs::write(&child, r#"#!/usr/bin/env python3
+import json, os, pathlib, sys
+if "--version" in sys.argv:
+    print("codex-cli 0.200.0")
+    sys.exit(0)
+for line in sys.stdin:
+    frame = json.loads(line)
+    if "id" not in frame or "method" not in frame:
+        continue
+    answer = {}
+    if frame["method"] == "thread/resume":
+        sid = frame["params"]["threadId"]
+        pathlib.Path(__file__).with_suffix(".seen").write_text(os.environ.get("BAAZ_BRIDGE_TOKEN", ""))
+        answer = {"thread": {"id": sid, "sessionId": sid, "turns": []}, "model": "scripted"}
+    print(json.dumps({"id": frame["id"], "result": answer}), flush=True)
+"#).unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let socket = h.terminal_service.socket_path().to_owned();
+        h.providers = h.providers.with_test_open(move |_| {
+            use provider::ProviderAdapter as _;
+            let mut adapter = provider_codex::CodexAdapter::new(child.to_str().unwrap()).with_home(dir.join("owner"));
+            adapter.set_state_dir(dir.clone());
+            adapter.set_use_own_mcp(true);
+            adapter.set_terminal_relay(provider_codex::TerminalRelay { bridge: dir.join("scripted-bridge"), socket: socket.clone() });
+            adapter.connect(&crate::conn::connect_info())?;
+            Ok(provider::Provider::new(adapter))
+        });
+        h.resume(id.clone(), window, cx);
+    }));
     vc.run_until_parked();
     vc.update(|_, cx| {
         let h = baaz.read(cx);
         assert!(h.terminal_service.session_root(&id).is_some(), "reopened, it is trusted again");
         assert!(!provider::bridge_token::verify(&id, Some(&token)), "under a fresh token, never the revoked one");
-        let fresh = provider::bridge_token::token_for(&id);
-        assert!(provider::bridge_token::verify(&id, Some(&fresh)));
+        let fresh = std::fs::read_to_string(state.2.join("stand-in-server.seen")).expect("the new child received thread/resume");
+        assert!(provider::bridge_token::verify(&id, Some(&fresh)), "the resumed child's own token is accepted");
         assert_eq!(h.browser.read(cx).tabs.tabs_of(&Owner::Session(id.clone())).len(), 1, "its tab is back");
     });
     let _ = std::fs::remove_dir_all(&repo);
@@ -465,6 +500,7 @@ fn deleted_tab_store(cx: &mut gpui::TestAppContext, closed: bool) {
 fn a_renamed_session_leaves_nothing_under_its_provisional_id(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let state = hermetic_state("forget-rekey");
+    let _disk = baaz_browser_core::tabs::DiskTabStore::enter();
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
     let (old, new) = ("req-rekey-1", "thread-rekey-9");

@@ -2516,7 +2516,7 @@ impl Harness {
     /// painting its hover with the one model.
     fn browse_menu_row(
         &self,
-        id: impl Into<gpui::ElementId>,
+        id: &'static str,
         label: &str,
         hint: Option<&str>,
         click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
@@ -2525,6 +2525,7 @@ impl Harness {
         let p = cx.aui().colors;
         let metrics = cx.aui().metrics;
         let content = h_flex()
+            .debug_selector(move || id.into())
             .w_full()
             .h(px(MENU_ROW_H))
             .px(metrics.item_px)
@@ -2784,6 +2785,14 @@ impl Harness {
     /// download while active, Try again on failed ones — plus All
     /// downloads for the configured folder.
     pub(crate) fn render_browse_downloads(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.downloads_menu(crate::system_open::open_detached, cx)
+    }
+
+    pub(crate) fn downloads_menu(
+        &self,
+        open: impl Fn([std::path::PathBuf; 1]) -> std::io::Result<()> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         use crate::browser::chrome::{download_line, download_owner_label};
         if !self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Downloads) {
             return None;
@@ -2801,9 +2810,9 @@ impl Harness {
                 "browse-downloads-folder",
                 "Open Downloads folder",
                 None,
-                cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                     this.dismiss_browse_popovers(cx);
-                    crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), crate::system_open::open_detached);
+                    crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), &open);
                 }),
                 cx,
             );
@@ -2900,9 +2909,7 @@ impl Harness {
             "browse-downloads-all",
             "All downloads",
             None,
-            |_, _, cx| {
-                crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), crate::system_open::open_detached);
-            },
+            move |_, _, cx| crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), &open),
             cx,
         );
         menu = menu.child(all);

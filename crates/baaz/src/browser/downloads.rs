@@ -133,16 +133,56 @@ impl BrowserView {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use gpui::IntoElement as _;
 
-    #[test]
-    fn all_downloads_hands_the_chosen_folder_to_the_opener() {
+    struct DownloadsMenu {
+        harness: Entity<Harness>,
+        opened: std::rc::Rc<std::cell::RefCell<Option<PathBuf>>>,
+    }
+
+    impl gpui::Render for DownloadsMenu {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+            let opened = self.opened.clone();
+            self.harness.update(cx, |h, cx| h.downloads_menu(move |[path]| {
+                opened.replace(Some(path));
+                Ok(())
+            }, cx)).unwrap_or_else(|| gpui::div().into_any_element())
+        }
+    }
+
+    #[gpui::test]
+    fn all_downloads_hands_the_chosen_folder_to_the_opener(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::{hermetic_state, restore_state};
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let state = hermetic_state("downloads-menu");
         let chosen = PathBuf::from("/downloads/Team files");
-        let layout = crate::layout::Layout { download_dir: Some(chosen.clone()), ..Default::default() };
-        let mut opened = None;
-        BrowserView::open_downloads_folder(&layout, |[path]| {
-            opened = Some(path);
-            Ok(())
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let (menu, vc) = cx.add_window_view(|window, cx| {
+            let harness = cx.new(|cx| Harness::new(crate::Args::test(&state.2), Default::default(), window, cx));
+            harness.update(cx, |h, cx| {
+                crate::layout::Layout::stage(cx, |layout| layout.download_dir = Some(chosen.clone()));
+                h.ensure_tabs_loaded(cx);
+                let mut backend = FakeWebBackend::new();
+                backend.script_download(DownloadState {
+                    id: 1, file_name: "report".into(), path: "/tmp/report".into(), url: "https://example.com/report".into(),
+                    received: 1, total: Some(1), state: aui_webview::DownloadStatus::Complete,
+                });
+                let page = cx.new(|cx| WebviewState::new(Box::new(backend), cx));
+                h.browser.update(cx, |b, _| {
+                    let tab = b.tabs.open(None, Owner::Person, super::BLANK, None);
+                    b.states.insert(tab, page);
+                });
+                h.toggle_browse_downloads(None, cx);
+            });
+            DownloadsMenu { harness, opened: opened.clone() }
         });
-        assert_eq!(opened, Some(chosen));
+        vc.run_until_parked();
+        vc.executor().advance_clock(std::time::Duration::from_millis(200));
+        vc.run_until_parked();
+        vc.draw(gpui::Point::default(), gpui::size(gpui::px(800.), gpui::px(600.)), |_, _| menu.clone().into_any_element());
+        let row = vc.debug_bounds("browse-downloads-all").expect("the populated menu's All downloads row");
+        vc.simulate_click(row.center(), gpui::Modifiers::default());
+        assert_eq!(*opened.borrow(), Some(chosen));
+        restore_state(state);
     }
 }

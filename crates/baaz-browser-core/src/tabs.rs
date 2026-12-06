@@ -1309,7 +1309,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("baaz-tabs-rt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::env::set_var("BAAZ_STATE_DIR", &dir);
-        std::env::remove_var("BAAZ_DETERMINISTIC");
+        let _disk = DiskTabStore::enter();
         let before = now_ms();
         let mut model = tabs();
         let id = model.open(Some("p1".into()), session("s"), "https://a.example/", None);
@@ -1347,7 +1347,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("baaz-tabs-shown-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::env::set_var("BAAZ_STATE_DIR", &dir);
-        std::env::remove_var("BAAZ_DETERMINISTIC");
+        let _disk = DiskTabStore::enter();
         // A file stamp from a previous run (or a hand edit) must not read
         // as long-hidden: the load restamps to now.
         let mut model = tabs();
@@ -1382,8 +1382,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("baaz-tabs-gen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::env::set_var("BAAZ_STATE_DIR", &dir);
-        std::env::remove_var("BAAZ_DETERMINISTIC");
-        std::env::remove_var("BAAZ_DETERMINISTIC");
+        let _disk = DiskTabStore::enter();
         let mut model = tabs();
         let live = model.open(None, session("s"), "https://a.example/", None);
         model.open(None, session("s"), "https://b.example/", None);

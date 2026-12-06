@@ -334,3 +334,12 @@ pub(crate) fn open_quiet_lane(
         (runtime.read(cx).session_id.clone(), runtime, view)
     })
 }
+
+/// Write a pre-migration pane as authored bytes and read back the actual row.
+pub(crate) fn store_legacy_right_state(session: &'static str, legacy: &'static str) -> String {
+    crate::db::call(crate::db::path(), move |db| {
+        let row = crate::db::sessions::ensure_session(&db.conn, "", session, crate::db::sessions::ORIGIN_LISTED).unwrap();
+        db.conn.execute("UPDATE session SET has_meta = 1, right_state = ?1 WHERE id = ?2", [legacy, &row]).unwrap();
+        db.conn.query_row("SELECT right_state FROM session WHERE id = ?1", [&row], |r| r.get(0)).unwrap()
+    }).unwrap()
+}

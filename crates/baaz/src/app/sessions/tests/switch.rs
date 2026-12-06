@@ -138,6 +138,7 @@ fn q4_pending_provider_switch_hides_the_previous_transcript(cx: &mut gpui::TestA
 fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let state = hermetic_state("q4c-pane");
+    let _disk = baaz_browser_core::tabs::DiskTabStore::enter();
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
     let (factory, _) = recording_resumable_factory();
@@ -164,9 +165,10 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
         baaz.update(cx, |harness, cx| {
             harness.toggle_right(cx);
             harness.ensure_tabs_loaded(cx);
-            harness.browser.update(cx, |browser, _| {
+            harness.browser.update(cx, |browser, cx| {
                 browser.tabs.open(None, crate::browser::Owner::Session(first.clone()), "https://a.example/", None);
                 browser.tabs.open(None, crate::browser::Owner::Session("s-codex-old".into()), "https://b.example/", None);
+                browser.tabs_changed(cx);
             });
             crate::layout::Layout::stage(cx, |layout| layout.right_kind = Some(crate::layout::RightKind::Browser));
         });
@@ -220,7 +222,7 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
         gpui::size(gpui::px(1440.), gpui::px(900.)),
         |_, _| baaz.clone().into_any_element(),
     );
-    vc.update(|_, cx| {
+    vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
             assert!(
                 !harness.browser.read(cx).session_has_page(&first),
@@ -250,9 +252,22 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
                 Some(b_pane.clone()),
                 "the destination's stored pane is untouched by the toggle"
             );
-            let tabs = &harness.browser.read(cx).tabs;
-            assert_eq!(tabs.tabs_of(&crate::browser::Owner::Session(first.clone()))[0].url, "https://a.example/");
-            assert_eq!(tabs.tabs_of(&crate::browser::Owner::Session("s-codex-old".into()))[0].url, "https://b.example/");
+            for (id, initial, landed) in [
+                (first.as_str(), "https://a.example/", "https://a.example/next"),
+                ("s-codex-old", "https://b.example/", "https://b.example/next"),
+            ] {
+                let owner = crate::browser::Owner::Session(id.into());
+                let tab = harness.browser.read(cx).tabs.tabs_of(&owner)[0];
+                assert_eq!(tab.url, initial);
+                let page = harness.ensure_tab_page(id, tab.id, window, cx);
+                page.update(cx, |p, _| p.navigate(landed));
+            }
+            harness.browser.update(cx, |b, cx| b.reconcile_pages(cx));
+            assert_eq!(harness.pending_switch_dest(cx).as_deref(), Some("s-codex-old"));
+            baaz_browser_core::tabs::flush();
+            let stored = baaz_browser_core::tabs::load();
+            assert_eq!(stored.tabs_of(&crate::browser::Owner::Session(first.clone()))[0].url, "https://a.example/next");
+            assert_eq!(stored.tabs_of(&crate::browser::Owner::Session("s-codex-old".into()))[0].url, "https://b.example/next");
         });
     });
     vc.run_until_parked();

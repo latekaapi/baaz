@@ -1372,14 +1372,15 @@ mod tests {
     #[gpui::test]
     fn closed_session_page_stays_closed_after_loading_stored_tabs(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("closed-session-page");
+        let _disk = baaz_browser_core::tabs::DiskTabStore::enter();
         let owner = Owner::Session("session-a".into());
         let mut tabs = super::tabs::Tabs::default();
         let closed = tabs.open(None, owner.clone(), "https://closed.example/", None);
         tabs.open(None, Owner::Person, "https://kept.example/", None);
         tabs.close(closed);
         super::tabs::write(&tabs);
-        let legacy = r#"{"session-a":{"right":{"kind":"browser","browserUrl":"https://closed.example/"}}}"#;
-        crate::sessions::write(&serde_json::from_str(legacy).unwrap());
+        let stored = crate::test_support::store_legacy_right_state("session-a", r#"{"kind":"browser","browserUrl":"https://closed.example/"}"#);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap()["browserUrl"], "https://closed.example/");
 
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
