@@ -3876,10 +3876,11 @@ mod tests {
         let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
         deliver_deny_with_reason_card(&tx, vc);
         let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
-        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-            rt.answer_external("ap-1", true, cx);
-            rt.answer_external("ap-1", false, cx);
-        }));
+        vc.update(|window, cx| {
+            let card = view.update(cx, |view, cx| view.card_intents(window, cx).choose);
+            runtime.update(cx, |rt, cx| rt.answer_external("ap-1", true, cx));
+            card("ap-1".into(), "decline".into(), Some("from the card".into()), window, cx);
+        });
         vc.run_until_parked();
         assert_eq!(decisions(&handle), [("accept".into(), None)]);
         assert_eq!(inline_approvals(&view, vc), [aui_protocol::ApprovalState::Pending]);
@@ -3894,14 +3895,18 @@ mod tests {
         deliver_deny_with_reason_card(&tx, vc);
         handle.inner.state.lock().unwrap().decided.insert("ap-1".into());
         let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
-        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-            rt.answer_external("ap-1", true, cx);
-            // The next stage arrives before the previous stage's refusal.
-            let mut next = rt.external_approvals.get("ap-1").unwrap().clone();
-            next.stage_token = Some("stage-two".into());
-            next.decision_sent = None;
-            rt.inject_external_approval(next, cx);
-        }));
+        vc.update(|window, cx| {
+            let card = view.update(cx, |view, cx| view.card_intents(window, cx).choose);
+            card("ap-1".into(), "accept".into(), None, window, cx);
+            runtime.update(cx, |rt, cx| {
+                rt.answer_external("ap-1", false, cx);
+                // The next stage arrives before the previous stage's refusal.
+                let mut next = rt.external_approvals.get("ap-1").unwrap().clone();
+                next.stage_token = Some("stage-two".into());
+                next.decision_sent = None;
+                rt.inject_external_approval(next, cx);
+            });
+        });
         vc.run_until_parked();
         assert_eq!(decisions(&handle), [("accept".into(), None)]);
         vc.update(|_, cx| {
@@ -7007,6 +7012,137 @@ mod tests {
             assert!(!view.read(cx).rt(cx).busy(), "the refused submit idles the view");
             assert!(view.read(cx).rt(cx).banner.is_some(), "the refusal banners its reason");
         });
+    }
+
+    #[gpui::test]
+    fn a_sent_paste_can_open_when_the_database_cannot(cx: &mut gpui::TestAppContext) {
+        check_sent_paste_when_persistence_fails(cx, false);
+    }
+
+    #[gpui::test]
+    fn a_sent_paste_can_open_when_the_database_cannot_insert_its_row(cx: &mut gpui::TestAppContext) {
+        check_sent_paste_when_persistence_fails(cx, true);
+    }
+
+    fn check_sent_paste_when_persistence_fails(cx: &mut gpui::TestAppContext, reject_row: bool) {
+        let state = hermetic_state(if reject_row { "send-paste-rejected-row" } else { "send-paste-unavailable-db" });
+        if reject_row {
+            crate::db::call(crate::db::path(), |db| {
+                db.conn.execute_batch(
+                    "CREATE TRIGGER reject_attachment BEFORE INSERT ON attachment
+                     BEGIN SELECT RAISE(ABORT, 'test rejects this row'); END;",
+                ).unwrap();
+            }).expect("the main database opens");
+        } else {
+            std::fs::create_dir(crate::db::path()).unwrap();
+        }
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-paste-no-db", "codex", adapter);
+        vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, cx| {
+            rt.files.push(crate::attachments::pasted_text("paste", "a folded paste"));
+            rt.send_text("see below".into(), cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(submitted_texts(&handle).len(), 1);
+        vc.update(|_, cx| {
+            let item = &view.read(cx).rt(cx).sent_items[0];
+            let path = item.attachments[0].path.as_ref().expect("the sent paste keeps its path");
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "a folded paste");
+        });
+        crate::db::flush();
+        restore_state(state);
+    }
+
+    fn hold_memory_baseline(
+        rt: &mut SessionRuntime, cx: &mut Context<SessionRuntime>,
+    ) -> futures::channel::oneshot::Sender<()> {
+        let (release, held) = futures::channel::oneshot::channel();
+        rt.memory_watch.baseline = Some(cx.background_spawn(async move {
+            held.await.expect("release the test baseline");
+            (std::path::PathBuf::new(), Default::default())
+        }).shared());
+        release
+    }
+
+    #[gpui::test]
+    fn submit_waits_for_the_memory_baseline(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("submit-memory-baseline");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-baseline", "codex", adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        let release = vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            let release = hold_memory_baseline(rt, cx);
+            rt.send_text("edit a memory note".into(), cx);
+            release
+        }));
+        vc.run_until_parked();
+        let sent_early = !submitted_texts(&handle).is_empty();
+        release.send(()).unwrap();
+        vc.run_until_parked();
+        assert!(!sent_early, "Submit reached the provider before it could snapshot memory");
+        assert_eq!(submitted_texts(&handle).len(), 1);
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn stop_withdraws_a_submit_held_by_the_memory_baseline(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("stop-memory-baseline");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-baseline-stop", "codex", adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        let release = vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            let release = hold_memory_baseline(rt, cx);
+            rt.files.push(crate::attachments::pasted_text("paste", "a folded paste"));
+            rt.send_text("held prompt".into(), cx);
+            rt.interrupt(cx);
+            release
+        }));
+        vc.run_until_parked();
+        release.send(()).unwrap();
+        vc.run_until_parked();
+        assert!(submitted_texts(&handle).is_empty(), "the stopped prompt reached the provider");
+        vc.update(|_, cx| {
+            let rt = runtime.read(cx);
+            assert_eq!(rt.pending_prompt.as_deref(), Some("held prompt"));
+            assert_eq!(rt.files[0].text, "a folded paste");
+            assert!(rt.sent_items.is_empty());
+        });
+        crate::db::flush();
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn goal_pause_follows_resume_held_by_the_memory_baseline(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("goal-memory-baseline");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-baseline-goal", "codex", adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        let release = vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            let release = hold_memory_baseline(rt, cx);
+            for paused in [false, true] {
+                rt.provider_send(provider::Command::SetGoal {
+                    request_id: provider::new_request_id(), session_id: "s-baseline-goal".into(),
+                    objective: Some("Review the notes".into()), paused,
+                }, cx, |_, _, _| {});
+            }
+            release
+        }));
+        vc.run_until_parked();
+        release.send(()).unwrap();
+        vc.run_until_parked();
+        let paused: Vec<_> = handle.commands_of("set-goal").into_iter().filter_map(|command| {
+            if let provider::Command::SetGoal { paused, .. } = command { Some(paused) } else { None }
+        }).collect();
+        assert_eq!(paused, [false, true]);
+        restore_state(state);
     }
 
     /// X1b.1: stop pressed after send but before any provider event ends

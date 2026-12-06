@@ -3145,6 +3145,28 @@ mod tests {
         crate::test_support::restore_state(state);
     }
 
+    #[gpui::test]
+    fn skills_step_keeps_its_catalog_and_detail_on_first_render(cx: &mut gpui::TestAppContext) {
+        let state = crate::test_support::hermetic_state("skills-step-render");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = crate::test_support::boot_harness(vc, &state.2);
+        vc.update(|window, cx| {
+            cx.set_global(SkillsOffered { offered: true, managed_missing: true });
+            let page = baaz.read(cx).skills_page.clone();
+            page.update(cx, |page, cx| {
+                page.facts.root = "/fixture/another-project".into();
+                page.step_skills("page", window, cx).unwrap();
+                assert!(page.detail_body.is_some(), "the fixture loaded its preview");
+                let rows = page.catalog.rows.len();
+                let _ = page.render_page(window, cx);
+                assert_eq!(page.catalog.rows.len(), rows, "the first frame wiped the fixture");
+                assert!(page.selected.is_some() && page.detail_body.is_some());
+            });
+        });
+        crate::test_support::restore_state(state);
+    }
+
     fn test_folder_skill() -> baaz_core::skill_catalog::CatalogSkill {
         baaz_core::skill_catalog::CatalogSkill {
             name: "review".into(), description: None,

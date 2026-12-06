@@ -1722,3 +1722,90 @@ impl Harness {
         }, window, cx);
     }
 }
+
+#[cfg(all(test, feature = "probe"))]
+mod migration_tests {
+    use super::*;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+    struct ReapProbe {
+        scripted: provider::scripted::ScriptedProvider,
+        reaped: Arc<AtomicBool>,
+    }
+
+    impl provider::ProviderAdapter for ReapProbe {
+        fn id(&self) -> provider::ProviderId { provider::ProviderAdapter::id(&self.scripted) }
+
+        fn connect(&mut self, info: &provider::ConnectInfo) -> Result<provider::Handshake, provider::ProviderError> {
+            provider::ProviderAdapter::connect(&mut self.scripted, info)
+        }
+
+        fn capabilities(&self) -> provider::CapabilitySet { provider::ProviderAdapter::capabilities(&self.scripted) }
+
+        fn dispatch(&self, command: provider::Command) -> Result<provider::Ack, provider::ProviderError> {
+            provider::ProviderAdapter::dispatch(&self.scripted, command)
+        }
+
+        fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> { provider::ProviderAdapter::events(&self.scripted) }
+
+        fn shutdown(&self) { self.reaped.store(true, Ordering::SeqCst); }
+    }
+
+    fn check_migrating_draft(cx: &mut gpui::TestAppContext, quit: bool) {
+        let state = crate::test_support::hermetic_state(if quit { "quit-during-rekey" } else { "deferred-rekey-wait" });
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = crate::test_support::boot_harness(vc, &state.2);
+        vc.run_until_parked();
+        let executor = vc.executor().clone();
+        let reaped = Arc::new(AtomicBool::new(false));
+        baaz_core::db::set_wait_check(Some(Box::new(move || {
+            assert!(!executor.is_main_thread(), "the minted-id rename waited on the foreground executor");
+        })));
+        vc.update(|window, cx| baaz.update(cx, |harness, cx| {
+            let workspace = state.2.to_string_lossy().into_owned();
+            let host = SessionHost {
+                provider_id: "codex".into(), workspace: workspace.clone(),
+                overlays: harness.overlays.clone(), capture: harness.capture.clone(), terminal_host: None,
+            };
+            let view = cx.new(|cx| SessionView::new_provider_opening(
+                "provisional".into(), aui_protocol::PermissionMode::OnRequest, host, window, cx,
+            ));
+            harness.active = Some(view.clone());
+            let (_tx, events) = futures::channel::mpsc::unbounded();
+            let minted = if quit { "minted-quit" } else { "minted-deferred" };
+            let open = ProviderOpen {
+                provider_id: ProviderId::Codex, provider: provider::Provider::new(ReapProbe {
+                    scripted: provider::scripted::ScriptedProvider::new(), reaped: reaped.clone(),
+                }), events, session_id: minted.into(), project: None, workspace,
+                title: None, epoch: 0, lease_held: false, stored_turns: None, stopped_turns: Vec::new(),
+                fresh_thread_model: None, origin: None, resumed_in: None,
+            };
+            harness.land_provider_draft("provisional", open, window, cx);
+            assert_eq!(view.read(cx).rt(cx).session_id, minted);
+            assert!(view.read(cx).rt(cx).is_starting(), "the rename's completion is still deferred");
+            if quit {
+                harness.open_state.provider_opens_cancelled.store(true, Ordering::SeqCst);
+                harness.registry.shutdown_all(harness.active.as_ref(), cx);
+                assert!(reaped.load(Ordering::SeqCst), "quit missed the child waiting for migration");
+            }
+        }));
+        vc.run_until_parked();
+        baaz_core::db::set_wait_check(None);
+        if !quit {
+            vc.update(|_, cx| assert!(!baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).is_starting()));
+        }
+        crate::db::flush();
+        crate::test_support::restore_state(state);
+    }
+
+    #[gpui::test]
+    fn provider_draft_rename_waits_off_the_foreground(cx: &mut gpui::TestAppContext) {
+        check_migrating_draft(cx, false);
+    }
+
+    #[gpui::test]
+    fn quit_reaps_a_provider_draft_waiting_for_its_migration(cx: &mut gpui::TestAppContext) {
+        check_migrating_draft(cx, true);
+    }
+}
