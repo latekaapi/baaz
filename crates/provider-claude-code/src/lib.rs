@@ -25,6 +25,7 @@ pub mod fold;
 pub mod frame;
 pub mod history;
 pub mod home;
+pub mod model_menu;
 pub mod registry;
 pub mod terminal;
 

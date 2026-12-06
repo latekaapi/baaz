@@ -1319,7 +1319,7 @@ impl SessionRuntime {
     /// command that would act, saying why.
     pub(crate) fn read_only(session_id: String, provider_id: String, workspace: String, cx: &mut Context<Self>) -> Self {
         use provider::ProviderAdapter as _;
-        let mut lane = provider_muse::replay::ReadOnly::new("Nothing is running behind this session here: it is read-only.");
+        let mut lane = provider::ReadOnly::new("Nothing is running behind this session here: it is read-only.");
         let _ = lane.connect(&crate::conn::connect_info());
         let (provider, events) = crate::conn::gate_quiet(provider::Provider::new(lane));
         let mut this = Self::new(session_id, provider_id, workspace, cx);

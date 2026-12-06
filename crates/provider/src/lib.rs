@@ -57,6 +57,7 @@ pub mod facts;
 pub mod note;
 pub mod output_filter;
 pub mod plan;
+mod read_only;
 pub mod registry;
 pub mod scripted;
 pub mod step;
@@ -73,6 +74,7 @@ pub use command::{Command, ForkSource, ProviderId, QuestionAnswer, SubmissionPar
 pub use crossbeam_channel::Receiver;
 pub use error::{ProviderError, Refusal, RefusalHint, Severity};
 pub use event::ProviderEvent;
+pub use read_only::ReadOnly;
 pub use registry::{
     ConfiguredMcp, McpListing, McpServer, ModeDescriptor, PlanMode, ProviderDescriptor, ProviderFactory, ProviderRegistry, ProviderTrait, Registration,
     Replay, SessionSpawn, SharedChild, SharedStart, StoredSessions, UnknownProvider,

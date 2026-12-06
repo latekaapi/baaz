@@ -8,19 +8,15 @@
 //! same [`ProviderEvent`]s a hub lane delivers, so a replayed session draws
 //! through exactly the path a live one does.
 //!
-//! [`ReadOnly`] is the lane a replay or an offline view rides: it answers
+//! [`provider::ReadOnly`] is the lane a replay or an offline view rides: it answers
 //! the catalog and pending pulls with nothing and refuses every command
 //! that would act, saying why.
 
 use std::path::Path;
 
-use crossbeam_channel::{unbounded, Receiver, Sender};
 use crate::fold::MuseFold;
 use crate::client::{frame, MuseEvent};
-use provider::{
-    Ack, Capability, CapabilitySet, CapabilityState, Command, ConnectInfo, Handshake, ProviderAdapter,
-    ProviderError, ProviderEvent, ProviderId,
-};
+use provider::ProviderEvent;
 
 use crate::facts::FactTracker;
 
@@ -185,61 +181,6 @@ fn submitted_text(line: &str) -> Option<(String, String)> {
     (!text.is_empty()).then_some((command_id, text))
 }
 
-/// The lane a replayed capture or an offline view rides: nothing behind it.
-/// The catalog and the pending pulls answer empty; anything that would act
-/// is refused with `reason`.
-pub struct ReadOnly {
-    reason: String,
-    tx: Sender<ProviderEvent>,
-    rx: Receiver<ProviderEvent>,
-}
-
-impl ReadOnly {
-    /// A read-only lane refusing with `reason`.
-    pub fn new(reason: impl Into<String>) -> Self {
-        let (tx, rx) = unbounded();
-        Self { reason: reason.into(), tx, rx }
-    }
-}
-
-impl ProviderAdapter for ReadOnly {
-    fn id(&self) -> ProviderId {
-        ProviderId::Muse
-    }
-
-    fn connect(&mut self, _client: &ConnectInfo) -> Result<Handshake, ProviderError> {
-        Ok(Handshake { provider: ProviderId::Muse, agent_name: "muse".into(), agent_version: "replay".into() })
-    }
-
-    fn capabilities(&self) -> CapabilitySet {
-        let quiet = [Capability::ModelCatalog, Capability::Approvals];
-        CapabilitySet::new(Capability::all().map(|capability| {
-            let state = if quiet.contains(&capability) {
-                CapabilityState::Native
-            } else {
-                CapabilityState::Unavailable { reason: self.reason.clone() }
-            };
-            (capability, state)
-        }))
-    }
-
-    fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
-        match command {
-            Command::ListModels { .. } => Ok(Ack::ModelCatalog { models: Vec::new(), provider: String::new() }),
-            Command::ListPending { .. } => Ok(Ack::PendingWork { approvals: Vec::new(), questions: Vec::new() }),
-            other => Err(ProviderError::unsupported(other.capability(), self.reason.clone())),
-        }
-    }
-
-    fn events(&self) -> Receiver<ProviderEvent> {
-        // Never sends: the replayed events are folded by the caller.
-        let _ = &self.tx;
-        self.rx.clone()
-    }
-
-    fn shutdown(&self) {}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,13 +205,5 @@ mod tests {
         let events = capture.events();
         assert!(events.iter().any(|e| matches!(e, ProviderEvent::TurnRunning { .. })));
         assert!(!events.iter().any(|e| matches!(e, ProviderEvent::TurnSettled { .. })));
-    }
-
-    #[test]
-    fn the_read_only_lane_answers_pulls_and_refuses_acts() {
-        let lane = provider::Provider::new(ReadOnly::new("a replayed capture is read-only"));
-        assert!(lane.send(Command::ListModels { session: None }).is_ok());
-        let refused = lane.send(Command::CompactSession { request_id: "r".into(), session_id: "s".into(), through_turn: None, focus: None });
-        assert!(matches!(refused, Err(ProviderError::Unsupported { ref reason, .. }) if reason.contains("read-only")));
     }
 }
