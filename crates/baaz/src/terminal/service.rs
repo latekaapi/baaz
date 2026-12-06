@@ -3428,7 +3428,7 @@ mod tests {
             let mut reader = BufReader::new(stream);
             let reply = (0..100)
                 .find_map(|_| {
-                    cx.update(|cx| fx.service.drain(cx));
+                    cx.update(|cx| fx.service.drain(cx, &unjudged));
                     try_recv(&mut reader, id)
                 })
                 .expect("a reply");
