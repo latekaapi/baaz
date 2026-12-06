@@ -27,5 +27,5 @@ fn assert_kept_reader(find: &str) {
 #[test]
 #[should_panic(expected = "refresh_search calls Connection::open")]
 fn the_ratchet_detects_a_planted_palette_connection() {
-    assert_kept_reader("    fn refresh_search() {\n        with_reader();\n        Connection::open(path);\n    }");
+    assert_kept_reader("    fn refresh_search() {\n        with_reader();\n        Connection::open(path);\n    }\n");
 }

@@ -144,37 +144,6 @@ mod tests {
     }
 
     #[test]
-    fn the_note_names_tools_registered_by_the_bridge() {
-        let mut registry = mcp_bridge::ToolRegistry::new();
-        mcp_bridge::register_baaz_tools(&mut registry, &mcp_bridge::terminal::TerminalTarget {
-            socket: "unused-test.sock".into(),
-            session: "note-test".into(),
-            token: None,
-        });
-        let note = compose(NoteTools { bridge: true });
-        let mut session_group = false;
-        for word in note.split_whitespace() {
-            let name = word.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '*');
-            if let Some(prefix) = name.strip_suffix('*') {
-                assert!(registry.tools().iter().any(|tool| tool.name.starts_with(prefix)),
-                    "the bridge registers no tools in {name}");
-            } else if name.contains('_') {
-                let expanded;
-                let name = if session_group && name.starts_with('_') {
-                    expanded = format!("session{name}");
-                    expanded.as_str()
-                } else {
-                    name
-                };
-                assert!(registry.get(name).is_some(), "{name} is absent from the bridge");
-                session_group = name.starts_with("session_");
-            } else {
-                session_group = false;
-            }
-        }
-    }
-
-    #[test]
     fn the_first_note_a_session_gets_is_the_one_it_keeps() {
         let dir = std::env::temp_dir().join(format!("baaz-note-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

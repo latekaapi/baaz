@@ -2,7 +2,8 @@
 //! from the recorded fixtures. The context their next request carries,
 //! against the model's window, is what the meter draws (docs/81 F D6;
 //! before, the meter summed every turn's tokens and called it context);
-//! Claude Code's own skills are what its `/` menu lists (F H).
+//! Claude Code's own skills are what its `/` menu lists (F H). The
+//! session note advertises the tools installed by Baaz's actual bridge.
 
 use provider::facts::ContextReading;
 use provider::ProviderEvent;
@@ -78,4 +79,37 @@ fn claude_code_lists_its_own_skills_from_init() {
     assert_eq!(listed.len(), 1, "one list, at init");
     let names: Vec<&str> = listed[0].iter().map(|skill| skill.name.as_str()).collect();
     assert!(names.contains(&"code-review") && names.contains(&"simplify"), "{names:?}");
+}
+
+#[test]
+fn the_note_names_tools_registered_by_the_bridge() {
+    use provider::note::{compose, NoteTools};
+
+    let mut registry = mcp_bridge::ToolRegistry::new();
+    mcp_bridge::register_baaz_tools(&mut registry, &mcp_bridge::terminal::TerminalTarget {
+        socket: "unused-test.sock".into(),
+        session: "note-test".into(),
+        token: None,
+    });
+    let note = compose(NoteTools { bridge: true });
+    let mut session_group = false;
+    for word in note.split_whitespace() {
+        let name = word.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '*');
+        if let Some(prefix) = name.strip_suffix('*') {
+            assert!(registry.tools().iter().any(|tool| tool.name.starts_with(prefix)),
+                "the bridge registers no tools in {name}");
+        } else if name.contains('_') {
+            let expanded;
+            let name = if session_group && name.starts_with('_') {
+                expanded = format!("session{name}");
+                expanded.as_str()
+            } else {
+                name
+            };
+            assert!(registry.get(name).is_some(), "{name} is absent from the bridge");
+            session_group = name.starts_with("session_");
+        } else {
+            session_group = false;
+        }
+    }
 }
