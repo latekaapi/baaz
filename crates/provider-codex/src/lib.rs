@@ -973,12 +973,10 @@ impl CodexAdapter {
     fn remode_thread(&self, thread_id: &str) -> Result<(), ProviderError> {
         let Some(mode) = *self.pending_turn_mode.lock().expect("mode mutex") else { return Ok(()) };
         let roots = self.git_roots.lock().expect("git roots mutex").clone();
-        self.running().map(|running| {
-            let mut frame = child::thread_settings_update_request(running.next_request_id(), thread_id, mode);
-            worktree_git::with_writable_roots(&mut frame, &roots);
-            running.send_frame(frame)
-        })?
-        .map_err(Self::unavailable)?;
+        let running = self.running()?;
+        let mut frame = child::thread_settings_update_request(running.next_request_id(), thread_id, mode);
+        worktree_git::with_writable_roots(&mut frame, &roots);
+        running.send_frame(frame).map_err(Self::unavailable)?;
         *self.thread_mode.lock().expect("mode mutex") = Some(mode);
         Ok(())
     }
@@ -1024,7 +1022,9 @@ impl CodexAdapter {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
             return self.submit_text(session_id, &words, &[], None, None);
         };
-        self.running().map(|running| running.send_frame(turn_steer_request(running.next_request_id(), &thread_id, &turn, &words)))?.map_err(Self::unavailable)?;
+        let running = self.running()?;
+        let frame = turn_steer_request(running.next_request_id(), &thread_id, &turn, &words);
+        running.send_frame(frame).map_err(Self::unavailable)?;
         let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
         Ok(Ack::Accepted)
     }
@@ -1065,24 +1065,22 @@ impl CodexAdapter {
         }
         let roots = self.git_roots.lock().expect("git roots mutex").clone();
         let cwd = self.pending_turn_cwd.lock().expect("cwd mutex").clone();
-        let turn = self
-            .running().map(|running| {
-                let mut frame = turn_start_request(
-                    running.next_request_id(),
-                    &thread_id,
-                    &model,
-                    text,
-                    wire_effort.as_deref(),
-                    mode,
-                );
-                if let Some(cwd) = &cwd {
-                    frame["params"]["cwd"] = serde_json::json!(cwd);
-                }
-                worktree_git::with_writable_roots(&mut frame, &roots);
-                child::with_images(&mut frame, images);
-                running.send_frame(frame)
-            })
-            .and_then(|sent| sent.map_err(Self::unavailable));
+        let turn = self.running().and_then(|running| {
+            let mut frame = turn_start_request(
+                running.next_request_id(),
+                &thread_id,
+                &model,
+                text,
+                wire_effort.as_deref(),
+                mode,
+            );
+            if let Some(cwd) = &cwd {
+                frame["params"]["cwd"] = serde_json::json!(cwd);
+            }
+            worktree_git::with_writable_roots(&mut frame, &roots);
+            child::with_images(&mut frame, images);
+            running.send_frame(frame).map_err(Self::unavailable)
+        });
         // The override never reached a started turn — the write failed,
         // the server answered with an error, or its answer named no turn:
         // the next one carries it instead, unless a newer pick replaced it.
@@ -1364,8 +1362,9 @@ impl ProviderAdapter for CodexAdapter {
                 if self.fold.lock().expect("fold mutex").turn_running() {
                     return Err(ProviderError::Rejected { reason: "a turn is running; compact when it finishes".into() });
                 }
-                self.running().map(|running| running.send_frame(thread_compact_request(running.next_request_id(), &thread_id)))?
-                    .map_err(Self::unavailable)?;
+                let running = self.running()?;
+                let frame = thread_compact_request(running.next_request_id(), &thread_id);
+                running.send_frame(frame).map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
             }
             // The thread's goal (docs/85 15.1): set, paused or cleared; the
@@ -1385,14 +1384,12 @@ impl ProviderAdapter for CodexAdapter {
                 if objective.is_some() && !paused && !self.fold.lock().expect("fold mutex").turn_running() {
                     self.remode_thread(&thread_id)?;
                 }
-                self.running().map(|running| {
-                    let id = running.next_request_id();
-                    running.send_frame(match &objective {
-                        Some(objective) => thread_goal_set_request(id, &thread_id, objective, paused),
-                        None => thread_goal_clear_request(id, &thread_id),
-                    })
-                })?
-                .map_err(Self::unavailable)?;
+                let running = self.running()?;
+                let id = running.next_request_id();
+                running.send_frame(match &objective {
+                    Some(objective) => thread_goal_set_request(id, &thread_id, objective, paused),
+                    None => thread_goal_clear_request(id, &thread_id),
+                }).map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
             }
             Command::SelectModel { session_id, model, .. } => {
@@ -1433,12 +1430,10 @@ impl ProviderAdapter for CodexAdapter {
                 self.check_session(&session_id)?;
                 let (text, images) = Self::split_parts(&parts);
                 let (thread_id, _) = self.thread_and_model()?;
-                self.running().map(|running| {
-                    let mut frame = turn_steer_request(running.next_request_id(), &thread_id, &expected_turn, &text);
-                    child::with_images(&mut frame, &images);
-                    running.send_frame(frame)
-                })?
-                .map_err(Self::unavailable)?;
+                let running = self.running()?;
+                let mut frame = turn_steer_request(running.next_request_id(), &thread_id, &expected_turn, &text);
+                child::with_images(&mut frame, &images);
+                running.send_frame(frame).map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
             }
             Command::InterruptTurn { session_id, turn, .. } => {
@@ -1454,14 +1449,12 @@ impl ProviderAdapter for CodexAdapter {
                         reason: "no running turn was ever observed; nothing to stop".into(),
                     });
                 };
-                self.running().map(|running| {
-                    running.send_frame(turn_interrupt_request(
-                        running.next_request_id(),
-                        &thread_id,
-                        &turn_id,
-                    ))
-                })?
-                .map_err(Self::unavailable)?;
+                let running = self.running()?;
+                running.send_frame(turn_interrupt_request(
+                    running.next_request_id(),
+                    &thread_id,
+                    &turn_id,
+                )).map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
             }
             Command::ReclaimQueued { .. } => Err(ProviderError::Rejected {
@@ -1513,7 +1506,8 @@ impl ProviderAdapter for CodexAdapter {
                 // The lane the request arrived on decides which answer
                 // shape is legal; the kind-tagged answer then routes to
                 // the per-kind writer, which refuses a mismatched pairing.
-                let kind = self.running().map(|running| running.approval_kind(&approval))?;
+                let running = self.running()?;
+                let kind = running.approval_kind(&approval);
                 let Some(kind) = kind else {
                     return Err(ProviderError::unknown_approval(&approval, "it may have resolved"));
                 };
@@ -1524,13 +1518,9 @@ impl ProviderAdapter for CodexAdapter {
                 // "Not run"), not from the error text the wire reports back.
                 // Taken back if the answer never reached the child.
                 self.fold.lock().expect("fold mutex").record_decision(&approval, &choice);
-                let answered = self
-                    .running().map(|running| running.answer_approval(&approval, &answer))
-                    .and_then(|answered| {
-                        answered.map_err(|error| ProviderError::Unavailable {
-                            reason: format!("the session child is unreachable: {error}"),
-                        })
-                    });
+                let answered = running.answer_approval(&approval, &answer).map_err(|error| ProviderError::Unavailable {
+                    reason: format!("the session child is unreachable: {error}"),
+                });
                 if !matches!(answered, Ok(true)) {
                     self.fold.lock().expect("fold mutex").forget_decision(&approval);
                 }
@@ -1547,9 +1537,8 @@ impl ProviderAdapter for CodexAdapter {
             }
             Command::ListPending { session_id } => {
                 self.check_session(&session_id)?;
-                let (approvals, questions) = self.running().map(|running| {
-                    (running.pending_approvals(), running.pending_questions())
-                })?;
+                let running = self.running()?;
+                let (approvals, questions) = (running.pending_approvals(), running.pending_questions());
                 let asked = self.fold.lock().expect("fold mutex").pending_asks();
                 Ok(Ack::PendingWork {
                     approvals: approvals

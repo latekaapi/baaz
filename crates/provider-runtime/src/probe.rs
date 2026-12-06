@@ -115,4 +115,3 @@ pub fn version(mut command: Command, timeout: Duration) -> io::Result<ProbeOutpu
     if output.code == Some(0) && !output.timed_out { *entry = Some((modified, output.clone())); }
     Ok(output)
 }
-
