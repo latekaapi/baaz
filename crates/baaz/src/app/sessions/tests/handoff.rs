@@ -191,6 +191,9 @@ fn land_shows_the_prefix_before_the_pack_submits(cx: &mut gpui::TestAppContext) 
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| harness.acknowledge_handoff(dest.clone(), cx));
     });
+    let saved = crate::handoff_snapshot::read_snapshot(&dest).expect("activation writes the destination snapshot");
+    assert_eq!(saved.source, "b3-src");
+    assert_eq!(saved.to, "codex");
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             let run = harness.handoff_state.runs.get("b3-src").expect("the run");
@@ -1240,7 +1243,15 @@ fn the_fallback_source_link_opens_the_source_itself(cx: &mut gpui::TestAppContex
         });
     });
     vc.update(|window, cx| {
-        baaz.update(cx, |harness, cx| harness.resume_source_read_only("old-muse".into(), window, cx));
+        baaz.update(cx, |harness, cx| harness.resume_quiet("new-muse".into(), window, cx));
+    });
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("the destination opens");
+        let turns = view.update(cx, |view, cx| view.handoff_snapshot_turns(cx));
+        assert_eq!(turns.len(), 1, "a destination without a saved prefix shows only its divider");
+        assert_eq!(turns[0].id(), "handoff-divider-new-muse");
+        view.update(cx, |_, cx| cx.emit(crate::session::SessionEvent::HandoffOpenSource { source: "old-muse".into() }));
     });
     vc.run_until_parked();
     vc.update(|_, cx| {
@@ -1251,6 +1262,44 @@ fn the_fallback_source_link_opens_the_source_itself(cx: &mut gpui::TestAppContex
             "old-muse",
             "the explicit source path bypasses the redirect"
         );
+    });
+    restore_state(state);
+}
+
+#[gpui::test]
+fn reopening_a_handoff_rejoins_the_saved_prefix_and_divider(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("saved-handoff-prefix");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let dest = "saved-destination";
+    crate::handoff_snapshot::write_snapshot(dest, &crate::handoff_snapshot::HandoffSnapshot {
+        version: crate::handoff_snapshot::SNAPSHOT_VERSION,
+        from: "claude-code".into(),
+        to: "muse".into(),
+        source: "earlier-session".into(),
+        to_model: None,
+        activated_ms: 1,
+        pack_text: String::new(),
+        pack_display: String::new(),
+        turns: vec![aui_protocol::Turn::User {
+            id: "earlier-turn".into(),
+            text: "Keep this message when reopening".into(),
+            attachments: vec![],
+            mentions: vec![],
+            timestamp: None,
+        }],
+        turns_carried: Some(1),
+    });
+
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume_quiet(dest.into(), window, cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("the session reopens");
+        let turns = view.update(cx, |view, cx| view.handoff_snapshot_turns(cx));
+        assert_eq!(turns.iter().map(|turn| turn.id()).collect::<Vec<_>>(),
+            ["earlier-turn", "handoff-divider-saved-destination"],
+            "reopening restores the saved prefix and one divider");
     });
     restore_state(state);
 }

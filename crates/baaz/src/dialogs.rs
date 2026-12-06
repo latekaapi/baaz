@@ -1465,7 +1465,10 @@ mod tests {
     /// rows (the duplicated Rename / Fork / Archive building is gone).
     #[test]
     fn the_header_menu_is_the_rows_menu() {
-        let source = include_str!("dialogs.rs");
+        assert_shared_header_menu(include_str!("dialogs.rs"));
+    }
+
+    fn assert_shared_header_menu(source: &str) {
         let render = &source[source.find("pub(crate) fn render_overflow_menu").expect("the header menu")..];
         let render = &render[..render.find("fn header_menu_intent").expect("its intents")];
         assert!(render.contains("HeaderSessionMenu {"), "the header draws its session menu");
@@ -1473,6 +1476,18 @@ mod tests {
         assert!(element[..400].contains("aui::screens::sidebar::session_menu_on("), "which is the row's builder");
         assert!(render.contains("self.row_menu_offers(&head, cx)"), "over the row's own offers");
         assert!(!render.contains("\"Rename\""), "no row of its own named Rename");
+    }
+
+    #[test]
+    #[should_panic(expected = "which is the row's builder")]
+    fn the_ratchet_detects_a_planted_header_only_menu() {
+        let mut source = concat!(
+            "pub(crate) fn render_overflow_menu() { HeaderSessionMenu {} }\n",
+            "fn header_menu_intent() {}\n",
+            "impl RenderOnce for HeaderSessionMenu { fn render() { different_menu(); } }\n",
+        ).to_owned();
+        source.push_str(&" ".repeat(400));
+        assert_shared_header_menu(&source);
     }
 
     use crate::palette::{filter_commands, tilde_root};

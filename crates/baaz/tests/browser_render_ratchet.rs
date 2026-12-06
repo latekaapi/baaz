@@ -175,3 +175,9 @@ fn a_floats_native_chrome_comes_off_outside_any_update() {
         assert!(overlay.contains(signature), "the chrome drop takes the open task's AsyncApp: {signature}");
     }
 }
+
+#[test]
+#[should_panic(expected = r#"names ["flush_tabs_save"]"#)]
+fn the_ratchet_detects_a_planted_browser_write_in_render() {
+    assert_clean("occlusion", "self.flush_tabs_save();");
+}

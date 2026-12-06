@@ -130,15 +130,6 @@ fn intents_land_in_the_draft() {
 /// `right-tabs` is retired: D6's pane has no tab strip (owner, 2026-10-18).
 #[test]
 fn probe_entries_cover_blank_and_loaded_browser() {
-    let probe = workspace_source("scripts/uiprobe.py");
-    assert!(probe.contains("\"right-browser\""), "blank browser entry stays");
-    assert!(
-        probe.contains("\"right-browser-page\""),
-        "loaded-page browser entry exists"
-    );
-    assert!(
-        probe.contains("browse:https://example.com"),
-        "the loaded entry navigates the fake backend to example.com"
-    );
-    assert!(!probe.contains("\"right-tabs\""), "the pane's tab-strip entry stays retired");
+    assert!(probe_steps("right-browser-page").split(';').any(|step| step == "browse:https://example.com"));
+    assert!(probe_entries().get("right-tabs").is_none(), "the pane's tab-strip entry stays retired");
 }

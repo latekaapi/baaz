@@ -3190,6 +3190,22 @@ mod tests {
         assert_eq!(plain_value, serde_json::Value::String("Resets at 5:17 PM".into()));
     }
 
+    fn fork_violations(source: &str) -> impl Iterator<Item = usize> + '_ {
+        // Split the needle so this test's own source never matches.
+        let fork_hook = [".pre", "_exec("].concat();
+        source.lines().enumerate().filter_map(move |(number, line)| {
+            let code = line.split("//").next().unwrap_or("");
+            code.contains(&fork_hook).then_some(number + 1)
+        })
+    }
+
+    #[test]
+    fn the_ratchet_detects_a_planted_fork_hook() {
+        let line = ["command.pre", "_exec(initialise);"].concat();
+        let source = format!("// {line}\ncommand.spawn();\n{line}");
+        assert_eq!(fork_violations(&source).collect::<Vec<_>>(), [3]);
+    }
+
     /// No Baaz spawn may fork through `Command::pre_exec`: forking this
     /// many-threaded process let its children die in libSystem's at-fork
     /// handlers before exec (9 Nov). New sessions go through
@@ -3206,13 +3222,7 @@ mod tests {
                     walk(&path, hits);
                 } else if path.extension().is_some_and(|ext| ext == "rs") {
                     let text = std::fs::read_to_string(&path).expect("source");
-                    for (number, line) in text.lines().enumerate() {
-                        let code = line.split("//").next().unwrap_or("");
-                        // Split, so this test's own source never matches.
-                        if code.contains(&[".pre", "_exec("].concat()) {
-                            hits.push(format!("{}:{}", path.display(), number + 1));
-                        }
-                    }
+                    hits.extend(fork_violations(&text).map(|line| format!("{}:{line}", path.display())));
                 }
             }
         }

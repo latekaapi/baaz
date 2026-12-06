@@ -34,8 +34,8 @@
 //! prompt of a tab the agent opened, is recorded on the host as the calling
 //! session's task (docs/82 6.5): the Tasks view and the row's "N running".
 //!
-//! Terminal output never reaches a log line: this module has no logging at
-//! all, by construction (pinned by `crates/baaz/tests/terminal_service.rs`).
+//! Terminal output belongs in the socket replies. Diagnostics here only
+//! describe the lifecycle of the listener.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -117,11 +117,7 @@ fn socket_path_len(path: &Path) -> usize {
 }
 
 /// One lifecycle line on stderr with the app's `baaz: ` prefix: binds and
-/// bind errors only — never terminal output bytes, which must not reach a
-/// log line (see the module header). Spelled with a direct stderr write on
-/// purpose: the no-logging pin (`crates/baaz/tests/terminal_service.rs`)
-/// forbids log-macro tokens anywhere in this file, and this helper keeps
-/// that pin green while the bind path stays loud.
+/// bind errors only. Terminal contents belong in socket replies.
 fn terminal_note(message: std::fmt::Arguments<'_>) {
     use std::io::Write as _;
     let _ = std::io::stderr().write_fmt(format_args!("baaz: {message}\n"));
@@ -3877,6 +3873,34 @@ mod tests {
         let reply = result(&call(cx, &fx, names::TERMINAL_READ, json!({"tab": "t1"})));
         assert!(reply["output"].as_str().is_some_and(|output| output.contains("kept open")), "{reply}");
         assert!(cx.read(|cx| fx.host.read(cx).get("t1").is_some()), "reading keeps the tab open");
+    }
+
+    #[gpui::test]
+    fn terminal_output_reaches_the_socket_without_being_logged(cx: &mut gpui::TestAppContext) {
+        const CHILD: &str = "BAAZ_TEST_TERMINAL_LOG_CHILD";
+        const OUTPUT: &str = "terminal-output-test-marker";
+        if std::env::var_os(CHILD).is_some() {
+            let fx = fixture(cx, "terminal-log-test");
+            let bytes = format!("{OUTPUT}\r\ntest % ").into_bytes();
+            open_recording(cx, &fx, "agent shell", TabOwner::Agent, bytes, "terminal-log-nonce");
+            let reply = result(&call(cx, &fx, names::TERMINAL_READ, json!({"tab": "t1"})));
+            assert!(reply["output"].as_str().is_some_and(|text| text.contains(OUTPUT)), "{reply}");
+            let reply = result(&call(cx, &fx, names::TERMINAL_SCREEN, json!({"tab": "t1"})));
+            assert!(reply["lines"].as_str().is_some_and(|text| text.contains(OUTPUT)), "{reply}");
+            return;
+        }
+
+        // Capture both streams, including direct writes that bypass libtest's capture.
+        let module = module_path!().split_once("::").expect("test module path").1;
+        let child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", &format!("{module}::terminal_output_reaches_the_socket_without_being_logged"), "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the socket scenario in a test subprocess");
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(child.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+        assert!(!stdout.contains(OUTPUT) && !stderr.contains(OUTPUT), "terminal bytes reached a log: {stdout}\n{stderr}");
     }
 
     #[gpui::test]

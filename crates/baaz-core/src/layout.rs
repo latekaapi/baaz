@@ -1086,6 +1086,26 @@ pub fn right_kind(layout: &Layout) -> RightKind {
 mod tests {
     use super::*;
 
+    #[test]
+    fn saved_layout_keeps_browse_and_one_sidebar_state() {
+        for sidebar_open in [false, true] {
+            let layout = Layout { mode: Mode::Browse, sidebar_open, ..Layout::default() };
+            let value = serde_json::to_value(layout).expect("layout serializes");
+            assert_eq!(value["mode"], "browse");
+            assert_eq!(value["sidebarOpen"], sidebar_open);
+            assert!(value.get("modeMemory").is_none(), "both modes share one sidebar setting");
+            let decoded: Layout = serde_json::from_value(value).expect("saved layout loads");
+            assert_eq!(decoded.mode, Mode::Browse);
+            assert_eq!(decoded.sidebar_open, sidebar_open);
+        }
+
+        for value in [serde_json::json!({}), serde_json::json!({"mode": "unknown"})] {
+            let decoded: Layout = serde_json::from_value(value).expect("older or newer modes load");
+            assert_eq!(decoded.mode, Mode::Sessions);
+            assert!(decoded.sidebar_open);
+        }
+    }
+
     /// The maximised pane (owner 2026-11-28): it fills only while asked
     /// for, open, in Sessions, and every way out of those ends it.
     #[test]

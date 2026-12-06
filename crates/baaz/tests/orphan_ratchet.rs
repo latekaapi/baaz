@@ -27,13 +27,8 @@ fn declares(text: &str, name: &str, file: &str) -> bool {
     })
 }
 
-#[test]
-fn every_source_file_is_compiled() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/");
-    let mut files = Vec::new();
-    sources(crates, &mut files);
-    let files: Vec<(PathBuf, String)> = files.into_iter().map(|path| (path.clone(), std::fs::read_to_string(path).unwrap_or_default())).collect();
-    let orphans: Vec<String> = files
+fn orphans_in(crates: &Path, files: &[(PathBuf, String)]) -> Vec<String> {
+    files
         .iter()
         .filter(|(path, _)| path.components().any(|part| part.as_os_str() == "src") && path.parent().is_none_or(|dir| !dir.ends_with("bin")))
         .filter(|(path, _)| !["lib.rs", "main.rs", "mod.rs"].iter().any(|root| path.ends_with(root)))
@@ -43,7 +38,28 @@ fn every_source_file_is_compiled() {
             !files.iter().any(|(other, text)| (parents.contains(other) || text.contains(&format!("{file}\""))) && declares(text, &name, &file))
         })
         .map(|(path, _)| path.strip_prefix(crates).unwrap_or(path).display().to_string())
-        .collect();
+        .collect()
+}
+
+#[test]
+fn the_ratchet_detects_a_planted_orphan() {
+    let root = Path::new("crates");
+    let mut files = vec![
+        (root.join("sample/src/lib.rs"), "// mod sleeper;".to_owned()),
+        (root.join("sample/src/sleeper.rs"), "pub fn task() {}".to_owned()),
+    ];
+    assert_eq!(orphans_in(root, &files), ["sample/src/sleeper.rs"]);
+    files[0].1 = "mod sleeper;".to_owned();
+    assert!(orphans_in(root, &files).is_empty());
+}
+
+#[test]
+fn every_source_file_is_compiled() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/");
+    let mut files = Vec::new();
+    sources(crates, &mut files);
+    let files: Vec<(PathBuf, String)> = files.into_iter().map(|path| (path.clone(), std::fs::read_to_string(path).unwrap_or_default())).collect();
+    let orphans = orphans_in(crates, &files);
     assert!(files.len() > 200, "found {} files", files.len());
     assert!(orphans.is_empty(), "no module names these, so nothing in them runs: {orphans:?}");
     assert!(declares("mod tests;", "tests", "tests.rs") && !declares("// mod tests;", "tests", "tests.rs"));

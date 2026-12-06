@@ -658,3 +658,74 @@ fn a_sessions_old_pages_sleep_and_wake_for_a_tool(cx: &mut gpui::TestAppContext)
     let current = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_tabs.get("s-1").copied());
     assert_eq!(current, Some(last), "waking one is not opening it");
 }
+
+#[gpui::test]
+fn closing_the_last_find_tab_releases_its_shared_input(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("last-find-tab");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_signed_in(vc, &state.2);
+    let [first, second] = vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.set_mode(crate::layout::Mode::Browse, window, cx);
+        ["https://example.com/one", "https://example.com/two"].map(|url| {
+            h.step_tab_new(url, window, cx).expect("fixture tab opens");
+            h.open_browse_find(window, cx);
+            h.browser.read(cx).browse_centre_shown(cx).expect("the new tab is shown")
+        })
+    }));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.close_person_tab(first, window, cx);
+        let browser = h.browser.read(cx);
+        assert!(browser.find_strips.visible(Some(second)).is_some());
+        assert!(browser.browse_find.is_some() && browser.browse_find_sub.is_some(),
+            "the other tab still uses the input");
+    }));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.close_person_tab(second, window, cx);
+        let browser = h.browser.read(cx);
+        assert!(!browser.find_strips.any_open());
+        assert!(browser.browse_find.is_none(), "the last closed strip releases the input");
+        assert!(browser.browse_find_sub.is_none(), "the last closed strip releases the subscription");
+    }));
+    restore_state(state);
+}
+
+#[gpui::test]
+fn a_crashed_page_clears_find_before_it_claims_the_whole_rect(cx: &mut gpui::TestAppContext) {
+    use aui_webview::{FakeWebBackend, WebBackend, WebviewState};
+    let state = hermetic_state("crashed-find-strip");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_signed_in(vc, &state.2);
+    let url = "https://example.com/find";
+    let (id, page) = vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.set_mode(crate::layout::Mode::Browse, window, cx);
+        h.step_tab_new(url, window, cx).expect("fixture tab opens");
+        h.open_browse_find(window, cx);
+        h.occlude_pages(window, cx);
+        let browser = h.browser.read(cx);
+        let id = browser.browse_centre_shown(cx).expect("fixture tab is shown");
+        assert!(browser.find_strips.visible(Some(id)).is_some());
+        assert_ne!(browser.centre_page_rect, Some(h.page_covers(window, cx).centre_rect),
+            "an open find strip reserves part of the rect");
+        let mut backend = FakeWebBackend::new();
+        backend.navigate(url);
+        backend.script_find("sample", 1, 2, true);
+        backend.script_crashed("scripted renderer crash");
+        let page = cx.new(|cx| WebviewState::new(Box::new(backend), cx));
+        h.browser.update(cx, |browser, cx| browser.adopt_page(id, page.clone(), cx));
+        (id, page)
+    }));
+    vc.run_until_parked();
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        assert!(page.read(cx).crashed().is_some(), "the scripted crash arrived");
+        assert!(page.read(cx).find_state().is_some(), "the old find result still needs clearing");
+        let full_rect = h.page_covers(window, cx).centre_rect;
+        h.occlude_pages(window, cx);
+        let browser = h.browser.read(cx);
+        assert!(browser.find_strips.visible(Some(id)).is_none(), "the crash closes the strip");
+        assert!(page.read(cx).find_state().is_none(), "the crash clears the old find result");
+        assert_eq!(browser.centre_page_rect, Some(full_rect), "the same pass gives the crash page the full rect");
+    }));
+    restore_state(state);
+}

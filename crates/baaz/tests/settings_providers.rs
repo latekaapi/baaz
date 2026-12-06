@@ -30,20 +30,14 @@ fn pin(haystack: &str, needle: &str, what: &str) {
 /// Not installed (Codex). No baseline is generated here.
 #[test]
 fn probe_entry_covers_several_states_offline() {
-    let probe = read_repo("scripts/uiprobe.py");
-    for needle in [
-        "\"settings-providers\"",
-        "settings:providers",
-        "BAAZ_PROVIDER_STATUS_SCRIPT",
-        "\"provider\":\"muse\"",
-        "\"SignedIn\"",
-        "\"provider\":\"claude-code\"",
-        "\"auth\":\"SignedOut\"",
-        "\"provider\":\"codex\"",
-        "\"installed\":\"No\"",
-    ] {
-        pin(&probe, needle, "settings-providers entry");
-    }
+    let entry = &support::probe_entries()["settings-providers"];
+    assert_eq!(support::probe_steps("settings-providers"), "settings:providers");
+    let script = entry["env"]["BAAZ_PROVIDER_STATUS_SCRIPT"].as_str().expect("scripted provider statuses");
+    let rows: Vec<serde_json::Value> = serde_json::from_str(script).expect("status records are JSON");
+    let status = |provider| rows.iter().find(|row| row["provider"] == provider).expect("provider in fixture");
+    assert!(status("muse")["auth"].get("SignedIn").is_some());
+    assert_eq!(status("claude-code")["auth"], "SignedOut");
+    assert_eq!(status("codex")["installed"], "No");
 }
 
 /// The Settings page has a Providers section whose overview and sub-pages
@@ -124,25 +118,17 @@ fn providers_page_has_close_and_setup_row() {
 /// Data, Providers, one provider sub-page (Codex), Shortcuts and Archived.
 #[test]
 fn probe_entries_cover_every_settings_page() {
-    let probe = read_repo("scripts/uiprobe.py");
-    for needle in [
-        "\"settings-general\"",
-        "\"settings-git\"",
-        "\"settings-mcp\"",
-        "\"settings-data\"",
-        "\"settings-providers\"",
-        "\"settings-provider-codex\"",
-        "\"settings-shortcuts\"",
-        "\"settings-archived\"",
-        "settings:general",
-        "settings:git",
-        "settings:mcp",
-        "settings:data",
-        "settings:providers/codex",
-        "settings:shortcuts",
-        "settings:archived",
+    for (entry, settings) in [
+        ("settings-general", "settings:general"),
+        ("settings-git", "settings:git"),
+        ("settings-mcp", "settings:mcp"),
+        ("settings-data", "settings:data"),
+        ("settings-providers", "settings:providers"),
+        ("settings-provider-codex", "settings:providers/codex"),
+        ("settings-shortcuts", "settings:shortcuts"),
+        ("settings-archived", "settings:archived"),
     ] {
-        pin(&probe, needle, "settings probe entry");
+        assert!(support::probe_steps(entry).split(';').any(|step| step == settings), "{entry} needs {settings}");
     }
 }
 

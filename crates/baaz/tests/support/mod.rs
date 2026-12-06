@@ -1,6 +1,5 @@
-//! The source readers the wiring tests share: `mod support;` in a test
-//! file, then `use support::*;`. Each test binary compiles its own copy and
-//! uses only some of it.
+//! Source readers for wiring ratchets and access to the capture entry table.
+//! Each test binary compiles its own copy and uses only some of the helpers.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -64,10 +63,33 @@ pub fn core_browser_files() -> Vec<String> {
         .collect()
 }
 
-/// A file of the repository, from its root.
-pub fn repo_file(name: &str) -> String {
-    let path = manifest().join("../../").join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
+/// Load the capture adapter's entry table without running a capture.
+pub fn probe_entries() -> &'static serde_json::Value {
+    static ENTRIES: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        let probe = workspace_root().join("scripts/uiprobe.py");
+        let output = std::process::Command::new("python3")
+            .args(["-B", "-c", r#"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("uiprobe", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(json.dumps(module.ENTRIES))
+"#])
+            .arg(probe)
+            .output()
+            .expect("load the capture adapter");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice(&output.stdout).expect("capture entries are JSON")
+    })
+}
+
+pub fn probe_steps(entry: &str) -> &str {
+    let shot = probe_entries()[entry]["shot"].as_array().expect("entry has capture arguments");
+    shot.windows(2)
+        .find(|pair| pair[0] == "--steps")
+        .and_then(|pair| pair[1].as_str())
+        .unwrap_or_else(|| panic!("no steps for {entry}"))
 }
 
 /// The body of `fn name` inside `text`: from its declaration to the next

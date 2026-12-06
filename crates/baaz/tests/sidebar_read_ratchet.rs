@@ -20,11 +20,7 @@ fn body_of<'a>(text: &'a str, signature: &str, indent: &str) -> &'a str {
 #[test]
 fn a_window_reads_the_session_tables_front_once() {
     let list = src("src/session_list.rs");
-    let new = body_of(&list, "pub(crate) fn new() -> Self", "    ");
-    assert_eq!(new.matches("read_front()").count(), 1, "the list's maps come from one read");
-    for second in ["sessions::read()", "provider_sessions::read()"] {
-        assert!(!new.contains(second), "SessionList::new reads {second} as well");
-    }
+    assert_one_front_read(&list);
     let app = src("src/app.rs");
     let boot = body_of(&app, "pub fn new(args: Args, capture: CaptureToken", "    ");
     for second in ["sessions::read()", "provider_sessions::read()", "read_front()"] {
@@ -36,4 +32,18 @@ fn a_window_reads_the_session_tables_front_once() {
     let listing = src("../baaz-core/src/db/listing.rs");
     let both = body_of(&listing, "pub fn load_both(", "");
     assert_eq!(both.matches("prepare_cached(").count(), 1, "the Muse list and index facts are one query");
+}
+
+fn assert_one_front_read(list: &str) {
+    let new = body_of(list, "pub(crate) fn new() -> Self", "    ");
+    assert_eq!(new.matches("read_front()").count(), 1, "the list's maps come from one read");
+    for second in ["sessions::read()", "provider_sessions::read()"] {
+        assert!(!new.contains(second), "SessionList::new reads {second} as well");
+    }
+}
+
+#[test]
+#[should_panic(expected = "the list's maps come from one read")]
+fn the_ratchet_detects_a_planted_second_sidebar_read() {
+    assert_one_front_read("    pub(crate) fn new() -> Self {\n        read_front();\n        read_front()\n    }\n");
 }

@@ -39,30 +39,15 @@ fn cmd_t_in_browse_opens_a_blank_tab_with_the_field_focused() {
 /// The five probe entries with their exact steps.
 #[test]
 fn probe_entries_cover_toolbar_omnibox_newtab_and_session_chip() {
-    let probe = repo_file("scripts/uiprobe.py");
-    for entry in ["browse-toolbar", "browse-toolbar-dev", "browse-omnibox", "browse-newtab", "browse-from-session"] {
-        assert!(probe.contains(&format!("\"{entry}\":"),), "uiprobe has a {entry} entry");
+    assert_eq!(probe_steps("browse-toolbar"), "mode:browse;tab-new:https://example.com");
+    assert_eq!(probe_steps("browse-toolbar-dev"), "mode:browse;tab-new:http://localhost:5173/overview");
+    for (entry, step) in [
+        ("browse-omnibox", "omnibox:example"),
+        ("browse-newtab", "tab-new:about:blank"),
+        ("browse-from-session", "fixture-session:Fix ledger chart"),
+    ] {
+        assert!(probe_steps(entry).split(';').any(|item| item == step), "{entry} needs {step}");
     }
-    assert!(
-        probe.contains("\"--steps\", \"mode:browse;tab-new:https://example.com\""),
-        "browse-toolbar shows a secure page"
-    );
-    assert!(
-        probe.contains("\"--steps\", \"mode:browse;tab-new:http://localhost:5173/overview\""),
-        "browse-toolbar-dev shows a local page"
-    );
-    assert!(
-        probe.contains("omnibox:example"),
-        "browse-omnibox focuses the address and types"
-    );
-    assert!(
-        probe.contains("tab-new:about:blank"),
-        "browse-newtab renders the Baaz page"
-    );
-    assert!(
-        probe.contains("\"--steps\", \"fixture-session:Fix ledger chart\""),
-        "browse-from-session carries a pane tab into Browse"
-    );
 }
 
 /// `omnibox:<text>` and `fixture-session:<name>` are window verbs and are

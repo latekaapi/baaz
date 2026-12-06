@@ -16,3 +16,6 @@ aui-protocol = { workspace = true }
 crossbeam-channel = { workspace = true }
 provider-runtime = { workspace = true }
 uuid = { workspace = true }
+
+[dev-dependencies]
+mcp-bridge = { workspace = true }

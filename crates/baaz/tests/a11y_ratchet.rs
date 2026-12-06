@@ -80,6 +80,25 @@ fn has_text_label(window: &str) -> bool {
         || (window.contains("interactive(") && window.contains(".label("))
 }
 
+fn unlabeled_lines(text: &str) -> impl Iterator<Item = usize> + '_ {
+    let lines: Vec<&str> = text.lines().collect();
+    (0..lines.len()).filter_map(move |index| {
+        if !lines[index].contains(".on_click(") {
+            return None;
+        }
+        let start = index.saturating_sub(CHAIN_LINES);
+        let window = lines[start..=index].join("\n");
+        (!window.contains("accessibility_label") && !window.contains("aria_label") && !has_text_label(&window))
+            .then_some(index + 1)
+    })
+}
+
+#[test]
+fn the_ratchet_detects_a_planted_unlabelled_click() {
+    assert_eq!(unlabeled_lines("div()\n    .on_click(handler)").collect::<Vec<_>>(), [2]);
+    assert!(unlabeled_lines("div()\n    .aria_label(\"Open\")\n    .on_click(handler)").next().is_none());
+}
+
 fn unlabeled_clickables() -> Vec<String> {
     let root = source_root();
     let mut files = Vec::new();
@@ -88,22 +107,8 @@ fn unlabeled_clickables() -> Vec<String> {
     let mut hits = Vec::new();
     for path in files {
         let Ok(text) = fs::read_to_string(&path) else { continue };
-        let lines: Vec<&str> = text.lines().collect();
-        for (index, line) in lines.iter().enumerate() {
-            if !line.contains(".on_click(") {
-                continue;
-            }
-            let start = index.saturating_sub(CHAIN_LINES);
-            let window = lines[start..=index].join("\n");
-            if window.contains("accessibility_label")
-                || window.contains("aria_label")
-                || has_text_label(&window)
-            {
-                continue;
-            }
-            let rel = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-            hits.push(format!("{rel}:{}", index + 1));
-        }
+        let rel = path.strip_prefix(&root).unwrap_or(&path).display();
+        hits.extend(unlabeled_lines(&text).map(|line| format!("{rel}:{line}")));
     }
     hits
 }

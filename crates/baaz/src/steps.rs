@@ -1541,6 +1541,72 @@ mod tests {
         assert!(super::steps_need_a_session(&["right:files".into(), "draft:hello".into()]));
     }
 
+    #[gpui::test]
+    fn mode_window_steps_set_the_requested_mode_idempotently(cx: &mut gpui::TestAppContext) {
+        use crate::layout::{Layout, Mode};
+        let state = hermetic_state("mode-window-steps");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_harness(vc, &state.2);
+        let read_mode = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| Layout::get(cx).mode);
+        assert_eq!(read_mode(vc), Mode::Sessions);
+        for (step, expected) in [("mode:browse", Mode::Browse), ("mode:sessions", Mode::Sessions)] {
+            for _ in 0..2 {
+                vc.update(|window, cx| baaz.update(cx, |h, cx| super::window_step(h, step, window, cx)))
+                    .expect("a window verb").expect("a valid mode");
+                assert_eq!(read_mode(vc), expected, "{step} sets the mode on every call");
+            }
+        }
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn browse_window_steps_pin_and_open_the_selected_tabs_menu(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("browse-window-steps");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_signed_in(vc, &state.2);
+        vc.update(|window, cx| baaz.update(cx, |h, cx| {
+            for step in ["mode:browse", "tab-new:https://example.com/", "tab-pin:1", "tab-menu:1"] {
+                super::window_step(h, step, window, cx).expect("a window verb").expect(step);
+            }
+        }));
+        vc.update(|_, cx| {
+            let h = baaz.read(cx);
+            let browser = h.browser.read(cx);
+            let space = browser.browse_space();
+            let tab = browser.tabs.person_tabs(space.as_deref())[0];
+            assert!(tab.pinned, "the window pin verb changes the tab");
+            let menu = h.overlays.read(cx).stack.browse_menu().expect("the menu opens");
+            let aui::screens::sidebar::BrowseMenuTarget::Tab { id, pinned, .. } = &menu.target else {
+                panic!("the menu should belong to a tab");
+            };
+            assert_eq!(id.as_ref(), format!("tab-{}", tab.id.0));
+            assert!(*pinned, "the menu sees the updated pin");
+        });
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn the_toast_window_step_queues_the_title_and_body(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("toast-window-step");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_harness(vc, &state.2);
+        vc.update(|window, cx| baaz.update(cx, |h, cx| {
+            let invalid = super::window_step(h, "toast: |empty title", window, cx).expect("a window verb");
+            assert!(invalid.is_err());
+            super::window_step(h, "toast:Build done|See results", window, cx).expect("a window verb").unwrap();
+        }));
+        vc.update(|_, cx| {
+            let toasts = &baaz.read(cx).overlays.read(cx).toasts;
+            assert_eq!(toasts.len(), 1);
+            assert_eq!(toasts[0].title.as_ref(), "Build done");
+            assert_eq!(toasts[0].body.as_ref(), "See results");
+        });
+        restore_state(state);
+    }
+
     #[test]
     fn a_step_splits_at_its_first_colon_only() {
         assert_eq!(super::split("plan"), ("plan", ""));

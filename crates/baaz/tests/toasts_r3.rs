@@ -1,69 +1,9 @@
-//! Toasts in the corner stack (R3, moved by D4): the wiring contracts the
-//! unit tests cannot see.
-//!
-//! baaz is a binary, so this suite cannot drive its internals (the
-//! `corner_in_overlay` predicate is pinned by a `#[gpui::test]` beside it
-//! in `dialogs.rs`). What this
-//! suite pins is the shipped wiring, by *executing* the artifacts rather
-//! than reading their text where it matters: the probe module loads at
-//! runtime and its entry table — the data structure a probe run actually
-//! dispatches on — drives a `toast:` window step onto a Browse page. The
-//! placements (above the composer, in the corner window over the page)
-//! are pinned in source text like `browse_h5.rs`, since no headless run
-//! can show the corner window over a real Chromium page.
+//! Toast capture recipe, corner placement and queue presentation.
+//! The recipe runs the toast window step, whose dispatch is exercised in
+//! the app tests. The rendering and native-window placement are source pins.
 
 mod support;
 use support::*;
-use std::process::Command;
-
-/// The probe module's `ENTRIES` table, loaded at runtime and printed as
-/// JSON: the table `boot()` dispatches on, not the file's text.
-fn probe_entries() -> serde_json::Value {
-    let probe = workspace_root().join("scripts").join("uiprobe.py");
-    let loader = r#"
-import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("uiprobe", sys.argv[1])
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-print(json.dumps({"header": module.ENTRIES["toast-header"], "all": module.ENTRIES}))
-"#;
-    let output = Command::new("python3")
-        .arg("-c")
-        .arg(loader)
-        .arg(&probe)
-        .output()
-        .unwrap_or_else(|error| panic!("loading {}: {error}", probe.display()));
-    assert!(
-        output.status.success(),
-        "uiprobe.py loads: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("entries parse as JSON")
-}
-
-fn shot_steps(entry: &serde_json::Value) -> Vec<String> {
-    entry
-        .get("shot")
-        .and_then(|shot| shot.as_array())
-        .unwrap_or_else(|| panic!("entry has a shot list: {entry}"))
-        .iter()
-        .map(|arg| arg.as_str().unwrap_or_default().to_owned())
-        .collect()
-}
-
-/// The exact `--steps` payload an entry passes to baaz.
-fn steps_arg(entry: &serde_json::Value) -> String {
-    let args = shot_steps(entry);
-    let mut steps = String::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--steps" {
-            steps = args.next().cloned().unwrap_or_default();
-        }
-    }
-    assert!(!steps.is_empty(), "entry carries a --steps payload: {args:?}");
-    steps
-}
 
 /// The `toast-header` entry shows a toast over a live Browse page: it
 /// enters Browse, lands the scripted page (captures always run the fake
@@ -72,8 +12,7 @@ fn steps_arg(entry: &serde_json::Value) -> String {
 /// off the runtime table.
 #[test]
 fn probe_entry_shows_a_toast_over_the_browse_page() {
-    let entries = probe_entries();
-    let steps = steps_arg(&entries["header"]);
+    let steps = probe_steps("toast-header");
     let items: Vec<&str> = steps.split(';').collect();
     assert!(items.contains(&"mode:browse"), "the toast lands in Browse: {steps}");
     assert!(
@@ -87,16 +26,6 @@ fn probe_entry_shows_a_toast_over_the_browse_page() {
         .unwrap_or_else(|| panic!("toast: carries <title>|<body>: {toast}"));
     assert!(!title.trim().is_empty(), "the toast has a title: {toast}");
     assert!(!body.trim().is_empty(), "the toast has a body: {toast}");
-}
-
-/// `toast:` is a window verb with a doc-table row, so the probe entry's
-/// step dispatches (and the steps unit test's doc-sync covers the row
-/// from the other side).
-#[test]
-fn toast_is_a_documented_window_verb() {
-    let steps = source("steps.rs");
-    assert!(steps.contains(r#"verb: "toast""#), "toast: dispatches as a window verb");
-    assert!(steps.contains("`toast:<title>"), "toast: has its doc-table row");
 }
 
 /// D4 (docs/41 §2.11): the corner stack is the toasts' one home — the

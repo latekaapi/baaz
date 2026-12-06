@@ -62,11 +62,7 @@ fn the_window_sync_does_not_touch_the_sidebar() {
 fn the_sidebar_view_holds_no_root_handle() {
     let view = source("sidebar_view.rs");
     let code = production(&view);
-    for word in ["WeakEntity<Harness>", "Entity<Harness>", "use crate::app::", "baaz.update", "Harness::"] {
-        assert!(!code.contains(word), "sidebar_view.rs production code names `{word}`");
-    }
-    let pane = struct_body(&code, "pub(crate) struct SidebarPane {");
-    assert!(!pane.contains("Harness"), "the pane's fields name the root");
+    assert_pane_has_no_root(&code);
     assert!(
         code.contains("cx.subscribe(&list,") && code.contains("observe_global::<crate::layout::LayoutStore>"),
         "the pane subscribes to the session list and observes the layout global"
@@ -116,4 +112,19 @@ fn the_session_list_is_a_model_that_says_what_changed() {
         assert!(!fields.contains(&field), "Harness still holds `{field}`");
     }
     assert!(fields.contains(&"session_list") && fields.contains(&"sidebar_pane"), "the root holds the two handles");
+}
+
+fn assert_pane_has_no_root(code: &str) {
+    for word in ["WeakEntity<Harness>", "Entity<Harness>", "use crate::app::", "baaz.update", "Harness::"] {
+        assert!(!code.contains(word), "sidebar_view.rs production code names `{word}`");
+    }
+    let pane = struct_body(code, "pub(crate) struct SidebarPane {");
+    assert!(!pane.contains("Harness"), "the pane's fields name the root");
+}
+
+#[test]
+#[should_panic(expected = "production code names `WeakEntity<Harness>`")]
+fn the_ratchet_detects_a_planted_sidebar_root_handle() {
+    let code = production("pub(crate) struct SidebarPane {\n    root: WeakEntity<Harness>,\n}\n");
+    assert_pane_has_no_root(&code);
 }

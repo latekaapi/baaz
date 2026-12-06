@@ -1,22 +1,9 @@
-//! B2a-H2: the wiring contracts the unit tests cannot see.
-//!
-//! Like `tabs_h1b.rs`, this suite cannot boot the app (baaz is a
-//! binary), so it pins the wiring in source text: the `ToggleBrowseMode`
-//! action and its ⌥⌘B row, the claimed-key path that carries it while a
-//! page holds the keyboard, the `mode:` step verb and its doc row, the
-//! three probe entries, the switch row and slide in the sidebar, and the
-//! Browse centre visibility. Each assertion fails on the pre-H2 code.
+//! Browse mode's capture recipes and the remaining command, sidebar
+//! and centre-page wiring pins. The app tests drive the mode window step.
 
 mod support;
 use support::*;
 
-
-/// A file of the window-free core crate (`crates/baaz-core/src`, docs/82
-/// 4.11), where the model halves of these modules moved.
-fn core_source(name: &str) -> String {
-    let path = manifest().join("../baaz-core/src").join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
-}
 
 /// The action exists, is handled at the window root (so it fires while a
 /// native page holds the keyboard), and sits in the View menu with ⌥⌘B
@@ -59,46 +46,12 @@ fn browse_toggle_row_is_bound_claimed_and_categorised() {
     );
 }
 
-/// `mode:browse` / `mode:sessions` set idempotently (never toggle), are
-/// window verbs, and are documented — the doc test enforces the table,
-/// this pins the acceptance the captures rely on.
-#[test]
-fn mode_steps_set_idempotently_and_are_window_steps() {
-    let steps = source("steps.rs");
-    assert!(
-        steps.contains("WindowVerb { verb: \"mode\", run: |this, rest, window, cx| this.step_mode(rest, window, cx) }"),
-        "mode: is a window verb"
-    );
-    assert!(
-        steps.contains("Some(mode) => {\n                self.set_mode(mode, window, cx);"),
-        "the verb sets the parsed mode"
-    );
-    let app = source("app.rs");
-    assert!(
-        app.contains("if layout::Layout::get(cx).mode == mode {"),
-        "asking for the current mode sets nothing and never toggles"
-    );
-    assert!(
-        app.contains("pub(crate) fn toggle_browse_mode("),
-        "⌥⌘B toggles through the same setter"
-    );
-}
-
 /// The three probe entries with their exact steps.
 #[test]
 fn probe_entries_cover_both_modes() {
-    let probe = repo_file("scripts/uiprobe.py");
-    for entry in ["browse-empty", "browse-tabs", "sessions-switch"] {
-        assert!(probe.contains(&format!("\"{entry}\":"),), "uiprobe has a {entry} entry");
-    }
-    assert!(
-        probe.contains("\"--steps\", \"mode:browse\""),
-        "browse-empty enters Browse"
-    );
-    assert!(
-        probe.contains("\"--steps\", \"mode:browse;tab-new:https://www.wikipedia.org/;tab-new:https://docs.rs/\""),
-        "browse-tabs enters Browse over two person tabs"
-    );
+    assert_eq!(probe_steps("browse-empty"), "mode:browse");
+    assert_eq!(probe_steps("browse-tabs"),
+        "mode:browse;tab-new:https://www.wikipedia.org/;tab-new:https://docs.rs/");
 }
 
 /// The centre page is visible under the same covering rules in Browse,
@@ -128,17 +81,4 @@ fn browse_centre_has_its_own_visibility_and_bounds() {
         app.contains("aui_webview::webview_pane(\"browse-centre-page\""),
         "the centre renders the tab's page"
     );
-}
-
-/// The mode and the sidebar's one state persist in `layout.json`, the
-/// mode defaulting to sessions.
-#[test]
-fn mode_and_sidebar_persist_with_sessions_default() {
-    let layout = core_source("layout.rs");
-    assert!(
-        layout.contains("#[serde(rename = \"mode\", default, deserialize_with = \"crate::store::lenient\")]"),
-        "the mode persists, and an unknown stored mode falls back to the default"
-    );
-    assert!(layout.contains("#[serde(rename = \"sidebarOpen\", default"), "the sidebar's state persists");
-    assert!(!layout.contains("modeMemory\", default"), "no mode keeps a layout of its own");
 }

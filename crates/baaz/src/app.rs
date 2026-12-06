@@ -7701,6 +7701,62 @@ mod tests {
     }
 
     #[gpui::test]
+    fn browse_tab_actions_select_move_close_and_reopen(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        let state = hermetic_state("browse-tab-actions");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (baaz, vc) = cx.add_window_view(|window, cx| {
+            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+        });
+        sign_in(vc, &baaz);
+        vc.update(|window, cx| baaz.update(cx, |h, cx| {
+            h.set_mode(crate::layout::Mode::Browse, window, cx);
+            for n in 1..=9 {
+                h.step_tab_new(&format!("https://example.com/{n}"), window, cx).expect("fixture tab opens");
+            }
+        }));
+        vc.run_until_parked();
+
+        let order = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| {
+                let browser = baaz.read(cx).browser.read(cx);
+                browser.tabs.person_tabs(browser.browse_space().as_deref()).into_iter().map(|tab| tab.id).collect::<Vec<_>>()
+            })
+        };
+        let shown = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| baaz.read(cx).browser.read(cx).browse_centre_shown(cx))
+        };
+        let tabs = order(vc);
+        let actions: [Box<dyn gpui::Action>; 9] = [
+            Box::new(BrowseTab1), Box::new(BrowseTab2), Box::new(BrowseTab3),
+            Box::new(BrowseTab4), Box::new(BrowseTab5), Box::new(BrowseTab6),
+            Box::new(BrowseTab7), Box::new(BrowseTab8), Box::new(BrowseTabLast),
+        ];
+        let last = *tabs.last().expect("tabs are open");
+        for (action, expected) in actions.into_iter().zip(tabs[..8].iter().copied().chain([last])) {
+            vc.update(|window, cx| window.dispatch_action(action, cx));
+            assert_eq!(shown(vc), Some(expected), "the window action selects its slot");
+        }
+
+        vc.dispatch_action(MoveBrowseTabUp);
+        let mut moved = tabs.clone();
+        let len = moved.len();
+        moved.swap(len - 2, len - 1);
+        assert_eq!(order(vc), moved, "move up changes the display order");
+        assert_eq!(shown(vc), Some(last), "moving keeps the selected page");
+        vc.dispatch_action(MoveBrowseTabDown);
+        assert_eq!(order(vc), tabs, "move down puts the tab back");
+
+        vc.dispatch_action(CloseBrowseTab);
+        assert!(!order(vc).contains(&last), "close removes the selected tab");
+        assert_ne!(shown(vc), Some(last));
+        vc.dispatch_action(ReopenBrowseTab);
+        assert_eq!(order(vc), tabs, "reopen restores the closed tab's identity");
+        assert_eq!(shown(vc), Some(last));
+        restore_state(state);
+    }
+
+    #[gpui::test]
     fn menu_quit_leaves_shutdown_to_the_hook(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("menu-quit");
         cx.update(|cx| {

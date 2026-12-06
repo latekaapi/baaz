@@ -310,3 +310,10 @@ fn the_duties_follow_their_causes() {
         assert!(!app.contains(gone), "app.rs still has `{gone}`");
     }
 }
+
+#[test]
+fn the_ratchet_detects_a_planted_render_side_effect() {
+    let planted = "self.save_layout(cx);";
+    assert_eq!(offences(planted), ["save_layout"]);
+    assert!(offences("self.compose_sidebar(cx);").is_empty());
+}

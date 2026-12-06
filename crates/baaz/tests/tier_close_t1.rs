@@ -55,10 +55,7 @@ fn pty_drop_closes_master_first_and_never_blocks() {
 fn window_close_cleanup_never_waits() {
     let tier = read_core("tier.rs");
     assert!(tier.contains("pub fn cleanup_probes_for_close"), "the close-path cleanup exists");
-    let close = block_from(&tier, "pub fn cleanup_probes_for_close");
-    assert!(close.contains("kill_live_probes()"), "closing still signals live probes");
-    assert!(!close.contains("wait_for_probes_gone"), "closing never waits for probes");
-    assert!(!close.contains("sleep"), "nothing in the close path may sleep");
+    assert_close_does_not_wait(&tier);
     assert!(
         tier.contains("Nothing in the close path may sleep"),
         "the no-sleep rule is documented at the hook"
@@ -114,4 +111,17 @@ fn close_window_action_routes_to_the_no_wait_path() {
     let hide = block_from(&app, "pub(crate) fn hide_window(");
     assert!(hide.contains("cleanup_probes_for_close()"), "⌘W runs the close-path signal");
     assert!(!hide.contains("cleanup_probes();"), "⌘W never runs the waiting cleanup");
+}
+
+fn assert_close_does_not_wait(tier: &str) {
+    let close = block_from(tier, "pub fn cleanup_probes_for_close");
+    assert!(close.contains("kill_live_probes()"), "closing still signals live probes");
+    assert!(!close.contains("wait_for_probes_gone"), "closing never waits for probes");
+    assert!(!close.contains("sleep"), "nothing in the close path may sleep");
+}
+
+#[test]
+#[should_panic(expected = "closing never waits for probes")]
+fn the_ratchet_detects_a_planted_wait_in_close() {
+    assert_close_does_not_wait("pub fn cleanup_probes_for_close() {\n    kill_live_probes();\n    wait_for_probes_gone();\n}\n");
 }

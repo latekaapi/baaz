@@ -117,11 +117,5 @@ fn skills_page_fills_the_remainder_and_stretches_its_list() {
 /// offline, on the fixture catalog.
 #[test]
 fn uiprobe_covers_the_skills_page_with_the_dock_open() {
-    let path = manifest().join("../../scripts/uiprobe.py");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("probe reads: {}", path.display()));
-    assert!(text.contains("\"skills-dock\""), "uiprobe must keep the dock-open Skills entry");
-    assert!(
-        text.contains("project:.;skills:page;terminal-dock:terminal"),
-        "the entry must adopt a project (the dock needs a root), open the page, then the dock"
-    );
+    assert_eq!(probe_steps("skills-dock"), "project:.;skills:page;terminal-dock:terminal");
 }
