@@ -541,7 +541,7 @@ fn peak_rss_bytes() -> u64 {
 
 /// The git short hash of this checkout, for the JSON row.
 fn git_hash() -> String {
-    std::process::Command::new("git")
+    provider::env_path::tool("git")
         .args(["rev-parse", "--short", "HEAD"])
         .output()
         .ok()

@@ -232,7 +232,7 @@ fn clone(url: &str, reference: Option<&str>, to: &Path) -> Result<(), String> {
         return Err(format!("{} Adding a skill from a link needs it.", provider::env_path::GIT_MISSING));
     }
     let mut command = provider::env_path::tool("git");
-    command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", "-c", "protocol.ext.allow=never", "clone", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules"]);
+    command.args(["-c", "core.symlinks=false", "clone", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules"]);
     if let Some(reference) = reference {
         command.args(["--branch", reference]);
     }

@@ -70,6 +70,24 @@ static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
 /// stand-in would put its "install the command line tools" window up on
 /// every read (F-378, [`git_missing`]).
 pub fn tool(name: &str) -> std::process::Command {
+    if name == "git" {
+        let mut command = git_for_user_commit();
+        command.args(["-c", "core.hooksPath=/dev/null"]);
+        command
+    } else {
+        tool_command(name)
+    }
+}
+
+/// The explicit Commit and Amend actions run the person's hooks. They
+/// still have no pager, filesystem monitor, or external transport helper.
+pub fn git_for_user_commit() -> std::process::Command {
+    let mut command = tool_command("git");
+    command.args(["--no-pager", "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"]);
+    command
+}
+
+fn tool_command(name: &str) -> std::process::Command {
     if name == "git" && git_missing() {
         let mut command = std::process::Command::new("/bin/sh");
         // What the caller adds after this is the script's own arguments,

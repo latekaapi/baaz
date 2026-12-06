@@ -923,7 +923,7 @@ impl RightPane {
                     let own = facts.own_files(&r, edits, &cache);
                     let paths = agents_paths(&tree.files, &own, &r, &ticks, &named)?;
                     let left: Vec<String> = tree.files.iter().map(|file| file.path.clone()).filter(|path| !paths.contains(path)).take(50).collect();
-                    Ok((git_ops::commit_paths(&r, &words, &paths), paths, left, tree.branch))
+                    Ok((git_ops::commit_agent_paths(&r, &words, &paths), paths, left, tree.branch))
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {

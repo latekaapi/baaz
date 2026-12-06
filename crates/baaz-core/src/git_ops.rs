@@ -159,6 +159,10 @@ pub fn spawn_with_env(
     if program == "git" {
         command.arg("--no-optional-locks");
     }
+    spawn_command(command, root, args, stdin, merge_stderr)
+}
+
+fn spawn_command(mut command: std::process::Command, root: &Path, args: &[&str], stdin: Option<&str>, merge_stderr: bool) -> Option<Job> {
     command
         .current_dir(root)
         .args(args)
@@ -485,12 +489,28 @@ pub enum CommitOutcome {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitHooks {
+    User,
+    Disabled,
+}
+
+impl CommitHooks {
+    fn run(self, root: &Path, args: &[&str], stdin: Option<&str>, deadline: Instant) -> Option<Finished> {
+        let mut command = match self {
+            Self::User => provider::env_path::git_for_user_commit(),
+            Self::Disabled => provider::env_path::tool("git"),
+        };
+        command.arg("--no-optional-locks");
+        spawn_command(command, root, args, stdin, true)?.finish(deadline)
+    }
+}
+
 /// Whether the repository runs a hook that can refuse a commit.
 fn has_commit_hook(root: &Path) -> bool {
     let deadline = Instant::now() + READ_TIMEOUT;
     ["hooks/pre-commit", "hooks/commit-msg"].iter().any(|hook| {
-        git_read(root, &["rev-parse", "--git-path", hook])
-            .and_then(|j| j.finish(deadline))
+        CommitHooks::User.run(root, &["rev-parse", "--git-path", hook], None, deadline)
             .filter(|f| f.ok)
             .map(|f| root.join(f.text.trim()))
             .is_some_and(|p| p.is_file())
@@ -503,6 +523,15 @@ fn has_commit_hook(root: &Path) -> bool {
 /// never anything else in the working tree or the index (docs/81 F E3).
 /// Blocking: run it off the UI thread.
 pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcome {
+    commit_paths_with(root, message, paths, CommitHooks::User)
+}
+
+/// Commit for an agent, without invoking repository hooks.
+pub fn commit_agent_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcome {
+    commit_paths_with(root, message, paths, CommitHooks::Disabled)
+}
+
+fn commit_paths_with(root: &Path, message: &str, paths: &[String], hooks: CommitHooks) -> CommitOutcome {
     if paths.is_empty() {
         return CommitOutcome::Failed("Nothing to commit under this heading.".into());
     }
@@ -512,7 +541,7 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutco
     };
     let add_args = with_paths(&["add", "-A"]);
     let add_args: Vec<&str> = add_args.iter().map(String::as_str).collect();
-    let Some(add) = spawn("git", root, &add_args, None, true).and_then(|j| j.finish(deadline)) else {
+    let Some(add) = hooks.run(root, &add_args, None, deadline) else {
         return CommitOutcome::Failed("git add timed out".into());
     };
     if !add.ok {
@@ -520,13 +549,13 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutco
     }
     let commit_args = with_paths(&["commit", "-F", "-"]);
     let commit_args: Vec<&str> = commit_args.iter().map(String::as_str).collect();
-    let Some(out) = spawn("git", root, &commit_args, Some(message), true).and_then(|j| j.finish(deadline)) else {
+    let Some(out) = hooks.run(root, &commit_args, Some(message), deadline) else {
         return CommitOutcome::Failed("The commit timed out.".into());
     };
     if out.ok {
         return CommitOutcome::Done;
     }
-    if has_commit_hook(root) && !out.text.contains("nothing to commit") {
+    if hooks == CommitHooks::User && has_commit_hook(root) && !out.text.contains("nothing to commit") {
         return CommitOutcome::HookFailed(out.text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect());
     }
     CommitOutcome::Failed(first_line(&out.text))
@@ -625,7 +654,7 @@ pub fn amend_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcom
     let deadline = Instant::now() + WRITE_TIMEOUT;
     if !paths.is_empty() {
         let add_args: Vec<&str> = ["add", "-A", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
-        let Some(add) = spawn("git", root, &add_args, None, true).and_then(|j| j.finish(deadline)) else {
+        let Some(add) = CommitHooks::User.run(root, &add_args, None, deadline) else {
             return CommitOutcome::Failed("git add timed out".into());
         };
         if !add.ok {
@@ -633,7 +662,7 @@ pub fn amend_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcom
         }
     }
     let args: Vec<&str> = ["commit", "--amend", "--only", "-F", "-", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
-    let Some(out) = spawn("git", root, &args, Some(message), true).and_then(|j| j.finish(deadline)) else {
+    let Some(out) = CommitHooks::User.run(root, &args, Some(message), deadline) else {
         return CommitOutcome::Failed("The commit timed out.".into());
     };
     if out.ok {
@@ -1376,6 +1405,33 @@ mod tests {
         assert!(left.contains(&"staged.txt".to_owned()), "{left:?}");
         assert!(!left.iter().any(|p| set.contains(p)), "the set went in: {left:?}");
         assert_eq!(commit_paths(root, "x", &[]), CommitOutcome::Failed("Nothing to commit under this heading.".into()));
+    }
+
+    #[test]
+    fn background_git_disables_repository_programs() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let repo = scratch_repo();
+        let root = repo.path();
+        let hooks = root.join(".git/test-hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let probe = hooks.join("post-index-change");
+        std::fs::write(&probe, "#!/bin/sh\n: > .git/program-ran\n").unwrap();
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        git_in(root, &["config", "core.hooksPath", hooks.to_str().unwrap()]);
+        git_in(root, &["config", "core.fsmonitor", probe.to_str().unwrap()]);
+        git_in(root, &["config", "core.pager", probe.to_str().unwrap()]);
+        let background = |args: &[&str]| {
+            let result = spawn("git", root, args, None, true).unwrap().finish(Instant::now() + READ_TIMEOUT).unwrap();
+            assert!(result.ok, "git {args:?}: {}", result.text);
+            result.text.trim().to_owned()
+        };
+        assert_eq!(background(&["config", "--get", "core.fsmonitor"]), "false");
+        assert_eq!(background(&["var", "GIT_PAGER"]), "cat");
+        std::fs::write(root.join("a.txt"), "new contents\n").unwrap();
+        background(&["status", "--porcelain"]);
+        background(&["add", "--", "a.txt"]);
+        assert_eq!(commit_agent_paths(root, "agent edit", &["a.txt".into()]), CommitOutcome::Done);
+        assert!(!root.join(".git/program-ran").exists());
     }
 
     #[test]
