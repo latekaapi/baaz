@@ -15,18 +15,17 @@ use support::*;
 
 
 /// The shared find input lives while any strip stands open: the page
-/// reconcile drops it (and its subscription) once the closed-tab retain leaves
-/// none — the same hand-over `close_browse_find` does for Done/Esc, so a
-/// closed tab never strands a reader-less input.
+/// release drops it and its subscription when the departing page took the
+/// last strip, just as `close_browse_find` does for Done/Esc.
 #[test]
 fn shared_find_input_drops_when_no_strip_stands_open() {
-    let browser = browser_source();
-    let sync = fn_body(&browser, "reconcile_pages");
-    let retain = sync.find("find_strips.retain(&live)").expect("closed tabs drop their strips");
+    let browser = source("browser/sync.rs");
+    let sync = fn_body(&browser, "forget_live_page");
+    let remove = sync.find("find_strips.remove(id)").expect("released pages drop their strips");
     let drop = sync.find("browse_find = None").expect("the input drops with the last strip");
-    assert!(drop > retain, "the drop follows the retain");
+    assert!(drop > remove, "the input drops after the strip is removed");
     let guard = sync.find("find_strips.any_open()").expect("the input lives while any strip is open");
-    assert!(guard > retain && guard < drop, "aliveness is checked between retain and drop");
+    assert!(guard > remove && guard < drop, "aliveness is checked between removal and drop");
     let unsub = sync.find("browse_find_sub = None").expect("the subscription drops too");
     assert!(unsub > drop, "the subscription drops with the input");
 }

@@ -317,7 +317,6 @@ impl BrowserView {
     /// last zoom across navigations, so a site with none must be put back).
     /// Once per arrival: within a site the person's own zoom stands.
     pub(super) fn zoom_new_sites(&mut self, live: &[(TabId, String, String, Option<String>)], cx: &mut Context<Self>) {
-        self.zoomed_for.retain(|id, _| live.iter().any(|(live, ..)| live == id));
         for (id, url, _, _) in live {
             let Some(origin) = baaz_browser_core::sites::origin_of(url) else {
                 continue;

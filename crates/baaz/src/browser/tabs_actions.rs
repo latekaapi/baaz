@@ -424,13 +424,7 @@ impl Harness {
             .active_of(&tab.owner, tab.space.as_deref())
             == Some(id);
         let next = self.browser.update(cx, |browser, _| browser.tabs.close(id));
-        self.browser.update(cx, |browser, _| browser.states.remove(&id));
-        // The agent tools' registry holds every tab's page (R2's `tab`
-        // argument, R3's grants). Left there, a tab the person closed (⌘W,
-        // ✕) kept its page alive: the page parks its native view only when
-        // dropped, so the closed page stayed on screen over the next tab and
-        // read as a frozen window (owner, 9 Nov). Whoever closes, it goes.
-        self.terminal_service.unregister_tab_page(id.0);
+        self.release_page(id, cx);
         // Its browser chat ends with its last tab (owner 2026-11-29).
         self.release_tab_chat(id, cx);
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
@@ -450,20 +444,8 @@ impl Harness {
         if !was_active {
             return;
         }
-        match next {
-            Some(next) => {
-                self.ensure_tab_page(key, next, window, cx);
-            }
-            None => {
-                self.browser.update(cx, |browser, _| browser.agent_tabs.remove(key));
-                self.terminal_service.unregister_browser(key);
-                if let Owner::Session(session) = tab.owner {
-                    if session != key {
-                        self.browser.update(cx, |browser, _| browser.agent_tabs.remove(&session));
-                        self.terminal_service.unregister_browser(&session);
-                    }
-                }
-            }
+        if let Some(next) = next {
+            self.ensure_tab_page(key, next, window, cx);
         }
     }
 

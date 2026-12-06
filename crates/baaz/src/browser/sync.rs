@@ -137,15 +137,28 @@ impl Harness {
         centre: Option<TabId>,
         cx: &mut Context<Self>,
     ) {
-        let (dropped, stale) = self.browser.update(cx, |browser, cx| browser.discard_hidden_pages(force, shown, centre, cx));
-        for id in &dropped {
-            // The tools' registry would keep the discarded page alive (and
-            // on screen, and uncollected) — see `close_tab`.
-            self.terminal_service.unregister_tab_page(id.0);
+        let dropped = self.browser.read(cx).hidden_pages_to_discard(force, shown, centre, cx);
+        for id in dropped {
+            self.release_page(id, cx);
         }
-        for key in stale {
-            self.terminal_service.unregister_browser(&key);
+    }
+
+    /// Release a live page and its tool registrations. The caller owns the
+    /// tab's lifetime and may leave its address to rebuild later.
+    pub(super) fn release_page(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let page = self.browser.update(cx, |browser, _| browser.forget_live_page(id));
+        self.terminal_service.unregister_tab_page(id.0, page.as_ref());
+    }
+
+    pub(crate) fn forget_browser_sessions(&mut self, sessions: &[String], drop_tabs: bool, cx: &mut Context<Self>) {
+        let tabs: Vec<TabId> = self.browser.read(cx).tabs.tabs.iter()
+            .filter(|tab| matches!(&tab.owner, Owner::Session(id) if sessions.contains(id)))
+            .map(|tab| tab.id)
+            .collect();
+        for &id in &tabs {
+            self.release_page(id, cx);
         }
+        self.browser.update(cx, |browser, cx| browser.forget_sessions(sessions, &tabs, drop_tabs, cx));
     }
 
     /// F-273: keep at most [`LIVE_SESSION_PAGES`] of the sessions' own pages
@@ -173,12 +186,8 @@ impl Harness {
             idle.truncate(live.saturating_sub(LIVE_SESSION_PAGES));
             idle.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
         };
-        if dropped.is_empty() {
-            return;
-        }
-        self.browser.update(cx, |browser, _| browser.drop_pages(&dropped));
-        for id in &dropped {
-            self.terminal_service.unregister_tab_page(id.0);
+        for id in dropped {
+            self.release_page(id, cx);
         }
     }
 
@@ -356,9 +365,6 @@ impl BrowserView {
         if !self.tabs_loaded {
             return;
         }
-        let states = &self.states;
-        self.page_watch.retain(|id, _| states.contains_key(id));
-        self.page_signins.retain(|id, _| states.contains_key(id));
         // Live pages report into their tabs — debounced to actual changes,
         // never one write per poll.
         let live: Vec<(TabId, String, String, Option<String>)> = self
@@ -384,22 +390,13 @@ impl BrowserView {
         self.record_history(&live, cx);
         self.zoom_new_sites(&live, cx);
         // B2a-H5: popups become tabs (foreground ones select, so the centre
-        // follows), downloads stamp their start for the popover's
-        // estimates, and closed tabs drop their find strips.
+        // follows) and downloads stamp their start for the popover's
+        // estimates.
         if self.drain_browse_popups(cx) {
             tabs_dirty = true;
         }
         self.prune_split();
         self.stamp_browse_downloads(cx);
-        let live: HashSet<TabId> = self.tabs.tabs.iter().map(|tab| tab.id).collect();
-        self.find_strips.retain(&live);
-        // A closed tab drops its strip above: with none standing open the
-        // shared input has no reader, so it drops too — the same hand-over
-        // `close_browse_find` does for Done/Esc.
-        if !self.find_strips.any_open() {
-            self.browse_find = None;
-            self.browse_find_sub = None;
-        }
         // Asks with a kept answer answer themselves; background asks mark
         // their rows while in Browse.
         let in_browse = crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse;
@@ -438,7 +435,6 @@ impl BrowserView {
     fn adblock_cosmetics(&mut self, live: &[(TabId, String, String, Option<String>)], cx: &mut Context<Self>) {
         const SECOND_PASS: std::time::Duration = std::time::Duration::from_millis(2_500);
         let now = std::time::Instant::now();
-        self.cosmetic_pass.retain(|id, _| live.iter().any(|(tab, ..)| tab == id));
         for (id, url, ..) in live {
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 continue;
@@ -503,7 +499,6 @@ impl BrowserView {
         if changed {
             self.data.read(cx).history_changed();
         }
-        self.recorder.retain(|id| live.iter().any(|(tab, ..)| *tab == id));
         for (id, url, title) in want {
             let Some(state) = self.states.get(&id).cloned() else { continue };
             let request = self.next_text_read;
@@ -526,13 +521,13 @@ impl BrowserView {
                 let waiting = self.text_reads.values().any(|(tab, _, _)| *tab == id)
                     || self.cosmetic_reads.values().any(|(tab, _)| *tab == id)
                     || self.selection_reads.values().any(|tab| *tab == id)
-                    || !self.cosmetic_injects.is_empty();
+                    || self.cosmetic_injects.values().any(|tab| *tab == id);
                 if !waiting {
                     continue;
                 }
                 let answers = state.update(cx, |state, _| state.take_eval_results());
                 for (request, answer) in answers {
-                    if self.cosmetic_injects.remove(&request) {
+                    if self.cosmetic_injects.remove(&request).is_some() {
                         continue;
                     }
                     if let Some(tab) = self.selection_reads.remove(&request) {
@@ -543,7 +538,7 @@ impl BrowserView {
                     }
                     if let Some((tab, url)) = self.cosmetic_reads.remove(&request) {
                         if tab == id {
-                            self.land_cosmetic_scan(&state, &url, answer, cx);
+                            self.land_cosmetic_scan(id, &state, &url, answer, cx);
                         }
                         continue;
                     }
@@ -578,7 +573,7 @@ impl BrowserView {
     }
 
     /// A scan answered: install the stylesheet its classes and ids earn.
-    pub(super) fn land_cosmetic_scan(&mut self, state: &Entity<WebviewState>, url: &str, answer: Result<String, String>, cx: &mut gpui::App) {
+    fn land_cosmetic_scan(&mut self, id: TabId, state: &Entity<WebviewState>, url: &str, answer: Result<String, String>, cx: &mut gpui::App) {
         let Ok(text) = answer else { return };
         // The script returns a JSON string; the channel may wrap it once more.
         let text: String = serde_json::from_str(&text).unwrap_or(text);
@@ -594,37 +589,43 @@ impl BrowserView {
         crate::baaz_log!("adblock: hiding {} ad boxes' rules on {}", css.lines().count(), crate::log::log_url(url));
         let request = self.next_text_read;
         self.next_text_read += 1;
-        self.cosmetic_injects.insert(request);
+        self.cosmetic_injects.insert(request, id);
         let js = adblock::inject_js(&css);
         state.update(cx, |state, _| state.eval_with_result(request, &js));
     }
 
-    /// Let these tabs' pages go; the tabs stay.
-    fn drop_pages(&mut self, ids: &[TabId]) {
-        for id in ids {
-            self.states.remove(id);
-            self.page_watch.remove(id);
-            self.page_signins.remove(id);
+    /// Remove what belongs to the live page. Its tab, chat binding and
+    /// position in Browse can survive a release and follow the next page.
+    fn forget_live_page(&mut self, id: TabId) -> Option<Entity<WebviewState>> {
+        self.page_watch.remove(&id);
+        self.page_signins.remove(&id);
+        self.agent_tabs.retain(|_, tab| *tab != id);
+        self.find_strips.remove(id);
+        if !self.find_strips.any_open() {
+            self.browse_find = None;
+            self.browse_find_sub = None;
         }
+        self.zoomed_for.remove(&id);
+        self.selections.remove(&id);
+        self.text_reads.retain(|_, (tab, ..)| *tab != id);
+        self.selection_reads.retain(|_, tab| *tab != id);
+        self.cosmetic_reads.retain(|_, (tab, _)| *tab != id);
+        self.cosmetic_injects.retain(|_, tab| *tab != id);
+        self.cosmetic_pass.remove(&id);
+        self.download_started.retain(|(tab, _), _| *tab != id);
+        self.download_reported.retain(|(tab, _)| *tab != id);
+        self.recorder.retain(|tab| tab != id);
+        if self.dwell_armed.as_ref().is_some_and(|(tab, _)| *tab == id) {
+            self.dwell_armed = None;
+        }
+        self.states.remove(&id)
     }
 
-    /// Let go of what the browser keeps for `sessions` (they left the
-    /// list): their tabs' pages and what is kept by page, the agent's
-    /// current tab, the tab Browse shows of theirs, a browser chat's pages,
-    /// hand-off and tab bindings, the parcels waiting for them, and the
-    /// Done timers. With `drop_tabs` (a delete) their tabs go too, open and
-    /// recently closed, and the model is saved; otherwise the tabs stay for
-    /// Undo and a reopen, and Browse hides a put-away session's folder.
-    /// Answers the tabs whose pages went, for the agent tools.
-    pub(crate) fn forget_sessions(&mut self, sessions: &[String], drop_tabs: bool, cx: &mut Context<Self>) -> Vec<TabId> {
-        let theirs = |owner: &super::Owner| matches!(owner, super::Owner::Session(id) if sessions.contains(id));
-        let tabs: Vec<TabId> = self.tabs.tabs.iter().filter(|tab| theirs(&tab.owner)).map(|tab| tab.id).collect();
-        self.drop_pages(&tabs);
-        for tab in &tabs {
-            self.zoomed_for.remove(tab);
-            self.selections.remove(tab);
-        }
-        self.agent_tabs.retain(|key, tab| !sessions.contains(key) && !tabs.contains(tab));
+    /// Clear session membership after releasing the sessions' pages.
+    /// Deleting also removes their open and recently closed tabs; putting
+    /// away keeps those tabs for Undo or reopening.
+    fn forget_sessions(&mut self, sessions: &[String], tabs: &[TabId], drop_tabs: bool, cx: &mut Context<Self>) {
+        self.agent_tabs.retain(|key, _| !sessions.contains(key));
         if self.browse_session_tab.is_some_and(|tab| tabs.contains(&tab)) {
             self.browse_session_tab = None;
         }
@@ -647,7 +648,6 @@ impl BrowserView {
             }
         }
         cx.notify();
-        tabs
     }
 
     /// A provisional id `old` became the provider's own, `new`: its tabs
@@ -680,30 +680,16 @@ impl BrowserView {
         self.rekey_parcels(old, new);
     }
 
-    /// Drop hidden pages idle past the timeout (or all hidden pages when
-    /// `force`), sparing the shown tabs, audible and pinned pages and the
-    /// agent's tabs (see [`Harness::discard_hidden_tabs`]). Answers the
-    /// dropped tabs and the agent keys whose registration died with them.
-    pub(super) fn discard_hidden_pages(
-        &mut self,
-        force: bool,
-        shown: Option<TabId>,
-        centre: Option<TabId>,
-        cx: &mut gpui::App,
-    ) -> (Vec<TabId>, Vec<String>) {
+    /// Find hidden pages idle past the timeout (or all hidden pages when
+    /// `force`), sparing shown tabs, audible and pinned pages and the
+    /// agents' current tabs.
+    fn hidden_pages_to_discard(&self, force: bool, shown: Option<TabId>, centre: Option<TabId>, cx: &gpui::App) -> Vec<TabId> {
         let now = tabs::now_ms();
         let agent: HashSet<TabId> = self.agent_tabs.values().copied().collect();
-        let live: Vec<(TabId, bool, bool)> = self
-            .states
-            .iter()
-            .map(|(id, state)| {
-                let page = state.read(cx);
-                let tab = self.tabs.get(*id);
-                (*id, page.audible(), tab.is_some_and(|tab| tab.pinned))
-            })
-            .collect();
         let mut dropped = Vec::new();
-        for (id, audible, pinned) in live {
+        for (&id, state) in &self.states {
+            let audible = state.read(cx).audible();
+            let pinned = self.tabs.get(id).is_some_and(|tab| tab.pinned);
             if Some(id) == shown || Some(id) == centre || audible || pinned || agent.contains(&id) {
                 continue;
             }
@@ -715,16 +701,7 @@ impl BrowserView {
                 dropped.push(id);
             }
         }
-        self.drop_pages(&dropped);
-        // A discarded page can never stay registered with the agent tools:
-        // agent tabs are spared above, so this fires only if that ever
-        // stops holding — and then the registration dies with the page.
-        let gone: HashSet<TabId> = dropped.iter().copied().collect();
-        let stale: Vec<String> = self.agent_tabs.iter().filter(|(_, id)| gone.contains(id)).map(|(key, _)| key.clone()).collect();
-        for key in &stale {
-            self.agent_tabs.remove(key);
-        }
-        (dropped, stale)
+        dropped
     }
 
     /// Arm the discard sweep for the next hidden page to come due: no page
@@ -767,5 +744,96 @@ impl BrowserView {
                 cx.emit(BrowserEvent::DoneTasksDue);
             });
         }));
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use super::*;
+    use crate::test_support::{boot_harness, hermetic_state, restore_state};
+    use baaz_browser_core::signins::SignIns;
+
+    #[gpui::test]
+    fn page_release_clears_the_live_maps_by_each_route(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let state = hermetic_state("page-release");
+        let vc = cx.add_empty_window();
+        let harness = boot_harness(vc, &state.2);
+        let mut leaks = Vec::new();
+        for route in ["close", "sign-ins", "discard", "sleep"] {
+            vc.update(|window, cx| harness.update(cx, |h, cx| {
+                h.ensure_tabs_loaded(cx);
+                let id = h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Session(route.into()), BLANK, None));
+                let page = h.ensure_tab_page(route, id, window, cx);
+                h.terminal_service.grant_tab(route, id.0, page.clone(), true);
+                h.terminal_service.script_driving(route, &page, "working", (1.0, 1.0));
+                h.browser.update(cx, |b, cx| {
+                    let writer = b.data.read(cx).writer();
+                    b.recorder.observe(&writer, id, true, "https://example.com", "Example", false, 0);
+                    b.dwell_armed = Some((id, "https://example.com".into()));
+                    b.page_signins.insert(id, SignIns::Browse);
+                    b.find_strips.for_tab(id).open();
+                    b.zoomed_for.insert(id, "example.com".into());
+                    b.selections.insert(id, "selection".into());
+                    b.text_reads.insert(1, (id, BLANK.into(), String::new()));
+                    b.selection_reads.insert(2, id);
+                    b.cosmetic_reads.insert(3, (id, BLANK.into()));
+                    b.cosmetic_injects.insert(4, id);
+                    b.cosmetic_pass.insert(id, (BLANK.into(), 1, std::time::Instant::now()));
+                    b.download_started.insert((id, 7), 1);
+                    b.download_reported.insert((id, 7));
+                    if matches!(route, "discard" | "sleep") {
+                        b.agent_tabs.remove(route);
+                    }
+                });
+
+                match route {
+                    "close" => h.close_tab(route, id, window, cx),
+                    "sign-ins" => assert!(h.settle_page_signins(id, cx)),
+                    "discard" => h.discard_hidden_tabs(true, None, None, cx),
+                    "sleep" => {
+                        for n in 0..LIVE_SESSION_PAGES {
+                            let key = format!("filler-{n}");
+                            let other = h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Session(key.clone()), BLANK, None));
+                            h.ensure_tab_page(&key, other, window, cx);
+                        }
+                        h.sleep_old_session_pages(cx);
+                    }
+                    _ => unreachable!(),
+                }
+
+                let b = h.browser.read(cx);
+                for (map, retained) in [
+                    ("states", b.states.contains_key(&id)),
+                    ("page_watch", b.page_watch.contains_key(&id)),
+                    ("page_signins", b.page_signins.contains_key(&id)),
+                    ("agent_tabs", b.agent_tabs.values().any(|tab| *tab == id)),
+                    ("find_strips", b.find_strips.visible(Some(id)).is_some()),
+                    ("zoomed_for", b.zoomed_for.contains_key(&id)),
+                    ("selections", b.selections.contains_key(&id)),
+                    ("text_reads", b.text_reads.values().any(|(tab, ..)| *tab == id)),
+                    ("selection_reads", b.selection_reads.values().any(|tab| *tab == id)),
+                    ("cosmetic_reads", b.cosmetic_reads.values().any(|(tab, _)| *tab == id)),
+                    ("cosmetic_injects", b.cosmetic_injects.values().any(|tab| *tab == id)),
+                    ("cosmetic_pass", b.cosmetic_pass.contains_key(&id)),
+                    ("download_started", b.download_started.contains_key(&(id, 7))),
+                    ("download_reported", b.download_reported.contains(&(id, 7))),
+                    ("history_recorder", b.recorder.url_of(id).is_some()),
+                    ("dwell_armed", b.dwell_armed.as_ref().is_some_and(|(tab, _)| *tab == id)),
+                    ("tab_used", h.terminal_service.tab_used(id.0).is_some()),
+                ] {
+                    if retained {
+                        leaks.push((route, map));
+                    }
+                }
+                leaks.extend(h.terminal_service.holders_of(route).into_iter().map(|map| (route, map)));
+                assert_eq!(b.tabs.get(id).is_none(), route == "close", "{route}: tab lifetime");
+                if route == "sleep" {
+                    assert_eq!(b.states.len(), LIVE_SESSION_PAGES, "the other pages stay awake");
+                }
+            }));
+        }
+        restore_state(state);
+        assert!(leaks.is_empty(), "released pages are still in {leaks:?}");
     }
 }

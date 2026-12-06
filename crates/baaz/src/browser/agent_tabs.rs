@@ -108,7 +108,6 @@ impl Harness {
             }
             "close" => match tab_id.filter(|id| mine(self, *id)) {
                 Some(id) => {
-                    self.terminal_service.unregister_tab_page(id.0);
                     let key = if chat { super::HOME_KEY.to_owned() } else { session.clone() };
                     self.run_on_main(cx, move |this, window, cx| this.close_tab(&key, id, window, cx));
                     Ok(json!({"closed": id.0}))

@@ -185,8 +185,7 @@ impl Harness {
 impl BrowserView {
 
     pub(super) fn stop_find_on_tab(&mut self, id: TabId, cx: &mut gpui::App) {
-        let open = self.find_strips.for_tab(id).open;
-        if open {
+        if self.find_strips.visible(Some(id)).is_some() {
             if let Some(state) = self.states.get(&id).cloned() {
                 state.update(cx, |state, _| state.stop_find());
             }

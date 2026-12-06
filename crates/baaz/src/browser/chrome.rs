@@ -9,7 +9,7 @@
 //! error pages render from the crashed state alone; and stock CEF exposes
 //! no extension list, so the extensions popover is a fixed message.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use aui_webview::{DownloadState, DownloadStatus, PermissionKind};
 
@@ -114,15 +114,10 @@ impl FindStrips {
         self.strips.values().any(|strip| strip.open)
     }
 
-    /// Forget a closed tab's strip.
+    /// Forget a released page's strip and cancel its debounce.
     pub(crate) fn remove(&mut self, id: TabId) {
         self.strips.remove(&id);
-    }
-
-    /// Forget every strip whose tab is gone (closed tabs keep nothing).
-    pub(crate) fn retain(&mut self, live: &HashSet<TabId>) {
-        self.strips.retain(|id, _| live.contains(id));
-        self.armed.retain(|id, _| live.contains(id));
+        self.armed.remove(&id);
     }
 }
 
@@ -500,9 +495,10 @@ mod tests {
         assert_eq!(strip.query, "ledger");
         assert!(strips.for_tab(first).close(), "closing an open strip stops the search");
         assert!(!strips.for_tab(first).close(), "closing twice stops once");
-        strips.remove(second);
-        let live: HashSet<TabId> = [second].into_iter().collect();
-        strips.retain(&live);
+        let armed = strips.arm(first);
+        assert!(strips.armed_current(first, armed));
+        strips.remove(first);
+        assert!(!strips.armed_current(first, armed), "a released strip cannot run its debounce");
         assert!(strips.visible(Some(first)).is_none(), "closed tabs keep no strip");
         assert!(strips.visible(Some(second)).is_none(), "a never-opened tab still shows nothing");
     }

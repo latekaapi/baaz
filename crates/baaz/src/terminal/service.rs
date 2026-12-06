@@ -759,11 +759,28 @@ impl TerminalService {
         self.jobs.borrow().iter().any(|job| job.tab == Some(tab))
     }
 
-    /// Forgets a closed tab's page, and every grant on it.
-    pub fn unregister_tab_page(&self, tab: u64) {
-        self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
+    /// Release the page and every grant on it. Remove current-page
+    /// registrations by entity so another tab a session switched to stays.
+    pub fn unregister_tab_page(&self, tab: u64, page: Option<&Entity<WebviewState>>) {
+        let registered = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
         self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
         self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
+        let released = [page.map(Entity::entity_id), registered.as_ref().map(|(_, page)| page.entity_id())];
+        let is_released = |page: &Entity<WebviewState>| released.contains(&Some(page.entity_id()));
+        if released.iter().any(Option::is_some) {
+            self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|_, page| !is_released(page));
+            let mut agents = self.tab_agents.borrow_mut();
+            for id in released.into_iter().flatten() {
+                agents.remove(&id);
+            }
+            self.jobs.borrow_mut().retain(|job| {
+                if job.view.as_ref().is_some_and(is_released) {
+                    send(&job.reply, &job.id, false, json!({"error": "the tab's page was released"}));
+                    return false;
+                }
+                true
+            });
+        }
     }
 
     /// Lets `session` use the person's tab `tab` (its page `state`) through
@@ -870,10 +887,8 @@ impl TerminalService {
         }
     }
 
-    /// Forget `session`'s webview for `browser_*` tools. Called on the UI
-    /// thread when the session's last tab closes (and defensively when a
-    /// registered page is discarded), so a closed tab stays dead through
-    /// the agent tools. Idempotent; unknown sessions remove nothing.
+    /// Drop just the current-page registration for service tests.
+    #[cfg(all(test, feature = "probe"))]
     pub fn unregister_browser(&self, session: &str) {
         self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
     }

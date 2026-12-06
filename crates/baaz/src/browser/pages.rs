@@ -401,8 +401,7 @@ impl Harness {
     pub(super) fn rebuild_shown_browse_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.ensure_tabs_loaded(cx);
         let Some(id) = self.browser.read(cx).browse_centre_shown(cx) else { return false };
-        self.browser.update(cx, |browser, _| browser.states.remove(&id));
-        self.terminal_service.unregister_tab_page(id.0);
+        self.release_page(id, cx);
         self.ensure_tab_page(HOME_KEY, id, window, cx);
         true
     }

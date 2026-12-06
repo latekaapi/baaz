@@ -56,7 +56,7 @@ impl Harness {
             return false;
         }
         crate::baaz_log!("browser: tab {} changes sign-ins; its page loads again", id.0);
-        self.drop_tab_page(id, cx);
+        self.release_page(id, cx);
         true
     }
 
@@ -64,22 +64,6 @@ impl Harness {
     pub(crate) fn settle_moved_tabs(&mut self, tabs: impl IntoIterator<Item = TabId>, cx: &mut Context<Self>) {
         for id in tabs {
             self.settle_page_signins(id, cx);
-        }
-    }
-
-    /// Let go of tab `id`'s live page, everywhere it is held: the tab keeps
-    /// its address and builds a new page when it next shows.
-    pub(super) fn drop_tab_page(&mut self, id: TabId, cx: &mut Context<Self>) {
-        self.terminal_service.unregister_tab_page(id.0);
-        let keys: Vec<String> = self.browser.update(cx, |browser, _| {
-            browser.states.remove(&id);
-            browser.page_signins.remove(&id);
-            let keys = browser.agent_tabs.iter().filter(|(_, tab)| **tab == id).map(|(key, _)| key.clone()).collect();
-            browser.agent_tabs.retain(|_, tab| *tab != id);
-            keys
-        });
-        for key in keys {
-            self.terminal_service.unregister_browser(&key);
         }
     }
 
@@ -150,7 +134,7 @@ impl Harness {
             browser.states.keys().copied().filter(|id| self.tab_signins(*id, cx) == SignIns::Sessions).collect()
         };
         for id in open {
-            self.drop_tab_page(id, cx);
+            self.release_page(id, cx);
         }
         #[cfg(feature = "cef")]
         aui_cef::forget_profile(&old);

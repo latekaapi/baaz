@@ -64,9 +64,8 @@ impl EventEmitter<BrowserEvent> for BrowserView {}
 /// Browse mode's state and the entity that owns it (see the module doc).
 /// One field on [`Harness`](crate::app::Harness).
 pub(crate) struct BrowserView {
-    /// One live state per open tab, keyed by tab. Hidden on switch, never
-    /// destroyed — except by discard, which drops the state and keeps the
-    /// tab's URL for a rebuild on show.
+    /// One live state per tab. Hidden tabs can release their pages and
+    /// rebuild them at their saved URLs when shown.
     pub states: HashMap<TabId, Entity<WebviewState>>,
     /// Favicon URL → local file ([`favicons`]).
     pub favicons: favicons::Favicons,
@@ -147,8 +146,8 @@ pub(crate) struct BrowserView {
     pub next_text_read: u64,
     /// Ad-box scans in flight: request id → (tab, url) (`adblock` cosmetics).
     pub cosmetic_reads: HashMap<u64, (TabId, String)>,
-    /// Stylesheet installs in flight; their answers are only drained.
-    pub cosmetic_injects: std::collections::HashSet<u64>,
+    /// Stylesheet installs in flight: request id → tab. Their answers are only drained.
+    pub cosmetic_injects: HashMap<u64, TabId>,
     /// Each tab's scans: the page they were for, how many ran, when the first.
     pub cosmetic_pass: HashMap<TabId, (String, u8, std::time::Instant)>,
     /// A wake-up is armed for the shown tab's dwell, at this page.
@@ -288,15 +287,6 @@ pub(crate) struct BrowserView {
     /// The Browse name field in flight (a folder or a space), edited in
     /// the shared `rename` textarea.
     pub(crate) browse_naming: Option<aui::screens::sidebar::BrowseNaming>,
-    /// The overlay window over the native page (Browse menus, the Field,
-    /// the hosted modal), while it is open or opening.
-    pub(crate) overlay: Option<crate::overlay::Overlay>,
-    /// The corner window (Browse's corner stack), beside the overlay.
-    pub(crate) corner: Option<crate::overlay::Overlay>,
-    /// D6: the Page screen's float (pill, notes panel) over its native page.
-    pub(crate) page_float: Option<crate::overlay::Overlay>,
-    /// docs/82 8.6: the agent cursor's float over the centre's native page.
-    pub(crate) cursor_float: Option<crate::overlay::Overlay>,
     /// A session-owned tab the Browse centre shows (a task-folder row). It stays owned by its
     /// session and survives a mode switch. Cleared by any person-tab select,
     /// a new session and a project or space change. Part of the sidebar key
@@ -370,7 +360,7 @@ impl BrowserView {
             selections: HashMap::new(),
             next_text_read: 1 << 62,
             cosmetic_reads: HashMap::new(),
-            cosmetic_injects: std::collections::HashSet::new(),
+            cosmetic_injects: HashMap::new(),
             cosmetic_pass: HashMap::new(),
             dwell_armed: None,
             peek: None,
@@ -406,10 +396,6 @@ impl BrowserView {
             browse_drop_target: None,
             browse_drop_at_end: false,
             browse_naming: None,
-            overlay: None,
-            corner: None,
-            page_float: None,
-            cursor_float: None,
             browse_session_tab: None,
             agent_window: crate::app::agent_window::AgentWindowState::default(),
             occlusion: NativeOcclusion::default(),

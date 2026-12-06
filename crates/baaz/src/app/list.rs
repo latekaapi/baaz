@@ -359,7 +359,7 @@ impl Harness {
         if delete {
             self.ensure_tabs_loaded(cx);
         }
-        self.browser.update(cx, |browser, cx| browser.forget_sessions(sessions, delete, cx));
+        self.forget_browser_sessions(sessions, delete, cx);
         for session in sessions {
             crate::download_notes::forget(session);
             self.terminal_dock.update(cx, |dock, _| dock.forget_provider(session));

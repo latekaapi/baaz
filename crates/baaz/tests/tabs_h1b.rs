@@ -45,28 +45,25 @@ fn the_debounced_tabs_write_leaves_the_ui_thread_with_a_cap() {
     assert!(tabs.contains("JsonStore::new(\"Browser/tabs.json\")"), "tabs.json has one writer");
 }
 
-/// Closing the last tab unregisters the agent tools, and discarding a
-/// registered page would too — a closed tab stays dead through them.
+/// Closing and discarding run the same release and drop the tool registry's
+/// strong references. The background-close guard still precedes any rebuild.
 #[test]
 fn close_and_discard_unregister_the_agent_page() {
-    let body = browser_source();
-    assert!(
-        body.contains("self.terminal_service.unregister_browser(key);"),
-        "the last close unregisters the session's page"
-    );
-    assert!(
-        body.contains("if !was_active {"),
-        "a background close rebuilds and re-registers nothing"
-    );
-    assert!(
-        body.contains("self.terminal_service.unregister_browser(&key);\n        }"),
-        "a discarded registered page unregisters too"
-    );
+    let actions = source("browser/tabs_actions.rs");
+    let close = fn_body(&actions, "close_tab");
+    assert!(close.contains("self.release_page(id, cx);"), "close releases the page");
+    let guard = close.find("if !was_active {").expect("background close skips rebuilding");
+    let rebuild = close.find("self.ensure_tab_page(").expect("active close can open the replacement");
+    assert!(guard < rebuild, "a background close rebuilds and re-registers nothing");
+    let sync = source("browser/sync.rs");
+    let discard = fn_body(&sync, "discard_hidden_tabs");
+    assert!(discard.contains("self.release_page(id, cx);"), "discard releases the page");
+    let release = fn_body(&sync, "release_page");
+    assert!(release.contains("self.terminal_service.unregister_tab_page("), "release unregisters the page");
     let service = source("terminal/service.rs");
-    assert!(
-        service.contains("pub fn unregister_browser(&self, session: &str)"),
-        "the terminal service can forget a session's webview"
-    );
+    let unregister = fn_body(&service, "unregister_tab_page");
+    assert!(unregister.contains("shared.tab_pages") && unregister.contains("shared.browsers"), "explicit and current tab handles both go");
+    assert!(unregister.contains("retain(|_, page| !is_released(page))"), "only current registrations for the released page go");
 }
 
 /// Loading and opening pages consult only the tab model.
