@@ -26,7 +26,7 @@ use aui_protocol::{
 use provider::facts::{ContextReading, ProviderSkill, SessionSide, TurnOutcome};
 use provider::{ApprovalAnswer, ApprovalOption, ProviderEvent};
 use serde_json::Value;
-use transcript_core::builder::{approval_key, tool_key};
+use transcript_core::builder::{approval_key, tool_key, OpenTools};
 use transcript_core::failure::{self, FailureKind};
 use transcript_core::{wall_ms_since, ToolEvent, TranscriptBuilder};
 
@@ -718,11 +718,20 @@ impl AcpFold {
             ),
         };
         let stopped = matches!(outcome, TurnOutcome::Interrupted | TurnOutcome::Failed { .. });
-        self.settle_tools(&turn, stopped);
+        if stopped {
+            self.settle_tools(&turn, matches!(outcome, TurnOutcome::Interrupted));
+        }
         self.settle_asks("The turn ended before it was answered.");
         if let Some((kind, words)) = failure {
             self.settle_streams();
             self.builder.add(&turn, None, failure::card(kind, &words));
+        }
+        if matches!(outcome, TurnOutcome::Interrupted) {
+            self.settle_streams();
+            self.builder.add(&turn, None, Block::Marker {
+                kind: aui_protocol::MarkerKind::TurnCancelled,
+                text: provider::facts::STOPPED_TEXT.to_owned(),
+            });
         }
         let meta = TurnMeta { duration_ms: wall_ms_since(started), ..TurnMeta::default() };
         self.close_open(meta);
@@ -738,36 +747,17 @@ impl AcpFold {
         self.builder.abandon_approvals(|_| ApprovalState::Cancelled { reason: Some(reason.to_owned()) });
         self.asks.clear();
         let Some(turn) = self.open.as_ref().map(|open| open.turn.clone()) else { return };
-        self.settle_tools(&turn, true);
+        self.settle_tools(&turn, false);
         self.settle_streams();
         self.builder.child_lost(&turn, "The agent", reason);
         let started = self.open.as_ref().map_or_else(Instant::now, |open| open.started);
         self.close_open(TurnMeta { duration_ms: wall_ms_since(started), ..TurnMeta::default() });
     }
 
-    /// Calls the turn left pending or running settle: cancelled when the
-    /// turn was stopped, else as the agent last said.
-    fn settle_tools(&mut self, turn: &str, stopped: bool) {
-        if !stopped {
-            return;
-        }
-        let mut unfinished: Vec<String> = self
-            .tools
-            .iter()
-            .filter(|(id, tool)| !tool.finished() && self.builder.turn_of(&tool_key(id)) == Some(turn))
-            .map(|(id, _)| id.clone())
-            .collect();
-        unfinished.sort();
-        for id in unfinished {
-            let Some(tool) = self.tools.get(&id) else { continue };
-            let mut event = tool.event(&id, &self.cwd);
-            event.status = ToolStatus::Cancelled;
-            event.body = match event.body {
-                ToolBody::Shell { output_lines, exit_code, .. } => ToolBody::Shell { output_lines, exit_code, live: false },
-                other => other,
-            };
-            self.builder.update(&tool_key(&id), event.block());
-        }
+    fn settle_tools(&mut self, turn: &str, interrupted: bool) {
+        self.builder.settle_turn_tools(turn, OpenTools::PendingAndRunning, ToolStatus::Cancelled, |id, _| {
+            interrupted && self.tools.get(id).is_some_and(|tool| tool.status == "in_progress")
+        });
     }
 
     /// Requests still open when the turn ended: an approved one ran (its
@@ -903,6 +893,24 @@ mod tests {
         assert_eq!(command, "cargo test");
         assert_eq!(choices.iter().map(|choice| choice.id.as_str()).collect::<Vec<_>>(), vec!["yes", "always", "no"]);
         assert!(matches!(state, ApprovalState::AllowedOnce { exit_code: 0, .. }), "{state:?}");
+    }
+
+    #[test]
+    fn stop_closes_a_running_shell_without_calling_it_denied() {
+        let mut fold = AcpFold::new("s", "/w");
+        fold.submitted("t1", "watch", None);
+        fold.update(&json!({
+            "sessionUpdate": "tool_call", "toolCallId": "watch", "kind": "execute",
+            "title": "watch", "status": "in_progress", "rawInput": {"command": "watch"}
+        }), &mut Vec::new());
+        fold.finish(&Ending::Stopped(StopReason::Cancelled));
+        let session = replayed(&mut fold);
+        let blocks = session.turns[1].blocks();
+        assert!(blocks.iter().any(|block| matches!(block,
+            Block::ToolCall { status: ToolStatus::Error, verb, body: ToolBody::Shell { live: false, .. }, .. }
+                if verb != "Denied")), "{blocks:?}");
+        assert!(matches!(blocks.last(),
+            Some(Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, text }) if text == "Stopped"));
     }
 
     #[test]

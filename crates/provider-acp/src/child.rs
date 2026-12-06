@@ -196,8 +196,8 @@ pub struct RunningChild {
 
 impl RunningChild {
     /// Spawn `program args…` and start its pump. The child's `PATH` is the
-    /// login-shell `PATH` with the program's own directory first (a Dock
-    /// launch still runs a home install), and the inherited desktop-agent
+    /// login-shell `PATH` followed by the program's own directory, and
+    /// the inherited desktop-agent
     /// env is scrubbed ([`provider::child_env`]). Its stderr drains into
     /// `stderr`, the adapter's one ring.
     pub fn spawn(

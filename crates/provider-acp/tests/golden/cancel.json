@@ -44,6 +44,13 @@
                 "exit_code": null,
                 "live": false
               }
+            },
+            {
+              "kind": "marker",
+              "marker_kind": {
+                "kind": "turn_cancelled"
+              },
+              "text": "Stopped"
             }
           ],
           "meta": {
@@ -65,7 +72,8 @@
     "1:36cf7817cc9b26b4",
     "3:91b1279e7fce364f",
     "4:2f9229f26a0c559f",
-    "5:a6e51ad7a0193f4c"
+    "5:a6e51ad7a0193f4c",
+    "6:c202d87568f1a136"
   ],
   "abandon": []
 }
