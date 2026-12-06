@@ -57,6 +57,19 @@ pub(crate) fn reach(wire: &str, skill: &CatalogSkill, switches: &provider::skill
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many folder scans and switch-file reads ran on this thread: a
+    /// test's proof that a path read none.
+    static DISK_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many folder scans and switch-file reads ran on the calling thread.
+#[cfg(test)]
+pub(crate) fn disk_reads_here() -> u64 {
+    DISK_READS.with(std::cell::Cell::get)
+}
+
 type Kept = (std::time::Instant, String, Vec<CatalogSkill>);
 static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
 
@@ -68,6 +81,8 @@ pub(crate) fn forget() {
 /// The folders' skills for a session in `repo`: the machine's, cached two
 /// seconds; none in a capture unless its fixture is on.
 pub(crate) fn catalog(repo: &str) -> Vec<CatalogSkill> {
+    #[cfg(test)]
+    DISK_READS.with(|reads| reads.set(reads.get() + 1));
     // A capture or a test never reads the machine's folders.
     if (crate::runtime::captures() || cfg!(test)) && !FIXTURE.load(Ordering::Relaxed) {
         return Vec::new();
@@ -88,6 +103,13 @@ pub(crate) fn catalog(repo: &str) -> Vec<CatalogSkill> {
     skills
 }
 
+/// Each provider's skill switches, from the switch file. Blocking.
+pub(crate) fn switches() -> provider::skill_switches::SkillSwitches {
+    #[cfg(test)]
+    DISK_READS.with(|reads| reads.set(reads.get() + 1));
+    provider::skill_switches::load(&provider::child_env::state_dir())
+}
+
 /// The `/` menu's skills on a `wire` session: `base` (the provider's own
 /// list, or the managed catalog) with the folder skills it loads added or
 /// described, switched-off ones hidden; on a provider that loads no
@@ -97,8 +119,7 @@ pub(crate) fn menu_rows(wire: &str, repo: &str, base: Vec<crate::skills::Skill>)
     if folders.is_empty() {
         return base;
     }
-    let switches = provider::skill_switches::load(&provider::child_env::state_dir());
-    merge(wire, folders, &switches, base)
+    merge(wire, folders, &switches(), base)
 }
 
 /// [`menu_rows`]' merge, given the folders and the switches.

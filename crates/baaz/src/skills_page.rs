@@ -486,6 +486,12 @@ pub(crate) struct SkillsPage {
     /// Whether the window was focused on the last frame: the edge the
     /// focus re-list triggers on.
     pub(crate) window_focused: bool,
+    /// The skill folders' skills and each provider's switches, as the last
+    /// re-list read them off the UI thread ([`Self::reload_folders`]): what
+    /// the folder list draws, so a frame reads no disk.
+    folders: (Vec<baaz_core::skill_catalog::CatalogSkill>, provider::skill_switches::SkillSwitches),
+    /// The newest folder read asked for; an older one landing late is dropped.
+    folders_asked: u64,
     /// The detail's SKILL.md body: the selected skill id and its stripped
     /// body. Loaded off the UI thread for virtual skills (`inspect` runs
     /// the CLI); disk reads land synchronously on selection.
@@ -561,6 +567,8 @@ impl SkillsPage {
             detail_focused: false,
             show_all_builtin: false,
             window_focused: false,
+            folders: Default::default(),
+            folders_asked: 0,
             detail_body: None,
             detail_loading: false,
             import_counts: None,
@@ -876,6 +884,7 @@ impl SkillsPage {
     /// the new one lands. A failed run keeps the rows and sets the banner.
     pub(crate) fn relist_skills(&mut self, cx: &mut Context<Self>) {
         crate::skill_folders::forget();
+        self.reload_folders(cx);
         if managed_missing(cx) {
             // No CLI to ask: the page is the folders' list.
             self.catalog = SkillsCatalog::empty(&self.root());
@@ -898,6 +907,25 @@ impl SkillsPage {
                 this.detail_body = None;
             }
         });
+    }
+
+    /// Read the skill folders and the switch file on the background
+    /// executor; the folder list keeps what it shows until they land.
+    fn reload_folders(&mut self, cx: &mut Context<Self>) {
+        self.folders_asked += 1;
+        let asked = self.folders_asked;
+        let root = self.root();
+        let read = cx.background_spawn(async move { (crate::skill_folders::catalog(&root), crate::skill_folders::switches()) });
+        cx.spawn(async move |this, cx| {
+            let folders = read.await;
+            let _ = this.update(cx, |page, cx| {
+                if page.folders_asked == asked {
+                    page.folders = folders;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Look a selected key up: a live row, or a dimmed overridden one.
@@ -2029,9 +2057,8 @@ impl SkillsPage {
     /// the provider's switch file; it applies to sessions that start after
     /// it. With no skill anywhere, where to put one.
     fn render_folder_skills(&self, cx: &mut Context<Self>) -> AnyElement {
-        let folders = crate::skill_folders::catalog(&self.root());
+        let (folders, switches) = &self.folders;
         let p = cx.aui().colors;
-        let switches = provider::skill_switches::load(&provider::child_env::state_dir());
         let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         // The two folders Baaz itself puts skills in.
         let ours = [baaz_core::skill_packs::skills_dir(&home), std::path::Path::new(&self.root()).join(".agents/skills")];
@@ -2047,7 +2074,7 @@ impl SkillsPage {
                     let own = if lists_its_own(id) { self.own_switch(skill) } else { None };
                     let reach = match own {
                         Some(row) => aui::skills::CatalogReach::Loads { on: row.activation.is_on() },
-                        None => crate::skill_folders::reach(wire, skill, &switches),
+                        None => crate::skill_folders::reach(wire, skill, switches),
                     };
                     aui::skills::CatalogProvider { id: wire.into(), name: id.label().into(), reach }
                 })
@@ -3112,6 +3139,33 @@ mod tests {
         assert!(!super::managed_is_missing(&[with(ProviderId::Muse, yes(), true)]));
     }
     use super::*;
+
+    /// Drawing the page reads no skill folder and no switch file: what it
+    /// shows is the state its last re-list (opening, a project switch, the
+    /// window's focus, a change Baaz made) loaded off the UI thread.
+    #[gpui::test]
+    fn drawing_the_page_reads_no_skill_folder(cx: &mut gpui::TestAppContext) {
+        let state = crate::test_support::hermetic_state("skills-draw-no-scan");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = crate::test_support::boot_harness(vc, &state.2);
+        vc.update(|_, cx| cx.set_global(SkillsOffered { offered: true, managed_missing: true }));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_skills(cx)));
+        vc.run_until_parked();
+        let page = vc.update(|_, cx| baaz.read(cx).skills_page.clone());
+        for _ in 0..2 {
+            let reads = vc.update(|window, cx| {
+                page.update(cx, |page, cx| {
+                    let before = crate::skill_folders::disk_reads_here();
+                    let _ = page.render_page(window, cx);
+                    crate::skill_folders::disk_reads_here() - before
+                })
+            });
+            assert_eq!(reads, 0, "a frame of the page read nothing from disk");
+            vc.run_until_parked();
+        }
+        crate::test_support::restore_state(state);
+    }
 
     fn catalog() -> SkillsCatalog {
         skills::build_catalog(
