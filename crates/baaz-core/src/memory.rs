@@ -270,8 +270,17 @@ pub fn parse(text: &str, file: &str) -> Note {
     note
 }
 
+/// Serialize index edits by directory inode, including edits by another
+/// Baaz process. Creating the index for the first time uses the same lock.
+fn lock_index(dir: &Path) -> Result<std::fs::File, String> {
+    let folder = std::fs::File::open(dir).map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
+    crate::state::lock_file(&folder, libc::LOCK_EX).map_err(|e| format!("cannot lock {}: {e}", dir.display()))?;
+    Ok(folder)
+}
+
 /// Put (or with `None`, take out) the index line for `file`.
 fn set_index_line(dir: &Path, file: &str, line: Option<&str>) -> Result<(), String> {
+    let _lock = lock_index(dir)?;
     let path = dir.join(INDEX);
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let target = format!("]({file})");
@@ -425,8 +434,8 @@ pub type Manifest = std::collections::BTreeMap<String, (std::time::SystemTime, u
 thread_local! {
     /// How many folder reads [`manifest`] made on this thread: a test's
     /// proof that a path did not read the folder.
-    static READ_CHECK: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
     static MANIFEST_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static READ_CHECK: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Observe folder resolution and manifest reads on the deterministic executor.
@@ -499,6 +508,7 @@ pub fn record_changes(dir: &Path, changes: &[(String, &'static str)], logged: &[
 /// Keep one index line per note: the last one (Claude's, when it added its
 /// own after Baaz's).
 fn dedupe_index(dir: &Path) -> Result<(), String> {
+    let _lock = lock_index(dir)?;
     let path = dir.join(INDEX);
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let lines: Vec<&str> = text.lines().collect();

@@ -262,7 +262,8 @@ pub fn write(overrides: &Overrides) {
 /// edit always wins (docs/81 A F10), and it replaces a [`save_soon`]
 /// snapshot still waiting.
 pub fn save(overrides: &Overrides) {
-    SOON.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    let mut slot = SOON.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    slot.take();
     queue(crate::db::path(), overrides.clone());
 }
 
@@ -312,8 +313,9 @@ pub fn save_soon(overrides: &Overrides) {
 /// for the writer: a session switch's ordering point (the writer runs jobs
 /// in order, so anything read after it sees the snapshot).
 pub fn take_soon() {
-    let waiting = SOON.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
-    if let Some((path, snapshot)) = waiting {
+    // An empty slot promises the previous snapshot has already been submitted.
+    let mut slot = SOON.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((path, snapshot)) = slot.take() {
         queue(path, snapshot);
     }
 }

@@ -196,7 +196,7 @@ fn archive_name(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| name.starts_with("pre-91-"))
 }
 
-fn lock_file(file: &File, operation: libc::c_int) -> io::Result<()> {
+pub(crate) fn lock_file(file: &File, operation: libc::c_int) -> io::Result<()> {
     // SAFETY: file owns the open descriptor throughout the operation.
     if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
         Ok(())
