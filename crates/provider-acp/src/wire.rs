@@ -37,7 +37,11 @@ pub const REQUEST_PERMISSION: &str = "session/request_permission";
 pub(crate) const SET_MODE: &str = "session/set_mode";
 pub(crate) const READ_FILE: &str = "fs/read_text_file";
 pub(crate) const WRITE_FILE: &str = "fs/write_text_file";
-pub(crate) const REQUEST_REFUSED: i64 = -32001;
+pub(crate) const INVALID_PARAMS: i64 = -32602;
+pub(crate) const RESOURCE_NOT_FOUND: i64 = -32002;
+pub(crate) const REQUEST_CANCELLED: i64 = -32800;
+// An application-specific refusal, outside the ranges reserved by ACP.
+pub(crate) const FILE_REFUSED: i64 = 1;
 
 /// JSON-RPC's "method not found": what this client answers an agent request
 /// it does not serve, including client-hosted terminal methods.
@@ -98,13 +102,14 @@ pub fn frame_of(mut value: Value) -> Option<Frame> {
     match (method, id) {
         (Some(method), Some(id)) => Some(Frame::Request { id, method, params }),
         (Some(method), None) => Some(Frame::Notification { method, params }),
-        (None, Some(id)) => match object.remove("error") {
-            Some(error) => Some(Frame::Error {
+        (None, Some(id)) => match (object.remove("error"), object.remove("result")) {
+            (Some(error), None) => Some(Frame::Error {
                 id,
-                code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                message: error.get("message").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                code: error.get("code")?.as_i64()?,
+                message: error.get("message")?.as_str()?.to_owned(),
             }),
-            None => Some(Frame::Response { id, result: object.remove("result").unwrap_or(Value::Null) }),
+            (None, Some(result)) => Some(Frame::Response { id, result }),
+            _ => None,
         },
         (None, None) => None,
     }

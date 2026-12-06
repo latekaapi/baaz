@@ -260,7 +260,8 @@ fn contract_refusals_recover_after_malformed_output_and_keep_one_prompt_in_fligh
     let mut rig = open("refusals", &[&plan.to_string_lossy()]);
     let turn = rig.submit("Stay busy.");
     rig.until(|seen| seen.iter().any(|event| matches!(event,
-        ProviderEvent::Deltas { deltas, .. } if format!("{deltas:?}").contains("Still working."))));
+        ProviderEvent::Deltas { deltas, .. } if deltas.iter().any(|delta| matches!(delta,
+            Delta::BlockAdded { block: Block::ToolCall { id, .. }, .. } if id == "call-watch")))));
     let second = rig.provider.send(Command::SubmitInput {
         request_id: provider::new_request_id(),
         session_id: rig.session.clone(),
@@ -274,12 +275,58 @@ fn contract_refusals_recover_after_malformed_output_and_keep_one_prompt_in_fligh
     }).expect("interrupt handle sends cancel");
     rig.until(settled(&turn));
     assert_eq!(outcome(&rig.seen, &turn), Some(TurnOutcome::Interrupted));
+    let transcript = rig.transcript();
+    let blocks: Vec<_> = transcript.turns.iter().flat_map(Turn::blocks).collect();
+    assert!(blocks.iter().any(|block| matches!(block, Block::Text { text, .. } if text == "Still working.")));
+    assert!(blocks.iter().any(|block| matches!(block,
+        Block::ToolCall { status: ToolStatus::Error, verb, body: aui_protocol::ToolBody::Shell { live: false, .. }, .. } if verb != "Denied")));
+    assert!(matches!(blocks.last(),
+        Some(Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, text }) if text == "Stopped"));
     let frames = logged_frames(&rig.dir);
     assert_eq!(frames.iter().filter(|frame| frame["method"] == "session/prompt").count(), 1);
     let error = |id| &frames.iter().find(|frame| frame["id"] == id && frame.get("error").is_some()).expect("error reply")["error"];
     assert_eq!(error(60)["code"], -32601);
-    assert_eq!(error(61)["code"], -32001);
+    assert_eq!(error(61)["code"], -32602);
     assert!(error(61)["message"].as_str().unwrap().contains("outside the session folder"));
+}
+
+#[test]
+fn contract_a_pending_permission_remains_pending_without_a_decision() {
+    let mut rig = open("pending", &[&fixture("permission-pending.jsonl")]);
+    let turn = rig.submit("Run the test suite.");
+    rig.until(|seen| tap(seen).is_some());
+    let (approval, _) = tap(&rig.seen).unwrap();
+    assert!(matches!(rig.provider.send(Command::ListPending { session_id: rig.session.clone() }),
+        Ok(Ack::PendingWork { approvals, .. }) if approvals.len() == 1 && approvals[0].id == approval));
+    assert!(matches!(approval_state(&rig.transcript()), Some(ApprovalState::Pending)));
+    assert_eq!(outcome(&rig.seen, &turn), None);
+    assert!(!logged_frames(&rig.dir).iter().any(|frame| frame["id"] == 100));
+}
+
+#[test]
+fn contract_images_are_only_sent_after_the_agent_advertises_them() {
+    for (plan, accepts) in [(fixture("answer.jsonl"), false), (protocol_fixture("image.jsonl"), true)] {
+        let mut rig = open("image", &[&plan]);
+        let result = rig.provider.send(Command::SubmitInput {
+            request_id: provider::new_request_id(), session_id: rig.session.clone(), display_text: None, effort: None,
+            parts: vec![
+                SubmissionPart::Text("Inspect the image.".into()),
+                SubmissionPart::Image { base64_data: "aW1hZ2U=".into(), media_type: "image/png".into(), size: None },
+            ],
+        });
+        if accepts {
+            let Ack::TurnAccepted { turn_id, .. } = result.expect("the agent takes the image") else { panic!("no turn") };
+            rig.until(settled(&turn_id));
+            let frames = logged_frames(&rig.dir);
+            let prompt = frames.iter().find(|frame| frame["method"] == "session/prompt").expect("sent a prompt");
+            assert_eq!(prompt["params"]["prompt"], serde_json::json!([
+                {"type":"text","text":"Inspect the image."}, {"type":"image","data":"aW1hZ2U=","mimeType":"image/png"}
+            ]));
+        } else {
+            assert!(result.expect_err("images are unavailable").is_unsupported());
+            assert!(!logged_frames(&rig.dir).iter().any(|frame| frame["method"] == "session/prompt"));
+        }
+    }
 }
 
 #[test]
@@ -307,11 +354,11 @@ fn contract_file_requests_wait_for_permission_and_cannot_follow_a_symlink() {
     let frames = logged_frames(&rig.dir);
     let answer = |id| frames.iter().find(|frame| frame["id"] == id).expect("the agent received an answer");
     assert_eq!(answer(71)["result"]["content"], "second\n");
-    assert_eq!(answer(72)["result"], serde_json::Value::Null);
+    assert_eq!(answer(72)["result"], serde_json::json!({}));
     assert_eq!(std::fs::read_to_string(rig.dir.join("target.txt")).unwrap(), "approved\n");
     assert!(!rig.dir.join("denied.txt").exists());
-    assert_eq!(answer(73)["error"]["code"], -32001);
-    assert_eq!(answer(74)["error"]["code"], -32001);
+    assert_eq!(answer(73)["error"]["code"], 1);
+    assert_eq!(answer(74)["error"]["code"], 1);
     assert!(!answer(74).to_string().contains("never disclose"));
     std::fs::remove_file(outside).unwrap();
 }

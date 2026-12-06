@@ -3,7 +3,7 @@ use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,8 +24,9 @@ impl Workspace {
         if !given.is_absolute() || canonical.parent().is_none() {
             return None;
         }
-        let dir = File::open(&canonical).ok()?;
-        dir.metadata().ok()?.is_dir().then(|| Arc::new(Self { given, canonical, dir }))
+        let dir = std::fs::OpenOptions::new().read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(&canonical).ok()?;
+        Some(Arc::new(Self { given, canonical, dir }))
     }
 }
 
@@ -102,7 +103,7 @@ impl Request {
                 }
                 Action::Write(text) => {
                     write_at(&dir, &name, &text)?;
-                    Ok(Value::Null)
+                    Ok(json!({}))
                 }
             };
         }

@@ -531,7 +531,7 @@ impl AcpAdapter {
         };
         let answer = match parked.file {
             None => wire::permission_selected(&parked.rpc, choice),
-            Some(_) if !allow => wire::request_failed(&parked.rpc, wire::REQUEST_REFUSED, "the person denied file access"),
+            Some(_) if !allow => wire::request_failed(&parked.rpc, wire::FILE_REFUSED, "the person denied file access"),
             Some(file) => {
                 let result = file.perform();
                 let mut shared = lock(&self.shared);
@@ -541,7 +541,10 @@ impl AcpAdapter {
                 }
                 match result {
                     Ok(result) => serde_json::json!({"jsonrpc": "2.0", "id": parked.rpc, "result": result}),
-                    Err(error) => wire::request_failed(&parked.rpc, wire::REQUEST_REFUSED, &error.to_string()),
+                    Err(error) => {
+                    let code = if error.kind() == std::io::ErrorKind::NotFound { wire::RESOURCE_NOT_FOUND } else { wire::FILE_REFUSED };
+                    wire::request_failed(&parked.rpc, code, &error.to_string())
+                }
                 }
             }
         };

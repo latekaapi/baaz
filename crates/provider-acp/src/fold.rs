@@ -719,10 +719,11 @@ impl AcpFold {
                 Some((FailureKind::from_words(message), message.clone())),
             ),
         };
-        let stopped = matches!(outcome, TurnOutcome::Interrupted | TurnOutcome::Failed { .. });
-        if stopped {
-            self.settle_tools(&turn, matches!(outcome, TurnOutcome::Interrupted));
-        }
+        let interrupted = matches!(outcome, TurnOutcome::Interrupted);
+        // A successful reply does not confirm success for a tool the agent
+        // never completed. Close such a card without inventing a result.
+        let status = if matches!(outcome, TurnOutcome::Completed) { ToolStatus::Error } else { ToolStatus::Cancelled };
+        self.settle_tools(&turn, status, interrupted);
         self.settle_asks("The turn ended before it was answered.");
         if let Some((kind, words)) = failure {
             self.settle_streams();
@@ -749,15 +750,15 @@ impl AcpFold {
         self.builder.abandon_approvals(|_| ApprovalState::Cancelled { reason: Some(reason.to_owned()) });
         self.asks.clear();
         let Some(turn) = self.open.as_ref().map(|open| open.turn.clone()) else { return };
-        self.settle_tools(&turn, false);
+        self.settle_tools(&turn, ToolStatus::Cancelled, false);
         self.settle_streams();
         self.builder.child_lost(&turn, "The agent", reason);
         let started = self.open.as_ref().map_or_else(Instant::now, |open| open.started);
         self.close_open(TurnMeta { duration_ms: wall_ms_since(started), ..TurnMeta::default() });
     }
 
-    fn settle_tools(&mut self, turn: &str, interrupted: bool) {
-        self.builder.settle_turn_tools(turn, OpenTools::PendingAndRunning, ToolStatus::Cancelled, |id, _| {
+    fn settle_tools(&mut self, turn: &str, end: ToolStatus, interrupted: bool) {
+        self.builder.settle_turn_tools(turn, OpenTools::PendingAndRunning, end, |id, _| {
             interrupted && self.tools.get(id).is_some_and(|tool| tool.status == "in_progress")
         });
     }
@@ -895,6 +896,20 @@ mod tests {
         assert_eq!(command, "cargo test");
         assert_eq!(choices.iter().map(|choice| choice.id.as_str()).collect::<Vec<_>>(), vec!["yes", "always", "no"]);
         assert!(matches!(state, ApprovalState::AllowedOnce { exit_code: 0, .. }), "{state:?}");
+    }
+
+    #[test]
+    fn a_completed_turn_does_not_leave_an_unfinished_call_running() {
+        let mut fold = AcpFold::new("s", "/w");
+        fold.submitted("t1", "watch", None);
+        fold.update(&json!({
+            "sessionUpdate": "tool_call", "toolCallId": "watch", "kind": "execute",
+            "title": "watch", "status": "in_progress", "rawInput": {"command": "watch"}
+        }), &mut Vec::new());
+        fold.finish(&Ending::Stopped(StopReason::EndTurn));
+        let session = replayed(&mut fold);
+        assert!(session.turns[1].blocks().iter().any(|block| matches!(block,
+            Block::ToolCall { status: ToolStatus::Error, body: ToolBody::Shell { live: false, .. }, .. })));
     }
 
     #[test]

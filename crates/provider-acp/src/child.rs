@@ -71,7 +71,7 @@ pub struct Parked {
 impl Parked {
     pub(crate) fn cancelled(&self) -> Value {
         if self.file.is_some() {
-            wire::request_failed(&self.rpc, wire::REQUEST_REFUSED, "file access was cancelled")
+            wire::request_failed(&self.rpc, wire::REQUEST_CANCELLED, "file access was cancelled")
         } else {
             wire::permission_cancelled(&self.rpc)
         }
@@ -374,7 +374,7 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
             let ours = held.wire.as_deref().is_some_and(|wire| wire::session_of(&params) == Some(wire));
             match method.as_str() {
                 wire::REQUEST_PERMISSION | wire::READ_FILE | wire::WRITE_FILE if !ours => {
-                    refuse(&id, &method, "the request does not name the open session", write);
+                    refuse(&id, &method, wire::RESOURCE_NOT_FOUND, "the request does not name the open session", write);
                 }
                 wire::REQUEST_PERMISSION => {
                     if let Some(option) = baaz_tool_answer(&params) {
@@ -388,7 +388,7 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
                 }
                 wire::READ_FILE | wire::WRITE_FILE => {
                     if held.fold.running_turn().is_none() {
-                        refuse(&id, &method, "file access needs an active turn", write);
+                        refuse(&id, &method, wire::FILE_REFUSED, "file access needs an active turn", write);
                         return;
                     }
                     match files::Request::parse(held.workspace.as_ref(), method == wire::WRITE_FILE, &params) {
@@ -397,7 +397,7 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
                             let params = file.approval(&approval);
                             offer(&mut held, Parked { approval, rpc: id, headline: String::new(), file: Some(file) }, &params, events, write);
                         }
-                        Err(reason) => refuse(&id, &method, reason, write),
+                        Err(reason) => refuse(&id, &method, wire::INVALID_PARAMS, reason, write),
                     }
                 }
                 _ => {
@@ -437,9 +437,9 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
     }
 }
 
-fn refuse(id: &Value, method: &str, reason: &str, write: &impl Fn(Value)) {
+fn refuse(id: &Value, method: &str, code: i64, reason: &str, write: &impl Fn(Value)) {
     eprintln!("[acp] refused agent request {method:?}: {reason}");
-    write(wire::request_failed(id, wire::REQUEST_REFUSED, reason));
+    write(wire::request_failed(id, code, reason));
 }
 
 fn offer(shared: &mut Shared, mut parked: Parked, params: &Value, events: &Sender<ProviderEvent>, write: &impl Fn(Value)) {
