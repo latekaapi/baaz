@@ -111,6 +111,18 @@ impl ProviderDescriptor {
         let override_path = self.env_overrides.iter().find_map(|name| {
             std::env::var_os(name).filter(|value| !value.is_empty()).map(|path| (std::path::PathBuf::from(path), Found::Env(name)))
         });
+        // The shared server's launch command (its first override) may be
+        // a bare program on PATH. Secondary binary-location overrides and
+        // explicit directories keep their file-or-directory semantics.
+        if let Some((path, Found::Env(name))) = &override_path {
+            if self.has(ProviderTrait::SharedChild) && self.env_overrides.first() == Some(name)
+                && path.parent() == Some(std::path::Path::new("")) && !path.is_dir()
+            {
+                let mut resolved = search.resolve(path.to_str()?, None)?;
+                resolved.how = Found::Env(name);
+                return Some(resolved);
+            }
+        }
         let chosen = override_path.as_ref().map(|(p, how)| (p.as_path(), how.clone()))
             .or_else(|| settings.map(|path| (path, Found::PathYouSet)));
         search.resolve(binary, chosen)

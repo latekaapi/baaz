@@ -352,9 +352,11 @@ impl SessionRuntime {
     /// the runtime does the same through [`Drop`]. Dropping a view never
     /// does.
     ///
-    /// The connected lane can hang up while a background command is in flight.
+    /// Reaping runs on a background worker and can overlap an in-flight command.
     pub(crate) fn shutdown_lane(&mut self) {
-        if let Some(lane) = self.lane_provider() { lane.shutdown(); }
+        if let Some(lane) = self.lane_provider() {
+            self.shutdown_executor.spawn(async move { lane.shutdown() }).detach();
+        }
     }
 }
 

@@ -14,8 +14,6 @@ pub const STDERR: Duration = Duration::from_millis(400);
 pub const EXIT_EXCERPT: Duration = Duration::from_millis(500);
 /// Waiting for the interrupt frame to reach the pipe.
 pub const INTERRUPT_WRITE: Duration = Duration::from_millis(250);
-/// Time budget for an interactive interrupt response.
-pub const INTERRUPT_REPLY: Duration = Duration::from_millis(750);
 /// One shared deadline for hanging up every lane at quit.
 pub const QUIT: Duration = Duration::from_secs(3);
 

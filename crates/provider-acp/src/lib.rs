@@ -73,6 +73,7 @@ pub struct AcpAdapter {
     rx: Receiver<ProviderEvent>,
     shared: Arc<Mutex<Shared>>,
     child: Mutex<Option<Arc<RunningChild>>>,
+    owner: provider::runtime::ChildOwner,
     handshake: Mutex<Option<AgentHandshake>>,
     client: Mutex<Option<ConnectInfo>>,
     place: Mutex<Option<Place>>,
@@ -96,6 +97,7 @@ impl AcpAdapter {
             rx,
             shared: Arc::new(Mutex::new(Shared::new())),
             child: Mutex::new(None),
+            owner: Default::default(),
             handshake: Mutex::new(None),
             client: Mutex::new(None),
             place: Mutex::new(None),
@@ -156,7 +158,7 @@ impl AcpAdapter {
         let client = self.client.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let client = client.unwrap_or_else(|| ConnectInfo::new("baaz", "0"));
         let env = self.env.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        let running = RunningChild::spawn(&self.program, &self.args, &env, Arc::clone(&self.shared), self.tx.clone(), self.stderr.clone())
+        let running = RunningChild::spawn_for(Some(&self.owner), &self.program, &self.args, &env, Arc::clone(&self.shared), self.tx.clone(), self.stderr.clone())
             .map_err(|error| ProviderError::Unavailable { reason: format!("could not start the agent `{}`: {error}", self.program) })?;
         let answer = running.request(
             wire::INITIALIZE,
@@ -374,54 +376,48 @@ impl AcpAdapter {
         self.revive()?;
         let (blocks, words) = self.prompt_of(parts)?;
         let turn = request_id.to_owned();
-        let wire_id = {
+        self.with_child(|running| {
             let mut shared = lock(&self.shared);
-            if let Some(running) = shared.fold.running_turn() {
+            if let Some(turn) = shared.fold.running_turn() {
                 return Err(ProviderError::Rejected {
-                    reason: format!("turn {running} is still running: an ACP agent takes one prompt at a time"),
+                    reason: format!("turn {turn} is still running: an ACP agent takes one prompt at a time"),
                 });
             }
-            let wire_id = shared.wire.clone().unwrap_or_else(|| session_id.to_owned());
-            // Folded before the prompt is written (PM-10): the answer can
-            // beat this call.
+            let wire_id = shared.wire.as_deref().unwrap_or(session_id);
+            let params = wire::prompt_params(wire_id, blocks);
             shared.fold.submitted(&turn, display.unwrap_or(&words), Some(now_ms()));
+            // The pump and Stop both take this lock. Publish Running only after
+            // the writer has accepted the prompt and before its answer can fold.
+            let sent = running.prompt_locked(&mut shared, &turn, params);
             child::emit_deltas(&mut shared, &self.tx);
+            if let Err(error) = sent {
+                let ending = Ending::Failed { code: 0, message: format!("the prompt never reached the agent: {error}") };
+                child::end_turn(&mut shared, &ending, &self.tx, &|_| {});
+                return Err(ProviderError::Unavailable { reason: error.to_string() });
+            }
             let _ = self.tx.send(ProviderEvent::TurnRunning { session_id: session_id.to_owned(), turn_id: turn.clone() });
-            wire_id
-        };
-        let sent = self.with_child(|running| running.prompt(&self.shared, &turn, wire::prompt_params(&wire_id, blocks)));
-        if let Err(error) = sent.and_then(|written| written.map_err(|error| ProviderError::Unavailable { reason: error.to_string() })) {
-            let mut shared = lock(&self.shared);
-            let ending = Ending::Failed { code: 0, message: format!("the prompt never reached the agent: {error}") };
-            child::end_turn(&mut shared, &ending, &self.tx, &|_| {});
-            return Err(error);
-        }
+            Ok(())
+        })??;
         Ok(Ack::TurnAccepted { turn_id: turn, queued: false })
     }
 
     fn interrupt(&self, session_id: &str) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
-        let (wire_id, parked) = {
+        self.with_child(|running| {
             let mut shared = lock(&self.shared);
             if shared.fold.running_turn().is_none() {
                 return Err(ProviderError::Rejected { reason: "no turn is running".into() });
             }
-            // The cancel moots every request still waiting (ACP: the client
-            // answers each `cancelled`); their cards say so.
-            let parked: Vec<child::Parked> = std::mem::take(&mut shared.parked);
-            for ask in &parked {
+            let wire_id = shared.wire.as_deref().unwrap_or(session_id);
+            running.send(&wire::cancel_notification(wire_id))
+                .map_err(|error| ProviderError::Unavailable { reason: error.to_string() })?;
+            for ask in std::mem::take(&mut shared.parked) {
                 shared.fold.abandoned(&ask.approval, "The turn was stopped before it was answered.");
-            }
-            child::emit_deltas(&mut shared, &self.tx);
-            (shared.wire.clone().unwrap_or_else(|| session_id.to_owned()), parked)
-        };
-        self.with_child(|running| {
-            let _ = running.send(&wire::cancel_notification(&wire_id));
-            for ask in &parked {
                 let _ = running.send(&wire::permission_cancelled(&ask.rpc));
             }
-        })?;
-        Ok(Ack::Accepted)
+            child::emit_deltas(&mut shared, &self.tx);
+            Ok(Ack::Accepted)
+        })?
     }
 
     fn decide(&self, session_id: &str, approval: &str, choice: &str) -> Result<Ack, ProviderError> {
@@ -570,6 +566,7 @@ impl ProviderAdapter for AcpAdapter {
     }
 
     fn shutdown(&self) {
+        self.owner.shutdown();
         let child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(running) = child {
             running.shutdown();

@@ -435,7 +435,7 @@ impl ControlHub {
         &self,
         request_id: String,
         wanted: PermissionMode,
-    ) -> (String, Option<crossbeam_channel::Receiver<std::io::Result<()>>>) {
+    ) -> (String, Option<provider::runtime::PendingWrite>) {
         let on = wanted == PermissionMode::DenyUnmatched;
         let mut mcp = self.mcp.lock().expect("mcp mutex");
         let denies = if on { mcp.target() } else { Vec::new() };
@@ -443,7 +443,7 @@ impl ControlHub {
         let mut pending = PendingControl::bare(PendingControlKind::ApplyReadOnly(wanted), request_id.clone());
         pending.wanted_mcp = on.then(|| denies.clone());
         self.track(pending);
-        let reply = self.current_writer().map(|writer| writer.enqueue_with_reply(line.clone()));
+        let reply = self.current_writer().map(|writer| writer.enqueue_with_deadline(line.clone(), CONTROL_CONFIRM_TIMEOUT));
         mcp.layer_on = on;
         mcp.confirmed = None;
         mcp.in_flight = on.then_some((request_id, denies));

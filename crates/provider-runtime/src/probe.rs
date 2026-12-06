@@ -83,9 +83,9 @@ pub fn run(command: &Command, timeout: Duration) -> io::Result<ProbeOutput> {
 type Entry = Arc<Mutex<Option<(SystemTime, ProbeOutput)>>>;
 static VERSIONS: LazyLock<Mutex<HashMap<PathBuf, Entry>>> = LazyLock::new(Default::default);
 
-/// Run `--version` once per binary path and modification time. Only successful
-/// exits are cached. Different binaries are probed independently.
-pub fn version(mut command: Command, timeout: Duration) -> io::Result<ProbeOutput> {
+/// Share a successful, readable version for this binary path and modification time.
+/// Each caller checks the cached output with its own protocol's parser.
+pub fn version(mut command: Command, timeout: Duration, readable: impl Fn(&str) -> bool) -> io::Result<ProbeOutput> {
     let deadline = Instant::now() + timeout;
     command.arg("--version");
     let path = PathBuf::from(crate::process::resolve(command.get_program(), &crate::process::command_env(&command)));
@@ -109,9 +109,9 @@ pub fn version(mut command: Command, timeout: Duration) -> io::Result<ProbeOutpu
         }
     };
     if let Some((stamp, output)) = &*entry {
-        if *stamp == modified { return Ok(output.clone()); }
+        if *stamp == modified && readable(&output.stdout) { return Ok(output.clone()); }
     }
     let output = run(&command, deadline.saturating_duration_since(Instant::now()))?;
-    if output.code == Some(0) && !output.timed_out { *entry = Some((modified, output.clone())); }
+    if output.code == Some(0) && !output.timed_out && readable(&output.stdout) { *entry = Some((modified, output.clone())); }
     Ok(output)
 }

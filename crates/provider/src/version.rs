@@ -62,7 +62,12 @@ pub fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
 /// Read and check the installed CLI version before opening a session.
 pub fn checked(program: &str, binary: &str, label: &str, prefix: &str, floor: &str) -> Result<String, crate::ProviderError> {
     let command = crate::child_env::child_command(program);
-    let output = crate::runtime::probe::version(command, crate::runtime::deadlines::VERSION)
+    let readable = |stdout: &str| {
+        let version = stdout.trim();
+        let number = version.strip_prefix(prefix).unwrap_or(version).trim_start();
+        !number.is_empty() && parse_version(number).is_some()
+    };
+    let output = crate::runtime::probe::version(command, crate::runtime::deadlines::VERSION, readable)
         .map_err(|error| crate::ProviderError::Unavailable { reason: format!("could not ask {binary} its version: {error}") })?;
     let detail = |stream: &str| {
         stream.lines().map(str::trim).find(|line| !line.is_empty()).map(|line| line.chars().take(200).collect()).unwrap_or_else(||
@@ -76,7 +81,7 @@ pub fn checked(program: &str, binary: &str, label: &str, prefix: &str, floor: &s
     }
     let version = output.stdout.trim();
     let number = version.strip_prefix(prefix).unwrap_or(version).trim_start();
-    if number.is_empty() || parse_version(number).is_none() {
+    if !readable(version) {
         return Err(crate::ProviderError::Unavailable { reason: format!("could not read {binary} version from: {}", detail(&output.stdout)) });
     }
     if !version_at_least(number, floor) {

@@ -98,8 +98,8 @@ impl<K: Eq + Hash + Clone + ToString + Send + 'static, R: Send + 'static> RpcChi
         stderr.drain(pipe, &format!("{name}-stderr"), echo)?;
         let requests = Arc::new(RequestMap::new());
         let pending = requests.clone();
-        let writer = StdinWriter::spawn(stdin, &format!("{name}-stdin"), move |key, error| failed(&pending, key, error))?;
         let process = Arc::new(process);
+        let writer = StdinWriter::spawn_pipe(stdin, Arc::downgrade(&process), &format!("{name}-stdin"), move |key, error| failed(&pending, key, error))?;
         let state = Arc::new(ChildState::default());
         if let Some(owner) = owner.as_mut() {
             owner.generation = Some((Arc::downgrade(&process), Arc::downgrade(&state)));
@@ -138,6 +138,17 @@ impl<K: Eq + Hash + Clone + ToString + Send + 'static, R: Send + 'static> RpcChi
         if self.state.retired() { return Err("the child has shut down".into()); }
         let waiter = self.requests.insert(key.clone(), timeout)?;
         if let Err(error) = self.writer.enqueue(line, Some(key.to_string())) {
+            self.requests.forget(&key);
+            return Err(error.to_string());
+        }
+        Ok(waiter)
+    }
+
+    /// Bound an interrupt's delivery independently of the server's reply time.
+    pub fn interrupt_request(&self, key: K, line: String, reply_timeout: Duration) -> Result<Waiter<K, R>, String> {
+        if self.state.retired() { return Err("the child has shut down".into()); }
+        let waiter = self.requests.insert(key.clone(), reply_timeout)?;
+        if let Err(error) = self.writer.enqueue_with_deadline(line, crate::deadlines::INTERRUPT_WRITE).wait() {
             self.requests.forget(&key);
             return Err(error.to_string());
         }

@@ -56,4 +56,4 @@ pub use lines::{Line, LineFault, LineReader, LINE_CAP};
 pub use process::{end_groups, foreground_group, interrupt_group, start_time, ChildProcess, Exit, Identity, Spawned, TERM_GRACE};
 pub use requests::{RequestMap, Unanswered, Waiter};
 pub use stderr_tail::{StderrTail, STDERR_TAIL_LINES};
-pub use stdin::StdinWriter;
+pub use stdin::{PendingWrite, StdinWriter};

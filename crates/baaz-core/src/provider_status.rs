@@ -646,7 +646,7 @@ pub fn binary_path(id: ProviderId) -> Option<PathBuf> {
 fn real_run(program: &str, args: &[String], timeout: Duration) -> RunOutcome {
     let mut command = provider::child_env::child_command(program);
     let result = if args == ["--version"] {
-        provider::runtime::probe::version(command, timeout)
+        provider::runtime::probe::version(command, timeout, |stdout| version_triplet(stdout).is_some())
     } else {
         command.args(args);
         provider::runtime::probe::run(&command, timeout)

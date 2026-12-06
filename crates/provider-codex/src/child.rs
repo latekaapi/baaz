@@ -310,6 +310,26 @@ struct Shared {
     questions: HashMap<String, PendingQuestion>,
     /// The mode the thread's turns run under (see [`mcp_gate_mode`]).
     modes: WireModes,
+    start: Option<StartingTurn>,
+}
+
+/// A Stop pressed before Codex names the turn waits on this specific start.
+/// The first notification or start reply supplies the id to all its waiters.
+#[derive(Debug)]
+struct StartingTurn {
+    request: String,
+    thread: String,
+    turn: Option<String>,
+    waiting: Vec<Sender<String>>,
+}
+
+impl StartingTurn {
+    fn identify(&mut self, turn: &str) {
+        if self.turn.is_none() {
+            self.turn = Some(turn.to_owned());
+            for waiter in self.waiting.drain(..) { let _ = waiter.send(turn.to_owned()); }
+        }
+    }
 }
 
 /// Why every request still in flight fails when the child's stdout ends:
@@ -332,6 +352,7 @@ fn settle_lost_child(
     if let Ok(mut shared) = shared.lock() {
         shared.approvals.clear();
         shared.questions.clear();
+        shared.start = None;
     }
     let (session_id, deltas) = match fold.lock() {
         Ok(mut fold) => (fold.session_id().map(str::to_owned), fold.abandon_live_turn(reason)),
@@ -1328,7 +1349,15 @@ impl RunningChild {
             let Ok(frame) = decode_line(&line) else { return Flow::Continue };
             match frame {
                 Frame::Response { id, result } => {
-                    pump_requests.complete(&id.to_string(), Ok(result));
+                    let key = id.to_string();
+                    if let Some(start) = pump_shared.lock().expect("child state")
+                        .start.as_mut().filter(|start| start.request == key)
+                    {
+                        if let Some(turn) = turn_id_from(&result) {
+                            start.identify(&turn);
+                        }
+                    }
+                    pump_requests.complete(&key, Ok(result));
                 }
                 Frame::ResponseError { id, message, .. } => {
                     pump_requests.complete(&id.to_string(), Err(message));
@@ -1381,6 +1410,21 @@ impl RunningChild {
                     let mut fold = fold_or_fail(&pump_fold);
                     let mut events = Vec::new();
                     step_line(&mut fold, &line, &mut |event| events.push(event));
+                    {
+                        let mut shared = pump_shared.lock().expect("child state");
+                        if let Some(start) = shared.start.as_mut() {
+                            match &notification {
+                                Notification::TurnStarted { thread_id, turn_id, .. } if thread_id == &start.thread => {
+                                    start.identify(turn_id);
+                                }
+                                Notification::TurnCompleted { thread_id, turn_id, .. }
+                                    if thread_id == &start.thread && start.turn.as_ref() == Some(turn_id) => {
+                                    shared.start = None;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                     // Before the app hears the turn ended: whatever it sends
                     // next comes after these words.
                     if let Some((thread_id, words)) = fold.take_cut_off() {
@@ -1597,12 +1641,39 @@ impl RunningChild {
         let Some(id) = request.get("id") else {
             return Err(RequestError { reason: "a request frame needs an id".into() });
         };
-        self.deliver(id.to_string(), &method, request)
+        let key = id.to_string();
+        if method != "turn/start" { return self.deliver(key, &method, request); }
+        let thread = request["params"]["threadId"].as_str().unwrap_or_default().to_owned();
+        self.shared.lock().expect("child state").start = Some(StartingTurn {
+            request: key.clone(), thread, turn: None, waiting: Vec::new(),
+        });
+        let answer = self.deliver(key.clone(), &method, request);
+        if answer.as_ref().ok().and_then(turn_id_from).is_none() {
+            let mut shared = self.shared.lock().expect("child state");
+            if shared.start.as_ref().is_some_and(|start| start.request == key && start.turn.is_none()) {
+                shared.start = None;
+            }
+        }
+        answer
+    }
+
+    /// The turn being submitted on this child, including a start still in flight.
+    pub(crate) fn starting_turn(&self, thread: &str) -> Result<Option<String>, RequestError> {
+        let waiting = {
+            let mut shared = self.shared.lock().expect("child state");
+            let Some(start) = shared.start.as_mut().filter(|start| start.thread == thread) else { return Ok(None) };
+            if let Some(turn) = &start.turn { return Ok(Some(turn.clone())); }
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            start.waiting.push(tx);
+            rx
+        };
+        waiting.recv_timeout(deadlines::APP_SERVER).map(Some).map_err(|_| RequestError {
+            reason: "the submitted turn did not start".into(),
+        })
     }
 
     fn deliver(&self, key: String, method: &str, wire: Value) -> Result<Value, RequestError> {
-        let timeout = if method == "turn/interrupt" { deadlines::INTERRUPT_REPLY } else { deadlines::APP_SERVER };
-        self.exchange(key, method, wire, timeout)
+        self.exchange(key, method, wire, deadlines::APP_SERVER)
     }
 
     fn exchange(
@@ -1625,7 +1696,11 @@ impl RunningChild {
                 }
             }
         }
-        let waiter = self.rpc.request(key, wire.to_string(), timeout).map_err(unreachable)?;
+        let waiter = if method == "turn/interrupt" {
+            self.rpc.interrupt_request(key, wire.to_string(), timeout)
+        } else {
+            self.rpc.request(key, wire.to_string(), timeout)
+        }.map_err(unreachable)?;
         match self.rpc.requests().wait(waiter) {
             Ok(Ok(result)) => {
                 let took = if thread_frame { reported_mode(&result).or(sets_mode) } else { sets_mode };

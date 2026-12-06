@@ -102,7 +102,7 @@ fn run_for_diagnostics(program: &Path, args: &[&str]) -> String {
     let mut command = provider::child_env::child_command(program);
     let timeout = provider::runtime::deadlines::VERSION;
     let result = if args == ["--version"] {
-        provider::runtime::probe::version(command, timeout)
+        provider::runtime::probe::version(command, timeout, |stdout| crate::provider_status::version_triplet(stdout).is_some())
     } else {
         command.args(args);
         provider::runtime::probe::run(&command, timeout)

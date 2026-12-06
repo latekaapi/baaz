@@ -407,12 +407,12 @@ pub fn resolve_program(id: ProviderId) -> Option<PathBuf> {
 
 /// The installation used by sessions, status, and diagnostics.
 pub fn installed_cli(id: ProviderId) -> Option<provider::env_path::Resolution> {
-    if id.descriptor().command_env.is_some() {
+    if let Some(name) = id.descriptor().command_env {
         let command = configured_command(id)?;
         let program = Path::new(command.first()?);
         let dirs: Vec<_> = std::env::split_paths(provider::env_path::login_path()).collect();
         return provider::env_path::command_path(program, &dirs)
-            .map(|path| provider::env_path::Resolution { path, how: provider::env_path::Found::LoginPath });
+            .map(|path| provider::env_path::Resolution { path, how: provider::env_path::Found::Env(name) });
     }
     id.descriptor().resolve(crate::details::path_override(id).as_deref(), provider::env_path::cli_search())
 }

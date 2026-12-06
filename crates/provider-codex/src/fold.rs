@@ -646,10 +646,9 @@ pub struct CodexFold {
     /// docs/90 7.1: the words a retracted ask handed back, for the step to
     /// report once ([`Self::take_restored_prompt`]).
     restored_prompt: Option<String>,
-    /// History turn ids already folded from a `thread/resume` response, so
-    /// a second resume folds nothing twice. Live turns never land here —
-    /// a resumed turn is completed, and the server never re-emits it.
-    resumed_turns: std::collections::HashSet<String>,
+    /// Completed server turns by thread and turn id. The value records
+    /// whether resume has already replayed the items for that turn.
+    history: HashMap<(String, String), bool>,
     /// Wire item id → the `fileChange` item's `changes` as its
     /// `item/started` reported them. The `item/fileChange/requestApproval`
     /// names no path and no diff — both ride the item — so the approval
@@ -950,6 +949,11 @@ impl CodexFold {
         self.permission_mode.replace(mode) != Some(mode)
     }
 
+    /// Whether the server has completed this turn on this specific thread.
+    pub(crate) fn has_boundary(&self, thread: &str, turn: &str) -> bool {
+        self.history.contains_key(&(thread.to_owned(), turn.to_owned()))
+    }
+
     /// The latest turn id seen on `turn/started`, if any.
     pub fn current_turn(&self) -> Option<&str> {
         self.current_turn.as_deref()
@@ -1141,7 +1145,7 @@ impl CodexFold {
     pub fn apply_resume_turns(&mut self, thread_id: &str, turns: &[Value]) -> Vec<Delta> {
         for turn in turns {
             let turn_id = turn.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-            if turn_id.is_empty() || !self.resumed_turns.insert(turn_id.clone()) {
+            if turn_id.is_empty() || self.history.insert((thread_id.to_owned(), turn_id.clone()), true) == Some(true) {
                 continue;
             }
             // What a resume reports for its last turn is that turn's last
@@ -1827,7 +1831,10 @@ impl CodexFold {
             Notification::AgentMessageDelta { turn_id, item_id, delta, .. } => {
                 self.grow_message(turn_id, item_id, delta);
             }
-            Notification::TurnCompleted { .. } => self.finish_turn(notification, true),
+            Notification::TurnCompleted { thread_id, turn_id, .. } => {
+                self.history.entry((thread_id.clone(), turn_id.clone())).or_insert(false);
+                self.finish_turn(notification, true);
+            }
             // Status, MCP, error, warning, resolved, and unknown kinds move
             // no transcript.
             _ => {}

@@ -740,22 +740,24 @@ impl ClaudeCodeAdapter {
     /// applied. A delivery failure untracks at once: no answer can arrive
     /// for a line the child never took.
     fn send_control(&self, line: &str, pending: PendingControl) -> Result<(), ProviderError> {
+        let request_id = pending.request_id.clone();
+        let queued = self.queue_control(line, pending, provider::runtime::deadlines::CONTROL);
+        self.control_written(&request_id, queued)
+    }
+
+    fn queue_control(&self, line: &str, pending: PendingControl, limit: std::time::Duration) -> Option<provider::runtime::PendingWrite> {
         #[cfg(test)]
         self.sent_control.lock().expect("sent control mutex").push(line.to_owned());
-        let request_id = pending.request_id.clone();
-        let limit = if pending.kind == PendingControlKind::Interrupt {
-            provider::runtime::deadlines::INTERRUPT_WRITE
-        } else {
-            provider::runtime::deadlines::CONTROL
-        };
         self.hub.track(pending);
-        let delivered = self.hub.current_writer().map_or(Ok(()), |writer| {
-            writer.write_line_within(line, limit).map_err(|error| ProviderError::Unavailable {
-                reason: format!("the session child is unreachable: {error}"),
-            })
+        self.hub.current_writer().map(|writer| writer.enqueue_with_deadline(line.to_owned(), limit))
+    }
+
+    fn control_written(&self, request_id: &str, queued: Option<provider::runtime::PendingWrite>) -> Result<(), ProviderError> {
+        let delivered = queued.map_or(Ok(()), |line| line.wait()).map_err(|error| ProviderError::Unavailable {
+            reason: format!("the session child is unreachable: {error}"),
         });
         if delivered.is_err() {
-            self.hub.untrack(&request_id);
+            self.hub.untrack(request_id);
         }
         delivered
     }
@@ -1000,7 +1002,7 @@ impl ClaudeCodeAdapter {
         #[cfg(not(test))]
         let _ = line;
         let delivered = match reply {
-            Some(reply) => provider::runtime::StdinWriter::wait_written(reply, provider::runtime::deadlines::CONTROL),
+            Some(reply) => reply.wait(),
             None => Ok(()),
         };
         if let Err(error) = delivered {
@@ -1484,21 +1486,22 @@ impl ClaudeCodeAdapter {
     /// commands are dispatched off the UI thread.
     fn stop_turn(&self, session_id: &str) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
-        if !self.fold.lock().expect("fold mutex").turn_open() {
-            return Ok(Ack::Accepted);
-        }
-        let epoch = self.hub.child_epoch.load(std::sync::atomic::Ordering::SeqCst);
         let request_id = self.next_control_id();
-        self.fold.lock().expect("fold mutex").note_stopping();
-        let sent = self.send_control(
-            &interrupt_control_request(&request_id),
-            PendingControl::bare(PendingControlKind::Interrupt, request_id.clone()),
-        );
+        let (epoch, sequence, queued) = {
+            let mut fold = self.fold.lock().expect("fold mutex");
+            let Some(sequence) = fold.request_stop() else { return Ok(Ack::Accepted) };
+            let epoch = self.hub.child_epoch.load(std::sync::atomic::Ordering::SeqCst);
+            let queued = self.queue_control(&interrupt_control_request(&request_id),
+                PendingControl::bare(PendingControlKind::Interrupt, request_id.clone()),
+                provider::runtime::deadlines::INTERRUPT_WRITE);
+            (epoch, sequence, queued)
+        };
+        let sent = self.control_written(&request_id, queued);
         if sent.is_ok() {
             let deadline = std::time::Instant::now() + self.interrupt_grace;
             while std::time::Instant::now() < deadline {
                 self.hub.drain_confirmations();
-                if !self.fold.lock().expect("fold mutex").turn_open() {
+                if !self.fold.lock().expect("fold mutex").stopping_at(sequence) {
                     self.hub.untrack(&request_id);
                     return Ok(Ack::Accepted);
                 }
@@ -1506,31 +1509,29 @@ impl ClaudeCodeAdapter {
             }
         }
         self.hub.untrack(&request_id);
-        self.end_child_interrupted(epoch);
+        self.end_child_interrupted(epoch, sequence);
         Ok(Ack::Accepted)
     }
 
     /// Stop's fallback: hang the child up on purpose (its end of stream is
     /// not a loss), close the open turns as interrupted with no error card,
     /// and leave the session to `--resume` on the next send.
-    fn end_child_interrupted(&self, epoch: u64) {
+    fn end_child_interrupted(&self, epoch: u64, sequence: u64) {
         use std::sync::atomic::Ordering;
         let mut slot = self.child.lock().expect("child mutex");
-        if self.hub.child_epoch.load(Ordering::SeqCst) != epoch { return; }
-        self.hub.retire_child(epoch);
-        if let Some(running) = slot.take() {
-            running.shutdown();
-        }
-        self.hub.forget_pending();
-        // Not a loss the person must hear about: the next send revives the
-        // session with `--resume`, exactly as after a lost child.
-        self.hub.child_lost.store(true, Ordering::SeqCst);
         let (session_id, deltas, stopped) = {
             let mut fold = self.fold.lock().expect("fold mutex");
+            if self.hub.child_epoch.load(Ordering::SeqCst) != epoch || !fold.stopping_at(sequence) { return; }
+            // Claim this fallback while the result that settles its target is
+            // excluded. A queued submit can then only revive on a new child.
+            self.hub.retire_child(epoch);
+            self.hub.child_lost.store(true, Ordering::SeqCst);
             let session_id = fold.session_id().map(str::to_owned);
             let (deltas, stopped) = fold.interrupt_live_turns();
             (session_id, deltas, stopped)
         };
+        if let Some(running) = slot.take() { running.shutdown(); }
+        self.hub.forget_pending();
         if !deltas.is_empty() {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id: session_id.clone(), deltas });
         }
@@ -1873,14 +1874,9 @@ impl ClaudeCodeAdapter {
         images: &[argv::ImageInput],
         turn_id: String,
         display_text: Option<&str>,
+        stop_sequence: u64,
     ) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
-        // The full text goes to stdin; the bubble shows the display text
-        // when one rode the submit, keyed by the full text the replayed
-        // user message echo carries back.
-        if let Some(display) = display_text {
-            self.fold.lock().expect("fold mutex").record_display_text(text, display);
-        }
         // The line's own uuid, which the CLI's echo repeats: the turn that
         // opens after that echo is this submission's.
         let uuid = argv::line_uuid();
@@ -1889,22 +1885,33 @@ impl ClaudeCodeAdapter {
         // before echoing still leaves what was sent on screen. Noted
         // before the line goes out: the pump may fold the turn's first
         // message before this thread locks the fold again.
-        let bubble = {
+        let (drew_bubble, queued) = {
             let mut fold = self.fold.lock().expect("fold mutex");
+            if fold.stop_sequence() != stop_sequence {
+                return Ok(Ack::Accepted);
+            }
+            let writer = self.hub.current_writer().ok_or_else(|| ProviderError::Unavailable {
+                reason: "no session child is running".into(),
+            })?;
+            // The display text follows the full text echoed by the child.
+            if let Some(display) = display_text {
+                fold.record_display_text(text, display);
+            }
             let shown: Vec<frame::UserImage> = images
                 .iter()
                 .map(|image| frame::UserImage { media_type: image.media_type.clone(), data_len: image.base64_data.len() })
                 .collect();
             let bubble = fold.submitted_user_turn(&uuid, text, &shown);
             fold.note_submission_line(&turn_id, &uuid);
-            bubble
+            let drew_bubble = !bubble.is_empty();
+            if drew_bubble {
+                let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas: bubble });
+            }
+            let queued = writer.enqueue_with_deadline(line, provider::runtime::deadlines::CONTROL);
+            (drew_bubble, queued)
         };
-        let drew_bubble = !bubble.is_empty();
-        if drew_bubble {
-            let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas: bubble });
-        }
-        let sent = self.write_session_line(&line);
-        if let Err(error) = sent {
+        if let Err(error) = queued.wait() {
+            let error = ProviderError::Unavailable { reason: format!("the session child is unreachable: {error}") };
             let retracted = {
                 let mut fold = self.fold.lock().expect("fold mutex");
                 fold.forget_submission(&turn_id);
@@ -2092,6 +2099,8 @@ impl ProviderAdapter for ClaudeCodeAdapter {
     }
 
     fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
+        let stop_sequence = matches!(command, Command::SubmitInput { .. })
+            .then(|| self.fold.lock().expect("fold mutex").stop_sequence());
         if !matches!(command, Command::InterruptTurn { .. }) {
             // Settle whatever the pump folded since the last command: a refusal
             // the child already answered must roll back before this command
@@ -2423,7 +2432,8 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     .await_mcp_layer(MCP_LAYER_HOLD)
                     .map_err(|reason| ProviderError::Unavailable { reason })?;
                 let (text, images) = Self::split_parts(&parts);
-                self.submit_parts(&session_id, &text, &images, request_id, display_text.as_deref())
+                self.submit_parts(&session_id, &text, &images, request_id, display_text.as_deref(),
+                    stop_sequence.expect("submit sequence"))
             }
             // A second stdin frame mid-turn is the only lane the process
             // shape offers (probed: docs/90-evidence/6.2).

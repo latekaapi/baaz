@@ -357,8 +357,12 @@ impl Inner {
     fn exchange(&self, method: &str, params: Option<Value>) -> Result<Value> {
         let id = self.rpc.next_id() as i64;
         let line = self.wire_line(request_line(id, method, params.as_ref()));
-        let timeout = if method == "turn/interrupt" { deadlines::INTERRUPT_REPLY } else { deadlines::SHARED_SERVER };
-        let waiter = self.rpc.request(id, line, timeout).map_err(|_| MuseError::Closed)?;
+        let waiter = if method == "turn/interrupt" {
+            self.rpc.interrupt_request(id, line, deadlines::SHARED_SERVER)
+                .map_err(|reason| MuseError::Io(std::io::Error::other(reason)))?
+        } else {
+            self.rpc.request(id, line, deadlines::SHARED_SERVER).map_err(|_| MuseError::Closed)?
+        };
         match self.rpc.requests().wait(waiter) {
             Ok(result) => result,
             Err(Unanswered::Expired) => Err(MuseError::Timeout(method.to_owned())),

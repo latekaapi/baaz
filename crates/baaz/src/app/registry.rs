@@ -289,20 +289,20 @@ impl SessionRegistry {
     pub(crate) fn shutdown_all(&self, active: Option<&Entity<SessionView>>, cx: &mut App) {
         let lanes: Vec<_> = self.runtimes(active, cx).into_iter()
             .filter_map(|runtime| runtime.read(cx).lane_provider()).collect();
+        let executor = cx.background_executor();
         let deadline = std::time::Instant::now() + provider::runtime::deadlines::QUIT;
-        let (done, finished) = crossbeam_channel::unbounded();
-        for lane in lanes {
-            let done = done.clone();
-            let worker = lane.clone();
-            if std::thread::Builder::new().name("quit-lane".into()).spawn(move || {
-                worker.shutdown();
-                let _ = done.send(());
-            }).is_err() {
+        let finished = lanes.into_iter().map(|lane| {
+            let (done, finished) = futures::channel::oneshot::channel();
+            executor.spawn(async move {
                 lane.shutdown();
-            }
-        }
-        drop(done);
-        while finished.recv_deadline(deadline).is_ok() {}
+                let _ = done.send(());
+            }).detach();
+            finished
+        }).collect::<Vec<_>>();
+        let _ = cx.foreground_executor().block_with_timeout(
+            deadline.saturating_duration_since(std::time::Instant::now()),
+            futures::future::join_all(finished),
+        );
     }
 
     /// How many subscriptions are live (a runtime's and a view's each).

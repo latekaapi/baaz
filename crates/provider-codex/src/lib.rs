@@ -1354,6 +1354,11 @@ impl ProviderAdapter for CodexAdapter {
             Command::ForkSession { request_id, session_id, through_turn, workspace, .. } => {
                 self.check_session(&session_id)?;
                 let (thread_id, _) = self.thread_and_model()?;
+                if let Some(turn) = &through_turn {
+                    if !self.fold.lock().expect("fold mutex").has_boundary(&thread_id, turn) {
+                        return Err(ProviderError::Rejected { reason: "the fork boundary is not a completed turn of this thread".into() });
+                    }
+                }
                 let source = provider::ForkSource { source: thread_id, through_turn, workspace };
                 Ok(Ack::PreparedFork { session_id: request_id, source })
             }
@@ -1451,17 +1456,19 @@ impl ProviderAdapter for CodexAdapter {
             Command::InterruptTurn { session_id, turn, .. } => {
                 self.check_session(&session_id)?;
                 let (thread_id, _) = self.thread_and_model()?;
-                let turn_id = turn.or_else(|| {
-                    self.fold.lock().ok().and_then(|fold| {
-                        fold.current_turn().map(str::to_owned)
-                    })
-                });
+                let running = self.running()?;
+                let turn_id = match turn {
+                    Some(id) => Some(id),
+                    None => running.starting_turn(&thread_id).map_err(Self::unavailable)?.or_else(|| {
+                        let fold = self.fold.lock().ok()?;
+                        if fold.turn_running() { fold.current_turn().map(str::to_owned) } else { None }
+                    }),
+                };
                 let Some(turn_id) = turn_id else {
                     return Err(ProviderError::Rejected {
                         reason: "no running turn was ever observed; nothing to stop".into(),
                     });
                 };
-                let running = self.running()?;
                 running.send_frame(turn_interrupt_request(
                     running.next_request_id(),
                     &thread_id,

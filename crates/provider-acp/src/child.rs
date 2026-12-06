@@ -195,6 +195,14 @@ impl RunningChild {
     /// env is scrubbed ([`provider::child_env`]). Its stderr drains into
     /// `stderr`, the adapter's one ring.
     pub fn spawn(
+        program: &str, args: &[String], env: &[(String, String)], shared: Arc<Mutex<Shared>>,
+        events: Sender<ProviderEvent>, stderr: provider::StderrTail,
+    ) -> std::io::Result<Self> {
+        Self::spawn_for(None, program, args, env, shared, events, stderr)
+    }
+
+    pub(crate) fn spawn_for(
+        owner: Option<&provider::runtime::ChildOwner>,
         program: &str,
         args: &[String],
         env: &[(String, String)],
@@ -204,7 +212,7 @@ impl RunningChild {
     ) -> std::io::Result<Self> {
         let mut command = provider::child_env::child_command(program);
         command.args(args).envs(env.iter().cloned());
-        let (rpc, stdout) = RpcChild::spawn(&command, "provider-acp", stderr.clone(), Some("acp"),
+        let (rpc, stdout) = RpcChild::spawn_for(owner, &command, "provider-acp", stderr.clone(), Some("acp"),
             |pending, key, reason| {
                 if let Ok(id) = key.parse() {
                     pending.complete(&id, Err(RpcError { code: None, message: format!("the agent is unreachable: {reason}") }));
@@ -280,11 +288,15 @@ impl RunningChild {
     /// written, so an answer that beats this call still ends the turn.
     /// Never waits for the answer — the turn ends when it lands.
     pub fn prompt(&self, shared: &Mutex<Shared>, turn: &str, params: Value) -> std::io::Result<()> {
+        self.prompt_locked(&mut lock(shared), turn, params)
+    }
+
+    pub(crate) fn prompt_locked(&self, shared: &mut Shared, turn: &str, params: Value) -> std::io::Result<()> {
         let id = self.rpc.next_id();
-        lock(shared).prompts.insert(id, turn.to_owned());
+        shared.prompts.insert(id, turn.to_owned());
         let written = self.rpc.notify(wire::request(id, wire::SESSION_PROMPT, params).to_string());
         if written.is_err() {
-            lock(shared).prompts.remove(&id);
+            shared.prompts.remove(&id);
         }
         written
     }

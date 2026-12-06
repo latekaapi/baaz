@@ -236,6 +236,7 @@ pub struct ProviderConnection {
     commands: std::sync::Mutex<std::sync::Arc<Provider>>,
     interrupt: provider_runtime::InterruptHandle<Provider, Result<Ack, ProviderError>>,
     closed: std::sync::atomic::AtomicBool,
+    reap: std::sync::Once,
 }
 
 impl ProviderConnection {
@@ -247,7 +248,7 @@ impl ProviderConnection {
                 request_id: stop.request_id, session_id: stop.session_id, turn: stop.turn, retract: stop.retract,
             })
         }, |p| p.inner.shutdown());
-        Self { commands: std::sync::Mutex::new(provider), interrupt, closed: false.into() }
+        Self { commands: std::sync::Mutex::new(provider), interrupt, closed: false.into(), reap: std::sync::Once::new() }
     }
 
     /// Serialize ordinary commands. Stop only writes its protocol's interrupt.
@@ -277,9 +278,8 @@ impl ProviderConnection {
 
     /// Hang up the lane without taking its command lock.
     pub fn shutdown(&self) {
-        if !self.closed.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            self.interrupt.shutdown();
-        }
+        self.closed.store(true, std::sync::atomic::Ordering::Release);
+        self.reap.call_once(|| self.interrupt.shutdown());
     }
 }
 
