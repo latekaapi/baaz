@@ -68,6 +68,8 @@ impl Scope {
 
 /// The project memory folder for a session in `workspace`.
 pub fn project_dir(workspace: &Path) -> PathBuf {
+    #[cfg(any(test, feature = "test-support"))]
+    check_read_thread();
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     // Rule 25: a redirected state dir, a capture or a test build never
     // writes the owner's `~/.claude`. A test build pins one folder for the
@@ -423,7 +425,21 @@ pub type Manifest = std::collections::BTreeMap<String, (std::time::SystemTime, u
 thread_local! {
     /// How many folder reads [`manifest`] made on this thread: a test's
     /// proof that a path did not read the folder.
+    static READ_CHECK: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
     static MANIFEST_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Observe folder resolution and manifest reads on the deterministic executor.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_read_check(check: Option<Box<dyn Fn()>>) {
+    READ_CHECK.with(|slot| *slot.borrow_mut() = check);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn check_read_thread() {
+    READ_CHECK.with(|slot| {
+        if let Some(check) = slot.borrow().as_ref() { check(); }
+    });
 }
 
 /// How many times [`manifest`] read a folder on the calling thread.
@@ -435,7 +451,10 @@ pub fn manifest_reads_here() -> u64 {
 /// `dir`'s [`Manifest`]; empty when it does not exist.
 pub fn manifest(dir: &Path) -> Manifest {
     #[cfg(any(test, feature = "test-support"))]
-    MANIFEST_READS.with(|reads| reads.set(reads.get() + 1));
+    {
+        check_read_thread();
+        MANIFEST_READS.with(|reads| reads.set(reads.get() + 1));
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return Manifest::new() };
     entries
         .filter_map(Result::ok)
@@ -585,6 +604,27 @@ mod tests {
 
     fn note(title: &str) -> Note {
         Note { title: title.into(), description: "Postcodes are validated per country".into(), kind: "project".into(), body: "CA and GB branch.".into() }
+    }
+
+    #[test]
+    fn concurrent_note_changes_keep_every_index_entry() {
+        let dir = temp("concurrent-index");
+        std::fs::create_dir_all(&dir).unwrap();
+        let count = 12;
+        let start = std::sync::Barrier::new(count);
+        std::thread::scope(|scope| {
+            for n in 0..count {
+                let (dir, start) = (&dir, &start);
+                scope.spawn(move || {
+                    let file = format!("note-{n}.md");
+                    std::fs::write(dir.join(&file), "A new note").unwrap();
+                    start.wait();
+                    assert_eq!(record_changes(dir, &[(file, "saved")], &[]).len(), 1);
+                });
+            }
+        });
+        assert_eq!(list(&dir).len(), count, "every session's note is indexed");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

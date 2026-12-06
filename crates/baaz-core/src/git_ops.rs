@@ -1473,6 +1473,23 @@ mod tests {
         assert_eq!(read_lines(root, "big.log", 1..3), vec!["x".to_owned(), "x".to_owned()]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_diff_reader_closes_a_stream_at_the_byte_cap() {
+        use std::io::Write;
+        let dir = Scratch::new("diff-stream");
+        let pipe = dir.path().join("stream");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let producer = std::thread::spawn(move || {
+            let mut stream = std::fs::File::create(pipe).unwrap();
+            stream.write_all(&b"x\n".repeat(UNTRACKED_BYTES_CAP as usize * 2))
+        });
+        let change = FileChange { path: "stream".into(), change: ChangeKind::Added, added: 0, removed: 0 };
+        let diff = read_file_diff(dir.path(), &change).expect("bounded text from the stream");
+        assert_eq!(diff.hunks[0].lines.len(), DIFF_LINE_CAP);
+        assert_eq!(producer.join().unwrap().expect_err("reader consumed the entire stream").kind(), std::io::ErrorKind::BrokenPipe);
+    }
+
     /// docs/82 0.13: Commit takes only the files it was given — another
     /// session's edit, a staged change elsewhere and a new file outside the
     /// set all stay uncommitted; a deletion and a new file in the set go in.

@@ -266,7 +266,16 @@ pub fn save(overrides: &Overrides) {
     queue(crate::db::path(), overrides.clone());
 }
 
+#[cfg(test)]
+thread_local! {
+    static CHECK_SUBMISSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn queue(path: std::path::PathBuf, snapshot: Overrides) {
+    #[cfg(test)]
+    if CHECK_SUBMISSION.with(std::cell::Cell::get) {
+        assert!(SOON.try_lock().is_err(), "the switch can pass the debounce before it submits");
+    }
     crate::db::run(path, move |db| {
         if let Err(error) = crate::db::sessions::save_meta(&mut db.conn, &mut db.front, snapshot) {
             crate::baaz_log!("db: session facts not saved ({error})");
@@ -757,6 +766,19 @@ mod tests {
         write(&overrides);
         assert_eq!(read(), overrides, "the edit landed and the removed entry left");
         assert!(crate::db::path_in(&state.dir).is_file());
+    }
+
+    #[test]
+    fn taking_the_debounce_orders_submission_before_the_next_switch() {
+        let _lock = crate::store::test_env_lock();
+        // Install the waiting snapshot directly so only this test can claim it.
+        let path = std::env::temp_dir().join(format!("baaz-debounce-{}.db", uuid::Uuid::new_v4()));
+        *SOON.lock().unwrap() = Some((path.clone(), Overrides::new()));
+        CHECK_SUBMISSION.with(|check| check.set(true));
+        take_soon();
+        CHECK_SUBMISSION.with(|check| check.set(false));
+        crate::db::flush();
+        let _ = std::fs::remove_file(path);
     }
 
     /// `save_soon` writes nothing at once; a flush lands it.
