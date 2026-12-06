@@ -73,13 +73,15 @@ fn browser_pane_renders_the_session_webview() {
 }
 
 /// The fake backend never reaches production render: the registry picks it
-/// only behind the boot flag (captures) or in tests. Grep-level pin; the
-/// real proof is `browser/` (flag-gated construction) plus the capture
-/// entries below.
+/// only through `runtime::fake_browser()` — the capture runtime's in-memory
+/// backend, or a probe test build (3.6: capture checks go through
+/// `runtime`). Grep-level pin; the real proof is the capture entries below.
 #[test]
 fn fake_backend_only_behind_the_boot_flag() {
     let browser = browser_source();
-    assert!(browser.contains("self.browser.read(cx).fake || cfg!(all(test, feature = \"probe\"))"), "fake is flag- or test-gated");
+    let main = std::fs::read_to_string(manifest().join("src/main.rs")).expect("main.rs reads");
+    assert!(browser.contains("crate::runtime::fake_browser()"), "the browser asks the runtime");
+    assert!(main.contains("cfg!(all(test, feature = \"probe\")) || browser_backend().in_memory()"), "fake is flag- or test-gated");
     assert!(browser.contains("WryBackend::new_at"), "production path builds WKWebView");
     assert!(browser.contains("set_obscured"), "the host hides the native view under overlays");
     assert!(browser.contains("browser_visible"), "visibility runs through the pure predicate");

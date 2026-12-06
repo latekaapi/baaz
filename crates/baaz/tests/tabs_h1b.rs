@@ -10,19 +10,18 @@ mod support;
 use support::*;
 
 
-/// A pending tabs write lands synchronously in BOTH quit paths — the menu's
-/// `QuitApp` and the `on_app_quit` hook for Dock/signal quits — next to the
-/// layout/sessions flushes, and `browser.db`'s queued writes drain there
-/// too, bounded (task 4.5b).
+/// A pending tabs write lands synchronously at quit — every quit (menu,
+/// Dock, signal, confirmed) runs the one `quit_sequence` from the
+/// `on_app_quit` hook (3.6) — next to the layout/sessions flushes, and
+/// `browser.db`'s queued writes drain there too, bounded (task 4.5b).
 #[test]
 fn quit_flushes_a_pending_tabs_write_in_both_quit_paths() {
-    for name in ["app.rs", "main.rs"] {
-        let body = source(name);
-        assert!(
-            body.contains("browser.flush_at_quit(cx)"),
-            "{name} flushes tabs at quit next to the sessions flush"
-        );
-    }
+    let app = source("app.rs");
+    let start = app.find("pub(crate) fn quit_sequence(").expect("one quit sequence");
+    let sequence = &app[start..start + app[start..].find("\n}\n").expect("it ends")];
+    assert!(sequence.contains("browser.flush_at_quit(cx)"), "the quit sequence flushes tabs");
+    assert!(sequence.contains("flush_stores()"), "next to the sessions flush");
+    assert!(source("main.rs").contains("crate::app::quit_sequence(cx)"), "the app-quit hook runs it");
     let browser = browser_source();
     let start = browser.find("fn flush_at_quit(").expect("the quit flush exists");
     let quit = &browser[start..start + browser[start..].find("\n    }\n").expect("it ends")];

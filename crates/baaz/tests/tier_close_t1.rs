@@ -75,16 +75,17 @@ fn quit_cleanup_keeps_a_short_bounded_wait() {
     assert!(!tier.contains("from_secs(3)"), "the old 3 s close wait is gone");
 }
 
-/// Both window-close hooks (bench and shell) signal without waiting; both
-/// app-quit hooks keep the bounded quit cleanup.
+/// Both window-close hooks signal without waiting — the bench's directly,
+/// the shell's through `app::hide_window` (3.6) — and both app-quit hooks
+/// keep the bounded quit cleanup.
 #[test]
 fn main_close_hooks_signal_and_quit_hooks_wait() {
     let main = read("main.rs");
-    assert_eq!(
-        main.matches("cleanup_probes_for_close()").count(),
-        2,
-        "both on_window_should_close hooks signal without waiting"
-    );
+    assert_eq!(main.matches("cleanup_probes_for_close()").count(), 1, "the bench close hook signals without waiting");
+    assert!(main.contains("crate::app::hide_window(cx)"), "the shell close hook goes through hide_window");
+    let app = read("app.rs");
+    let hide = block_from(&app, "pub(crate) fn hide_window(");
+    assert!(hide.contains("cleanup_probes_for_close()"), "which signals without waiting");
     assert_eq!(
         main.matches("crate::tier::cleanup_probes();").count(),
         2,
@@ -98,17 +99,19 @@ fn main_close_hooks_signal_and_quit_hooks_wait() {
 fn close_window_action_routes_to_the_no_wait_path() {
     let app = read("app.rs");
     assert!(app.contains("cleanup_probes_for_close()"), "⌘W signals without waiting");
+    // 3.6: QuitApp ends in `cx.quit()`, so the bounded cleanup lives only
+    // in main.rs's app-quit hook; app.rs never waits.
     assert_eq!(
         app.matches("crate::tier::cleanup_probes();").count(),
-        1,
-        "only QuitApp keeps the bounded quit cleanup"
+        0,
+        "app.rs keeps no bounded wait: the app-quit hook owns it"
     );
-    // The ⌘W handler ends at its hide; slicing to the enclosing function's
-    // end would bleed into the QuitApp handler below, which legitimately
-    // keeps the waiting cleanup.
+    // ⌘W defers to `hide_window`, the red dot's own path (3.6), which
+    // signals and never runs the waiting cleanup.
     let start = app.find("|_: &CloseWindow").expect("the ⌘W handler is present");
-    let end = app[start..].find("cx.defer(|cx| cx.hide());").expect("the ⌘W handler hides");
-    let close = &app[start..start + end];
-    assert!(close.contains("cleanup_probes_for_close()"), "⌘W runs the close-path signal");
-    assert!(!close.contains("cleanup_probes();"), "⌘W never runs the waiting cleanup");
+    let end = app[start..].find("});").expect("the ⌘W handler ends");
+    assert!(app[start..start + end].contains("cx.defer(hide_window)"), "⌘W takes the red dot's path");
+    let hide = block_from(&app, "pub(crate) fn hide_window(");
+    assert!(hide.contains("cleanup_probes_for_close()"), "⌘W runs the close-path signal");
+    assert!(!hide.contains("cleanup_probes();"), "⌘W never runs the waiting cleanup");
 }

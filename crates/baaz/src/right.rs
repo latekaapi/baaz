@@ -2341,7 +2341,7 @@ mod tests {
         );
         assert!(truncated, "2000 entries over a 300 cap must truncate");
         assert_eq!(nodes.iter().filter(|n| !n.note).count(), FILE_WALK_CAP);
-        assert!(nodes.last().is_some_and(|n| n.note && n.name.contains("of 2 000")));
+        assert!(nodes.last().is_some_and(|n| n.note && n.name.contains("of 2,000")));
         assert!(
             walk_collected_count() <= FILE_WALK_CAP + 1,
             "the read must stay bounded, held {}",
