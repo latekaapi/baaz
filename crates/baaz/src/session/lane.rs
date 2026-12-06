@@ -6458,7 +6458,7 @@ mod tests {
         let state = hermetic_state("pending-annotation-rename");
         let (old, new) = ("opening-thread", "landed-thread");
         let shot = crate::sent::save_picture(old, "png", b"screenshot").unwrap();
-        let rt = cx.new(|_| super::SessionRuntime::opening(old.into(), aui_protocol::PermissionMode::OnRequest, "codex".into(), "/tmp".into()));
+        let rt = cx.new(|cx| super::SessionRuntime::opening(old.into(), aui_protocol::PermissionMode::OnRequest, "codex".into(), "/tmp".into(), cx));
         rt.update(cx, |rt, cx| rt.set_annotation_draft(crate::sent::SentAnnotations { screenshot: Some(shot), ..Default::default() }, cx));
         let pictures = baaz_core::sessions::rekey_session("codex", old, new);
         let (adapter, _) = RecordingProvider::new();
