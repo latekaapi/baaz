@@ -2736,7 +2736,10 @@ impl Harness {
         let never = answer("browse-permission-always-block", "Always block", PermissionAnswer::AlwaysBlock, cx).ghost();
         let once = answer("browse-permission-once", "Allow once", PermissionAnswer::AllowOnce, cx);
         let always = answer("browse-permission-always-allow", "Always allow", PermissionAnswer::AlwaysAllow, cx).primary();
-        row = row.child(block).child(never).child(once).child(always);
+        let browser = self.browser.read(cx);
+        let can_keep = browser.browse_centre_shown(cx).is_some_and(|id| browser.uses_browse_permissions(id));
+        row = row.child(block).when(can_keep, |row| row.child(never))
+            .child(once).when(can_keep, |row| row.child(always));
         Some(row.into_any_element())
     }
 
@@ -6338,6 +6341,29 @@ mod tests {
         assert!(answers.contains(&(3, PermissionDecision::Allow)), "the kept allow answered: {answers:?}");
         assert!(answers.contains(&(4, PermissionDecision::Deny)), "one kept block blocks the ask: {answers:?}");
         assert!(!answers.iter().any(|(id, _)| *id == 5), "a kind never answered still asks: {answers:?}");
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn browse_grant_leaves_an_agent_pages_ask_pending(cx: &mut gpui::TestAppContext) {
+        use aui_webview::PermissionKind;
+        let state = hermetic_state("agent-site-permissions");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (baaz, id, fake) = browse_tab_on_shared_page(vc, &state.2, "https://cam.example/call");
+        let browser = vc.update(|_, cx| baaz.read(cx).browser.clone());
+        vc.update(|_, cx| browser.update(cx, |browser, cx| {
+            browser.data.update(cx, |data, cx| data.set_site("https://cam.example", "camera", Some("allow"), cx));
+            browser.tabs.move_to(id, crate::browser::tabs::Owner::Session("agent".into()), None);
+        }));
+        fake.borrow_mut().script_permission(7, "https://cam.example", vec![PermissionKind::Camera]);
+        vc.executor().advance_clock(std::time::Duration::from_millis(200));
+        vc.run_until_parked();
+        vc.update(|_, cx| browser.update(cx, |browser, cx| {
+            browser.reconcile_pages(cx);
+            assert!(browser.states[&id].read(cx).permissions().iter().any(|ask| ask.id == 7));
+        }));
+        assert!(fake.borrow().answers().is_empty());
         restore_state(state);
     }
 

@@ -2,7 +2,7 @@
 //! docs/82 8.6): the shown tab's asks, the person's answers, and the
 //! answers kept for good. "Always allow" and "Always block" store an
 //! answer per (origin, kind) in `browser.db` (through [`super::data`]),
-//! and every later ask of exactly those kinds on that origin — on any tab,
+//! and every later ask of exactly those kinds on that origin — on the person's Browse pages,
 //! in any run — is answered from the store without asking. Settings ›
 //! Browser › Site permissions lists and edits them.
 
@@ -46,7 +46,9 @@ impl Harness {
     /// table keys it (scheme + host + port; a host-only report borrows them
     /// from the tab's URL) — and answer the next ask themselves.
     pub(crate) fn answer_shown_permission(&mut self, id: u64, answer: PermissionAnswer, cx: &mut Context<Self>) {
-        let tab_url = self.browser.read(cx).browse_centre_shown(cx).and_then(|id| self.browser.read(cx).tabs.get(id).map(|tab| tab.url.clone()));
+        let browser = self.browser.read(cx);
+        let tab_url = browser.browse_centre_shown(cx).filter(|id| browser.uses_browse_permissions(*id))
+            .and_then(|id| browser.tabs.get(id).map(|tab| tab.url.clone()));
         let ask = self.browse_centre_state(cx).and_then(|state| {
             state
                 .read(cx)
@@ -73,9 +75,15 @@ impl Harness {
 }
 
 impl BrowserView {
+    /// Only the person's own pages in the Browse profile share its grants.
+    /// A browser-chat page can use Browse sign-ins while owned by an agent.
+    pub(crate) fn uses_browse_permissions(&self, id: TabId) -> bool {
+        self.tabs.get(id).is_some_and(|tab| tab.owner == Owner::Person)
+            && matches!(self.page_signins.get(&id), Some(baaz_browser_core::signins::SignIns::Browse))
+    }
 
     /// Route permission asks once per frame: an ask whose every kind has a
-    /// kept answer on its origin is answered from the store on any tab
+    /// kept answer on its origin is answered from the store on a Browse page
     /// (one kept Block blocks it); anything else still asks. Any other ask
     /// on a background tab marks that tab's row (the sidebar's "needs you"
     /// dot) until the tab is shown — in Browse only, where the rows live.
@@ -102,7 +110,7 @@ impl BrowserView {
             for (ask, origin, kinds) in asks {
                 let origin = chrome::normalize_origin(origin, &tab_url);
                 let keys: Vec<String> = kinds.iter().map(chrome::permission_kind_key).collect();
-                let kept = self.data.read(cx).sites().decide(&origin, &keys);
+                let kept = self.uses_browse_permissions(*id).then(|| self.data.read(cx).sites().decide(&origin, &keys)).flatten();
                 if let Some(kept) = kept {
                     let decision = match kept {
                         baaz_browser_core::sites::Answer::Allow => PermissionDecision::Allow,
