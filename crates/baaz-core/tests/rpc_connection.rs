@@ -7,7 +7,7 @@ use provider::{Ack, Command, ConnectInfo, Provider, ProviderAdapter, ProviderErr
 const WAIT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug)]
-enum Agent { ClaudeCode, Codex, Muse }
+enum Agent { ClaudeCode, Codex, Muse, Acp }
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../baaz/tests/fixtures/conformance")
@@ -29,7 +29,7 @@ fn info() -> ConnectInfo { ConnectInfo::new("baaz", "0.0.0-test") }
 fn connect(agent: Agent, mode: &str) -> (Provider, PathBuf, Option<provider_muse::MuseHub>) {
     let dir = scratch(mode);
     let path = dir.join("stand-in");
-    let dialect = match agent { Agent::ClaudeCode => "claude", Agent::Codex => "codex", Agent::Muse => "muse" };
+    let dialect = match agent { Agent::ClaudeCode => "claude", Agent::Codex => "codex", Agent::Muse => "muse", Agent::Acp => "acp" };
     executable(&path, &format!("exec /usr/bin/env python3 '{}' {dialect} {mode} '{}' \"$@\"",
         fixtures().join("rpc_busy.py").display(), dir.join("state").display()));
     let program = path.to_str().unwrap();
@@ -43,6 +43,7 @@ fn connect(agent: Agent, mode: &str) -> (Provider, PathBuf, Option<provider_muse
             adapter.set_state_dir(dir.join("state-dir"));
             (Provider::new(adapter), None)
         }
+        Agent::Acp => (Provider::new(provider_acp::AcpAdapter::new(program, &[])), None),
         Agent::Muse => {
             let hub = provider_muse::MuseHub::connect(program, &info()).unwrap();
             (Provider::new(hub.lane()), Some(hub))
@@ -127,9 +128,15 @@ impl Drop for BusyLane {
 fn stop_mid_submit(agent: Agent) {
     let setup = BusyLane::open(agent, "rpc-busy");
     let submit = setup.start_blocked(agent);
-    let stop = setup.stop();
+    let mut stop = setup.stop();
+    if matches!(agent, Agent::Codex) {
+        if let Command::InterruptTurn { turn, .. } = &mut stop { *turn = None; }
+    }
     let lane = setup.lane.clone();
-    let worker = thread::spawn(move || lane.send(stop));
+    let (starting, started) = crossbeam_channel::bounded(0);
+    let worker = thread::spawn(move || { starting.send(()).unwrap(); lane.send(stop) });
+    started.recv().unwrap();
+    std::fs::write(setup.dir.join("state/drain"), "").unwrap();
     // A full pipe cannot carry another frame until the child reads again.
     // It resumes reading but withholds the submit answer until Stop arrives.
     let landed = wait_for(&setup.dir.join("state/interrupted"), SECOND);
@@ -138,6 +145,9 @@ fn stop_mid_submit(agent: Agent) {
     let _ = submit.join().unwrap();
     assert!(landed, "{agent:?} did not receive the interrupt within one second: {result:?}");
     assert!(result.is_ok(), "{agent:?}: {result:?}");
+    if matches!(agent, Agent::Codex) {
+        assert_eq!(std::fs::read_to_string(setup.dir.join("state/target")).unwrap(), "t-1");
+    }
 }
 
 #[test]
@@ -147,6 +157,28 @@ fn codex_stop_mid_submit() { stop_mid_submit(Agent::Codex); }
 #[test]
 fn muse_stop_mid_submit() { stop_mid_submit(Agent::Muse); }
 
+fn stop_behind_a_full_pipe(agent: Agent) {
+    let setup = BusyLane::open(agent, "rpc-quit");
+    let submit = setup.start_blocked(agent);
+    // A known target isolates delivery of the frame from discovery of the turn id.
+    let stop = setup.stop();
+    let lane = setup.lane.clone();
+    let (done, stopped) = crossbeam_channel::bounded(1);
+    let worker = thread::spawn(move || done.send(lane.send(stop)).unwrap());
+    let result = stopped.recv_timeout(SECOND);
+    std::fs::write(setup.dir.join("state/release"), "").unwrap();
+    let _ = submit.join().unwrap();
+    worker.join().unwrap();
+    assert!(result.expect("Stop waited for the occupied writer").is_err());
+    assert!(!wait_for(&setup.dir.join("state/interrupted"), SECOND), "a rejected Stop was delivered later");
+}
+
+#[test]
+fn codex_stop_does_not_wait_for_a_full_pipe() { stop_behind_a_full_pipe(Agent::Codex); }
+
+#[test]
+fn muse_stop_does_not_wait_for_a_full_pipe() { stop_behind_a_full_pipe(Agent::Muse); }
+
 #[test]
 fn quit_ends_a_nonreading_child_before_submit_returns() {
     let setup = BusyLane::open(Agent::ClaudeCode, "rpc-quit");
@@ -155,11 +187,12 @@ fn quit_ends_a_nonreading_child_before_submit_returns() {
     let (done, answer) = crossbeam_channel::bounded(1);
     let quit = thread::spawn(move || { lane.shutdown(); done.send(()).unwrap(); });
     let ended = answer.recv_timeout(SECOND).is_ok();
+    let reaped_on_return = setup.dir.join("state/terminated").exists();
     std::fs::write(setup.dir.join("state/release"), "").unwrap();
     quit.join().unwrap();
     let _ = submit.join().unwrap();
     assert!(ended, "quit waited for the command lock");
-    assert!(setup.dir.join("state/terminated").exists(), "quit only returned after hanging up");
+    assert!(reaped_on_return, "quit returned while the child was alive");
 }
 
 #[test]
@@ -208,12 +241,17 @@ fn opening_two_lanes_probes_an_unchanged_binary_once() {
 fn version_probe_ends_a_sleeping_process_group() {
     let dir = scratch("version-timeout");
     let program = dir.join("stand-in");
-    executable(&program, "sleep 11\necho 'codex-cli 0.200.0'");
+    let pid_file = dir.join("sleeper");
+    executable(&program, &format!("sleep 11 &\necho $! > '{}'\nwait\necho 'codex-cli 0.200.0'", pid_file.display()));
     let mut adapter = provider_codex::CodexAdapter::new(program.to_str().unwrap());
     let started = Instant::now();
     let result = adapter.connect(&info());
     assert!(started.elapsed() < Duration::from_secs(10), "version waited past its deadline");
     assert!(result.unwrap_err().to_string().contains("timed out"));
+    let pid: i32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+    // Signal zero checks the recorded descendant without sending it a signal.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the sleeping descendant survived the timeout");
+    assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -275,10 +313,139 @@ fn a_configured_lane_resolves_its_command_without_a_declared_binary() {
     let saved = std::env::var_os(name);
     std::env::set_var(name, format!("{} --test-argument", agent.display()));
     let resolved = baaz_core::providers::resolve_program(id);
+    let source = baaz_core::providers::installed_cli(id).map(|cli| cli.how);
     match saved {
         Some(value) => std::env::set_var(name, value),
         None => std::env::remove_var(name),
     }
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(resolved, Some(agent));
+    assert_eq!(source, Some(provider::env_path::Found::Env(name)));
+}
+
+#[test]
+fn a_bare_shared_override_resolves_on_path() {
+    // Use a child test process so its cached login path and environment are local.
+    const NAME: &str = "stand-in-nightly";
+    if std::env::var_os("TEST_SHARED_OVERRIDE").is_some() {
+        let id = baaz_core::providers::ProviderId::parse_known("muse").unwrap();
+        let expected = PathBuf::from(std::env::var_os("TEST_SHARED_OVERRIDE").unwrap()).join(NAME);
+        assert_eq!(baaz_core::providers::shared_program(id, NAME).unwrap(), expected);
+        return;
+    }
+    let dir = scratch("bare-shared");
+    std::fs::write(dir.join(NAME), "").unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_bare_shared_override_resolves_on_path"])
+        .env("TEST_SHARED_OVERRIDE", &dir).env("BAAZ_LOGIN_PATH", &dir)
+        .env("BAAZ_MUSE", NAME).env_remove("MUSE_BIN").status().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn an_unreadable_version_is_probed_again() {
+    for first in ["", "wrapper still initializing"] {
+        let dir = scratch("version-retry");
+        let program = dir.join("stand-in");
+        let marker = dir.join("first");
+        executable(&program, &format!("if test -e '{0}'; then echo 'codex-cli 0.200.0'; else touch '{0}'; echo '{first}'; fi", marker.display()));
+        let mut adapter = provider_codex::CodexAdapter::new(program.to_str().unwrap());
+        assert!(adapter.connect(&info()).is_err());
+        adapter.connect(&info()).expect("the wrapper now reports its version");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_delayed_codex_interrupt_reply_can_confirm_delivery() { delayed_reply(Agent::Codex); }
+
+#[test]
+fn a_delayed_muse_interrupt_reply_can_confirm_delivery() { delayed_reply(Agent::Muse); }
+
+fn delayed_reply(agent: Agent) {
+    let setup = BusyLane::open(agent, "slow-reply");
+    setup.lane.send(setup.stop()).expect("the child confirmed Stop");
+    assert!(setup.dir.join("state/interrupted").exists());
+}
+
+#[test]
+fn early_stop_uses_the_new_start_answer_after_a_completed_turn() {
+    let setup = BusyLane::open(Agent::Codex, "answer-first");
+    setup.lane.send(setup.submit("first".into())).unwrap();
+    let submit = setup.start_blocked(Agent::Codex);
+    let lane = setup.lane.clone();
+    let stop = Command::InterruptTurn {
+        request_id: provider::new_request_id(), session_id: setup.session.clone(), turn: None, retract: false,
+    };
+    let (done, result) = crossbeam_channel::bounded(1);
+    let worker = thread::spawn(move || done.send(lane.send(stop)).unwrap());
+    // The child has neither read the new prompt nor supplied its turn id.
+    let early = result.recv_timeout(Duration::from_millis(100));
+    std::fs::write(setup.dir.join("state/drain"), "").unwrap();
+    submit.join().unwrap().unwrap();
+    let ack = early.unwrap_or_else(|_| result.recv_timeout(SECOND).unwrap());
+    worker.join().unwrap();
+    ack.unwrap();
+    assert_eq!(std::fs::read_to_string(setup.dir.join("state/target")).unwrap(), "current");
+}
+
+#[test]
+fn a_timed_out_claude_prompt_cannot_execute_after_failure() {
+    let setup = BusyLane::open(Agent::ClaudeCode, "rpc-timeout");
+    let submit = setup.start_blocked(Agent::ClaudeCode);
+    assert!(submit.join().unwrap().is_err());
+    std::fs::write(setup.dir.join("state/release"), "").unwrap();
+    assert!(!wait_for(&setup.dir.join("state/prompt-read"), SECOND), "a failed prompt reached the child");
+}
+
+#[test]
+fn a_timed_out_claude_approval_cannot_reach_the_child_later() {
+    let setup = BusyLane::open(Agent::ClaudeCode, "approval-timeout");
+    let events = setup.lane.lock().unwrap().events();
+    setup.lane.send(setup.submit("ask".into())).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !matches!(events.recv_deadline(deadline).expect("approval"), provider::ProviderEvent::ApprovalRequested { .. }) {}
+    std::fs::write(setup.dir.join("state/submitting"), "").unwrap();
+    let result = setup.lane.send(Command::DecideApproval {
+        request_id: "decision".into(), session_id: setup.session.clone(), approval: "ask".into(),
+        choice: "deny".into(), feedback: Some("x".repeat(2 * 1024 * 1024)), stage_token: None,
+    });
+    assert!(result.is_err());
+    std::fs::write(setup.dir.join("state/release"), "").unwrap();
+    assert!(!wait_for(&setup.dir.join("state/decision-read"), SECOND), "a failed answer was delivered");
+}
+
+#[test]
+fn quit_reaps_an_acp_replacement_during_initialize() {
+    let setup = BusyLane::open(Agent::Acp, "rpc-revive");
+    let events = setup.lane.lock().unwrap().events();
+    let _ = setup.lane.send(setup.submit("exit".into()));
+    let limit = Instant::now() + WAIT;
+    while !matches!(events.recv_deadline(limit).expect("child loss"), provider::ProviderEvent::ConnectionLost { .. }) {}
+    let lane = setup.lane.clone();
+    let follow = Command::FollowSession { session_id: setup.session.clone(), after: None };
+    let worker = thread::spawn(move || lane.send(follow));
+    assert!(wait_for(&setup.dir.join("state/reviving"), WAIT));
+    setup.lane.shutdown();
+    let killed = setup.dir.join("state/terminated").exists();
+    std::fs::write(setup.dir.join("state/release"), "").unwrap();
+    assert!(worker.join().unwrap().is_err());
+    assert!(killed, "quit returned before the handshaking agent was reaped");
+}
+
+#[test]
+fn acp_cancel_after_turn_running_follows_the_prompt() {
+    let setup = BusyLane::open(Agent::Acp, "acp-order");
+    let events = setup.lane.lock().unwrap().events();
+    let submit = setup.submit("x".repeat(2 * 1024 * 1024));
+    let lane = setup.lane.clone();
+    let worker = thread::spawn(move || lane.send(submit));
+    let limit = Instant::now() + WAIT;
+    while !matches!(events.recv_deadline(limit).expect("running turn"), provider::ProviderEvent::TurnRunning { .. }) {}
+    setup.lane.send(setup.stop()).unwrap();
+    worker.join().unwrap().unwrap();
+    assert!(wait_for(&setup.dir.join("state/interrupted"), WAIT));
+    let methods = std::fs::read_to_string(setup.dir.join("state/methods")).unwrap();
+    assert!(methods.contains("session/prompt\nsession/cancel"), "{methods}");
 }

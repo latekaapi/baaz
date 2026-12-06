@@ -39,28 +39,54 @@ def rescue():
 threading.Thread(target=rescue, daemon=True).start()
 with (state / "methods").open("w", buffering=1) as log:
     while True:
-        # Consume just one byte of a huge Claude submit. Stop can enqueue an
+        # Consume just one byte of a huge submit. Stop can enqueue an
         # interrupt while the submit's writer is still blocked in the kernel.
         first = sys.stdin.buffer.read(1)
         if not first:
             break
-        if dialect == "claude" and (state / "submitting").exists() and not (state / "blocked").exists():
+        if (state / "submitting").exists() and not (state / "blocked").exists():
             (state / "blocked").touch()
-            if mode == "rpc-quit":
+            if mode in ("rpc-quit", "rpc-timeout", "approval-timeout"):
                 while not (state / "release").exists():
                     time.sleep(0.01)
             else:
-                time.sleep(0.12)
+                while not ((state / "drain").exists() or (state / "release").exists()):
+                    time.sleep(0.003)
         frame = json.loads(first + sys.stdin.buffer.readline())
         method = frame.get("method")
         params = frame.get("params", {})
         if dialect == "claude":
+            if frame.get("type") == "user":
+                (state / "prompt-read").touch()
+                if mode == "approval-timeout":
+                    send({"type":"control_request", "request_id":"ask",
+                          "request":{"subtype":"can_use_tool", "tool_name":"Bash",
+                                     "tool_use_id":"tool", "input":{"command":"echo test"}}})
+            if frame.get("response", {}).get("request_id") == "ask":
+                (state / "decision-read").touch()
             subtype = frame.get("request", {}).get("subtype")
             if subtype == "interrupt":
                 (state / "interrupted").touch()
             if subtype:
                 send({"type":"control_response","response":{"subtype":"success",
                       "request_id":frame["request_id"],"response":{}}})
+            continue
+        if dialect == "acp" and method:
+            print(method, file=log)
+            if mode == "rpc-revive" and method == "session/prompt":
+                (state / "lost").touch()
+                os._exit(1)
+            if method == "initialize" and (state / "lost").exists():
+                (state / "reviving").touch()
+                while not (state / "release").exists():
+                    time.sleep(0.01)
+                os._exit(1)
+            if method == "session/cancel":
+                (state / "interrupted").touch()
+            if "id" in frame and method != "session/prompt":
+                result = {"initialize":{"protocolVersion":1, "agentCapabilities":{}},
+                          "session/new":{"sessionId":"s-1"}}.get(method, {})
+                send({"jsonrpc":"2.0", "id":frame["id"], "result":result})
             continue
         if "id" not in frame:
             continue
@@ -71,6 +97,15 @@ with (state / "methods").open("w", buffering=1) as log:
             result = {"model/list":{"data":[{"id":"model","isDefault":True}]},
                       "thread/start":{"thread":{"id":"thread-1","sessionId":"s-1"}},
                       "turn/start":{"turn":{"id":"t-1"}}}.get(method, {})
+        if dialect == "codex" and mode == "answer-first" and method == "turn/start":
+            if not (state / "first-turn").exists():
+                (state / "first-turn").touch()
+                for event, status in [("started", "inProgress"), ("completed", "completed")]:
+                    send({"method":"turn/" + event, "params":{"threadId":"thread-1",
+                          "turn":{"id":"previous", "items":[], "status":status}}})
+                result = {"turn":{"id":"previous"}}
+            else:
+                result = {"turn":{"id":"current"}}
         response = {"jsonrpc":"2.0","id":frame["id"],"result":result}
         if mode == "rpc-revive":
             if method == "turn/start":
@@ -83,10 +118,17 @@ with (state / "methods").open("w", buffering=1) as log:
                 os._exit(1)
         if method == "turn/start" and mode == "rpc-busy":
             held = response
-            (state / "blocked").touch()
-            time.sleep(0.12)
+            if dialect == "codex":
+                send({"method":"turn/started", "params":{"threadId":"thread-1",
+                      "turn":{"id":"t-1", "status":"inProgress", "items":[]}}})
+            if (state / "release").exists():
+                release_answer()
             continue
         if method == "turn/interrupt":
             (state / "interrupted").touch()
+            if dialect == "codex":
+                (state / "target").write_text(params["turnId"])
             release_answer()
+            if mode == "slow-reply":
+                time.sleep(1)
         send(response)
