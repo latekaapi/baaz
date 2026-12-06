@@ -1757,91 +1757,6 @@ pub(crate) fn close_file_preview(cache: &mut RightCache, root: &Path) -> bool {
     cache.previews.remove(root).is_some()
 }
 
-/// Start previewing `id` for `root`: the tree's selected marker moves at
-/// once, and a text file under [`PREVIEW_MAX_BYTES`] opens in `Loading`
-/// for the background read to complete. A directory toggles instead and
-/// clears any preview; a missing, oversized or unreadable path opens the
-/// card straight away. Returns whether the caller must read the file off
-/// the render path and land it with [`complete_file_preview`].
-#[cfg(feature = "probe")]
-#[cfg(test)]
-pub(crate) fn begin_file_preview(cache: &mut RightCache, root: &Path, id: &str) -> bool {
-    begin_file_preview_highlight(cache, root, id, None)
-}
-
-/// [`begin_file_preview`] with a line band (B9): a link's `#L…`/`:line`
-/// suffix rides [`FilePreview::highlight`] from the loading state through
-/// the landed bytes, so the preview opens banded and scrolled there.
-pub(crate) fn begin_file_preview_highlight(
-    cache: &mut RightCache,
-    root: &Path,
-    id: &str,
-    highlight: Option<std::ops::Range<u32>>,
-) -> bool {
-    let path = root.join(id);
-    let name = id.rsplit('/').next().unwrap_or(id).to_string();
-    let meta = std::fs::metadata(&path);
-    let Ok(meta) = meta else {
-        cache.selected.insert(root.to_path_buf(), id.to_string());
-        cache.previews.insert(
-            root.to_path_buf(),
-            FilePreview {
-                path: id.to_string(),
-                name,
-                language: preview_language(id),
-                highlight,
-                size: 0,
-                mtime: None,
-                content: PreviewContent::Card {
-                    meta: "The file is gone — it may have been moved or deleted.".into(),
-                },
-                source: false,
-            },
-        );
-        return false;
-    };
-    if meta.is_dir() {
-        toggle_expanded(cache, root, id);
-        cache.previews.remove(root);
-        return false;
-    }
-    cache.selected.insert(root.to_path_buf(), id.to_string());
-    let size = meta.len();
-    let mtime = meta.modified().ok();
-    if size > PREVIEW_MAX_BYTES {
-        cache.previews.insert(
-            root.to_path_buf(),
-            FilePreview {
-                path: id.to_string(),
-                name,
-                language: preview_language(id),
-                highlight,
-                size,
-                mtime,
-                content: PreviewContent::Card {
-                    meta: format!("{} — too large to preview", friendly_size(size)),
-                },
-                source: false,
-            },
-        );
-        return false;
-    }
-    cache.previews.insert(
-        root.to_path_buf(),
-        FilePreview {
-            path: id.to_string(),
-            name,
-            language: preview_language(id),
-            highlight,
-            size,
-            mtime,
-            content: PreviewContent::Loading,
-            source: false,
-        },
-    );
-    true
-}
-
 /// What a background probe of a preview path found (see
 /// [`probe_file_preview`]).
 #[derive(Debug)]
@@ -1865,8 +1780,10 @@ pub(crate) fn probe_file_preview(path: &Path) -> PreviewProbe {
     if meta.is_dir() {
         return PreviewProbe::Dir;
     }
-    let size = meta.len();
-    let mtime = meta.modified().ok();
+    probe_file_bytes(path, meta.len(), meta.modified().ok())
+}
+
+fn probe_file_bytes(path: &Path, size: u64, mtime: Option<std::time::SystemTime>) -> PreviewProbe {
     if size > PREVIEW_MAX_BYTES {
         return PreviewProbe::TooLarge(size, mtime);
     }
@@ -1904,8 +1821,8 @@ pub(crate) fn mark_file_preview_loading(cache: &mut RightCache, root: &Path, id:
     );
 }
 
-/// Land a [`probe_file_preview`] for the preview [`mark_file_preview_loading`]
-/// started: the gone or too-large card, a folder's expand (the preview
+/// Land a background probe for an opening or reloading preview: the gone
+/// or too-large card, a folder's expand (the preview
 /// closes), or the bytes. A stale landing (the selection moved on) changes
 /// nothing. Returns whether the pane changed.
 pub(crate) fn land_file_preview(cache: &mut RightCache, root: &Path, id: &str, probe: PreviewProbe) -> bool {
@@ -1917,6 +1834,8 @@ pub(crate) fn land_file_preview(cache: &mut RightCache, root: &Path, id: &str, p
     }
     match probe {
         PreviewProbe::Gone => {
+            current.size = 0;
+            current.mtime = None;
             current.content = PreviewContent::Card { meta: "The file is gone — it may have been moved or deleted.".into() };
             true
         }
@@ -1928,138 +1847,75 @@ pub(crate) fn land_file_preview(cache: &mut RightCache, root: &Path, id: &str, p
         PreviewProbe::TooLarge(size, mtime) => {
             current.size = size;
             current.mtime = mtime;
-            current.content = PreviewContent::Card { meta: format!("{} — too large to preview", friendly_size(size)) };
+            current.content = oversized_preview(size);
             true
         }
         PreviewProbe::File(size, mtime, bytes) => {
             current.size = size;
             current.mtime = mtime;
-            complete_file_preview(cache, root, id, bytes)
+            complete_file_preview(current, bytes);
+            true
         }
     }
 }
 
-/// Land a background read started by [`begin_file_preview`]: `None` is a
-/// failed read, non-UTF-8 bytes are binary — both get the card. Stale
-/// landings (the selection moved on, or the preview closed) change
-/// nothing. Returns whether a preview was updated.
-pub(crate) fn complete_file_preview(
-    cache: &mut RightCache,
-    root: &Path,
-    id: &str,
-    bytes: Option<Vec<u8>>,
-) -> bool {
-    let Some(current) = cache.previews.get(root) else {
-        return false;
-    };
-    if current.path != id || current.content != PreviewContent::Loading {
-        return false;
-    }
-    let name = current.name.clone();
-    let language = current.language.clone();
-    let highlight = current.highlight.clone();
+/// Finish a file preview from the bytes of the background probe.
+fn complete_file_preview(current: &mut FilePreview, bytes: Option<Vec<u8>>) {
     // docs/90 8.3: a Markdown file opened at a line renders with that
     // line's block banded; when no block holds the line, it opens as source.
-    let lost = |text: &str| highlight.as_ref().is_some_and(|band| markdown_block(text, band.start).is_none());
-    let mut source = current.source;
-    let content = match bytes {
+    let lost = |text: &str| current.highlight.as_ref().is_some_and(|band| markdown_block(text, band.start).is_none());
+    let markdown = is_markdown(&current.name);
+    current.content = match bytes {
         None => PreviewContent::Card {
             meta: "The file could not be read.".into(),
         },
-        Some(bytes) if bytes.len() as u64 > PREVIEW_MAX_BYTES => PreviewContent::Card {
-            meta: format!(
-                "{} — too large to preview",
-                friendly_size(bytes.len() as u64)
-            ),
-        },
+        Some(bytes) if bytes.len() as u64 > PREVIEW_MAX_BYTES => oversized_preview(bytes.len() as u64),
         Some(bytes) => match String::from_utf8(bytes) {
-            Ok(text) if is_markdown(&name) && !source && !lost(&text) => PreviewContent::Markdown { text },
+            Ok(text) if markdown && !current.source && !lost(&text) => PreviewContent::Markdown { text },
             Ok(code) => {
-                source |= is_markdown(&name);
-                PreviewContent::Text { language: language.clone(), code }
+                current.source |= markdown;
+                PreviewContent::Text { language: current.language.clone(), code }
             }
             Err(_) => PreviewContent::Card {
                 meta: format!("{} — a binary file", friendly_size(current.size)),
             },
         },
     };
-    cache.previews.insert(
-        root.to_path_buf(),
-        FilePreview {
-            path: id.to_string(),
-            name,
-            language,
-            highlight,
-            size: current.size,
-            mtime: current.mtime,
-            content,
-            source,
-        },
-    );
-    true
 }
 
-/// What the background refresh learned about the open preview: re-read it.
-/// `bytes` is `None` when the file is gone, is a directory now, is too
-/// large, or could not be read — [`apply_preview_reload`] lets
-/// [`begin_file_preview`] decide the card in those cases.
-#[derive(Clone, Debug)]
+fn oversized_preview(size: u64) -> PreviewContent {
+    PreviewContent::Card { meta: format!("{} — too large to preview", friendly_size(size)) }
+}
+
+/// The background refresh's snapshot of the changed preview path.
+#[derive(Debug)]
 pub(crate) struct PreviewReload {
-    /// The tree id to re-read, matching the preview's path.
-    pub id: String,
-    /// The file's fresh bytes, when it is small enough to preview.
-    pub bytes: Option<Vec<u8>>,
+    id: String,
+    probe: PreviewProbe,
 }
 
-/// Decide off the render path whether the open preview changed on disk:
-/// `Some` when its mtime or size moved (or it vanished), `None` when it is
-/// unchanged — or still landing its first read, which the refresh must not
-/// disturb. Blocking on one stat plus at most one capped read: the refresh
-/// path runs it on its background task.
+/// Probe an open preview again if its disk stamp changed. An unchanged
+/// file and a first load still in flight need no re-read.
 pub(crate) fn preview_reload_for(root: &Path, preview: &FilePreview) -> Option<PreviewReload> {
     if preview.content == PreviewContent::Loading {
         return None;
     }
     let path = root.join(&preview.path);
-    let meta = match std::fs::metadata(&path) {
-        Ok(meta) => meta,
-        Err(_) => {
-            // Gone now: reload only while the preview still shows bytes from
-            // when it existed (`mtime` set) — never loop a gone card.
-            return if preview.mtime.is_some() {
-                Some(PreviewReload {
-                    id: preview.path.clone(),
-                    bytes: None,
-                })
-            } else {
-                None
-            };
+    let probe = match std::fs::metadata(&path) {
+        Ok(meta) if !meta.is_dir() => {
+            let size = meta.len();
+            let mtime = meta.modified().ok();
+            if mtime == preview.mtime && size == preview.size {
+                return None;
+            }
+            probe_file_bytes(&path, size, mtime)
         }
+        // Once gone, the card has no old file stamp to refresh.
+        Ok(_) if preview.mtime.is_some() => PreviewProbe::Dir,
+        Err(_) if preview.mtime.is_some() => PreviewProbe::Gone,
+        _ => return None,
     };
-    if meta.is_dir() {
-        return if preview.mtime.is_some() {
-            Some(PreviewReload {
-                id: preview.path.clone(),
-                bytes: None,
-            })
-        } else {
-            None
-        };
-    }
-    let size = meta.len();
-    let mtime = meta.modified().ok();
-    if mtime == preview.mtime && size == preview.size {
-        return None;
-    }
-    let bytes = if size > PREVIEW_MAX_BYTES {
-        None
-    } else {
-        std::fs::read(&path).ok()
-    };
-    Some(PreviewReload {
-        id: preview.path.clone(),
-        bytes,
-    })
+    Some(PreviewReload { id: preview.path.clone(), probe })
 }
 
 /// The preview's shown text, if it shows any: the code for text files, the
@@ -2075,35 +1931,17 @@ pub(crate) fn preview_text_shown(preview: &FilePreview) -> Option<&str> {
     }
 }
 
-/// Land a [`preview_reload_for`] decision: re-run the preview load for its
-/// id through [`begin_file_preview`]/[`complete_file_preview`], so a
-/// changed file shows its new bytes and a deleted one shows the existing
-/// not-found card instead of stale text. The stale-landing guard still
-/// holds: a preview that moved on (or closed) is left alone. Returns whether
-/// a preview was updated.
-pub(crate) fn apply_preview_reload(
-    cache: &mut RightCache,
-    root: &Path,
-    reload: PreviewReload,
-) -> bool {
-    let Some(current) = cache.preview_for(root) else {
+/// Land the changed preview through the same path as a first open. Keep
+/// the source mode, line band and scroll position of the current preview.
+pub(crate) fn apply_preview_reload(cache: &mut RightCache, root: &Path, reload: PreviewReload) -> bool {
+    let Some(current) = cache.previews.get_mut(root) else {
         return false;
     };
     if current.path != reload.id || current.content == PreviewContent::Loading {
         return false;
     }
-    // A re-read keeps the link's band: the reload carries bytes, not the
-    // highlight, so it rides back in from the preview being replaced.
-    let highlight = current.highlight.clone();
-    if begin_file_preview_highlight(cache, root, &reload.id, highlight) {
-        // A source view stays source (docs/90 10.3: it re-rendered).
-        if let Some(preview) = cache.previews.get_mut(root) {
-            preview.source = current.source;
-        }
-        complete_file_preview(cache, root, &reload.id, reload.bytes);
-    }
-    // `begin` returning false already landed the gone/too-large card itself.
-    true
+    current.content = PreviewContent::Loading;
+    land_file_preview(cache, root, &reload.id, reload.probe)
 }
 
 /// `1536` reads as `1.5 KB`: the card's meta line for sizes.
@@ -2422,9 +2260,9 @@ mod tests {
         let root = temp_root("preview-follows");
         std::fs::write(root.join("doc.txt"), "version one\n").unwrap();
         let mut cache = RightCache::default();
-        assert!(begin_file_preview(&mut cache, &root, "doc.txt"));
-        let bytes = std::fs::read(root.join("doc.txt")).ok();
-        assert!(complete_file_preview(&mut cache, &root, "doc.txt", bytes));
+        mark_file_preview_loading(&mut cache, &root, "doc.txt", None, false);
+        let probe = probe_file_preview(&root.join("doc.txt"));
+        assert!(land_file_preview(&mut cache, &root, "doc.txt", probe));
         let preview = cache.preview_for(&root).expect("a preview must be open");
         assert!(
             matches!(&preview.content, PreviewContent::Text { code, .. } if code.contains("version one")),
@@ -2469,6 +2307,31 @@ mod tests {
     }
 
     #[test]
+    fn preview_reload_lands_the_snapshot_even_if_the_file_changes_again() {
+        let root = temp_root("preview-reload-snapshot");
+        let id = "note.md";
+        let path = root.join(id);
+        std::fs::write(&path, "# original").unwrap();
+        let mut cache = RightCache::default();
+        mark_file_preview_loading(&mut cache, &root, id, Some(1..2), true);
+        assert!(land_file_preview(&mut cache, &root, id, probe_file_preview(&path)));
+
+        let rewritten = "# rewritten snapshot";
+        std::fs::write(&path, rewritten).unwrap();
+        let preview = cache.preview_for(&root).unwrap();
+        let reload = preview_reload_for(&root, &preview).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(apply_preview_reload(&mut cache, &root, reload));
+
+        let preview = cache.preview_for(&root).unwrap();
+        assert_eq!(preview_text_shown(&preview), Some(rewritten));
+        assert_eq!(preview.size, rewritten.len() as u64);
+        assert_eq!(preview.highlight, Some(1..2));
+        assert!(preview.source);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn file_icons_follow_extensions() {
         assert_eq!(file_type_for("a.ts"), FileType::Ts);
         assert_eq!(file_type_for("a.tsx"), FileType::Tsx);
@@ -2501,7 +2364,7 @@ mod tests {
         let mut cache = RightCache::default();
         // The click lands the selection and the loading state at once and
         // asks for the background read.
-        assert!(begin_file_preview(&mut cache, &root, "hello.rs"));
+        mark_file_preview_loading(&mut cache, &root, "hello.rs", None, false);
         let preview = cache.preview_for(&root).expect("a preview must be open");
         assert_eq!(preview.path, "hello.rs");
         assert_eq!(preview.name, "hello.rs");
@@ -2509,8 +2372,8 @@ mod tests {
         assert_eq!(preview.content, PreviewContent::Loading);
         assert_eq!(cache.selected_for(&root).as_deref(), Some("hello.rs"));
         // The background read lands the bytes as text with the language.
-        let bytes = std::fs::read(root.join("hello.rs")).ok();
-        assert!(complete_file_preview(&mut cache, &root, "hello.rs", bytes));
+        let probe = probe_file_preview(&root.join("hello.rs"));
+        assert!(land_file_preview(&mut cache, &root, "hello.rs", probe));
         let preview = cache.preview_for(&root).expect("the preview stays open");
         assert!(
             matches!(&preview.content, PreviewContent::Text { language, code }
@@ -2526,9 +2389,9 @@ mod tests {
         let root = temp_root("preview-md");
         std::fs::write(root.join("note.md"), "# Title\n\nbody\n").unwrap();
         let mut cache = RightCache::default();
-        assert!(begin_file_preview(&mut cache, &root, "note.md"));
-        let bytes = std::fs::read(root.join("note.md")).ok();
-        assert!(complete_file_preview(&mut cache, &root, "note.md", bytes));
+        mark_file_preview_loading(&mut cache, &root, "note.md", None, false);
+        let probe = probe_file_preview(&root.join("note.md"));
+        assert!(land_file_preview(&mut cache, &root, "note.md", probe));
         let preview = cache.preview_for(&root).expect("the preview stays open");
         assert_eq!(preview.language, "markdown");
         assert!(
@@ -2570,10 +2433,13 @@ mod tests {
     fn a_large_or_binary_file_gets_the_card() {
         let root = temp_root("preview-card");
         let mut cache = RightCache::default();
-        // Oversized: the card opens straight away, no background read.
+        // Oversized: the probe reports its size without reading the bytes.
         let big = root.join("big.bin");
         std::fs::write(&big, vec![b'x'; (PREVIEW_MAX_BYTES + 1) as usize]).unwrap();
-        assert!(!begin_file_preview(&mut cache, &root, "big.bin"));
+        mark_file_preview_loading(&mut cache, &root, "big.bin", None, false);
+        let probe = probe_file_preview(&big);
+        assert!(matches!(probe, PreviewProbe::TooLarge(..)));
+        assert!(land_file_preview(&mut cache, &root, "big.bin", probe));
         let preview = cache.preview_for(&root).expect("a preview must be open");
         assert!(
             matches!(&preview.content, PreviewContent::Card { meta } if meta.contains("too large")),
@@ -2582,9 +2448,9 @@ mod tests {
         );
         // Binary: small enough to read, but not UTF-8 — the landing cards it.
         std::fs::write(root.join("blob"), [0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]).unwrap();
-        assert!(begin_file_preview(&mut cache, &root, "blob"));
-        let bytes = std::fs::read(root.join("blob")).ok();
-        assert!(complete_file_preview(&mut cache, &root, "blob", bytes));
+        mark_file_preview_loading(&mut cache, &root, "blob", None, false);
+        let probe = probe_file_preview(&root.join("blob"));
+        assert!(land_file_preview(&mut cache, &root, "blob", probe));
         let preview = cache.preview_for(&root).expect("the preview stays open");
         assert!(
             matches!(&preview.content, PreviewContent::Card { meta } if meta.contains("binary")),
@@ -2592,8 +2458,8 @@ mod tests {
             preview.content
         );
         // A failed read cards it too.
-        assert!(begin_file_preview(&mut cache, &root, "blob"));
-        assert!(complete_file_preview(&mut cache, &root, "blob", None));
+        mark_file_preview_loading(&mut cache, &root, "blob", None, false);
+        assert!(land_file_preview(&mut cache, &root, "blob", PreviewProbe::File(6, None, None)));
         assert!(matches!(
             cache.preview_for(&root).map(|preview| preview.content),
             Some(PreviewContent::Card { .. })
@@ -2606,7 +2472,7 @@ mod tests {
         let root = temp_root("preview-close");
         std::fs::write(root.join("a.txt"), "a\n").unwrap();
         let mut cache = RightCache::default();
-        assert!(begin_file_preview(&mut cache, &root, "a.txt"));
+        mark_file_preview_loading(&mut cache, &root, "a.txt", None, false);
         assert!(close_file_preview(&mut cache, &root));
         assert!(
             cache.preview_for(&root).is_none(),
@@ -2631,15 +2497,11 @@ mod tests {
         std::fs::write(root.join("a.txt"), "a\n").unwrap();
         std::fs::write(root.join("b.txt"), "b\n").unwrap();
         let mut cache = RightCache::default();
-        assert!(begin_file_preview(&mut cache, &root, "a.txt"));
+        mark_file_preview_loading(&mut cache, &root, "a.txt", None, false);
         // The selection moved on before the first read landed.
-        assert!(begin_file_preview(&mut cache, &root, "b.txt"));
-        assert!(!complete_file_preview(
-            &mut cache,
-            &root,
-            "a.txt",
-            Some(b"a\n".to_vec())
-        ));
+        mark_file_preview_loading(&mut cache, &root, "b.txt", None, false);
+        let probe = probe_file_preview(&root.join("a.txt"));
+        assert!(!land_file_preview(&mut cache, &root, "a.txt", probe));
         let preview = cache.preview_for(&root).expect("the preview stays open");
         assert_eq!(preview.path, "b.txt");
         assert_eq!(preview.content, PreviewContent::Loading);
@@ -2979,12 +2841,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
         let mut cache = RightCache::default();
-        assert!(begin_file_preview_highlight(
-            &mut cache,
-            &root,
-            "src/main.rs",
-            Some(2..3)
-        ));
+        mark_file_preview_loading(&mut cache, &root, "src/main.rs", Some(2..3), false);
         assert_eq!(
             cache
                 .preview_for(&root)
@@ -2992,12 +2849,8 @@ mod tests {
             Some(2..3),
             "the loading state already carries the band"
         );
-        assert!(complete_file_preview(
-            &mut cache,
-            &root,
-            "src/main.rs",
-            Some(b"fn main() {}\n".to_vec())
-        ));
+        let probe = probe_file_preview(&root.join("src/main.rs"));
+        assert!(land_file_preview(&mut cache, &root, "src/main.rs", probe));
         let preview = cache.preview_for(&root).expect("a preview");
         assert_eq!(
             preview.highlight,
