@@ -259,7 +259,7 @@ impl Render for ChromeImportView {
                     body.push(line(format!("Profile: {}", sheet.profiles[0].name)));
                 }
                 let counts = sheet.counts.clone();
-                let word = |n: Option<u64>| n.map(|n| crate::import_ui::thousands(n as usize)).unwrap_or_else(|| "…".into());
+                let word = |n: Option<u64>| n.map(|n| crate::import_ui::group_thousands(n as usize)).unwrap_or_else(|| "…".into());
                 let tick = |id: &'static str, label: &'static str, detail: &'static str, on: bool, n: Option<u64>, which: u8| {
                     let flip = cx.listener(move |_: &mut Self, intent: &CheckboxIntent, _, cx| {
                         let CheckboxIntent::Set(state) = intent;
@@ -310,8 +310,8 @@ impl Render for ChromeImportView {
                         .text_color(p.ink)
                         .child(format!(
                             "Imported {} bookmarks and {} pages of history.",
-                            crate::import_ui::thousands(done.bookmarks as usize),
-                            crate::import_ui::thousands(done.history as usize)
+                            crate::import_ui::group_thousands(done.bookmarks as usize),
+                            crate::import_ui::group_thousands(done.history as usize)
                         ))
                         .into_any_element(),
                 );

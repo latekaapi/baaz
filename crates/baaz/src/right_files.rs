@@ -277,7 +277,7 @@ pub(crate) fn files_screen(
             Some((r, paths)) if *r == root => {
                 let (nodes, n) = filtered_nodes(paths, &query);
                 let total = paths.len();
-                (crate::right::decorate_nodes(nodes, tree.as_ref()), Some(format!("{} of {}", aui::workbench::group_thousands(n).replace(' ', ","), aui::workbench::group_thousands(total).replace(' ', ","))))
+                (crate::right::decorate_nodes(nodes, tree.as_ref()), Some(format!("{} of {}", crate::import_ui::group_thousands(n), crate::import_ui::group_thousands(total))))
             }
             _ => (Vec::new(), None),
         }

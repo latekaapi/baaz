@@ -142,7 +142,7 @@ impl ImportUi {
 }
 
 /// `n` with thousands separators: "1,896".
-pub(crate) fn thousands(n: usize) -> String {
+pub(crate) fn group_thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
@@ -155,7 +155,7 @@ pub(crate) fn thousands(n: usize) -> String {
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{} {}", thousands(n), if n == 1 { one } else { many })
+    format!("{} {}", group_thousands(n), if n == 1 { one } else { many })
 }
 
 /// "30 Oct" for a Unix-ms stamp, local time.
@@ -217,9 +217,9 @@ pub(crate) fn card_line(
         let date = when.map(short_date).unwrap_or_default();
         let left = tally.offered;
         let text = if left == 0 {
-            format!("{} imported {date} · none left on this Mac", thousands(count))
+            format!("{} imported {date} · none left on this Mac", group_thousands(count))
         } else {
-            format!("{} imported {date} · {} left on this Mac", thousands(count), thousands(left))
+            format!("{} imported {date} · {} left on this Mac", group_thousands(count), group_thousands(left))
         };
         return Some(CardLine { text, button: (left > 0).then_some("Import more…"), quiet: true });
     }
@@ -228,7 +228,7 @@ pub(crate) fn card_line(
         return Some(CardLine {
             text: format!(
                 "{} {label} {} on this Mac, in {}.{none_yet}",
-                thousands(tally.offered),
+                group_thousands(tally.offered),
                 if tally.offered == 1 { "session" } else { "sessions" },
                 plural(tally.folders, "folder", "folders"),
             ),
@@ -242,7 +242,7 @@ pub(crate) fn card_line(
         return Some(CardLine {
             text: format!(
                 "{} {label} {} on this Mac, {all} ({how})",
-                thousands(tally.scripted),
+                group_thousands(tally.scripted),
                 if tally.scripted == 1 { "session" } else { "sessions" },
             ),
             button: None,
@@ -1059,7 +1059,7 @@ impl ImportSheetView {
             list = list.child(folder_row(
                 SharedString::from("import-folder-rest"),
                 state,
-                &format!("{} more folders", thousands(rest.len)),
+                &format!("{} more folders", group_thousands(rest.len)),
                 "",
                 None,
                 (c, o),
@@ -1084,14 +1084,14 @@ impl ImportSheetView {
                 .text_role(TextRole::Caption, cx)
                 .child(
                     checkbox("import-skip-scripted", if skip { CheckboxState::On } else { CheckboxState::Off }, false)
-                        .accessibility_label(format!("Skip scripted runs, {} of them", thousands(scripted)))
+                        .accessibility_label(format!("Skip scripted runs, {} of them", group_thousands(scripted)))
                         .on_intent(move |intent, window, cx| flip_skip(&intent, window, cx)),
                 )
                 .child(div().text_color(p.ink).child("Skip scripted runs"))
                 .child(
                     div()
                         .text_color(p.fg_muted)
-                        .child(format!("(claude -p, codex exec · {})", thousands(scripted))),
+                        .child(format!("(claude -p, codex exec · {})", group_thousands(scripted))),
                 )
                 .into_any_element(),
         );
@@ -1135,8 +1135,8 @@ impl ImportSheetView {
             .gap(px(scale::SP_2))
             .text_role(TextRole::Body, cx)
             .role(gpui::Role::Status)
-            .aria_label(format!("Importing {} of {}, {folder}", thousands(done), thousands(total)))
-            .child(div().text_color(p.ink).child(format!("Importing {} of {}…", thousands(done), thousands(total))))
+            .aria_label(format!("Importing {} of {}, {folder}", group_thousands(done), group_thousands(total)))
+            .child(div().text_color(p.ink).child(format!("Importing {} of {}…", group_thousands(done), group_thousands(total))))
             .child(div().text_color(p.fg_muted).child(folder));
         let bar = div()
             .id("import-progress-bar")
@@ -1147,7 +1147,7 @@ impl ImportSheetView {
             .bg(p.surface_3)
             .overflow_hidden()
             .role(gpui::Role::ProgressIndicator)
-            .aria_label(format!("{} of {} imported", thousands(done), thousands(total)))
+            .aria_label(format!("{} of {} imported", group_thousands(done), group_thousands(total)))
             .child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(p.ink).opacity(0.75));
         let note = div()
             .px(px(SHEET_PAD_X))
@@ -1183,7 +1183,7 @@ impl ImportSheetView {
         if unreadable > 0 {
             big = big.child(div().text_color(p.fg_muted).child(format!(
                 "{} couldn\u{2019}t be read and {} left out.",
-                thousands(unreadable),
+                group_thousands(unreadable),
                 if unreadable == 1 { "was" } else { "were" }
             )));
         }
@@ -1198,7 +1198,7 @@ impl ImportSheetView {
             let label = if sheet.show_unreadable {
                 "Hide them".to_owned()
             } else {
-                format!("Show the {}", thousands(unreadable))
+                format!("Show the {}", group_thousands(unreadable))
             };
             note = note
                 .child(
@@ -1369,7 +1369,7 @@ fn folder_row(
                 .items_center()
                 .text_color(p.fg_muted)
                 .child(provider_mark(provider.icon()).size(px(scale::ICON_SM)))
-                .child(thousands(n)),
+                .child(group_thousands(n)),
         );
     }
     row.into_any_element()
@@ -1529,8 +1529,8 @@ mod tests {
         assert_eq!(result_line(&run), "2 sessions imported into 1 project and Unfiled.");
         run.projects.clear();
         assert_eq!(result_line(&run), "2 sessions imported into Unfiled.");
-        assert_eq!(thousands(1896), "1,896");
-        assert_eq!(thousands(122), "122");
-        assert_eq!(thousands(1_000_000), "1,000,000");
+        assert_eq!(group_thousands(1896), "1,896");
+        assert_eq!(group_thousands(122), "122");
+        assert_eq!(group_thousands(1_000_000), "1,000,000");
     }
 }

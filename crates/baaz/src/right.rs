@@ -1475,7 +1475,7 @@ fn append_cached_entries(
         let dir_id = dir.strip_prefix(root).ok().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
         nodes.push(FileNode::note(
             format!("{dir_id}/:capped"),
-            format!("Showing the first {cap} of {} in this folder. Filter to find the rest.", aui::workbench::group_thousands(dir_total)),
+            format!("Showing the first {cap} of {} in this folder. Filter to find the rest.", crate::import_ui::group_thousands(dir_total)),
             depth,
         ));
     }
