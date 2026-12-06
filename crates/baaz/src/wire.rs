@@ -36,13 +36,13 @@
 //! `account/loginCancel`.
 
 use std::future::Future as _;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Task, Window};
-use provider::{Ack, Command, Provider, ProviderError};
+use provider::{Ack, Command, ProviderError};
 
 /// One connected provider, shared with every background command task.
-/// [`Provider::send`] is blocking, so the handle only ever travels onto the
+/// [`provider::Provider::send`] is blocking, so the handle only ever travels onto the
 /// background executor (see [`ProviderCall`]).
 ///
 /// A mutex, not a bare `Arc`: the adapter trait is `Send` but not `Sync`
@@ -50,7 +50,7 @@ use provider::{Ack, Command, Provider, ProviderError};
 /// not cross onto the executor. A session's commands therefore serialize on
 /// this lock; each provider lane holds its own provider, so sessions never
 /// wait on each other.
-pub type SharedProvider = Arc<Mutex<Provider>>;
+pub type SharedProvider = Arc<provider::ProviderConnection>;
 
 /// The background-call-then-update shape, for any entity that keeps its
 /// foreground tasks in a `Vec<Task<()>>`.
@@ -116,7 +116,7 @@ fn park(tasks: &mut Vec<Task<()>>, task: Task<()>) {
 /// Issue a neutral [`Command`] on the background executor and come back
 /// through `update`, with the provider's [`Ack`] or refusal.
 ///
-/// This is [`WireCall`] with the request fixed: [`Provider::send`] blocks
+/// This is [`WireCall`] with the request fixed: [`provider::Provider::send`] blocks
 /// like every wire call, so the command runs inside [`WireCall::wire_call`]
 /// — the UI thread issues the intent and never waits — and the capability
 /// gate runs there too, before any adapter code. A completion that arrives
@@ -126,7 +126,7 @@ fn park(tasks: &mut Vec<Task<()>>, task: Task<()>) {
 /// Every provider-lane command a session sends goes through
 /// [`ProviderCall::provider_call`] (`SessionRuntime::provider_send`).
 pub trait ProviderCall: WireCall {
-    /// Run `command` through [`Provider::send`] on the background executor
+    /// Run `command` through [`provider::Provider::send`] on the background executor
     /// and hand its result to `then` on the UI thread.
     fn provider_call<F>(
         &mut self,
@@ -140,7 +140,7 @@ pub trait ProviderCall: WireCall {
     {
         self.wire_call(
             cx,
-            move || provider.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).send(command),
+            move || provider.send(command),
             then,
         );
     }
@@ -155,7 +155,7 @@ impl<T: WireCall> ProviderCall for T {}
 mod tests {
     use super::*;
     use provider::scripted::ScriptedProvider;
-    use provider::{ConnectInfo, SubmissionPart};
+    use provider::{ConnectInfo, Provider, SubmissionPart};
 
     /// A minimal entity holding foreground tasks, so the test drives the
     /// real [`ProviderCall`] shape rather than a retyped copy of it.
@@ -177,7 +177,7 @@ mod tests {
     fn a_command_goes_out_and_its_ack_comes_back(cx: &mut gpui::TestAppContext) {
         let mut provider = Provider::new(ScriptedProvider::new());
         provider.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("connect");
-        let provider = Arc::new(Mutex::new(provider));
+        let provider = Arc::new(provider::ProviderConnection::new(provider));
 
         let vc = cx.add_empty_window();
         let probe = vc.update(|_, cx| cx.new(|_| Probe { tasks: Vec::new(), seen: None }));
@@ -215,7 +215,7 @@ mod tests {
     fn a_refusal_comes_back_through_the_same_shape(cx: &mut gpui::TestAppContext) {
         let mut provider = Provider::new(ScriptedProvider::new());
         provider.connect(&ConnectInfo::new("baaz", "0.1.0")).expect("connect");
-        let provider = Arc::new(Mutex::new(provider));
+        let provider = Arc::new(provider::ProviderConnection::new(provider));
 
         let vc = cx.add_empty_window();
         let probe = vc.update(|_, cx| cx.new(|_| Probe { tasks: Vec::new(), seen: None }));

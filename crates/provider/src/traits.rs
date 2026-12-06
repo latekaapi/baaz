@@ -230,3 +230,34 @@ impl Provider {
         self.inner.shutdown();
     }
 }
+
+/// A connected session shared by the app's background command workers.
+pub struct ProviderConnection(std::sync::Mutex<Provider>);
+
+impl ProviderConnection {
+    /// Attach an already connected provider.
+    pub fn new(provider: Provider) -> Self {
+        Self(std::sync::Mutex::new(provider))
+    }
+
+    /// Send a gated command on this lane.
+    pub fn send(&self, command: Command) -> Result<Ack, ProviderError> {
+        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).send(command)
+    }
+
+    /// The current child's stderr excerpt for a loss card.
+    pub fn stderr_excerpt(&self) -> Vec<String> {
+        self.lock().ok().map(|provider| provider.stderr_tail()).unwrap_or_default()
+    }
+
+    /// Hang up this lane's provider.
+    pub fn shutdown(&self) {
+        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).shutdown();
+    }
+}
+
+impl std::ops::Deref for ProviderConnection {
+    type Target = std::sync::Mutex<Provider>;
+
+    fn deref(&self) -> &Self::Target { &self.0 }
+}

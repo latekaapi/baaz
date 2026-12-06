@@ -13,7 +13,9 @@
 //! runtime (never a view) hangs the child up.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(all(test, feature = "probe"))]
+use std::sync::Mutex;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -72,7 +74,7 @@ pub(super) struct OpeningLane {
 /// provider, behind an `Arc<Mutex<..>>` so background sends can share it
 /// without moving it out of the view.
 pub(super) struct ProviderLane {
-    provider: Arc<Mutex<provider::Provider>>,
+    provider: SharedProvider,
     /// The mode an opening view's open asked for, carried past the attach
     /// until the provider reports one (`ApprovalModeChanged`): the session
     /// runs in it meanwhile, so the chip keeps showing it rather than the
@@ -300,7 +302,7 @@ impl SessionRuntime {
                 });
                 if let Err(error) = spawned {
                     crate::baaz_log!("lane hang-up: no thread to wait on the busy lane ({error}); waiting here");
-                    lane.provider.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).shutdown();
+                    lane.provider.shutdown();
                 }
             }
         }
@@ -311,7 +313,7 @@ impl SessionRuntime {
     /// its child.
     pub(crate) fn shutdown_lane_and_wait(&mut self) {
         if let Lane::Provider(lane) = &self.lane {
-            lane.provider.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).shutdown();
+            lane.provider.shutdown();
         }
     }
 }
@@ -444,7 +446,7 @@ impl SessionRuntime {
         let agent = provider.id();
         let workspace = self.workspace.clone();
         self.store.ensure_live(agent, String::new(), workspace);
-        self.lane = Lane::Provider(ProviderLane { provider: Arc::new(Mutex::new(provider)), unreported_mode: None });
+        self.lane = Lane::Provider(ProviderLane { provider: Arc::new(provider::ProviderConnection::new(provider)), unreported_mode: None });
         // A (re)opened lane may have missed an approval or a question while
         // it was away: pull the pending set, the way the muse lane's
         // `reconnected` re-reads `approval/listPending` before trusting the
@@ -916,7 +918,7 @@ impl SessionRuntime {
         if twice {
             let stderr_excerpt = stderr.unwrap_or_else(|| {
                 self.lane_provider()
-                    .and_then(|provider| provider.lock().ok().map(|provider| provider.stderr_tail()))
+                    .map(|provider| provider.stderr_excerpt())
                     .unwrap_or_default()
             });
             self.set_banner(&lost_banner(self.provider_kind()), Some(super::BannerAction::RetryNow), cx);
@@ -1016,7 +1018,7 @@ impl SessionRuntime {
     /// The lane's provider, for tests driving the gate directly.
     #[cfg(feature = "probe")]
     #[cfg(test)]
-    fn test_provider(&self) -> Arc<Mutex<provider::Provider>> {
+    fn test_provider(&self) -> SharedProvider {
         match &self.lane {
             Lane::Provider(lane) => lane.provider.clone(),
             Lane::Opening(_) => panic!("this view has no provider attached"),
@@ -2299,6 +2301,33 @@ mod tests {
             assert_eq!(view.rt(cx).banner_action, Some(super::super::BannerAction::RetryNow));
             assert!(view.rt(cx).external_questions.is_empty(), "the dead child's question is gone");
         });
+    }
+
+    #[gpui::test]
+    fn a_second_child_loss_does_not_wait_for_a_busy_lane(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (view, _tx) = open_lane_view(vc, "s-1");
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        let lane = vc.update(|_, cx| runtime.read(cx).test_provider());
+        let (ready, held) = crossbeam_channel::bounded(1);
+        let (release, released) = crossbeam_channel::bounded(1);
+        let worker = std::thread::spawn(move || {
+            let _guard = lane.lock().unwrap();
+            ready.send(()).unwrap();
+            let _ = released.recv_timeout(std::time::Duration::from_secs(2));
+        });
+        held.recv().unwrap();
+        let start = std::time::Instant::now();
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            rt.lost_at = Some(crate::clock::now_instant());
+            rt.note_child_lost("child exited", None, cx);
+            assert!(rt.child_failure.as_ref().unwrap().stderr_excerpt.is_empty());
+        }));
+        let took = start.elapsed();
+        let _ = release.send(());
+        worker.join().unwrap();
+        assert!(took < std::time::Duration::from_secs(1), "stderr peek waited {took:?}");
     }
 
     // `reconnected`'s guard test lives beside the view in `session.rs`:
