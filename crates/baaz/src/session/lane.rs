@@ -6393,6 +6393,80 @@ mod tests {
         assert_eq!(user_turns(&view, vc).len(), 1, "the finish keeps the one bubble");
     }
 
+    fn replay_user(id: &str, text: &str) -> Delta {
+        Delta::TurnStarted { turn: Turn::User {
+            id: id.into(), text: text.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None,
+        } }
+    }
+
+    #[gpui::test]
+    fn an_idle_replayed_turn_draws_its_restored_attachments(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("idle-attachment");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let item = crate::sent::SentItem { turn_id: "user".into(), text: "see this".into(), annotations: Some(Default::default()), ..Default::default() };
+        crate::sent::append("codex", "reopen", item.clone());
+        let (view, _tx) = open_lane_view_as(vc, "reopen", "codex");
+        let waits = vc.update(|_, cx| view.update(cx, |view, cx| {
+            let start = baaz_core::db::waits_here();
+            view.runtime().update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::Deltas {
+                session_id: Some("reopen".into()), deltas: vec![replay_user("user", "see this")],
+            }, cx));
+            baaz_core::db::waits_here() - start
+        }));
+        vc.update(|_, cx| view.update(cx, |view, cx| {
+            view.sync_render_cache(cx);
+            view.follow = false;
+            assert!(view.sent_pairs.is_empty(), "the initial frame preceded the restore");
+        }));
+        vc.run_until_parked();
+        vc.update(|_, cx| view.update(cx, |view, cx| {
+            view.sync_render_cache(cx);
+            assert_eq!(view.sent_pairs.get("user"), Some(&item), "the idle bubble's saved annotation is drawn");
+        }));
+        assert_eq!(waits, 0, "first replay never waits for the database");
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn a_restore_snapshot_precedes_sends_and_their_bound_ids(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("restore-bind");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (view, _tx) = open_lane_view_as(vc, "binding", "codex");
+        let rt = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| rt.update(cx, |rt, cx| {
+            rt.set_annotation_draft(Default::default(), cx);
+            rt.record_sent("again", "optimistic-1", cx);
+        }));
+        // Complete the database read, holding its foreground reply. The echo
+        // now binds the optimistic id in the model and in the database.
+        let executor = vc.update(|_, cx| cx.background_executor().clone());
+        while executor.dispatcher().as_test().unwrap().tick(true) {}
+        vc.update(|_, cx| rt.update(cx, |rt, _| rt.bind_sent_turn("optimistic-1", "user-1")));
+        vc.run_until_parked();
+        vc.update(|_, cx| assert_eq!(rt.read(cx).sent_items().iter().map(|item| item.turn_id.as_str()).collect::<Vec<_>>(), ["user-1"]));
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn copied_branch_displays_correct_an_already_replayed_input(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("branch-display-order");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        crate::db::call(crate::db::path(), |db| crate::db::turns::note_display(&db.conn, "codex", "source", "original", "expanded", "shown").unwrap());
+        let (view, _tx) = open_lane_view_as(vc, "branch", "codex");
+        vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, cx| {
+            rt.test_provider_event(provider::ProviderEvent::Deltas {
+                session_id: Some("branch".into()), deltas: vec![replay_user("new-id", "expanded")],
+            }, cx);
+            rt.show_branch_origin(&crate::session::ForkOrigin { source: "source".into(), ..Default::default() }, cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(user_turns(&view, vc), [("new-id".into(), "shown".into())]);
+        restore_state(state);
+    }
+
     /// A send's pictures and folded pastes are copied into the session's
     /// sent folder off the UI thread: the bubble's chips name their paths at
     /// once, and the bytes land there a moment later.
@@ -6404,6 +6478,10 @@ mod tests {
         let (adapter, _handle) = RecordingProvider::new();
         let (view, _tx) = open_recording_view(vc, "s-pictures", "codex", adapter);
         let paste = "a pasted line\n".repeat(32);
+        // Hold the persistence queue until the send returns. This also makes
+        // the immediate absence check independent of the writer's speed.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        crate::db::run_ordered(move || { let _ = held.recv(); });
         let sent = vc.update(|window, cx| view.update(cx, |view, cx| {
             view.runtime().update(cx, |rt, _| {
                 rt.images.push(test_image());
@@ -6419,10 +6497,56 @@ mod tests {
             assert_eq!(item.attachments[0].size_bytes, Some(5), "the picture's size is known before its write");
             paths
         }));
+        drop(release);
+        // Quit drains the database without pumping either GPUI executor.
+        crate::db::flush();
+        assert!(sent.iter().all(|path| path.is_file()), "quit persisted the row before its files");
         vc.run_until_parked();
         assert_eq!(std::fs::read(&sent[0]).expect("the picture landed"), b"hello");
         assert_eq!(std::fs::read_to_string(&sent[1]).expect("the paste landed"), paste);
         baaz_core::db::flush();
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn a_failed_picture_write_keeps_no_unopenable_path(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("failed-picture-write");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "failed-photo", "codex", adapter);
+        let folder = crate::sent::folder("failed-photo");
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::write(folder, "the folder cannot be created").unwrap();
+        vc.update(|window, cx| view.update(cx, |view, cx| {
+            view.runtime().update(cx, |rt, _| rt.images.push(test_image()));
+            view.set_draft("photo".into(), window, cx);
+            view.send(window, cx);
+        }));
+        vc.run_until_parked();
+        let saved = crate::sent::load("codex", "failed-photo");
+        assert_eq!(saved.len(), 1, "keep the record of the send");
+        assert!(saved[0].attachments[0].path.is_none(), "the row points to a file that could not be written");
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn forgetting_a_send_before_ui_tasks_run_keeps_its_folder_gone(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("forget-pending-picture");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "forget-photo", "codex", adapter);
+        vc.update(|window, cx| view.update(cx, |view, cx| {
+            view.runtime().update(cx, |rt, _| rt.images.push(test_image()));
+            view.set_draft("photo".into(), window, cx);
+            view.send(window, cx);
+        }));
+        baaz_core::sessions::forget_sessions(&[baaz_core::sessions::Leaving {
+            id: "forget-photo".into(), provider: "codex".into(), folder: None, imported: false,
+        }]);
+        vc.run_until_parked();
+        assert!(!crate::sent::folder("forget-photo").exists(), "a late write recreated the forgotten session");
         restore_state(state);
     }
 

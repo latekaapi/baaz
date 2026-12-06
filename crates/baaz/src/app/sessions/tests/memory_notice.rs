@@ -117,10 +117,14 @@ fn a_note_changed_by_a_shell_command_is_a_memory_event(cx: &mut gpui::TestAppCon
     };
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::TurnRunning { session_id: id.clone(), turn_id: "t-1".into() }, cx)));
     let shell = format!("cd {} && sed -i '' s/npm/pnpm/ package-manager.md", notes.display());
-    fold(vc, vec![
-        Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
-        Delta::BlockAdded { turn_id: "t-1".into(), block: tool_block("c-1", ToolKind::Shell, &shell, ToolStatus::Running) },
-    ]);
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::Deltas {
+        session_id: Some(id.clone()),
+        deltas: vec![
+            Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+            Delta::BlockAdded { turn_id: "t-1".into(), block: tool_block("c-1", ToolKind::Shell, &shell, ToolStatus::Running) },
+        ],
+    }, cx)));
+    // A fast command finishes the edit before the executor next runs.
     std::fs::write(notes.join("package-manager.md"), "---\nname: package-manager\ndescription: \"pnpm, never npm\"\nmetadata:\n  type: project\n---\n\nUse pnpm, never npm.\n").unwrap();
     fold(vc, vec![Delta::BlockUpdated { turn_id: "t-1".into(), block_index: 0, block: tool_block("c-1", ToolKind::Shell, &shell, ToolStatus::Success) }]);
     let log = std::fs::read_to_string(notes.join(baaz_core::memory::LOG)).unwrap_or_default();
@@ -161,6 +165,24 @@ fn a_note_changed_by_a_shell_command_is_a_memory_event(cx: &mut gpui::TestAppCon
     cleanup(&root, state);
 }
 
+#[gpui::test]
+fn memory_baseline_is_ready_before_a_tool_can_edit(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("memory-open-baseline");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let executor = vc.executor().clone();
+    baaz_core::memory::set_read_check(Some(Box::new(move || {
+        assert!(!executor.is_main_thread(), "memory baseline IO ran on the foreground executor");
+    })));
+    let before = baaz_core::memory::manifest_reads_here();
+    let rt = vc.update(|_, cx| cx.new(|cx| SessionRuntime::new("baseline".into(), "codex".into(), state.2.to_string_lossy().into_owned(), cx)));
+    vc.run_until_parked();
+    baaz_core::memory::set_read_check(None);
+    assert_eq!(baaz_core::memory::manifest_reads_here() - before, 1, "the baseline precedes the first tool");
+    drop(rt);
+    restore_state(state);
+}
+
 /// A tool group re-sent on every call's status change reads the memory
 /// folder once per call that newly ended, never once per update, and never
 /// on the UI thread: the event handler queues the read and the memory row
@@ -181,6 +203,10 @@ fn tool_updates_read_the_memory_folder_once_per_ended_call_off_the_ui_thread(cx:
     // Folds `deltas` and says how many folder reads the handler made on
     // the UI thread, and how many happened in all once it settled.
     let fold = |vc: &mut gpui::VisualTestContext, deltas: Vec<Delta>| -> (u64, u64) {
+        let executor = vc.update(|_, cx| cx.background_executor().clone());
+        baaz_core::memory::set_read_check(Some(Box::new(move || {
+            assert!(!executor.is_main_thread(), "the foreground executor touched the memory folder");
+        })));
         let before = baaz_core::memory::manifest_reads_here();
         let on_ui = vc.update(|_, cx| {
             let start = baaz_core::memory::manifest_reads_here();
@@ -188,6 +214,7 @@ fn tool_updates_read_the_memory_folder_once_per_ended_call_off_the_ui_thread(cx:
             baaz_core::memory::manifest_reads_here() - start
         });
         vc.run_until_parked();
+        baaz_core::memory::set_read_check(None);
         (on_ui, baaz_core::memory::manifest_reads_here() - before)
     };
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::TurnRunning { session_id: id.clone(), turn_id: "t-1".into() }, cx)));

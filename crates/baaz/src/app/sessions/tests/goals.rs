@@ -781,17 +781,45 @@ fn a_runtime_opens_without_waiting_on_the_database(cx: &mut gpui::TestAppContext
     };
     let item = crate::sent::SentItem { text: "with a quote".into(), attachments: vec![quote], annotations: None, additional_annotations: Vec::new(), turn_id: "u-1".into() };
     crate::sent::append("codex", &session, item.clone());
+    let executor = vc.executor().clone();
+    baaz_core::db::set_wait_check(Some(Box::new(move || assert!(!executor.is_main_thread(), "a restore wait ran on the foreground executor"))));
     let (reopened, waits) = vc.update(|_, cx| {
         let before = baaz_core::db::waits_here();
         let runtime = cx.new(|cx| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone(), cx));
+        runtime.update(cx, |rt, _| {
+            assert!(rt.display_override_for("first-replayed-turn", "ordinary text").is_none());
+        });
         (runtime, baaz_core::db::waits_here() - before)
     });
-    assert_eq!(waits, 0, "building the runtime queued its reads and went on");
+    assert_eq!(waits, 0, "opening and reading the first replayed bubble never wait for the writer");
     vc.run_until_parked();
+    baaz_core::db::set_wait_check(None);
     let goal = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal landed");
     assert_eq!(goal.state, GoalState::Paused);
     assert_eq!(vc.update(|_, cx| reopened.read(cx).sent_items().to_vec()), vec![item], "and what the session sent");
     cleanup(&root, state);
+}
+
+#[gpui::test]
+fn a_resume_and_an_agent_completion_during_restore_keep_their_order(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("goal-restore-order");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let mut paused = baaz_core::goals::Goal::new("restore", "codex", "write the glossary", None, false,
+        baaz_core::goals::limits_for(provider::BillingMode::Subscription), 1);
+    paused.state = GoalState::Paused;
+    crate::db::call(crate::db::path(), move |db| baaz_core::db::goals::save(&db.conn, &paused).unwrap());
+    let (view, _tx) = crate::test_support::open_lane_view_as(vc, "restore", "codex");
+    let rt = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| rt.update(cx, |rt, cx| {
+        rt.send_with_goal("/goal resume".into(), cx);
+        rt.test_provider_event(provider::ProviderEvent::GoalStatus { session_id: "restore".into(), status: "complete".into() }, cx);
+    }));
+    vc.run_until_parked();
+    assert_eq!(goal_of(&rt, vc).state, GoalState::Met, "the resume then complete both applied");
+    let saved = crate::db::read(crate::db::path(), |db| baaz_core::db::goals::load(&db.conn, "restore").unwrap()).flatten().unwrap();
+    assert_eq!(saved.state, GoalState::Met, "the next open sees the final command too");
+    restore_state(state);
 }
 
 /// docs/90 3.7 (F-065): a paused goal comes back with its session — the

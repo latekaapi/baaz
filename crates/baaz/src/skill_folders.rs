@@ -31,6 +31,8 @@ pub(crate) fn loads_folders(wire: &str) -> bool {
 /// switches — and Claude Code's skill name.
 pub(crate) fn switch_key(wire: &str, skill: &CatalogSkill) -> String {
     if wire == "codex" {
+        #[cfg(test)]
+        note_disk_read();
         std::fs::canonicalize(&skill.path).unwrap_or_else(|_| skill.path.clone()).to_string_lossy().into_owned()
     } else {
         skill.name.clone()
@@ -70,6 +72,11 @@ pub(crate) fn disk_reads_here() -> u64 {
     DISK_READS.with(std::cell::Cell::get)
 }
 
+#[cfg(test)]
+pub(crate) fn note_disk_read() {
+    DISK_READS.with(|reads| reads.set(reads.get() + 1));
+}
+
 type Kept = (std::time::Instant, String, Vec<CatalogSkill>);
 static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
 
@@ -87,18 +94,22 @@ pub(crate) fn catalog(repo: &str) -> Vec<CatalogSkill> {
     if (crate::runtime::captures() || cfg!(test)) && !FIXTURE.load(Ordering::Relaxed) {
         return Vec::new();
     }
+    cached_catalog(repo, || if FIXTURE.load(Ordering::Relaxed) { fixture() } else {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let mut found = baaz_core::skill_catalog::scan(&home, (!repo.is_empty()).then(|| std::path::Path::new(repo)));
+        found.extend(baaz_core::skill_catalog::scan_codex_builtins(&crate::providers::codex_home(&provider::child_env::state_dir())));
+        found
+    })
+}
+
+fn cached_catalog(repo: &str, scan: impl FnOnce() -> Vec<CatalogSkill>) -> Vec<CatalogSkill> {
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((at, for_repo, skills)) = kept.as_ref() {
         if for_repo == repo && at.elapsed() < std::time::Duration::from_secs(2) {
             return skills.clone();
         }
     }
-    let skills = if FIXTURE.load(Ordering::Relaxed) { fixture() } else {
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
-        let mut found = baaz_core::skill_catalog::scan(&home, (!repo.is_empty()).then(|| std::path::Path::new(repo)));
-        found.extend(baaz_core::skill_catalog::scan_codex_builtins(&crate::providers::codex_home(&provider::child_env::state_dir())));
-        found
-    };
+    let skills = scan();
     *kept = Some((std::time::Instant::now(), repo.to_owned(), skills.clone()));
     skills
 }
@@ -232,6 +243,16 @@ pub(crate) fn step_fixture() -> crate::steps::StepResult {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn focus_can_invalidate_while_directory_discovery_is_running() {
+        super::cached_catalog("/fixture/cache-order", || {
+            assert!(super::KEPT.try_lock().is_ok(), "the scanner owns the mutex needed by focus");
+            super::forget();
+            super::fixture()
+        });
+        assert!(super::cached_catalog("/fixture/cache-order", Vec::new).is_empty());
+    }
+
     use super::*;
 
     #[test]

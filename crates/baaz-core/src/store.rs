@@ -508,9 +508,16 @@ where
 
     fn start_writer(&'static self) {
         WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(self);
-        let spawned = std::thread::Builder::new()
+        let spawn = || std::thread::Builder::new()
             .name(format!("store:{}", self.name))
             .spawn(move || self.run_writer());
+        #[cfg(test)]
+        let spawn = || if FAIL_SPAWN.with(|fail| fail.replace(false)) {
+            Err(std::io::Error::other("injected thread creation failure"))
+        } else {
+            spawn()
+        };
+        let spawned = spawn();
         if let Err(error) = spawned {
             crate::baaz_log!("store: no writer for {}: {error}", self.name);
         }
@@ -608,8 +615,33 @@ pub fn hold_test_env_until_the_test_ends(guard: std::sync::MutexGuard<'static, (
 }
 
 #[cfg(test)]
+thread_local! {
+    static FAIL_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_writer_start_leaves_quit_able_to_flush() {
+        static PREF: JsonStore<Vec<u32>> = JsonStore::new("startup-failure.json");
+        let (_lock, old, dir) = in_temp_state("writer-start");
+        FAIL_SPAWN.with(|fail| fail.set(true));
+        PREF.save(vec![1]);
+        let (done, finished) = std::sync::mpsc::channel();
+        let quit = std::thread::spawn(move || {
+            flush_all();
+            done.send(()).ok();
+        });
+        finished.recv_timeout(std::time::Duration::from_secs(2)).expect("quit is waiting for a nonexistent writer");
+        quit.join().unwrap();
+        assert_eq!(read_json::<Vec<u32>>(&PREF.path()), vec![1]);
+        PREF.save(vec![2]);
+        flush_all();
+        assert_eq!(read_json::<Vec<u32>>(&PREF.path()), vec![2]);
+        restore(old, dir);
+    }
 
     static ORDERED: JsonStore<Vec<u32>> = JsonStore::new("ordered.json");
 

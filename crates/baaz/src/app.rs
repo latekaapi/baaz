@@ -7762,7 +7762,12 @@ mod tests {
         });
         assert_eq!(waits, 0, "the switch queued the pane state and went on");
         assert!(
-            crate::sessions::read().get("s-1").and_then(|meta| meta.right.clone()).is_some_and(|right| right.open),
+            crate::db::read(crate::db::path(), |opened| {
+                opened.conn.query_row(
+                    "SELECT json_extract(right_state, '$.open') FROM session WHERE provider_session_id = ?1 AND has_meta = 1",
+                    ["s-1"], |row| row.get::<_, bool>(0),
+                ).unwrap_or(false)
+            }).unwrap_or(false),
             "a read after the switch sees the pane state the switch queued"
         );
         restore_state(state);

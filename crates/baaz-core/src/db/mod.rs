@@ -64,6 +64,7 @@ thread_local! {
     /// [`flush`], [`close`]): a test's proof that a UI-thread path queued
     /// its work and went on.
     static WAITS: Cell<u64> = const { Cell::new(0) };
+    static WAIT_CHECK: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// How many times the calling thread has waited on the writer.
@@ -72,9 +73,20 @@ pub fn waits_here() -> u64 {
     WAITS.with(Cell::get)
 }
 
+/// Observe a wait on this test's thread, including deferred foreground tasks.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_wait_check(check: Option<Box<dyn Fn()>>) {
+    WAIT_CHECK.with(|slot| *slot.borrow_mut() = check);
+}
+
 fn waited() {
     #[cfg(any(test, feature = "test-support"))]
-    WAITS.with(|waits| waits.set(waits.get() + 1));
+    {
+        WAITS.with(|waits| waits.set(waits.get() + 1));
+        WAIT_CHECK.with(|slot| {
+            if let Some(check) = slot.borrow().as_ref() { check(); }
+        });
+    }
 }
 
 /// Say that the calling thread runs the window. [`check_off_ui`] fails on it

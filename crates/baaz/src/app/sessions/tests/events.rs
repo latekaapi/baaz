@@ -766,7 +766,9 @@ fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
         baaz.update(cx, |harness, cx| {
             harness.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.insert("req-1".into(), vec![("Page".into(), "https://a.test".into())]));
             harness.sidebar_pane.update(cx, |pane, _| pane.reveal_unknown = Some(("req-1".into(), 3)));
+            let waits = baaz_core::db::waits_here();
             harness.rekey_session("req-1", "thread-9", cx);
+            assert_eq!(baaz_core::db::waits_here(), waits, "attaching a minted id never waits for SQLite");
             assert!(harness.browser.read(cx).agent_window.browser_chat_pages.contains_key("thread-9"));
             assert!(!harness.browser.read(cx).agent_window.browser_chat_pages.contains_key("req-1"));
             assert_eq!(harness.sidebar_pane.read(cx).reveal_unknown, Some(("thread-9".into(), 3)));

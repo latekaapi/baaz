@@ -647,6 +647,8 @@ fn section_hint(section: ScopeSection, root: &str) -> Option<SharedString> {
         ScopeSection::Project => {
             let mut present = Vec::new();
             for dir in [".agents/skills", ".claude/skills", ".codex/skills"] {
+                #[cfg(test)]
+                crate::skill_folders::note_disk_read();
                 if std::path::Path::new(root).join(dir).is_dir() {
                     present.push(dir);
                 }
@@ -3150,9 +3152,25 @@ mod tests {
         let vc = cx.add_empty_window();
         let baaz = crate::test_support::boot_harness(vc, &state.2);
         vc.update(|_, cx| cx.set_global(SkillsOffered { offered: true, managed_missing: true }));
+        let before = crate::skill_folders::disk_reads_here();
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_skills(cx)));
+        assert_eq!(crate::skill_folders::disk_reads_here(), before, "open only scheduled discovery");
+        let executor = vc.executor().clone();
+        while executor.dispatcher().as_test().unwrap().tick(true) {}
+        assert!(crate::skill_folders::disk_reads_here() >= before + 2, "background tasks read the folders and switches before the foreground ran");
         vc.run_until_parked();
         let page = vc.update(|_, cx| baaz.read(cx).skills_page.clone());
+        // Exercise both a switch with a filesystem key and the managed Project
+        // heading. Keep the focus steady so this frame never starts a CLI.
+        vc.update(|window, cx| {
+            cx.set_global(SkillsOffered { offered: true, managed_missing: false });
+            page.update(cx, |page, _| {
+                page.program = "/fixture/unavailable-managed-cli".into();
+                page.catalog = catalog();
+                page.window_focused = window.is_window_active();
+                page.folders.0.push(test_folder_skill());
+            });
+        });
         for _ in 0..2 {
             let reads = vc.update(|window, cx| {
                 page.update(cx, |page, cx| {
@@ -3164,6 +3182,34 @@ mod tests {
             assert_eq!(reads, 0, "a frame of the page read nothing from disk");
             vc.run_until_parked();
         }
+        crate::test_support::restore_state(state);
+    }
+
+    fn test_folder_skill() -> baaz_core::skill_catalog::CatalogSkill {
+        baaz_core::skill_catalog::CatalogSkill {
+            name: "review".into(), description: None,
+            path: "/fixture/project-a/.agents/skills/review/SKILL.md".into(),
+            source: baaz_core::skill_catalog::Source::RepoAgents,
+        }
+    }
+
+    #[gpui::test]
+    fn changing_project_removes_old_folder_switches_before_scanning(cx: &mut gpui::TestAppContext) {
+        let state = crate::test_support::hermetic_state("skills-project-change");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = crate::test_support::boot_harness(vc, &state.2);
+        vc.update(|_, cx| {
+            cx.set_global(SkillsOffered { offered: true, managed_missing: true });
+            let page = baaz.read(cx).skills_page.clone();
+            page.update(cx, |page, cx| {
+                page.folders.0.push(test_folder_skill());
+                page.facts.root = "/fixture/project-b".into();
+                page.open_skills(cx);
+                assert!(page.folders.0.is_empty(), "the previous project's switches still have active paths");
+            });
+        });
+        vc.run_until_parked();
         crate::test_support::restore_state(state);
     }
 
