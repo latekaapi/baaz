@@ -5099,7 +5099,7 @@ mod tests {
             fx.host.update(cx, |host, cx| host.open_config(&root, &config, TabOwner::Agent, Some("s1".into()), cx))
         });
         let shell = cx.read(|cx| fx.host.read(cx).get(&tab).and_then(|tab| tab.shell_pid)).expect("a real shell");
-        let command = "sh -c 'trap \"\" TERM; sleep 60 & sleep 60'";
+        let command = "sh -c 'trap \"\" TERM; sleep 60 & echo \"$$ $!\" > stop-group-members; sleep 60'";
         result(&call(cx, &fx, "terminal_run", json!({"command": command, "tab": tab, "wait": "none"})));
         // Wait (real time: the shell is real) until the command holds the
         // terminal's foreground in a group of its own.
@@ -5114,13 +5114,15 @@ mod tests {
             assert!(Instant::now() < deadline, "the command never took the foreground: {rows:?}");
             std::thread::sleep(Duration::from_millis(50));
         };
-        // Both sleeps and the sh are in the group — once the shell has forked
-        // the background `sleep` (the foreground group exists a moment before
-        // it does, so a single `pgrep` raced it).
+        // The foreground shell announces its own PID and its background sleep's
+        // PID after forking. Check both directly, even on a host which restricts
+        // listing other processes.
         let members_deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let members = std::process::Command::new("pgrep").args(["-g", &group.to_string()]).output().expect("pgrep");
-            if String::from_utf8_lossy(&members.stdout).lines().count() >= 2 {
+            let members = std::fs::read_to_string(fx.root.join("stop-group-members")).unwrap_or_default();
+            let pids: Vec<i32> = members.split_whitespace().filter_map(|word| word.parse().ok()).collect();
+            // SAFETY: getpgid only queries the process group of each fixture PID.
+            if pids.len() == 2 && pids[0] != pids[1] && pids.iter().all(|pid| unsafe { libc::getpgid(*pid) } == group) {
                 break;
             }
             assert!(Instant::now() < members_deadline, "the group never held the background sleep too");

@@ -680,6 +680,25 @@ pub fn first_user_title(submissions: &[&str], turns: &[aui_protocol::Turn]) -> O
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_failed_picture_move_keeps_the_file_at_its_recorded_path() {
+        let _state = TempState::new("picture-conflict");
+        let (old, new) = ("picture-before", "picture-after");
+        let picture = crate::sent::save_picture(old, "png", b"original").unwrap();
+        std::fs::write(crate::sent::folder(new), b"obstructed").unwrap();
+        let attachment = aui_protocol::Attachment {
+            name: "image.png".into(), kind: aui_protocol::AttachmentKind::Image, size_bytes: Some(8),
+            meta: None, state: aui_protocol::UploadState::Ready, path: Some(picture), quote_of: None,
+        };
+        crate::sent::append("codex", old, crate::sent::SentItem {
+            turn_id: "turn".into(), text: "picture".into(), attachments: vec![attachment], ..Default::default()
+        });
+        rekey_session("codex", old, new);
+        let moved = crate::sent::load("codex", new);
+        let path = moved[0].attachments[0].path.as_ref().unwrap();
+        assert_eq!(std::fs::read(path).ok().as_deref(), Some(b"original".as_slice()));
+    }
+
     /// A temp state dir for one test, the env lock held, restored after.
     struct TempState {
         _guard: std::sync::MutexGuard<'static, ()>,

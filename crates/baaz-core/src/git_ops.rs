@@ -1122,29 +1122,38 @@ mod tests {
     /// a still-running command is killed and reaped.
     #[test]
     fn reads_leave_no_zombie_children() {
+        const CHILD: &str = "BAAZ_TEST_REAP_CHILDREN";
+        if std::env::var_os(CHILD).is_none() {
+            // The child process owns only this test's jobs. Other concurrent tests
+            // cannot change the result while their own children are being reaped.
+            let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "git_ops::tests::reads_leave_no_zombie_children", "--nocapture"])
+                .env(CHILD, "1").output().expect("run isolated reaping test");
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+                "isolated reaping test: {} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("baaz-no-zombies-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a plain folder");
         let zombies = || {
-            let out = std::process::Command::new("ps").args(["-o", "stat=", "-o", "ppid="]).arg("-A").output().expect("ps");
-            let me = std::process::id().to_string();
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter(|line| {
-                    let mut fields = line.split_whitespace();
-                    let stat = fields.next().unwrap_or("");
-                    stat.starts_with('Z') && fields.next() == Some(me.as_str())
-                })
-                .count()
+            // SAFETY: waitid inspects this process's own children without
+            // blocking or reaping them; info is a writable output buffer.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let rc = unsafe { libc::waitid(libc::P_ALL, 0, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+            if rc == -1 {
+                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+                return 0;
+            }
+            usize::from(info.si_pid != 0)
         };
         let before = zombies();
+        assert_eq!(before, 0);
         for _ in 0..20 {
             assert!(read_tree(&dir).is_none(), "not a checkout");
         }
         let slow = spawn("sleep", &dir, &["30"], None, false).expect("sleep starts");
         drop(slow);
-        // Other tests in this binary spawn children too, and each is
-        // `<defunct>` for a moment before its own wait reaps it. A leak
-        // stays; a passing child does not — so allow 2 s to settle.
+        // A leak remains waitable until reaped. Allow the existing settling window.
         let settle = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let mut left = zombies();
         while left > before && std::time::Instant::now() < settle {

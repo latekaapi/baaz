@@ -338,21 +338,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_picture_move_keeps_the_file_at_its_recorded_path() {
-        let _guard = crate::store::test_env_lock();
-        let (old, new) = ("picture-before", "picture-after");
-        let picture = save_picture(old, "png", b"original").unwrap();
-        std::fs::write(folder(new), b"obstructed").unwrap();
-        let mut item = keyed("picture", "image.png", "turn");
-        item.attachments[0].path = Some(picture.clone());
-        append("codex", old, item);
-        crate::sessions::rekey_session("codex", old, new);
-        let moved = load("codex", new);
-        let path = moved[0].attachments[0].path.as_ref().unwrap();
-        assert_eq!(std::fs::read(path).ok().as_deref(), Some(b"original".as_slice()));
-    }
-
-    #[test]
     fn a_session_id_becomes_a_safe_file_name() {
         assert_eq!(file_stem("ses/../x:1"), "ses____x_1");
     }

@@ -691,8 +691,8 @@ mod tests {
     }
 
     /// The probe shell leads its own session with no controlling terminal
-    /// (made by `posix_spawn` + `POSIX_SPAWN_SETSID`, never a fork with
-    /// `pre_exec`): its process group is its own pid and `ps` shows no tty.
+    /// (made by `posix_spawn` + `POSIX_SPAWN_SETSID`): its process group and
+    /// session ID match its PID and opening its controlling terminal fails.
     /// Its stdin is /dev/null and its stdout reaches the parser.
     #[test]
     fn the_probe_shell_leads_its_own_session_without_a_terminal() {
@@ -700,7 +700,21 @@ mod tests {
         let shell = dir.join("session-sh");
         std::fs::write(
             &shell,
-            "#!/bin/sh\nread -r line && exit 3\nprintf '__BAAZ_PATH__/%s:/%s:/%s__BAAZ_PATH__' \"$$\" \"$(ps -o pgid= -p $$ | tr -d ' ')\" \"$(ps -o tty= -p $$ | tr -d ' ')\"\n",
+            r#"#!/usr/bin/env python3
+import errno, os, sys
+if os.read(0, 1) or os.getsid(0) != os.getpid():
+    sys.exit(3)
+try:
+    terminal = os.open("/dev/tty", os.O_RDONLY)
+except OSError as error:
+    if error.errno != errno.ENXIO:
+        raise
+    tty = "??"
+else:
+    tty = os.ttyname(terminal)
+    os.close(terminal)
+print(f"__BAAZ_PATH__/{os.getpid()}:/{os.getpgrp()}:/{tty}__BAAZ_PATH__")
+"#,
         )
         .expect("fake shell");
         {

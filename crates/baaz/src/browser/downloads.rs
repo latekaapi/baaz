@@ -168,9 +168,9 @@ mod tests {
                     received: 1, total: Some(1), state: aui_webview::DownloadStatus::Complete,
                 });
                 let page = cx.new(|cx| WebviewState::new(Box::new(backend), cx));
-                h.browser.update(cx, |b, _| {
+                h.browser.update(cx, |b, cx| {
                     let tab = b.tabs.open(None, Owner::Person, super::BLANK, None);
-                    b.states.insert(tab, page);
+                    b.adopt_page(tab, page, cx);
                 });
                 h.toggle_browse_downloads(None, cx);
             });
