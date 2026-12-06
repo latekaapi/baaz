@@ -70,7 +70,7 @@ pub(crate) struct BrowserView {
     pub states: HashMap<TabId, Entity<WebviewState>>,
     /// Favicon URL → local file ([`favicons`]).
     pub favicons: favicons::Favicons,
-    /// Set at boot: scripted page (`--screenshot`, tests) vs WKWebView.
+    /// Set at boot: scripted page (`--screenshot`, tests) vs a live browser.
     pub fake: bool,
     /// An external file drag currently covers the window.
     pub drop_cover: bool,

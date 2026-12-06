@@ -7,7 +7,7 @@
 //! its screenshot stand-in (dimmed, a click on it closes Peek) and the ×
 //! is cut through the Peek page as a hole. The host caption sits under the
 //! card. Esc closes; ⌘↩ (or "Open as tab") makes it a real tab with the
-//! same page, never reloaded.
+//! same page when the new tab uses its sign-ins.
 //!
 //! **Split** is two of your tabs side by side in the centre. The one shown
 //! (the sidebar's address line) is the focused half; a click into the other
@@ -16,8 +16,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use aui_webview::{FakeWebBackend, LinkGesture, WebBackend as _, WebviewState};
-use gpui::{prelude::*, Bounds, Context, Entity, Pixels, Window};
+use aui_webview::{LinkGesture, WebviewState};
+use baaz_browser_core::signins::SignIns;
+use gpui::{Bounds, Context, Entity, Pixels, Window};
 
 use super::tabs::{Owner, TabId};
 use crate::app::Harness;
@@ -49,6 +50,8 @@ pub(crate) struct Peek {
     pub state: Entity<WebviewState>,
     /// The tab whose link was ⇧-clicked: "Open as tab" lands after it.
     pub opener: TabId,
+    /// The sign-ins selected when this native or scripted page was created.
+    signins: SignIns,
 }
 
 /// Two tabs side by side; `left` was the shown tab when it opened.
@@ -130,25 +133,6 @@ pub(crate) fn split_rects(centre: Bounds<Pixels>, ratio: f32) -> (Bounds<Pixels>
 }
 
 impl Harness {
-    /// A page that belongs to no tab (Peek): the engine the tabs use.
-    fn loose_page(&mut self, url: &str, opener: TabId, window: &Window, cx: &mut Context<Self>) -> Entity<WebviewState> {
-        let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
-        let _ = window;
-        #[cfg_attr(not(feature = "cef"), allow(unused_variables))]
-        let (_, profile) = self.page_profile(opener, cx);
-        cx.new(|cx| {
-            if !fake {
-                #[cfg(feature = "cef")]
-                if let Some(backend) = super::cef_backend(window, url, (255, 255, 255, 255), profile.as_deref()) {
-                    return WebviewState::new(super::annotation_bridge(backend), cx);
-                }
-            }
-            let mut backend = FakeWebBackend::new();
-            backend.navigate(url);
-            WebviewState::new(super::annotation_bridge(Box::new(backend)), cx)
-        })
-    }
-
     /// The pages' ⇧- and ⌥-clicked links (R4). In Browse a person tab's
     /// link peeks or splits; anywhere else (a session's pane) the link opens
     /// as a background tab, as before.
@@ -185,10 +169,12 @@ impl Harness {
         }
     }
 
-    /// Peek `url` over the centre (a second ⇧-click navigates the open Peek).
+    /// Peek `url` over the centre, reusing the open Peek within the same sign-ins.
     pub(crate) fn open_peek(&mut self, opener: TabId, url: &str, window: &Window, cx: &mut Context<Self>) {
+        let signins = self.tab_signins(opener, cx);
         if let Some(peek) = self.browser.update(cx, |browser, _| {
-            browser.peek.as_mut().map(|peek| {
+            browser.peek.as_mut().filter(|peek| peek.signins == signins).map(|peek| {
+                peek.opener = opener;
                 peek.url = url.to_owned();
                 peek.state.clone()
             })
@@ -197,9 +183,10 @@ impl Harness {
             cx.notify();
             return;
         }
-        let state = self.loose_page(url, opener, window, cx);
+        self.browser.update(cx, |browser, cx| browser.close_peek(cx));
+        let state = self.new_page(url, &signins, Some(window), &[], cx);
         state.update(cx, |state, _| state.set_corner_radius(12.0));
-        self.browser.update(cx, |browser, cx| browser.adopt_peek(Peek { url: url.to_owned(), state, opener }, cx));
+        self.browser.update(cx, |browser, cx| browser.adopt_peek(Peek { url: url.to_owned(), state, opener, signins }, cx));
         PEEK_OPEN.store(true, Ordering::Relaxed);
         // A fresh Peek takes the keyboard (so Esc and ⌘↩ reach it), once its
         // page is laid out: after the frame that mounts it.
@@ -218,7 +205,7 @@ impl Harness {
     }
 
 
-    /// ⌘↩: the Peek becomes a real tab after its opener, with the same page.
+    /// ⌘↩ makes a tab after the opener, retaining the page when its sign-ins match.
     pub(crate) fn peek_to_tab(&mut self, cx: &mut Context<Self>) {
         let Some(peek) = self.browser.update(cx, |browser, _| {
             browser.peek_watch = None;
@@ -230,10 +217,12 @@ impl Harness {
         let url = peek.state.read(cx).url().to_string();
         let url = if url.is_empty() { peek.url.clone() } else { url };
         if let Some(id) = self.browser.update(cx, |browser, _| super::chrome::place_popup_tab(&mut browser.tabs, peek.opener, &url, true)) {
-            peek.state.update(cx, |state, _| state.set_corner_radius(0.0));
-            // Built in its opener's sign-ins; its tab joins the opener's space.
-            let signins = self.tab_signins(id, cx);
-            self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, peek.state, signins, cx));
+            // The opener may have changed owner while the Peek was open.
+            // Keep the URL and let the tab build its own page in that case.
+            if self.tab_signins(id, cx) == peek.signins {
+                peek.state.update(cx, |state, _| state.set_corner_radius(0.0));
+                self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, peek.state, peek.signins, cx));
+            }
             self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         }
         cx.notify();

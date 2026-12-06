@@ -11,6 +11,10 @@ use crate::browser::{Owner, TabId};
 use crate::overlay_stack::LayerKind;
 use baaz_browser_core::signins::SignIns;
 
+fn cef_profile(h: &Harness, tab: TabId, cx: &gpui::App) -> Option<String> {
+    crate::browser::PageStores::new(&h.tab_signins(tab, cx), &baaz_browser_core::signins::root()).cef_profile
+}
+
 /// "s-1" open in Sessions with one session tab on `url`, its page live;
 /// answers that tab.
 fn session_with_a_page(vc: &mut gpui::VisualTestContext, baaz: &Entity<Harness>, dir: &std::path::Path, url: &str) -> TabId {
@@ -181,7 +185,7 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
     // The folders: one for every session, none of them Browse's.
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        let folder = |tab| h.page_profile(tab, cx).1;
+        let folder = |tab| cef_profile(h, tab, cx);
         assert!(folder(page).is_some() && folder(page) == folder(nav) && folder(page) == folder(popup));
         assert_eq!(folder(person), None);
         assert_eq!(folder(chat_own), None);
@@ -199,6 +203,53 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
     });
     assert_eq!(built(vc, person), Some(SignIns::Space(space)));
     assert_eq!(built(vc, page), Some(SignIns::Sessions));
+    restore_state(state);
+}
+
+#[gpui::test]
+fn a_peek_rebuilds_if_its_opener_moves_to_a_session(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("peek-session-store");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.ensure_tabs_loaded(cx);
+        let opener = h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Person, "about:blank", None));
+        h.open_peek(opener, "https://peek.example/", window, cx);
+        let original = h.browser.read(cx).peek.as_ref().unwrap().state.entity_id();
+        let owner = Owner::Session("s-1".into());
+        h.browser.update(cx, |b, _| assert!(b.tabs.move_to(opener, owner.clone(), None)));
+        h.peek_to_tab(cx);
+        let tab = h.browser.read(cx).tabs.active_of(&owner, None).unwrap();
+        let page = h.ensure_tab_page("s-1", tab, window, cx);
+        assert_ne!(page.entity_id(), original, "a session cannot adopt the Browse webview");
+        assert_eq!(page.read(cx).url(), "https://peek.example/");
+        assert_eq!(h.browser.read(cx).page_signins.get(&tab), Some(&SignIns::Sessions));
+    }));
+    restore_state(state);
+}
+
+#[gpui::test]
+fn a_second_peek_uses_its_own_openers_store(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("peek-openers");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.ensure_tabs_loaded(cx);
+        let (person, session) = h.browser.update(cx, |b, _| {
+            let person = b.tabs.open(None, Owner::Person, "about:blank", None);
+            let session = b.tabs.open(None, Owner::Session("s-1".into()), "about:blank", None);
+            (person, session)
+        });
+        h.open_peek(person, "https://browse.example/", window, cx);
+        let original = h.browser.read(cx).peek.as_ref().unwrap().state.entity_id();
+        h.open_peek(session, "https://session.example/", window, cx);
+        let peek = h.browser.read(cx).peek.as_ref().unwrap();
+        assert_ne!(peek.state.entity_id(), original, "the session's link needs its own store");
+        assert_eq!(peek.opener, session);
+        h.peek_to_tab(cx);
+    }));
     restore_state(state);
 }
 
@@ -288,9 +339,9 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
             person
         })
     });
-    let new = vc.update(|_, cx| baaz.read(cx).page_profile(tab, cx).1).expect("a folder");
+    let new = vc.update(|_, cx| cef_profile(baaz.read(cx), tab, cx)).expect("a folder");
     assert_ne!(new, old, "the next page opens in an empty profile");
-    assert_eq!(vc.update(|_, cx| baaz.read(cx).page_profile(person, cx).1), None);
+    assert_eq!(vc.update(|_, cx| cef_profile(baaz.read(cx), person, cx)), None);
     vc.executor().advance_clock(std::time::Duration::from_secs(3));
     vc.run_until_parked();
     assert!(!root.join(&old).exists(), "the old sign-ins are deleted");

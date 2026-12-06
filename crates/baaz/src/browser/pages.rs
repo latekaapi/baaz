@@ -3,9 +3,61 @@
 //! pages, popups and the page intents (screenshot, annotate, draft).
 
 use super::*;
+use baaz_browser_core::signins::{self as profiles, SignIns};
 use crate::layout::LayoutGlobal as _;
 
 impl Harness {
+
+    /// Choose the backend for tabs and Peek before navigating to `initial`.
+    /// A scripted prewarm can run before the host window is available.
+    pub(super) fn new_page(
+        &self,
+        initial: &str,
+        signins: &SignIns,
+        window: Option<&Window>,
+        scripts: &[chrome::FakePageScript],
+        cx: &mut Context<Self>,
+    ) -> Entity<WebviewState> {
+        let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
+        cx.new(|cx| {
+            if let Some(window) = window.filter(|_| !fake) {
+                let stores = PageStores::new(signins, &profiles::root());
+                if let Some(backend) = cef_backend(window, initial, stores.cef_profile.as_deref()) {
+                    return WebviewState::new(annotation_bridge(backend), cx);
+                }
+                let bg = gpui::Rgba::from(cx.aui().colors.surface_1);
+                let [r, g, b, a] = [bg.r, bg.g, bg.b, bg.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                match WryBackend::new_at_with_data_store(
+                    window, initial, (0.0, 0.0), (0.0, 0.0), Some((r, g, b, a)), stores.webkit,
+                ) {
+                    Ok(backend) => return WebviewState::new(annotation_bridge(Box::new(backend)), cx),
+                    Err(error) => crate::baaz_log!("browser: no WKWebView ({error}); falling back to the scripted page"),
+                }
+            }
+            let mut backend = FakeWebBackend::new();
+            if backend.url().as_ref() != initial {
+                backend.navigate(initial);
+            }
+            for script in scripts {
+                script.apply_to_fake(&mut backend);
+            }
+            WebviewState::new(annotation_bridge(Box::new(backend)), cx)
+        })
+    }
+
+    fn build_tab_page(
+        &mut self, id: TabId, window: Option<&Window>, scripts: &[chrome::FakePageScript], cx: &mut Context<Self>,
+    ) -> Entity<WebviewState> {
+        let url = self.browser.read(cx).tabs.get(id).map(|tab| tab.url.clone()).unwrap_or_default();
+        let initial = if url.is_empty() { BLANK } else { &url };
+        let signins = self.tab_signins(id, cx);
+        let state = self.new_page(initial, &signins, window, scripts, cx);
+        self.browser.update(cx, |browser, cx| {
+            browser.browser_builds += 1;
+            browser.adopt_page_in(id, state.clone(), signins, cx);
+        });
+        state
+    }
 
     /// The webview for `key`, creating it on first use. `key` names an
     /// owner (a session id, or [`HOME_KEY`] for the person), and the page
@@ -29,63 +81,12 @@ impl Harness {
             self.register_tab_page(key, id, &state, cx);
             return state;
         }
-        let url = self
-            .browser
-            .read(cx)
-            .tabs
-            .get(id)
-            .map(|tab| tab.url.clone())
-            .unwrap_or_else(|| BLANK.to_owned());
-        let initial = if url.is_empty() { BLANK } else { url.as_str() };
-        let fresh_blank = initial == BLANK;
-        // Explicit boot flag, never environment sniffed in render: captures
-        // and tests run the scripted page, the app runs WKWebView.
-        self.browser.update(cx, |browser, _| browser.browser_builds += 1);
-        let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
-        let (signins, profile) = self.page_profile(id, cx);
-        let state = cx.new(|cx| {
-            if fake {
-                let mut backend = FakeWebBackend::new();
-                if backend.url().as_ref() != initial {
-                    backend.navigate(initial);
-                }
-                WebviewState::new(annotation_bridge(Box::new(backend)), cx)
-            } else {
-                // WebKit paints white before and beneath a page; paint the
-                // pane's own surface instead, so about:blank is not a white slab.
-                let bg = gpui::Rgba::from(cx.aui().colors.surface_1);
-                let rgba =
-                    [bg.r, bg.g, bg.b, bg.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-                let rgba = (rgba[0], rgba[1], rgba[2], rgba[3]);
-                if let Some(backend) = cef_backend(&*window, initial, rgba, profile.as_deref()) {
-                    return WebviewState::new(annotation_bridge(backend), cx);
-                }
-                match WryBackend::new_at_with_background(
-                    &*window,
-                    initial,
-                    (0.0, 0.0),
-                    (0.0, 0.0),
-                    rgba,
-                ) {
-                    Ok(backend) => WebviewState::new(annotation_bridge(Box::new(backend)), cx),
-                    Err(error) => {
-                        crate::baaz_log!(
-                            "browser: no WKWebView ({error}); falling back to the scripted page"
-                        );
-                        let mut backend = FakeWebBackend::new();
-                        if backend.url().as_ref() != initial {
-                            backend.navigate(initial);
-                        }
-                        WebviewState::new(annotation_bridge(Box::new(backend)), cx)
-                    }
-                }
-            }
-        });
+        let fresh_blank = self.browser.read(cx).tabs.get(id).is_none_or(|tab| tab.url.is_empty() || tab.url == BLANK);
+        let state = self.build_tab_page(id, Some(window), &[], cx);
         if focus_fresh && fresh_blank {
             let focus = state.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         }
-        self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, state.clone(), signins, cx));
         // The agent's `browser_*` tools act on this same state through the
         // socket service, keyed by session id: always the session's active
         // tab's page.
@@ -167,31 +168,13 @@ impl Harness {
         if self.browser.read(cx).states.contains_key(&id) {
             return;
         }
-        let url = self
-            .browser
-            .read(cx)
-            .tabs
-            .get(id)
-            .map(|tab| tab.url.clone())
-            .unwrap_or_else(|| BLANK.to_owned());
-        let initial = if url.is_empty() { BLANK } else { url.as_str() };
-        self.browser.update(cx, |browser, _| browser.browser_builds += 1);
-        let signins = self.tab_signins(id, cx);
-        let state = cx.new(|cx| {
-            let mut backend = FakeWebBackend::new();
-            if backend.url().as_ref() != initial {
-                backend.navigate(initial);
-            }
-            WebviewState::new(annotation_bridge(Box::new(backend)), cx)
-        });
-        self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, state.clone(), signins, cx));
+        let state = self.build_tab_page(id, None, &[], cx);
         let key = self.browser_key(cx);
         self.register_tab_page(&key, id, &state, cx);
     }
 
     /// Build the real webview outside `render` (B7fix2): the open action's
-    /// own construction, with the window in hand — the shipped app's
-    /// WKWebView, the scripted page in tests and captures. Callers are the
+    /// own construction, with the window in hand. Callers are the
     /// click/key handlers that land open on Browser, the deferred warmup
     /// behind [`crate::app::Harness::defer_browser_prewarm`], and the first
     /// signed-in frame. Never more than one webview per session (an
@@ -317,61 +300,11 @@ impl Harness {
             self.register_tab_page(key, id, &state, cx);
             return state;
         }
-        let url = self
-            .browser
-            .read(cx)
-            .tabs
-            .get(id)
-            .map(|tab| tab.url.clone())
-            .unwrap_or_else(|| BLANK.to_owned());
-        let initial = if url.is_empty() { BLANK } else { url.as_str() };
-        self.browser.update(cx, |browser, _| browser.browser_builds += 1);
-        let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
         // The `--steps` capture seam: queued scripts land on the fresh
         // scripted backend before it is boxed, then drain through the real
         // poll path. Production never queues, so this takes nothing.
         let scripts = self.browser.update(cx, |browser, _| std::mem::take(&mut browser.fake_scripts));
-        let (signins, profile) = self.page_profile(id, cx);
-        let state = cx.new(|cx| {
-            if fake {
-                let mut backend = FakeWebBackend::new();
-                if backend.url().as_ref() != initial {
-                    backend.navigate(initial);
-                }
-                for script in &scripts {
-                    script.apply_to_fake(&mut backend);
-                }
-                WebviewState::new(annotation_bridge(Box::new(backend)), cx)
-            } else {
-                let bg = gpui::Rgba::from(cx.aui().colors.surface_1);
-                let rgba =
-                    [bg.r, bg.g, bg.b, bg.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-                let rgba = (rgba[0], rgba[1], rgba[2], rgba[3]);
-                if let Some(backend) = cef_backend(&*window, initial, rgba, profile.as_deref()) {
-                    return WebviewState::new(annotation_bridge(backend), cx);
-                }
-                match WryBackend::new_at_with_background(
-                    &*window,
-                    initial,
-                    (0.0, 0.0),
-                    (0.0, 0.0),
-                    rgba,
-                ) {
-                    Ok(backend) => WebviewState::new(annotation_bridge(Box::new(backend)), cx),
-                    Err(error) => {
-                        crate::baaz_log!(
-                            "browser: no WKWebView ({error}); falling back to the scripted page"
-                        );
-                        let mut backend = FakeWebBackend::new();
-                        if backend.url().as_ref() != initial {
-                            backend.navigate(initial);
-                        }
-                        WebviewState::new(annotation_bridge(Box::new(backend)), cx)
-                    }
-                }
-            }
-        });
-        self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, state.clone(), signins, cx));
+        let state = self.build_tab_page(id, Some(window), &scripts, cx);
         self.register_tab_page(key, id, &state, cx);
         state
     }

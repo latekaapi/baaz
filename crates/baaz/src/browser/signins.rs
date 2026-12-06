@@ -1,11 +1,26 @@
-//! Whose sign-ins each page uses (docs/90 12.7): Browse keeps the person's,
-//! every project session shares one set of its own. A page is built in its
-//! tab's profile ([`Harness::page_profile`]) and cannot leave it, so a tab
-//! whose owner changes side drops its page and loads again in the other
-//! profile ([`Harness::settle_page_signins`]).
+//! A live page keeps the store it opened in. If its tab changes sign-ins,
+//! [`Harness::settle_page_signins`] drops the page so it can be rebuilt.
 
 use super::*;
+use aui_webview::WryDataStore;
 use baaz_browser_core::signins::{self, SignIns};
+
+/// The storage configuration passed to each native page engine.
+pub(crate) struct PageStores {
+    /// A named Chromium request context, or the shared Browse profile.
+    pub(crate) cef_profile: Option<String>,
+    pub(super) webkit: WryDataStore,
+}
+
+impl PageStores {
+    pub(crate) fn new(signins: &SignIns, root: &std::path::Path) -> Self {
+        let webkit = match signins {
+            SignIns::Browse => WryDataStore::Default,
+            SignIns::Sessions | SignIns::Space(_) => WryDataStore::NonPersistent,
+        };
+        Self { cef_profile: signins.folder(root), webkit }
+    }
+}
 
 impl Harness {
     /// Whose sign-ins tab `id`'s page uses: a project session's tab the
@@ -23,15 +38,6 @@ impl Harness {
             Some(space) if browser.tabs.spaces.iter().any(|s| s.id == *space && s.own_signins) => SignIns::Space(space.clone()),
             _ => SignIns::Browse,
         }
-    }
-
-    /// The sign-ins and the Chromium profile folder a page built for tab
-    /// `id` opens in (`None`: the engine's own profile, Browse's). Every
-    /// page is built through this.
-    pub(crate) fn page_profile(&self, id: TabId, cx: &gpui::App) -> (SignIns, Option<String>) {
-        let signins = self.tab_signins(id, cx);
-        let folder = signins.folder(&signins::root());
-        (signins, folder)
     }
 
     /// Drop tab `id`'s live page when it was built in other sign-ins than
@@ -170,5 +176,31 @@ impl Harness {
     /// a session's own page. A browser chat's is Browse's, as ever.
     pub(crate) fn sign_in_note(&self, ask: &automation::PersonAsk, session: &str, cx: &gpui::App) -> Option<gpui::SharedString> {
         (ask.kind == "login" && !self.is_browser_chat(session, cx)).then(|| "For your sessions, not Browse".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wk_session_and_browse_receive_different_data_stores() {
+        let root = std::env::temp_dir().join(format!("baaz-store-selection-{}", std::process::id()));
+        let stores = |owner| PageStores::new(&owner, &root);
+        assert_eq!(stores(SignIns::Browse).webkit, WryDataStore::Default);
+        assert_eq!(stores(SignIns::Sessions).webkit, WryDataStore::NonPersistent);
+        assert_eq!(stores(SignIns::Space("work".into())).webkit, WryDataStore::NonPersistent);
+    }
+
+    #[test]
+    fn cef_session_and_browse_receive_different_request_context_configs() {
+        let root = std::env::temp_dir().join(format!("baaz-store-selection-{}", std::process::id()));
+        let profile = |owner| PageStores::new(&owner, &root).cef_profile;
+        assert_eq!(profile(SignIns::Browse), None);
+        let sessions = profile(SignIns::Sessions).expect("sessions use a named profile");
+        let space = profile(SignIns::Space("work".into())).expect("space uses a named profile");
+        assert_ne!(sessions, "Default");
+        assert_ne!(space, "Default");
+        assert_ne!(sessions, space);
     }
 }

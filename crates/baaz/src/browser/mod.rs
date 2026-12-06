@@ -18,12 +18,8 @@
 //! `browser_key` lookups mean "the active tab of the active session (or the
 //! person's active tab in the current space when no session is open)".
 //!
-//! Backend: [`WryBackend`](aui_webview::WryBackend) (a WKWebView child of the
-//! gpui window) in the normal app, [`FakeWebBackend`](aui_webview::FakeWebBackend)
-//! when running a `--screenshot` capture or tests — a native view never
-//! appears in a gpui screenshot, and captures must be deterministic. The
-//! choice rides on [`BrowserView::fake`], an explicit flag set at boot, never
-//! on environment sniffed in render.
+//! Live pages use Chromium when CEF is available, with WKWebView as the
+//! fallback. Captures and tests select a scripted page at boot.
 //!
 //! # The native-overlay rule
 //!
@@ -86,6 +82,7 @@ pub(crate) use parcels::{NotesParcel, Parcel};
 pub(crate) use parcels::PendingParcel;
 mod permissions;
 mod signins;
+pub(crate) use signins::PageStores;
 pub(crate) use permissions::PermissionAnswer;
 #[cfg(feature = "probe")]
 mod steps;
@@ -322,14 +319,11 @@ pub(crate) fn annotation_words(text: &str, batch: &crate::sent::SentAnnotations)
 #[cfg(feature = "cef")]
 const PAGE_CANVAS: (u8, u8, u8, u8) = (255, 255, 255, 255);
 
-/// How many page screenshots one run keeps: enough to re-read the last
-/// few captures, bounded so a long session never fills the disk.
 /// The Chromium page engine for a new pane page, when the bundle carries CEF
 /// and `BAAZ_BROWSER_ENGINE=webkit` does not ask for WebKit. `None` means
 /// "use WKWebView": CEF unavailable, or it failed to open a page (logged).
-/// The host's ground goes to WKWebView only; Chromium paints white.
 #[cfg(feature = "cef")]
-pub(crate) fn cef_backend(window: &Window, url: &str, _host_ground: (u8, u8, u8, u8), profile: Option<&str>) -> Option<Box<dyn WebBackend>> {
+fn cef_backend(window: &Window, url: &str, profile: Option<&str>) -> Option<Box<dyn WebBackend>> {
     let rgba = PAGE_CANVAS;
     if !aui_cef::available() || std::env::var("BAAZ_BROWSER_ENGINE").as_deref() == Ok("webkit") {
         return None;
@@ -344,15 +338,11 @@ pub(crate) fn cef_backend(window: &Window, url: &str, _host_ground: (u8, u8, u8,
 }
 
 #[cfg(not(feature = "cef"))]
-pub(crate) fn cef_backend(
-    _window: &Window,
-    _url: &str,
-    _rgba: (u8, u8, u8, u8),
-    _profile: Option<&str>,
-) -> Option<Box<dyn WebBackend>> {
+fn cef_backend(_window: &Window, _url: &str, _profile: Option<&str>) -> Option<Box<dyn WebBackend>> {
     None
 }
 
+/// How many page screenshots one run keeps.
 pub(crate) const MAX_SCREENSHOTS: usize = 20;
 
 /// This run's page screenshots live here: `$BAAZ_STATE_DIR/attachments/browser/`
