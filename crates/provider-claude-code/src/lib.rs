@@ -36,6 +36,7 @@ use std::time::Instant;
 use aui_protocol::{Delta, PermissionMode};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use provider::{
+    ControlNoticeKind,
     Ack, CapabilitySet, Command, ConnectInfo, Handshake, ModelSummary, PendingApproval,
     ProviderAdapter, ProviderError, ProviderEvent, ProviderId,
 };
@@ -49,8 +50,7 @@ use fold::{ClaudeFold, UnknownControlRequest};
 use frame::ApprovalRequest;
 
 pub use controls::{
-    CONTROL_CONFIRM_TIMEOUT, CONTROL_EFFORT_REJECTED_CARD, CONTROL_MODEL_REJECTED_CARD,
-    CONTROL_MODE_FALLBACK_CARD, CONTROL_MODE_REJECTED_CARD, MCP_LAYER_HOLD, MCP_WILDCARD_DENY,
+    CONTROL_CONFIRM_TIMEOUT, MCP_LAYER_HOLD, MCP_WILDCARD_DENY,
 };
 
 /// One claimed answer: the request is already out of its queue, so this
@@ -872,11 +872,11 @@ impl ClaudeCodeAdapter {
                     mode: PermissionMode::PromptUnmatched,
                 });
             }
-            self.hub.emit_card(CONTROL_MODE_FALLBACK_CARD, text);
+            self.hub.emit_control_notice(ControlNoticeKind::LeftAuto, text);
             return;
         }
         if self.send_set_permission_mode(PermissionMode::PromptUnmatched).is_ok() {
-            self.hub.emit_card(CONTROL_MODE_FALLBACK_CARD, text);
+            self.hub.emit_control_notice(ControlNoticeKind::LeftAuto, text);
         }
     }
 
@@ -1450,7 +1450,7 @@ impl ClaudeCodeAdapter {
         *self.session_id.lock().expect("session mutex") = Some(launch.session_id.clone());
         // Said once the session is named, so the notice reaches its view.
         if let Some(text) = fallback {
-            self.hub.emit_card(CONTROL_MODE_FALLBACK_CARD, text);
+            self.hub.emit_control_notice(ControlNoticeKind::LeftAuto, text);
         }
         // The launch's `--model`, when one was requested: the fold learns
         // the rest from the `init` frame, but an alias never appears there
@@ -1834,7 +1834,7 @@ impl ClaudeCodeAdapter {
         *self.session_id.lock().expect("session mutex") = Some(launch.session_id.clone());
         // Said once the session is named, so the notice reaches its view.
         if let Some(text) = fallback {
-            self.hub.emit_card(CONTROL_MODE_FALLBACK_CARD, text);
+            self.hub.emit_control_notice(ControlNoticeKind::LeftAuto, text);
         }
         if let Some(model) = &launch.model {
             *self.model.lock().expect("model mutex") = Some(model.clone());
@@ -3078,7 +3078,7 @@ mod tests {
         adapter.ingest_child_line(&error_line(&pending_id(&adapter), "nope"));
         let launch = adapter.hub.take_effort_relaunch().expect("a refusal owes a relaunch");
         assert!(!launch.argv.iter().any(|arg| arg == "--effort"), "{:?}", launch.argv);
-        let cards = control_cards(&drain_events(&adapter));
+        let cards = control_notices(&drain_events(&adapter));
         assert!(cards.iter().any(|card| card.1.contains("\"Default\"")), "{cards:?}");
         // From the launch flag: only a relaunch clears it.
         *adapter.launch_effort.lock().expect("launch effort mutex") = Some("high".into());
@@ -4307,21 +4307,17 @@ mod tests {
         out
     }
 
-    fn control_cards(events: &[ProviderEvent]) -> Vec<(String, String)> {
-        use aui_protocol::{Block, Delta};
-        events
-            .iter()
-            .flat_map(|event| match event {
-                ProviderEvent::Deltas { deltas, .. } => deltas.clone(),
-                _ => Vec::new(),
-            })
-            .filter_map(|delta| match delta {
-                Delta::BlockAdded { block: Block::Generic { kind, text, .. }, .. } => {
-                    Some((kind, text))
-                }
-                _ => None,
-            })
-            .collect()
+    fn control_notices(events: &[ProviderEvent]) -> Vec<(ControlNoticeKind, String)> {
+        events.iter().filter_map(|event| match event {
+            ProviderEvent::ControlNotice { kind, text, .. } => Some((*kind, text.clone())),
+            ProviderEvent::Deltas { deltas, .. } => {
+                assert!(!deltas.iter().any(|delta| matches!(delta,
+                    aui_protocol::Delta::BlockAdded { turn_id, .. } if turn_id == "control-error"
+                )), "a control notice must not be filed as a transcript block");
+                None
+            }
+            _ => None,
+        }).collect()
     }
 
     /// Answer one tracked `initialize` with [`catalog_line`]'s two rows:
@@ -4392,9 +4388,9 @@ mod tests {
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines[1].contains("set_model"), "{}", lines[1]);
         assert!(lines[2].contains("set_permission_mode") && lines[2].contains("\"mode\":\"manual\""), "{}", lines[2]);
-        let cards = control_cards(&drain_events(&adapter));
+        let cards = control_notices(&drain_events(&adapter));
         assert_eq!(cards.len(), 1, "{cards:?}");
-        assert_eq!(cards[0].0, CONTROL_MODE_FALLBACK_CARD);
+        assert_eq!(cards[0].0, ControlNoticeKind::LeftAuto);
         assert!(cards[0].1.contains("Auto is not available for Haiku"), "{}", cards[0].1);
         assert_eq!(
             adapter.fold.lock().expect("fold mutex").permission_mode(),
@@ -4443,8 +4439,8 @@ mod tests {
                 .filter(|line| line.contains("set_permission_mode"))
                 .collect();
             assert!(modes.len() <= 1 && !modes.iter().any(|line| line.contains("\"manual\"") && mode != PermissionMode::PromptUnmatched), "{mode:?}: {modes:?}");
-            let cards = control_cards(&drain_events(&adapter));
-            assert!(cards.iter().all(|(kind, _)| kind != CONTROL_MODE_FALLBACK_CARD), "{mode:?}: {cards:?}");
+            let cards = control_notices(&drain_events(&adapter));
+            assert!(cards.iter().all(|(kind, _)| *kind != ControlNoticeKind::LeftAuto), "{mode:?}: {cards:?}");
         }
     }
 
@@ -4470,8 +4466,8 @@ mod tests {
         let _ = adapter.dispatch(Command::ListModels { session: None });
         let lines = adapter.sent_control_lines();
         assert!(lines.iter().all(|line| !line.contains("set_permission_mode")), "{lines:?}");
-        let cards = control_cards(&drain_events(&adapter));
-        assert!(cards.iter().all(|(kind, _)| kind != CONTROL_MODE_FALLBACK_CARD), "{cards:?}");
+        let cards = control_notices(&drain_events(&adapter));
+        assert!(cards.iter().all(|(kind, _)| *kind != ControlNoticeKind::LeftAuto), "{cards:?}");
     }
 
     /// A pick into Auto still waiting on its relaunch (out of a launched
@@ -4518,7 +4514,7 @@ mod tests {
             )),
             "the chip follows the converted pick: {events:?}"
         );
-        assert!(control_cards(&events).iter().any(|(kind, _)| kind == CONTROL_MODE_FALLBACK_CARD));
+        assert!(control_notices(&events).iter().any(|(kind, _)| *kind == ControlNoticeKind::LeftAuto));
         let lines = adapter.sent_control_lines();
         assert!(lines.iter().all(|line| !line.contains("set_permission_mode")), "nothing live: {lines:?}");
     }
@@ -4550,7 +4546,7 @@ mod tests {
         );
         assert!(adapter.hub.pending.lock().expect("pending mutex").is_empty(), "settled");
         assert!(
-            control_cards(&drain_events(&adapter)).is_empty(),
+            control_notices(&drain_events(&adapter)).is_empty(),
             "a confirm banners nothing"
         );
     }
@@ -4587,9 +4583,9 @@ mod tests {
             Some("sonnet"),
             "the fold follows"
         );
-        let cards = control_cards(&drain_events(&adapter));
+        let cards = control_notices(&drain_events(&adapter));
         assert_eq!(cards.len(), 1, "one refusal banner: {cards:?}");
-        assert_eq!(cards[0].0, CONTROL_MODEL_REJECTED_CARD);
+        assert_eq!(cards[0].0, ControlNoticeKind::ModelRejected);
         assert!(cards[0].1.contains("Model 'opus' not found"), "the CLI reason: {:?}", cards[0].1);
         assert!(cards[0].1.contains("sonnet"), "the model in effect: {:?}", cards[0].1);
     }
@@ -4622,7 +4618,7 @@ mod tests {
             Some("sonnet"),
             "the silence restores the recorded model"
         );
-        let cards = control_cards(&drain_events(&adapter));
+        let cards = control_notices(&drain_events(&adapter));
         assert_eq!(cards.len(), 1, "one timeout banner: {cards:?}");
         assert!(cards[0].1.contains("no answer arrived within 10s"), "{:?}", cards[0].1);
     }
@@ -4663,7 +4659,7 @@ mod tests {
         }
         let _ = adapter.dispatch(Command::ListModels { session: None });
         assert_eq!(adapter.model.lock().expect("model mutex").as_deref(), Some("opus"), "the new pick stands");
-        assert!(control_cards(&drain_events(&adapter)).is_empty(), "no stale banner");
+        assert!(control_notices(&drain_events(&adapter)).is_empty(), "no stale banner");
     }
 
     /// docs/81 B PM-14: an ask the replaced child raised is gone after a
@@ -4791,9 +4787,9 @@ mod tests {
         assert_eq!(launch.argv.get(effort + 1).map(String::as_str), Some("high"));
         let model = launch.argv.iter().position(|arg| arg == "--model").expect("--model");
         assert_eq!(launch.argv.get(model + 1).map(String::as_str), Some("sonnet"));
-        let cards = control_cards(&drain_events(&adapter));
+        let cards = control_notices(&drain_events(&adapter));
         assert_eq!(cards.len(), 1, "one refusal banner: {cards:?}");
-        assert_eq!(cards[0].0, CONTROL_EFFORT_REJECTED_CARD);
+        assert_eq!(cards[0].0, ControlNoticeKind::EffortRejected);
         assert!(cards[0].1.contains("unsupported effort: high"), "{:?}", cards[0].1);
     }
 
@@ -4840,7 +4836,7 @@ mod tests {
             "the catalog stands"
         );
         assert!(
-            control_cards(&drain_events(&adapter)).is_empty(),
+            control_notices(&drain_events(&adapter)).is_empty(),
             "a stray banners nothing"
         );
         assert!(
@@ -4882,7 +4878,7 @@ mod tests {
             "an error keeps the fallback catalog"
         );
         assert!(
-            control_cards(&drain_events(&adapter)).is_empty(),
+            control_notices(&drain_events(&adapter)).is_empty(),
             "an initialize refusal banners nothing"
         );
         // Our success: the catalog lands.
@@ -5069,9 +5065,9 @@ mod tests {
         adapter.ingest_child_line(&error_line(&pending_id(&adapter), "mode refused"));
         let events = drain_events(&adapter);
         assert!(mode_events(&events).is_empty(), "a refusal reports no mode");
-        let cards = control_cards(&events);
+        let cards = control_notices(&events);
         assert_eq!(cards.len(), 1, "one refusal banner: {cards:?}");
-        assert_eq!(cards[0].0, CONTROL_MODE_REJECTED_CARD);
+        assert_eq!(cards[0].0, ControlNoticeKind::ModeRejected);
         assert!(cards[0].1.contains("mode refused"), "the CLI reason: {:?}", cards[0].1);
     }
 
@@ -5487,8 +5483,8 @@ mod tests {
         let mut cards = Vec::new();
         assert!(
             child::testing::wait_until(|| {
-                cards.extend(control_cards(&drain_events(&adapter)));
-                cards.iter().any(|(kind, text)| kind == CONTROL_MODE_REJECTED_CARD && text.contains("could not write"))
+                cards.extend(control_notices(&drain_events(&adapter)));
+                cards.iter().any(|(kind, text)| *kind == ControlNoticeKind::ModeRejected && text.contains("could not write"))
             }),
             "the failed write refuses the refresh: {cards:?}"
         );
@@ -5744,9 +5740,9 @@ mod tests {
             "type": "control_response",
             "response": {"subtype": "success", "request_id": switch["request_id"], "response": {"mode": "dontAsk"}},
         }).to_string());
-        let cards = control_cards(&drain_events(&adapter));
+        let cards = control_notices(&drain_events(&adapter));
         assert_eq!(cards.len(), 1, "{cards:?}");
-        assert_eq!(cards[0].0, CONTROL_MODE_REJECTED_CARD);
+        assert_eq!(cards[0].0, ControlNoticeKind::ModeRejected);
         assert!(cards[0].1.contains("flag settings refused"), "{:?}", cards[0].1);
         let owed = adapter.hub.take_effort_relaunch().expect("a relaunch is owed");
         assert!(owed.argv.contains(&"--resume".to_owned()));
@@ -5825,7 +5821,7 @@ mod tests {
         );
         // A second end of stream (a stray) says nothing new.
         adapter.hub.ingest_end_of_stream(epoch, "again");
-        assert!(control_cards(&drain_events(&adapter)).is_empty(), "no second card");
+        assert!(control_notices(&drain_events(&adapter)).is_empty(), "no second card");
     }
 
     /// An idle child's stream ending cards nothing (no turn was cut off),
@@ -5836,7 +5832,7 @@ mod tests {
         let epoch = adapter.hub.begin_child();
         adapter.hub.ingest_end_of_stream(epoch, "gone");
         let events = drain_events(&adapter);
-        assert!(control_cards(&events).is_empty(), "no turn, no card: {events:?}");
+        assert!(control_notices(&events).is_empty(), "no turn, no card: {events:?}");
         assert!(matches!(events.as_slice(), [ProviderEvent::ConnectionLost { .. }]), "{events:?}");
     }
 
@@ -6363,8 +6359,8 @@ mod tests {
             adapter.sent_control_lines().into_iter().filter(|line| line.contains("set_permission_mode")).collect();
         assert_eq!(modes.len(), 1, "{modes:?}");
         assert!(modes[0].contains("\"manual\""), "{modes:?}");
-        let cards = control_cards(&drain_events(&adapter));
-        assert!(cards.iter().any(|(kind, _)| kind == CONTROL_MODE_FALLBACK_CARD), "{cards:?}");
+        let cards = control_notices(&drain_events(&adapter));
+        assert!(cards.iter().any(|(kind, _)| *kind == ControlNoticeKind::LeftAuto), "{cards:?}");
     }
 
     /// The fake child for the exit path: `/bin/sh` printing what the CLI

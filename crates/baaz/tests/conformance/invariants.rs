@@ -609,6 +609,7 @@ impl<'a> Checker<'a> {
             | ProviderEvent::HeaderChanged { session_id, .. }
             | ProviderEvent::PromptRestored { session_id, .. }
             | ProviderEvent::Notice { session_id, .. }
+            | ProviderEvent::ControlNotice { session_id, .. }
             | ProviderEvent::TranscriptPaged { session_id, .. } => {
                 self.session_named(session_id, "a session event", at);
             }

@@ -548,52 +548,13 @@ impl SessionRuntime {
                 if session_id.as_deref() != Some(self.session_id.as_str()) {
                     return;
                 }
-                // Control-channel refusals arrive as generic cards, never
-                // as transcript: the Claude Code adapter banners the CLI's
-                // reason through these three kinds (see
-                // `provider_claude_code::controls`), plus the notice that a
-                // model switch left Auto. Each one shows as the
-                // session banner and stays out of the fold — a refusal is
-                // not a turn. A model refusal also resyncs the chip from
-                // the adapter's catalog, which already rolled back; an
-                // effort refusal needs no resync, since the adapter
-                // re-sends the picked level on the next submit.
-                let mut rest = Vec::with_capacity(deltas.len());
-                let mut model_refused = false;
-                for delta in deltas {
-                    match delta {
-                        Delta::BlockAdded {
-                            block: Block::Generic { ref kind, ref text, .. },
-                            ..
-                        } if kind == provider_claude_code::CONTROL_MODEL_REJECTED_CARD
-                            || kind == provider_claude_code::CONTROL_EFFORT_REJECTED_CARD
-                            || kind == provider_claude_code::CONTROL_MODE_REJECTED_CARD
-                            || kind == provider_claude_code::CONTROL_MODE_FALLBACK_CARD =>
-                        {
-                            if kind == provider_claude_code::CONTROL_MODE_FALLBACK_CARD {
-                                // A reopen says nothing again (F-330).
-                                if !self.told_of_auto() {
-                                    self.show_mode_notice(super::ModeNotice::LeftAuto, text, cx);
-                                }
-                            } else {
-                                self.set_banner(text, None, cx);
-                            }
-                            model_refused |=
-                                kind == provider_claude_code::CONTROL_MODEL_REJECTED_CARD;
-                        }
-                        other => rest.push(other),
-                    }
-                }
-                if model_refused {
-                    self.resync_model_after_rejection(cx);
-                }
-                if rest.is_empty() {
+                if deltas.is_empty() {
                     return;
                 }
                 // A replayed history echoes whole inputs the live adapter
                 // already substituted: show the recorded bubble text (the
                 // handoff summary, a plan-mode prompt) instead of the pack.
-                let deltas: Vec<Delta> = rest
+                let deltas: Vec<Delta> = deltas
                     .into_iter()
                     .map(|delta| match delta {
                         Delta::TurnStarted { turn: Turn::User { id, text, attachments, mentions, timestamp } } => {
@@ -894,6 +855,25 @@ impl SessionRuntime {
             provider::ProviderEvent::Notice { session_id, text } => {
                 if session_id == self.session_id {
                     self.set_banner(&text, None, cx);
+                }
+            }
+            provider::ProviderEvent::ControlNotice { session_id, kind, text } => {
+                if session_id != self.session_id {
+                    return;
+                }
+                match kind {
+                    provider::ControlNoticeKind::LeftAuto => {
+                        if !self.told_of_auto() {
+                            self.show_mode_notice(super::ModeNotice::LeftAuto, &text, cx);
+                        }
+                    }
+                    provider::ControlNoticeKind::ModelRejected => {
+                        self.set_banner(&text, None, cx);
+                        self.resync_model_after_rejection(cx);
+                    }
+                    provider::ControlNoticeKind::ModeRejected | provider::ControlNoticeKind::EffortRejected => {
+                        self.set_banner(&text, None, cx);
+                    }
                 }
             }
             // A backfill page is drawn: page on.
@@ -1899,7 +1879,7 @@ impl SessionRuntime {
         });
     }
 
-    /// Resync the chip after a refused Claude Code model change: pull the
+    /// Resync the chip after a refused model change: pull the
     /// catalog and take the adapter's active row as the pending pick, so
     /// the chip shows the model actually in effect. Only this refusal path
     /// syncs the pick from a refold — a normal refold must never clobber a
@@ -4928,10 +4908,8 @@ mod tests {
         });
     }
 
-    /// Y1b: a model change the child refuses arrives as a control-error
-    /// card — the session banners the CLI's reason and the chip resyncs to
-    /// the adapter's active row, never keeps claiming the refused pick, and
-    /// never files the refusal as transcript.
+    /// The control notice banners the CLI's reason and resyncs the chip
+    /// to the adapter's active row. It stays out of the transcript.
     #[gpui::test]
     fn a_refused_control_model_resyncs_the_chip_and_banners(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -4970,24 +4948,19 @@ mod tests {
             );
         });
         // The child's refusal arrives on the event stream exactly as the
-        // adapter emits it: a generic card of the documented kind.
+        // adapter emits it: on the owning session's control stream.
         vc.update(|_, _| {
-            tx.unbounded_send(provider::ProviderEvent::Deltas {
-                session_id: Some("s-1".to_owned()),
-                deltas: vec![aui_protocol::Delta::BlockAdded {
-                    turn_id: "control-error".into(),
-                    block: aui_protocol::Block::Generic {
-                        kind: provider_claude_code::CONTROL_MODEL_REJECTED_CARD.into(),
-                        status: "error".into(),
-                        text: "Claude Code rejected the model change to \"opus-x\" (Model 'opus-x' not found); still on \"sonnet\".".into(),
-                    },
-                }],
+            tx.unbounded_send(provider::ProviderEvent::ControlNotice {
+                session_id: "s-1".to_owned(),
+                kind: provider::ControlNoticeKind::ModelRejected,
+                text: "Claude Code rejected the model change to \"opus-x\" (Model 'opus-x' not found); still on \"sonnet\".".into(),
             })
             .expect("the lane channel is open");
         });
         vc.run_until_parked();
         vc.update(|_, cx| {
             let view = view.read(cx);
+            assert!(view.rt(cx).session().expect("session").turns.is_empty());
             assert!(
                 view.rt(cx).banner.as_deref().is_some_and(|banner| banner.contains("Model 'opus-x' not found")),
                 "the CLI reason reaches the banner, drew {:?}",
@@ -5021,22 +4994,17 @@ mod tests {
         });
         vc.run_until_parked();
         vc.update(|_, _| {
-            tx.unbounded_send(provider::ProviderEvent::Deltas {
-                session_id: Some("s-1".to_owned()),
-                deltas: vec![aui_protocol::Delta::BlockAdded {
-                    turn_id: "control-error".into(),
-                    block: aui_protocol::Block::Generic {
-                        kind: provider_claude_code::CONTROL_EFFORT_REJECTED_CARD.into(),
-                        status: "error".into(),
-                        text: "Claude Code rejected the effort change to \"high\" (unsupported effort: high); falling back to a resume relaunch.".into(),
-                    },
-                }],
+            tx.unbounded_send(provider::ProviderEvent::ControlNotice {
+                session_id: "s-1".to_owned(),
+                kind: provider::ControlNoticeKind::EffortRejected,
+                text: "Claude Code rejected the effort change to \"high\" (unsupported effort: high); falling back to a resume relaunch.".into(),
             })
             .expect("the lane channel is open");
         });
         vc.run_until_parked();
         vc.update(|_, cx| {
             let view = view.read(cx);
+            assert!(view.rt(cx).session().expect("session").turns.is_empty());
             assert!(
                 view.rt(cx).banner.as_deref().is_some_and(|banner| banner.contains("unsupported effort: high")),
                 "the CLI reason reaches the banner, drew {:?}",

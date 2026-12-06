@@ -22,9 +22,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use aui_protocol::{Block, Delta, PermissionMode};
+use aui_protocol::PermissionMode;
 use crossbeam_channel::Sender;
-use provider::ProviderEvent;
+use provider::{ControlNoticeKind, ProviderEvent};
 
 use crate::argv::{argv_for_resume, SessionLaunch};
 use provider::runtime::StdinWriter;
@@ -56,29 +56,6 @@ pub use provider::runtime::deadlines::MCP_LAYER as MCP_LAYER_HOLD;
 /// layer's MCP deny until the child's first `mcp_status` answer names
 /// which tools may stay.
 pub const MCP_WILDCARD_DENY: &str = "mcp__*";
-
-/// The [`Block::Generic`] kind carrying a rejected model change: the
-/// session banner shows its text, and the app resyncs the chip from the
-/// adapter's catalog on sight. Only the Claude Code adapter emits this
-/// kind; anything else carrying it is not ours to interpret.
-pub const CONTROL_MODEL_REJECTED_CARD: &str = "claude-control-model-rejected";
-
-/// The [`Block::Generic`] kind carrying a rejected approval-mode change:
-/// the session banner shows its text. The chip needs no resync — it only
-/// ever moves on the mode the child reports, and a refusal reports none.
-pub const CONTROL_MODE_REJECTED_CARD: &str = "claude-control-mode-rejected";
-
-/// The [`Block::Generic`] kind saying a model switch left Auto: the new
-/// model has no auto mode, so the adapter asked the child into its asking
-/// mode and the chip follows the mode the child then reports. The session
-/// banner shows its text; nothing was refused.
-pub const CONTROL_MODE_FALLBACK_CARD: &str = "claude-control-mode-fallback";
-
-/// The [`Block::Generic`] kind carrying a rejected effort change: the
-/// session banner shows its text. The chip needs no resync — the adapter
-/// re-sends the picked level on the next submit, so chip and child
-/// reconverge on the next turn.
-pub const CONTROL_EFFORT_REJECTED_CARD: &str = "claude-control-effort-rejected";
 
 /// What a pending host control request asked for: the join needs the kind
 /// (only an `initialize` reply may move the catalog) and the state to
@@ -850,16 +827,16 @@ impl ControlHub {
                     }
                 }
                 let actual = pending.previous_model.clone().unwrap_or_else(|| "(no model recorded)".into());
-                self.emit_card(
-                    CONTROL_MODEL_REJECTED_CARD,
+                self.emit_control_notice(
+                    ControlNoticeKind::ModelRejected,
                     format!(
                         "Claude Code rejected the model change to \"{wanted}\" ({reason}); still on \"{actual}\"."
                     ),
                 );
             }
             PendingControlKind::SetPermissionMode(wanted) => {
-                self.emit_card(
-                    CONTROL_MODE_REJECTED_CARD,
+                self.emit_control_notice(
+                    ControlNoticeKind::ModeRejected,
                     format!(
                         "Claude Code rejected the approval mode change to \"{}\" ({reason}).",
                         wanted.label()
@@ -867,8 +844,8 @@ impl ControlHub {
                 );
             }
             PendingControlKind::SetPlanMode(on) => {
-                self.emit_card(
-                    CONTROL_MODE_REJECTED_CARD,
+                self.emit_control_notice(
+                    ControlNoticeKind::ModeRejected,
                     format!(
                         "Claude Code rejected {} plan mode ({reason}).",
                         if on { "entering" } else { "leaving" }
@@ -895,16 +872,16 @@ impl ControlHub {
                         // the deny layer follows that mode.
                         let launch = argv_for_resume(&session_id, model.as_deref(), None, effort.as_deref());
                         *self.effort_relaunch_due.lock().expect("relaunch mutex") = Some(launch);
-                        self.emit_card(
-                            CONTROL_MODE_REJECTED_CARD,
+                        self.emit_control_notice(
+                            ControlNoticeKind::ModeRejected,
                             format!(
                                 "Claude Code refused to {what} ({reason}); falling back to a resume relaunch."
                             ),
                         );
                     }
                     None => {
-                        self.emit_card(
-                            CONTROL_MODE_REJECTED_CARD,
+                        self.emit_control_notice(
+                            ControlNoticeKind::ModeRejected,
                             format!("Claude Code refused to {what} ({reason})."),
                         );
                     }
@@ -916,7 +893,7 @@ impl ControlHub {
                 let wanted = pending.wanted_effort.clone().unwrap_or_default();
                 let shown = if wanted.is_empty() { "Default" } else { wanted.as_str() };
                 // Owned reads first (see above): the session guard must be
-                // released before `emit_card` locks it again.
+                // released before `emit_control_notice` locks it again.
                 if *self.effort.lock().expect("effort mutex") != pending.wanted_effort {
                     // A newer level already moved the record: it owns the
                     // state now, so this stale refusal restores nothing.
@@ -930,16 +907,16 @@ impl ControlHub {
                         let launch =
                             argv_for_resume(&session_id, model.as_deref(), None, Some(&wanted));
                         *self.effort_relaunch_due.lock().expect("relaunch mutex") = Some(launch);
-                        self.emit_card(
-                            CONTROL_EFFORT_REJECTED_CARD,
+                        self.emit_control_notice(
+                            ControlNoticeKind::EffortRejected,
                             format!(
                                 "Claude Code rejected the effort change to \"{shown}\" ({reason}); falling back to a resume relaunch."
                             ),
                         );
                     }
                     None => {
-                        self.emit_card(
-                            CONTROL_EFFORT_REJECTED_CARD,
+                        self.emit_control_notice(
+                            ControlNoticeKind::EffortRejected,
                             format!(
                                 "Claude Code rejected the effort change to \"{shown}\" ({reason}); no session is held, so the level stays off."
                             ),
@@ -950,18 +927,11 @@ impl ControlHub {
         }
     }
 
-    /// Scope one refusal banner to the held session and send it down the
-    /// event stream. The card's kind tells the app what failed; its text is
-    /// the sentence the banner shows.
-    pub(crate) fn emit_card(&self, kind: &str, text: String) {
-        let session_id = self.session_id.lock().expect("session mutex").clone();
-        let _ = self.tx.send(ProviderEvent::Deltas {
-            session_id,
-            deltas: vec![Delta::BlockAdded {
-                turn_id: "control-error".into(),
-                block: Block::Generic { kind: kind.into(), status: "error".into(), text },
-            }],
-        });
+    /// Send a control notice on the owning session's event stream.
+    pub(crate) fn emit_control_notice(&self, kind: ControlNoticeKind, text: String) {
+        if let Some(session_id) = self.session_id.lock().expect("session mutex").clone() {
+            let _ = self.tx.send(ProviderEvent::ControlNotice { session_id, kind, text });
+        }
     }
 }
 

@@ -73,7 +73,7 @@ pub use capability::{Capability, CapabilitySet, CapabilityState};
 pub use command::{Command, ForkSource, ProviderId, QuestionAnswer, SubmissionPart};
 pub use crossbeam_channel::Receiver;
 pub use error::{ProviderError, Refusal, RefusalHint, Severity};
-pub use event::ProviderEvent;
+pub use event::{ControlNoticeKind, ProviderEvent};
 pub use read_only::ReadOnly;
 pub use registry::{
     ConfiguredMcp, McpListing, McpServer, ModeDescriptor, PlanMode, ProviderDescriptor, ProviderFactory, ProviderRegistry, ProviderTrait, Registration,

@@ -238,6 +238,15 @@ pub enum ProviderEvent {
         /// The banner's words.
         text: String,
     },
+    /// An asynchronous result of a session control, shown in its banner.
+    ControlNotice {
+        /// The owning session.
+        session_id: String,
+        /// The control outcome and any follow-up it requires.
+        kind: ControlNoticeKind,
+        /// The banner's words.
+        text: String,
+    },
     /// A page asked for with [`crate::Command::PageTranscript`] has landed
     /// in this stream: its deltas came before this event. `next_cursor` is
     /// where the next page starts, `None` at the end. A backend whose pages
@@ -266,4 +275,17 @@ pub enum ProviderEvent {
         /// What went wrong.
         reason: String,
     },
+}
+
+/// A control outcome reported after the provider accepted the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlNoticeKind {
+    /// The model was refused and the catalog's active row is authoritative.
+    ModelRejected,
+    /// The requested approval or plan mode was refused.
+    ModeRejected,
+    /// The requested effort was refused; the provider retries it on submit.
+    EffortRejected,
+    /// The new model does not support Auto, so the session left it.
+    LeftAuto,
 }
