@@ -1106,10 +1106,7 @@ impl Harness {
                 self.wire = Wire::Reconnecting;
                 self.reconnect(cx);
             }
-            DialogAction::QuitWithWorkRunning => {
-                crate::tier::cleanup_probes();
-                cx.quit();
-            }
+            DialogAction::QuitWithWorkRunning => cx.quit(),
             // Confirmed through the early returns above.
             DialogAction::Archive
             | DialogAction::RemoveProject

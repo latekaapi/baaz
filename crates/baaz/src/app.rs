@@ -391,6 +391,58 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
     loaded.warnings
 }
 
+fn window_harnesses(cx: &mut App) -> Vec<Entity<Harness>> {
+    cx.windows().into_iter().filter_map(|window| {
+        window.downcast::<Root>()?.update(cx, |root, _, _| {
+            root.view().clone().downcast::<Harness>().ok()
+        }).ok().flatten()
+    }).collect()
+}
+
+/// Land the queued provider records and debounced pane state.
+fn flush_stores() {
+    crate::provider_sessions::flush();
+    crate::sessions::flush();
+}
+
+/// Close and red-dot hide share the same persistence and probe cleanup.
+pub(crate) fn hide_window(cx: &mut App) {
+    crate::tier::cleanup_probes_for_close();
+    flush_stores();
+    cx.hide();
+}
+
+/// Preserve active work before ending lanes. The application quit hook
+/// owns this ordering for menu, Dock, signal and confirmed quits.
+pub(crate) fn quit_sequence(cx: &mut App) {
+    let harnesses = window_harnesses(cx);
+    for harness in &harnesses {
+        harness.update(cx, |this, cx| {
+            this.save_goals_at_quit(cx);
+            this.keep_drafts_at_quit(cx);
+        });
+    }
+    for harness in &harnesses {
+        harness.update(cx, |this, cx| {
+            this.shutdown_provider_views(cx);
+            this.browser.update(cx, |browser, cx| {
+                // The Peek owns a page outside the tab model. Close it
+                // while Chromium still runs.
+                browser.close_peek(cx);
+                browser.flush_at_quit(cx);
+            });
+        });
+    }
+    flush_stores();
+    crate::layout::Layout::save(cx);
+    baaz_core::store::flush_all();
+    crate::terminal::host::finish_closing();
+    for harness in harnesses {
+        harness.read(cx).terminal_service.shut_down();
+    }
+    baaz_core::db::mark_clean_exit();
+}
+
 /// The native menu bar.
 ///
 /// Called once, after [`bind_keys`]: macOS reads each item's shortcut from
@@ -400,118 +452,18 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
 /// rebinding ⌘X/⌘C/⌘V/⌘A/⌘Z globally would steal them from the focused field,
 /// which owns editing (docs/08-keymap.md).
 pub fn set_menus(cx: &mut App) {
-    // Close and Quit are global, not window handlers: validation
-    // (`is_action_available`) consults the focused window's dispatch tree,
-    // which has nothing under it on the login screen, so window handlers
-    // validate dimmed there. A global listener is available in every state,
-    // which is what Quit in particular needs. Both run the same probe
-    // cleanup as the window-close and app-quit hooks.
-    // Close and Quit stay global listeners rather than window handlers.
-    // Validation (`is_action_available`) walks the focused window's dispatch
-    // tree, which reaches no handler on the login screen, so window handlers
-    // validate dimmed there — and a dimmed item's shortcut is dead. A global
-    // listener is available in every state, which is what Quit and Close in
-    // particular need. Close walks `cx.windows()` instead of
-    // `active_window()`, which is unset while a menu has the focus; this is
-    // a one-window app, so that is the window. Close runs the close-path
-    // probe signal (never a wait); Quit runs the bounded quit cleanup, like
-    // the window-close and app-quit hooks respectively.
     cx.on_action(|_: &CloseWindow, cx: &mut App| {
         crate::baaz_log!("CloseWindow");
-        // T1: the close path never sleeps on the main thread — signal only,
-        // no probe wait, same as the red dot hook in `main.rs`.
-        crate::tier::cleanup_probes_for_close();
-        // Same as the red dot: hide the app rather than remove the window,
-        // so the session and the `muse serve` child survive and the Dock
-        // icon or Cmd-Tab bring the same window back (`main.rs`,
-        // `open_shell_window`). Deferred: menu dispatch already holds this
-        // window in an update.
-        cx.defer(|cx| cx.hide());
+        cx.defer(hide_window);
     });
     cx.on_action(|_: &QuitApp, cx: &mut App| {
         crate::baaz_log!("QuitApp (global)");
-        // docs/90 7.10 (F-048): ⌘Q pressed in the window reaches this
-        // listener while that window is still being updated by its own
-        // dispatch, so `handle.update` below failed for it and read as "no
-        // turn running": the confirm never showed and the lanes were not
-        // hung up here. Deferred, the window is free again.
+        // Menu dispatch may still hold the window. Ask once it's free so
+        // the running-command confirm can still cancel the quit.
         cx.defer(|cx| {
-        // A running terminal command asks first (D52), naming the command:
-        // the first window holding one opens the confirm dialog instead of
-        // quitting. This stays a global listener — validation consults the
-        // focused window's dispatch tree, which is empty on the login
-        // screen — and reaches the window's `Harness` through its root.
-        for window in cx.windows() {
-            let asked = window
-                .downcast::<Root>()
-                .and_then(|handle| {
-                    handle
-                        .update(cx, |root, _, cx| {
-                            root.view()
-                                .clone()
-                                .downcast::<Harness>()
-                                .map(|harness| harness.update(cx, |this, cx| this.maybe_confirm_quit(cx)))
-                                .unwrap_or(false)
-                        })
-                        .ok()
-                })
-                .unwrap_or(false);
-            if asked {
-                return;
+            if !window_harnesses(cx).into_iter().any(|harness| harness.update(cx, Harness::maybe_confirm_quit)) {
+                cx.quit();
             }
-        }
-        // Quitting for real: hang up every provider lane's child before the
-        // probes go and the process exits, so no `claude` or `codex` child
-        // outlives the app. Only after the confirm above — a cancelled quit
-        // must not kill live sessions.
-        for window in cx.windows() {
-            let _ = window
-                .downcast::<Root>()
-                .and_then(|handle| {
-                    handle
-                        .update(cx, |root, _, cx| {
-                            root.view()
-                                .clone()
-                                .downcast::<Harness>()
-                                .map(|harness| {
-                                    harness.update(cx, |this, cx| this.shutdown_provider_views(cx))
-                                })
-                                .unwrap_or(())
-                        })
-                        .ok()
-                });
-        }
-        // B7fix2: quitting for real lands up to 750 ms of debounced pane
-        // state first — a Cmd-Q must never lose the pane. Only after the
-        // confirm above: a cancelled quit writes nothing.
-        for window in cx.windows() {
-            let _ = window
-                .downcast::<Root>()
-                .and_then(|handle| {
-                    handle
-                        .update(cx, |root, _, cx| {
-                            root.view()
-                                .clone()
-                                .downcast::<Harness>()
-                                .map(|harness| {
-                                    harness.update(cx, |this, cx| {
-                                        this.flush_stores();
-                                        this.browser.update(cx, |browser, cx| browser.flush_at_quit(cx));
-                                        crate::layout::Layout::save(cx);
-                                        // The JSON stores write off the UI thread: land them.
-                                        baaz_core::store::flush_all();
-                                        // Closed terminal tabs finish shutting their shells down.
-                                        crate::terminal::host::finish_closing();
-                                    })
-                                })
-                                .unwrap_or(())
-                        })
-                        .ok()
-                });
-        }
-        crate::tier::cleanup_probes();
-        crate::browser::cleanup_screenshots();
-        cx.quit();
         });
     });
     cx.set_menus([
@@ -2047,17 +1999,6 @@ impl Harness {
     /// ([`crate::sessions::save_soon`]).
     pub(crate) fn schedule_overrides_write(&mut self, cx: &mut Context<Self>) {
         crate::sessions::save_soon(&self.session_list.read(cx).overrides);
-    }
-
-    /// Land every queued session-store write now (B7fix, B7fix2): on a
-    /// session switch, so the outgoing session's pane state is on disk
-    /// before the incoming one's is restored, and at quit and window
-    /// close (`QuitApp`, the red-dot close and the app-quit hook), so no
-    /// queued pane state or provider record dies with the process. Blocks
-    /// only while a write is queued; with nothing queued it returns at once.
-    pub(crate) fn flush_stores(&mut self) {
-        crate::provider_sessions::flush();
-        crate::sessions::flush();
     }
 
     /// A session switch's ordering point: the outgoing session's debounced
@@ -7759,6 +7700,50 @@ mod tests {
         restore_state(state);
     }
 
+    #[gpui::test]
+    fn menu_quit_leaves_shutdown_to_the_hook(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("menu-quit");
+        cx.update(|cx| {
+            aui::init(aui_tokens::ThemeKind::Dark, cx);
+            super::set_menus(cx);
+        });
+        let (root, vc) = cx.add_window_view(|window, cx| {
+            let baaz = cx.new(|cx| Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx));
+            gpui_kit::component::Root::new(baaz, window, cx)
+        });
+        let baaz = vc.update(|_, cx| root.read(cx).view().clone().downcast::<Harness>().expect("shell"));
+        open_test_session(vc, &baaz, &state.2);
+        let runtime = runtime_of(&baaz, vc);
+        vc.update(|_, cx| runtime.update(cx, |rt, _| {
+            let mut goal = baaz_core::goals::Goal::new(
+                "s-1", "echo", "The README includes a setup guide", None, false,
+                baaz_core::goals::limits_for(provider::BillingMode::Subscription),
+                crate::clock::now_ms() as i64,
+            );
+            goal.count_turn(1200);
+            rt.goal = Some(goal);
+        }));
+
+        // The test platform's quit is a no-op, so any cancellation here
+        // came from the menu handler itself, before the shutdown hook.
+        vc.dispatch_action(super::QuitApp);
+        let shut_down_early = vc.update(|_, cx| {
+            baaz.read(cx).open_state.provider_opens_cancelled.load(std::sync::atomic::Ordering::SeqCst)
+        });
+        assert!(!shut_down_early, "menu dispatch must leave lane shutdown to the app-quit hook");
+        cx.update(|cx| cx.on_app_quit(|cx| {
+            super::quit_sequence(cx);
+            async {}
+        }).detach());
+        cx.quit();
+
+        let goal = crate::db::call(crate::db::path(), |opened| {
+            baaz_core::db::goals::load(&opened.conn, "s-1").expect("read active goal")
+        }).flatten().expect("quit stored the goal");
+        assert_eq!(goal.seen_tokens, 1200, "quit stores the tokens the active goal had counted");
+        restore_state(state);
+    }
+
     /// B7fix2: quitting flushes the pending pane save. The toggle arms the
     /// debounced write and stores nothing synchronously; the quit and
     /// window-close paths land it through `flush_stores`, so the pane
@@ -7775,8 +7760,7 @@ mod tests {
             !crate::sessions::stored(),
             "the toggle itself still writes nothing synchronously"
         );
-        // What `QuitApp`, the red-dot close and the app-quit hook call.
-        vc.update(|_, cx| baaz.update(cx, |h, _| h.flush_stores()));
+        super::flush_stores();
         assert_eq!(
             crate::sessions::read().get("s-1").and_then(|meta| meta.right.clone()),
             Some(crate::sessions::RightState {

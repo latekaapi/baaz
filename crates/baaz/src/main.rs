@@ -892,42 +892,12 @@ fn open_shell_window(args: &Args, keymap_warnings: Vec<String>, cx: &mut App) ->
             }
         })
         .expect("open Baaz window");
-    // Closing the window — or quitting the app — with a tier probe still
-    // driving the `muse` TUI would orphan it, the way quitting
-    // mid-screenshot once did: the child is its own session leader, so
-    // the `Pty` drop that would SIGKILL it never runs. The red dot hides the
-    // app instead of removing the window. T1: nothing in the close path may
-    // sleep on the main thread, so the close hook only signals the live
-    // probes and never waits — the app keeps running, and the probe thread
-    // reaps its own child. Only the app-quit hook below keeps a bounded
-    // wait. macOS does not quit when the last window closes, and the Dock
-    // icon and Cmd-Tab re-activate the hidden window (or `on_reopen`
-    // rebuilds it above).
+    // Closing hides the app and leaves the window available to Cmd-Tab
+    // and the Dock, just like the Close Window menu item.
     handle
         .update(cx, |_, window, cx| {
             window.on_window_should_close(cx, |_, cx| {
-                crate::tier::cleanup_probes_for_close();
-                // B7fix2: the red dot hides the app rather than quitting,
-                // but up to 750 ms of debounced pane state still lands
-                // first — the hidden window must come back to its pane.
-                for any in cx.windows() {
-                    let _ = any
-                        .downcast::<Root>()
-                        .and_then(|handle| {
-                            handle
-                                .update(cx, |root, _, cx| {
-                                    root.view()
-                                        .clone()
-                                        .downcast::<crate::app::Harness>()
-                                        .map(|harness| {
-                                            harness.update(cx, |this, _| this.flush_stores())
-                                        })
-                                        .unwrap_or(())
-                                })
-                                .ok()
-                        });
-                }
-                cx.hide();
+                crate::app::hide_window(cx);
                 false
             });
         })
@@ -1207,61 +1177,7 @@ fn main() {
         }
         crate::quit_signals::watch(cx);
         cx.on_app_quit(|cx| {
-            // B7fix2: a quit that bypasses the menu's `QuitApp` (the Dock,
-            // a signal-driven quit) still lands pending pane state first.
-            for any in cx.windows() {
-                let _ = any
-                    .downcast::<Root>()
-                    .and_then(|handle| {
-                        handle
-                            .update(cx, |root, _, cx| {
-                                root.view()
-                                    .clone()
-                                    .downcast::<crate::app::Harness>()
-                                    .map(|harness| {
-                                        harness.update(cx, |this, cx| {
-                                            // A quit that bypasses
-                                            // `QuitApp` (a Quit AppleEvent,
-                                            // the Dock, the terminal-quit
-                                            // dialog's `cx.quit()`) must
-                                            // hang up every provider child
-                                            // too: the process exits without
-                                            // dropping the views, and an
-                                            // orphaned `claude` ran its turn
-                                            // on for 9 minutes with every
-                                            // permission ask failing on its
-                                            // closed stdin (2026-10-15).
-                                            // A goal's time and tokens, before
-                                            // its turn is cut (docs/90 11.8).
-                                            this.save_goals_at_quit(cx);
-                                            this.keep_drafts_at_quit(cx);
-                                            this.shutdown_provider_views(cx);
-                                            // R4: the Peek's page belongs to no
-                                            // tab; close it while Chromium still
-                                            // runs (a quit with a Peek open
-                                            // SIGSEGV'd in shutdown, 11 Nov).
-                                            this.browser.update(cx, |browser, cx| browser.close_peek(cx));
-                                            this.flush_stores();
-                                            this.browser.update(cx, |browser, cx| browser.flush_at_quit(cx));
-                                            crate::layout::Layout::save(cx);
-                                            // The JSON stores write off the UI thread: land them.
-                                            baaz_core::store::flush_all();
-                                            // Closed terminal tabs finish shutting their shells down.
-                                            crate::terminal::host::finish_closing();
-                                            // The process exits without
-                                            // dropping the window, so the
-                                            // tool socket is removed here.
-                                            this.terminal_service.shut_down();
-                                            // A clean quit: the database's
-                                            // open marker goes (docs/85 11.4).
-                                            baaz_core::db::mark_clean_exit();
-                                        })
-                                    })
-                                    .unwrap_or(())
-                            })
-                            .ok()
-                    });
-            }
+            crate::app::quit_sequence(cx);
             // Pages close and Chromium shuts down before the process goes.
             #[cfg(feature = "cef")]
             let closed = aui_cef::shutdown(std::time::Duration::from_secs(3));
