@@ -78,7 +78,7 @@ pub enum Step {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = provider::env_path::tool("git").current_dir(dir).args(args).output().map_err(|e| e.to_string())?;
+    let out = provider::env_path::background_git(dir, args).map_err(|e| e.to_string())?.output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     } else {
@@ -92,7 +92,7 @@ fn git_fed(dir: &Path, args: &[&str], input: &[u8]) -> Result<(), String> {
 }
 
 fn git_fed_env(dir: &Path, args: &[&str], input: &[u8], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
-    let mut child = provider::env_path::tool("git").current_dir(dir).args(args).envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let mut child = provider::env_path::background_git(dir, args).map_err(|e| e.to_string())?.envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(input).map_err(|e| e.to_string())?;
     }
@@ -107,7 +107,7 @@ fn nul_list(text: &str) -> Vec<String> {
 /// The paths the lead folder holds uncommitted work in: tracked changes,
 /// staged or not, and untracked files (not ignored ones).
 pub fn dirty_paths(root: &Path) -> Result<Vec<String>, String> {
-    let out = provider::env_path::tool("git").current_dir(root).args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]).output().map_err(|e| e.to_string())?;
+    let out = provider::env_path::background_git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]).map_err(|e| e.to_string())?.output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
@@ -317,7 +317,7 @@ pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[Stri
             diff.extend(["--", ":/"]);
             diff.extend(excluded.iter().map(String::as_str));
         }
-        let patch = match provider::env_path::tool("git").current_dir(root).args(&diff).output() {
+        let patch = match provider::env_path::background_git(root, &diff).and_then(|mut cmd| cmd.output()) {
             Ok(o) if o.status.success() => o.stdout,
             Ok(o) => {
                 out.push(refused(format!("git could not read its change: {}", String::from_utf8_lossy(&o.stderr).trim())));

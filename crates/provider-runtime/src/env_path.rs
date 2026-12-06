@@ -93,20 +93,63 @@ pub fn cli_search() -> &'static CliSearch { LOGIN_PATH.get_or_init(cli_search_un
 /// every read (F-378, [`git_missing`]).
 pub fn tool(name: &str) -> std::process::Command {
     if name == "git" {
-        let mut command = git_for_user_commit();
-        command.args(["-c", "core.hooksPath=/dev/null"]);
+        let mut command = git_for_user_action();
+        command.args([
+            "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false",
+            "-c", "log.showSignature=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+        ]);
         command
     } else {
         tool_command(name)
     }
 }
 
-/// The explicit Commit and Amend actions run the person's hooks. They
+/// Explicit Git actions run the person's hooks. They
 /// still have no pager, filesystem monitor, or external transport helper.
-pub fn git_for_user_commit() -> std::process::Command {
+pub fn git_for_user_action() -> std::process::Command {
     let mut command = tool_command("git");
     command.args(["--no-pager", "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"]);
     command
+}
+
+/// Build a background command in its repository. Git supplies the effective
+/// driver names, including worktree, system, global and conditional includes.
+/// Fail closed if the settings cannot be read. Required filters retain their
+/// failure semantics, so staging cannot silently substitute unfiltered bytes.
+pub fn background_git(root: &Path, args: &[&str]) -> std::io::Result<std::process::Command> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut command = tool("git");
+    command.current_dir(root);
+    // Object and reference lookups do not run content conversions.
+    let verb = args.first().copied().unwrap_or_default();
+    let metadata_only = matches!(verb,
+        "config" | "rev-parse" | "rev-list" | "ls-tree" | "symbolic-ref" | "merge-base" |
+        "for-each-ref" | "show-ref" | "write-tree" | "commit-tree" | "update-ref" | "branch" | "remote"
+    );
+    // A machine without Git already has the diagnostic shell command above.
+    if !metadata_only && command.get_program() != "/bin/sh" {
+        let config = tool("git").current_dir(root).args(["config", "--includes", "--null", "--name-only",
+            "--get-regexp", r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$"]).output()?;
+        if !config.status.success() && config.status.code() != Some(1) {
+            return Err(std::io::Error::other("cannot read Git driver configuration"));
+        }
+        for key in config.stdout.split(|b| *b == 0).filter(|key| !key.is_empty()) {
+            // A -c argument splits on the first '='. Never reinterpret part
+            // of a subsection name as the value of a different key.
+            if key.contains(&b'=') {
+                return Err(std::io::Error::other("cannot override this Git driver name"));
+            }
+            let mut setting = OsStr::from_bytes(key).to_owned();
+            setting.push(if key.starts_with(b"merge.") { "=/usr/bin/false" } else { "=" });
+            command.arg("-c").arg(setting);
+        }
+    }
+    if matches!(verb, "diff" | "show" | "log") {
+        command.arg(verb).args(["--no-ext-diff", "--no-textconv"]).args(&args[1..]);
+    } else {
+        command.args(args);
+    }
+    Ok(command)
 }
 
 fn tool_command(name: &str) -> std::process::Command {

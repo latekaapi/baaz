@@ -231,8 +231,10 @@ fn clone(url: &str, reference: Option<&str>, to: &Path) -> Result<(), String> {
     if provider::env_path::git_missing() {
         return Err(format!("{} Adding a skill from a link needs it.", provider::env_path::GIT_MISSING));
     }
-    let mut command = provider::env_path::tool("git");
-    command.args(["-c", "core.symlinks=false", "clone", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules"]);
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut command = provider::env_path::background_git(&cwd,
+        &["-c", "core.symlinks=false", "clone", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules"])
+        .map_err(|e| e.to_string())?;
     if let Some(reference) = reference {
         command.args(["--branch", reference]);
     }

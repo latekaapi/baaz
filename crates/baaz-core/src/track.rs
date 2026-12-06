@@ -74,7 +74,11 @@ pub fn size_words(bytes: u64) -> String {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = provider::env_path::tool("git").current_dir(dir).args(args).stdin(Stdio::null()).output().map_err(|e| format!("git did not run: {e}"))?;
+    run(provider::env_path::tool("git"), dir, args)
+}
+
+fn run(mut command: std::process::Command, dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = command.current_dir(dir).args(args).stdin(Stdio::null()).output().map_err(|e| format!("git did not run: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -166,7 +170,8 @@ pub fn apply(root: &Path, plan: &TrackPlan) -> Result<(), String> {
     if root.join(".git").exists() {
         return Err("this folder already has a git repository".into());
     }
-    git(root, &["init", "--quiet"])?;
+    let git = |args: &[&str]| run(provider::env_path::git_for_user_action(), root, args);
+    git(&["init", "--quiet"])?;
     let ignore = root.join(".gitignore");
     let existing = std::fs::read_to_string(&ignore).ok();
     std::fs::write(&ignore, gitignore_text(existing.as_deref())).map_err(|e| format!(".gitignore: {e}"))?;
@@ -186,15 +191,15 @@ pub fn apply(root: &Path, plan: &TrackPlan) -> Result<(), String> {
     for chunk in add[2..].chunks(500) {
         let mut args = vec!["add", "--"];
         args.extend(chunk.iter().map(String::as_str));
-        git(root, &args)?;
+        git(&args)?;
     }
-    let named = git(root, &["config", "user.email"]).is_ok_and(|e| !e.trim().is_empty());
+    let named = git(&["config", "user.email"]).is_ok_and(|e| !e.trim().is_empty());
     let mut commit = Vec::new();
     if !named {
         commit.extend(["-c", "user.name=Baaz", "-c", "user.email=baaz@localhost"]);
     }
-    commit.extend(["commit", "--quiet", "--no-verify", "-m", "Track changes: first commit (made by Baaz)"]);
-    git(root, &commit)?;
+    commit.extend(["commit", "--quiet", "-m", "Track changes: first commit (made by Baaz)"]);
+    git(&commit)?;
     Ok(())
 }
 

@@ -979,7 +979,7 @@ impl RightPane {
                 .background_executor()
                 .spawn(async move {
                     let tree = git_ops::read_tree(&r).ok_or_else(|| "this folder is not a git checkout".to_owned())?;
-                    git_ops::push(&r, &tree.branch, tree.upstream.is_some()).map(|()| tree.branch)
+                    git_ops::push_for_agent(&r, &tree.branch, tree.upstream.is_some()).map(|()| tree.branch)
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {

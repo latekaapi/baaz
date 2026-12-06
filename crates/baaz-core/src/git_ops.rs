@@ -154,18 +154,23 @@ pub fn spawn_with_env(
     merge_stderr: bool,
     env: &[(&str, &std::ffi::OsStr)],
 ) -> Option<Job> {
-    let mut command = provider::env_path::tool(program);
+    let mut command = if program == "git" {
+        provider::env_path::background_git(root, args).ok()?
+    } else {
+        let mut command = provider::env_path::tool(program);
+        command.args(args);
+        command
+    };
     command.envs(env.iter().copied());
     if program == "git" {
-        command.arg("--no-optional-locks");
+        command.env("GIT_OPTIONAL_LOCKS", "0");
     }
-    spawn_command(command, root, args, stdin, merge_stderr)
+    spawn_command(command, root, stdin, merge_stderr)
 }
 
-fn spawn_command(mut command: std::process::Command, root: &Path, args: &[&str], stdin: Option<&str>, merge_stderr: bool) -> Option<Job> {
+fn spawn_command(mut command: std::process::Command, root: &Path, stdin: Option<&str>, merge_stderr: bool) -> Option<Job> {
     command
         .current_dir(root)
-        .args(args)
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(if merge_stderr { Stdio::piped() } else { Stdio::null() })
@@ -520,19 +525,23 @@ pub enum CommitOutcome {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CommitHooks {
+enum GitHooks {
     User,
     Disabled,
 }
 
-impl CommitHooks {
+impl GitHooks {
     fn run(self, root: &Path, args: &[&str], stdin: Option<&str>, deadline: Instant) -> Option<Finished> {
         let mut command = match self {
-            Self::User => provider::env_path::git_for_user_commit(),
-            Self::Disabled => provider::env_path::tool("git"),
+            Self::User => {
+                let mut command = provider::env_path::git_for_user_action();
+                command.args(args);
+                command
+            }
+            Self::Disabled => provider::env_path::background_git(root, args).ok()?,
         };
-        command.arg("--no-optional-locks");
-        spawn_command(command, root, args, stdin, true)?.finish(deadline)
+        command.env("GIT_OPTIONAL_LOCKS", "0");
+        spawn_command(command, root, stdin, true)?.finish(deadline)
     }
 }
 
@@ -540,7 +549,7 @@ impl CommitHooks {
 fn has_commit_hook(root: &Path) -> bool {
     let deadline = Instant::now() + READ_TIMEOUT;
     ["hooks/pre-commit", "hooks/commit-msg"].iter().any(|hook| {
-        CommitHooks::User.run(root, &["rev-parse", "--git-path", hook], None, deadline)
+        GitHooks::User.run(root, &["rev-parse", "--git-path", hook], None, deadline)
             .filter(|f| f.ok)
             .map(|f| root.join(f.text.trim()))
             .is_some_and(|p| p.is_file())
@@ -553,15 +562,15 @@ fn has_commit_hook(root: &Path) -> bool {
 /// never anything else in the working tree or the index (docs/81 F E3).
 /// Blocking: run it off the UI thread.
 pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcome {
-    commit_paths_with(root, message, paths, CommitHooks::User)
+    commit_paths_with(root, message, paths, GitHooks::User)
 }
 
 /// Commit for an agent, without invoking repository hooks.
 pub fn commit_agent_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcome {
-    commit_paths_with(root, message, paths, CommitHooks::Disabled)
+    commit_paths_with(root, message, paths, GitHooks::Disabled)
 }
 
-fn commit_paths_with(root: &Path, message: &str, paths: &[String], hooks: CommitHooks) -> CommitOutcome {
+fn commit_paths_with(root: &Path, message: &str, paths: &[String], hooks: GitHooks) -> CommitOutcome {
     if paths.is_empty() {
         return CommitOutcome::Failed("Nothing to commit under this heading.".into());
     }
@@ -585,7 +594,7 @@ fn commit_paths_with(root: &Path, message: &str, paths: &[String], hooks: Commit
     if out.ok {
         return CommitOutcome::Done;
     }
-    if hooks == CommitHooks::User && has_commit_hook(root) && !out.text.contains("nothing to commit") {
+    if hooks == GitHooks::User && has_commit_hook(root) && !out.text.contains("nothing to commit") {
         return CommitOutcome::HookFailed(out.text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect());
     }
     CommitOutcome::Failed(first_line(&out.text))
@@ -627,15 +636,15 @@ pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
         return Err("A branch needs a name.".into());
     }
     let deadline = Instant::now() + READ_TIMEOUT;
-    write_result(spawn("git", root, &["check-ref-format", "--branch", name], None, true).and_then(|j| j.finish(deadline)), "Checking the name")?;
+    write_result(GitHooks::User.run(root, &["check-ref-format", "--branch", name], None, deadline), "Checking the name")?;
     let deadline = Instant::now() + WRITE_TIMEOUT;
-    write_result(spawn("git", root, &["switch", "-c", name], None, true).and_then(|j| j.finish(deadline)), "Creating the branch")
+    write_result(GitHooks::User.run(root, &["switch", "-c", name], None, deadline), "Creating the branch")
 }
 
 /// Fetch: `git fetch --prune origin`, so `behind` is the remote's now.
 pub fn fetch(root: &Path) -> Result<(), String> {
     let deadline = Instant::now() + NETWORK_TIMEOUT;
-    write_result(spawn("git", root, &["fetch", "--prune", "origin"], None, true).and_then(|j| j.finish(deadline)), "The fetch")
+    write_result(GitHooks::User.run(root, &["fetch", "--prune", "origin"], None, deadline), "The fetch")
 }
 
 /// Pull, fast-forward only: `git pull --ff-only`. A branch that diverged,
@@ -643,7 +652,7 @@ pub fn fetch(root: &Path) -> Result<(), String> {
 /// nothing changed; its reason comes back.
 pub fn pull_ff_only(root: &Path) -> Result<(), String> {
     let deadline = Instant::now() + NETWORK_TIMEOUT;
-    write_result(spawn("git", root, &["pull", "--ff-only", "--no-rebase"], None, true).and_then(|j| j.finish(deadline)), "The pull")
+    write_result(GitHooks::User.run(root, &["pull", "--ff-only", "--no-rebase"], None, deadline), "The pull")
 }
 
 /// Whether "Amend last commit" may be offered: HEAD exists and no remote
@@ -684,7 +693,7 @@ pub fn amend_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcom
     let deadline = Instant::now() + WRITE_TIMEOUT;
     if !paths.is_empty() {
         let add_args: Vec<&str> = ["add", "-A", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
-        let Some(add) = CommitHooks::User.run(root, &add_args, None, deadline) else {
+        let Some(add) = GitHooks::User.run(root, &add_args, None, deadline) else {
             return CommitOutcome::Failed("git add timed out".into());
         };
         if !add.ok {
@@ -692,7 +701,7 @@ pub fn amend_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcom
         }
     }
     let args: Vec<&str> = ["commit", "--amend", "--only", "-F", "-", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
-    let Some(out) = CommitHooks::User.run(root, &args, Some(message), deadline) else {
+    let Some(out) = GitHooks::User.run(root, &args, Some(message), deadline) else {
         return CommitOutcome::Failed("The commit timed out.".into());
     };
     if out.ok {
@@ -706,9 +715,18 @@ pub fn amend_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcom
 
 /// Push the branch, setting its upstream on `origin` the first time.
 pub fn push(root: &Path, branch: &str, has_upstream: bool) -> Result<(), String> {
+    push_with_hooks(root, branch, has_upstream, GitHooks::User)
+}
+
+/// An agent's push uses the background policy even after approval.
+pub fn push_for_agent(root: &Path, branch: &str, has_upstream: bool) -> Result<(), String> {
+    push_with_hooks(root, branch, has_upstream, GitHooks::Disabled)
+}
+
+fn push_with_hooks(root: &Path, branch: &str, has_upstream: bool, hooks: GitHooks) -> Result<(), String> {
     let deadline = Instant::now() + WRITE_TIMEOUT;
     let args: Vec<&str> = if has_upstream { vec!["push"] } else { vec!["push", "-u", "origin", branch] };
-    match spawn("git", root, &args, None, true).and_then(|j| j.finish(deadline)) {
+    match hooks.run(root, &args, None, deadline) {
         Some(f) if f.ok => Ok(()),
         Some(f) => Err(first_line(&f.text)),
         None => Err("The push timed out.".into()),
