@@ -1,6 +1,7 @@
 //! Tool cards: the verb table and its tense, the baaz terminal tools, and
 //! wall-clock durations (docs/81 B F-1, F-2).
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use aui_protocol::{Block, DiffStat, ToolBody, ToolKind, ToolStatus};
@@ -28,14 +29,18 @@ pub const PERSON_SAID_NO: &str = "the person said no to this: ";
 /// session read back from its history finds it there (F-206).
 pub const PERSON_DENIED: &str = "The user denied this tool call.";
 
-/// The person's words after [`PERSON_DENIED`] in a failed result: `None`
-/// when the text is no denial, `Some(None)` when they gave none.
+/// A denial in a failed result, with the person's words when available.
 fn denial_words(body: &ToolBody) -> Option<Option<String>> {
     let text = match body {
-        ToolBody::Shell { output_lines, .. } => output_lines.join("\n"),
-        ToolBody::Mcp { result_json, .. } => result_json.clone(),
+        ToolBody::Shell { output_lines, exit_code: None, .. } | ToolBody::Read { output_lines, .. } => {
+            Cow::Owned(output_lines.join("\n"))
+        }
+        ToolBody::Mcp { result_json, .. } => Cow::Borrowed(result_json.as_str()),
         _ => return None,
     };
+    if text.contains(PERSON_SAID_NO) {
+        return Some(None);
+    }
     let words = text.trim().strip_prefix(PERSON_DENIED)?.trim();
     Some((!words.is_empty()).then(|| words.to_owned()))
 }
@@ -220,11 +225,7 @@ impl ToolEvent {
 
     /// The card.
     pub fn block(mut self) -> Block {
-        let refused = self.status == ToolStatus::Error && serde_json::to_string(&self.body).is_ok_and(|body| body.contains(PERSON_SAID_NO));
-        if refused {
-            self.status = ToolStatus::Cancelled;
-            self.body = ToolBody::None;
-        } else if let Some(words) = (self.status == ToolStatus::Error).then(|| denial_words(&self.body)).flatten() {
+        if let Some(words) = (self.status == ToolStatus::Error).then(|| denial_words(&self.body)).flatten() {
             self.status = ToolStatus::Cancelled;
             self.body = match words {
                 Some(words) => ToolBody::Shell { output_lines: split_lines(&words), exit_code: None, live: false },

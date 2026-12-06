@@ -1026,7 +1026,11 @@ impl Folded {
     }
 
     fn note_returned(&mut self, item_id: &str, status: ToolStatus) {
-        let status = if status == ToolStatus::Success { msp::ItemStatus::Completed } else { msp::ItemStatus::Cancelled };
+        let status = match status {
+            ToolStatus::Success => msp::ItemStatus::Completed,
+            ToolStatus::Error => msp::ItemStatus::Failed,
+            _ => msp::ItemStatus::Cancelled,
+        };
         self.returned.insert(item_id.to_owned(), status);
     }
 
@@ -2629,14 +2633,28 @@ fn tool_shape(tool: &str, args: Option<&str>) -> (ToolKind, Verbs, String) {
 /// failures: a request can fail before there is a process exit code.
 fn terminal_presentation(verbs: Verbs, target: String, item: &msp::Item, terminal: bool) -> ToolEvent {
     let visible = mcp_said(item.visible_output.as_deref().unwrap_or(""));
-    let answer = TerminalAnswer::parse(visible).unwrap_or_default();
+    let failure = mcp_said(item.failure_reason.as_deref().unwrap_or(""));
+    let answer = TerminalAnswer::parse(visible);
+    // A structured reply can carry an empty output or only a tab. Plain
+    // visible output also counts, while failureReason describes the error.
+    let printed = answer.as_ref().map_or_else(
+        || !visible.trim().is_empty(),
+        |answer| answer.output_lines.as_ref().is_some_and(|lines| !lines.is_empty()),
+    );
+    let answer = answer.unwrap_or_default();
     let target = if verbs == Verbs::TERMINAL { terminal_target(target, answer.tab.as_deref()) } else { target };
+    let wire_status = tool_status(&item.status);
+    let failed = matches!(wire_status, ToolStatus::Error | ToolStatus::Cancelled);
+    let display = if terminal && failed && visible.trim().is_empty() { failure } else { visible };
     let output_lines = answer.output_lines.unwrap_or_else(|| {
-        pretty_json_object(visible).map_or_else(|| split_lines(visible), |pretty| split_lines(&pretty))
+        pretty_json_object(display).map_or_else(|| split_lines(display), |pretty| split_lines(&pretty))
     });
     let exit_code = answer.exit_code.or(item.exit_code);
-    let status = match (terminal, tool_status(&item.status)) {
+    let denied = [visible, failure].iter().any(|text| text.trim_start().starts_with("tool denied:"));
+    let status = match (terminal, wire_status) {
         (false, _) => ToolStatus::Running,
+        (true, ToolStatus::Error | ToolStatus::Cancelled) if exit_code.is_none() && denied => ToolStatus::Cancelled,
+        (true, ToolStatus::Cancelled) if exit_code.is_some() || printed => ToolStatus::Error,
         (true, ToolStatus::Success) if exit_code.is_some_and(|code| code != 0) => ToolStatus::Error,
         (true, status) => status,
     };
@@ -2647,9 +2665,9 @@ fn terminal_presentation(verbs: Verbs, target: String, item: &msp::Item, termina
 /// What a tool call's card shows: the structured shapes a raw
 /// `visibleOutput` can carry, folded into the existing bodies.
 ///
-/// The rule is still "never draw a body the wire did not send". MSP carries
-/// one rendering surface per tool call — `visibleOutput`, a plain string —
-/// and no diffs, no structured hits and no result lists, so:
+/// The rule is still "never draw a body the wire did not send". MSP's
+/// `visibleOutput` is a plain string. Terminal failures can also carry a
+/// `failureReason`. There are no structured hits or result lists, so:
 ///
 /// * a shell result serialised as a JSON envelope (`command`, `description`,
 ///   `exit_code`/`terminal_status`, an output field) becomes the shell body:
