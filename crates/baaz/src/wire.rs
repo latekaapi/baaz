@@ -69,7 +69,17 @@ pub trait WireCall: Sized + 'static {
         W: FnOnce() -> T + Send + 'static,
         F: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        let call = cx.background_spawn(async move { work() });
+        self.wire_future(cx, async move { work() }, then);
+    }
+
+    /// Run a request that may await another background operation first.
+    fn wire_future<T, W, F>(&mut self, cx: &mut Context<Self>, work: W, then: F)
+    where
+        T: Send + 'static,
+        W: std::future::Future<Output = T> + Send + 'static,
+        F: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let call = cx.background_spawn(work);
         let task = cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| then(this, result, cx));

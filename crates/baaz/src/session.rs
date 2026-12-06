@@ -1537,6 +1537,10 @@ impl SessionView {
             | RuntimeEvent::EntriesRemoved
             | RuntimeEvent::ApprovalRequested => self.follow = true,
             RuntimeEvent::ApprovalDecided(approval_id) => self.close_feedback_for(approval_id),
+            RuntimeEvent::SentItemsChanged => {
+                self.suffix_inputs = None;
+                self.refresh_render_cache(cx);
+            }
             RuntimeEvent::CardsChanged => self.refresh_render_cache(cx),
             RuntimeEvent::MenusStale => {
                 self.sync_model_menu_check(cx);
@@ -1701,21 +1705,8 @@ impl SessionRuntime {
         ProviderId::resolve(&self.provider_id).unwrap_or_else(|error| panic!("a session host names no registered provider: {error}"))
     }
 
-    /// Load the session's recorded bubble texts once, from its turns in
-    /// `baaz.db`: what a resumed view folds replayed turns against after a
-    /// restart, when the adapter's own map is gone with the old process.
-    /// The open's background read ([`Self::load_stored`]) normally has them
-    /// already; a delta that comes first reads them here, waiting on the
-    /// writer.
-    fn ensure_display_overrides(&mut self) {
-        if self.display_overrides.is_none() {
-            let (provider, session_id) = (self.provider_id.clone(), self.session_id.clone());
-            let displays = crate::db::read(crate::db::path(), move |db| {
-                crate::db::turns::displays(&db.conn, &provider, &session_id).unwrap_or_default()
-            })
-            .unwrap_or_default();
-            self.display_overrides = Some(displays);
-        }
+    fn stored_display(&self, turn: &str, text: &str) -> Option<&String> {
+        self.display_overrides.by_turn.get(turn).or_else(|| self.display_overrides.branch_inputs.get(text))
     }
 
     /// Remember the bubble text for a provider submit carrying
@@ -1736,12 +1727,9 @@ impl SessionRuntime {
     /// for this echo is kept under the turn now, in the database too; else
     /// what was kept for this turn or inherited from its branch source.
     pub(crate) fn display_override_for(&mut self, turn_id: &str, text: &str) -> Option<String> {
-        self.ensure_display_overrides();
         if let Some(at) = self.pending_displays.iter().position(|(full, display)| full == text || display == text) {
             let (full, display) = self.pending_displays.remove(at);
-            if let Some(displays) = self.display_overrides.as_mut() {
-                displays.by_turn.insert(turn_id.to_owned(), display.clone());
-            }
+            self.display_overrides.by_turn.insert(turn_id.to_owned(), display.clone());
             let (provider, session_id, turn_id, kept) =
                 (self.provider_id.clone(), self.session_id.clone(), turn_id.to_owned(), display.clone());
             crate::db::run(crate::db::path(), move |db| {
@@ -1751,8 +1739,7 @@ impl SessionRuntime {
             });
             return Some(display);
         }
-        let displays = self.display_overrides.as_ref()?;
-        displays.by_turn.get(turn_id).or_else(|| displays.branch_inputs.get(text)).cloned()
+        self.stored_display(turn_id, text).cloned()
     }
 
     /// Whether this session has sent anything yet: folded turns, or a turn

@@ -21,7 +21,7 @@
 //! Keyed by session id: the `goal` table (`baaz_core::db::goals`).
 
 use baaz_core::goals::{Detected, Goal, GoalState};
-use gpui::{AppContext as _, Context};
+use gpui::Context;
 
 use super::{RuntimeEvent, SessionEvent, SessionRuntime};
 
@@ -107,6 +107,10 @@ impl SessionRuntime {
     /// message later, in `submit`. A typed `/goal` is the goal itself.
     pub(crate) fn send_with_goal(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(typed) = typed(&text) {
+            if let Some(waiting) = self.restore.goals.as_mut() {
+                waiting.push(super::runtime::GoalInput::Command(text));
+                return;
+            }
             match typed {
                 // F-346: where the goal is a command of its own, a typed goal
                 // left no words: an empty transcript under "New session".
@@ -465,6 +469,10 @@ impl SessionRuntime {
     /// (a live tick): the pill shows it now, and it is stored (docs/90 11.8:
     /// a quit at any moment keeps it).
     pub(super) fn provider_goal_progress(&mut self, tokens_used: u64, cx: &mut Context<Self>) {
+        if let Some(waiting) = self.restore.goals.as_mut() {
+            waiting.push(super::runtime::GoalInput::Progress(tokens_used));
+            return;
+        }
         let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
         if goal.provider_tokens != Some(tokens_used) {
             goal.provider_tokens = Some(tokens_used);
@@ -495,6 +503,10 @@ impl SessionRuntime {
     /// check (docs/90 3.5: the provider's own completion is its only
     /// judge); with a check, Baaz's check decides at the turn's end.
     pub(super) fn provider_goal_status(&mut self, status: &str, cx: &mut Context<Self>) {
+        if let Some(waiting) = self.restore.goals.as_mut() {
+            waiting.push(super::runtime::GoalInput::Status(status.to_owned()));
+            return;
+        }
         if !self.goal.as_ref().is_some_and(|goal| goal.state == GoalState::Running) {
             return;
         }
@@ -634,16 +646,17 @@ impl SessionRuntime {
     }
 
     /// Write the record (stamped now) off the UI thread.
-    pub(crate) fn save_goal(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_goal(&mut self, _cx: &mut Context<Self>) {
         let session_total = self.store.side().totals.total_tokens;
         let Some(goal) = self.goal.as_mut() else { return };
         goal.updated_at = now();
         goal.note_shown(session_total);
         let goal = goal.clone();
-        cx.background_spawn(async move {
-            crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &goal).ok());
-        })
-        .detach();
+        crate::db::run(crate::db::path(), move |opened| {
+            if let Err(error) = baaz_core::db::goals::save(&opened.conn, &goal) {
+                crate::baaz_log!("db: the session's goal was not saved ({error})");
+            }
+        });
     }
 
     /// The app is quitting: a goal still pursued is stored as it stands

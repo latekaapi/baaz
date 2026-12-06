@@ -352,9 +352,7 @@ impl SessionRuntime {
             display_text: Some(text.clone()),
             effort: crate::projects::effort_string(self.effort),
         };
-        let (created, write) = self.record_sent(&text, &optimistic_id, cx);
-        // Without a written file nothing waits: the refusal discards at once.
-        let write = write.unwrap_or_else(|| gpui::Task::ready(()));
+        let created = self.record_sent(&text, &optimistic_id, cx);
         let draft = Draft {
             text: original_text, quotes,
             images: std::mem::take(&mut self.images),
@@ -400,14 +398,10 @@ impl SessionRuntime {
                     this.remove_optimistic_turn(&optimistic_id, cx);
                     if let Some(index) = this.sent_items.iter().position(|item| item.turn_id == optimistic_id) {
                         this.sent_items.remove(index);
-                        // Discard only after this turn's files are written,
-                        // so a late write never recreates a discarded file.
-                        let (provider, session, turn) = (this.provider_id.clone(), this.session_id.clone(), optimistic_id.clone());
-                        cx.background_spawn(async move {
-                            write.await;
-                            crate::sent::discard_turn(&provider, &session, &turn, created);
-                        })
-                        .detach();
+                        if this.restore.goals.is_some() {
+                            this.restore.retired.insert(optimistic_id.clone());
+                        }
+                        crate::sent::discard_turn(&this.provider_id, &this.session_id, &optimistic_id, created);
                     }
                     let action = BannerAction::RetryTurn { text: draft.text.clone(), chips: draft_chip_ids(&draft.images, &draft.files, &draft.quotes) };
                     this.restore_refused_draft(draft, annotations, cx);

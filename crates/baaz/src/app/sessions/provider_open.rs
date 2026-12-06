@@ -991,31 +991,55 @@ impl Harness {
         cx: &mut Context<Self>,
     ) {
         crate::log::boot_mark("provider open-reply early");
-        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, fresh_thread_model, .. } = open;
+        let mut open = open;
         self.open_state.starts_in_flight.remove(provisional);
         // Baaz is quitting: every lane child was hung up, and one that
         // answers after the teardown is hung up too, never attached.
         if self.open_state.provider_opens_cancelled.load(std::sync::atomic::Ordering::SeqCst) {
-            provider.shutdown();
+            open.provider.shutdown();
             return;
         }
         let Some(view) = self.find_view(provisional, cx).filter(|view| view.read(cx).rt(cx).is_starting()) else {
             crate::baaz_log!(
-                "provider draft gone before its open landed provider={} session={session_id}",
-                provider_id.as_str()
+                "provider draft gone before its open landed provider={} session={}",
+                open.provider_id.as_str(), open.session_id,
             );
-            provider.shutdown();
+            open.provider.shutdown();
             self.forget_provisional(provisional, cx);
             return;
         };
-        let pictures = self.rekey_session(provisional, &session_id, cx);
+        let rekey = self.rekey_session(provisional, &open.session_id, cx);
         self.register_terminal_session(
-            &session_id,
-            std::path::PathBuf::from(workspace.clone()),
-            provider_id.as_str(),
+            &open.session_id,
+            std::path::PathBuf::from(&open.workspace),
+            open.provider_id.as_str(),
             cx,
         );
-        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.attach_provider(session_id.clone(), provider, events, &pictures, cx)));
+        if let Some(rekey) = rekey {
+            view.read(cx).runtime().clone().update(cx, |rt, cx| rt.rename_opening(&open.session_id, cx));
+            self.wire_call_in(cx, move || rekey.wait().unwrap_or_default(), move |this, pictures, window, cx| {
+                let view = this.find_view(&open.session_id, cx).filter(|current| current == &view && current.read(cx).rt(cx).is_starting());
+                if let Some(view) = view.filter(|_| !this.open_state.provider_opens_cancelled.load(std::sync::atomic::Ordering::SeqCst)) {
+                    this.finish_provider_draft(view, open, &pictures, window, cx);
+                } else {
+                    open.provider.shutdown();
+                }
+            });
+        } else {
+            self.finish_provider_draft(view, open, &[], window, cx);
+        }
+    }
+
+    fn finish_provider_draft(
+        &mut self,
+        view: Entity<SessionView>,
+        open: ProviderOpen,
+        pictures: &[(std::path::PathBuf, std::path::PathBuf)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ProviderOpen { provider_id, provider, events, session_id, project, workspace, title, fresh_thread_model, .. } = open;
+        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.attach_provider(session_id.clone(), provider, events, pictures, cx)));
         // The model the thread started on: the draft noted the one it
         // asked for, and this is what the open carried.
         if let Some(started_on) = fresh_thread_model {
@@ -1030,7 +1054,7 @@ impl Harness {
         view.update(cx, |view, cx| view.start_landed(window, cx));
         // docs/90 5.15: the worktree toggle clicked while it opened.
         let runtime = view.read(cx).runtime().clone();
-        self.move_queued_worktree(provisional, runtime, cx);
+        self.move_queued_worktree(&session_id, runtime, cx);
         crate::log::trace_mark("provider lane open");
         crate::baaz_log!(
             "provider lane open provider={} session={session_id}",
@@ -1106,9 +1130,11 @@ impl Harness {
     /// opening and their rows, the goal, branch, opened and task rows, the
     /// hand-off snapshot, the note and the memory mark. The tool service
     /// keeps both ids: the bridge still calls under the provisional one
-    /// (`alias_session`). The view renames itself in `attach_provider`.
-    pub(super) fn rekey_session(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
-        if old == new { return Vec::new(); }
+    /// (`alias_session`). The opening view takes the new key as soon as the move is queued.
+    pub(super) fn rekey_session(
+        &mut self, old: &str, new: &str, cx: &mut Context<Self>,
+    ) -> Option<crate::db::Reply<Vec<(std::path::PathBuf, std::path::PathBuf)>>> {
+        if old == new { return None; }
         let provider = self.registry.find_runtime(self.active.as_ref(), old, cx).map(|rt| rt.read(cx).provider_key().to_owned()).unwrap_or_default();
         self.terminal_service.rekey_pages(old, new);
         self.registry.rekey(old, new);
@@ -1116,6 +1142,9 @@ impl Harness {
         // from this draft made while its child was still answering (its
         // marker and claim), all under the real id.
         self.open_state.rekey(old, new);
+        if let Some((id, _)) = self.open_state.worktree_after_open.as_mut().filter(|(id, _)| id == old) {
+            *id = new.to_owned();
+        }
         // docs/90 9.9: the session a relaunch resumes, staged under the
         // provisional id when the draft landed.
         self.rekey_last_session(old, new, cx);
@@ -1137,9 +1166,9 @@ impl Harness {
         // On disk: what was sent while opening (pictures and paths), the
         // rows, the hand-off snapshot, the note and the memory mark. Before
         // the runtime takes the real id, which reloads what was sent.
-        let pictures = baaz_core::sessions::rekey_session(&provider, old, new);
+        let pictures = baaz_core::sessions::queue_rekey_session(&provider, old, new);
         cx.notify();
-        pictures
+        Some(pictures)
     }
 
     /// A provider open failed (Z4). With no switch to restore, the window

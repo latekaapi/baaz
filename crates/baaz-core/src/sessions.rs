@@ -509,14 +509,30 @@ fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
 /// `transcript.db` its rows. On disk the pictures in `sent/<old>/`, the
 /// hand-off snapshot, the note and the memory mark. Its MCP configs and
 /// search preview go (rewritten under the id the child runs as). Nothing
-/// under `new` is overwritten. Blocking: waits for the writer.
-pub fn rekey_session(provider: &str, old: &str, new: &str) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
-    if old == new {
-        return Vec::new();
-    }
+/// under `new` is overwritten. The reply carries the file paths moved.
+pub fn queue_rekey_session(provider: &str, old: &str, new: &str) -> crate::db::Reply<Vec<(std::path::PathBuf, std::path::PathBuf)>> {
     let state_dir = crate::store::support_dir();
+    let (provider, old, new) = (provider.to_owned(), old.to_owned(), new.to_owned());
+    crate::db::queued_call(crate::db::path_in(&state_dir), move |db| {
+        rekey_session_in(db, &state_dir, &provider, &old, &new)
+    })
+}
+
+/// Complete a rename and return the paths moved. Blocking.
+pub fn rekey_session(provider: &str, old: &str, new: &str) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    if old == new { return Vec::new(); }
+    queue_rekey_session(provider, old, new).wait().unwrap_or_default()
+}
+
+fn rekey_session_in(
+    db: &mut crate::db::Opened,
+    state_dir: &std::path::Path,
+    provider: &str,
+    old: &str,
+    new: &str,
+) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    if old == new { return Vec::new(); }
     let (old_stem, new_stem) = (crate::sent::file_stem(old), crate::sent::file_stem(new));
-    let (key, from, to) = (provider.to_owned(), old.to_owned(), new.to_owned());
     // Link first so the original remains readable until the database has committed.
     // A collision or failed link leaves the original file and its recorded path together.
     let from_dir = state_dir.join("sent").join(&old_stem);
@@ -540,18 +556,19 @@ pub fn rekey_session(provider: &str, old: &str, new: &str) -> Vec<(std::path::Pa
             Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from_dir.display()),
         }
     }
-    let (provider, pictures) = crate::db::call(crate::db::path_in(&state_dir), move |db| {
-        let key = if key.is_empty() { crate::db::sessions::provider_of(&db.conn, &from).ok().flatten().unwrap_or_default() } else { key };
-        let committed = match crate::db::sessions::rekey(&mut db.conn, &key, &from, &to, &pictures) {
-            Ok(()) => Some(pictures),
-            Err(error) => {
-                crate::baaz_log!("db: could not move {from} to {to}: {error}");
-                None
-            }
-        };
-        (key, committed)
-    }).unwrap_or_else(|| (provider.to_owned(), None));
-    let pictures = pictures.unwrap_or_default();
+    let stored_provider;
+    let provider = if provider.is_empty() {
+        stored_provider = crate::db::sessions::provider_of(&db.conn, old).ok().flatten().unwrap_or_default();
+        &stored_provider
+    } else {
+        provider
+    };
+    if let Err(error) = crate::db::sessions::rekey(&mut db.conn, provider, old, new, &pictures) {
+        crate::baaz_log!("db: could not move {old} to {new}: {error}");
+        for (_, to) in pictures.drain(..) {
+            let _ = std::fs::remove_file(to);
+        }
+    }
     if !pictures.is_empty() {
         for (from, _) in &pictures {
             let _ = std::fs::remove_file(from);
@@ -560,14 +577,14 @@ pub fn rekey_session(provider: &str, old: &str, new: &str) -> Vec<(std::path::Pa
             let _ = std::fs::remove_dir(&from_dir);
         }
     }
-    match crate::transcripts::with_store(&state_dir, |conn| crate::transcripts::rekey(conn, &provider, old, new)) {
+    match crate::transcripts::with_store(state_dir, |conn| crate::transcripts::rekey(conn, provider, old, new)) {
         Ok(Ok(())) => {}
         Ok(Err(error)) | Err(error) => crate::baaz_log!("rekey: the transcript store keeps {old} ({error})"),
     }
     let moves = [
         (state_dir.join("handoff").join(format!("{old_stem}.json")), state_dir.join("handoff").join(format!("{new_stem}.json"))),
     ];
-    let notes = provider::note::stored_path(&state_dir, old).zip(provider::note::stored_path(&state_dir, new));
+    let notes = provider::note::stored_path(state_dir, old).zip(provider::note::stored_path(state_dir, new));
     for (from, to) in moves.into_iter().chain(notes) {
         if !from.is_file() {
             continue;
@@ -578,11 +595,11 @@ pub fn rekey_session(provider: &str, old: &str, new: &str) -> Vec<(std::path::Pa
             crate::baaz_log!("rekey: {} stays ({error})", from.display());
         }
     }
-    if crate::memory::mark(&state_dir, new).is_none() {
-        crate::memory::copy_mark(&state_dir, old, new);
+    if crate::memory::mark(state_dir, new).is_none() {
+        crate::memory::copy_mark(state_dir, old, new);
     }
-    crate::memory::forget_marks(&state_dir, &[old.to_owned()]);
-    remove_all(&running_files(&state_dir, old));
+    crate::memory::forget_marks(state_dir, &[old.to_owned()]);
+    remove_all(&running_files(state_dir, old));
     pictures
 }
 

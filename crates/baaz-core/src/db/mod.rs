@@ -251,31 +251,48 @@ pub fn run(path: PathBuf, work: impl FnOnce(&mut Opened) + Send + 'static) {
     }));
 }
 
-/// Queue `work` against the database at `path` and wait for its answer:
-/// `None` when the database will not open. Never from the writer thread
-/// itself (a job that waited on the queue it runs on would never return).
-pub fn call<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> R + Send + 'static) -> Option<R> {
-    assert!(!DB_THREAD.with(Cell::get), "db::call from a db job would wait on itself");
+/// A job submitted in writer order. Its reply can be collected on a
+/// different thread without moving the job behind later submissions.
+pub struct Reply<R>(mpsc::Receiver<Option<R>>);
+
+impl<R> Reply<R> {
+    pub fn wait(self) -> Option<R> {
+        assert!(!DB_THREAD.with(Cell::get), "a db job would wait on itself");
+        waited();
+        self.0.recv().ok().flatten()
+    }
+}
+
+pub fn queued_call<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> R + Send + 'static) -> Reply<R> {
     let (answer, answered) = mpsc::channel();
     submit(Box::new(move |worker| {
         let result = worker.opened(&path).map(work);
         let _ = answer.send(result);
     }));
-    waited();
-    answered.recv().ok().flatten()
+    Reply(answered)
 }
-/// Read through the writer. A missing database stays absent.
-/// Checked on the writer, after every job queued before it.
-pub fn read<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> R + Send + 'static) -> Option<R> {
-    assert!(!DB_THREAD.with(Cell::get), "db::read from a db job would wait on itself");
+
+/// Submit a read now, leaving a missing database absent.
+pub fn queued_read<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> R + Send + 'static) -> Reply<R> {
     let (answer, answered) = mpsc::channel();
     submit(Box::new(move |worker| {
         let there = worker.open.contains_key(&path) || path.exists();
         let result = if there { worker.opened(&path).map(work) } else { None };
         let _ = answer.send(result);
     }));
-    waited();
-    answered.recv().ok().flatten()
+    Reply(answered)
+}
+
+/// Run a database job and wait for its reply.
+pub fn call<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> R + Send + 'static) -> Option<R> {
+    assert!(!DB_THREAD.with(Cell::get), "db::call from a db job would wait on itself");
+    queued_call(path, work).wait()
+}
+
+/// Read through the writer. A missing database stays absent.
+pub fn read<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> R + Send + 'static) -> Option<R> {
+    assert!(!DB_THREAD.with(Cell::get), "db::read from a db job would wait on itself");
+    queued_read(path, work).wait()
 }
 
 /// A clean quit (docs/85 11.4): every queued job has run, so the open

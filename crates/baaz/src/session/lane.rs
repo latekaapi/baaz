@@ -17,14 +17,14 @@ use std::sync::Arc;
 #[cfg(all(test, feature = "probe"))]
 use std::sync::Mutex;
 
-use futures::StreamExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{Context, Window};
 
 use super::{RuntimeEvent, SessionHost, SessionRuntime, SessionView};
 use gpui::AppContext as _;
 use crate::providers::{ExternalApproval, ProviderId};
-use crate::wire::{ProviderCall as _, SharedProvider};
+use crate::wire::{ProviderCall as _, SharedProvider, WireCall as _};
 use aui_protocol::{ApprovalState, Block, Delta, Turn};
 
 /// A banner's words for a typed refusal: its title, then its reason.
@@ -170,22 +170,44 @@ pub(super) struct MemoryWatch {
     seen: Option<baaz_core::memory::Manifest>,
     /// How many rows it has added, for their ids.
     rows: usize,
-    /// The baseline read is asked for.
-    based: bool,
+    /// Commands that can start tools await this baseline before sending.
+    baseline: Option<MemoryBaseline>,
     /// The calls already seen ended.
     ended: HashSet<String>,
     /// A read runs on the background executor.
     reading: bool,
-    /// Reads waiting for it: the baseline (`None`) or the calls whose end
-    /// asked for the read.
-    queued: std::collections::VecDeque<Option<Vec<aui_protocol::ToolCall>>>,
+    /// Calls whose end asked for a read.
+    queued: std::collections::VecDeque<Vec<aui_protocol::ToolCall>>,
 }
+
+type MemoryBaseline = futures::future::Shared<gpui::Task<(std::path::PathBuf, baaz_core::memory::Manifest)>>;
 
 /// What a memory folder read found: the folder now, and the changes it
 /// recorded (`(file, action, title)`).
 type MemoryRead = (baaz_core::memory::Manifest, Vec<(String, &'static str, String)>);
 
 impl SessionRuntime {
+    pub(super) fn start_memory_watch(&mut self, cx: &mut Context<Self>) {
+        let workspace = std::path::PathBuf::from(&self.workspace);
+        let baseline = cx.background_spawn(async move {
+            let dir = baaz_core::memory::project_dir(&workspace);
+            let manifest = baaz_core::memory::manifest(&dir);
+            (dir, manifest)
+        }).shared();
+        self.memory_watch.baseline = Some(baseline.clone());
+        self.memory_watch.reading = true;
+        cx.spawn(async move |this, cx| {
+            let (dir, manifest) = baseline.await;
+            let _ = this.update(cx, |rt, cx| {
+                rt.memory_watch.baseline = None;
+                rt.memory_watch.dir = Some(dir);
+                rt.memory_watch.seen = Some(manifest);
+                rt.memory_watch.reading = false;
+                rt.next_memory_read(cx);
+            });
+        }).detach();
+    }
+
     /// docs/90 6.11 (F-142): a tool call landed or changed (`block`): see
     /// what it did to the project's memory folder ([`MemoryWatch`]).
     pub(super) fn watch_memory(&mut self, block: &Block, cx: &mut Context<Self>) {
@@ -202,12 +224,8 @@ impl SessionRuntime {
                 newly_ended |= watch.ended.insert(call.id.clone());
             }
         }
-        if !watch.based {
-            // The first call this runtime sees: the baseline.
-            watch.based = true;
-            watch.queued.push_back(None);
-        } else if newly_ended {
-            watch.queued.push_back(Some(calls));
+        if newly_ended {
+            watch.queued.push_back(calls);
         }
         self.next_memory_read(cx);
     }
@@ -218,11 +236,10 @@ impl SessionRuntime {
         if self.memory_watch.reading {
             return;
         }
-        let Some(job) = self.memory_watch.queued.pop_front() else { return };
+        let Some(dir) = self.memory_watch.dir.clone() else { return };
+        let Some(calls) = self.memory_watch.queued.pop_front() else { return };
         self.memory_watch.reading = true;
-        let dir = self.memory_watch.dir.get_or_insert_with(|| baaz_core::memory::project_dir(std::path::Path::new(&self.workspace))).clone();
         let before = self.memory_watch.seen.clone();
-        let calls = job.unwrap_or_default();
         // Baaz's own memory tools log and draw themselves.
         let own_tool = calls.iter().any(|call| matches!(&call.kind, ToolKind::Mcp { tool, .. } if matches!(tool.rsplit("__").next().unwrap_or(tool), "memory_save" | "memory_edit")));
         // A Write or Edit of a note draws its own memory row (6.5), and on
@@ -236,7 +253,7 @@ impl SessionRuntime {
         let folder = dir.clone();
         let read = cx.background_spawn(async move {
             let after = baaz_core::memory::manifest(&folder);
-            let Some(before) = before.filter(|_| !calls.is_empty()) else { return (after, Vec::new()) };
+            let Some(before) = before else { return (after, Vec::new()) };
             let changes = baaz_core::memory::changed_notes(&before, &after);
             let recorded = if changes.is_empty() || own_tool { Vec::new() } else { baaz_core::memory::record_changes(&folder, &changes, &hooked) };
             (after, recorded)
@@ -422,9 +439,9 @@ impl SessionView {
 }
 
 impl SessionRuntime {
-    /// The opening view's child answered: take the session's real id (the
-    /// provisional one renames here and nowhere else in the view), then
-    /// the provider and its event stream, exactly once. A second attach —
+    /// The opening view's child answered: take the real id if the view
+    /// has yet to adopt it, remap the draft's pictures, and install the
+    /// provider and event stream exactly once. A second attach —
     /// or one on a view that never opened this way — hangs the child up
     /// instead, so no view ever gains a second writer. The caller runs
     /// `start_landed` next, which replays the queue.
@@ -442,22 +459,13 @@ impl SessionRuntime {
             provider.shutdown();
             return;
         }
-        if session_id != self.session_id {
-            for batch in &mut self.annotation_draft {
-                if let Some(path) = &mut batch.screenshot {
-                    if let Some((_, to)) = pictures.iter().find(|(from, _)| from == std::path::Path::new(path)) {
-                        *path = to.to_string_lossy().into_owned();
-                    }
+        self.rename_opening(&session_id, cx);
+        for batch in &mut self.annotation_draft {
+            if let Some(path) = &mut batch.screenshot {
+                if let Some((_, to)) = pictures.iter().find(|(from, _)| from == std::path::Path::new(path)) {
+                    *path = to.to_string_lossy().into_owned();
                 }
             }
-            self.session_id = session_id;
-            self.store.rename(&self.session_id);
-            // What the person sent while opening was recorded under the
-            // provisional id: the window's rename already moved it to the
-            // real one, beside anything recorded there, never dropped
-            // (`Harness::rekey_session`, `baaz_core::sessions::rekey_session`).
-            // The writer answers after that move, off the UI thread.
-            self.load_stored(cx);
         }
         let requested = self.opening_mode();
         self.install_lane(provider, events, cx);
@@ -465,6 +473,17 @@ impl SessionRuntime {
             lane.unreported_mode = requested;
         }
         cx.emit(RuntimeEvent::Changed);
+    }
+
+    /// Once the on-disk move is queued, switch the opening view's key too.
+    /// The snapshot queues behind the move and includes what was sent
+    /// under the provisional key.
+    pub(crate) fn rename_opening(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if session_id != self.session_id {
+            self.session_id = session_id.to_owned();
+            self.store.rename(session_id);
+            self.load_stored(cx);
+        }
     }
 
     /// Record the session in the fold, take the provider as the lane, and
@@ -1147,7 +1166,16 @@ impl SessionRuntime {
             }
             return;
         };
-        self.provider_call(cx, provider, command, then);
+        if let Some(baseline) = self.memory_watch.baseline.clone().filter(|_| matches!(
+            command, provider::Command::SubmitInput { .. } | provider::Command::SetGoal { paused: false, .. }
+        )) {
+            self.wire_future(cx, async move {
+                baseline.await;
+                provider.send(command)
+            }, then);
+        } else {
+            self.provider_call(cx, provider, command, then);
+        }
     }
 
     /// One place that surfaces a provider refusal: an `Unsupported` shows
@@ -1796,6 +1824,9 @@ impl SessionRuntime {
             bound = true;
         }
         if bound {
+            if self.restore.goals.is_some() {
+                self.restore.retired.insert(bubble.to_owned());
+            }
             crate::sent::bind_turn(&self.provider_id, &self.session_id, bubble, turn);
         }
     }

@@ -401,7 +401,6 @@ impl SessionRuntime {
                 crate::baaz_log!("branch: what the source was sent with was not copied ({why})");
             }
         });
-        self.display_overrides = None;
         // Read after the copies above: the writer runs them first.
         self.load_stored(cx);
         if self.handoff_divider.is_some() {

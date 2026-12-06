@@ -1386,9 +1386,9 @@ impl SessionRuntime {
     /// names the provider's turn. Clears the quotations and the batch; the
     /// caller clears the rest. The pictures' and pastes' files are named
     /// here and written off the UI thread, a moment after the bubble shows.
-    /// Answers the files named for this turn and the task writing them, so a
-    /// refused send can discard exactly those once they are written.
-    pub(super) fn record_sent(&mut self, text: &str, turn_id: &str, cx: &mut Context<Self>) -> (Vec<String>, Option<gpui::Task<()>>) {
+    /// File creation and row insertion share the database writer's queue.
+    /// Returns the owned paths a refused send may discard.
+    pub(super) fn record_sent(&mut self, text: &str, turn_id: &str, cx: &mut Context<Self>) -> Vec<String> {
         use aui_protocol::{Attachment, AttachmentKind, UploadState};
         let mut attachments = Vec::new();
         let mut writes: Vec<(std::path::PathBuf, SentBytes)> = Vec::new();
@@ -1442,29 +1442,61 @@ impl SessionRuntime {
             attachments.push(quote_attachment(quote));
         }
         self.failed_chips.clear();
-        let write = (!writes.is_empty()).then(|| {
-            cx.background_spawn(async move {
-                for (path, bytes) in writes {
-                    if let Err(error) = crate::sent::write_picture(&path, &bytes.decoded()) {
-                        crate::baaz_log!("sent: could not keep {}: {error}", path.display());
-                    }
-                }
-            })
-        });
         if attachments.is_empty() && batches.is_empty() {
-            return (created, write);
+            return created;
         }
         let mut batches = batches.into_iter();
         let item = crate::sent::SentItem { text: text.to_owned(), attachments, annotations: batches.next(), additional_annotations: batches.collect(), turn_id: turn_id.to_owned() };
-        crate::sent::append(&self.provider_id, &self.session_id, item.clone());
-        self.sent_items.push(item);
-        (created, write)
+        self.sent_items.push(item.clone());
+        if writes.is_empty() {
+            crate::sent::append(&self.provider_id, &self.session_id, item);
+        } else {
+            let (provider, session) = (self.provider_id.clone(), self.session_id.clone());
+            let all_paths = created.clone();
+            let reply = crate::db::queued_call(crate::db::path(), move |db| {
+                let mut item = item;
+                let mut failed = Vec::new();
+                let mut saved = Vec::new();
+                for (path, bytes) in writes {
+                    if let Err(error) = crate::sent::write_picture(&path, &bytes.decoded()) {
+                        crate::baaz_log!("sent: could not keep {}: {error}", path.display());
+                        failed.push(path.to_string_lossy().into_owned());
+                    } else {
+                        saved.push(path);
+                    }
+                }
+                clear_missing_paths(std::slice::from_mut(&mut item), &failed);
+                if let Err(error) = crate::db::attachments::append(&mut db.conn, &provider, &session, &item) {
+                    crate::baaz_log!("sent: could not record the turn's attachments: {error}");
+                    for path in saved {
+                        let _ = std::fs::remove_file(&path);
+                        failed.push(path.to_string_lossy().into_owned());
+                    }
+                }
+                failed
+            });
+            self.wire_call(cx, move || reply.wait().unwrap_or(all_paths), |rt, failed, cx| {
+                if !failed.is_empty() {
+                    clear_missing_paths(&mut rt.sent_items, &failed);
+                    cx.emit(RuntimeEvent::SentItemsChanged);
+                }
+            });
+        }
+        created
     }
 
     /// Whether an attachment is still being read and decoded, which is what
     /// keeps the send button down until it lands (finding `performance-14`).
     pub fn attachments_pending(&self) -> bool {
         self.images.iter().any(|image| image.pending)
+    }
+}
+
+fn clear_missing_paths(items: &mut [crate::sent::SentItem], missing: &[String]) {
+    for attachment in items.iter_mut().flat_map(|item| &mut item.attachments) {
+        if attachment.path.as_ref().is_some_and(|path| missing.contains(path)) {
+            attachment.path = None;
+        }
     }
 }
 

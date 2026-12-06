@@ -39,6 +39,21 @@ pub(super) struct UnreadSteer {
     pub(super) wire: String,
 }
 
+/// Commands and provider reports that need the restored goal, in arrival order.
+pub(super) enum GoalInput {
+    Command(String),
+    Status(String),
+    Progress(u64),
+}
+
+#[derive(Default)]
+pub(super) struct Restore {
+    generation: u64,
+    pub(super) goals: Option<Vec<GoalInput>>,
+    /// Ids that were rebound or refused after the database snapshot.
+    pub(super) retired: HashSet<String>,
+}
+
 /// One session's model and its provider lane. See the module doc.
 pub struct SessionRuntime {
     /// The session id this runtime follows.
@@ -421,7 +436,8 @@ pub struct SessionRuntime {
     /// `baaz.db` on first use. `None` until a provider submit records one
     /// or a replayed delta needs a lookup: the lazy load keeps sessions
     /// that never submit with a display text off the database entirely.
-    pub(super) display_overrides: Option<crate::db::turns::Displays>,
+    pub(super) display_overrides: crate::db::turns::Displays,
+    pub(super) restore: Restore,
     /// Submits whose bubble text waits for the provider's echo to name the
     /// user turn it is kept under: (model-visible text, bubble text).
     pub(super) pending_displays: Vec<(String, String)>,
@@ -455,6 +471,8 @@ pub enum RuntimeEvent {
     /// A turn changed in place (a streamed block, a card that settled): the
     /// view keeps the tail; its render cache finds what changed itself.
     EntryUpdated,
+    /// Persisted attachments changed independently of the folded turns.
+    SentItemsChanged,
     /// Turns left the transcript (a retracted bubble, a dropped card).
     EntriesRemoved,
     /// An approval was parked on the session's surface.
@@ -513,6 +531,7 @@ impl Drop for SessionRuntime {
 /// worktree's file) in it or a folder above it. Filesystem only, no git.
 /// The session's stored goal, when it should come back ([`baaz_core::db::goals::restorable`]).
 /// A fresh session id reads no row.
+#[cfg(feature = "probe")]
 pub(crate) fn restored_goal(session_id: &str) -> Option<baaz_core::goals::Goal> {
     let session_id = session_id.to_owned();
     baaz_core::db::read(baaz_core::db::path(), move |db| baaz_core::db::goals::restorable(&db.conn, &session_id))
@@ -657,68 +676,82 @@ impl SessionRuntime {
             handoff_divider: None,
             handoff_pack_full: None,
             handoff_pack_display: None,
-            display_overrides: None,
+            display_overrides: Default::default(),
+            restore: Default::default(),
             pending_displays: Vec::new(),
             tasks: Vec::new(),
         };
         this.load_stored(cx);
+        this.start_memory_watch(cx);
         this
     }
 
-    /// Read what the session keeps in `baaz.db` — what it sent with its
-    /// turns, its goal, its kept bubble texts — on the background executor,
-    /// and land it ([`Self::land_stored`]). What was sent meanwhile is kept.
+    /// Reserve the snapshot's place before subsequent sends, renames and
+    /// branch copies. Only the latest request can install its result.
     pub(super) fn load_stored(&mut self, cx: &mut Context<Self>) {
+        self.restore.generation += 1;
+        self.restore.retired.clear();
+        self.restore.goals.get_or_insert_with(Vec::new);
+        let generation = self.restore.generation;
+        let previous = self.sent_items.iter().map(|item| item.turn_id.clone()).collect();
         let (provider, session) = (self.provider_id.clone(), self.session_id.clone());
-        let kept_from = self.sent_items.len();
-        let read = cx.background_spawn(async move {
-            let sent = crate::sent::load(&provider, &session);
-            let goal = restored_goal(&session);
-            let displays = crate::db::read(crate::db::path(), move |db| crate::db::turns::displays(&db.conn, &provider, &session).unwrap_or_default()).unwrap_or_default();
+        let read = crate::db::queued_read(crate::db::path(), move |db| {
+            let sent = crate::db::attachments::load(&db.conn, &provider, &session).unwrap_or_default();
+            let goal = crate::db::goals::restorable(&db.conn, &session).unwrap_or_default();
+            let displays = crate::db::turns::displays(&db.conn, &provider, &session).unwrap_or_default();
             (sent, goal, displays)
         });
-        let session = self.session_id.clone();
-        cx.spawn(async move |this, cx| {
-            let stored = read.await;
-            let _ = this.update(cx, |rt, cx| rt.land_stored(&session, kept_from, stored, cx));
-        })
-        .detach();
+        self.wire_call(cx, move || read.wait().unwrap_or_default(), move |rt, stored, cx| {
+            if rt.restore.generation == generation {
+                rt.land_stored(previous, stored, cx);
+            }
+        });
     }
 
-    /// [`Self::load_stored`]'s read landed for `session`: the sent items
-    /// replace those held when it was asked (`kept_from` on are newer and
-    /// stay), a goal set meanwhile wins, and bubble texts kept meanwhile
-    /// stay beside the stored ones. A read for an id the runtime no longer
-    /// has (an opening's provisional id) is dropped.
     fn land_stored(
         &mut self,
-        session: &str,
-        kept_from: usize,
-        (sent, goal, displays): (Vec<crate::sent::SentItem>, Option<baaz_core::goals::Goal>, crate::db::turns::Displays),
+        previous: HashSet<String>,
+        (mut sent, goal, displays): (Vec<crate::sent::SentItem>, Option<baaz_core::goals::Goal>, crate::db::turns::Displays),
         cx: &mut Context<Self>,
     ) {
-        if session != self.session_id {
-            return;
-        }
-        let newer: Vec<crate::sent::SentItem> = self.sent_items.drain(kept_from.min(self.sent_items.len())..).collect();
-        self.sent_items = sent;
-        for item in newer {
-            if !self.sent_items.iter().any(|held| held.turn_id == item.turn_id) {
-                self.sent_items.push(item);
-            }
+        sent.retain(|item| !self.restore.retired.contains(&item.turn_id));
+        self.restore.retired.clear();
+        sent.extend(self.sent_items.iter().filter(|item| !previous.contains(&item.turn_id)).cloned());
+        if sent != self.sent_items {
+            self.sent_items = sent;
+            cx.emit(RuntimeEvent::SentItemsChanged);
         }
         if self.goal.is_none() {
             self.goal = goal;
         }
-        match self.display_overrides.as_mut() {
-            None => self.display_overrides = Some(displays),
-            Some(held) => {
-                for (turn, text) in displays.by_turn {
-                    held.by_turn.entry(turn).or_insert(text);
+        for (turn, shown) in displays.by_turn {
+            self.display_overrides.by_turn.entry(turn).or_insert(shown);
+        }
+        self.display_overrides.branch_inputs.extend(displays.branch_inputs);
+
+        // Replay may already have folded the expanded input. Update the
+        // existing turn in place, preserving its id, position and metadata.
+        let mut corrections = Vec::new();
+        if !self.display_overrides.by_turn.is_empty() || !self.display_overrides.branch_inputs.is_empty() {
+            for turn in self.session().into_iter().flat_map(|s| &s.turns) {
+                if let Turn::User { id, text, .. } = turn {
+                    if let Some(shown) = self.stored_display(id, text).filter(|shown| *shown != text) {
+                        let mut turn = turn.clone();
+                        if let Turn::User { text, .. } = &mut turn { text.clone_from(shown); }
+                        corrections.push(Delta::TurnReplaced { turn });
+                    }
                 }
-                for (turn, text) in displays.branch_inputs {
-                    held.branch_inputs.entry(turn).or_insert(text);
-                }
+            }
+        }
+        if !corrections.is_empty() {
+            let landed = self.store.apply_deltas(corrections);
+            self.announce_landed(&landed, cx);
+        }
+        for input in self.restore.goals.take().unwrap_or_default() {
+            match input {
+                GoalInput::Command(text) => self.send_with_goal(text, cx),
+                GoalInput::Status(status) => self.provider_goal_status(&status, cx),
+                GoalInput::Progress(tokens) => self.provider_goal_progress(tokens, cx),
             }
         }
         cx.emit(RuntimeEvent::Changed);
