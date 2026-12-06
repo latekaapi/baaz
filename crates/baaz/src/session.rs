@@ -942,6 +942,13 @@ struct Running {
 struct PendingOptimistic {
     id: String,
     text: String,
+    state: OptimisticState,
+}
+
+enum OptimisticState {
+    Sending,
+    Acknowledged,
+    StoppedBeforeAck,
 }
 
 /// docs/90 7.3: a message the person sent while a turn ran on a provider

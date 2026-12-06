@@ -375,7 +375,9 @@ impl SessionRuntime {
             }],
         );
         self.announce_landed(&landed, cx);
-        self.pending_optimistic.push(PendingOptimistic { id: optimistic_id.clone(), text: text.clone() });
+        self.pending_optimistic.push(PendingOptimistic {
+            id: optimistic_id.clone(), text: text.clone(), state: OptimisticState::Sending,
+        });
         // Only a plan skill's reply becomes a plan card: a native plan mode
         // presents its plan through the provider's own approval.
         let planning = self.asks_for_a_plan();
@@ -428,6 +430,12 @@ impl SessionRuntime {
         tail: bool,
         cx: &mut Context<Self>,
     ) {
+        let stopped = self.pending_optimistic.iter_mut().find(|pending| pending.id == optimistic_id).is_some_and(|pending| {
+            let stopped = matches!(pending.state, OptimisticState::StoppedBeforeAck);
+            pending.state = OptimisticState::Acknowledged;
+            stopped
+        });
+        let reclaim = stopped && !matches!(ack, provider::Ack::TurnAccepted { queued: true, .. });
         if let (true, provider::Ack::TurnAccepted { turn_id, queued: true }) = (planning, &ack) {
             self.plan_turns.insert(turn_id.clone());
         }
@@ -437,7 +445,7 @@ impl SessionRuntime {
             // and the turn's own echo replaces it when it starts.
             provider::Ack::TurnAccepted { turn_id, queued: true } if tail => {
                 self.submitting = false;
-                self.tail_queued.insert(turn_id, optimistic_id);
+                self.tail_queued.insert(turn_id, optimistic_id.clone());
             }
             // Queued behind the running turn: the queue strip shows it, not
             // a bubble — its user turn arrives when it starts.
@@ -482,6 +490,10 @@ impl SessionRuntime {
                 // it. The prompt stays sent, as before.
                 self.remove_optimistic_turn(&optimistic_id, cx);
             }
+        }
+        if reclaim && self.running.is_none() {
+            self.remove_optimistic_turn(&optimistic_id, cx);
+            self.restore_prompt(text, cx);
         }
         cx.emit(RuntimeEvent::Changed);
     }
@@ -812,34 +824,27 @@ impl SessionRuntime {
         });
     }
 
-    /// Settle a stop pressed before the provider's first event (X1b): the
-    /// optimistic turns come out, `submitting` drops, and the newest
-    /// pending words go back in the composer — retract semantics — so the
-    /// view ends settled whether the provider acked, errored, or later
-    /// emits nothing at all. A pack submit holds no pending turn, so its
-    /// pack text never lands in the composer; only `submitting` drops.
-    ///
-    /// Idempotent: a late echo that already consumed the queue leaves
-    /// nothing to do. And when the turn opened while the stop was in
-    /// flight (`running` is set), this is no longer an early stop — the
-    /// turn runs and settles normally, untouched here.
-    ///
-    /// Late-turn policy, picked and documented: a turn the provider starts
-    /// anyway after an early stop is SHOWN and settles normally. With the
-    /// pending queue drained, its echo folds as an ordinary user turn and
-    /// its start, blocks and finish drive `running` exactly as usual — so
-    /// it can never resurrect a stuck busy.
+    /// A Stop before the provider's first event idles the view. An
+    /// acknowledged submission can hand its words back now. A submission
+    /// still waiting for its ack lets that callback restore it, so a
+    /// refusal can return the whole draft exactly once.
     fn settle_early_stop(&mut self, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }
-        let pending = std::mem::take(&mut self.pending_optimistic);
-        for optimistic in &pending {
-            self.remove_optimistic_turn(&optimistic.id, cx);
-        }
         self.submitting = false;
-        if let Some(restored) = pending.into_iter().last().map(|stopped| stopped.text) {
-            self.restore_prompt(restored, cx);
+        let mut restored = None;
+        for mut pending in std::mem::take(&mut self.pending_optimistic) {
+            if matches!(pending.state, OptimisticState::Acknowledged) {
+                self.remove_optimistic_turn(&pending.id, cx);
+                restored = Some(pending.text);
+            } else {
+                pending.state = OptimisticState::StoppedBeforeAck;
+                self.pending_optimistic.push(pending);
+            }
+        }
+        if let Some(text) = restored {
+            self.restore_prompt(text, cx);
         }
         cx.emit(RuntimeEvent::Changed);
     }
