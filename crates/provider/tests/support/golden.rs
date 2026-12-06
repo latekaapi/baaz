@@ -203,63 +203,6 @@ impl Recorder {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const OLD_KIND: &str = "claude-child-exited";
-    const TITLE: &str = "Claude Code stopped unexpectedly";
-
-    fn legacy_card() -> Block {
-        Block::Generic { kind: OLD_KIND.into(), status: "error".into(), text: "process exited".into() }
-    }
-
-    fn typed_card(detail: &str) -> Block {
-        Block::Error { title: TITLE.into(), detail: detail.into(), retryable: false }
-    }
-
-    fn recorder_with_turn() -> Recorder {
-        let mut recorder = Recorder::new(Provider::Claude, Mask::Replay);
-        recorder.apply("session", vec![Delta::TurnStarted {
-            turn: Turn::Assistant {
-                id: "turn".into(), blocks: Vec::new(), meta: Default::default(), timestamp: None,
-            },
-        }]);
-        recorder
-    }
-
-    #[test]
-    #[should_panic(expected = "emits claude-child-exited")]
-    fn golden_child_exit_rejects_an_overwritten_legacy_card() {
-        let mut recorder = recorder_with_turn();
-        recorder.child_exit(1, "session", vec![
-            Delta::BlockAdded { turn_id: "turn".into(), block: typed_card("process exited") },
-            Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: legacy_card() },
-            Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: typed_card("process exited") },
-        ]);
-    }
-
-    #[test]
-    #[should_panic(expected = "emits claude-child-exited")]
-    fn golden_child_exit_rejects_a_legacy_card_in_an_ordinary_step() {
-        let mut recorder = recorder_with_turn();
-        recorder.apply("session", vec![Delta::BlockAdded { turn_id: "turn".into(), block: legacy_card() }]);
-    }
-
-    #[test]
-    fn golden_child_exit_pins_intermediate_emitted_deltas() {
-        let hashes = |detail| {
-            let mut recorder = recorder_with_turn();
-            recorder.child_exit(1, "session", vec![
-                Delta::BlockAdded { turn_id: "turn".into(), block: typed_card(detail) },
-                Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: typed_card("process exited") },
-            ]);
-            recorder.abandon
-        };
-        assert_ne!(hashes("first detail"), hashes("other detail"));
-    }
-}
-
 fn apply_to(sessions: &mut BTreeMap<String, Session>, provider: Provider, session_id: &str, deltas: Vec<Delta>) {
     let session =
         sessions.entry(session_id.to_owned()).or_insert_with(|| Session::new(session_id, provider, "", ""));
@@ -318,4 +261,61 @@ pub fn fixtures(dir: &Path) -> Vec<PathBuf> {
 pub fn golden_path(golden_dir: &Path, fixture: &Path) -> PathBuf {
     let stem = fixture.file_stem().expect("named fixture").to_string_lossy().into_owned();
     golden_dir.join(format!("{stem}.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD_KIND: &str = "claude-child-exited";
+    const TITLE: &str = "Claude Code stopped unexpectedly";
+
+    fn legacy_card() -> Block {
+        Block::Generic { kind: OLD_KIND.into(), status: "error".into(), text: "process exited".into() }
+    }
+
+    fn typed_card(detail: &str) -> Block {
+        Block::Error { title: TITLE.into(), detail: detail.into(), retryable: false }
+    }
+
+    fn recorder_with_turn() -> Recorder {
+        let mut recorder = Recorder::new(Provider::Claude, Mask::Replay);
+        recorder.apply("session", vec![Delta::TurnStarted {
+            turn: Turn::Assistant {
+                id: "turn".into(), blocks: Vec::new(), meta: Default::default(), timestamp: None,
+            },
+        }]);
+        recorder
+    }
+
+    #[test]
+    #[should_panic(expected = "emits claude-child-exited")]
+    fn golden_child_exit_rejects_an_overwritten_legacy_card() {
+        let mut recorder = recorder_with_turn();
+        recorder.child_exit(1, "session", vec![
+            Delta::BlockAdded { turn_id: "turn".into(), block: typed_card("process exited") },
+            Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: legacy_card() },
+            Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: typed_card("process exited") },
+        ]);
+    }
+
+    #[test]
+    #[should_panic(expected = "emits claude-child-exited")]
+    fn golden_child_exit_rejects_a_legacy_card_in_an_ordinary_step() {
+        let mut recorder = recorder_with_turn();
+        recorder.apply("session", vec![Delta::BlockAdded { turn_id: "turn".into(), block: legacy_card() }]);
+    }
+
+    #[test]
+    fn golden_child_exit_pins_intermediate_emitted_deltas() {
+        let hashes = |detail| {
+            let mut recorder = recorder_with_turn();
+            recorder.child_exit(1, "session", vec![
+                Delta::BlockAdded { turn_id: "turn".into(), block: typed_card(detail) },
+                Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: typed_card("process exited") },
+            ]);
+            recorder.abandon
+        };
+        assert_ne!(hashes("first detail"), hashes("other detail"));
+    }
 }
