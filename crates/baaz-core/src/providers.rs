@@ -610,7 +610,8 @@ impl Registry {
     fn open_through_factory(&self, id: ProviderId, acp: AcpSelection<'_>) -> Result<Provider, ProviderError> {
         let state_dir = crate::store::support_dir();
         let (program, configured_agent) = if id == ProviderId::Acp {
-            let agent = select_acp(crate::runtime::acp_agents(), &state_dir, acp)?;
+            let catalog = crate::runtime::acp_agents();
+            let agent = select_acp(catalog, &state_dir, acp)?;
             let program = agent.resolve().map_err(|reason| ProviderError::launch_refusal(
                 provider::RefusalHint::NotInstalled, "The agent's command is missing", reason,
             ))?;
@@ -618,7 +619,8 @@ impl Registry {
             if !crate::skills::is_stand_in(&program.to_string_lossy()) {
                 return Err(ProviderError::Unavailable { reason: "Tests require a stand-in agent".into() });
             }
-            let configured = provider::registry::ConfiguredAgent { id: agent.id().to_owned(), args: agent.args, env: agent.env };
+            let state = catalog.map(|catalog| catalog.state_for(&agent)).unwrap_or_default();
+            let configured = provider::registry::ConfiguredAgent { id: agent.id().to_owned(), args: agent.args, env: agent.env, state };
             (Some(program), Some(configured))
         } else {
             (resolve_program(id), None)

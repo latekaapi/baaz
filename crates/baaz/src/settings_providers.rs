@@ -483,8 +483,8 @@ impl SettingsPage {
     /// "Add an MCP server" and each one's Edit and Remove (docs/90 4.6,
     /// [`crate::settings_mcp`]); then one section per provider in the one
     /// provider order, titled by its own name — its "Use my own MCP
-    /// servers" switch (when it has one), Baaz's `baaz` server (every
-    /// session carries it), whether its sessions get the added servers
+    /// servers" switch (when it has one), the built-in bridge when passed,
+    /// whether its sessions get the added servers
     /// (rule 13, while any are added), then each server and plugin its
     /// config files name, read-only, with whether a new session loads it.
     /// The note says which files were read and what loads that no file
@@ -505,6 +505,22 @@ impl SettingsPage {
         let mut page = v_flex().w_full().gap(px(crate::settings::SETTINGS_SECTION_GAP)).child(self.added_mcp_section(cx));
         let any_added = !self.mcp_added.servers.is_empty();
         for (id, listing) in self.mcp.clone() {
+            if id == ProviderId::Acp {
+                if let Some(catalog) = crate::runtime::acp_agents() {
+                    for (agent, state) in catalog.statuses() {
+                        let Some(given) = state.bridge_given else { continue };
+                        let row = if given {
+                            settings_row(BAAZ_MCP_SERVER)
+                                .description("Baaz's terminal, browser, and pane tools.")
+                                .control(state_word(format!("{}-baaz", agent.id()), "Passed", "Built-in tools passed to the agent".into(), cx))
+                        } else {
+                            settings_row("No servers passed")
+                        };
+                        page = page.child(aui::data::section(agent.name).rows(vec![row.into_any_element()]));
+                    }
+                }
+                continue;
+            }
             let mut rows = Vec::new();
             if own_mcp_providers().contains(&id) {
                 rows.push(self.use_own_mcp_row(id, cx));

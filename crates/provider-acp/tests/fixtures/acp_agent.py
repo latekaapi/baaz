@@ -16,7 +16,8 @@ Each spawn takes the next `--plan` (the last one repeats), counted in
   request (a permission) is on the wire, never answering it;
 * `crash-at-start` — the same at the first update after a prompt;
 * `die` — write stderr and exit 1 before reading anything;
-* `silent-initialize` — read and log initialize without answering it.
+* `silent-initialize` — read and log initialize without answering it;
+* `bridge-call` — use the session's stdio MCP server to list its terminals.
 
 A recording is a script of envelopes, `{"_dir": "client->agent" |
 "agent->client", "frame": ...}`, plus `{"_dir": "agent->client", "exit": 1,
@@ -37,6 +38,7 @@ Every client frame is appended to `DIR/frames.log` as `<spawn> <json>`.
 import json
 import os
 import queue
+import subprocess
 import sys
 import threading
 
@@ -139,6 +141,7 @@ class Play:
         self.cursor = 0
         self.session = None
         self.cwd = None
+        self.servers = []
         # Recorded request id -> the live id its answer goes out under.
         self.live_ids = {}
         self.prompted = False
@@ -174,6 +177,9 @@ class Play:
         method = frame["method"]
         if method in {"session/new", "session/load"}:
             self.cwd = frame["params"]["cwd"]
+            self.servers = frame["params"].get("mcpServers", [])
+        if method == "session/prompt" and self.mode == "bridge-call":
+            self.call_bridge()
         if method == "initialize" and self.mode == "silent-initialize":
             return
         at = self.find(method)
@@ -189,6 +195,24 @@ class Play:
         if method == "session/prompt":
             self.prompted = True
         self.play_on()
+
+    def call_bridge(self):
+        [server] = self.servers
+        env = dict(os.environ, **{pair["name"]: pair["value"] for pair in server["env"]})
+        frames = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                        "clientInfo": {"name": "stand-in", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+             "params": {"name": "terminal_list", "arguments": {}}},
+        ]
+        answer = subprocess.run([server["command"], *server["args"]], env=env, text=True,
+                                input="".join(json.dumps(frame) + "\n" for frame in frames),
+                                stdout=subprocess.PIPE, check=True, timeout=10)
+        replies = [json.loads(line) for line in answer.stdout.splitlines()]
+        result = next(reply for reply in replies if reply["id"] == 2)
+        assert "error" not in result and not result["result"].get("isError"), result
 
     def play_on(self):
         """Play the agent's frames until the next recorded client frame."""

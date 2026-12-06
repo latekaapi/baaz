@@ -21,6 +21,10 @@ fn unavailable(reason: &str) -> CapabilityState {
 /// The capability set for an agent that answered `handshake` (`None`:
 /// none has yet).
 pub fn capabilities(handshake: Option<&AgentHandshake>) -> CapabilitySet {
+    capabilities_with_bridge(handshake, false)
+}
+
+pub(crate) fn capabilities_with_bridge(handshake: Option<&AgentHandshake>, relay: bool) -> CapabilitySet {
     let image = match handshake {
         Some(handshake) if handshake.image => CapabilityState::Native,
         Some(_) => unavailable("the agent's handshake offers no image prompts"),
@@ -56,9 +60,12 @@ pub fn capabilities(handshake: Option<&AgentHandshake>) -> CapabilitySet {
             },
         ),
         (Capability::Account, unavailable("the agent signs in on its own; Baaz does not drive its sign-in")),
-        // Baaz's terminal relay rides `mcpServers` on every session; no
-        // agent has been seen calling it.
-        (Capability::ClientTools, CapabilityState::Unverified),
+        (Capability::ClientTools, match handshake {
+            Some(agent) if !agent.stdio_mcp => unavailable("this agent declines stdio MCP servers"),
+            Some(_) if relay => CapabilityState::Native,
+            Some(_) => unavailable("this connection has no tools relay"),
+            None => CapabilityState::Unverified,
+        }),
         // `agent_thought_chunk` folds into thinking blocks.
         (Capability::ReasoningTraces, CapabilityState::Native),
         (Capability::SubagentTurns, CapabilityState::Unverified),
@@ -71,7 +78,7 @@ mod tests {
     use super::*;
 
     fn handshake(image: bool) -> AgentHandshake {
-        AgentHandshake { protocol_version: 1, name: None, version: None, load_session: true, image, auth_methods: Vec::new() }
+        AgentHandshake { protocol_version: 1, name: None, version: None, load_session: true, image, stdio_mcp: true, auth_methods: Vec::new() }
     }
 
     #[test]

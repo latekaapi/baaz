@@ -26,8 +26,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     sign_out_note: "The agent signs in and out on its own; Baaz cannot sign it out.",
     sign_out_args: None,
     own_mcp_note: None,
-    // No config file of its own names MCP servers: Settings › MCP lists
-    // only Baaz's `baaz` server for it.
+    // Settings reads the configured agent’s negotiated servers from its row state.
     mcp_listing: None,
     utility_models: &[],
     modes: &MODES,
@@ -70,7 +69,8 @@ impl ProviderFactory for AcpFactory {
         };
         let program = spawn.program.as_ref().ok_or_else(|| ProviderError::Unavailable { reason: "The agent's command could not be found.".into() })?;
         let adapter = AcpAdapter::new(&program.to_string_lossy(), &configured.args)
-            .configured(configured.id.clone(), configured.env.clone());
+            .configured(configured.id.clone(), configured.env.clone())
+            .with_configured_state(configured.state.clone());
         if let Some(relay) = spawn.mcp_servers.first() {
             adapter.set_terminal_relay(relay.clone());
         }

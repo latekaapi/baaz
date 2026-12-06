@@ -1,7 +1,10 @@
 //! The configured ACP agents in the state database, in the person's order.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+
+use provider::registry::ConfiguredAgentState;
 
 use serde::{Deserialize, Serialize};
 
@@ -31,10 +34,13 @@ impl Agent {
     }
 }
 
+type AgentState = Arc<Mutex<ConfiguredAgentState>>;
+
 #[derive(Clone)]
 pub struct Catalog {
     path: PathBuf,
     agents: Arc<RwLock<Vec<Agent>>>,
+    states: Arc<Mutex<HashMap<String, (Agent, AgentState)>>>,
 }
 
 impl std::fmt::Debug for Catalog {
@@ -45,7 +51,7 @@ impl std::fmt::Debug for Catalog {
 
 impl Catalog {
     pub(crate) fn new(path: PathBuf) -> Self {
-        Self { path, agents: Default::default() }
+        Self { path, agents: Default::default(), states: Default::default() }
     }
 
     /// Load after state preparation and before the first provider list is drawn.
@@ -74,6 +80,27 @@ impl Catalog {
         }.cloned()
     }
 
+    pub(crate) fn state_for(&self, agent: &Agent) -> AgentState {
+        let agents = self.agents.read().unwrap_or_else(|error| error.into_inner());
+        if !agents.iter().any(|current| current == agent) {
+            return AgentState::default();
+        }
+        let mut states = self.states.lock().unwrap_or_else(|error| error.into_inner());
+        let entry = states.entry(agent.id.clone()).or_insert_with(|| (agent.clone(), AgentState::default()));
+        if entry.0 != *agent {
+            *entry = (agent.clone(), AgentState::default());
+        }
+        entry.1.clone()
+    }
+
+    /// The current row state for each configured agent, in Settings order.
+    pub fn statuses(&self) -> Vec<(Agent, ConfiguredAgentState)> {
+        self.list().into_iter().map(|agent| {
+            let state = self.state_for(&agent).lock().unwrap_or_else(|error| error.into_inner()).clone();
+            (agent, state)
+        }).collect()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.agents.read().unwrap_or_else(|error| error.into_inner()).is_empty()
     }
@@ -84,12 +111,16 @@ impl Catalog {
         &self, change: impl FnOnce(&mut Vec<Agent>) + Send + 'static,
     ) -> crate::db::Reply<Result<(), String>> {
         let agents = self.agents.clone();
+        let states = self.states.clone();
         crate::db::queued_call(self.path.clone(), move |db| {
             let mut saved = read(&db.conn)?;
             change(&mut saved);
             validate(&mut saved)?;
             write(&mut db.conn, &saved).map_err(|error| error.to_string())?;
-            *agents.write().unwrap_or_else(|error| error.into_inner()) = saved;
+            let mut agents = agents.write().unwrap_or_else(|error| error.into_inner());
+            states.lock().unwrap_or_else(|error| error.into_inner())
+                .retain(|id, (old, _)| saved.iter().any(|agent| &agent.id == id && agent == old));
+            *agents = saved;
             Ok(())
         })
     }

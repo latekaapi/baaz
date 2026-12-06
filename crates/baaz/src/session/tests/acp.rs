@@ -31,6 +31,7 @@ fn connect(id: &str, supports_load: bool) -> Provider {
     spawn.program = Some("/usr/bin/env".into());
     spawn.configured_agent = Some(provider::registry::ConfiguredAgent {
         id: id.into(),
+        state: Default::default(),
         args: ["python3", "-c", SCRIPT, "keep this argument together"].map(str::to_owned).into(),
         env: vec![("STAND_IN_LOAD".into(), if supports_load { "yes" } else { "no" }.into())],
     });

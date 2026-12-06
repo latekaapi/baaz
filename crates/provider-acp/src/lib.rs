@@ -84,6 +84,7 @@ pub struct AcpAdapter {
     program: String,
     args: Vec<String>,
     configured_agent: Option<String>,
+    configured_state: Arc<Mutex<provider::registry::ConfiguredAgentState>>,
     configured_env: Vec<(String, String)>,
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
@@ -110,6 +111,7 @@ impl AcpAdapter {
             program: program.to_owned(),
             args: args.to_vec(),
             configured_agent: None,
+            configured_state: Default::default(),
             configured_env: Vec::new(),
             tx,
             rx,
@@ -133,8 +135,12 @@ impl AcpAdapter {
         self
     }
 
-    /// Give every session the terminal relay's bridge as a stdio MCP
-    /// server.
+    pub(crate) fn with_configured_state(mut self, state: Arc<Mutex<provider::registry::ConfiguredAgentState>>) -> Self {
+        self.configured_state = state;
+        self
+    }
+
+    /// Give sessions that accept stdio MCP the terminal relay's bridge.
     pub fn set_terminal_relay(&self, relay: McpServer) {
         *self.relay.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(relay);
     }
@@ -155,6 +161,9 @@ impl AcpAdapter {
     /// The MCP servers a session gets: the terminal relay's bridge, its
     /// `--session` naming `bridge_session`.
     fn servers(&self, bridge_session: &str) -> Vec<wire::StdioServer> {
+        if !self.handshake().is_some_and(|handshake| handshake.stdio_mcp) {
+            return Vec::new();
+        }
         let relay = self.relay.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         relay
             .map(|relay| wire::StdioServer {
@@ -171,6 +180,10 @@ impl AcpAdapter {
             })
             .into_iter()
             .collect()
+    }
+
+    fn note_bridge(&self, servers: &[wire::StdioServer]) {
+        self.configured_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).bridge_given = Some(!servers.is_empty());
     }
 
     /// The child's last stderr line, for a failure's reason.
@@ -242,14 +255,17 @@ impl AcpAdapter {
             let wire_id = lock(&self.shared).wire.clone().unwrap_or_else(|| place.session.clone());
             if handshake.load_session {
                 lock(&self.shared).muted = true;
-                let params = wire::session_load_params(&wire_id, &place.cwd, &self.servers(&place.session));
+                let servers = self.servers(&place.session);
+                let params = wire::session_load_params(&wire_id, &place.cwd, &servers);
                 let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
                 let mut shared = lock(&self.shared);
                 shared.muted = false;
                 let result = loaded.map_err(|error| ProviderError::Unavailable { reason: format!("the agent could not re-open the session: {error}") })?;
                 shared.modes = wire::session_modes(&result);
+                self.note_bridge(&servers);
             } else {
-                let params = wire::session_new_params(&place.cwd, &self.servers(&place.session));
+                let servers = self.servers(&place.session);
+                let params = wire::session_new_params(&place.cwd, &servers);
                 lock(&self.shared).opening = Some(child::Opening::Rewire);
                 let opened = self.with_child(|running| running.request(wire::SESSION_NEW, params, SESSION_TIMEOUT));
                 lock(&self.shared).opening = None;
@@ -258,6 +274,7 @@ impl AcpAdapter {
                     .and_then(|result| result.get("sessionId").and_then(Value::as_str).map(str::to_owned))
                     .ok_or_else(|| ProviderError::Unavailable { reason: "the restarted agent opened no session".into() })?;
                 lock(&self.shared).wire = Some(fresh);
+                self.note_bridge(&servers);
                 let _ = self.tx.send(ProviderEvent::Notice {
                     session_id: place.session.clone(),
                     text: "The agent restarted without the earlier turns: it cannot re-open a stored conversation.".into(),
@@ -297,7 +314,8 @@ impl AcpAdapter {
             .map(str::to_owned)
             .or_else(|| std::env::var("HOME").ok())
             .unwrap_or_else(|| "/".into());
-        let params = wire::session_new_params(&cwd, &self.servers(request_id));
+        let servers = self.servers(request_id);
+        let params = wire::session_new_params(&cwd, &servers);
         // The pump adopts the session as its answer passes
         // ([`child::Opening`]): the agent may speak for it first.
         let workspace = workspace.and_then(files::Workspace::new);
@@ -325,6 +343,7 @@ impl AcpAdapter {
             }
         }
         *self.place.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Place { session: session.clone(), cwd: cwd.clone() });
+        self.note_bridge(&servers);
         Ok(Ack::Session { session_id: session, title: None })
     }
 
@@ -382,7 +401,8 @@ impl AcpAdapter {
             shared.parked.clear();
         }
         *self.place.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Place { session: session_id.to_owned(), cwd: cwd.clone() });
-        let params = wire::session_load_params(&wire_id, &cwd, &self.servers(session_id));
+        let servers = self.servers(session_id);
+        let params = wire::session_load_params(&wire_id, &cwd, &servers);
         let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
         let mut shared = lock(&self.shared);
         shared.modes = loaded.as_ref().ok().and_then(wire::session_modes);
@@ -390,6 +410,7 @@ impl AcpAdapter {
         child::emit_deltas(&mut shared, &self.tx);
         drop(shared);
         loaded.map_err(|error| ProviderError::Unavailable { reason: format!("the agent could not re-open the session: {error}") })?;
+        self.note_bridge(&servers);
         Ok(Ack::Session { session_id: session_id.to_owned(), title: None })
     }
 
@@ -546,7 +567,8 @@ impl ProviderAdapter for AcpAdapter {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        caps::capabilities(self.handshake().as_ref())
+        let relay = self.relay.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some();
+        caps::capabilities_with_bridge(self.handshake().as_ref(), relay)
     }
 
     fn session_modes(&self) -> Option<provider::SessionModes> {
@@ -673,12 +695,12 @@ impl Drop for AcpAdapter {
 mod bridge_tests {
     use super::*;
 
-    /// docs/85 13.7: an ACP session gets Baaz's bridge like every other
-    /// provider — `session/new` and `session/load` carry it as a stdio MCP
-    /// server with the session's own token (10.0); with no relay set, none.
+    /// On supported sessions, both open paths carry the bridge's token.
     #[test]
-    fn every_acp_session_carries_the_bridge_with_its_token() {
+    fn stdio_mcp_sessions_carry_the_bridge_with_its_token() {
         let adapter = AcpAdapter::new("agent", &[]);
+        let handshake = AgentHandshake::decode(&serde_json::json!({"protocolVersion": 1})).unwrap();
+        *adapter.handshake.lock().unwrap() = Some(handshake);
         assert!(adapter.servers("s-1").is_empty(), "no relay, no bridge");
         adapter.set_terminal_relay(McpServer { command: "/bin/mcp-bridge".into(), socket: "/tmp/baaz.sock".into() });
         let new = wire::session_new_params("/repo", &adapter.servers("s-1"));

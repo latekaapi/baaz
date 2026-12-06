@@ -225,6 +225,9 @@ pub struct AgentHandshake {
     pub load_session: bool,
     /// It takes image content in a prompt.
     pub image: bool,
+    /// Stdio MCP is required in v1. An explicit transport opt-out is
+    /// honored for agents that cannot accept it.
+    pub stdio_mcp: bool,
     /// The sign-in methods it offers, by name: non-empty when it can
     /// refuse a session until it is signed in.
     pub auth_methods: Vec<String>,
@@ -250,6 +253,8 @@ impl AgentHandshake {
                 .and_then(|prompt| prompt.get("image"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            stdio_mcp: capabilities.get("mcpCapabilities")
+                .and_then(|mcp| mcp.get("stdio")).and_then(Value::as_bool).unwrap_or(true),
             auth_methods: result
                 .get("authMethods")
                 .and_then(Value::as_array)

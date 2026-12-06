@@ -426,6 +426,29 @@ fn protocol_fixture(name: &str) -> String {
 }
 
 #[test]
+fn contract_no_stdio_opens_without_the_bridge_and_the_tool_capability_is_hidden() {
+    let (dir, program) = stand_in("no-stdio", &[&protocol_fixture("no-stdio.jsonl")]);
+    let adapter = AcpAdapter::new(&program.to_string_lossy(), &[]);
+    adapter.set_terminal_relay(provider::McpServer { command: "/test/bridge".into(), socket: dir.join("relay") });
+    let mut provider = Provider::new(adapter);
+    provider.connect(&ConnectInfo::new("baaz", "0.0.0-test")).expect("initialize succeeds");
+    provider.send(open_command(&dir, "without-bridge")).expect("session/new succeeds");
+    let frames = std::fs::read_to_string(dir.join("state/frames.log")).expect("agent logged its parameters");
+    let state = provider.capabilities().state(Capability::ClientTools).clone();
+    provider.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(frames.contains(r#""mcpServers": []"#), "{frames}");
+    assert!(matches!(state, CapabilityState::Unavailable { .. }), "{state:?}");
+}
+
+fn open_command(dir: &std::path::Path, request_id: &str) -> Command {
+    Command::OpenSession {
+        request_id: request_id.to_owned(), workspace: Some(dir.to_string_lossy().into_owned()),
+        model: None, model_provider: None, mode: None, env: Vec::new(),
+    }
+}
+
+#[test]
 fn contract_initialize_rejects_a_version_mismatch_and_times_out_when_silent() {
     let (dir, program) = stand_in("version", &[&protocol_fixture("version-mismatch.jsonl")]);
     let mut provider = Provider::new(AcpAdapter::new(&program.to_string_lossy(), &[]));

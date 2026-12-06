@@ -13,6 +13,10 @@ aui-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+provider = { workspace = true }
+provider-acp = { workspace = true }
+
 [[bin]]
 name = "mcp-bridge"
 path = "src/main.rs"

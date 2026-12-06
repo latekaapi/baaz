@@ -512,6 +512,14 @@ pub struct McpServer {
     pub socket: PathBuf,
 }
 
+/// Runtime facts for one configured agent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConfiguredAgentState {
+    /// Whether the last opened session received the built-in MCP bridge.
+    /// Unknown until the agent opens a session.
+    pub bridge_given: Option<bool>,
+}
+
 /// Data supplied to a factory for an agent that the person configured.
 #[derive(Clone)]
 pub struct ConfiguredAgent {
@@ -521,6 +529,8 @@ pub struct ConfiguredAgent {
     pub args: Vec<String>,
     /// The extra environment pairs to give the agent.
     pub env: Vec<(String, String)>,
+    /// Shared by connections made from this configuration and its Settings row.
+    pub state: std::sync::Arc<std::sync::Mutex<ConfiguredAgentState>>,
 }
 
 impl std::fmt::Debug for ConfiguredAgent {
