@@ -10,10 +10,11 @@
 //! * `steps`: `<line>:<hash>` after every input line that changed a
 //!   session — so the live rendering, not only the end state, is pinned;
 //! * `abandon`: `<line>:<hash>` of the sessions after the child is lost at
-//!   that line (the adapter's child-loss settlement, run on a copy).
+//!   that line (the adapter's child-loss settlement, run on a copy). Claude
+//!   and Codex also record the hash of the emitted error-card deltas.
 //!
-//! Wall-clock readings are not reproducible, so [`Mask`] scrubs the fields
-//! that carry them before anything is hashed or written. Regenerate with
+//! Wall-clock readings are not reproducible, so [`Mask`] scrubs those
+//! fields from sessions before they are hashed or written. Regenerate with
 //! `UPDATE_GOLDEN=1` — only as a deliberate, named step.
 
 #![allow(dead_code)]
@@ -21,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use aui_protocol::{Delta, Provider, Session};
+use aui_protocol::{Block, Delta, Provider, Session, ToolBody, Turn};
 use serde_json::Value;
 
 /// How wall-clock fields are scrubbed before hashing.
@@ -134,24 +135,24 @@ impl Recorder {
         self.abandon.push(format!("{line}:{hash:016x}"));
     }
 
-    /// These historical child-loss hashes predate typed errors. Encode the
-    /// exact replacement back into the snapshot's schema, preserving the
-    /// detail byte for byte. A changed title, retry flag or other block
-    /// remains different, and emitting the old wire kind is an error.
-    pub fn child_exit(&mut self, line: usize, session: &str, mut deltas: Vec<Delta>, title: &str, old_kind: &str) {
-        use aui_protocol::Block;
-        for delta in &mut deltas {
-            if let Delta::BlockAdded { block, .. } = delta {
-                match block {
-                    Block::Error { title: actual, detail, retryable: false } if actual == title => {
-                        *block = Block::Generic { kind: old_kind.into(), status: "error".into(), text: std::mem::take(detail) };
-                    }
-                    Block::Generic { kind, .. } if kind == old_kind => panic!("child loss still emits {old_kind}"),
-                    _ => {}
-                }
-            }
-        }
-        self.abandon(line, vec![(session.to_owned(), deltas)]);
+    /// Record the emitted error cards as well as the resulting session. An
+    /// overwritten error still changes the hash of the emitted deltas.
+    pub fn child_exit(&mut self, line: usize, session: &str, deltas: Vec<Delta>) {
+        let emitted: Vec<_> = deltas.iter().filter(|delta| {
+            matches!(delta, Delta::BlockAdded { block: Block::Error { .. }, .. }
+                | Delta::BlockUpdated { block: Block::Error { .. }, .. })
+        }).collect();
+        let emitted_hash = (!emitted.is_empty()).then(|| {
+            fnv(&serde_json::to_vec(&emitted).expect("error deltas serialise"))
+        });
+        let mut sessions = self.sessions.clone();
+        apply_to(&mut sessions, self.provider, session, deltas);
+        let session_hash = self.hash_of(&sessions);
+        let entry = match emitted_hash {
+            Some(hash) => format!("{line}:{session_hash:016x}:{hash:016x}"),
+            None => format!("{line}:{session_hash:016x}"),
+        };
+        self.abandon.push(entry);
     }
 
     /// Compare against (or with `UPDATE_GOLDEN` set, write) the golden at
@@ -205,7 +206,6 @@ impl Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aui_protocol::Block;
 
     const OLD_KIND: &str = "claude-child-exited";
     const TITLE: &str = "Claude Code stopped unexpectedly";
@@ -218,32 +218,42 @@ mod tests {
         Block::Error { title: TITLE.into(), detail: detail.into(), retryable: false }
     }
 
+    fn recorder_with_turn() -> Recorder {
+        let mut recorder = Recorder::new(Provider::Claude, Mask::Replay);
+        recorder.apply("session", vec![Delta::TurnStarted {
+            turn: Turn::Assistant {
+                id: "turn".into(), blocks: Vec::new(), meta: Default::default(), timestamp: None,
+            },
+        }]);
+        recorder
+    }
+
     #[test]
     #[should_panic(expected = "emits claude-child-exited")]
     fn golden_child_exit_rejects_an_overwritten_legacy_card() {
-        let mut recorder = Recorder::new(Provider::Claude, Mask::Replay);
+        let mut recorder = recorder_with_turn();
         recorder.child_exit(1, "session", vec![
             Delta::BlockAdded { turn_id: "turn".into(), block: typed_card("process exited") },
             Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: legacy_card() },
             Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: typed_card("process exited") },
-        ], TITLE, OLD_KIND);
+        ]);
     }
 
     #[test]
     #[should_panic(expected = "emits claude-child-exited")]
     fn golden_child_exit_rejects_a_legacy_card_in_an_ordinary_step() {
-        let mut recorder = Recorder::new(Provider::Claude, Mask::Replay);
+        let mut recorder = recorder_with_turn();
         recorder.apply("session", vec![Delta::BlockAdded { turn_id: "turn".into(), block: legacy_card() }]);
     }
 
     #[test]
     fn golden_child_exit_pins_intermediate_emitted_deltas() {
         let hashes = |detail| {
-            let mut recorder = Recorder::new(Provider::Claude, Mask::Replay);
+            let mut recorder = recorder_with_turn();
             recorder.child_exit(1, "session", vec![
                 Delta::BlockAdded { turn_id: "turn".into(), block: typed_card(detail) },
                 Delta::BlockUpdated { turn_id: "turn".into(), block_index: 0, block: typed_card("process exited") },
-            ], TITLE, OLD_KIND);
+            ]);
             recorder.abandon
         };
         assert_ne!(hashes("first detail"), hashes("other detail"));
@@ -254,7 +264,32 @@ fn apply_to(sessions: &mut BTreeMap<String, Session>, provider: Provider, sessio
     let session =
         sessions.entry(session_id.to_owned()).or_insert_with(|| Session::new(session_id, provider, "", ""));
     for delta in deltas {
+        match &delta {
+            Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => reject_retired_child_card(block),
+            Delta::TurnStarted { turn } | Delta::TurnReplaced { turn } => {
+                turn.blocks().iter().for_each(reject_retired_child_card);
+            }
+            _ => {}
+        }
         session.apply(delta);
+    }
+}
+
+fn reject_retired_child_card(block: &Block) {
+    fn check_body(body: &ToolBody) {
+        if let ToolBody::SubAgent { turns } = body {
+            turns.iter().flat_map(Turn::blocks).for_each(reject_retired_child_card);
+        }
+    }
+
+    match block {
+        Block::Generic { kind, .. } => assert!(
+            !matches!(kind.as_str(), "claude-child-exited" | "codex-child-exited"),
+            "fold still emits {kind}"
+        ),
+        Block::ToolCall { body, .. } => check_body(body),
+        Block::ToolGroup { calls, .. } => calls.iter().for_each(|call| check_body(&call.body)),
+        _ => {}
     }
 }
 

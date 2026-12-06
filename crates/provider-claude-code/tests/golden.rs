@@ -39,7 +39,7 @@ fn record(path: &Path, live: bool) -> Recorder {
         recorder.apply(SESSION, deltas);
         recorder.step(number + 1);
         let lost = fold.clone().abandon_live_turns("golden: the agent process exited");
-        recorder.child_exit(number + 1, SESSION, lost, "Claude Code stopped unexpectedly", "claude-child-exited");
+        recorder.child_exit(number + 1, SESSION, lost);
         let (stopped, _) = fold.clone().interrupt_live_turns();
         recorder.abandon(number + 1, vec![(SESSION.to_owned(), stopped)]);
         let relaunched = fold.clone().drop_pending_asks();
