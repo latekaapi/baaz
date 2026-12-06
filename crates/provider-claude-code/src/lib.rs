@@ -179,10 +179,8 @@ pub struct ClaudeCodeAdapter {
     /// the factory did not set up) reads nothing.
     owner_mcp_source: Mutex<Option<PathBuf>>,
     /// The servers the person added in Baaz (docs/90 4.6), set by the
-    /// host before the session commands run: every Baaz-homed spawn
-    /// carries them as one more `--mcp-config` file whose values are
-    /// `${VAR}` references, the values in the child's environment
-    /// ([`Self::with_added_mcp`]). Empty adds nothing.
+    /// host before the session commands run. Every spawn carries them as one more `--mcp-config` file read through a private descriptor at spawn.
+    /// Empty adds nothing.
     added_mcp: Mutex<provider::added_mcp::AddedMcp>,
     /// How long Stop waits for the child to close the turn after the
     /// `interrupt` control request before ending the child instead
@@ -451,14 +449,16 @@ impl ClaudeCodeAdapter {
     /// `<session>-added.json` beside the bridge's (the relay's directory,
     /// else `mcp/` in Baaz's Claude home), as one more `--mcp-config` —
     /// it loads under `--strict-mcp-config` too (probed,
-    /// docs/90-evidence/4.6) — and each value as the child variable the
-    /// file names. The file holds `${VAR}` references only: no value is
-    /// written to it or put on the argv. Nothing added, or nowhere to
-    /// write, leaves the launch as it is; a launch already carrying the
-    /// file keeps it once (its variables are set again, the values being
-    /// this spawn's).
+    /// docs/90-evidence/4.6). The named file contains references. At spawn
+    /// the provider reads this launch's resolved configuration from a private
+    /// descriptor, so its tool shells inherit no credential carriers.
     fn with_added_mcp(&self, mut launch: SessionLaunch) -> SessionLaunch {
         let added = self.added_mcp.lock().expect("added-mcp mutex").clone();
+        if let Some((old_path, _)) = launch.added_mcp.take() {
+            if let Some(at) = launch.argv.windows(2).position(|pair| pair[0] == "--mcp-config" && pair[1] == old_path) {
+                launch.argv.drain(at..at + 2);
+            }
+        }
         if added.is_empty() {
             return launch;
         }
@@ -472,7 +472,7 @@ impl ClaudeCodeAdapter {
             match terminal::write_added_mcp_config(&dir, &launch.session_id, &added) {
                 Ok(_) => {
                     launch.argv.push("--mcp-config".into());
-                    launch.argv.push(path_text);
+                    launch.argv.push(path_text.clone());
                 }
                 Err(error) => {
                     eprintln!("baaz: could not pass the MCP servers added in Baaz to Claude Code: {error}");
@@ -480,10 +480,7 @@ impl ClaudeCodeAdapter {
                 }
             }
         }
-        for (var, value) in added.child_env() {
-            launch.env.retain(|(name, _)| *name != var);
-            launch.env.push((var, value));
-        }
+        launch.added_mcp = Some((path_text, added));
         launch
     }
 
@@ -1189,7 +1186,7 @@ impl ClaudeCodeAdapter {
         let config = self.spawn_config_for(&launch.session_id);
         self.prepare_home(crate::home::imported(&launch.session_id));
         match config {
-            None => RunningChild::spawn_in_owner_home(&self.program, launch, &self.hub),
+            None => RunningChild::spawn_in_owner_home(&self.program, &self.with_added_mcp(launch.clone()), &self.hub),
             Some(config) => RunningChild::spawn(&self.program, &self.with_session_settings(launch.clone()), &self.hub, &config),
         }
     }
@@ -1249,7 +1246,10 @@ impl ClaudeCodeAdapter {
         // docs/90 4.9: the owner's SessionStart hooks run, then Baaz's puts
         // the login PATH order (every provider's) back in front.
         let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
-        argv::merge_settings(&mut extra, argv::shell_env_settings(&path, &launch.env));
+        let names = launch.env.iter().map(|(key, _)| key.as_str()).chain(
+            launch.added_mcp.iter().flat_map(|(_, added)| added.values().map(|v| v.var.as_str()))
+        );
+        argv::merge_settings(&mut extra, argv::shell_env_settings(&path, names));
         // docs/90 2.3: Baaz's reads and consent tools run with no card in
         // every mode (Read-only's deny still wins for the consent ones);
         // the mode-bound allows ride the live layer instead.
@@ -3709,7 +3709,7 @@ mod tests {
             done
         "#.into(), "stand-in".into()];
         launch.env.push((provider::bridge_token::ENV.into(), "bridge-fixture".into()));
-        let mut child = adapter.spawn_child(&launch).unwrap();
+        let child = adapter.spawn_child(&launch).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !child.has_exited() {
             assert!(std::time::Instant::now() < deadline);
@@ -4639,6 +4639,7 @@ mod tests {
             model: Some("opus".into()),
             effort: None,
             permission_mode: None,
+            added_mcp: None,
             env: Vec::new(),
         };
         // The spawn fails (no such program); the old child's requests are
@@ -4671,6 +4672,7 @@ mod tests {
             model: None,
             effort: None,
             permission_mode: None,
+            added_mcp: None,
             env: Vec::new(),
         };
         let _ = adapter.relaunch(&launch);
@@ -4729,6 +4731,7 @@ mod tests {
             model: None,
             effort: None,
             permission_mode: None,
+            added_mcp: None,
             env: Vec::new(),
         };
         let _ = adapter.relaunch(&launch);
@@ -6269,6 +6272,7 @@ mod tests {
                 model: None,
                 effort: None,
                 permission_mode: None,
+                added_mcp: None,
                 env: Vec::new(),
             };
             let _child = crate::child::RunningChild::spawn_in_owner_home("/bin/sh", &launch, &adapter.hub).expect("sh runs");
@@ -6298,6 +6302,7 @@ mod tests {
             model: None,
             effort: None,
             permission_mode: None,
+            added_mcp: None,
             env: Vec::new(),
         };
         let child = crate::child::RunningChild::spawn_in_owner_home("/bin/sh", &launch, &adapter.hub).expect("sh runs");
@@ -6405,6 +6410,7 @@ mod tests {
             model: None,
             effort: None,
             permission_mode: None,
+            added_mcp: None,
             env: Vec::new(),
         };
         let cat = crate::child::RunningChild::spawn_in_owner_home("/bin/cat", &launch, &adapter.hub).expect("cat runs");

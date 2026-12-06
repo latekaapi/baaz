@@ -79,13 +79,22 @@ impl<K: Eq + Hash + Clone + ToString + Send + 'static, R: Send + 'static> RpcChi
         owner: Option<&ChildOwner>, command: &Command, name: &str, stderr: StderrTail, echo: Option<&'static str>,
         failed: impl Fn(&RequestMap<K, R>, &str, &str) + Send + 'static,
     ) -> io::Result<(Self, File)> {
+        Self::spawn_for_with_input(owner, command, None, name, stderr, echo, failed)
+    }
+
+    /// [`Self::spawn_for`] with a private one-shot input the child reads from
+    /// /dev/fd/3 (see [`ChildProcess::spawn_with_input`]).
+    pub fn spawn_for_with_input(
+        owner: Option<&ChildOwner>, command: &Command, input: Option<Vec<u8>>, name: &str, stderr: StderrTail,
+        echo: Option<&'static str>, failed: impl Fn(&RequestMap<K, R>, &str, &str) + Send + 'static,
+    ) -> io::Result<(Self, File)> {
         // Registration and closing share this short lock. No handshake, wire
         // read, or protocol callback runs under it.
         let mut owner = owner.map(|o| o.0.lock().unwrap_or_else(|p| p.into_inner()));
         if owner.as_ref().is_some_and(|owner| owner.closed) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the provider connection has shut down"));
         }
-        let Spawned { process, stdin, stdout, stderr: pipe } = ChildProcess::spawn(command)?;
+        let Spawned { process, stdin, stdout, stderr: pipe } = ChildProcess::spawn_with_input(command, input)?;
         stderr.drain(pipe, &format!("{name}-stderr"), echo)?;
         let requests = Arc::new(RequestMap::new());
         let pending = requests.clone();

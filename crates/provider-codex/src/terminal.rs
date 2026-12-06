@@ -78,8 +78,16 @@ pub fn server_overrides(
 /// launches. The CLI replaces the exclusion array, so carry forward the
 /// owner's existing patterns as well. Never include a credential value.
 pub(crate) fn shell_excludes(config: Option<&std::path::Path>) -> [String; 2] {
-    let table = config.and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| text.parse::<toml::Table>().ok());
+    let table = config.map(std::fs::read_to_string).transpose().and_then(|text| {
+        text.map(|text| text.parse::<toml::Table>().map_err(std::io::Error::other)).transpose()
+    });
+    // If the effective file exists but cannot be read, the owner's list is
+    // unknown. Exclude everything rather than replacing it with a shorter list.
+    let table = match table {
+        Ok(table) => table,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return ["-c".into(), r#"shell_environment_policy.exclude=["*"]"#.into()],
+    };
     let existing = table.as_ref().and_then(|t| t.get("shell_environment_policy"))
         .and_then(|policy| policy.get("exclude")).and_then(toml::Value::as_array);
     let mut patterns: Vec<String> = existing.into_iter().flatten()

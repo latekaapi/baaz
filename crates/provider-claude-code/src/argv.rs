@@ -46,6 +46,8 @@ pub struct SessionLaunch {
     /// Variables the child gets on top of its own environment: the
     /// session's `OpenSession.env`, carried onto every relaunch of it.
     pub env: Vec<(String, String)>,
+    /// Added MCP configuration to supply privately when spawning this launch.
+    pub added_mcp: Option<(String, provider::added_mcp::AddedMcp)>,
 }
 
 /// The `--permission-mode` spelling for each neutral approval mode.
@@ -455,11 +457,11 @@ pub fn inbound_refuse_settings() -> serde_json::Map<String, serde_json::Value> {
 /// numbered user settings first and the `--settings` layer after, and they
 /// are sourced in that order — so this one is the last writer, and the
 /// user's hook that put Homebrew before nvm still runs.
-/// Only the provider and its MCP servers need the credential carriers.
-pub fn shell_env_settings(path: &std::ffi::OsStr, env: &[(String, String)]) -> serde_json::Map<String, serde_json::Value> {
+/// Discard any reserved carriers an earlier owner hook restored.
+pub fn shell_env_settings<'a>(path: &std::ffi::OsStr, names: impl Iterator<Item = &'a str>) -> serde_json::Map<String, serde_json::Value> {
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let mut line = format!("export PATH={}:\"$PATH\"\nunset {}", quote(&path.to_string_lossy()), provider::bridge_token::ENV);
-    for (name, _) in env {
+    for name in names {
         if name.starts_with(provider::added_mcp::VAR_PREFIX) {
             line.push(' ');
             line.push_str(&quote(name));
@@ -767,6 +769,7 @@ pub fn argv_for_open(
         model: model.map(str::to_owned),
         effort: effort.filter(|effort| !effort.is_empty()).map(str::to_owned),
         permission_mode: None,
+        added_mcp: None,
         env: Vec::new(),
     }
 }
@@ -794,6 +797,7 @@ pub fn argv_for_resume(
         model: model.map(str::to_owned),
         effort: effort.filter(|effort| !effort.is_empty()).map(str::to_owned),
         permission_mode: None,
+        added_mcp: None,
         env: Vec::new(),
     }
 }
@@ -825,6 +829,7 @@ pub fn argv_for_fork(
         model: model.map(str::to_owned),
         effort: effort.filter(|effort| !effort.is_empty()).map(str::to_owned),
         permission_mode: None,
+        added_mcp: None,
         env: Vec::new(),
     }
 }
@@ -1450,6 +1455,7 @@ mod tests {
             model: None,
             effort: Some("high".into()),
             permission_mode: None,
+            added_mcp: None,
             env: Vec::new(),
         };
         let again = as_fork_again(resume.clone(), "source-1", Some("cut-uuid"), Some("/w"));

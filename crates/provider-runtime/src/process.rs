@@ -269,10 +269,28 @@ impl ChildProcess {
     /// stdio settings are not used. A bare program name is looked up on the
     /// `PATH` the child will get, as `Command::spawn` does.
     pub fn spawn(command: &Command) -> std::io::Result<Spawned> {
+        Self::spawn_with_input(command, None)
+    }
+
+    /// A private, one-shot input beside stdio. The child reads it from
+    /// /dev/fd/3. A pipe keeps its contents off the command line and disk.
+    pub fn spawn_with_input(command: &Command, input: Option<Vec<u8>>) -> std::io::Result<Spawned> {
         let env = command_env(command);
         let program = resolve(command.get_program(), &env);
         let args: Vec<OsString> = command.get_args().map(OsStr::to_owned).collect();
-        let (pid, stdin, stdout, stderr) = spawn_piped(&program, &args, &env, command.get_current_dir())?;
+        let input_pipe = input.map(|bytes| -> std::io::Result<_> {
+            use std::io::Write as _;
+            let (reader, writer) = pipe()?;
+            // Keep the source clear of stdio even in a parent with a closed standard fd.
+            let reader = if reader.as_raw_fd() < 3 { reader.try_clone()? } else { reader };
+            // The payload may exceed the pipe buffer. Dropping the read end
+            // on spawn failure or child exit also releases a blocked writer.
+            std::thread::Builder::new().name("provider-private-input".into()).spawn(move || {
+                let _ = File::from(writer).write_all(&bytes);
+            })?;
+            Ok(reader)
+        }).transpose()?;
+        let (pid, stdin, stdout, stderr) = spawn_piped(&program, &args, &env, command.get_current_dir(), input_pipe.as_ref())?;
         let identity = Identity { pid, started: start_time(pid).unwrap_or(0) };
         let program = program.to_string_lossy().into_owned();
         if let Some(ledger) = crate::ledger::installed() {
@@ -450,6 +468,7 @@ fn spawn_piped(
     args: &[OsString],
     env: &[(OsString, OsString)],
     cwd: Option<&Path>,
+    input: Option<&OwnedFd>,
 ) -> std::io::Result<(i32, File, File, File)> {
     use crate::session_spawn::{spawn_in_new_session, FileAction};
     let (stdin_read, stdin_write) = pipe()?;
@@ -460,6 +479,9 @@ fn spawn_piped(
         FileAction::Dup2 { from: stdout_write.as_raw_fd(), to: 1 },
         FileAction::Dup2 { from: stderr_write.as_raw_fd(), to: 2 },
     ];
+    if let Some(input) = input {
+        files.push(FileAction::Dup2 { from: input.as_raw_fd(), to: 3 });
+    }
     if let Some(cwd) = cwd {
         files.push(FileAction::Chdir(cwd.as_os_str().to_owned()));
     }

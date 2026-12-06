@@ -413,13 +413,25 @@ impl CodexAdapter {
         // docs/88 C.4: Baaz cannot act on an install suggestion.
         args.extend(crate::terminal::tool_suggest_off());
         let added = self.added_mcp.lock().expect("added-mcp mutex").clone();
-        let owner = if crate::home::imported(session_id) {
-            crate::home::import_override(session_id)
+        let config = if crate::home::imported(session_id) {
+            let env = self.session_env.lock().expect("session env mutex");
+            let child_var = |name| env.iter().rev().find(|(key, _)| key == name)
+                .map(|(_, value)| std::path::PathBuf::from(value))
+                .or_else(|| std::env::var_os(name).map(std::path::PathBuf::from));
+            crate::home::import_override(session_id).map(|owner| crate::home::owner_home_dir(&owner))
+                .or_else(|| child_var("CODEX_HOME")).or_else(|| child_var("HOME").map(|home| home.join(".codex")))
+                .map(|dir| dir.join("config.toml"))
         } else {
-            self.home_override.clone().or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+            let copy = self.resolved_home().join("config.toml");
+            // Before the first preparation, a preview can only see the source.
+            // Once a copy exists it is exactly what app-server will load.
+            if matches!(copy.try_exists(), Ok(false)) {
+                self.home_override.as_ref().map(|home| crate::home::owner_home_dir(home).join("config.toml"))
+                    .or_else(crate::terminal::codex_config_path)
+            } else {
+                Some(copy)
+            }
         };
-        let config = owner.map(|owner| crate::home::owner_home_dir(&owner).join("config.toml"))
-            .or_else(crate::terminal::codex_config_path);
         args.extend(crate::terminal::shell_excludes(config.as_deref()));
         if !use_own {
             // An added server of the same name replaces it below instead.
@@ -511,8 +523,8 @@ impl CodexAdapter {
                     .into(),
             });
         }
-        let extra = self.spawn_args_for(open_id);
         self.prepare_home();
+        let extra = self.spawn_args_for(open_id);
         let mut env = self.child_env();
         env.extend(self.bridge_env(open_id));
         let running = self.spawn_handshaken(&extra, &env)?;
@@ -772,12 +784,12 @@ impl CodexAdapter {
         // A resume names its session up front, so the bridge answers for
         // the stored id directly (a branch: the request id, which the host
         // aliases to the fork's on the answer).
-        let extra = self.spawn_args_for(session_id);
         // Imported sessions resume in the home containing their rollout.
         let env = self.resume_env_for(session_id);
         if Self::resume_names_a_home(session_id) {
             self.prepare_home();
         }
+        let extra = self.spawn_args_for(session_id);
         let running = self.spawn_handshaken(&extra, &env)?;
         let note = self.note_for(session_id);
         let answer = match &fork {
@@ -927,11 +939,11 @@ impl CodexAdapter {
             dead.shutdown();
         }
         self.revive_owed.store(true, std::sync::atomic::Ordering::SeqCst);
-        let extra = self.spawn_args_for(session_id);
         let env = self.resume_env_for(session_id);
         if Self::resume_names_a_home(session_id) {
             self.prepare_home();
         }
+        let extra = self.spawn_args_for(session_id);
         let running = self.spawn_handshaken(&extra, &env)?;
         let mode = self.fold.lock().expect("fold mutex").permission_mode();
         let note = self.note_for(session_id);

@@ -143,7 +143,18 @@ impl RunningChild {
         // absent-only owner links before every Baaz-homed spawn, so
         // late-created owner dirs are linked without a restart.
         let mut command = provider::child_env::child_command(program);
-        command.args(&launch.argv);
+        let mut args = launch.argv.clone();
+        let input = if let Some((path, servers)) = &launch.added_mcp {
+            let index = args.windows(2).position(|pair| pair[0] == "--mcp-config" && &pair[1] == path)
+                .ok_or_else(|| std::io::Error::other("missing added MCP configuration argument"))?;
+            args[index + 1] = "/dev/fd/3".into();
+            Some(serde_json::to_vec(&crate::terminal::private_added_config(servers))?)
+        } else {
+            None
+        };
+        command.args(&args);
+        // Again after every override, so no reserved variable rides along.
+        provider::child_env::scrub_command(&mut command);
         if let Some(home) = claude_home {
             for (key, value) in crate::home::child_env(home) {
                 command.env(key, value);
@@ -154,6 +165,15 @@ impl RunningChild {
         }
         for (key, value) in &launch.env {
             command.env(key, value);
+        }
+        // Also remove reserved names inherited from the parent or explicitly
+        // set by the session, after applying both sources of child variables.
+        for key in std::env::vars_os().map(|(key, _)| key)
+            .chain(launch.env.iter().map(|(key, _)| std::ffi::OsString::from(key)))
+        {
+            if key == provider::bridge_token::ENV || key.as_encoded_bytes().starts_with(provider::added_mcp::VAR_PREFIX.as_bytes()) {
+                command.env_remove(key);
+            }
         }
         if trace_enabled() {
             eprintln!(
@@ -166,7 +186,7 @@ impl RunningChild {
         let generation = Arc::new(std::sync::OnceLock::new());
         let writer_generation = generation.clone();
         let failed = Arc::downgrade(hub);
-        let (rpc, stdout) = RpcChild::spawn_for(Some(&hub.owner), &command, "provider-claude-code", hub.stderr.clone(), Some("claude"),
+        let (rpc, stdout) = RpcChild::spawn_for_with_input(Some(&hub.owner), &command, input, "provider-claude-code", hub.stderr.clone(), Some("claude"),
             move |_, key, error| {
                 if let (Some(hub), Some(&epoch)) = (failed.upgrade(), writer_generation.get()) {
                     hub.hub_write_failed(epoch, key, error);

@@ -122,20 +122,25 @@ pub const ADDED_SUFFIX: &str = "-added.json";
 /// The added servers' `--mcp-config` content (docs/90 4.6):
 /// `{"mcpServers": {<name>: …}}`, a stdio server as `type: stdio` with its
 /// command, arguments and `env`, an HTTP one as `type: http` with its URL
-/// and `headers` — every value a `${BAAZ_MCP_…}` reference the CLI expands
-/// from the child's environment (probed, docs/90-evidence/4.6). No value is
-/// in it.
-///
-/// Claude's stdio servers inherit the whole child environment, so each runs
-/// through `/bin/sh -c 'unset BAAZ_MCP_…; exec "$0" "$@"' <command>
-/// <args…>`: the CLI has expanded the server's own values into its `env` by
-/// then, and the carriers of every server's values go before it starts
-/// (docs/90 11.8, F-123; the wrapper Codex's servers run through since 4.6).
-/// With nothing to unset the command runs as it is.
+/// and headers. The on-disk representation uses environment references and
+/// keeps its stdio wrapper for readers of this file. A launch instead
+/// supplies each server's own values through the private descriptor.
 pub fn added_mcp_value(added: &provider::added_mcp::AddedMcp) -> serde_json::Value {
+    added_config(added, true)
+}
+
+/// Resolve each server's own fields for the private input at spawn.
+pub(crate) fn private_added_config(added: &provider::added_mcp::AddedMcp) -> serde_json::Value {
+    added_config(added, false)
+}
+
+fn added_config(added: &provider::added_mcp::AddedMcp, references: bool) -> serde_json::Value {
     use provider::added_mcp::AddedTransport;
-    let refs = |values: &[provider::added_mcp::AddedValue]| -> serde_json::Map<String, serde_json::Value> {
-        values.iter().map(|value| (value.key.clone(), serde_json::Value::String(format!("${{{}}}", value.var)))).collect()
+    let fields = |values: &[provider::added_mcp::AddedValue]| -> serde_json::Map<String, serde_json::Value> {
+        values.iter().map(|value| {
+            let text = if references { format!("${{{}}}", value.var) } else { value.value.clone() };
+            (value.key.clone(), serde_json::Value::String(text))
+        }).collect()
     };
     let carriers: Vec<&str> = added.values().map(|value| value.var.as_str()).collect();
     let script = format!("unset {}; exec \"$0\" \"$@\"", carriers.join(" "));
@@ -144,12 +149,12 @@ pub fn added_mcp_value(added: &provider::added_mcp::AddedMcp) -> serde_json::Val
         .iter()
         .map(|server| {
             let entry = match &server.transport {
-                AddedTransport::Stdio { command, args, env } if !carriers.is_empty() => {
+                AddedTransport::Stdio { command, args, env } if references && !carriers.is_empty() => {
                     let argv: Vec<&str> = ["-c", script.as_str(), command.as_str()].into_iter().chain(args.iter().map(String::as_str)).collect();
-                    serde_json::json!({ "type": "stdio", "command": "/bin/sh", "args": argv, "env": refs(env) })
+                    serde_json::json!({ "type": "stdio", "command": "/bin/sh", "args": argv, "env": fields(env) })
                 }
-                AddedTransport::Stdio { command, args, env } => serde_json::json!({ "type": "stdio", "command": command, "args": args, "env": refs(env) }),
-                AddedTransport::Http { url, headers } => serde_json::json!({ "type": "http", "url": url, "headers": refs(headers) }),
+                AddedTransport::Stdio { command, args, env } => serde_json::json!({ "type": "stdio", "command": command, "args": args, "env": fields(env) }),
+                AddedTransport::Http { url, headers } => serde_json::json!({ "type": "http", "url": url, "headers": fields(headers) }),
             };
             (server.name.clone(), entry)
         })
