@@ -1231,6 +1231,8 @@ fn main() {
                                             crate::layout::Layout::save(cx);
                                             // The JSON stores write off the UI thread: land them.
                                             baaz_core::store::flush_all();
+                                            // Closed terminal tabs finish shutting their shells down.
+                                            crate::terminal::host::finish_closing();
                                             // The process exits without
                                             // dropping the window, so the
                                             // tool socket is removed here.

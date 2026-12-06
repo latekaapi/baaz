@@ -388,8 +388,16 @@ impl TerminalHost {
         let mut pty = aui_terminal::Pty::new();
         let _ = pty.spawn_config(&config);
         let shell_pid = pty.child_pid();
-        let session = TerminalSession::new(Box::new(pty), 100, 32).with_nonce(&nonce);
+        let session = tab_session(Box::new(pty), &nonce);
         self.push(project_root, cwd, title, owner, origin_session, session, shell_pid, cx)
+    }
+
+    /// Open a tab over `backend` as a shell tab is opened: the close tests'
+    /// route to a backend that reports where it was dropped.
+    #[cfg(test)]
+    pub fn open_backend(&mut self, project_root: &Path, backend: Box<dyn aui_terminal::TerminalBackend + Send>, cx: &mut Context<Self>) -> String {
+        let session = tab_session(backend, "test-nonce");
+        self.push(project_root, project_root, "shell".to_owned(), TabOwner::User, None, session, None, cx)
     }
 
     #[cfg(feature = "probe")]
@@ -453,7 +461,7 @@ impl TerminalHost {
         let mut pty = aui_terminal::Pty::new();
         let _ = pty.spawn_config(config);
         let shell_pid = pty.child_pid();
-        let session = TerminalSession::new(Box::new(pty), 100, 32).with_nonce(config.nonce());
+        let session = tab_session(Box::new(pty), config.nonce());
         self.push(project_root, project_root, "shell".to_owned(), owner, origin_session, session, shell_pid, cx)
     }
 
@@ -475,8 +483,9 @@ impl TerminalHost {
     }
 
     /// Close a tab. Dropping the session ends its reader thread and kills
-    /// its shell; a task still running there ends with it. Notifies (the
-    /// dock and the Tasks view draw the tab list).
+    /// its shell, on a thread of its own ([`ClosesOffThread`]); a task still
+    /// running there ends with it. Notifies (the dock and the Tasks view
+    /// draw the tab list).
     pub fn close(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(at) = self.tabs.iter().position(|tab| tab.id == id) {
             let tab = self.tabs.remove(at);
@@ -806,9 +815,107 @@ impl TerminalBackend for ScriptBackend {
 }
 
 #[cfg(feature = "probe")]
+/// The threads shutting closed tabs' backends down ([`ClosesOffThread`]).
+static CLOSING: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
+
+/// Wait for every closed tab's backend to finish shutting down: the quit's
+/// guarantee that no shell outlives the app unreaped.
+pub fn finish_closing() {
+    let closing = std::mem::take(&mut *CLOSING.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    for thread in closing {
+        let _ = thread.join();
+    }
+}
+
+/// A tab's backend whose shutdown runs on a thread of its own: a pty's
+/// drop sends its shell a hang-up, waits for it to go and joins its reader
+/// (up to ~0.4 s), and a tab is dropped on the UI thread when it closes.
+/// [`finish_closing`] waits for those threads at quit.
+struct ClosesOffThread(Option<Box<dyn aui_terminal::TerminalBackend + Send>>);
+
+impl ClosesOffThread {
+    fn backend(&mut self) -> &mut Box<dyn aui_terminal::TerminalBackend + Send> {
+        self.0.as_mut().expect("a backend until the drop")
+    }
+}
+
+impl aui_terminal::TerminalBackend for ClosesOffThread {
+    fn spawn(&mut self, shell: &str, cwd: &Path) -> std::io::Result<()> {
+        self.backend().spawn(shell, cwd)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.backend().write(bytes);
+    }
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.backend().resize(cols, rows);
+    }
+    fn poll(&mut self) -> Vec<aui_terminal::TermEvent> {
+        self.backend().poll()
+    }
+    fn readiness(&self) -> Option<std::sync::Arc<aui_terminal::Readiness>> {
+        self.0.as_ref().and_then(|backend| backend.readiness())
+    }
+}
+
+impl Drop for ClosesOffThread {
+    fn drop(&mut self) {
+        let Some(backend) = self.0.take() else { return };
+        // A thread that will not start drops the backend here, as before.
+        let Ok(thread) = std::thread::Builder::new().name("terminal:close".into()).spawn(move || drop(backend)) else { return };
+        let mut closing = CLOSING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        closing.retain(|thread| !thread.is_finished());
+        closing.push(thread);
+    }
+}
+
+/// A shell tab's emulator over `backend`, which closes off the UI thread
+/// ([`ClosesOffThread`]).
+fn tab_session(backend: Box<dyn aui_terminal::TerminalBackend + Send>, nonce: &str) -> TerminalSession {
+    TerminalSession::new(Box::new(ClosesOffThread(Some(backend))), 100, 32).with_nonce(nonce)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A backend that says which thread dropped it, after a shutdown as
+    /// slow as a pty's can be.
+    struct DropProbe(std::sync::mpsc::Sender<std::thread::ThreadId>);
+
+    impl aui_terminal::TerminalBackend for DropProbe {
+        fn spawn(&mut self, _shell: &str, _cwd: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn write(&mut self, _bytes: &[u8]) {}
+        fn resize(&mut self, _cols: u16, _rows: u16) {}
+        fn poll(&mut self) -> Vec<aui_terminal::TermEvent> {
+            Vec::new()
+        }
+    }
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = self.0.send(std::thread::current().id());
+        }
+    }
+
+    /// Closing a tab never waits for its shell to go: the backend's
+    /// shutdown (a pty's hang-up grace, its wait and its reader's join) runs
+    /// on a thread of its own, and the quit still waits for it.
+    #[gpui::test]
+    fn closing_a_tab_shuts_its_backend_down_off_the_ui_thread(cx: &mut gpui::TestAppContext) {
+        let host = cx.new(|_| TerminalHost::new());
+        let (dropped, dropped_on) = std::sync::mpsc::channel();
+        let id = host.update(cx, |host, cx| host.open_backend(Path::new("/acme"), Box::new(DropProbe(dropped)), cx));
+        let started = std::time::Instant::now();
+        host.update(cx, |host, cx| host.close(&id, cx));
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_millis(200), "the close returned before the shutdown ended: {took:?}");
+        finish_closing();
+        let thread = dropped_on.try_recv().expect("the quit waited for the backend to go");
+        assert_ne!(thread, std::thread::current().id(), "the backend went on a thread of its own");
+    }
 
     fn tab(id: &str, root: &str, busy: bool) -> TabState {
         TabState { id: id.into(), root: PathBuf::from(root), busy }
