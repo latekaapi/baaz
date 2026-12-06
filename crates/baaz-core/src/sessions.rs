@@ -709,6 +709,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rekey_moves_independent_stores_when_the_main_database_cannot_open() {
+        let state = TempState::new("rekey-main-unavailable");
+        let (old, new) = ("before", "after");
+        std::fs::create_dir(crate::db::path_in(&state.dir)).unwrap();
+        let handoffs = state.dir.join("handoff");
+        std::fs::create_dir(&handoffs).unwrap();
+        std::fs::write(handoffs.join("before.json"), "handoff").unwrap();
+        let old_note = provider::note::stored_path(&state.dir, old).unwrap();
+        let new_note = provider::note::stored_path(&state.dir, new).unwrap();
+        std::fs::create_dir_all(old_note.parent().unwrap()).unwrap();
+        std::fs::write(&old_note, "note").unwrap();
+        assert!(crate::memory::set_mark(&state.dir, old, "stamp"));
+        crate::transcripts::with_store(&state.dir, |conn| {
+            crate::transcripts::write_from(conn, "codex", old, "source", &[], 0).unwrap();
+        }).unwrap();
+
+        rekey_session("codex", old, new);
+
+        assert_eq!(std::fs::read_to_string(handoffs.join("after.json")).ok().as_deref(), Some("handoff"));
+        assert!(!handoffs.join("before.json").exists());
+        assert_eq!(std::fs::read_to_string(new_note).ok().as_deref(), Some("note"));
+        assert!(!old_note.exists());
+        assert_eq!(crate::memory::mark(&state.dir, new).as_deref(), Some("stamp"));
+        assert!(crate::memory::mark(&state.dir, old).is_none());
+        crate::transcripts::with_store(&state.dir, |conn| {
+            assert!(crate::transcripts::stored(conn, "codex", old).unwrap().is_none());
+            assert_eq!(crate::transcripts::stored(conn, "codex", new).unwrap().unwrap().source, "source");
+        }).unwrap();
+    }
+
+    #[test]
     fn a_failed_picture_move_keeps_the_file_at_its_recorded_path() {
         let _state = TempState::new("picture-conflict");
         let (old, new) = ("picture-before", "picture-after");
