@@ -221,8 +221,12 @@ fn stop_and_decide_during_submissions(agent: Agent, choice: &str) {
     let setup = BusyLane::open(agent, "approval-rounds");
     let events = setup.lane.lock().unwrap().events();
     for round in 1..=200 {
+        let gate = std::sync::Barrier::new(3);
         thread::scope(|scope| {
-            let submit = scope.spawn(|| setup.lane.send(setup.submit(round.to_string())));
+            let prompt = if matches!(agent, Agent::ClaudeCode) {
+                format!("held-round-{round} {}", "x".repeat(256 * 1024))
+            } else { round.to_string() };
+            let submit = scope.spawn(|| setup.lane.send(setup.submit(prompt)));
             let deadline = Instant::now() + WAIT;
             let approval = loop {
                 if let provider::ProviderEvent::ApprovalRequested { approval_id, .. } = events.recv_deadline(deadline).expect("child approval") {
@@ -234,10 +238,19 @@ fn stop_and_decide_during_submissions(agent: Agent, choice: &str) {
                 request_id: provider::new_request_id(), session_id: setup.session.clone(),
                 approval, choice: choice.into(), feedback: None, stage_token: None,
             };
-            let decision = scope.spawn(|| setup.lane.send(decide));
-            setup.lane.send(Command::InterruptTurn {
-                request_id: provider::new_request_id(), session_id: setup.session.clone(), turn: None, retract: false,
-            }).expect("stop the current turn");
+            assert!(!submit.is_finished(), "submit must still be waiting on the child");
+            let decision = scope.spawn(|| { gate.wait(); setup.lane.send(decide) });
+            let stop = scope.spawn(|| {
+                gate.wait();
+                setup.lane.send(Command::InterruptTurn {
+                    request_id: provider::new_request_id(), session_id: setup.session.clone(), turn: None, retract: false,
+                })
+            });
+            gate.wait();
+            if matches!(agent, Agent::ClaudeCode) {
+                std::fs::write(setup.dir.join(format!("state/drain-{round}")), "").unwrap();
+            }
+            stop.join().unwrap().expect("stop the current turn");
             submit.join().unwrap().unwrap();
             decision.join().unwrap().unwrap();
             let target = format!("turn-{round}");

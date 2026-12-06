@@ -42,28 +42,42 @@ class ApprovalRound:
         self.number = 0
         self.seen = set()
 
-    def step(self, frame, log):
-        method = frame.get("method")
-        kind = frame.get("type")
-        if method == "turn/start" or kind == "user":
+    def read_claude(self, first):
+        # A peer can request a decision while its stdin is full. Advertise
+        # the turn on stdout after a prefix, then wait for the racing callers.
+        prefix = first + sys.stdin.buffer.readline(1024)
+        if prefix.endswith(b"\n"):
+            return prefix
+        if b"held-round-" in prefix:
             self.number += 1
             self.seen.clear()
             turn = f"turn-{self.number}"
             ask = f"ask-{self.number}"
+            if self.number == 1:
+                send({"type":"system", "subtype":"init", "session_id":sys.argv[sys.argv.index("--session-id") + 1]})
+            send({"type":"assistant", "message":{"id":turn, "role":"assistant",
+                  "content":[{"type":"text", "text":"working"}]}})
+            send({"type":"control_request", "request_id":ask, "request":{
+                  "subtype":"can_use_tool", "tool_name":"Bash", "tool_use_id":ask, "input":{"command":"echo test"}}})
+            while not (state / f"drain-{self.number}").exists():
+                time.sleep(0.001)
+        return prefix + sys.stdin.buffer.readline()
+
+    def step(self, frame, log):
+        method = frame.get("method")
+        kind = frame.get("type")
+        if method == "turn/start" or kind == "user":
             if dialect == "codex":
+                self.number += 1
+                self.seen.clear()
+                turn = f"turn-{self.number}"
+                ask = f"ask-{self.number}"
                 self.submit_id = frame["id"]
                 send({"method":"turn/started", "params":{"threadId":"thread-1",
                       "turn":{"id":turn, "status":"inProgress", "items":[]}}})
                 send({"id":ask, "method":"item/commandExecution/requestApproval",
                       "params":{"threadId":"thread-1", "turnId":turn, "itemId":ask,
                                 "command":"echo test", "cwd":"/test", "availableDecisions":["accept","cancel"]}})
-            else:
-                if self.number == 1:
-                    send({"type":"system", "subtype":"init", "session_id":sys.argv[sys.argv.index("--session-id") + 1]})
-                send({"type":"assistant", "message":{"id":turn, "role":"assistant",
-                      "content":[{"type":"text", "text":"working"}]}})
-                send({"type":"control_request", "request_id":ask, "request":{
-                      "subtype":"can_use_tool", "tool_name":"Bash", "tool_use_id":ask, "input":{"command":"echo test"}}})
             print("submit", file=log)
             return True
         if not self.number:
@@ -110,7 +124,8 @@ with (state / "methods").open("w", buffering=1) as log:
             else:
                 while not ((state / "drain").exists() or (state / "release").exists()):
                     time.sleep(0.003)
-        frame = json.loads(first + sys.stdin.buffer.readline())
+        line = rounds.read_claude(first) if rounds and dialect == "claude" else first + sys.stdin.buffer.readline()
+        frame = json.loads(line)
         if rounds and rounds.step(frame, log):
             continue
         method = frame.get("method")

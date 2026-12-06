@@ -2446,6 +2446,7 @@ mod tests {
         // the view's `Drop` — which hangs up the child — runs on the next
         // update, not on the `drop` above.
         vc.update(|_, _| {});
+        vc.run_until_parked();
         let guard = lane.lock().expect("lane provider");
         match guard.send(provider::Command::SubmitInput {
             request_id: "r-late".into(),
@@ -2508,6 +2509,7 @@ mod tests {
         let in_flight = lane.lock().expect("lane provider");
         // Held on this very thread: a hang-up that waited would never return.
         vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, _| rt.shutdown_lane()));
+        vc.run_until_parked();
         drop(in_flight);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
