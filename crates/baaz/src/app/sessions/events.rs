@@ -723,7 +723,8 @@ impl Harness {
                 let tail = session.turns[start..].to_vec();
                 let muse_stamp = self.session_list.read(cx).index.get(&session_id).and_then(|entry| entry.updated_at_us);
                 let (state, provider, id) = (crate::store::support_dir(), provider.clone(), session_id.clone());
-                self.wire_call(cx, move || crate::transcripts::record_settled(&state, &provider, &id, muse_stamp, start, &tail), |_this, (), _cx| {});
+                // Deletion and rename wait on the same writer before touching the transcript.
+                crate::db::run_ordered(move || crate::transcripts::record_settled(&state, &provider, &id, muse_stamp, start, &tail));
             }
         }
         // A compaction alone: the row re-reads (and repaints) through its

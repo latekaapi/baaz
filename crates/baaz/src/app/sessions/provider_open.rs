@@ -1008,16 +1008,14 @@ impl Harness {
             self.forget_provisional(provisional, cx);
             return;
         };
-        if session_id != provisional {
-            self.rekey_session(provisional, &session_id, cx);
-        }
+        let pictures = self.rekey_session(provisional, &session_id, cx);
         self.register_terminal_session(
             &session_id,
             std::path::PathBuf::from(workspace.clone()),
             provider_id.as_str(),
             cx,
         );
-        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.attach_provider(session_id.clone(), provider, events, cx)));
+        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.attach_provider(session_id.clone(), provider, events, &pictures, cx)));
         // The model the thread started on: the draft noted the one it
         // asked for, and this is what the open carried.
         if let Some(started_on) = fresh_thread_model {
@@ -1109,7 +1107,10 @@ impl Harness {
     /// hand-off snapshot, the note and the memory mark. The tool service
     /// keeps both ids: the bridge still calls under the provisional one
     /// (`alias_session`). The view renames itself in `attach_provider`.
-    pub(super) fn rekey_session(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+    pub(super) fn rekey_session(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+        if old == new { return Vec::new(); }
+        let provider = self.registry.find_runtime(self.active.as_ref(), old, cx).map(|rt| rt.read(cx).provider_key().to_owned()).unwrap_or_default();
+        self.terminal_service.rekey_pages(old, new);
         self.registry.rekey(old, new);
         // The drafts and unsent names, the selection, and a switch away
         // from this draft made while its child was still answering (its
@@ -1136,9 +1137,9 @@ impl Harness {
         // On disk: what was sent while opening (pictures and paths), the
         // rows, the hand-off snapshot, the note and the memory mark. Before
         // the runtime takes the real id, which reloads what was sent.
-        let provider = self.find_view(old, cx).map(|view| view.read(cx).rt(cx).provider_key().to_owned()).unwrap_or_default();
-        baaz_core::sessions::rekey_session(&provider, old, new);
+        let pictures = baaz_core::sessions::rekey_session(&provider, old, new);
         cx.notify();
+        pictures
     }
 
     /// A provider open failed (Z4). With no switch to restore, the window

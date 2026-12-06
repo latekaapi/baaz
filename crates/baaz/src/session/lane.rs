@@ -433,6 +433,7 @@ impl SessionRuntime {
         session_id: String,
         provider: provider::Provider,
         events: UnboundedReceiver<provider::ProviderEvent>,
+        pictures: &[(std::path::PathBuf, std::path::PathBuf)],
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.lane, Lane::Opening(_)) {
@@ -442,6 +443,13 @@ impl SessionRuntime {
             return;
         }
         if session_id != self.session_id {
+            for batch in &mut self.annotation_draft {
+                if let Some(path) = &mut batch.screenshot {
+                    if let Some((_, to)) = pictures.iter().find(|(from, _)| from == std::path::Path::new(path)) {
+                        *path = to.to_string_lossy().into_owned();
+                    }
+                }
+            }
             self.session_id = session_id;
             self.store.rename(&self.session_id);
             // What the person sent while opening was recorded under the
@@ -6442,6 +6450,24 @@ mod tests {
         vc.run_until_parked();
         assert!(handle.commands_of("submit-input").is_empty(), "a local composer command never reaches the provider as a prompt");
         assert!(vc.update(|_, cx| view.read(cx).draft_text(cx).is_empty()));
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn pending_annotation_screenshot_follows_the_landed_session(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("pending-annotation-rename");
+        let (old, new) = ("opening-thread", "landed-thread");
+        let shot = crate::sent::save_picture(old, "png", b"screenshot").unwrap();
+        let rt = cx.new(|_| super::SessionRuntime::opening(old.into(), aui_protocol::PermissionMode::OnRequest, "codex".into(), "/tmp".into()));
+        rt.update(cx, |rt, cx| rt.set_annotation_draft(crate::sent::SentAnnotations { screenshot: Some(shot), ..Default::default() }, cx));
+        let pictures = baaz_core::sessions::rekey_session("codex", old, new);
+        let (adapter, _) = RecordingProvider::new();
+        let (_tx, rx) = futures::channel::mpsc::unbounded();
+        rt.update(cx, |rt, cx| {
+            rt.attach_provider(new.into(), provider::Provider::new(adapter), rx, &pictures, cx);
+            let path = rt.annotation_draft.first().unwrap().screenshot.as_ref().unwrap();
+            assert_eq!(std::fs::read(path).ok().as_deref(), Some(b"screenshot".as_slice()));
+        });
         restore_state(state);
     }
 

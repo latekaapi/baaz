@@ -122,7 +122,7 @@ pub fn stamp_path(state: &Path, dir: &Path) -> PathBuf {
     state.join("memory-lint").join(name)
 }
 
-fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS note_use(note TEXT NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY(note, session_id)) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS note_suggested(note TEXT PRIMARY KEY) WITHOUT ROWID;",

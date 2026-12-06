@@ -634,15 +634,15 @@ impl BrowserView {
             self.task_seen_working.remove(session);
             self.task_done_at.remove(session);
         }
+        self.agent_window.browser_handoffs.retain(|_, (target, _, _)| !sessions.contains(target));
         self.agent_window.tab_chats.retain(|tab, chat| !sessions.contains(chat) && !tabs.contains(tab));
         self.parcels.retain(|pending| !pending.target.as_ref().is_some_and(|target| sessions.contains(target)));
         if drop_tabs {
-            let mut changed = false;
+            let generation = self.tabs.generation;
             for session in sessions {
-                let gone = self.tabs.forget_session(session);
-                changed |= !gone.is_empty();
+                self.tabs.forget_session(session);
             }
-            if changed || !tabs.is_empty() {
+            if self.tabs.generation != generation {
                 self.tabs_changed(cx);
             }
         }
@@ -670,6 +670,12 @@ impl BrowserView {
         }
         if let Some(since) = self.task_done_at.remove(old) {
             self.task_done_at.insert(new.to_owned(), since);
+        }
+        if let Some(handoff) = self.agent_window.browser_handoffs.remove(old) {
+            self.agent_window.browser_handoffs.entry(new.to_owned()).or_insert(handoff);
+        }
+        for (target, _, _) in self.agent_window.browser_handoffs.values_mut() {
+            if target == old { *target = new.to_owned(); }
         }
         self.rekey_parcels(old, new);
     }

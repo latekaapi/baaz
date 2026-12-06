@@ -769,6 +769,27 @@ pub fn path() -> std::path::PathBuf {
     STORE.path()
 }
 
+/// Temporarily use the disk store inside a test holding the environment lock.
+#[cfg(any(test, feature = "test-support"))]
+pub struct DiskTabStore(Option<std::ffi::OsString>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl DiskTabStore {
+    pub fn enter() -> Self {
+        let previous = std::env::var_os("BAAZ_DETERMINISTIC");
+        std::env::remove_var("BAAZ_DETERMINISTIC");
+        Self(previous)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for DiskTabStore {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() { std::env::set_var("BAAZ_DETERMINISTIC", previous); }
+        else { std::env::remove_var("BAAZ_DETERMINISTIC"); }
+    }
+}
+
 /// The tab model's one writer ([`crate::store::JsonStore`]). Under
 /// `BAAZ_DETERMINISTIC=1` it writes nothing: a capture never touches the
 /// owner's tabs.
@@ -793,6 +814,25 @@ pub fn save_soon(tabs: &Tabs) {
 /// Block until every queued write of the tabs is on disk.
 pub fn flush() {
     STORE.flush();
+}
+
+/// Scrub deleted owners from the previous snapshot used during recovery.
+pub fn forget_from_backup(dir: &std::path::Path, sessions: &[String]) {
+    if crate::runtime::browser_backend().in_memory() { return; }
+    static BACKUP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = BACKUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    flush();
+    let backup = crate::store::backup_path(&dir.join("Browser/tabs.json"));
+    let Some(mut tabs) = std::fs::read(&backup).ok().and_then(|bytes| serde_json::from_slice::<Tabs>(&bytes).ok()) else { return };
+    let generation = tabs.generation;
+    for session in sessions { tabs.forget_session(session); }
+    if tabs.generation != generation {
+        if let Ok(bytes) = serde_json::to_vec_pretty(&tabs) {
+            if let Err(error) = crate::store::write_atomic(&backup, &bytes) {
+                baaz_core::baaz_log!("tabs: could not forget deleted sessions in backup ({error})");
+            }
+        }
+    }
 }
 
 /// Write `tabs` now, superseding anything queued. Blocking: the quit and
@@ -940,6 +980,23 @@ pub fn should_remember(current: &str, stored: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_an_owner_also_scrubs_a_recoverable_previous_snapshot() {
+        let dir = std::env::temp_dir().join(format!("tabs-backup-forget-{}", std::process::id()));
+        let path = crate::store::backup_path(&dir.join("Browser/tabs.json"));
+        let mut model = tabs();
+        model.open(None, session("gone"), "https://removed.example/", None);
+        model.open(None, Owner::Person, "https://kept.example/", None);
+        crate::store::write_atomic(&path, &serde_json::to_vec(&model).unwrap()).unwrap();
+        let _env = crate::store::test_env_lock();
+        let _disk = DiskTabStore::enter();
+        forget_from_backup(&dir, &["gone".to_owned()]);
+        let recovered: Tabs = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(recovered.tabs_of(&session("gone")).is_empty());
+        assert_eq!(recovered.tabs_of(&Owner::Person)[0].url, "https://kept.example/");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn tabs() -> Tabs {
         Tabs::default()

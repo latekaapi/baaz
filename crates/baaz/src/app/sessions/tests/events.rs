@@ -1555,6 +1555,37 @@ fn a_session_runs_to_completion_with_no_view(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
+#[gpui::test]
+fn queued_settlement_cannot_recreate_a_deleted_transcript(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("settlement-before-delete");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|_, cx| baaz.update(cx, |h, _| {
+        h.providers = h.providers.with_opens_of(&parking_factory());
+        mark_muse_up(h);
+    }));
+    let (id, runtime, _view) = open_quiet_lane(vc, &baaz);
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.fold_provider_events(
+        vec![provider::ProviderEvent::Deltas { session_id: Some(id.clone()), deltas: exchange("u", "a", "A reply") }], cx
+    )));
+    vc.run_until_parked();
+    let provider = vc.update(|_, cx| runtime.read(cx).provider_kind().as_str().to_owned());
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.on_session_event(runtime.clone(), &SessionEvent::HistoryReplayed {
+            session_id: id.clone(), turns: vec![("a".into(), Default::default())],
+        }, cx);
+        // Let the deletion worker finish before the UI executor runs its outstanding jobs.
+        baaz_core::sessions::forget_sessions(&[baaz_core::sessions::Leaving {
+            id: id.clone(), provider: provider.clone(), folder: None, imported: false,
+        }]);
+    }));
+    vc.run_until_parked();
+    let row = baaz_core::transcripts::with_store(&state.2, |conn| baaz_core::transcripts::stored(conn, &provider, &id)).unwrap().unwrap();
+    assert!(row.is_none(), "the queued settlement recreated the deleted transcript");
+    restore_state(state);
+}
+
 /// docs/81 A F14: a reopen's replay of N finished turns is one
 /// `HistoryReplayed`, and the root's settle runs once for it — one seed
 /// read, one batch of ledger rows, one row rejoin — where it used to run

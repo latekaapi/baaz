@@ -320,6 +320,8 @@ pub fn flush() {
 /// offered for the Trash.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Forgotten {
+    /// The parent and message whose branch count falls by one.
+    pub branch: Option<(String, String)>,
     /// Removed with the record: the session's sent pictures, its hand-off
     /// snapshot, its note, its MCP configs and its search preview.
     pub removed: Vec<std::path::PathBuf>,
@@ -388,7 +390,7 @@ pub fn forget_plan(state_dir: &std::path::Path, provider: &str, session_id: &str
     removed.extend(provider::note::stored_path(state_dir, session_id).filter(|note| note.is_file()));
     removed.extend(running_files(state_dir, session_id));
     let transcript = if imported { Vec::new() } else { transcript_in_home(state_dir, provider, session_id) };
-    Forgotten { removed, transcript }
+    Forgotten { removed, transcript, branch: None }
 }
 
 /// The transcript files Baaz's own home for `provider` holds for
@@ -457,15 +459,18 @@ pub fn forget_sessions(sessions: &[Leaving]) -> Vec<Forgotten> {
 
 fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
     let (key, id) = (session.provider.clone(), session.id.clone());
-    let uuids = crate::db::read(crate::db::path_in(state_dir), move |db| match crate::db::sessions::forget(&mut db.conn, &mut db.front, &key, &id) {
-        Ok(uuids) => uuids,
-        Err(error) => {
-            crate::baaz_log!("db: forgetting a session failed ({error})");
-            Vec::new()
+    let (key, uuids, branch) = crate::db::read(crate::db::path_in(state_dir), move |db| {
+        let key = if key.is_empty() { crate::db::sessions::provider_of(&db.conn, &id).ok().flatten().unwrap_or_default() } else { key };
+        let branch = db.conn.query_row("SELECT source, message FROM branch WHERE session = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+        match crate::db::sessions::forget(&mut db.conn, &mut db.front, &key, &id) {
+            Ok(uuids) => (key, uuids, branch),
+            Err(error) => {
+                crate::baaz_log!("db: forgetting a session failed ({error})");
+                (key, Vec::new(), None)
+            }
         }
-    })
-    .unwrap_or_default();
-    match crate::transcripts::with_store(state_dir, |conn| crate::transcripts::forget_everywhere(conn, &session.provider, &session.id)) {
+    }).unwrap_or_else(|| (session.provider.clone(), Vec::new(), None));
+    match crate::transcripts::with_store(state_dir, |conn| crate::transcripts::forget_everywhere(conn, &key, &session.id)) {
         Ok(Ok(())) => {}
         Ok(Err(error)) | Err(error) => crate::baaz_log!("forget: the transcript store keeps {} ({error})", session.id),
     }
@@ -478,7 +483,8 @@ fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
             }
         }
     }
-    let plan = forget_plan(state_dir, &session.provider, &session.id, session.imported);
+    let mut plan = forget_plan(state_dir, &key, &session.id, session.imported);
+    plan.branch = branch;
     remove_all(&plan.removed);
     crate::memory::forget_marks(state_dir, std::slice::from_ref(&session.id));
     plan
@@ -493,9 +499,9 @@ fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
 /// hand-off snapshot, the note and the memory mark. Its MCP configs and
 /// search preview go (rewritten under the id the child runs as). Nothing
 /// under `new` is overwritten. Blocking: waits for the writer.
-pub fn rekey_session(provider: &str, old: &str, new: &str) {
+pub fn rekey_session(provider: &str, old: &str, new: &str) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
     if old == new {
-        return;
+        return Vec::new();
     }
     let state_dir = crate::store::support_dir();
     let (old_stem, new_stem) = (crate::sent::file_stem(old), crate::sent::file_stem(new));
@@ -523,24 +529,27 @@ pub fn rekey_session(provider: &str, old: &str, new: &str) {
             Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from_dir.display()),
         }
     }
-    let committed = crate::db::call(crate::db::path_in(&state_dir), move |db| {
-        match crate::db::sessions::rekey(&mut db.conn, &key, &from, &to, &pictures) {
+    let (provider, pictures) = crate::db::call(crate::db::path_in(&state_dir), move |db| {
+        let key = if key.is_empty() { crate::db::sessions::provider_of(&db.conn, &from).ok().flatten().unwrap_or_default() } else { key };
+        let committed = match crate::db::sessions::rekey(&mut db.conn, &key, &from, &to, &pictures) {
             Ok(()) => Some(pictures),
             Err(error) => {
                 crate::baaz_log!("db: could not move {from} to {to}: {error}");
                 None
             }
-        }
-    }).flatten();
-    if let Some(pictures) = committed {
-        for (from, _) in pictures {
+        };
+        (key, committed)
+    }).unwrap_or_else(|| (provider.to_owned(), None));
+    let pictures = pictures.unwrap_or_default();
+    if !pictures.is_empty() {
+        for (from, _) in &pictures {
             let _ = std::fs::remove_file(from);
         }
         if old_stem != new_stem {
             let _ = std::fs::remove_dir(&from_dir);
         }
     }
-    match crate::transcripts::with_store(&state_dir, |conn| crate::transcripts::rekey(conn, provider, old, new)) {
+    match crate::transcripts::with_store(&state_dir, |conn| crate::transcripts::rekey(conn, &provider, old, new)) {
         Ok(Ok(())) => {}
         Ok(Err(error)) | Err(error) => crate::baaz_log!("rekey: the transcript store keeps {old} ({error})"),
     }
@@ -563,6 +572,7 @@ pub fn rekey_session(provider: &str, old: &str, new: &str) {
     }
     crate::memory::forget_marks(&state_dir, &[old.to_owned()]);
     remove_all(&running_files(&state_dir, old));
+    pictures
 }
 
 /// Every place under `state_dir` that still names `id`: a file or folder

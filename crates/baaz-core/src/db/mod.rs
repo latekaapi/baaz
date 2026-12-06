@@ -224,6 +224,11 @@ fn submit(job: Job) {
     let _ = jobs.send(job);
 }
 
+/// Run file-store work in writer order, even when the main database is absent.
+pub fn run_ordered(work: impl FnOnce() + Send + 'static) {
+    submit(Box::new(move |_| work()));
+}
+
 /// Queue `work` against the database at `path`; returns at once. Work for
 /// a database that will not open is dropped (and reported once).
 pub fn run(path: PathBuf, work: impl FnOnce(&mut Opened) + Send + 'static) {

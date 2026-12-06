@@ -96,6 +96,12 @@ pub fn read_row(conn: &Connection, provider: &str, id: &str) -> rusqlite::Result
     exact_row(conn, "", id)
 }
 
+/// The provider of the row this window would select for an unrecorded id.
+pub(crate) fn provider_of(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    let Some(uuid) = any_row(conn, id)? else { return Ok(None) };
+    conn.query_row("SELECT provider_key FROM session WHERE id = ?1", [uuid], |row| row.get(0)).optional()
+}
+
 /// Any row for the bare `id`: the one with a record first, then the one the
 /// window holds facts for, then the newest.
 fn any_row(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
@@ -489,6 +495,10 @@ pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &s
         "DELETE FROM branch WHERE session = ?1 OR source = ?1",
         "DELETE FROM opened WHERE session = ?1 OR opener = ?1",
         "DELETE FROM task WHERE lead_session = ?1 OR worker_session = ?1",
+        "UPDATE task SET record = json_set(record, '$.past_workers',
+            (SELECT json_group_array(value) FROM json_each(record, '$.past_workers') WHERE value != ?1))
+         WHERE EXISTS (SELECT 1 FROM json_each(record, '$.past_workers') WHERE value = ?1)",
+        "DELETE FROM task_outbox WHERE json_extract(effect, '$.kind') = 'wake_lead' AND json_extract(effect, '$.lead_session') = ?1",
         "DELETE FROM import_item WHERE provider_session_id = ?1",
         "UPDATE worktree SET created_by_session = NULL WHERE created_by_session = ?1",
     ] {
@@ -510,13 +520,6 @@ pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &s
 /// provisional row was recorded under.
 pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str, pictures: &[(std::path::PathBuf, std::path::PathBuf)]) -> rusqlite::Result<()> {
     super::check_writer("rekey session");
-    // No provider named (the draft's view is gone): the one its row has.
-    let known: Option<String> = if provider.is_empty() {
-        conn.query_row("SELECT provider_key FROM session WHERE provider_session_id = ?1 ORDER BY has_record DESC LIMIT 1", params![old], |row| row.get(0)).optional()?
-    } else {
-        None
-    };
-    let provider = known.as_deref().unwrap_or(provider);
     super::attachments::rekey(conn, provider, old, new)?;
     let tx = conn.transaction()?;
     // Inherited branch rows can reference the same picture. Rewrite only the
@@ -541,6 +544,11 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
         "UPDATE opened SET opener = ?2 WHERE opener = ?1",
         "UPDATE task SET lead_session = ?2, record = json_set(record, '$.lead_session', ?2) WHERE lead_session = ?1",
         "UPDATE task SET worker_session = ?2, record = json_set(record, '$.worker_session', ?2) WHERE worker_session = ?1",
+        "UPDATE task SET record = json_set(record, '$.past_workers',
+            (SELECT json_group_array(CASE WHEN value = ?1 THEN ?2 ELSE value END) FROM json_each(record, '$.past_workers')))
+         WHERE EXISTS (SELECT 1 FROM json_each(record, '$.past_workers') WHERE value = ?1)",
+        "UPDATE task_outbox SET effect = json_set(effect, '$.lead_session', ?2)
+         WHERE json_extract(effect, '$.kind') = 'wake_lead' AND json_extract(effect, '$.lead_session') = ?1",
         "UPDATE import_item SET provider_session_id = ?2 WHERE provider_session_id = ?1",
         "UPDATE worktree SET created_by_session = ?2 WHERE created_by_session = ?1",
     ] {

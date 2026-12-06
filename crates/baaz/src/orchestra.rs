@@ -96,7 +96,7 @@ pub(crate) struct Orchestra {
     pub workers: HashMap<String, String>,
     /// docs/90 F-354: workers whose task ended while their turn still runs,
     /// each held until it has ([`Harness::release_after_turn`]).
-    ending: std::collections::HashSet<String>,
+    pub(crate) ending: std::collections::HashSet<String>,
     /// docs/90 6.2: what sessions sent each other and their receivers have
     /// not settled yet (the throttle).
     pub inbox: Inbox,
@@ -1445,9 +1445,16 @@ impl Harness {
     /// message marks and their waiting messages go with them; whoever
     /// watched them is told they were closed, and their own watches go
     /// (6.3).
-    pub(crate) fn forget_session_messages(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+    pub(crate) fn forget_session_messages(&mut self, sessions: &[String], delete: bool, cx: &mut Context<Self>) {
         for session in sessions {
             self.notify_watchers(session, "was closed", cx);
+        }
+        if delete {
+            for id in sessions {
+                self.registry.orchestra.workers.remove(id);
+                self.registry.orchestra.agent_opened.remove(id);
+                self.registry.orchestra.ending.remove(id);
+            }
         }
         self.registry.orchestra.watches.forget_watchers(sessions);
         self.registry.orchestra.inbox.forget(sessions);

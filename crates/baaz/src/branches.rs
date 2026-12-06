@@ -41,14 +41,11 @@ impl Harness {
     pub(crate) fn branched(&mut self, branch: &str, source: &str, message: &str, cx: &mut Context<Self>) {
         let (b, s, m) = (branch.to_owned(), source.to_owned(), message.to_owned());
         let at = baaz_core::clock::now_ms() as i64;
-        cx.background_spawn(async move {
-            crate::db::call(crate::db::path(), move |opened| {
-                if let Err(why) = baaz_core::db::branches::record(&opened.conn, &b, &s, &m, at) {
-                    crate::baaz_log!("branch: not recorded ({why})");
-                }
-            });
-        })
-        .detach();
+        crate::db::run(crate::db::path(), move |opened| {
+            if let Err(why) = baaz_core::db::branches::record(&opened.conn, &b, &s, &m, at) {
+                crate::baaz_log!("branch: not recorded ({why})");
+            }
+        });
         self.session_list.update(cx, |list, cx| {
             *list.branch_counts.entry(source.to_owned()).or_default().entry(message.to_owned()).or_insert(0) += 1;
             list.set_worker_lead(branch, source, cx);

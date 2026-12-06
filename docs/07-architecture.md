@@ -436,9 +436,9 @@ What each artefact does when its session is deleted, and when it is archived
 | `session-previews/<id>.md` | removed | removed: rewritten at every search |
 | checkpoint refs `refs/baaz/<uuid>/…` in the session's repository | removed (when the folder is still there) | kept: Undo of a turn after a reopen |
 | the provider's transcript in `claude-home/` / `codex-home/` | offered for the Trash | kept |
-| `Browser/tabs.json` tabs owned by the session (open and recently closed) | removed and saved | kept, hidden from Browse while the session is put away; their pages are let go |
+| `Browser/tabs.json` tabs owned by the session (open and recently closed) | removed from the primary and recovery snapshots | kept, hidden from Browse while the session is put away; their pages are let go |
 | `layout.json` `lastSession` | cleared | cleared |
-| bridge token, the tool service's maps (trust, request-id aliases, webview, tab pages, grants, worker links, stashed answers, held wheel) | revoked / removed | revoked / removed: a reopen registers it again and its child gets a new token |
+| bridge token, the tool service's maps (trust, request-id aliases, webview, tab pages, grants, worker links, stashed answers, held wheel) | revoked / removed | live trust, pages, grants and pending page operations removed. Worker links survive Undo. A shared child keeps its bridge token and regains trust on reopen. A replacement child receives a fresh token |
 | parked view and runtime, terminal jobs and tasks, messages and watches, pushed pane views, download notes, browser chat pages and tab bindings, parcels, Done timers, title and byline bookkeeping, folder marks | removed | removed |
 | the sidebar's record and facts (`provider_sessions`, overrides) | removed | kept (the archived flag) |
 

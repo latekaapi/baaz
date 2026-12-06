@@ -285,9 +285,11 @@ impl SessionList {
             self.titled.remove(session);
             self.folder_marks.remove(session);
             if delete {
-                self.worker_leads.remove(session);
                 self.branch_counts.remove(session);
             }
+        }
+        if delete {
+            self.worker_leads.retain(|worker, lead| !sessions.contains(worker) && !sessions.contains(lead));
         }
     }
 

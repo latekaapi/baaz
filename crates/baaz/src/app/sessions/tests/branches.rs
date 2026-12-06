@@ -40,6 +40,9 @@ fn a_branch_forks_through_the_answer_nests_and_counts(cx: &mut gpui::TestAppCont
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.branch_from("u-9", cx)));
     let banner = vc.update(|_, cx| rt.read(cx).banner_text().map(str::to_owned));
     assert!(banner.unwrap_or_default().contains("nothing to branch from"));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.delete_provider_session(&branch, cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| assert_eq!(rt.read(cx).branch_counts.get("u-1").copied().unwrap_or_default(), 0, "deleting the branch updates its parent"));
     cleanup(&root, state);
 }
 

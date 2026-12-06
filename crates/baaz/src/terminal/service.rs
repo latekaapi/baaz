@@ -916,31 +916,37 @@ impl TerminalService {
         self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
     }
 
-    /// Let go of `sessions` (deleted, archived, hidden): nothing the
-    /// socket keeps for them survives, so a bridge still holding one's
-    /// token is refused from now on. Their trust and root, the request ids
-    /// that resolve to them (and those ids' tokens), their webview and tab
-    /// pages, the grants they hold, their worker and lead links, stashed
-    /// evaluation answers and a held wheel all go, and every token is
-    /// revoked. A session opened again is registered afresh and its child
-    /// gets a new token.
-    pub fn forget_sessions(&self, sessions: &[String]) {
-        let mut gone: std::collections::HashSet<String> = sessions.iter().cloned().collect();
-        {
+    /// Revoke live access immediately. Shared children keep their bridge identity
+    /// across archive until trusted again. Delete also removes durable worker links.
+    pub fn forget_sessions(&self, sessions: &[String], delete: bool, kept_tokens: &[String]) {
+        let (gone, keep) = {
             let mut aliases = self.shared.session_aliases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            // A request id that resolves to a forgotten session goes with it.
-            loop {
-                let more: Vec<String> = aliases.iter().filter(|(from, to)| gone.contains(*to) && !gone.contains(*from)).map(|(from, _)| from.clone()).collect();
-                if more.is_empty() {
-                    break;
+            let including_aliases = |ids: &[String]| {
+                let mut ids: std::collections::HashSet<String> = ids.iter().cloned().collect();
+                loop {
+                    let more: Vec<_> = aliases.iter().filter(|(from, to)| ids.contains(*to) && !ids.contains(*from)).map(|(from, _)| from.clone()).collect();
+                    if more.is_empty() { break; }
+                    ids.extend(more);
                 }
-                gone.extend(more);
-            }
-            aliases.retain(|from, to| !gone.contains(from) && !gone.contains(to));
-        }
+                ids
+            };
+            let gone = including_aliases(sessions);
+            let keep = if delete { Default::default() } else { including_aliases(kept_tokens) };
+            aliases.retain(|from, to| keep.contains(from) || (!gone.contains(from) && !gone.contains(to)));
+            (gone, keep)
+        };
         self.shared.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| !gone.contains(id));
         self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| !gone.contains(id));
-        self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|worker, lead| !gone.contains(worker) && !gone.contains(lead));
+        if delete {
+            self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|worker, lead| !gone.contains(worker) && !gone.contains(lead));
+        }
+        self.jobs.borrow_mut().retain(|job| {
+            if gone.contains(&job.session) {
+                send(&job.reply, &job.id, false, json!({"error": "session closed"}));
+                return false;
+            }
+            true
+        });
         self.shared.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(id, _), _| !gone.contains(id));
         let tabs: Vec<u64> = {
             let mut pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -958,7 +964,7 @@ impl TerminalService {
             grants.retain(|_, list| !list.is_empty());
         }
         self.held.borrow_mut().retain(|id| !gone.contains(id));
-        for id in &gone {
+        for id in gone.difference(&keep) {
             provider::bridge_token::forget(id);
         }
     }
@@ -977,6 +983,7 @@ impl TerminalService {
             lock(s.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().any(|(id, _)| id == session), "eval_stash"),
             lock(s.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|(owner, _)| owner == session), "tab_pages"),
             lock(s.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().flatten().any(|(who, _, _)| who == session), "tab_grants"),
+            lock(self.jobs.borrow().iter().any(|job| job.session == session), "jobs"),
             lock(self.held.borrow().contains(session), "held"),
         ]
         .into_iter()
@@ -1008,6 +1015,16 @@ impl TerminalService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(from.to_owned(), to.to_owned());
+    }
+
+    pub(crate) fn rekey_pages(&self, from: &str, to: &str) {
+        let mut browsers = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(page) = browsers.remove(from) { browsers.entry(to.to_owned()).or_insert(page); }
+        drop(browsers);
+        let mut pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (owner, _) in pages.values_mut() {
+            if owner == from { *owner = to.to_owned(); }
+        }
     }
 
     /// The lane id `session` now answers as: one alias chain, cycle-guarded.
@@ -2408,7 +2425,7 @@ impl TerminalService {
     /// grant gives it, or — a worker — its lead owns it), else the session's
     /// current page, else — a worker with none — its lead's (docs/90 2.8;
     /// `browser_tool` refuses acting on a borrowed page).
-    fn page_for(&self, session: &str, tab: Option<u64>) -> Result<Option<Entity<WebviewState>>, String> {
+    pub(crate) fn page_for(&self, session: &str, tab: Option<u64>) -> Result<Option<Entity<WebviewState>>, String> {
         let key = self.resolve_session(session);
         if let Some(tab) = tab {
             let pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3418,7 +3435,7 @@ mod tests {
         fx.service.set_worker_lead("fg-s1", Some("fg-lead"));
         let (old, alias) = (provider::bridge_token::token_for("fg-s1"), provider::bridge_token::token_for("fg-req"));
         assert_eq!(result(&call(cx, &fx, "terminal_list", json!({}))), json!({"tabs": []}), "served before");
-        fx.service.forget_sessions(&["fg-s1".to_owned()]);
+        fx.service.forget_sessions(&["fg-s1".to_owned()], true, &[]);
         for (session, token) in [("fg-s1", &old), ("fg-req", &alias)] {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             let request = json!({"id": id, "session": session, "token": token, "tool": "terminal_list", "params": {}});
@@ -4574,6 +4591,18 @@ mod tests {
         let reply = breceive(cx, &fx, &mut reader, id);
         assert_eq!(result(&reply)["done"], false);
         assert!(!fx.service.end_asks_of("sb-ask"), "nothing left to end");
+    }
+
+    #[gpui::test]
+    fn forgetting_a_session_cancels_its_held_page_job(cx: &mut gpui::TestAppContext) {
+        let (fx, _) = scripted_fixture(cx, "held-at-archive", "http://localhost:5173/");
+        fx.service.take_over("held-at-archive");
+        let (mut reader, id) = bsend(&fx, "held-at-archive", "browser_snapshot", json!({}));
+        drain_until(cx, &fx, || !fx.service.jobs.borrow().is_empty());
+        assert_eq!(fx.service.jobs.borrow().len(), 1);
+        fx.service.forget_sessions(&["held-at-archive".into()], false, &[]);
+        assert!(fx.service.jobs.borrow().is_empty(), "the held job cannot resume");
+        assert_eq!(breceive(cx, &fx, &mut reader, id)["ok"], false);
     }
 
     /// Taking over pauses the tool; handing back lets it finish.

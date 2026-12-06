@@ -466,9 +466,21 @@ pub(super) fn starting_client_answering(
     log: &std::path::Path,
     answer: Option<&str>,
 ) -> provider_muse::MuseHub {
+    starting_client_with_relay(dir, root, log, answer, None)
+}
+
+pub(super) fn starting_client_with_relay(
+    dir: &std::path::Path,
+    root: &std::path::Path,
+    log: &std::path::Path,
+    answer: Option<&str>,
+    socket: Option<&std::path::Path>,
+) -> provider_muse::MuseHub {
     use std::os::unix::fs::PermissionsExt as _;
     let script = dir.join("fake-muse.sh");
     let answered = answer.map_or_else(|| "$sid".to_owned(), str::to_owned);
+    let resume = if socket.is_some() { "session/resume" } else { "unused/resume" };
+    let capabilities = if socket.is_some() { r#""sessionMcp""# } else { "" };
     let body = format!(
         r#"#!/bin/sh
 while IFS= read -r line; do
@@ -477,10 +489,13 @@ while IFS= read -r line; do
   [ -n "$id" ] || continue
   case "$line" in
 *'"method":"initialize"'*)
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"experimentalApi":false,"grantedCapabilities":[],"museHome":"/tmp/fake","platformFamily":"unix","platformOs":"macos","schema":{{"fingerprint":"fake","version":1}},"serverInfo":{{"name":"fake-muse","version":"1.4.11"}},"userAgent":"fake"}}}}\n' "$id";;
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"experimentalApi":false,"grantedCapabilities":[{capabilities}],"museHome":"/tmp/fake","platformFamily":"unix","platformOs":"macos","schema":{{"fingerprint":"fake","version":1}},"serverInfo":{{"name":"fake-muse","version":"1.4.11"}},"userAgent":"fake"}}}}\n' "$id";;
 *'"method":"session/start"'*)
   sid=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p')
   printf '{{"jsonrpc":"2.0","id":%s,"result":{{"session":{{"sessionId":"%s","createdAt":"2026-10-16T00:00:00Z","updatedAt":"2026-10-16T00:00:00Z","path":"","status":"idle","turnCount":0,"workspaceRoot":"{root}"}},"viewCursor":"c0"}}}}\n' "$id" "{answered}";;
+*'"method":"{resume}"'*)
+  sid=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p')
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"history":{{"mode":"none"}},"pendingRequests":[],"session":{{"sessionId":"%s","createdAt":"2026-10-16T00:00:00Z","updatedAt":"2026-10-16T00:00:00Z","path":"","status":"idle","turnCount":1,"workspaceRoot":"{root}"}},"viewCursor":"c0"}}}}\n' "$id" "$sid";;
 *) printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32601,"message":"not here"}}}}\n' "$id";;
   esac
 done
@@ -490,7 +505,11 @@ done
     );
     std::fs::write(&script, body).expect("fake muse script");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    provider_muse::MuseHub::spawn_stand_in(script, Vec::new()).expect("the fake child spawns")
+    let hub = provider_muse::MuseHub::spawn_stand_in(script, Vec::new()).expect("the fake child spawns");
+    if let Some(socket) = socket {
+        hub.set_terminal_relay(dir.join("scripted-bridge"), socket.into());
+    }
+    hub
 }
 
 /// [`recording_resumable_factory`] whose replayed assistant turn says

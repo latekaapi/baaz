@@ -517,11 +517,29 @@ pub fn forget(conn: &Connection, provider: &str, session_id: &str) -> rusqlite::
     Ok(())
 }
 
+/// A draft may have only a transcript-store row. Resolve its bare id when
+/// exactly one provider owns it, leaving ambiguous provider rows alone.
+fn transcript_owner(conn: &Connection, provider: &str, id: &str) -> rusqlite::Result<String> {
+    if !provider.is_empty() { return Ok(provider.to_owned()); }
+    let owner: Option<String> = conn.query_row("SELECT MIN(provider) FROM (
+        SELECT provider FROM session WHERE session_id = ?1
+        UNION SELECT provider FROM stopped WHERE session_id = ?1
+        UNION SELECT provider FROM digest WHERE session_id = ?1
+    ) HAVING COUNT(*) = 1", [id], |row| row.get(0)).optional()?;
+    Ok(owner.unwrap_or_default())
+}
+
 /// Forget everything this store keeps for `provider`'s session
 /// `session_id`: its folded turns, its stopped turns, and its search and
 /// file rows (a deleted session's words never outlive it here).
 pub fn forget_everywhere(conn: &mut Connection, provider: &str, session_id: &str) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
+    crate::digest::ensure_table(&tx)?;
+    crate::memory_lint::ensure_tables(&tx)?;
+    let owner = transcript_owner(&tx, provider, session_id)?;
+    let provider = owner.as_str();
+    tx.execute("DELETE FROM digest WHERE provider = ?1 AND session_id = ?2", params![provider, session_id])?;
+    tx.execute("DELETE FROM note_use WHERE session_id = ?1", [session_id])?;
     forget(&tx, provider, session_id)?;
     tx.execute("DELETE FROM stopped WHERE provider = ?1 AND session_id = ?2", params![provider, session_id])?;
     for table in ["sessions_fts", "sessions_tri", "sessions_state", "files_fts", "files_seen"] {
@@ -536,6 +554,14 @@ pub fn forget_everywhere(conn: &mut Connection, provider: &str, session_id: &str
 /// writes them under `new`).
 pub fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
+    crate::digest::ensure_table(&tx)?;
+    crate::memory_lint::ensure_tables(&tx)?;
+    let owner = transcript_owner(&tx, provider, old)?;
+    let provider = owner.as_str();
+    tx.execute("UPDATE OR IGNORE digest SET session_id = ?3 WHERE provider = ?1 AND session_id = ?2", params![provider, old, new])?;
+    tx.execute("DELETE FROM digest WHERE provider = ?1 AND session_id = ?2", params![provider, old])?;
+    tx.execute("UPDATE OR IGNORE note_use SET session_id = ?2 WHERE session_id = ?1", [old, new])?;
+    tx.execute("DELETE FROM note_use WHERE session_id = ?1", [old])?;
     if stored(&tx, provider, new)?.is_none() {
         for table in ["session", "turn"] {
             tx.execute(&format!("UPDATE {table} SET session_id = ?3 WHERE provider = ?1 AND session_id = ?2"), params![provider, old, new])?;
@@ -641,6 +667,18 @@ mod tests {
         rekey(&mut conn, "codex", "old", "new").unwrap();
         assert_eq!(read(&conn, "codex", "new").unwrap(), Some(vec![turn(4)]));
         assert!(stored(&conn, "codex", "old").unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unrecorded_session_uses_the_transcripts_own_provider() {
+        let dir = temp("unrecorded");
+        let mut conn = open_at(&dir.join("transcript.db")).unwrap();
+        write_from(&mut conn, "codex", "opening", "a", &[turn(0)], 0).unwrap();
+        rekey(&mut conn, "", "opening", "landed").unwrap();
+        assert_eq!(read(&conn, "codex", "landed").unwrap(), Some(vec![turn(0)]));
+        forget_everywhere(&mut conn, "", "landed").unwrap();
+        assert!(stored(&conn, "codex", "landed").unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

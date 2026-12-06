@@ -313,7 +313,7 @@ impl Harness {
     /// ([`Self::forget_session_messages`]), the views pushed on the right
     /// pane for them and a search pick waiting to land on one,
     /// the tool service's trust, aliases, pages, grants and bridge tokens
-    /// (a forgotten session's token is refused from then on), the
+    /// (shared children keep their token across Undo, with trust suspended), the
     /// browser's pages and agent tabs for them, the download notes waiting
     /// for them, the terminal's provider note, a draft's names, and the
     /// list's title, byline and folder bookkeeping.
@@ -334,10 +334,19 @@ impl Harness {
             return;
         }
         let named = |id: &str| sessions.iter().any(|session| session == id);
+        let delete = leave == Leave::Delete;
+        let kept_tokens: Vec<String> = sessions.iter().filter(|id| {
+            if delete { return false; }
+            let list = self.session_list.read(cx);
+            let provider = self.registry.find_runtime(self.active.as_ref(), id, cx).map(|rt| rt.read(cx).provider_kind())
+                .or_else(|| list.provider_sessions.get(*id).and_then(|record| crate::providers::ProviderId::parse_known(&record.provider)))
+                .or_else(|| list.sessions.iter().find(|row| row.id == **id).map(|row| row.provider));
+            provider.is_some_and(|p| p.has(provider::ProviderTrait::SharedChild))
+        }).cloned().collect();
         self.registry.forget_where(named);
         self.forget_last_session_if(named, cx);
         self.stop_agent_jobs(sessions, "it left the list", cx);
-        self.forget_session_messages(sessions, cx);
+        self.forget_session_messages(sessions, delete, cx);
         self.right_pane.update(cx, |pane, _| pane.forget_sessions(sessions));
         self.overlays.update(cx, |o, _| {
             if o.pending_find.as_ref().is_some_and(|(id, _)| sessions.contains(id)) {
@@ -346,8 +355,10 @@ impl Harness {
         });
         let host = self.terminal_host(cx);
         host.update(cx, |host, cx| host.forget_tasks(sessions, cx));
-        self.terminal_service.forget_sessions(sessions);
-        let delete = leave == Leave::Delete;
+        self.terminal_service.forget_sessions(sessions, delete, &kept_tokens);
+        if delete {
+            self.ensure_tabs_loaded(cx);
+        }
         self.browser.update(cx, |browser, cx| browser.forget_sessions(sessions, delete, cx));
         for session in sessions {
             crate::download_notes::forget(session);
@@ -391,7 +402,23 @@ impl Harness {
         } else if facts {
             crate::sessions::write(&self.session_list.read(cx).overrides);
         }
-        self.wire_call(cx, move || baaz_core::sessions::forget_sessions(&leaving), |this, forgotten, cx| {
+        let ids = sessions.to_vec();
+        let dir = crate::store::support_dir();
+        self.wire_call(cx, move || {
+            baaz_browser_core::tabs::forget_from_backup(&dir, &ids);
+            baaz_core::sessions::forget_sessions(&leaving)
+        }, |this, forgotten, cx| {
+            this.session_list.update(cx, |list, _| {
+                for (source, message) in forgotten.iter().filter_map(|f| f.branch.as_ref()) {
+                    if let Some(counts) = list.branch_counts.get_mut(source) {
+                        if let Some(count) = counts.get_mut(message) {
+                            *count = count.saturating_sub(1);
+                            if *count == 0 { counts.remove(message); }
+                        }
+                    }
+                }
+            });
+            this.push_branch_counts(cx);
             let transcript: Vec<std::path::PathBuf> = forgotten.into_iter().flat_map(|forgotten| forgotten.transcript).collect();
             this.offer_transcript_trash(transcript, cx);
         });

@@ -9,9 +9,9 @@
 //! call runs. A call with a wrong or missing token is refused.
 //!
 //! Tokens live only in this process's memory: a relaunch mints new ones, and
-//! every agent child is relaunched with them anyway. A session that leaves
-//! the list (deleted, archived, hidden) has its token forgotten, so a bridge
-//! still holding it is refused ([`forget`]).
+//! every agent child is relaunched with them. Delete revokes the token.
+//! Archive suspends trust. A child shared across sessions retains its
+//! token for reopen; a replacement child gets a fresh one.
 
 use std::collections::HashMap;
 use std::io::Read;
