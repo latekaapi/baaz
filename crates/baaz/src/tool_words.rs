@@ -237,6 +237,16 @@ mod tests {
         assert!(names.len() > 40, "{names:?}");
         let without: Vec<&&str> = names.iter().filter(|name| words(name, &[], "").is_none()).collect();
         assert!(without.is_empty(), "{without:?}");
+        for (wrapper, name) in [(mcp_bridge::TOOL_SEARCH, names::PR_STATUS), (mcp_bridge::TOOL_RUN, names::TERMINAL_RUN)] {
+            for status in [ToolStatus::Running, ToolStatus::Success] {
+                let expected = own_tool_words(&call(name, &[], "", status)).expect("the direct call has words");
+                for prefix in ["", "mcp__baaz__", "mcp__baaz.", "baaz__", "baaz."] {
+                    let inner = format!("{prefix}{name}");
+                    let wrapped = call(wrapper, &[("call", &inner)], "", status);
+                    assert_eq!(own_tool_words(&wrapped), Some(expected.clone()), "{wrapper} calling {inner}");
+                }
+            }
+        }
     }
 
     #[test]

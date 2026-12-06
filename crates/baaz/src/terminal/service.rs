@@ -3855,6 +3855,16 @@ mod tests {
     }
 
     #[gpui::test]
+    fn terminal_read_dispatch_reads_and_leaves_the_agent_tab_open(cx: &mut gpui::TestAppContext) {
+        let fx = fixture(cx, "read-agent-tab");
+        open_recording(cx, &fx, "agent shell", TabOwner::Agent, b"kept open\r\ntest % ".to_vec(), "read-nonce");
+
+        let reply = result(&call(cx, &fx, names::TERMINAL_READ, json!({"tab": "t1"})));
+        assert!(reply["output"].as_str().is_some_and(|output| output.contains("kept open")), "{reply}");
+        assert!(cx.read(|cx| fx.host.read(cx).get("t1").is_some()), "reading keeps the tab open");
+    }
+
+    #[gpui::test]
     fn output_is_head_and_tail_capped(cx: &mut gpui::TestAppContext) {
         let fx = fixture(cx, "s1");
         // Trailing newline so the `D` close lands on a fresh line, outside
@@ -4520,6 +4530,21 @@ mod tests {
         let reply = breceive(cx, &fx, &mut reader, id);
         assert_eq!(result(&reply)["stopped"], "needs_approval");
         assert_eq!(fx.service.session_asking(), None);
+    }
+
+    #[gpui::test]
+    fn browser_ask_dispatch_hands_the_page_to_the_person(cx: &mut gpui::TestAppContext) {
+        let (fx, _) = scripted_fixture(cx, "ask-person", "http://localhost/");
+        let (mut reader, id) = bsend(&fx, "ask-person", names::BROWSER_ASK, json!({"kind": "login", "message": "Sign in"}));
+        let mut early_reply = None;
+        drain_until(cx, &fx, || {
+            early_reply = try_recv(&mut reader, id);
+            early_reply.is_some() || fx.service.session_asking().is_some()
+        });
+        assert!(early_reply.is_none(), "the ask waits for the person: {early_reply:?}");
+        assert_eq!(fx.service.session_asking().as_deref(), Some("ask-person"));
+        assert!(fx.service.end_asks_of("ask-person"));
+        assert_eq!(result(&breceive(cx, &fx, &mut reader, id))["done"], false);
     }
 
     /// F-202: reading a page leaves the person's Annotate mode alone; asking

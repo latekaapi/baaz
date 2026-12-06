@@ -4388,6 +4388,84 @@ mod tests {
         assert_eq!(cancellation_text("cancelled after tool result reconciliation"), provider::facts::STOPPED_TEXT);
     }
 
+    fn result_card(fold: &mut MuseFold, method: &str, fields: Value) -> aui_protocol::ToolCall {
+        let mut item = serde_json::json!({
+            "itemId": "i-1", "turnId": "t-1", "kind": "toolCall", "revision": 1,
+        });
+        item.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        notify(fold, method, serde_json::json!({"item": item}))
+            .into_iter()
+            .find_map(|delta| match delta {
+                Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => block.as_tool_call(),
+                _ => None,
+            })
+            .expect("a tool card")
+    }
+
+    #[test]
+    fn tool_result_keeps_network_failure_when_input_mentions_denial() {
+        let call = result_card(&mut MuseFold::new(), "item/completed", serde_json::json!({
+            "tool": "mcp__example__search", "status": "failed",
+            "args": r#"{"query":"the person said no to this: notes"}"#,
+            "visibleOutput": "network unavailable",
+        }));
+        assert_eq!(call.status, ToolStatus::Error);
+        assert!(matches!(call.body, ToolBody::Mcp { result_json, .. } if result_json == "network unavailable"));
+    }
+
+    #[test]
+    fn tool_result_keeps_an_interrupted_terminal_run() {
+        let mut fold = MuseFold::new();
+        let completed = result_card(&mut fold, "item/completed", serde_json::json!({
+            "tool": "mcp__baaz__terminal_run", "status": "cancelled",
+            "visibleOutput": r#"{"output":"started","exit_code":130}"#,
+        }));
+        assert_eq!((completed.status, completed.verb.as_str()), (ToolStatus::Error, TERMINAL_RAN_VERB));
+        assert_eq!(completed.body, ToolBody::Shell { output_lines: vec!["started".into()], exit_code: Some(130), live: false });
+
+    }
+
+    #[test]
+    fn tool_result_keeps_a_late_update_to_an_interrupted_terminal_run() {
+        let mut fold = MuseFold::new();
+        notify(&mut fold, "turn/started", serde_json::json!({"sessionId": "s", "turnId": "t-1"}));
+        result_card(&mut fold, "item/started", serde_json::json!({
+            "tool": "mcp__baaz__terminal_run", "status": "inProgress", "visibleOutput": "started",
+        }));
+        notify(&mut fold, "turn/completed", serde_json::json!({"sessionId": "s", "turnId": "t-1", "terminal": "interrupted"}));
+        assert_eq!(shell_face(&fold).0, ToolStatus::Error);
+        let late = result_card(&mut fold, "item/updated", serde_json::json!({
+            "tool": "mcp__baaz__terminal_run", "status": "inProgress", "revision": 2,
+            "visibleOutput": "started before interruption",
+        }));
+        assert_eq!((late.status, late.verb.as_str()), (ToolStatus::Error, TERMINAL_RAN_VERB));
+        assert_eq!(late.body, ToolBody::Shell { output_lines: vec!["started before interruption".into()], exit_code: None, live: false });
+    }
+
+    #[test]
+    fn tool_result_uses_terminal_failure_reason() {
+        let refused = result_card(&mut MuseFold::new(), "item/completed", serde_json::json!({
+            "tool": "mcp__baaz__terminal_run", "status": "failed",
+            "failureReason": "the person said no to this: command refused",
+        }));
+        assert_eq!((refused.status, refused.verb.as_str(), refused.body), (ToolStatus::Cancelled, "Denied", ToolBody::None));
+        let failed = result_card(&mut MuseFold::new(), "item/completed", serde_json::json!({
+            "tool": "mcp__baaz__terminal_run", "status": "failed",
+            "failureReason": "tab closed",
+        }));
+        assert_eq!(failed.status, ToolStatus::Error);
+        assert_eq!(failed.body, ToolBody::Shell { output_lines: vec!["tab closed".into()], exit_code: None, live: false });
+    }
+
+    #[test]
+    fn tool_result_recognizes_muse_terminal_policy_denials() {
+        let call = result_card(&mut MuseFold::new(), "item/completed", serde_json::json!({
+            "tool": "mcp__baaz__terminal_run", "status": "rejected",
+            "visibleOutput": "tool denied: approval aborted",
+        }));
+        assert_eq!((call.status, call.verb.as_str()), (ToolStatus::Cancelled, "Denied"));
+    }
+
     /// F-174: an MCP tool's request names nothing in its subject; the card
     /// showed an empty box.
     #[test]

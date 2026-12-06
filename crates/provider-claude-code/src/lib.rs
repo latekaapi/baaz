@@ -6044,7 +6044,17 @@ mod tests {
             "settled Interrupted: {events:?}"
         );
         assert!(!events.iter().any(|event| matches!(event, ProviderEvent::ConnectionLost { .. })), "not a loss: {events:?}");
-        let carded = events.iter().any(|event| matches!(event, ProviderEvent::Deltas { deltas, .. } if deltas.iter().any(|d| matches!(d, Delta::BlockAdded { block: aui_protocol::Block::Error { .. }, .. }))));
+        let carded = events.iter().any(|event| {
+            let ProviderEvent::Deltas { deltas, .. } = event else { return false };
+            deltas.iter().any(|delta| match delta {
+                Delta::BlockAdded { block, .. } | Delta::BlockUpdated { block, .. } => match block {
+                    aui_protocol::Block::Error { .. } => true,
+                    aui_protocol::Block::Generic { kind, .. } => kind == "claude-child-exited",
+                    _ => false,
+                },
+                _ => false,
+            })
+        });
         assert!(!carded, "no child-exited card for the person's own stop");
         assert!(
             adapter.revive_launch("704fd676-d199-410c-a1d2-03bf3efd46d9").is_some(),

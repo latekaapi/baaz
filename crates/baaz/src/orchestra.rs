@@ -3679,6 +3679,16 @@ mod writer_base_tests {
     use super::*;
     use std::path::Path;
 
+    #[test]
+    fn overlap_reply_names_the_catalog_landing_tool() {
+        let paths = ["changed.txt".to_owned()];
+        let reply = land_overlap("task-1", &paths);
+        assert_eq!(reply["choices"][0]["then"], format!("{} again with the same tasks", names::TASK_LAND));
+        assert_eq!(reply["choices"][1]["then"], json!({
+            "tool": names::TASK_LAND, "tasks": ["task-1"], "skip_paths": paths,
+        }));
+    }
+
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git").current_dir(dir).args(args).output().expect("git runs");
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
