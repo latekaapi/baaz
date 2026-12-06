@@ -97,14 +97,16 @@ fn codex_without_a_relay_still_spawns_silenced() {
 /// suggestions stay off: docs/88 C.4).
 #[test]
 fn codex_with_the_switch_on_builds_bridge_only() {
-    let adapter = provider_codex::CodexAdapter::new("codex-must-never-spawn");
+    let adapter = provider_codex::CodexAdapter::new("codex-must-never-spawn").with_home(std::env::temp_dir().join(format!("codex-empty-owner-{}", std::process::id())));
     adapter.set_terminal_relay(provider_codex::TerminalRelay {
         bridge: PathBuf::from("/tmp/baaz/bin/mcp-bridge"),
         socket: PathBuf::from("/tmp/baaz/run/terminal-9.sock"),
     });
     adapter.set_use_own_mcp(true);
     let extra = adapter.spawn_args_for("cmd-open");
-    assert_eq!(extra.len(), 12, "bridge only (command, args, token env) plus the CLAUDE.md fallback, the tool-output limit and install suggestions off (docs/88 C.4): {extra:?}");
+    assert_eq!(extra.len(), 14, "bridge, child settings and shell exclusions: {extra:?}");
+    let policy = r#"shell_environment_policy.exclude=["BAAZ_BRIDGE_TOKEN","BAAZ_MCP_*"]"#;
+    assert_eq!(&extra[12..], ["-c", policy]);
     assert!(
         !extra.iter().any(|arg| arg.contains("enabled=false") || arg == "features.plugins=false"),
         "opted in means nothing silenced: {extra:?}"

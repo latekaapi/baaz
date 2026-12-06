@@ -76,11 +76,13 @@ fn without_a_relay_the_child_still_spawns_silenced() {
 fn with_the_switch_on_no_disables_but_the_bridge() {
     // The Settings → Providers opt-in restores the owner's servers: no
     // silence rows at all, while the bridge still rides when set.
-    let adapter = CodexAdapter::new("codex-must-never-spawn");
+    let adapter = CodexAdapter::new("codex-must-never-spawn").with_home(std::env::temp_dir().join(format!("codex-empty-owner-{}", std::process::id())));
     adapter.set_terminal_relay(relay());
     adapter.set_use_own_mcp(true);
     let extra = adapter.spawn_args_for("cmd-open");
-    assert_eq!(extra.len(), 12, "bridge only (command, args, token env) plus the CLAUDE.md fallback, the tool-output limit and install suggestions off: {extra:?}");
+    assert_eq!(extra.len(), 14, "bridge, child settings and shell exclusions: {extra:?}");
+    let policy = r#"shell_environment_policy.exclude=["BAAZ_BRIDGE_TOKEN","BAAZ_MCP_*"]"#;
+    assert_eq!(&extra[12..], ["-c", policy]);
     assert!(extra[1].starts_with("mcp_servers.baaz.command="));
     assert!(extra[3].contains("\"--session\",\"cmd-open\""));
     assert!(
@@ -89,12 +91,17 @@ fn with_the_switch_on_no_disables_but_the_bridge() {
     );
     // And without a relay the opt-in is bare `app-server` plus what every
     // child carries: the CLAUDE.md fallback (docs/85 10.2), the
-    // tool-output limit and install suggestions off (docs/88 C.4).
-    let bare = CodexAdapter::new("codex-must-never-spawn");
+    // tool-output limit, install suggestions off and the shell exclusions.
+    let bare = CodexAdapter::new("codex-must-never-spawn").with_home(std::env::temp_dir().join(format!("codex-empty-owner-{}", std::process::id())));
     bare.set_use_own_mcp(true);
     assert_eq!(
         bare.spawn_args_for("cmd-open"),
-        [provider_codex::claude_md_fallback(), provider_codex::tool_output_limit(), provider_codex::terminal::tool_suggest_off()].concat(),
+        [
+            provider_codex::claude_md_fallback(),
+            provider_codex::tool_output_limit(),
+            provider_codex::terminal::tool_suggest_off(),
+            ["-c".to_owned(), policy.to_owned()],
+        ].concat(),
         "opted in, no relay: bare"
     );
 }
