@@ -140,6 +140,7 @@ impl Lane<'_> {
             | ProviderEvent::PromptRestored { .. }
             | ProviderEvent::StatusChanged { .. }
             | ProviderEvent::Notice { .. }
+            | ProviderEvent::ControlNotice { .. }
             | ProviderEvent::TranscriptPaged { .. }
             | ProviderEvent::ConnectionRestored
             | ProviderEvent::AccountChanged { .. }

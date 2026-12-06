@@ -221,6 +221,15 @@ pub struct ConfiguredMcp {
     pub plugin: bool,
 }
 
+/// Looks up the model named by the provider's configuration for a workspace.
+pub type ConfiguredModel = fn(Option<&Path>) -> Option<String>;
+
+/// Supplies the provider's offline catalog for the current model.
+pub type OfflineModelCatalog = fn(Option<&str>) -> Vec<crate::ModelSummary>;
+
+/// Checks whether a reported model belongs to the session and its current pick.
+pub type SessionModelReport = fn(&str, Option<&str>) -> bool;
+
 /// The composer behavior an adapter declares for its model catalog.
 #[derive(Clone, Copy, Debug)]
 pub struct ModelMenu {
@@ -233,18 +242,18 @@ pub struct ModelMenu {
     /// What the chip shows when it has no effective model.
     pub default_label: Option<&'static str>,
     /// The model the person's setup names before a session has a pick.
-    pub configured_model: Option<fn(Option<&Path>) -> Option<String>>,
+    pub configured_model: Option<ConfiguredModel>,
     /// A display label for an id the catalog has no label for.
     pub label: Option<fn(&str) -> String>,
     /// Selectable aliases available before the first catalog reply.
-    pub offline_catalog: Option<fn(Option<&str>) -> Vec<crate::ModelSummary>>,
+    pub offline_catalog: Option<OfflineModelCatalog>,
     /// An arbitrary model id can be sent before a catalog lists it.
     pub accepts_unlisted: bool,
     /// The CLI catalog can omit newer models it still runs. The picker
     /// explains the mismatch, and agents see only the CLI's catalog rows.
     pub warns_about_unlisted: bool,
     /// The report is for the session model when it passes this predicate.
-    pub session_model_report: Option<fn(&str, Option<&str>) -> bool>,
+    pub session_model_report: Option<SessionModelReport>,
 }
 
 impl ModelMenu {
