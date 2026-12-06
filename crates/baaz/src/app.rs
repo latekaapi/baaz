@@ -8924,6 +8924,9 @@ mod tests {
         vc.update(|_, cx| baaz.update(cx, |h, cx| {
             h.settings_page.update(cx, |page, cx| {
                 page.reinstall_keymap(cx);
+                assert_eq!(std::fs::read(&path).ok().as_deref(), Some(bytes.as_slice()), "focus reload leaves the editor's file in place");
+                page.reinstall_keymap(cx);
+                assert_eq!(std::fs::read(&path).ok().as_deref(), Some(bytes.as_slice()));
                 page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-y".into()), cx);
             });
         }));

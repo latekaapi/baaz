@@ -757,10 +757,10 @@ pub(crate) fn load_from_path(path: &std::path::Path, ignore_user: bool) -> Loade
     if ignore_user {
         return LoadedKeymap { bindings, warnings };
     }
-    let blocks = match read_preserving_malformed(path) {
+    let blocks = match read_blocks(path) {
         Ok(blocks) => blocks,
         Err(error) => {
-            warnings.push(format!("{error}. Using the built-in shortcuts."));
+            warnings.push(format!("Couldn’t load keymap.json ({error}). Using the built-in shortcuts."));
             return LoadedKeymap { bindings, warnings };
         }
     };
@@ -977,7 +977,7 @@ fn check_write(
 }
 
 /// A missing file means defaults. Passive readers of the shortcut list
-/// leave recovery to installation or an explicit edit, which can tell the user.
+/// keep the file in place so an editor can finish or correct it.
 fn read_blocks(path: &std::path::Path) -> std::io::Result<Vec<UserBlock>> {
     let bytes = match std::fs::read(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -986,21 +986,36 @@ fn read_blocks(path: &std::path::Path) -> std::io::Result<Vec<UserBlock>> {
     serde_json::from_slice(&bytes).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
-/// An install or edit that discovers malformed data preserves the original
-/// bytes beside the file. The edit that found the error stops so its row
-/// can show where they went. A later edit can start from the defaults.
-fn read_preserving_malformed(path: &std::path::Path) -> Result<Vec<UserBlock>, KeymapError> {
-    match read_blocks(path) {
-        Ok(blocks) => Ok(blocks),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            let name = format!("keymap.json.corrupt-{}", uuid::Uuid::new_v4());
-            std::fs::rename(path, path.with_file_name(&name)).map_err(|cause| {
-                KeymapError::File(format!("Couldn’t set aside malformed keymap.json ({error}): {cause}"))
-            })?;
-            Err(KeymapError::File(format!("keymap.json is malformed ({error}). The original was kept as {name}")))
-        }
-        Err(error) => Err(KeymapError::File(format!("Couldn’t read keymap.json: {error}"))),
+#[cfg(test)]
+thread_local! { static BEFORE_KEYMAP_RECOVERY: std::cell::Cell<Option<fn(&std::path::Path)>> = const { std::cell::Cell::new(None) }; }
+
+/// An explicit edit preserves the malformed bytes it actually read. If an
+/// editor corrected the file meanwhile, read the current bindings instead.
+fn read_for_edit(path: &std::path::Path) -> Result<(Vec<UserBlock>, Option<String>), KeymapError> {
+    let read_error = |error| KeymapError::File(format!("Couldn’t read keymap.json: {error}"));
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), None)),
+        Err(error) => return Err(read_error(error)),
+    };
+    let error = match serde_json::from_slice(&bytes) {
+        Ok(blocks) => return Ok((blocks, None)),
+        Err(error) => error,
+    };
+    #[cfg(test)]
+    BEFORE_KEYMAP_RECOVERY.with(|callback| {
+        if let Some(replace) = callback.take() { replace(path); }
+    });
+    let current = std::fs::read(path).map_err(read_error)?;
+    if current != bytes {
+        return serde_json::from_slice(&current).map(|blocks| (blocks, None))
+            .map_err(|_| KeymapError::File("keymap.json changed while editing. Try the edit again.".into()));
     }
+    let name = format!("keymap.json.corrupt-{}", uuid::Uuid::new_v4());
+    // Save the snapshot itself, so a replacement file can never become the backup.
+    crate::store::write_atomic(&path.with_file_name(&name), &bytes)
+        .map_err(|cause| KeymapError::File(format!("Couldn’t preserve malformed keymap.json: {cause}")))?;
+    Ok((Vec::new(), Some(format!("keymap.json was malformed ({error}). The original was kept as {name}"))))
 }
 
 /// Write the edited bindings atomically before refreshing their live state.
@@ -1024,10 +1039,10 @@ fn prune_blocks(blocks: &mut Vec<UserBlock>) {
 /// same keystroke in the same context) or be shadowed by it (the action's
 /// old keystrokes in the same context) are removed first, so the file never
 /// holds a duplicate pair the loader would have to resolve.
-pub fn set_binding(action: &str, keystroke: &str, context: Option<&str>) -> Result<(), KeymapError> {
+pub fn set_binding(action: &str, keystroke: &str, context: Option<&str>) -> Result<Option<String>, KeymapError> {
     let (action, key, context) = check_write(action, keystroke, context)?;
     let path = path();
-    let mut blocks = read_preserving_malformed(&path)?;
+    let (mut blocks, warning) = read_for_edit(&path)?;
     let context_key = context.clone().unwrap_or_default();
     for block in &mut blocks {
         if normalise_context(block.context.as_deref()).unwrap_or_default() != context_key {
@@ -1052,7 +1067,7 @@ pub fn set_binding(action: &str, keystroke: &str, context: Option<&str>) -> Resu
     prune_blocks(&mut blocks);
     write_blocks(&path, &blocks)?;
     refresh_claimed_from_disk();
-    Ok(())
+    Ok(warning)
 }
 
 /// Forget an action's user-set bindings in a context, restoring the default.
@@ -1075,7 +1090,7 @@ pub fn clear_binding(action: &str, context: Option<&str>) -> Result<(), KeymapEr
         .map(|row| normalise_keystroke(row.keystroke))
         .collect();
     let path = path();
-    let mut blocks = read_preserving_malformed(&path)?;
+    let mut blocks = read_blocks(&path).map_err(|error| KeymapError::File(format!("Couldn’t read keymap.json: {error}")))?;
     let mut changed = false;
     for block in &mut blocks {
         if normalise_context(block.context.as_deref()).unwrap_or_default() != context_key {
@@ -1099,16 +1114,16 @@ pub fn clear_binding(action: &str, context: Option<&str>) -> Result<(), KeymapEr
 /// Forget every user-set binding, restoring the shipped defaults: the
 /// Shortcuts page's "Restore defaults". Removes the user file when one
 /// exists; `false` is "already default".
-pub fn restore_defaults() -> Result<bool, KeymapError> {
+pub fn restore_defaults() -> Result<(bool, Option<String>), KeymapError> {
     let path = path();
-    read_preserving_malformed(&path)?;
+    let (_, warning) = read_for_edit(&path)?;
     let restored = match std::fs::remove_file(path) {
         Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(KeymapError::File(format!("Couldn’t remove keymap.json: {error}"))),
     };
     refresh_claimed_from_disk();
-    Ok(restored)
+    Ok((restored, warning))
 }
 
 /// Unbind an action in a context: write `null` at its current effective
@@ -1135,7 +1150,7 @@ pub fn unbind_binding(action: &str, context: Option<&str>) -> Result<(), KeymapE
     }
     let context_key = context.clone().unwrap_or_default();
     let path = path();
-    let mut blocks = read_preserving_malformed(&path)?;
+    let (mut blocks, _) = read_for_edit(&path)?;
     for block in &mut blocks {
         if normalise_context(block.context.as_deref()).unwrap_or_default() != context_key {
             continue;
@@ -1711,11 +1726,33 @@ mod tests {
         assert_eq!(context_text(built), Some(aui::keys::ROOT_CONTEXT.to_string()));
     }
 
+    #[test]
+    fn recovery_does_not_move_an_editors_corrected_keymap_aside() {
+        let env = EnvLock::hold();
+        let dir = env.point_state_at("corrected-during-recovery");
+        let path = dir.join("keymap.json");
+        let valid = r#"[{"bindings":{"cmd-alt-y":"NewSession"}}]"#;
+        std::fs::write(&path, "{truncated").unwrap();
+        super::BEFORE_KEYMAP_RECOVERY.with(|hook| hook.set(Some(|path| {
+            let corrected = path.with_extension("tmp");
+            std::fs::write(&corrected, r#"[{"bindings":{"cmd-alt-y":"NewSession"}}]"#).unwrap();
+            std::fs::rename(corrected, path).unwrap();
+        })));
+        let _ = super::set_binding("OpenModelMenu", "cmd-y", Some("AuiRoot"));
+        assert!(super::read_blocks(&path).unwrap().iter().any(|b| b.bindings.contains_key("cmd-alt-y")));
+        assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry|
+            entry.file_name().to_string_lossy().starts_with("keymap.json.corrupt-") &&
+            std::fs::read_to_string(entry.path()).ok().as_deref() == Some(valid)));
+    }
+
     /// A truncated file boots with exactly the defaults and warns once for
     /// the whole file, including where the original can be found.
     #[test]
     fn malformed_file_boots_with_defaults_and_warns_once() {
         let path = user_file("malformed", "{ truncated");
+        let first = super::load_from_path(&path, false);
+        assert_eq!(first.warnings.len(), 1);
+        assert_eq!(std::fs::read_to_string(&path).as_deref().ok(), Some("{ truncated"));
         let loaded = super::load_from_path(&path, false);
         assert_eq!(loaded.warnings.len(), 1, "one warning for the whole file: {:?}", loaded.warnings);
         assert_eq!(

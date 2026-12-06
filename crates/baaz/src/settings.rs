@@ -1118,7 +1118,10 @@ impl SettingsPage {
                 let accepted = parse_shortcut_row_id(id)
                     .map(|(action, context)| match crate::keymap::set_binding(&action, keystroke, context.as_deref())
                     {
-                        Ok(()) => {
+                        Ok(warning) => {
+                            if let Some(warning) = warning {
+                                self.overlays.update(cx, |o, cx| o.keymap_warnings(vec![warning], cx));
+                            }
                             self.shortcut_errors.remove(id.as_ref());
                             true
                         }
@@ -2516,7 +2519,12 @@ impl SettingsPage {
         let differs = shortcuts_differ_from_defaults(bindings);
         let restore = cx.listener(|this: &mut Self, _: &(), _, cx| {
             match crate::keymap::restore_defaults() {
-                Ok(_) => this.reinstall_keymap(cx),
+                Ok((_, warning)) => {
+                    this.reinstall_keymap(cx);
+                    if let Some(warning) = warning {
+                        this.overlays.update(cx, |o, cx| o.keymap_warnings(vec![warning], cx));
+                    }
+                }
                 Err(error) => this.overlays.update(cx, |overlays, cx| {
                     overlays.toast("Couldn’t restore shortcuts", error.to_string(), cx);
                 }),
