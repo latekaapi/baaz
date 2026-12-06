@@ -42,7 +42,7 @@ pub(crate) fn insert_item(
         )?;
         position += 1;
     }
-    if let Some(annotations) = &item.annotations {
+    for annotations in item.annotation_batches() {
         let body = serde_json::to_string(annotations).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         super::exec(conn, 
             "INSERT INTO attachment(session_id, turn_id, ordinal, position, sent_text, kind, body)
@@ -57,6 +57,7 @@ pub(crate) fn insert_item(
                 body,
             ],
         )?;
+        position += 1;
     }
     Ok(())
 }
@@ -102,16 +103,32 @@ pub fn load(conn: &Connection, provider: &str, session_id: &str) -> rusqlite::Re
         let kind: String = row.get(3)?;
         let body: String = row.get(4)?;
         if !matches!(items.last(), Some((last, _)) if *last == ordinal) {
-            items.push((ordinal, SentItem { text, attachments: Vec::new(), annotations: None, turn_id }));
+            items.push((ordinal, SentItem { text, turn_id, ..Default::default() }));
         }
         let Some((_, item)) = items.last_mut() else { continue };
         if kind == ANNOTATIONS {
-            item.annotations = serde_json::from_str::<SentAnnotations>(&body).ok();
+            if let Ok(batch) = serde_json::from_str::<SentAnnotations>(&body) {
+                if item.annotations.is_none() { item.annotations = Some(batch); }
+                else { item.additional_annotations.push(batch); }
+            }
         } else if let Ok(attachment) = serde_json::from_str(&body) {
             item.attachments.push(attachment);
         }
     }
     Ok(items.into_iter().map(|(_, item)| item).collect())
+}
+
+pub fn discard_turn(conn: &Connection, provider: &str, session: &str, turn: &str, created: &[String]) -> rusqlite::Result<()> {
+    super::check_writer("discard refused turn");
+    if let Some(uuid) = super::sessions::read_row(conn, provider, session)? {
+        super::exec(conn, "DELETE FROM attachment WHERE session_id = ?1 AND turn_id = ?2", params![uuid, turn])?;
+    }
+    for path in created {
+        let kept: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM attachment WHERE
+            json_extract(body, '$.path') = ?1 OR json_extract(body, '$.screenshot') = ?1)", [path], |r| r.get(0))?;
+        if !kept { let _ = std::fs::remove_file(path); }
+    }
+    Ok(())
 }
 
 /// The sent turn recorded under the user turn id `from` (the optimistic

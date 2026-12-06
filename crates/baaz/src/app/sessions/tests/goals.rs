@@ -779,7 +779,7 @@ fn a_runtime_opens_without_waiting_on_the_database(cx: &mut gpui::TestAppContext
         path: None,
         quote_of: None,
     };
-    let item = crate::sent::SentItem { text: "with a quote".into(), attachments: vec![quote], annotations: None, turn_id: "u-1".into() };
+    let item = crate::sent::SentItem { text: "with a quote".into(), attachments: vec![quote], annotations: None, additional_annotations: Vec::new(), turn_id: "u-1".into() };
     crate::sent::append("codex", &session, item.clone());
     let (reopened, waits) = vc.update(|_, cx| {
         let before = baaz_core::db::waits_here();

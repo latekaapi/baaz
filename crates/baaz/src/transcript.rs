@@ -1936,8 +1936,11 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             // An annotation turn draws its batch, then only the words the
             // person added to it (docs/90 10.2, F-049); selecting in them
             // reads those words.
-            let batch = sent.and_then(|item| item.annotations.as_ref());
-            let words: String = batch.map_or_else(|| baaz_core::attachments::unframed(text).to_owned(), |batch| crate::browser::annotation_words(text, batch));
+            let mut batches: Vec<_> = sent.into_iter().flat_map(|item| item.annotation_batches()).collect();
+            let words = if batches.is_empty() { baaz_core::attachments::unframed(text).to_owned() } else {
+                batches.iter().fold(text.clone(), |words, batch| crate::browser::annotation_words(&words, batch))
+            };
+            let batch = batches.pop();
             let mut turn = user_turn(SharedString::from(id.clone()), words.clone())
                 .attachments(shown.clone())
                 .annotations(batch.map(annotation_batch));
@@ -2004,7 +2007,12 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             // to a definite, right-anchored width as a block child. As a
             // flex item the column shrink-wraps and the bubble inside
             // clips to a few characters (aui v0.3.x `ml_auto` addition).
-            div().w_full().child(turn).into_any_element()
+            let mut row = div().w_full();
+            for (index, batch) in batches.into_iter().enumerate() {
+                row = row.child(user_turn(SharedString::from(format!("{id}-annotations-{index}")), "")
+                    .actions(&[]).annotations(Some(annotation_batch(batch))));
+            }
+            row.child(turn).into_any_element()
         }
         Turn::Assistant { id, blocks, meta, timestamp, .. } => {
             // B12: rows go through the shared slot mapping, so counts and

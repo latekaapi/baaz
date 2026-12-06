@@ -258,6 +258,8 @@ pub struct SessionRuntime {
     /// A prompt handed back by a refusal or retraction, waiting for a
     /// `Window` in it to reach the composer.
     pub(super) pending_prompt: Option<RestoredPrompt>,
+    /// The composer currently listening for retries. An evicted view leaves the draft here.
+    pub(super) retry_view: Option<gpui::WeakEntity<SessionView>>,
     /// The model catalog, fetched when the picker opens. A snapshot: MSP has no
     /// catalog subscription.
     pub(super) models: Vec<ModelCatalogEntry>,
@@ -334,7 +336,7 @@ pub struct SessionRuntime {
     /// The next quote block's number (ids stay unique per view).
     pub(super) quote_seq: u64,
     /// A Browse annotation batch waiting to go out with the next turn.
-    pub(super) annotation_draft: Option<crate::sent::SentAnnotations>,
+    pub(super) annotation_draft: Vec<crate::sent::SentAnnotations>,
     /// What each sent turn carried (D4, `crate::sent`), in send order.
     pub(super) sent_items: Vec<crate::sent::SentItem>,
     /// The turn count when created files were last recorded: the next
@@ -608,6 +610,7 @@ impl SessionRuntime {
             retry_started: None,
             countdown: None,
             pending_prompt: None,
+            retry_view: None,
             models: Vec::new(),
             models_error: None,
             pending_model: None,
@@ -630,7 +633,7 @@ impl SessionRuntime {
             failed_chips: Vec::new(),
             quotes: Vec::new(),
             quote_seq: 0,
-            annotation_draft: None,
+            annotation_draft: Vec::new(),
             sent_items: Vec::new(),
             created_files_through: None,
             history: history::Cursor::new(Vec::new()),

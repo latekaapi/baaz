@@ -6414,6 +6414,65 @@ mod tests {
     }
 
     #[gpui::test]
+    fn retracting_a_queue_entry_preserves_a_pending_refused_prompt(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (view, _tx) = open_lane_view_as(vc, "s-1", "meta");
+        vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, cx| {
+            rt.restore_refused_draft(super::super::Draft { text: "refused".into(), ..Default::default() }, Vec::new(), cx);
+            rt.restore_prompt("retracted".into(), cx);
+            assert_eq!(rt.pending_prompt.as_deref(), Some("refused\n\nretracted"));
+        }));
+    }
+
+    #[gpui::test]
+    fn explicit_retry_dispatches_an_edited_composer_command(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("retry-command");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        vc.update(|window, cx| view.update(cx, |v, cx| {
+            v.set_draft("/name Review".into(), window, cx);
+            v.runtime().update(cx, |rt, cx| {
+                rt.offer_retry("Refused", super::super::BannerAction::RetryTurn { text: "old".into(), chips: vec![] }, false, cx);
+                rt.run_banner_action(cx);
+            });
+        }));
+        vc.run_until_parked();
+        assert!(handle.commands_of("submit-input").is_empty(), "a local composer command never reaches the provider as a prompt");
+        assert!(vc.update(|_, cx| view.read(cx).draft_text(cx).is_empty()));
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn automatic_retry_survives_the_loss_of_its_view(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("retry-without-view");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        handle.inner.state.lock().unwrap().submit_error = Some(provider::ProviderError::Refused(provider::Refusal {
+            title: "Busy".into(), reason: "Please try again.".into(), hint: provider::RefusalHint::RetryLater,
+            severity: provider::Severity::Banner, session_scoped: true,
+        }));
+        let (view, _tx) = open_recording_view(vc, "viewless", "codex", adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| {
+            runtime.update(cx, |rt, cx| rt.send_text("please review".into(), cx));
+            drop(view);
+        });
+        vc.run_until_parked();
+        assert_eq!(handle.commands_of("submit-input").len(), 1);
+        vc.update(|_, cx| assert_eq!(runtime.read(cx).pending_prompt.as_deref(), Some("please review")));
+        handle.inner.state.lock().unwrap().submit_error = None;
+        vc.executor().advance_clock(super::super::RETRY_BACKOFF);
+        vc.run_until_parked();
+        assert_eq!(handle.commands_of("submit-input").len(), 2, "the runtime retried without a listener");
+        vc.update(|_, cx| assert!(runtime.read(cx).pending_prompt.is_none(), "the sent draft was consumed"));
+        restore_state(state);
+    }
+
+    #[gpui::test]
     fn refused_submit_returns_the_complete_draft_for_resend(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("refused-draft");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -6452,11 +6511,14 @@ mod tests {
             let _ = view.render_composer_band(window, cx);
             assert_eq!(view.draft_text(cx), "please review");
             let rt = view.rt(cx);
+            assert!(rt.sent_items.is_empty(), "a refused send has no sent attachment record");
+            assert!(crate::sent::load("codex", "s-refused").is_empty(), "the refused send is absent after a reload");
+            assert_eq!(std::fs::read_dir(crate::sent::folder("s-refused")).unwrap().count(), 0, "refused pictures and pastes were released");
             assert_eq!(rt.images.len(), 1, "the refused picture is back in the composer");
             assert_eq!(rt.images[0].base64_data, test_image().base64_data);
             assert_eq!(rt.files, files);
             assert_eq!(rt.quotes, [quote]);
-            assert_eq!(rt.annotation_draft.as_ref(), Some(&annotations));
+            assert_eq!(rt.annotation_draft.as_slice(), &[annotations]);
             handle.inner.state.lock().unwrap().submit_error = None;
             view.runtime().update(cx, |rt, cx| rt.run_banner_action(cx));
         }));
@@ -6498,6 +6560,38 @@ mod tests {
             assert_eq!(v.rt(cx).quotes.first().and_then(|q| q.note.as_deref()), Some("  keep this comment  "));
         }));
         baaz_core::db::flush();
+        restore_state(state);
+    }
+
+    #[gpui::test]
+    fn retry_keeps_both_annotation_pages_when_a_batch_arrived_during_send(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("refused-two-annotation-pages");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::failing_submit();
+        let (view, _tx) = open_recording_view(vc, "annotated", "codex", adapter);
+        let batch = |address: &str| crate::sent::SentAnnotations { address: address.into(), ..Default::default() };
+        vc.update(|window, cx| view.update(cx, |view, cx| {
+            view.runtime().update(cx, |rt, cx| rt.set_annotation_draft(batch("first.test"), cx));
+            view.set_draft("Review both pages".into(), window, cx);
+            view.send(window, cx);
+            view.runtime().update(cx, |rt, cx| rt.set_annotation_draft(batch("second.test"), cx));
+        }));
+        vc.run_until_parked();
+        handle.inner.state.lock().unwrap().submit_error = None;
+        vc.update(|window, cx| view.update(cx, |view, cx| {
+            let _ = view.render_composer_band(window, cx);
+            view.send(window, cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(handle.commands_of("submit-input").len(), 2);
+        let pages = crate::db::read(crate::db::path(), |db| {
+            let mut stmt = db.conn.prepare("SELECT json_extract(body, '$.address') FROM attachment
+                WHERE kind = 'annotations' AND ordinal = (SELECT MAX(ordinal) FROM attachment)
+                ORDER BY position").unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+        }).unwrap();
+        assert_eq!(pages, ["first.test", "second.test"]);
         restore_state(state);
     }
 

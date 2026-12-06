@@ -1346,6 +1346,8 @@ impl SessionView {
     /// are made on demand over a runtime the registry already holds, so a
     /// dropped (evicted) view is built again over the same session.
     pub fn over(runtime: Entity<SessionRuntime>, host: SessionHost, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let retry_view = cx.weak_entity();
+        runtime.update(cx, |rt, _| rt.retry_view = Some(retry_view));
         let SessionHost { provider_id: _, workspace: _, overlays, capture, terminal_host } = host;
         let provider = runtime.read(cx).provider_kind();
         // The empty composer names the session's own provider: the person

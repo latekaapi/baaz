@@ -254,7 +254,7 @@ fn a_branch_keeps_its_sources_bubble_texts() {
 fn a_branch_takes_what_its_source_was_sent_with() {
     let mut conn = super::open_memory();
     let attachment = serde_json::from_value(serde_json::json!({"name": "calc.py", "kind": "file", "size_bytes": 3, "meta": null, "state": {"kind": "ready"}, "path": null, "quote_of": null})).unwrap();
-    let item = crate::sent::SentItem { text: "swap them".into(), attachments: vec![attachment], annotations: None, turn_id: "u-1".into() };
+    let item = crate::sent::SentItem { text: "swap them".into(), attachments: vec![attachment], turn_id: "u-1".into(), ..Default::default() };
     super::attachments::append(&mut conn, "codex", "s", &item).unwrap();
     for _ in 0..2 {
         super::attachments::copy_to_branch(&mut conn, "codex", "s", "b").unwrap();

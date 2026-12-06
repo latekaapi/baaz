@@ -1375,7 +1375,7 @@ impl SessionRuntime {
     /// D4: a Browse annotation batch is waiting in the draft; it goes out
     /// with the next turn and draws as that turn.
     pub(crate) fn set_annotation_draft(&mut self, batch: crate::sent::SentAnnotations, cx: &mut Context<Self>) {
-        self.annotation_draft = Some(batch);
+        self.annotation_draft.push(batch);
         cx.emit(RuntimeEvent::Changed);
     }
 
@@ -1386,17 +1386,21 @@ impl SessionRuntime {
     /// names the provider's turn. Clears the quotations and the batch; the
     /// caller clears the rest. The pictures' and pastes' files are named
     /// here and written off the UI thread, a moment after the bubble shows.
-    pub(super) fn record_sent(&mut self, text: &str, turn_id: &str, cx: &mut Context<Self>) {
+    /// Answers the files named for this turn and the task writing them, so a
+    /// refused send can discard exactly those once they are written.
+    pub(super) fn record_sent(&mut self, text: &str, turn_id: &str, cx: &mut Context<Self>) -> (Vec<String>, Option<gpui::Task<()>>) {
         use aui_protocol::{Attachment, AttachmentKind, UploadState};
         let mut attachments = Vec::new();
         let mut writes: Vec<(std::path::PathBuf, SentBytes)> = Vec::new();
-        let annotations = self.annotation_draft.take();
+        let mut created = Vec::new();
+        let batches = std::mem::take(&mut self.annotation_draft);
         for image in &self.images {
             // A batch's own screenshot is its strip, not a tile.
-            if annotations.as_ref().and_then(|a| a.screenshot.as_ref()).is_some() && image.name == crate::browser::ANNOTATION_SHOT_NAME {
+            if batches.iter().any(|a| a.screenshot.is_some()) && image.name == crate::browser::ANNOTATION_SHOT_NAME {
                 continue;
             }
             let path = crate::sent::picture_path(&self.session_id, crate::sent::extension_for(&image.media_type));
+            created.push(path.to_string_lossy().into_owned());
             attachments.push(Attachment {
                 name: image.name.clone(),
                 kind: AttachmentKind::Image,
@@ -1416,6 +1420,7 @@ impl SessionRuntime {
             let (path, meta) = if file.is_pasted() {
                 let path = crate::sent::picture_path(&self.session_id, "txt");
                 writes.push((path.clone(), SentBytes::Plain(file.text.clone().into_bytes())));
+                created.push(path.to_string_lossy().into_owned());
                 (Some(path.to_string_lossy().into_owned()), Some(file.detail()))
             } else {
                 (file.path.clone(), None)
@@ -1437,7 +1442,7 @@ impl SessionRuntime {
             attachments.push(quote_attachment(quote));
         }
         self.failed_chips.clear();
-        if !writes.is_empty() {
+        let write = (!writes.is_empty()).then(|| {
             cx.background_spawn(async move {
                 for (path, bytes) in writes {
                     if let Err(error) = crate::sent::write_picture(&path, &bytes.decoded()) {
@@ -1445,14 +1450,15 @@ impl SessionRuntime {
                     }
                 }
             })
-            .detach();
+        });
+        if attachments.is_empty() && batches.is_empty() {
+            return (created, write);
         }
-        if attachments.is_empty() && annotations.is_none() {
-            return;
-        }
-        let item = crate::sent::SentItem { text: text.to_owned(), attachments, annotations, turn_id: turn_id.to_owned() };
+        let mut batches = batches.into_iter();
+        let item = crate::sent::SentItem { text: text.to_owned(), attachments, annotations: batches.next(), additional_annotations: batches.collect(), turn_id: turn_id.to_owned() };
         crate::sent::append(&self.provider_id, &self.session_id, item.clone());
         self.sent_items.push(item);
+        (created, write)
     }
 
     /// Whether an attachment is still being read and decoded, which is what

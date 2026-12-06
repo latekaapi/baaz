@@ -95,18 +95,19 @@ impl SessionRuntime {
             crate::baaz_log!("restore_prompt: a framed message is not the person's; not restored");
             return;
         }
-        self.pending_prompt = Some(RestoredPrompt::IfEmpty(text));
+        self.pending_prompt = Some(match self.pending_prompt.take() {
+            Some(refused @ RestoredPrompt::Refused(_)) => RestoredPrompt::Refused(refused.with_draft(&text)),
+            _ => RestoredPrompt::IfEmpty(text),
+        });
         cx.emit(RuntimeEvent::Changed);
     }
 
     /// Put this submission back ahead of any chips added while awaiting its ack.
-    pub(super) fn restore_refused_draft(&mut self, draft: Draft, annotations: Option<crate::sent::SentAnnotations>, cx: &mut Context<Self>) {
+    pub(super) fn restore_refused_draft(&mut self, draft: Draft, annotations: Vec<crate::sent::SentAnnotations>, cx: &mut Context<Self>) {
         self.images.splice(..0, draft.images);
         self.files.splice(..0, draft.files);
         self.quotes.splice(..0, draft.quotes);
-        if self.annotation_draft.is_none() {
-            self.annotation_draft = annotations;
-        }
+        self.annotation_draft.splice(..0, annotations);
         if baaz_core::origin::parse(&draft.text).is_none() {
             let text = self.pending_prompt.take().map(|prompt| prompt.with_draft(&draft.text)).unwrap_or(draft.text);
             self.pending_prompt = Some(RestoredPrompt::Refused(text));

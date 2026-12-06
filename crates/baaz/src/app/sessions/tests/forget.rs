@@ -74,7 +74,7 @@ fn plant_disk(state: &std::path::Path, provider: &str, id: &str, repo: &std::pat
         path: Some(picture),
         quote_of: None,
     };
-    crate::sent::append(provider, id, SentItem { text: "look".into(), attachments: vec![attachment], annotations: None, turn_id: "u-1".into() });
+    crate::sent::append(provider, id, SentItem { text: "look".into(), attachments: vec![attachment], turn_id: "u-1".into(), ..Default::default() });
     let (key, bare) = (provider.to_owned(), id.to_owned());
     let uuid = crate::db::call(crate::db::path(), move |db| {
         let conn = &db.conn;
@@ -305,7 +305,7 @@ fn a_renamed_session_leaves_nothing_under_its_provisional_id(cx: &mut gpui::Test
         path: Some(picture),
         quote_of: None,
     };
-    crate::sent::append("codex", old, baaz_core::sent::SentItem { text: "look".into(), attachments: vec![attachment], annotations: None, turn_id: "u-1".into() });
+    crate::sent::append("codex", old, baaz_core::sent::SentItem { text: "look".into(), attachments: vec![attachment], turn_id: "u-1".into(), ..Default::default() });
     let bare = old.to_owned();
     crate::db::call(crate::db::path(), move |db| {
         db.conn.execute("INSERT INTO goal(session, state, record, updated_at) VALUES (?1, 'running', json_object('session', ?1), 0)", [&bare]).expect("goal");

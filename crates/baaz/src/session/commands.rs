@@ -81,12 +81,8 @@ impl SessionView {
         if automatic && (&words != text || draft_chip_ids(&rt.images, &rt.files, &rt.quotes) != *chips) {
             return;
         }
-        self.set_draft(String::new(), window, cx);
-        self.draft_changed(cx);
-        self.runtime.update(cx, |rt, cx| {
-            rt.dismiss_banner(cx);
-            rt.submit(words, cx);
-        });
+        self.runtime.update(cx, |rt, cx| rt.dismiss_banner(cx));
+        self.send(window, cx);
     }
 
     /// What a send does with words already taken from the composer: the
@@ -356,7 +352,9 @@ impl SessionRuntime {
             display_text: Some(text.clone()),
             effort: crate::projects::effort_string(self.effort),
         };
-        self.record_sent(&text, &optimistic_id, cx);
+        let (created, write) = self.record_sent(&text, &optimistic_id, cx);
+        // Without a written file nothing waits: the refusal discards at once.
+        let write = write.unwrap_or_else(|| gpui::Task::ready(()));
         let draft = Draft {
             text: original_text, quotes,
             images: std::mem::take(&mut self.images),
@@ -400,6 +398,17 @@ impl SessionRuntime {
                     }
                     this.submitting = false;
                     this.remove_optimistic_turn(&optimistic_id, cx);
+                    if let Some(index) = this.sent_items.iter().position(|item| item.turn_id == optimistic_id) {
+                        this.sent_items.remove(index);
+                        // Discard only after this turn's files are written,
+                        // so a late write never recreates a discarded file.
+                        let (provider, session, turn) = (this.provider_id.clone(), this.session_id.clone(), optimistic_id.clone());
+                        cx.background_spawn(async move {
+                            write.await;
+                            crate::sent::discard_turn(&provider, &session, &turn, created);
+                        })
+                        .detach();
+                    }
                     let action = BannerAction::RetryTurn { text: draft.text.clone(), chips: draft_chip_ids(&draft.images, &draft.files, &draft.quotes) };
                     this.restore_refused_draft(draft, annotations, cx);
                     if !this.revive_failed(&error, cx) {
@@ -702,7 +711,7 @@ impl SessionRuntime {
                 // The steer never landed: the banner says why, and the
                 // words go back in the composer instead of evaporating.
                 this.report_provider_error(&error, cx);
-                this.restore_refused_draft(draft, None, cx);
+                this.restore_refused_draft(draft, Vec::new(), cx);
             }
         });
         cx.emit(RuntimeEvent::Changed);

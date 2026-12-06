@@ -29,9 +29,17 @@ pub struct SentItem {
     /// A Browse annotation batch, when the turn was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotations: Option<SentAnnotations>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_annotations: Vec<SentAnnotations>,
     /// The user turn this was sent with: the optimistic bubble's id until
     /// the provider's echo replaces it.
     pub turn_id: String,
+}
+
+impl SentItem {
+    pub fn annotation_batches(&self) -> impl DoubleEndedIterator<Item = &SentAnnotations> {
+        self.annotations.iter().chain(&self.additional_annotations)
+    }
 }
 
 /// A Browse annotation batch as sent.
@@ -87,6 +95,17 @@ pub fn append(provider: &str, session_id: &str, item: SentItem) {
     crate::db::run(crate::db::path(), move |db| {
         if let Err(error) = crate::db::attachments::append(&mut db.conn, &provider, &session_id, &item) {
             crate::baaz_log!("sent: could not record the turn's attachments: {error}");
+        }
+    });
+}
+
+/// Roll back one refused submit. Only files created for this submit are
+/// candidates for removal; a branch may already reference a copy of its row.
+pub fn discard_turn(provider: &str, session: &str, turn: &str, created: Vec<String>) {
+    let (provider, session, turn) = (provider.to_owned(), session.to_owned(), turn.to_owned());
+    crate::db::run(crate::db::path(), move |db| {
+        if let Err(error) = crate::db::attachments::discard_turn(&db.conn, &provider, &session, &turn, &created) {
+            crate::baaz_log!("sent: could not discard refused attachments ({error})");
         }
     });
 }
@@ -228,6 +247,7 @@ mod tests {
             text: text.into(),
             attachments: vec![Attachment { name: name.into(), kind: AttachmentKind::File, size_bytes: Some(1), meta: None, state: UploadState::Ready, path: None, quote_of: None }],
             annotations: None,
+            additional_annotations: Vec::new(),
             turn_id: format!("{OPTIMISTIC_PREFIX}{name}"),
         }
     }

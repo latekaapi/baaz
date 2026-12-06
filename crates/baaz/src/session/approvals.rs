@@ -163,7 +163,18 @@ impl SessionRuntime {
                 // person who dismissed it, or a newer error, wins.
                 if this.banner_action.as_ref() == Some(&action) {
                     if matches!(&action, BannerAction::RetryTurn { text, .. } if baaz_core::origin::parse(text).is_none()) {
-                        cx.emit(RuntimeEvent::RetryDraft { automatic: true });
+                        if this.retry_view.as_ref().and_then(gpui::WeakEntity::upgrade).is_some() {
+                            cx.emit(RuntimeEvent::RetryDraft { automatic: true });
+                        } else if let BannerAction::RetryTurn { text, chips } = &action {
+                            let unchanged = matches!(&this.pending_prompt, Some(RestoredPrompt::Refused(words)) if words == text)
+                                && *chips == draft_chip_ids(&this.images, &this.files, &this.quotes);
+                            if unchanged && !this.is_input_locked() && !this.attachments_pending() {
+                                this.pending_prompt.take();
+                                this.dismiss_banner(cx);
+                                this.submit(text.clone(), cx);
+                                cx.emit(SessionEvent::DraftChanged);
+                            }
+                        }
                     } else {
                         this.run_banner_action(cx);
                     }
