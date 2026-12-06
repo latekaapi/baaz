@@ -36,6 +36,64 @@ def rescue():
         time.sleep(0.01)
     release_answer()
 
+class ApprovalRound:
+    """Keep a real approval open until both the answer and Stop arrive."""
+    def __init__(self):
+        self.number = 0
+        self.seen = set()
+
+    def step(self, frame, log):
+        method = frame.get("method")
+        kind = frame.get("type")
+        if method == "turn/start" or kind == "user":
+            self.number += 1
+            self.seen.clear()
+            turn = f"turn-{self.number}"
+            ask = f"ask-{self.number}"
+            if dialect == "codex":
+                self.submit_id = frame["id"]
+                send({"method":"turn/started", "params":{"threadId":"thread-1",
+                      "turn":{"id":turn, "status":"inProgress", "items":[]}}})
+                send({"id":ask, "method":"item/commandExecution/requestApproval",
+                      "params":{"threadId":"thread-1", "turnId":turn, "itemId":ask,
+                                "command":"echo test", "cwd":"/test", "availableDecisions":["accept","cancel"]}})
+            else:
+                if self.number == 1:
+                    send({"type":"system", "subtype":"init", "session_id":sys.argv[sys.argv.index("--session-id") + 1]})
+                send({"type":"assistant", "message":{"id":turn, "role":"assistant",
+                      "content":[{"type":"text", "text":"working"}]}})
+                send({"type":"control_request", "request_id":ask, "request":{
+                      "subtype":"can_use_tool", "tool_name":"Bash", "tool_use_id":ask, "input":{"command":"echo test"}}})
+            print("submit", file=log)
+            return True
+        if not self.number:
+            return False
+        ask = f"ask-{self.number}"
+        turn = f"turn-{self.number}"
+        if method == "turn/interrupt":
+            assert frame["params"]["turnId"] == turn
+            send({"id":self.submit_id, "result":{"turn":{"id":turn}}})
+            send({"id":frame["id"], "result":{}})
+            action = "stop"
+        elif frame.get("request", {}).get("subtype") == "interrupt":
+            send({"type":"control_response", "response":{"subtype":"success", "request_id":frame["request_id"]}})
+            action = "stop"
+        elif frame.get("id") == ask or frame.get("response", {}).get("request_id") == ask:
+            action = "decide"
+        else:
+            return False
+        print(action, file=log)
+        self.seen.add(action)
+        if self.seen == {"stop", "decide"}:
+            if dialect == "codex":
+                send({"method":"turn/completed", "params":{"threadId":"thread-1",
+                      "turn":{"id":turn, "status":"interrupted", "items":[]}}})
+            else:
+                send({"type":"result", "subtype":"success", "is_error":False, "result":""})
+        return True
+
+
+rounds = ApprovalRound() if mode == "approval-rounds" else None
 threading.Thread(target=rescue, daemon=True).start()
 with (state / "methods").open("w", buffering=1) as log:
     while True:
@@ -53,6 +111,8 @@ with (state / "methods").open("w", buffering=1) as log:
                 while not ((state / "drain").exists() or (state / "release").exists()):
                     time.sleep(0.003)
         frame = json.loads(first + sys.stdin.buffer.readline())
+        if rounds and rounds.step(frame, log):
+            continue
         method = frame.get("method")
         params = frame.get("params", {})
         if dialect == "claude":

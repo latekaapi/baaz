@@ -1133,6 +1133,15 @@ mod tests {
                 .any(|(key, value)| key == "MUSE_PROBE" && value == Some(std::ffi::OsStr::new("1"))),
             "overrides ride the same command"
         );
+        let path = command.get_envs().find(|(key, _)| key == &"PATH").and_then(|(_, value)| value)
+            .expect("the wrapper gets its child search path");
+        let actual: Vec<_> = std::env::split_paths(path).collect();
+        let mut expected: Vec<_> = std::env::split_paths(provider_runtime::env_path::login_path()).collect();
+        if !expected.contains(&dir) { expected.push(dir.clone()); }
+        assert_eq!(actual, expected);
+        for fallback in provider_runtime::env_path::fallback_dirs(&PathBuf::from(std::env::var_os("HOME").unwrap())) {
+            assert!(actual.contains(&fallback), "missing wrapper directory {fallback:?}");
+        }
         assert_eq!(command.get_program(), program.as_os_str(), "the resolved program spawns");
         let _ = std::fs::remove_dir_all(&dir);
     }

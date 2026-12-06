@@ -1996,6 +1996,15 @@ with open(log, "w") as handle:
         source
             .dispatch(Command::OpenSession { request_id: "r-open".into(), workspace: None, model: Some("gpt-test".into()), model_provider: None, mode: None, env: Vec::new() })
             .expect("the source opens");
+        let boundary = |turn: &str| Command::ForkSession {
+            request_id: "other-branch".into(), session_id: "sess-1".into(),
+            through_turn: Some(turn.into()), metadata_only: false, mode: None, workspace: None,
+        };
+        assert!(source.dispatch(boundary("turn-1")).is_err(), "an empty source accepted a foreign turn");
+        source.fold.lock().unwrap().apply_resume_turns("thread-1", &[serde_json::json!({
+            "id":"turn-1", "status":"completed", "items":[]
+        })]);
+        assert!(source.dispatch(boundary("other")).is_err(), "history accepted a missing turn");
         let ack = source
             .dispatch(Command::ForkSession {
                 request_id: "branch-req".into(),

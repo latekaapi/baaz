@@ -311,6 +311,24 @@ mod tests {
     /// app's failure detail strips.
     #[test]
     fn every_exit_reason_opens_with_the_exited_lead() {
+        let adapter = crate::ClaudeCodeAdapter::new("stand-in");
+        let tail = provider::StderrTail::new();
+        for line in ["omitted", "two", "three", "four", "five", "six", "last"] { tail.push(line); }
+        tail.close();
+        for stderr in [None, Some(&tail)] {
+            let epoch = adapter.hub.begin_child();
+            ended(&adapter.hub, epoch, PumpEnd::Closed, stderr);
+            let reason = adapter.rx.try_iter().find_map(|event| match event {
+                provider::ProviderEvent::ConnectionLost { reason } => Some(reason),
+                _ => None,
+            }).unwrap();
+            assert!(reason.starts_with(EXITED) && reason.ends_with("send again to resume the session"), "{reason}");
+            if stderr.is_some() {
+                assert!(reason.contains("two") && reason.contains("last") && !reason.contains("omitted"), "{reason}");
+            } else {
+                assert_eq!(reason, CHILD_EXITED_REASON);
+            }
+        }
         assert!(CHILD_EXITED_REASON.starts_with(EXITED));
         assert!(exit_sentence(EXITED, CHILD_EXITED_REASON, &["boom".into()], 6, "").starts_with(EXITED));
         assert!(exit_sentence(EXITED, CHILD_EXITED_REASON, &[], 6, "").starts_with(EXITED));

@@ -562,6 +562,8 @@ pub fn set_menus(cx: &mut App) {
 pub(crate) mod agent_window;
 mod browser_chat;
 mod registry;
+#[cfg(test)]
+pub(crate) use registry::SessionRegistry;
 pub(crate) mod browser_handoff;
 mod find;
 pub(crate) mod sessions;

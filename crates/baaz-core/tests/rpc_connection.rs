@@ -217,6 +217,51 @@ fn submit_decide_and_interrupt_share_the_pipe_for_200_rounds() {
     }
 }
 
+fn stop_and_decide_during_submissions(agent: Agent, choice: &str) {
+    let setup = BusyLane::open(agent, "approval-rounds");
+    let events = setup.lane.lock().unwrap().events();
+    for round in 1..=200 {
+        thread::scope(|scope| {
+            let submit = scope.spawn(|| setup.lane.send(setup.submit(round.to_string())));
+            let deadline = Instant::now() + WAIT;
+            let approval = loop {
+                if let provider::ProviderEvent::ApprovalRequested { approval_id, .. } = events.recv_deadline(deadline).expect("child approval") {
+                    break approval_id;
+                }
+            };
+            assert_eq!(approval, format!("ask-{round}"));
+            let decide = Command::DecideApproval {
+                request_id: provider::new_request_id(), session_id: setup.session.clone(),
+                approval, choice: choice.into(), feedback: None, stage_token: None,
+            };
+            let decision = scope.spawn(|| setup.lane.send(decide));
+            setup.lane.send(Command::InterruptTurn {
+                request_id: provider::new_request_id(), session_id: setup.session.clone(), turn: None, retract: false,
+            }).expect("stop the current turn");
+            submit.join().unwrap().unwrap();
+            decision.join().unwrap().unwrap();
+            let target = format!("turn-{round}");
+            loop {
+                if let provider::ProviderEvent::Deltas { deltas, .. } = events.recv_deadline(deadline).expect("turn finished") {
+                    if deltas.iter().any(|d| matches!(d, aui_protocol::Delta::TurnFinished { turn_id, .. } if turn_id == &target)) {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    let log = std::fs::read_to_string(setup.dir.join("state/methods")).unwrap();
+    for action in ["submit", "decide", "stop"] {
+        assert_eq!(log.lines().filter(|line| *line == action).count(), 200, "{agent:?} {action}");
+    }
+}
+
+#[test]
+fn claude_stops_and_decides_during_200_submissions() { stop_and_decide_during_submissions(Agent::ClaudeCode, "allow"); }
+
+#[test]
+fn codex_stops_and_decides_during_200_submissions() { stop_and_decide_during_submissions(Agent::Codex, "accept"); }
+
 #[test]
 fn opening_two_lanes_probes_an_unchanged_binary_once() {
     let dir = scratch("version-cache");

@@ -5597,6 +5597,38 @@ mod tests {
         assert!(adapter.hub.await_mcp_layer(std::time::Duration::from_millis(1)).is_ok());
     }
 
+    #[test]
+    fn stop_cancels_a_submit_waiting_for_the_permission_layer() {
+        let adapter = Arc::new(ClaudeCodeAdapter::new("stand-in"));
+        adapter.attach_session_for_tests("sess-1");
+        adapter.hub.begin_child();
+        let (lines, _) = attach_scripted_stdin(&adapter, None);
+        let launch = argv::with_permission_mode(
+            argv::without_strict_mcp(argv::argv_for_resume("sess-1", None, None, None)),
+            Some(PermissionMode::DenyUnmatched),
+        );
+        adapter.note_launch_mode(&launch);
+        adapter.cover_launched_layer(&launch);
+        let submit = {
+            let adapter = adapter.clone();
+            std::thread::spawn(move || adapter.dispatch(Command::SubmitInput {
+                request_id: "submit".into(), session_id: "sess-1".into(),
+                parts: vec![provider::SubmissionPart::Text("held prompt".into())],
+                display_text: None, effort: Some("high".into()),
+            }))
+        };
+        assert!(child::testing::wait_until(|| lines.lock().unwrap().iter().any(|line| line.contains("effortLevel"))));
+        adapter.dispatch(Command::InterruptTurn {
+            request_id: "stop".into(), session_id: "sess-1".into(), turn: None, retract: false,
+        }).expect("Stop");
+        let wildcard: serde_json::Value = serde_json::from_str(&adapter.sent_control_lines()[0]).unwrap();
+        adapter.ingest_child_line(&success_line(wildcard["request_id"].as_str().unwrap()));
+        answer_mcp_status(&adapter, probe_servers("pending"));
+        confirm_last_layer(&adapter);
+        let ack = submit.join().unwrap();
+        assert!(!lines.lock().unwrap().iter().any(|line| line.contains("held prompt")), "the stopped prompt was written: {ack:?}");
+    }
+
     /// A child launched Read-only carries its layer on `--settings`, which
     /// `apply_flag_settings` cannot remove (probed): a pick away is
     /// admitted and shown now, and owed as a `--resume` relaunch whose argv
@@ -5916,6 +5948,34 @@ mod tests {
             !events.iter().any(|event| matches!(event, ProviderEvent::TurnSettled { outcome: provider::facts::TurnOutcome::Failed { .. }, .. })),
             "never Failed: {events:?}"
         );
+    }
+
+    #[test]
+    fn stop_keeps_the_child_after_its_target_settles_with_other_work_waiting() {
+        for next_started in [false, true] {
+            let (mut adapter, frames) = adapter_mid_turn();
+            adapter.set_interrupt_grace(std::time::Duration::from_millis(100));
+            let adapter = Arc::new(adapter);
+            let session = adapter.fold.lock().unwrap().session_id().unwrap().to_owned();
+            {
+                let mut fold = adapter.fold.lock().unwrap();
+                fold.note_submission("target");
+                fold.note_submission("following");
+            }
+            let worker = {
+                let adapter = adapter.clone();
+                std::thread::spawn(move || stop(&adapter))
+            };
+            assert!(child::testing::wait_until(|| adapter.sent_control_lines().iter().any(|line| line.contains("\"interrupt\""))));
+            adapter.ingest_child_line(frames.last().unwrap());
+            if next_started {
+                adapter.ingest_child_line(&serde_json::json!({"type":"assistant","session_id":session,
+                    "message":{"id":"following-turn","role":"assistant","content":[{"type":"text","text":"still here"}]}}).to_string());
+            }
+            worker.join().unwrap().expect("Stop");
+            assert!(!adapter.hub.child_lost.load(std::sync::atomic::Ordering::SeqCst), "Stop retired the following turn");
+            assert!(adapter.fold.lock().unwrap().turn_open());
+        }
     }
 
     /// docs/82 0.8, the fallback: a child that does not end the turn within

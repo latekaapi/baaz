@@ -2461,6 +2461,41 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn closing_a_lane_reaps_on_the_background_executor(cx: &mut gpui::TestAppContext) {
+        reap_on_background(cx, false);
+    }
+
+    #[gpui::test]
+    fn quit_reaps_on_existing_workers(cx: &mut gpui::TestAppContext) {
+        reap_on_background(cx, true);
+    }
+
+    fn reap_on_background(cx: &mut gpui::TestAppContext, quit: bool) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        let (done, observed) = crossbeam_channel::bounded(1);
+        vc.update(|_, cx| {
+            let executor = cx.background_executor().clone();
+            let scheduler_thread = std::thread::current().id();
+            handle.inner.state.lock().unwrap().on_shutdown = Some(Box::new(move || {
+                // GPUI's test scheduler runs foreground and background work on
+                // one OS thread and marks which executor it is polling.
+                done.send((std::thread::current().id() == scheduler_thread, executor.is_main_thread())).unwrap();
+            }));
+            if quit {
+                crate::app::SessionRegistry::default().shutdown_all(Some(&view), cx);
+                assert!(!observed.is_empty(), "quit returned before the child was reaped");
+            } else {
+                view.read(cx).runtime().clone().update(cx, |rt, _| rt.shutdown_lane());
+            }
+        });
+        vc.run_until_parked();
+        assert_eq!(observed.try_recv().unwrap(), (true, false), "hang-up must use an existing background worker");
+    }
+
     /// docs/81 A F12: hanging a lane up never waits on the UI thread for a
     /// command in flight. The lane's mutex is held (a revive on a hung
     /// child, say); the hang-up reaches the child while its command lock is held.
@@ -2830,6 +2865,7 @@ mod tests {
     }
 
     struct RecordingState {
+        on_shutdown: Option<Box<dyn FnOnce() + Send>>,
         connected: bool,
         next_turn: u64,
         received: Vec<provider::Command>,
@@ -3010,6 +3046,7 @@ mod tests {
             let (tx, rx) = crossbeam_channel::unbounded();
             let inner = std::sync::Arc::new(RecordingInner {
                 state: Mutex::new(RecordingState {
+                    on_shutdown: None,
                     connected: false,
                     next_turn: 0,
                     received: Vec::new(),
@@ -3236,7 +3273,10 @@ mod tests {
             self.inner.state.lock().expect("recording mutex").usage.clone()
         }
 
-        fn shutdown(&self) {}
+        fn shutdown(&self) {
+            let callback = self.inner.state.lock().unwrap().on_shutdown.take();
+            if let Some(callback) = callback { callback(); }
+        }
     }
 
     /// Forward what the recording double emitted onto the lane channel, the
