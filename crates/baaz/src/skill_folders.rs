@@ -43,13 +43,13 @@ pub(crate) fn switch_key(wire: &str, skill: &CatalogSkill) -> String {
 /// its own switch where it loads the skill, "built in" for its own
 /// built-in, "pasted" where it loads no folder, else "not seen" with the
 /// reason. Every provider gets a cell on every row.
-pub(crate) fn reach(wire: &str, skill: &CatalogSkill, switches: &provider::skill_switches::SkillSwitches) -> aui::skills::CatalogReach {
+pub(crate) fn reach(wire: &str, skill: &CatalogSkill, key: &str, switches: &provider::skill_switches::SkillSwitches) -> aui::skills::CatalogReach {
     use aui::skills::CatalogReach;
     if skill.seen_by().contains(&wire) {
         if skill.source.built_in() {
             CatalogReach::BuiltIn
         } else {
-            CatalogReach::Loads { on: switches.is_on(wire, &switch_key(wire, skill)) }
+            CatalogReach::Loads { on: switches.is_on(wire, key) }
         }
     } else if !loads_folders(wire) && !skill.source.built_in() {
         CatalogReach::Pasted
@@ -78,11 +78,13 @@ pub(crate) fn note_disk_read() {
 }
 
 type Kept = (std::time::Instant, String, Vec<CatalogSkill>);
-static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+static KEPT: std::sync::Mutex<(u64, Option<Kept>)> = std::sync::Mutex::new((0, None));
 
 /// Baaz itself changed a skill (F-195): the next [`catalog`] reads the disk.
 pub(crate) fn forget() {
-    *KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let mut cache = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.0 += 1;
+    cache.1 = None;
 }
 
 /// The folders' skills for a session in `repo`: the machine's, cached two
@@ -103,14 +105,20 @@ pub(crate) fn catalog(repo: &str) -> Vec<CatalogSkill> {
 }
 
 fn cached_catalog(repo: &str, scan: impl FnOnce() -> Vec<CatalogSkill>) -> Vec<CatalogSkill> {
-    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, for_repo, skills)) = kept.as_ref() {
-        if for_repo == repo && at.elapsed() < std::time::Duration::from_secs(2) {
-            return skills.clone();
+    let generation = {
+        let cache = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, for_repo, skills)) = &cache.1 {
+            if for_repo == repo && at.elapsed() < std::time::Duration::from_secs(2) {
+                return skills.clone();
+            }
         }
-    }
+        cache.0
+    };
     let skills = scan();
-    *kept = Some((std::time::Instant::now(), repo.to_owned(), skills.clone()));
+    let mut cache = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.0 == generation {
+        cache.1 = Some((std::time::Instant::now(), repo.to_owned(), skills.clone()));
+    }
     skills
 }
 
@@ -347,7 +355,7 @@ mod tests {
         switches.off.entry("codex".into()).or_default().insert("/fixture/home/.claude/skills/release-notes/SKILL.md".into());
         let cells = |name: &str| -> Vec<CatalogReach> {
             let skill = fixture().into_iter().find(|s| s.name == name).unwrap();
-            ["claude-code", "codex", "muse"].iter().map(|wire| reach(wire, &skill, &switches)).collect()
+            ["claude-code", "codex", "muse"].iter().map(|wire| reach(wire, &skill, &switch_key(wire, &skill), &switches)).collect()
         };
         let on = |on| CatalogReach::Loads { on };
         assert_eq!(cells("review-pr"), vec![on(true), on(true), CatalogReach::Pasted]);

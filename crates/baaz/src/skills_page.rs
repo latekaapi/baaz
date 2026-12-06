@@ -492,6 +492,9 @@ pub(crate) struct SkillsPage {
     folders: (Vec<baaz_core::skill_catalog::CatalogSkill>, provider::skill_switches::SkillSwitches),
     /// The newest folder read asked for; an older one landing late is dropped.
     folders_asked: u64,
+    folders_root: Option<String>,
+    project_hint: Option<SharedString>,
+    codex_keys: std::collections::HashMap<std::path::PathBuf, String>,
     /// The detail's SKILL.md body: the selected skill id and its stripped
     /// body. Loaded off the UI thread for virtual skills (`inspect` runs
     /// the CLI); disk reads land synchronously on selection.
@@ -569,6 +572,9 @@ impl SkillsPage {
             window_focused: false,
             folders: Default::default(),
             folders_asked: 0,
+            folders_root: None,
+            project_hint: None,
+            codex_keys: Default::default(),
             detail_body: None,
             detail_loading: false,
             import_counts: None,
@@ -640,31 +646,18 @@ fn loser_section(loser: &crate::skills::Overridden) -> ScopeSection {
     }
 }
 
-/// A section header's mono hint: the project discovery dirs that exist
-/// (D56), "all projects" for Personal, none elsewhere.
-fn section_hint(section: ScopeSection, root: &str) -> Option<SharedString> {
-    match section {
-        ScopeSection::Project => {
-            let mut present = Vec::new();
-            for dir in [".agents/skills", ".claude/skills", ".codex/skills"] {
-                #[cfg(test)]
-                crate::skill_folders::note_disk_read();
-                if std::path::Path::new(root).join(dir).is_dir() {
-                    present.push(dir);
-                }
-            }
-            if present.is_empty() {
-                None
-            } else {
-                Some(SharedString::from(present.join(" · ")))
-            }
+/// The discovery folders named in the project header, read with its catalog.
+fn project_hint(root: &str) -> Option<SharedString> {
+    let mut present = Vec::new();
+    for dir in [".agents/skills", ".claude/skills", ".codex/skills"] {
+        #[cfg(test)]
+        crate::skill_folders::note_disk_read();
+        if std::path::Path::new(root).join(dir).is_dir() {
+            present.push(dir);
         }
-        ScopeSection::Personal => Some(SharedString::from("all projects")),
-        ScopeSection::Plugins | ScopeSection::Builtin => None,
     }
+    (!present.is_empty()).then(|| present.join(" · ").into())
 }
-
-
 
 /// The row's startup-tokens cell: mono tokens, or "—" at zero.
 fn tokens_cell(skill: &Skill) -> String {
@@ -899,7 +892,13 @@ impl SkillsPage {
         self.loading = true;
         let program = self.program.clone();
         let root = self.root();
-        self.wire_call(cx, move || skills::list_catalog(&program, &root), |this, catalog, cx| {
+        let asked_root = root.clone();
+        self.wire_call(cx, move || skills::list_catalog(&program, &root), move |this, catalog, cx| {
+            if this.facts.root != asked_root {
+                this.loading = false;
+                this.relist_skills(cx);
+                return;
+            }
             // A clean list replaces the page and clears the banner; the
             // selection follows by id, dropping off the page when gone.
             let clean = catalog.errors.is_empty();
@@ -917,12 +916,24 @@ impl SkillsPage {
         self.folders_asked += 1;
         let asked = self.folders_asked;
         let root = self.root();
-        let read = cx.background_spawn(async move { (crate::skill_folders::catalog(&root), crate::skill_folders::switches()) });
+        if self.folders_root.as_ref() != Some(&root) {
+            self.folders = Default::default();
+            self.codex_keys.clear();
+            self.project_hint = None;
+            self.folders_root = Some(root.clone());
+        }
+        let read = cx.background_spawn(async move {
+            let skills = crate::skill_folders::catalog(&root);
+            let keys = skills.iter().map(|skill| (skill.path.clone(), crate::skill_folders::switch_key("codex", skill))).collect();
+            ((skills, crate::skill_folders::switches()), keys, project_hint(&root))
+        });
         cx.spawn(async move |this, cx| {
-            let folders = read.await;
+            let (folders, keys, hint) = read.await;
             let _ = this.update(cx, |page, cx| {
                 if page.folders_asked == asked {
                     page.folders = folders;
+                    page.codex_keys = keys;
+                    page.project_hint = hint;
                     cx.notify();
                 }
             });
@@ -1722,7 +1733,9 @@ impl SkillsPage {
         // Window focus re-lists while the page stands open (D55): edge
         // triggered, so a focused frame does no work of its own.
         let focused = window.is_window_active();
-        if focused && !self.window_focused {
+        if self.folders_root.as_ref() != Some(&self.facts.root) {
+            self.open_skills(cx);
+        } else if focused && !self.window_focused {
             self.relist_skills(cx);
         }
         self.window_focused = focused;
@@ -1897,7 +1910,11 @@ impl SkillsPage {
                 if live.is_empty() && losers.is_empty() {
                     continue;
                 }
-                let hint = section_hint(section, &self.root());
+                let hint = match section {
+                    ScopeSection::Project => self.project_hint.clone(),
+                    ScopeSection::Personal => Some("all projects".into()),
+                    ScopeSection::Plugins | ScopeSection::Builtin => None,
+                };
                 let count = format!("{}", live.len() + losers.len());
                 list = list.child(scope_section_header(section.label(), hint, count));
                 // Built-in folds past the first two rows (D56).
@@ -2068,6 +2085,7 @@ impl SkillsPage {
         let query = self.query.read(cx).value().trim().to_owned();
         let found: Vec<_> = folders.iter().filter(|skill| skills::matches(&skill.name, skill.description.as_deref(), &query)).collect();
         for (i, skill) in found.iter().copied().enumerate() {
+            let codex_key = self.codex_keys.get(&skill.path).map(String::as_str);
             let providers: Vec<aui::skills::CatalogProvider> = crate::providers::ProviderId::all()
                 .into_iter()
                 .filter(|id| crate::provider_status::provider_enabled(*id))
@@ -2076,7 +2094,7 @@ impl SkillsPage {
                     let own = if lists_its_own(id) { self.own_switch(skill) } else { None };
                     let reach = match own {
                         Some(row) => aui::skills::CatalogReach::Loads { on: row.activation.is_on() },
-                        None => crate::skill_folders::reach(wire, skill, switches),
+                        None => crate::skill_folders::reach(wire, skill, if wire == "codex" { codex_key.unwrap_or_default() } else { &skill.name }, switches),
                     };
                     aui::skills::CatalogProvider { id: wire.into(), name: id.label().into(), reach }
                 })
@@ -2089,16 +2107,24 @@ impl SkillsPage {
                 place: skill.source.label().into(),
                 providers,
             };
-            let found = skill.clone();
+            let codex_key = codex_key.map(str::to_owned);
+            let name = skill.name.clone();
             let page = cx.entity().downgrade();
+            let root = self.root();
             let own_key = self.own_switch(skill).map(|row| row.id.clone());
             let row = aui::skills::catalog_row(model).on_intent(move |intent, _, cx| {
+                if !page.upgrade().is_some_and(|page| page.read(cx).facts.root == root) {
+                    return;
+                }
                 if let Some(key) = own_key.as_ref().filter(|_| crate::providers::ProviderId::parse_known(&intent.provider).is_some_and(lists_its_own)) {
                     let _ = page.update(cx, |page, cx| page.toggle_skill(key, cx));
                     return;
                 }
-                let key = crate::skill_folders::switch_key(&intent.provider, &found);
-                if let Err(why) = provider::skill_switches::set(&provider::child_env::state_dir(), &intent.provider, &key, intent.on) {
+                let key = if intent.provider.as_ref() == "codex" {
+                    let Some(key) = &codex_key else { return };
+                    key
+                } else { &name };
+                if let Err(why) = provider::skill_switches::set(&provider::child_env::state_dir(), &intent.provider, key, intent.on) {
                     crate::baaz_log!("skills: the switch was not saved ({why})");
                 }
                 // The page's own re-list redraws it (no notify of its own).
@@ -2108,9 +2134,13 @@ impl SkillsPage {
             let folder = skill.path.parent().filter(|folder| folder.parent().is_some_and(|parent| ours.iter().any(|dir| dir == parent))).map(std::path::Path::to_path_buf);
             let row = match folder {
                 Some(folder) => {
-                    let (page, found) = (cx.entity().downgrade(), skill.clone());
+                    let (page, found, root) = (cx.entity().downgrade(), skill.clone(), self.root());
                     row.on_remove(move |_, _, cx| {
-                        let _ = page.update(cx, |page, cx| page.open_remove_folder(&found, folder.clone(), cx));
+                        let _ = page.update(cx, |page, cx| {
+                            if page.facts.root == root {
+                                page.open_remove_folder(&found, folder.clone(), cx);
+                            }
+                        });
                     })
                 }
                 None => row,
