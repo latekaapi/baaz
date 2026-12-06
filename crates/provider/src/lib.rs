@@ -59,6 +59,7 @@ pub mod output_filter;
 pub mod plan;
 pub mod registry;
 pub mod scripted;
+pub mod step;
 mod traits;
 pub mod usage;
 pub mod version;

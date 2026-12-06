@@ -2412,12 +2412,12 @@ impl CodexFold {
 /// contribute nothing. The per-line unit of the live pump, factored out so
 /// the fixture tests exercise the same decode-and-fold.
 pub fn step_line(fold: &mut CodexFold, line: &str, emit: &mut impl FnMut(ProviderEvent)) {
-    if line.trim().is_empty() {
-        return;
-    }
-    let Ok(frame) = crate::frame::decode_line(line) else { return };
+    provider::step::emit_line(line, crate::frame::decode_line, |frame| line_step(fold, frame, line), emit);
+}
+
+fn line_step(fold: &mut CodexFold, frame: Frame, line: &str) -> Option<provider::step::LineStep> {
     if !matches!(frame, Frame::Notification(_) | Frame::Request { .. }) {
-        return;
+        return None;
     }
     let session_id = fold.session_id().map(str::to_owned).or_else(|| match &frame {
         Frame::Notification(notification) => notification.thread_id().map(str::to_owned),
@@ -2426,6 +2426,7 @@ pub fn step_line(fold: &mut CodexFold, line: &str, emit: &mut impl FnMut(Provide
         }
         _ => None,
     });
+    let mut step = provider::step::LineStep::new(session_id.clone());
     // `thread/settings/updated` restates what the thread now runs under
     // (captured in `fixtures/codex/thinking.jsonl` after a per-turn
     // override): its policy and sandbox are the chip's truth, announced
@@ -2441,75 +2442,37 @@ pub fn step_line(fold: &mut CodexFold, line: &str, emit: &mut impl FnMut(Provide
         }
         _ => (None, None),
     };
-    // docs/87 18.10: Codex's own goal state (`thread/goal/updated`,
-    // captured live in docs/85 15.1: active, blocked, complete). "Still
-    // working" (`active`) says nothing new, and it arrives with every
-    // token-count tick, so only another status goes up.
-    let goal_status = match &frame {
-        Frame::Notification(Notification::Unknown { method, params }) if method == "thread/goal/updated" => params
-            .pointer("/goal/status")
-            .and_then(Value::as_str)
-            .filter(|status| *status != "active")
-            .map(|status| (status.to_owned(), params.get("threadId").and_then(Value::as_str).map(str::to_owned))),
-        _ => None,
-    };
-    if let Some((status, Some(session_id))) = goal_status.map(|(status, thread)| (status, session_id.clone().or(thread))) {
-        emit(ProviderEvent::GoalStatus { session_id, status });
+    // Goal progress precedes transcript movement. Active status is a repeated tick.
+    if let Frame::Notification(Notification::Unknown { method, params }) = &frame {
+        if method == "thread/goal/updated" {
+            if let Some(session_id) = session_id.as_deref().or_else(|| params.get("threadId").and_then(Value::as_str)) {
+                if let Some(status) = params.pointer("/goal/status").and_then(Value::as_str).filter(|s| *s != "active") {
+                    step.before.push(ProviderEvent::GoalStatus { session_id: session_id.to_owned(), status: status.to_owned() });
+                }
+                if let Some(tokens_used) = params.pointer("/goal/tokensUsed").and_then(Value::as_u64) {
+                    step.before.push(ProviderEvent::GoalProgress { session_id: session_id.to_owned(), tokens_used });
+                }
+            }
+        }
     }
-    // docs/90 3.6: every tick's `tokensUsed`, so the goal pill moves while
-    // one long turn works (F-062: "0 tokens" for 19 minutes).
-    let goal_tokens = match &frame {
-        Frame::Notification(Notification::Unknown { method, params }) if method == "thread/goal/updated" => params
-            .pointer("/goal/tokensUsed")
-            .and_then(Value::as_u64)
-            .map(|tokens| (tokens, params.get("threadId").and_then(Value::as_str).map(str::to_owned))),
-        _ => None,
-    };
-    if let Some((tokens_used, Some(session_id))) = goal_tokens.map(|(tokens, thread)| (tokens, session_id.clone().or(thread))) {
-        emit(ProviderEvent::GoalProgress { session_id, tokens_used });
-    }
-    let deltas = fold.apply(&frame);
-    if !deltas.is_empty() {
-        emit(ProviderEvent::Deltas { session_id: session_id.clone(), deltas });
-    }
+    step.deltas = fold.apply(&frame);
     if let (Some((question_id, headline)), Some(session_id)) = (fold.take_raised_ask(), session_id.clone()) {
-        emit(ProviderEvent::QuestionRaised { session_id, question_id, headline });
+        step.after.push(ProviderEvent::QuestionRaised { session_id, question_id, headline });
     }
     // docs/90 7.1: a Stop before the first reply retracted its ask.
     if let (Some(text), Some(session_id)) = (fold.take_restored_prompt(), session_id.clone()) {
-        emit(ProviderEvent::PromptRestored { session_id, turn_id: None, text });
+        step.after.push(ProviderEvent::PromptRestored { session_id, turn_id: None, text });
     }
     // The context the next request carries: the latest request's tokens
     // against the model's window (docs/82 5.5). `last` covers one request,
     // which is exactly what the next one starts from.
-    if let (Frame::Notification(Notification::TokenUsage { usage, .. }), Some(session_id)) = (&frame, session_id.clone()) {
-        let window = Some(usage.model_context_window);
-        let side = provider::facts::SessionSide {
-            context: Some(provider::facts::ContextReading::measured(usage.last.total_tokens, window)),
-            ..Default::default()
-        };
-        emit(ProviderEvent::SessionFacts { session_id, side });
+    if let Frame::Notification(Notification::TokenUsage { usage, .. }) = &frame {
+        step.context = Some(provider::facts::ContextReading::measured(usage.last.total_tokens, Some(usage.model_context_window)));
     }
-    // A typed refused credential (`codexErrorInfo: unauthorized` / 401)
-    // ends the turn with the sign-in hint the app turns into its signed-out
-    // banner (D5 B5).
-    if let (Frame::Notification(Notification::ErrorNotice { signed_out: true, .. }), Some(session_id)) =
-        (&frame, session_id.clone())
-    {
-        emit(ProviderEvent::TurnSettled {
-            session_id,
-            turn_id: fold.current_turn().unwrap_or_default().to_owned(),
-            outcome: provider::facts::TurnOutcome::Failed {
-                message: Some("Codex is signed out.".into()),
-                signed_out: true,
-            },
-        });
+    if let Frame::Notification(Notification::ErrorNotice { signed_out: true, .. }) = &frame {
+        step.signed_out(fold.current_turn().unwrap_or_default().to_owned(), crate::registry::DESCRIPTOR.label);
     }
-    // A turn that completed `failed` settles failed, with the turn's own
-    // error words: the row's "Failed" stands on this (docs/71 §6).
-    if let (Frame::Notification(Notification::TurnCompleted { status, turn_id, .. }), Some(session_id)) =
-        (&frame, session_id.clone())
-    {
+    if let Frame::Notification(Notification::TurnCompleted { status, turn_id, .. }) = &frame {
         if status == "failed" {
             let message = serde_json::from_str::<Value>(line).ok().and_then(|value| {
                 value
@@ -2517,21 +2480,13 @@ pub fn step_line(fold: &mut CodexFold, line: &str, emit: &mut impl FnMut(Provide
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             });
-            emit(ProviderEvent::TurnSettled {
-                session_id,
-                turn_id: turn_id.clone(),
-                outcome: provider::facts::TurnOutcome::Failed {
-                    message: Some(message.unwrap_or_else(|| "The turn failed.".into())),
-                    signed_out: false,
-                },
-            });
+            step.settled = Some((turn_id.clone(), provider::facts::TurnOutcome::Failed {
+                message: Some(message.unwrap_or_else(|| "The turn failed.".into())), signed_out: false,
+            }));
         }
     }
-    if let (Some(mode), Some(session_id)) = (reported, session_id.or(settings_thread)) {
-        if fold.note_permission_mode(mode) {
-            emit(ProviderEvent::ApprovalModeChanged { session_id, mode });
-        }
-    }
+    step.reported_mode(reported, settings_thread, &mut fold.permission_mode);
+    Some(step)
 }
 
 /// Whether a recorded envelope line is an `item/agentMessage/delta` frame:

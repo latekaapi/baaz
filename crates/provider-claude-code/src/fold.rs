@@ -3390,16 +3390,16 @@ fn mcp_split(name: &str) -> Option<(String, String)> {
 /// which shares its fold under a mutex for `ReadAccount` — runs the same
 /// decode-and-fold per line while locking only around that line.
 pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(ProviderEvent)) {
-    if line.trim().is_empty() {
-        return;
-    }
-    let Ok(frame) = crate::frame::decode_line(line) else { return };
+    provider::step::emit_line(line, crate::frame::decode_line, |frame| line_step(fold, frame), emit);
+}
+
+fn line_step(fold: &mut ClaudeFold, frame: Frame) -> Option<provider::step::LineStep> {
     // docs/90 11.8: pushes were allowed for this session, so this one is
     // answered here: no card, no tap.
     if let Frame::ControlRequest(request) = &frame {
         if fold.pushes_allowed && is_push(request) {
             fold.answers.push(crate::frame::encode_control_allow(&request.request_id));
-            return;
+            return None;
         }
     }
     let session_id =
@@ -3443,12 +3443,13 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
         .reported_permission_mode()
         .map(|wire| wire == crate::PLAN_PERMISSION_MODE)
         .filter(|on| fold.note_plan_mode(*on));
-    let deltas = fold.apply(&frame);
+    let mut step = provider::step::LineStep::new(session_id.clone());
+    step.deltas = fold.apply(&frame);
     // An acknowledged turn found its streamed id: announced before the
     // deltas that carry it, so the app maps the ack's id first.
     if let Some(session_id) = session_id.as_ref() {
         for (accepted, turn_id) in fold.take_turn_aliases() {
-            emit(ProviderEvent::TurnIdentified { session_id: session_id.clone(), accepted, turn_id });
+            step.before.push(ProviderEvent::TurnIdentified { session_id: session_id.clone(), accepted, turn_id });
         }
     }
     let outcome = match &frame {
@@ -3460,48 +3461,27 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
         }
         _ => None,
     };
-    let settled = outcome.and_then(|outcome| {
-        let turn_id = deltas.iter().rev().find_map(|delta| match delta {
+    step.settled = outcome.and_then(|outcome| {
+        let turn_id = step.deltas.iter().rev().find_map(|delta| match delta {
             Delta::TurnFinished { turn_id, .. } => Some(turn_id.clone()),
             _ => None,
         })?;
         Some((turn_id, outcome))
     });
-    if !deltas.is_empty() {
-        emit(ProviderEvent::Deltas { session_id: session_id.clone(), deltas });
-    }
-    if let (Some((turn_id, outcome)), Some(session_id)) = (settled, session_id.clone()) {
-        emit(ProviderEvent::TurnSettled { session_id, turn_id, outcome });
-    }
-    if let Some(tap) = tap {
-        emit(tap);
-    }
+    step.after.extend(tap);
     if let Frame::ControlRequest(request) = &frame {
         if fold.outlives_turn(request) {
-            emit(ProviderEvent::ApprovalOutlivesTurn {
+            step.after.push(ProviderEvent::ApprovalOutlivesTurn {
                 session_id: session_id.clone().unwrap_or_default(),
                 approval_id: request.request_id.clone(),
             });
         }
     }
-    if let (Frame::Assistant { message_id, signed_out: true, .. }, Some(session_id)) = (&frame, session_id.clone()) {
-        emit(ProviderEvent::TurnSettled {
-            session_id,
-            turn_id: message_id.clone(),
-            outcome: provider::facts::TurnOutcome::Failed {
-                message: Some("Claude Code is signed out.".into()),
-                signed_out: true,
-            },
-        });
+    if let Frame::Assistant { message_id, signed_out: true, .. } = &frame {
+        step.signed_out(message_id.clone(), crate::registry::DESCRIPTOR.label);
     }
-    // The context the turn ended on, against the model's window (docs/82
-    // 5.5): the meter reads it; nothing else in the side is tracked here.
-    if let (Frame::TurnResult { context: Some((used, window)), .. }, Some(session_id)) = (&frame, session_id.clone()) {
-        let side = provider::facts::SessionSide {
-            context: Some(provider::facts::ContextReading::measured(*used, *window)),
-            ..Default::default()
-        };
-        emit(ProviderEvent::SessionFacts { session_id, side });
+    if let Frame::TurnResult { context: Some((used, window)), .. } = &frame {
+        step.context = Some(provider::facts::ContextReading::measured(*used, *window));
     }
     // Its own skills, named by `init`: the `/` menu lists these on this
     // provider, never another provider's (docs/82 5.5).
@@ -3511,16 +3491,13 @@ pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(Provid
             .iter()
             .map(|name| provider::facts::ProviderSkill { name: name.clone(), description: None })
             .collect();
-        emit(ProviderEvent::SkillsListed { session_id, skills });
+        step.after.push(ProviderEvent::SkillsListed { session_id, skills });
     }
     if let (Some(on), Some(session_id)) = (plan_moved, session_id.clone()) {
-        emit(ProviderEvent::PlanModeChanged { session_id, on });
+        step.after.push(ProviderEvent::PlanModeChanged { session_id, on });
     }
-    if let (Some(mode), Some(session_id)) = (reported, session_id) {
-        if fold.note_permission_mode(mode) {
-            emit(ProviderEvent::ApprovalModeChanged { session_id, mode });
-        }
-    }
+    step.reported_mode(reported, None, &mut fold.permission_mode);
+    Some(step)
 }
 
 /// docs/90 7.5: a recording of Claude Code's stream-json stdout, folded with
