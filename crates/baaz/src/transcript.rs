@@ -34,7 +34,7 @@ use aui_icons::IconName;
 use aui_motion::stream_reveal;
 use gpui::{div, prelude::*, px, AnyElement, App, ElementId, SharedString, Window};
 use gpui_kit::base::v_flex;
-use crate::providers::ProviderMark as _;
+use crate::providers::{ProviderId, ProviderMark as _};
 
 /// The library's batch for a sent turn's annotations.
 fn annotation_batch(sent: &crate::sent::SentAnnotations) -> aui::transcript::AnnotationBatch {
@@ -2190,18 +2190,22 @@ fn generic_card(key: &str, id: ElementId, kind: &str, status: &str, text: &str, 
 
 /// Previously stored child-loss rows used these generic item kinds. Both
 /// representations keep the same collapsible preview and fold placement.
-const STORED_CHILD_EXITS: [(&str, &str); 2] = [
-    ("codex-child-exited", "Codex stopped unexpectedly"),
-    ("claude-child-exited", "Claude Code stopped unexpectedly"),
+const STORED_CHILD_EXITS: [(&str, ProviderId); 2] = [
+    ("codex-child-exited", ProviderId::Codex),
+    ("claude-child-exited", ProviderId::ClaudeCode),
 ];
 
 fn compact_exit(block: &Block) -> Option<(&str, &str)> {
     let Block::Error { title, detail, retryable: false } = block else { return None };
-    STORED_CHILD_EXITS.iter().any(|(_, label)| title.as_str() == *label).then_some((title, detail))
+    let label = title.strip_suffix(" stopped unexpectedly")?;
+    STORED_CHILD_EXITS.iter().any(|(_, provider)| provider.label() == label).then_some((title, detail))
 }
 
-fn generic_header<'a>(kind: &'a str, status: &'a str) -> (&'a str, &'a str) {
-    STORED_CHILD_EXITS.iter().find(|(stored, _)| kind == *stored).map_or((kind, status), |(_, label)| (*label, ""))
+fn generic_header<'a>(kind: &'a str, status: &'a str) -> (std::borrow::Cow<'a, str>, &'a str) {
+    match STORED_CHILD_EXITS.iter().find(|(stored, _)| kind == *stored) {
+        Some((_, provider)) => (format!("{} stopped unexpectedly", provider.label()).into(), ""),
+        None => (kind.into(), status),
+    }
 }
 
 /// Whether the agent said anything after the block at `index`. Once true it
@@ -2285,7 +2289,7 @@ fn block(
         }
         Block::Generic { kind, status, text } => {
             let (kind, status) = generic_header(kind, status);
-            generic_card(key, id, kind, status, text, folds)
+            generic_card(key, id, &kind, status, text, folds)
         }
         Block::Marker { kind, text } => marker(id, kind, text, folds, cx),
         Block::Handoff { .. } => handoff_block_card(id, block, folds),
@@ -4443,16 +4447,16 @@ mod tests {
     fn a_dead_childs_card_reads_in_words_not_identifiers() {
         assert_eq!(
             generic_header("codex-child-exited", "error"),
-            ("Codex stopped unexpectedly", ""),
+            ("Codex stopped unexpectedly".into(), ""),
             "no codex-child-exited / error in the transcript"
         );
         assert_eq!(
             generic_header("claude-child-exited", "error"),
-            ("Claude Code stopped unexpectedly", "")
+            ("Claude Code stopped unexpectedly".into(), "")
         );
-        for (kind, label) in STORED_CHILD_EXITS {
-            let card = Block::Error { title: label.into(), detail: "fixture exit".into(), retryable: false };
-            assert_eq!(compact_exit(&card), Some((generic_header(kind, "error").0, "fixture exit")));
+        for (kind, provider) in STORED_CHILD_EXITS {
+            let card = Block::Error { title: format!("{} stopped unexpectedly", provider.label()), detail: "fixture exit".into(), retryable: false };
+            assert_eq!(compact_exit(&card), Some((generic_header(kind, "error").0.as_ref(), "fixture exit")));
             let turn = Turn::Assistant {
                 id: "lost".into(), blocks: vec![read_call("log"), card], meta: TurnMeta::default(), timestamp: None,
             };
@@ -4460,7 +4464,7 @@ mod tests {
             assert_eq!(plan.folded, vec![0, 1], "the child-loss preview stays with the work");
             assert!(plan.visible.is_empty());
         }
-        assert_eq!(generic_header("webSearch", "completed"), ("webSearch", "completed"), "other cards keep theirs");
+        assert_eq!(generic_header("webSearch", "completed"), ("webSearch".into(), "completed"), "other cards keep theirs");
     }
 
     #[test]
