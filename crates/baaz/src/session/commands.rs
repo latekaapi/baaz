@@ -356,7 +356,7 @@ impl SessionRuntime {
             display_text: Some(text.clone()),
             effort: crate::projects::effort_string(self.effort),
         };
-        self.record_sent(&text, &optimistic_id);
+        self.record_sent(&text, &optimistic_id, cx);
         let draft = Draft {
             text: original_text, quotes,
             images: std::mem::take(&mut self.images),

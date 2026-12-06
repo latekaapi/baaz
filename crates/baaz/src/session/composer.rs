@@ -1384,28 +1384,29 @@ impl SessionRuntime {
     /// batch — so its bubble can show them; the wire carries text only.
     /// Kept under `turn_id`, the optimistic bubble's id until the echo
     /// names the provider's turn. Clears the quotations and the batch; the
-    /// caller clears the rest.
-    pub(super) fn record_sent(&mut self, text: &str, turn_id: &str) {
+    /// caller clears the rest. The pictures' and pastes' files are named
+    /// here and written off the UI thread, a moment after the bubble shows.
+    pub(super) fn record_sent(&mut self, text: &str, turn_id: &str, cx: &mut Context<Self>) {
         use aui_protocol::{Attachment, AttachmentKind, UploadState};
-        use base64::Engine as _;
         let mut attachments = Vec::new();
+        let mut writes: Vec<(std::path::PathBuf, SentBytes)> = Vec::new();
         let annotations = self.annotation_draft.take();
         for image in &self.images {
             // A batch's own screenshot is its strip, not a tile.
             if annotations.as_ref().and_then(|a| a.screenshot.as_ref()).is_some() && image.name == crate::browser::ANNOTATION_SHOT_NAME {
                 continue;
             }
-            let bytes = base64::engine::general_purpose::STANDARD.decode(&image.base64_data).unwrap_or_default();
-            let path = crate::sent::save_picture(&self.session_id, crate::sent::extension_for(&image.media_type), &bytes);
+            let path = crate::sent::picture_path(&self.session_id, crate::sent::extension_for(&image.media_type));
             attachments.push(Attachment {
                 name: image.name.clone(),
                 kind: AttachmentKind::Image,
-                size_bytes: Some(bytes.len() as u64),
+                size_bytes: Some(base64_decoded_len(&image.base64_data)),
                 meta: None,
                 state: UploadState::Ready,
-                path,
+                path: Some(path.to_string_lossy().into_owned()),
                 quote_of: None,
             });
+            writes.push((path, SentBytes::Base64(image.base64_data.clone())));
         }
         for file in &self.files {
             // A folded paste (docs/90 7.4) has no file behind it: its words
@@ -1413,7 +1414,9 @@ impl SessionRuntime {
             // them in the pane (a small `.txt` reads there as text), and the
             // chip says how long it is.
             let (path, meta) = if file.is_pasted() {
-                (crate::sent::save_picture(&self.session_id, "txt", file.text.as_bytes()), Some(file.detail()))
+                let path = crate::sent::picture_path(&self.session_id, "txt");
+                writes.push((path.clone(), SentBytes::Plain(file.text.clone().into_bytes())));
+                (Some(path.to_string_lossy().into_owned()), Some(file.detail()))
             } else {
                 (file.path.clone(), None)
             };
@@ -1434,6 +1437,16 @@ impl SessionRuntime {
             attachments.push(quote_attachment(quote));
         }
         self.failed_chips.clear();
+        if !writes.is_empty() {
+            cx.background_spawn(async move {
+                for (path, bytes) in writes {
+                    if let Err(error) = crate::sent::write_picture(&path, &bytes.decoded()) {
+                        crate::baaz_log!("sent: could not keep {}: {error}", path.display());
+                    }
+                }
+            })
+            .detach();
+        }
         if attachments.is_empty() && annotations.is_none() {
             return;
         }
@@ -1447,6 +1460,31 @@ impl SessionRuntime {
     pub fn attachments_pending(&self) -> bool {
         self.images.iter().any(|image| image.pending)
     }
+}
+
+/// What a sent picture or paste writes to its file: a picture is decoded
+/// on the writing thread too.
+enum SentBytes {
+    Base64(String),
+    Plain(Vec<u8>),
+}
+
+impl SentBytes {
+    fn decoded(self) -> Vec<u8> {
+        use base64::Engine as _;
+        match self {
+            // An undecodable picture keeps an empty file, as it always has.
+            Self::Base64(data) => base64::engine::general_purpose::STANDARD.decode(data).unwrap_or_default(),
+            Self::Plain(bytes) => bytes,
+        }
+    }
+}
+
+/// The byte length padded standard base64 `data` decodes to, without
+/// decoding it.
+fn base64_decoded_len(data: &str) -> u64 {
+    let padding = data.bytes().rev().take_while(|b| *b == b'=').count().min(2);
+    ((data.len() / 4) * 3).saturating_sub(padding) as u64
 }
 
 impl SessionView {

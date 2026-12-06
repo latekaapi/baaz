@@ -6295,6 +6295,39 @@ mod tests {
         assert_eq!(user_turns(&view, vc).len(), 1, "the finish keeps the one bubble");
     }
 
+    /// A send's pictures and folded pastes are copied into the session's
+    /// sent folder off the UI thread: the bubble's chips name their paths at
+    /// once, and the bytes land there a moment later.
+    #[gpui::test]
+    fn a_send_writes_its_pictures_off_the_ui_thread(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("sent-pictures-off-ui");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, _handle) = RecordingProvider::new();
+        let (view, _tx) = open_recording_view(vc, "s-pictures", "codex", adapter);
+        let paste = "a pasted line\n".repeat(32);
+        let sent = vc.update(|window, cx| view.update(cx, |view, cx| {
+            view.runtime().update(cx, |rt, _| {
+                rt.images.push(test_image());
+                rt.files = vec![crate::attachments::pasted_text("file-1", &paste)];
+            });
+            view.set_draft("look at this".into(), window, cx);
+            view.send(window, cx);
+            let item = view.rt(cx).sent_items().last().cloned().expect("the send was recorded");
+            let paths: Vec<std::path::PathBuf> = item.attachments.iter().map(|a| std::path::PathBuf::from(a.path.clone().expect("a chip names its file"))).collect();
+            for path in &paths {
+                assert!(!path.exists(), "{} was not written on the UI thread", path.display());
+            }
+            assert_eq!(item.attachments[0].size_bytes, Some(5), "the picture's size is known before its write");
+            paths
+        }));
+        vc.run_until_parked();
+        assert_eq!(std::fs::read(&sent[0]).expect("the picture landed"), b"hello");
+        assert_eq!(std::fs::read_to_string(&sent[1]).expect("the paste landed"), paste);
+        baaz_core::db::flush();
+        restore_state(state);
+    }
+
     #[gpui::test]
     fn refused_submit_returns_the_complete_draft_for_resend(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("refused-draft");

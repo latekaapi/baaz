@@ -112,13 +112,27 @@ pub fn files_of(state_dir: &std::path::Path, session_id: &str) -> Vec<PathBuf> {
 
 /// Copies a picture's bytes — or a folded paste's words, as `txt`
 /// (docs/90 7.4) — into the session's folder and returns its path.
+/// Blocking: [`picture_path`] and [`write_picture`] split it for a caller
+/// that must name the file now and write it elsewhere.
 pub fn save_picture(session_id: &str, extension: &str, bytes: &[u8]) -> Option<String> {
-    let dir = folder(session_id);
-    std::fs::create_dir_all(&dir).ok()?;
-    let name = format!("{}.{extension}", uuid::Uuid::new_v4().simple());
-    let path = dir.join(name);
-    std::fs::write(&path, bytes).ok()?;
+    let path = picture_path(session_id, extension);
+    write_picture(&path, bytes).ok()?;
     Some(path.to_string_lossy().into_owned())
+}
+
+/// A fresh file name for a picture (or a folded paste) in the session's
+/// folder. Touches no disk.
+pub fn picture_path(session_id: &str, extension: &str) -> PathBuf {
+    folder(session_id).join(format!("{}.{extension}", uuid::Uuid::new_v4().simple()))
+}
+
+/// Write a picture to the path [`picture_path`] named, its folder first.
+/// Blocking.
+pub fn write_picture(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, bytes)
 }
 
 /// The extension for an image media type.
