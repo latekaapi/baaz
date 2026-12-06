@@ -78,7 +78,7 @@ pub struct SessionRuntime {
     /// provider task. Set at construction and never reassigned — there is no
     /// setter, so no code path can attach a second writer.
     pub(super) lane: lane::Lane,
-    pub(super) shutdown_executor: gpui::BackgroundExecutor,
+    pub(super) lane_reaper: crate::wire::LaneReaper,
     /// Approvals from a new provider (Claude Code / Codex) waiting on the
     /// person. The legacy lane has no room for them, so they live here and
     /// render on the same approvals surface.
@@ -574,7 +574,7 @@ impl SessionRuntime {
             replay: false,
             provider_id,
             lane: lane::Lane::unattached(),
-            shutdown_executor: cx.background_executor().clone(),
+            lane_reaper: crate::wire::LaneReaper::for_app(cx),
             external_approvals: ExternalApprovalStore::empty(),
             external_outbox: Vec::new(),
             external_questions: lane::ExternalQuestions::default(),

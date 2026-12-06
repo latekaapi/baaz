@@ -763,7 +763,7 @@ impl CodexAdapter {
     /// turn appends after history with no echo suppression needed: the
     /// resumed child never re-emits a completed turn's items.
     /// `metadata_only`: the host shows the transcript from its own store
-    /// (docs/85 11.1), so the resumed thread's turns are not folded or sent.
+    /// (docs/85 11.1), so only the completed turn IDs needed for forks are kept.
     /// `workspace`: the folder the host keeps the session in; a thread whose
     /// own folder is gone moves there with its next turn (docs/90 F-321).
     fn resume_session(
@@ -829,7 +829,9 @@ impl CodexAdapter {
                     session_id: resumed_session.clone(),
                 },
             ));
-            if !metadata_only {
+            if metadata_only {
+                fold.remember_resume_boundaries(&thread_id, &turns);
+            } else {
                 deltas.extend(fold.apply_resume_turns(&thread_id, &turns));
             }
             deltas

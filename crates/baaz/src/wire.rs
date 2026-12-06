@@ -35,10 +35,14 @@
 //! the retry backoff and the two tickers, and the fire-and-forget
 //! `account/loginCancel`.
 
+use std::cell::RefCell;
 use std::future::Future as _;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
-use gpui::{AppContext as _, Context, Task, Window};
+use futures::channel::oneshot;
+use gpui::{App, AppContext as _, BackgroundExecutor, Context, Global, Task, Window};
 use provider::{Ack, Command, ProviderError};
 
 /// One connected provider, shared with every background command task.
@@ -48,6 +52,47 @@ use provider::{Ack, Command, ProviderError};
 /// The connection serializes ordinary commands. Interrupt and hang-up can
 /// reach the attached child while a command is still awaiting its reply.
 pub type SharedProvider = Arc<provider::ProviderConnection>;
+
+/// Tracks background hang-ups even after their runtimes leave the registry.
+#[derive(Clone)]
+pub(crate) struct LaneReaper {
+    executor: BackgroundExecutor,
+    pending: Rc<RefCell<Vec<oneshot::Receiver<()>>>>,
+}
+
+impl Global for LaneReaper {}
+
+impl LaneReaper {
+    pub(crate) fn for_app(cx: &mut App) -> Self {
+        if let Some(reaper) = cx.try_global::<Self>() {
+            return reaper.clone();
+        }
+        let reaper = Self { executor: cx.background_executor().clone(), pending: Default::default() };
+        cx.set_global(reaper.clone());
+        reaper
+    }
+
+    pub(crate) fn start(&self, lanes: impl IntoIterator<Item = SharedProvider>) {
+        let mut pending = self.pending.borrow_mut();
+        pending.retain_mut(|receiver| matches!(receiver.try_recv(), Ok(None)));
+        for lane in lanes {
+            let (done, finished) = oneshot::channel();
+            pending.push(finished);
+            self.executor.spawn(async move {
+                lane.shutdown();
+                let _ = done.send(());
+            }).detach();
+        }
+    }
+
+    pub(crate) fn wait(&self, deadline: Instant, cx: &App) {
+        let pending = self.pending.take();
+        let _ = cx.foreground_executor().block_with_timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            futures::future::join_all(pending),
+        );
+    }
+}
 
 /// The background-call-then-update shape, for any entity that keeps its
 /// foreground tasks in a `Vec<Task<()>>`.

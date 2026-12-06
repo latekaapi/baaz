@@ -574,6 +574,22 @@ fn abandoned_state(pressed: &HashMap<String, PersonDecision>, approval_id: &str,
     approval::abandoned(refused, reason)
 }
 
+#[derive(Clone, Debug, Default)]
+struct HistoryTurn {
+    completed: bool,
+    replayed: bool,
+}
+
+fn finished_turn_status(status: &str) -> bool {
+    matches!(status, "completed" | "interrupted" | "failed")
+}
+
+fn resumed_turn_metadata(turn: &Value) -> Option<(&str, &str)> {
+    let id = turn.get("id")?.as_str().filter(|id| !id.is_empty())?;
+    let status = turn.get("status").and_then(Value::as_str).unwrap_or("completed");
+    Some((id, status))
+}
+
 /// The fold: decoded frames in, [`Delta`]s out.
 ///
 /// Stateful only where the wire is relational: `(thread_id, turn_id)` →
@@ -646,9 +662,8 @@ pub struct CodexFold {
     /// docs/90 7.1: the words a retracted ask handed back, for the step to
     /// report once ([`Self::take_restored_prompt`]).
     restored_prompt: Option<String>,
-    /// Completed server turns by thread and turn id. The value records
-    /// whether resume has already replayed the items for that turn.
-    history: HashMap<(String, String), bool>,
+    /// Server history by thread and turn id, including metadata-only resumes.
+    history: HashMap<(String, String), HistoryTurn>,
     /// Wire item id → the `fileChange` item's `changes` as its
     /// `item/started` reported them. The `item/fileChange/requestApproval`
     /// names no path and no diff — both ride the item — so the approval
@@ -951,7 +966,16 @@ impl CodexFold {
 
     /// Whether the server has completed this turn on this specific thread.
     pub(crate) fn has_boundary(&self, thread: &str, turn: &str) -> bool {
-        self.history.contains_key(&(thread.to_owned(), turn.to_owned()))
+        self.history.get(&(thread.to_owned(), turn.to_owned())).is_some_and(|known| known.completed)
+    }
+
+    /// Keep fork boundaries even when the caller already has the transcript.
+    pub(crate) fn remember_resume_boundaries(&mut self, thread: &str, turns: &[Value]) {
+        for (turn, status) in turns.iter().filter_map(resumed_turn_metadata) {
+            if finished_turn_status(status) {
+                self.history.entry((thread.to_owned(), turn.to_owned())).or_default().completed = true;
+            }
+        }
     }
 
     /// The latest turn id seen on `turn/started`, if any.
@@ -1144,25 +1168,26 @@ impl CodexFold {
     /// the finish footer reads it.
     pub fn apply_resume_turns(&mut self, thread_id: &str, turns: &[Value]) -> Vec<Delta> {
         for turn in turns {
-            let turn_id = turn.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-            if turn_id.is_empty() || self.history.insert((thread_id.to_owned(), turn_id.clone()), true) == Some(true) {
-                continue;
-            }
+            let Some((turn_id, status)) = resumed_turn_metadata(turn) else { continue };
+            let key = (thread_id.to_owned(), turn_id.to_owned());
+            let known = self.history.entry(key.clone()).or_default();
+            known.completed |= finished_turn_status(status);
+            if std::mem::replace(&mut known.replayed, true) { continue; }
             // What a resume reports for its last turn is that turn's last
             // request, not the turn: a 686k turn reopened as 49k. No figure
             // rather than that one.
-            self.usage.remove(&(thread_id.to_owned(), turn_id.clone()));
+            self.usage.remove(&key);
             for item in turn.get("items").and_then(Value::as_array).into_iter().flatten() {
                 self.apply_notification(&Notification::ItemCompleted {
                     thread_id: thread_id.to_owned(),
-                    turn_id: turn_id.clone(),
+                    turn_id: turn_id.to_owned(),
                     item: decode_thread_item(item),
                 });
             }
             self.apply_notification(&Notification::TurnCompleted {
                 thread_id: thread_id.to_owned(),
-                turn_id: turn_id.clone(),
-                status: turn.get("status").and_then(Value::as_str).unwrap_or("completed").to_owned(),
+                turn_id: turn_id.to_owned(),
+                status: status.to_owned(),
                 duration_ms: turn.get("durationMs").and_then(Value::as_u64).unwrap_or(0),
                 failure: crate::frame::TurnFailure::decode(turn),
             });
@@ -1831,8 +1856,10 @@ impl CodexFold {
             Notification::AgentMessageDelta { turn_id, item_id, delta, .. } => {
                 self.grow_message(turn_id, item_id, delta);
             }
-            Notification::TurnCompleted { thread_id, turn_id, .. } => {
-                self.history.entry((thread_id.clone(), turn_id.clone())).or_insert(false);
+            Notification::TurnCompleted { thread_id, turn_id, status, .. } => {
+                if finished_turn_status(status) {
+                    self.history.entry((thread_id.clone(), turn_id.clone())).or_default().completed = true;
+                }
                 self.finish_turn(notification, true);
             }
             // Status, MCP, error, warning, resolved, and unknown kinds move

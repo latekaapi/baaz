@@ -355,7 +355,7 @@ impl SessionRuntime {
     /// Reaping runs on a background worker and can overlap an in-flight command.
     pub(crate) fn shutdown_lane(&mut self) {
         if let Some(lane) = self.lane_provider() {
-            self.shutdown_executor.spawn(async move { lane.shutdown() }).detach();
+            self.lane_reaper.start([lane]);
         }
     }
 }
