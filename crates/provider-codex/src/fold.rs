@@ -2280,29 +2280,10 @@ impl CodexFold {
         } else {
             ToolStatus::Error
         };
-        for item_id in self.builder.running_tools(turn_id) {
-            // The gate settles with the run: a stopped turn leaves an
-            // approved run stopped (failed-marked), a declined one denied and
-            // an unanswered one cancelled ("Not run — turn stopped");
-            // failed-marked (never a clean zero) otherwise.
-            let approved = matches!(
-                self.pressed.get(&item_id),
-                Some(PersonDecision::Accept | PersonDecision::AcceptForSession)
-            );
-            // A run the person allowed never reads "Denied" (docs/90 2.11:
-            // two commands pressed Once read Denied after Stop): stopped
-            // under it, it is failed-marked like its approval.
-            let card_end = if end == ToolStatus::Cancelled && approved { ToolStatus::Error } else { end };
-            self.builder.modify(&tool_key(&item_id), |card| {
-                if let Block::ToolCall { status, verb, body, kind, .. } = card {
-                    *status = card_end;
-                    *verb = Verbs::retense(kind, verb, card_end);
-                    if let ToolBody::Shell { live, .. } = body {
-                        *live = false;
-                    }
-                }
-            });
-            let state = if end == ToolStatus::Cancelled && !approved {
+        let approved = |id: &str| matches!(self.pressed.get(id), Some(PersonDecision::Accept | PersonDecision::AcceptForSession));
+        let settled = self.builder.settle_turn_tools(turn_id, transcript_core::builder::OpenTools::RunningKeyed, end, |id, _| approved(id));
+        for (item_id, status) in settled {
+            let state = if status == ToolStatus::Cancelled {
                 abandoned_state(&self.pressed, &item_id, TURN_STOPPED)
             } else {
                 ApprovalState::AllowedOnce { exit_code: 1, duration_ms: 0 }

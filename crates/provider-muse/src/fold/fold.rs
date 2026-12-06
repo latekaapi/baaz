@@ -997,55 +997,26 @@ impl Folded {
     fn settle_open_blocks(&mut self, turn_id: &str, terminal: &str) {
         self.settle_open_questions(Some(turn_id));
         let settled_status = if terminal == "completed" { ToolStatus::Success } else { ToolStatus::Cancelled };
-        let blocks: Vec<Block> = match self.header().turn(turn_id) {
-            Some(Turn::Assistant { blocks, .. }) => blocks.clone(),
-            _ => return,
-        };
-        let open = |status: &ToolStatus| matches!(status, ToolStatus::Pending | ToolStatus::Running);
-        for (index, mut block) in blocks.into_iter().enumerate() {
-            let changed = match &mut block {
-                Block::ToolCall { id, status, verb, kind, body, .. } if open(status) => {
-                    let settled = if has_printed(body) && settled_status == ToolStatus::Cancelled { ToolStatus::Error } else { settled_status };
-                    *status = settled;
-                    *verb = Verbs::retense(kind, verb, settled);
-                    self.note_returned(id, settled);
-                    settle_body(body);
-                    true
-                }
-                Block::ToolGroup { calls, state, .. }
-                    if *state == ActivityState::Working || calls.iter().any(|call| open(&call.status)) =>
-                {
-                    for call in calls.iter_mut().filter(|call| open(&call.status)) {
-                        let settled = if has_printed(&call.body) && settled_status == ToolStatus::Cancelled { ToolStatus::Error } else { settled_status };
-                        call.status = settled;
-                        call.verb = Verbs::retense(&call.kind, &call.verb, settled);
-                        self.note_returned(&call.id, settled);
-                        settle_body(&mut call.body);
-                    }
-                    *state = if terminal == "completed" { ActivityState::Done } else { ActivityState::Failed };
-                    true
-                }
-                Block::Approval { state: state @ ApprovalState::Approving, .. } => {
-                    // The exit code never reached the wire; the turn's own
-                    // terminal is the only outcome there is — allowed when
-                    // the turn completed, cancelled ("Not run — turn
-                    // stopped", never "Denied": the person approved it) when
-                    // the turn was stopped, failed-marked otherwise.
-                    *state = if terminal == "cancelled" {
-                        ApprovalState::Cancelled { reason: Some(TURN_STOPPED.to_owned()) }
-                    } else {
-                        ApprovalState::AllowedOnce {
-                            exit_code: i32::from(terminal != "completed"),
-                            duration_ms: 0,
-                        }
-                    };
-                    true
-                }
-                _ => false,
-            };
-            if changed {
-                self.update_at(turn_id, index, block);
+        for (id, status) in self.builder.settle_turn_tools(
+            turn_id, transcript_core::builder::OpenTools::PendingAndRunning, settled_status, |_, body| has_printed(body),
+        ) {
+            self.note_returned(&id, status);
+        }
+        let Some(turn) = self.header().turn(turn_id) else { return };
+        let approvals: Vec<_> = turn.blocks().iter().enumerate()
+            .filter(|(_, block)| matches!(block, Block::Approval { state: ApprovalState::Approving, .. }))
+            .map(|(index, block)| (index, block.clone())).collect();
+        for (index, mut block) in approvals {
+            if let Block::Approval { state, .. } = &mut block {
+                // When an approved call has no exit on the wire the turn's
+                // terminal is its only outcome. A stop is never a denial.
+                *state = if terminal == "cancelled" {
+                    ApprovalState::Cancelled { reason: Some(TURN_STOPPED.to_owned()) }
+                } else {
+                    ApprovalState::AllowedOnce { exit_code: i32::from(terminal != "completed"), duration_ms: 0 }
+                };
             }
+            self.update_at(turn_id, index, block);
         }
     }
 

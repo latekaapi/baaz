@@ -18,9 +18,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use aui_protocol::{ApprovalState, Block, Delta, Provider, Session, Turn, TurnMeta};
+use aui_protocol::{ActivityState, ApprovalState, Block, Delta, Provider, Session, ToolBody, ToolCall, ToolStatus, Turn, TurnMeta};
 
-use crate::tool::ToolEvent;
+use crate::tool::{ToolEvent, Verbs};
 
 /// The key a tool call's card is filed under.
 pub fn tool_key(id: &str) -> String {
@@ -57,6 +57,16 @@ pub enum Stream {
     Thinking,
     /// A shell card's output.
     Output,
+}
+
+/// Which unfinished calls a turn's terminal status covers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OpenTools {
+    /// Only running cards filed under a tool key. A pending card may still
+    /// be waiting for the person's decision.
+    RunningKeyed,
+    /// Pending and running calls, including members of a group.
+    PendingAndRunning,
 }
 
 /// Positional deltas out of id-keyed facts. See the crate docs.
@@ -425,6 +435,60 @@ impl TranscriptBuilder {
             .flat_map(|(_, entry)| entry.keys.iter().filter_map(|key| key.strip_prefix("tool:")))
             .map(str::to_owned)
             .collect()
+    }
+
+    /// Settle the calls covered by the wire's end of turn. A stopped call
+    /// that already ran failed mid-run and must never be presented as denied.
+    /// Return each settled call in transcript order for the fold's approvals
+    /// and late wire updates.
+    pub fn settle_turn_tools(
+        &mut self,
+        turn_id: &str,
+        scope: OpenTools,
+        end: ToolStatus,
+        ran: impl Fn(&str, &ToolBody) -> bool,
+    ) -> Vec<(String, ToolStatus)> {
+        let mut settled = Vec::new();
+        let mut settle = |call: &mut ToolCall| {
+            let status = if end == ToolStatus::Cancelled && ran(&call.id, &call.body) { ToolStatus::Error } else { end };
+            call.status = status;
+            call.verb = Verbs::retense(&call.kind, &call.verb, status);
+            if let ToolBody::Shell { live, .. } = &mut call.body {
+                *live = false;
+            }
+            settled.push((call.id.clone(), status));
+        };
+        let open = |status| status == ToolStatus::Running || (scope == OpenTools::PendingAndRunning && status == ToolStatus::Pending);
+        let Some(turn) = self.session.turn(turn_id) else { return settled };
+        let mut updates = Vec::new();
+        for (index, block) in turn.blocks().iter().enumerate() {
+            let replacement = match block {
+                Block::ToolCall { id, status, .. } if open(*status) => {
+                    if scope == OpenTools::RunningKeyed && !self.ledger.get(turn_id).and_then(|entries| entries.get(index)).is_some_and(|entry| entry.keys.contains(&tool_key(id))) {
+                        continue;
+                    }
+                    let mut call = block.as_tool_call().expect("tool call");
+                    settle(&mut call);
+                    Block::tool_call(call)
+                }
+                Block::ToolGroup { calls, state, summary } if scope == OpenTools::PendingAndRunning
+                    && (*state == ActivityState::Working || calls.iter().any(|call| open(call.status))) =>
+                {
+                    let mut calls = calls.clone();
+                    for call in calls.iter_mut().filter(|call| open(call.status)) {
+                        settle(call);
+                    }
+                    let state = if end == ToolStatus::Success { ActivityState::Done } else { ActivityState::Failed };
+                    Block::ToolGroup { calls, summary: summary.clone(), state }
+                }
+                _ => continue,
+            };
+            updates.push((index, replacement));
+        }
+        for (index, replacement) in updates {
+            self.update_at(turn_id, index, replacement);
+        }
+        settled
     }
 
     // ------------------------------------------------------------ approvals
