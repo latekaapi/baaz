@@ -68,7 +68,7 @@ pub fn ensure_session(conn: &Connection, provider: &str, id: &str, origin: &str)
         }
     }
     let uuid = uuid::Uuid::new_v4().to_string();
-    let now = super::now_ms();
+    let now = crate::clock::now_ms() as i64;
     super::exec(conn, 
         "INSERT INTO session(provider_key, provider_session_id, id, origin, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5)",

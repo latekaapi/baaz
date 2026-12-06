@@ -772,7 +772,7 @@ impl Harness {
                 row.updated.timestamp_millis(),
             ),
             None => {
-                let now = crate::usage::now_ms();
+                let now = crate::clock::now_ms() as i64;
                 (None, None, 0, now, now)
             }
         };
@@ -921,7 +921,7 @@ impl Harness {
         // was a one-off read (B7).
         if matches!(self.tier, Some(crate::tier::Tier::PayAsYouGo))
             && !self.tier_probing
-            && crate::tier::cached_at(crate::tier::now_secs()).is_none()
+            && crate::tier::cached_at(crate::clock::wall_secs()).is_none()
         {
             self.probe_tier(false, cx);
         }

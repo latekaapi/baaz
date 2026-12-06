@@ -3159,7 +3159,7 @@ impl Harness {
                 let signed_in = matches!(self.auth, crate::login::Auth::SignedIn(_));
                 let feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.tier.clone() });
                 let statuses = crate::provider_status::live_statuses();
-                let rows = crate::account_usage::usage_rows(&statuses, feed, crate::account_usage::now_secs());
+                let rows = crate::account_usage::usage_rows(&statuses, feed, crate::clock::unix_secs() as i64);
                 let connected: Vec<aui_icons::Provider> = statuses
                     .iter()
                     .filter(|status| status.enabled && status.headline() == crate::provider_status::Headline::Connected)

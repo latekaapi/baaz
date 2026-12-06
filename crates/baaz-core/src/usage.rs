@@ -128,18 +128,6 @@ impl UsageRow {
     }
 }
 
-/// This moment as Unix milliseconds, for [`UsageRow::finished_at_ms`].
-///
-/// Backfilled rows carry the time they were recorded, not the time the turn
-/// ran: a `view/page` carries the turn's duration but no wall-clock for its
-/// terminal, so the recording time is the honest stamp.
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 /// Open `baaz.db` at `path` on the calling thread, as the writer would
 /// ([`crate::db::open_at`]): what this module's tests read the ledger
 /// through (`:memory:` included).

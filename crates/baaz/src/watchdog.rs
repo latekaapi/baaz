@@ -69,13 +69,13 @@ const NO_CPU_READING: u64 = u64::MAX;
 static WAKE_LISTENERS: std::sync::Mutex<Vec<futures::channel::mpsc::UnboundedSender<()>>> =
     std::sync::Mutex::new(Vec::new());
 
-fn now_ms() -> u64 {
+fn heartbeat_ms() -> u64 {
     ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 /// The UI thread is alive. `active`: a window of the app is frontmost.
 pub fn beat(active: bool) {
-    LAST_BEAT_MS.store(now_ms(), Ordering::Relaxed);
+    LAST_BEAT_MS.store(heartbeat_ms(), Ordering::Relaxed);
     APP_ACTIVE.store(active, Ordering::Relaxed);
 }
 
@@ -267,7 +267,7 @@ pub fn start(logs: std::path::PathBuf, cx: &mut gpui::App) {
             (at_beat != NO_CPU_READING).then(|| now.saturating_sub(at_beat))
         };
         let real = move |silent_ms: u64| stall_is_real(silent_ms, APP_ACTIVE.load(Ordering::Relaxed), since_beat());
-        run_loop(&LAST_BEAT_MS, now_ms, POLL_EVERY, &STOP, real, |event| {
+        run_loop(&LAST_BEAT_MS, heartbeat_ms, POLL_EVERY, &STOP, real, |event| {
             let cpu_now = cpu_of_main();
             let active = APP_ACTIVE.load(Ordering::Relaxed);
             if let Some(running) = child.as_mut() {

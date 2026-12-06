@@ -102,7 +102,7 @@ pub fn pending(conn: &Connection) -> rusqlite::Result<Vec<OutboxItem>> {
 /// The outbox item `id` was carried out.
 pub fn mark_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     super::check_writer("outbox done");
-    super::exec(conn, "UPDATE task_outbox SET done_at = ?2 WHERE id = ?1", params![id, super::now_ms()])?;
+    super::exec(conn, "UPDATE task_outbox SET done_at = ?2 WHERE id = ?1", params![id, crate::clock::now_ms() as i64])?;
     Ok(())
 }
 

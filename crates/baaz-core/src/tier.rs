@@ -619,19 +619,11 @@ pub fn muse_menu_refresh_due(tier: Option<&Tier>) -> bool {
             }
             let cached: Cached = crate::store::read_json(&cache_path());
             match cached.probed_at_secs {
-                Some(taken) => now_secs().saturating_sub(taken) > USAGE_REVERIFY_AFTER.as_secs(),
+                Some(taken) => crate::clock::wall_secs().saturating_sub(taken) > USAGE_REVERIFY_AFTER.as_secs(),
                 None => true,
             }
         }
     }
-}
-
-/// This machine's wall clock in whole seconds since the epoch.
-pub fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0)
 }
 
 /// The cached tier, when it was probed against the `auth.json` that is on disk
@@ -645,7 +637,7 @@ pub fn now_secs() -> u64 {
 /// the absence of an answer, and a boot that took it at its word would hold
 /// the banner with no probe owed.
 pub fn cached() -> Option<Tier> {
-    cached_at(now_secs())
+    cached_at(crate::clock::wall_secs())
 }
 
 /// [`cached`] with an explicit clock, so tests drive the age without waiting.
@@ -697,7 +689,7 @@ pub fn cached_at(now: u64) -> Option<Tier> {
 ///
 /// For a probe's answer: what it says about the plan kind is confirmed.
 pub fn remember(tier: &Tier) {
-    remember_at(tier, auth_mtime(), now_secs());
+    remember_at(tier, auth_mtime(), crate::clock::wall_secs());
 }
 
 /// [`remember`] for a wire observation admitted through
@@ -709,7 +701,7 @@ pub fn remember_observed(tier: &Tier, named: bool) {
     let prev: Cached = crate::store::read_json(&cache_path());
     let inherited =
         prev.kind_confirmed && prev.auth_mtime == mtime && matches!(prev.tier, Some(Tier::Subscription { .. }));
-    remember_with(tier, mtime, now_secs(), named || inherited);
+    remember_with(tier, mtime, crate::clock::wall_secs(), named || inherited);
 }
 
 /// [`remember`] with explicit stamps, so tests drive the mtime and the clock.
@@ -3090,7 +3082,7 @@ mod tests {
     #[test]
     fn a_numeric_reading_after_a_token_refresh_keeps_the_confirmed_plan() {
         let _sandbox = crate::provider_status::TestSandbox::hold();
-        let taken = now_secs();
+        let taken = crate::clock::wall_secs();
         remember_at(&high_usage(), Some(1_000), taken);
         let numbers = Tier::Subscription {
             plan: "27681631238169137".into(),
@@ -3322,7 +3314,7 @@ mod tests {
         assert_eq!(sleeps.get(), 1, "confirmation probes run apart, on the background path");
         // Remembering the decision persists the subscription, never the
         // provisional pay-as-you-go.
-        remember_at(&tier, auth_mtime(), now_secs());
+        remember_at(&tier, auth_mtime(), crate::clock::wall_secs());
         let back: Cached = crate::store::read_json(&cache_path());
         assert!(matches!(back.tier, Some(Tier::Subscription { .. })), "got {:?}", back.tier);
     }
@@ -3409,7 +3401,7 @@ mod tests {
     fn an_unavailable_answer_expires_while_a_wire_read_replaces_it() {
         let _sandbox = crate::provider_status::TestSandbox::hold();
         let mtime = auth_mtime();
-        let taken = now_secs();
+        let taken = crate::clock::wall_secs();
         let mut dark = test_subscription();
         let Tier::Subscription { usage_unavailable, current_pct, weekly_pct, .. } = &mut dark else {
             unreachable!();
@@ -3456,7 +3448,7 @@ mod tests {
     fn a_stale_remembered_payg_reverifies_while_a_subscription_stays_trusted() {
         let _sandbox = crate::provider_status::TestSandbox::hold();
         let mtime = auth_mtime();
-        let taken = now_secs();
+        let taken = crate::clock::wall_secs();
         remember_at(&Tier::PayAsYouGo, mtime, taken);
         assert_eq!(cached_at(taken + 30), Some(Tier::PayAsYouGo), "a fresh pay-as-you-go is still trusted");
         assert_eq!(cached_at(taken + 601), None, "older than ten minutes: the next boot re-probes");
@@ -3475,9 +3467,9 @@ mod tests {
         let _sandbox = crate::provider_status::TestSandbox::hold();
         // The cache does not satisfy a stale pay-as-you-go in the first
         // place: the next boot re-verifies instead of trusting it.
-        remember_at(&Tier::PayAsYouGo, auth_mtime(), now_secs().saturating_sub(3600));
+        remember_at(&Tier::PayAsYouGo, auth_mtime(), crate::clock::wall_secs().saturating_sub(3600));
         assert_eq!(
-            cached_at(now_secs()),
+            cached_at(crate::clock::wall_secs()),
             None,
             "a pay-as-you-go remembered over ten minutes ago re-verifies"
         );
@@ -3517,7 +3509,7 @@ mod tests {
     fn remembering_payg_across_a_refresh_keeps_the_last_human_plan() {
         let _sandbox = crate::provider_status::TestSandbox::hold();
         let mtime = auth_mtime();
-        let taken = now_secs();
+        let taken = crate::clock::wall_secs();
         remember_at(&test_subscription(), mtime, taken);
         // A refresh installs a new auth.json: the next remember lands under
         // a different mtime key.
@@ -3538,7 +3530,7 @@ mod tests {
     #[test]
     fn sign_out_forgets_the_last_human_plan() {
         let _sandbox = crate::provider_status::TestSandbox::hold();
-        remember_at(&test_subscription(), auth_mtime(), now_secs());
+        remember_at(&test_subscription(), auth_mtime(), crate::clock::wall_secs());
         forget();
         let back: Cached = crate::store::read_json(&cache_path());
         assert_eq!(back.last_human_plan, None);
@@ -3610,11 +3602,11 @@ mod usage_fraction_tests {
         let _sandbox = crate::provider_status::TestSandbox::hold();
         let numeric = tier_from_usage(&wire_usage("27681631238169137"));
         remember_observed(&numeric, false);
-        assert_eq!(cached_at(now_secs()), None, "the card decides the kind on the next boot");
+        assert_eq!(cached_at(crate::clock::wall_secs()), None, "the card decides the kind on the next boot");
         remember(&test_subscription());
         remember_observed(&numeric, false);
         assert!(
-            matches!(cached_at(now_secs()), Some(Tier::Subscription { .. })),
+            matches!(cached_at(crate::clock::wall_secs()), Some(Tier::Subscription { .. })),
             "a confirmed subscription's numbers refresh and stay served"
         );
     }

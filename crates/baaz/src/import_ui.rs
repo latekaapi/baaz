@@ -489,7 +489,7 @@ impl Harness {
         let at_ms = if crate::runtime::clock().is_frozen() {
             queue.iter().map(|(found, _)| found.updated_ms).max().unwrap_or(0)
         } else {
-            crate::usage::now_ms()
+            crate::clock::now_ms() as i64
         };
         let id = self.import.journal.begin(at_ms);
         let folder = queue.front().map(|(f, _)| folder_label(&plan, f)).unwrap_or_default();

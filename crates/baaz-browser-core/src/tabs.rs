@@ -875,21 +875,10 @@ pub fn load() -> Tabs {
 /// Now, as ms since the epoch: the clock behind `last_shown`, download rates
 /// and the discard timeout — always the wall clock (a rate read off a frozen
 /// clock divides by nothing).
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0)
-}
+pub use baaz_core::clock::wall_ms as now_ms;
 
-/// Now, for what the History page and the stored visits say: the wall clock,
-/// frozen to a fixed day under a capture (`baaz_core::clock::now_ms`), so the
-/// page's headings do not change with the day it is shot. Use this for visit
-/// times, their pruning and the page's "today"; [`now_ms`] for everything
-/// that measures elapsed time.
-pub fn history_now_ms() -> u64 {
-    baaz_core::clock::now_ms()
-}
+/// The timestamp for visits, pruning and the History page's "today".
+pub use baaz_core::clock::now_ms as history_now_ms;
 
 /// How long a hidden tab's page lives before discard, in seconds:
 /// 30 minutes, or `BAAZ_TAB_DISCARD_SECS` when set (tests, live checks).

@@ -156,7 +156,7 @@ pub fn note_display(
          VALUES (?1, ?2, 'user', ?3, ?4, ?5)
          ON CONFLICT(session_id, turn_id) DO UPDATE SET role = CASE WHEN turn.role = 'branch-input' THEN excluded.role ELSE turn.role END, input_text = excluded.input_text,
             display_text = excluded.display_text",
-        params![uuid, turn_id, input_text, display, super::now_ms()],
+        params![uuid, turn_id, input_text, display, crate::clock::now_ms() as i64],
     )?;
     Ok(())
 }

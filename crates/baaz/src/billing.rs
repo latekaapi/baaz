@@ -77,7 +77,7 @@ impl Harness {
                 tier::probe_primary_confirmed(
                     read.as_ref(),
                     tier::auth_mtime(),
-                    tier::now_secs(),
+                    crate::clock::wall_secs(),
                     || run_probe(&program),
                     || std::thread::sleep(tier::PAYG_CONFIRM_INTERVAL),
                 )
@@ -132,7 +132,7 @@ impl Harness {
     /// The probe owed after one with no verdict: on the backoff's clock, and
     /// nothing at all once that is spent, until an occasion.
     fn owe_tier_probe(&mut self, cx: &mut Context<Self>) {
-        let delay = self.tier_retry.failed(tier::now_secs());
+        let delay = self.tier_retry.failed(crate::clock::wall_secs());
         self.tier_retry_timer = delay.map(|delay| self.tier_probe_after(delay, cx));
     }
 
@@ -168,7 +168,7 @@ impl Harness {
     /// A billing-tier lane just opened: the person is about to send there,
     /// so an owed probe past its gap runs now.
     pub(crate) fn tier_probe_on_muse_lane(&mut self, cx: &mut Context<Self>) {
-        if self.tier_retry.occasion_due(tier::now_secs()) {
+        if self.tier_retry.occasion_due(crate::clock::wall_secs()) {
             self.start_tier_probe(false, cx);
         }
     }

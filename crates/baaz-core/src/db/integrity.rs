@@ -88,7 +88,7 @@ pub fn repair_after_unclean_exit(path: &Path) -> std::io::Result<Option<PathBuf>
         _ => {}
     }
     let backup = newest_good_backup(path);
-    let aside = path.with_extension(format!("db.damaged-{}-{}", crate::usage::now_ms(), uuid::Uuid::new_v4()));
+    let aside = path.with_extension(format!("db.damaged-{}-{}", crate::clock::now_ms() as i64, uuid::Uuid::new_v4()));
     // Keep the main file in place until its sidecars have landed. Propagate
     // filesystem errors so the caller cannot initialize over a failed repair.
     for suffix in ["-shm", "-wal", ""] {

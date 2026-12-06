@@ -441,7 +441,7 @@ impl Harness {
                 to: run.to.as_str().to_owned(),
                 source: source.clone(),
                 to_model: to_model.clone(),
-                activated_ms: crate::handoff_snapshot::now_ms(),
+                activated_ms: crate::clock::now_ms() as i64,
                 pack_text: pack_full.clone(),
                 pack_display: pack_display.clone(),
                 turns: snap_turns.clone(),

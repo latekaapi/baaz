@@ -36,16 +36,12 @@ pub fn dir(state: &Path) -> PathBuf {
     state.join(DIR)
 }
 
-fn now_ms() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
-}
-
 /// Write one panic report and return its path. Best-effort: a report that
 /// cannot be written is lost, never a second panic.
 pub fn write_panic_report(state: &Path, message: &str, location: &str, backtrace: &str) -> Option<PathBuf> {
     let folder = dir(state);
     std::fs::create_dir_all(&folder).ok()?;
-    let path = folder.join(format!("panic-{}.txt", now_ms()));
+    let path = folder.join(format!("panic-{}.txt", crate::clock::wall_ms()));
     let text = format!(
         "Baaz {} quit unexpectedly (a panic).\n\nWhat: {message}\nWhere: {location}\nmacOS: {}\n\nBacktrace:\n{backtrace}\n",
         env!("CARGO_PKG_VERSION"),

@@ -364,14 +364,6 @@ fn age_footnote(as_of: i64, now: i64) -> gpui::SharedString {
     age_text(as_of, now).into()
 }
 
-/// Unix seconds now. Best-effort: zero when the clock is unavailable.
-pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// A window's reset footnote (`41m`, `3h 12m`, `2d 4h`): how long until
 /// `resets_at` from `now`. Unknown when the provider never said — the
 /// row then reads "resets in unknown", never a fabricated countdown.

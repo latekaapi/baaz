@@ -196,11 +196,6 @@ fn default_colour() -> u8 {
     1
 }
 
-/// Now as whole seconds since the epoch: when an existence answer was taken.
-fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs()).unwrap_or(0)
-}
-
 /// The whole store: the schema version, the current project, and the
 /// adoptions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -509,7 +504,7 @@ impl Projects {
             project.name = named(&root);
         }
         project.root = root;
-        self.existence.get_mut().insert(project.id.clone(), (true, now_secs()));
+        self.existence.get_mut().insert(project.id.clone(), (true, crate::clock::wall_secs()));
         Some(project.id.clone())
     }
 
@@ -621,7 +616,7 @@ impl Projects {
     /// outgrows the store. Memory only, like every other existence answer:
     /// it never writes `projects.json`.
     pub fn refresh_availability(&mut self, answers: &std::collections::HashMap<String, bool>) {
-        let now = now_secs();
+        let now = crate::clock::wall_secs();
         let cache = self.existence.get_mut();
         for (id, exists) in answers {
             cache.insert(id.clone(), (*exists, now));

@@ -127,7 +127,7 @@ const SIGNED_IN_AUTH: &str = r#"{"providers":{"meta":{"user_email":"ada@example.
 #[gpui::test]
 fn a_failed_probe_keeps_a_confirmed_plan_and_its_billing_mode(cx: &mut gpui::TestAppContext) {
     let (_guard, vc, baaz) = tier_window("tier-kept", SIGNED_IN_AUTH, cx);
-    crate::tier::remember_at(&high_usage(), Some(1), crate::tier::now_secs());
+    crate::tier::remember_at(&high_usage(), Some(1), crate::clock::wall_secs());
     assert_eq!(crate::tier::cached(), None, "the refreshed token invalidated the cache");
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -157,7 +157,7 @@ fn a_failed_probe_on_a_login_never_confirmed_reads_unknown(cx: &mut gpui::TestAp
 #[gpui::test]
 fn pay_as_you_go_reads_per_token(cx: &mut gpui::TestAppContext) {
     let (_guard, vc, baaz) = tier_window("tier-payg", SIGNED_IN_AUTH, cx);
-    crate::tier::remember_at(&high_usage(), Some(1), crate::tier::now_secs());
+    crate::tier::remember_at(&high_usage(), Some(1), crate::clock::wall_secs());
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.land_tier_probe(Ok(Tier::PayAsYouGo), false, cx);
@@ -175,7 +175,7 @@ fn pay_as_you_go_reads_per_token(cx: &mut gpui::TestAppContext) {
 fn a_lapsed_subscription_is_not_kept(cx: &mut gpui::TestAppContext) {
     let (_guard, vc, baaz) =
         tier_window("tier-lapsed", r#"{"providers":{"meta":{"subs_active":false}}}"#, cx);
-    crate::tier::remember_at(&high_usage(), Some(1), crate::tier::now_secs());
+    crate::tier::remember_at(&high_usage(), Some(1), crate::clock::wall_secs());
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.land_tier_probe(Err("no card".into()), false, cx);
@@ -190,7 +190,7 @@ fn a_lapsed_subscription_is_not_kept(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_failed_probe_retries_on_the_backoff_and_stops(cx: &mut gpui::TestAppContext) {
     let (_guard, vc, baaz) = tier_window("tier-backoff", SIGNED_IN_AUTH, cx);
-    crate::tier::remember_at(&high_usage(), Some(1), crate::tier::now_secs());
+    crate::tier::remember_at(&high_usage(), Some(1), crate::clock::wall_secs());
     let failures = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).tier_retry.failures());
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.land_tier_probe(Err("no card".into()), false, cx)));
     assert_eq!(failures(vc), 1);
@@ -231,7 +231,7 @@ fn a_muse_lane_open_reprobes_only_past_the_gap(cx: &mut gpui::TestAppContext) {
             harness.tier_probe_on_muse_lane(cx);
             assert!(!harness.tier_probing, "just failed: walking through sessions drives no TUI");
             harness.tier_retry = crate::tier::ProbeRetry::default();
-            let long_ago = crate::tier::now_secs() - crate::tier::PROBE_OCCASION_GAP.as_secs();
+            let long_ago = crate::clock::wall_secs() - crate::tier::PROBE_OCCASION_GAP.as_secs();
             harness.tier_retry.failed(long_ago);
             harness.tier_probe_on_muse_lane(cx);
             assert!(harness.tier_probing, "owed and past the gap");

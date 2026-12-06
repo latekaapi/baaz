@@ -462,14 +462,6 @@ fn is_truncated_note(line: &str) -> bool {
     line.starts_with("… ") && line.ends_with(" more lines")
 }
 
-/// Now, as Unix milliseconds: the snapshot's activation time.
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

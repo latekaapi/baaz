@@ -43,7 +43,7 @@ pub fn reserve(conn: &Connection, worktree: &Worktree) -> rusqlite::Result<Optio
             worktree.project_root.to_string_lossy(),
             worktree.base,
             port,
-            super::now_ms(),
+            crate::clock::now_ms() as i64,
         ],
     )?;
     Ok(Some(port))
@@ -60,7 +60,7 @@ pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<()> {
 /// Stamp the row's setup as run: [`setup_ran`] reads it.
 pub fn mark_setup(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     super::check_writer("mark worktree setup");
-    super::exec(conn, "UPDATE worktree SET setup_at = ?2 WHERE id = ?1", params![id, super::now_ms()])?;
+    super::exec(conn, "UPDATE worktree SET setup_at = ?2 WHERE id = ?1", params![id, crate::clock::now_ms() as i64])?;
     Ok(())
 }
 
@@ -79,7 +79,7 @@ pub fn mark_archived(conn: &Connection, id: &str, snapshot: &Snapshot) -> rusqli
     super::check_writer("archive worktree");
     let changed = super::exec(conn, 
         "UPDATE worktree SET archived_at = ?2, preserved_ref = ?3, preserved_head = ?4 WHERE id = ?1",
-        params![id, super::now_ms(), snapshot.reference, snapshot.head],
+        params![id, crate::clock::now_ms() as i64, snapshot.reference, snapshot.head],
     )?;
     if changed == 0 {
         return Err(rusqlite::Error::QueryReturnedNoRows);

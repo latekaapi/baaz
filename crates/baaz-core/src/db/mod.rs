@@ -400,10 +400,5 @@ pub fn as_writer<R>(work: impl FnOnce() -> R) -> R {
     work()
 }
 
-/// Unix milliseconds now.
-pub(crate) fn now_ms() -> i64 {
-    crate::usage::now_ms()
-}
-
 #[cfg(test)]
 mod tests;

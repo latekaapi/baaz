@@ -5,8 +5,7 @@
 //! run-to-run capture drift. Every `Local::now()` / `Instant::now()` that
 //! feeds a label or elapsed text goes through here; under the runtime's
 //! frozen clock ([`crate::runtime::Clock::Frozen`], every capture) the clocks
-//! freeze so a capture is byte-identical run to run. Deadline and scheduling clocks (`shot.rs`, `tier.rs`, the
-//! resize double-click) are untouched: they decide timing, never pixels.
+//! freeze so a capture is byte-identical run to run. Deadline and scheduling callers keep a real clock.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -71,17 +70,34 @@ pub fn now_local() -> DateTime<Local> {
 /// September") reads the same on every day the capture is taken.
 pub const FROZEN_EPOCH_MS: u64 = 1_788_944_400_000;
 
-/// Now, as ms since the epoch — the clock behind browser history and tab
-/// recency. Under a frozen clock it is [`FROZEN_EPOCH_MS`] plus one ms per
-/// call, so two reads still order the way they happened but no label can
-/// depend on the day the run is made.
-pub fn now_ms() -> u64 {
-    static TICK: AtomicU64 = AtomicU64::new(0);
-    let wall = std::time::SystemTime::now()
+/// Wall time as Unix milliseconds, for deadlines and readings tied to real
+/// filesystem timestamps.
+pub fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0);
-    ms_at(frozen(), wall, TICK.fetch_add(1, Ordering::Relaxed))
+        .unwrap_or(0)
+}
+
+/// Unix milliseconds for data and its labels. Captures start at a fixed
+/// epoch and advance one millisecond per call so stamps still sort.
+pub fn now_ms() -> u64 {
+    static TICK: AtomicU64 = AtomicU64::new(0);
+    if frozen() {
+        ms_at(true, 0, TICK.fetch_add(1, Ordering::Relaxed))
+    } else {
+        ms_at(false, wall_ms(), 0)
+    }
+}
+
+/// Unix seconds on the process clock.
+pub fn unix_secs() -> u64 {
+    now_ms() / 1_000
+}
+
+/// Unix seconds for filesystem expiry and retry scheduling.
+pub fn wall_secs() -> u64 {
+    wall_ms() / 1_000
 }
 
 /// [`now_ms`]'s choice, pure: the wall reading, or the frozen epoch `tick` ms in.

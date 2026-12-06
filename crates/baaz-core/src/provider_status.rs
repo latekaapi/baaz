@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use provider_codex::probe::CodexProbe;
 
@@ -697,14 +697,6 @@ impl From<Option<MuseAccount>> for MuseAuthRead {
     }
 }
 
-/// Unix seconds now. Best-effort: zero when the clock is unavailable.
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// The first `max` characters of `text`: a stderr excerpt, never the
 /// whole stream.
 fn excerpt(text: &str, max: usize) -> String {
@@ -993,7 +985,7 @@ impl Service {
                     resets_at: window.resets_at,
                 })
                 .collect(),
-            as_of: observed_at.unwrap_or_else(now_secs),
+            as_of: observed_at.unwrap_or_else(|| crate::clock::unix_secs() as i64),
         };
         let Some(status) = self.statuses.get_mut(&id) else {
             return false;
@@ -1048,7 +1040,7 @@ impl Service {
                 provider: ProviderId::shared_child().as_str().into(),
                 plan,
                 windows: Vec::new(),
-                as_of: observed_at.unwrap_or_else(now_secs),
+                as_of: observed_at.unwrap_or_else(|| crate::clock::unix_secs() as i64),
             });
         };
         self.muse_unavailable_now = false;
@@ -1060,7 +1052,7 @@ impl Service {
                 used_fraction: used.clamp(0.0, 1.0),
                 resets_at,
             }],
-            as_of: observed_at.unwrap_or_else(now_secs),
+            as_of: observed_at.unwrap_or_else(|| crate::clock::unix_secs() as i64),
         };
         let Some(status) = self.statuses.get_mut(&ProviderId::shared_child()) else {
             return false;
@@ -1090,7 +1082,7 @@ fn probe_provider(
     let Some(program) = (probes.resolve)(id) else {
         status.installed = Installed::No;
         status.auth = Auth::Unknown;
-        status.checked_at = Some(now_secs());
+        status.checked_at = Some(crate::clock::unix_secs() as i64);
         return status;
     };
     let program = program.to_string_lossy().into_owned();
@@ -1100,7 +1092,7 @@ fn probe_provider(
             // The binary vanished between resolve and spawn: not installed.
             status.installed = Installed::No;
             status.auth = Auth::Unknown;
-            status.checked_at = Some(now_secs());
+            status.checked_at = Some(crate::clock::unix_secs() as i64);
             return status;
         }
         RunOutcome::Output { code, stdout, stderr, timed_out } => {
@@ -1123,13 +1115,13 @@ fn probe_provider(
         }
     }
     if !matches!(status.installed, Installed::Yes { .. }) {
-        status.checked_at = Some(now_secs());
+        status.checked_at = Some(crate::clock::unix_secs() as i64);
         return status;
     }
     if matches!(status.advisory, Advisory::CantRun { .. }) {
         // The binary does not run: no auth lane to ask.
         status.auth = Auth::Unknown;
-        status.checked_at = Some(now_secs());
+        status.checked_at = Some(crate::clock::unix_secs() as i64);
         return status;
     }
     match id {
@@ -1201,7 +1193,7 @@ fn probe_provider(
                                 resets_at: window.resets_at,
                             })
                             .collect(),
-                        as_of: now_secs(),
+                        as_of: crate::clock::unix_secs() as i64,
                     });
                 }
                 // The binary runs but the app-server probe failed:
@@ -1216,7 +1208,7 @@ fn probe_provider(
         // verified — never Signed out.
         _ => status.auth = Auth::Unverified,
     }
-    status.checked_at = Some(now_secs());
+    status.checked_at = Some(crate::clock::unix_secs() as i64);
     status
 }
 
@@ -2841,7 +2833,7 @@ mod tests {
         // A `rate_limit_event` recording reaches the cache file with its
         // `as_of`: the next launch overlays it and the row shows its age.
         let env = sandbox();
-        let before = now_secs();
+        let before = crate::clock::unix_secs() as i64;
         record_refreshed_usage(
             &[(
                 ProviderId::ClaudeCode,
@@ -2858,7 +2850,7 @@ mod tests {
             )],
             None,
         );
-        let after = now_secs();
+        let after = crate::clock::unix_secs() as i64;
         // The cache write runs off this thread: wait for it, bounded.
         let cache = env.state_dir().join("provider-status.json");
         let mut waited = 0;
@@ -2917,7 +2909,7 @@ mod tests {
                 as_of: 1_700_000_000,
             }),
         });
-        let before = now_secs();
+        let before = crate::clock::unix_secs() as i64;
         assert!(service.record_lane_usage(
             ProviderId::ClaudeCode,
             &provider::UsageReport { unofficial: false,
@@ -2933,7 +2925,7 @@ mod tests {
         ));
         service.save_cache();
         let stored = service.status(ProviderId::ClaudeCode).usage.expect("the turn reading was stored");
-        assert!((before..=now_secs()).contains(&stored.as_of), "the reading carries its landing time");
+        assert!((before..=crate::clock::unix_secs() as i64).contains(&stored.as_of), "the reading carries its landing time");
         assert!((stored.windows[0].used_fraction - 0.41).abs() < 1e-9, "the newer reading wins");
         let cached: Vec<ProviderStatus> = read_cache();
         let claude = cached.iter().find(|status| status.provider == ProviderId::ClaudeCode).expect("cached");

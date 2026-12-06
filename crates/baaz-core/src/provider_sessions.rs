@@ -198,7 +198,7 @@ pub fn upsert_open(
     project: Option<String>,
     title: Option<String>,
 ) {
-    let now = crate::usage::now_ms();
+    let now = crate::clock::now_ms() as i64;
     store
         .entry(session_id.to_owned())
         .and_modify(|record| {
@@ -234,7 +234,7 @@ pub fn upsert_open(
 /// the record exists.
 pub fn touch(store: &mut ProviderSessionStore, session_id: &str) -> bool {
     let Some(record) = store.get_mut(session_id) else { return false };
-    record.updated_ms = crate::usage::now_ms();
+    record.updated_ms = crate::clock::now_ms() as i64;
     true
 }
 
@@ -264,7 +264,7 @@ pub fn note_settled_turn_counted(
     if exchanges > record.turns {
         record.turns = exchanges;
         if live {
-            record.updated_ms = crate::usage::now_ms();
+            record.updated_ms = crate::clock::now_ms() as i64;
         }
     }
     true
@@ -433,7 +433,7 @@ pub fn ledger_row(
     turn_id: &str,
     meta: &aui_protocol::TurnMeta,
 ) -> crate::usage::UsageRow {
-    crate::usage::row_from_finished(session_id, view_cursor, turn_id, crate::usage::now_ms(), meta)
+    crate::usage::row_from_finished(session_id, view_cursor, turn_id, crate::clock::now_ms() as i64, meta)
         .with_provider(provider)
 }
 
