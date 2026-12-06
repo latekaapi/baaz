@@ -2072,6 +2072,15 @@ impl Harness {
         crate::sessions::flush();
     }
 
+    /// A session switch's ordering point: the outgoing session's debounced
+    /// pane state is handed to the database writer now, without waiting
+    /// for it. The writer runs its jobs in order, so the incoming session's
+    /// reads (and every later one) see it; the UI thread never waits on a
+    /// list snapshot or a checkpoint queued ahead of it.
+    pub(crate) fn queue_stores(&mut self) {
+        crate::sessions::take_soon();
+    }
+
     /// Build the Browser webview outside `render` after an open action
     /// (B7fix2): the action itself — `toggle_right`, `show_right`, the
     /// palette's window command, the agent open — holds no window, so the
@@ -2176,10 +2185,11 @@ impl Harness {
     /// no animation; user toggles never arm it. A maximised pane is
     /// restored: picking a session (or any activation) shows its chat.
     pub(crate) fn restore_right_for_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        // B7fix: the outgoing session's debounced pane state lands on disk
-        // before the incoming session's loads — a switch is the durability
-        // point the toggle gesture itself must not pay for.
-        self.flush_stores();
+        // B7fix: the outgoing session's debounced pane state is queued for
+        // the writer before the incoming session's loads, which the writer
+        // answers after it — a switch is the ordering point the toggle
+        // gesture itself must not pay for, and it waits on nothing.
+        self.queue_stores();
         // Owner 2026-11-28: the session someone picks is shown with its
         // chat, never behind a maximised pane. The fill comes and goes in
         // one frame, so this needs no snap.
@@ -7716,6 +7726,33 @@ mod tests {
         assert!(
             disk.get("s-1").and_then(|meta| meta.right.clone()).is_some_and(|right| right.open),
             "the debounced pane state still lands alongside the rename"
+        );
+        restore_state(state);
+    }
+
+    /// A session switch hands the outgoing session's pending pane state to
+    /// the database writer and goes on: it never waits on the writer (which
+    /// may be busy with a list snapshot or a checkpoint). The writer runs
+    /// jobs in order, so the state still lands before anything read after.
+    #[gpui::test]
+    fn a_switch_queues_the_pending_pane_state_without_waiting(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("switch-no-wait");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_harness(vc, &state.2);
+        open_test_session(&mut *vc, &baaz, &state.2);
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Changes, cx)));
+        let waits = vc.update(|_, cx| {
+            baaz.update(cx, |h, cx| {
+                let before = baaz_core::db::waits_here();
+                h.restore_right_for_session("s-1", cx);
+                baaz_core::db::waits_here() - before
+            })
+        });
+        assert_eq!(waits, 0, "the switch queued the pane state and went on");
+        assert!(
+            crate::sessions::read().get("s-1").and_then(|meta| meta.right.clone()).is_some_and(|right| right.open),
+            "a read after the switch sees the pane state the switch queued"
         );
         restore_state(state);
     }

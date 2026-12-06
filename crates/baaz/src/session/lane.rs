@@ -311,7 +311,7 @@ impl SessionRuntime {
         workspace: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(session_id, provider_id, workspace);
+        let mut this = Self::new(session_id, provider_id, workspace, cx);
         this.install_lane(provider, events, cx);
         this
     }
@@ -329,8 +329,9 @@ impl SessionRuntime {
         mode: aui_protocol::PermissionMode,
         provider_id: String,
         workspace: String,
+        cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(session_id, provider_id, workspace);
+        let mut this = Self::new(session_id, provider_id, workspace, cx);
         this.lane = Lane::Opening(OpeningLane { mode });
         this.begin_start();
         this
@@ -364,7 +365,7 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (provider_id, workspace) = (host.provider_id.clone(), host.workspace.clone());
-        let runtime = cx.new(|_| SessionRuntime::opening(session_id, mode, provider_id, workspace));
+        let runtime = cx.new(|cx| SessionRuntime::opening(session_id, mode, provider_id, workspace, cx));
         Self::over(runtime, host, window, cx)
     }
 }
@@ -396,7 +397,8 @@ impl SessionRuntime {
             // provisional id: the window's rename already moved it to the
             // real one, beside anything recorded there, never dropped
             // (`Harness::rekey_session`, `baaz_core::sessions::rekey_session`).
-            self.sent_items = crate::sent::load(&self.provider_id, &self.session_id);
+            // The writer answers after that move, off the UI thread.
+            self.load_stored(cx);
         }
         let requested = self.opening_mode();
         self.install_lane(provider, events, cx);
@@ -3380,7 +3382,7 @@ mod tests {
                 .unwrap_or_default()
         };
         let opening = |cx: &mut gpui::TestAppContext| {
-            cx.new(|_| SessionRuntime::opening("s-start".into(), aui_protocol::PermissionMode::PromptUnmatched, "muse".into(), "/tmp/w-start".into()))
+            cx.new(|cx| SessionRuntime::opening("s-start".into(), aui_protocol::PermissionMode::PromptUnmatched, "muse".into(), "/tmp/w-start".into(), cx))
         };
         // Lands: the bubble shows at Enter; the start takes it down and
         // hands the send on.

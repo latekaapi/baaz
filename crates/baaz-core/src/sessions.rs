@@ -299,8 +299,10 @@ pub fn save_soon(overrides: &Overrides) {
     }
 }
 
-/// Queue the waiting [`save_soon`] snapshot now, if any.
-fn take_soon() {
+/// Queue the waiting [`save_soon`] snapshot now, if any, without waiting
+/// for the writer: a session switch's ordering point (the writer runs jobs
+/// in order, so anything read after it sees the snapshot).
+pub fn take_soon() {
     let waiting = SOON.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
     if let Some((path, snapshot)) = waiting {
         queue(path, snapshot);

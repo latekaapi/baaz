@@ -722,6 +722,11 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
         assert_eq!(elapsed, if minutes < 60 { format!("{minutes}m") } else { "1h 15m".to_owned() });
     }
     assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "all inside one turn");
+    // This window lives on beside the next one, which opens a session of
+    // the same scripted id: a save of this goal landing later must not
+    // read there as a goal to restore.
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
+    vc.run_until_parked();
     cleanup(&root, state);
     // Muse: the running turn's share of its session total.
     let state = hermetic_state("goal-live-muse");
@@ -750,6 +755,45 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
+/// Opening a session builds its runtime without waiting on the database
+/// writer: what the session sent, its goal and its kept bubble texts load
+/// in the background and land a moment later, each where a fresh runtime
+/// would have read it.
+#[gpui::test]
+fn a_runtime_opens_without_waiting_on_the_database(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("goal-open-off-ui");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, session) = session_with(cx, &root, factory);
+    let workspace = vc.update(|_, cx| baaz.read(cx).session_workspace(&session, cx));
+    let mut paused = baaz_core::goals::Goal::new(&session, "codex", "the glossary has 12 terms", None, true, baaz_core::goals::limits_for(provider::BillingMode::Subscription), 1);
+    paused.state = GoalState::Paused;
+    let row = paused.clone();
+    crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &row).unwrap());
+    let quote = aui_protocol::Attachment {
+        name: "a quote".into(),
+        kind: aui_protocol::AttachmentKind::File,
+        size_bytes: None,
+        meta: None,
+        state: aui_protocol::UploadState::Ready,
+        path: None,
+        quote_of: None,
+    };
+    let item = crate::sent::SentItem { text: "with a quote".into(), attachments: vec![quote], annotations: None, turn_id: "u-1".into() };
+    crate::sent::append("codex", &session, item.clone());
+    let (reopened, waits) = vc.update(|_, cx| {
+        let before = baaz_core::db::waits_here();
+        let runtime = cx.new(|cx| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone(), cx));
+        (runtime, baaz_core::db::waits_here() - before)
+    });
+    assert_eq!(waits, 0, "building the runtime queued its reads and went on");
+    vc.run_until_parked();
+    let goal = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal landed");
+    assert_eq!(goal.state, GoalState::Paused);
+    assert_eq!(vc.update(|_, cx| reopened.read(cx).sent_items().to_vec()), vec![item], "and what the session sent");
+    cleanup(&root, state);
+}
+
 /// docs/90 3.7 (F-065): a paused goal comes back with its session — the
 /// runtime that opens over it (open, reopen, a cached view landing) loads
 /// the row — and `/goal resume` resumes it, never a new goal called
@@ -767,7 +811,8 @@ fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut g
     let row = paused.clone();
     crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &row).unwrap());
     // A runtime opening over the session (what a relaunch builds).
-    let reopened = vc.update(|_, cx| cx.new(|_| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone())));
+    let reopened = vc.update(|_, cx| cx.new(|cx| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone(), cx)));
+    vc.run_until_parked();
     let goal = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal came back");
     assert_eq!(goal.state, GoalState::Paused);
     let pill = crate::session::goals::pill_model(&goal, 2, 0).expect("its pill");
@@ -776,7 +821,8 @@ fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut g
     let mut stopped = paused.clone();
     stopped.state = GoalState::Stopped;
     crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &stopped).unwrap());
-    let again = vc.update(|_, cx| cx.new(|_| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone())));
+    let again = vc.update(|_, cx| cx.new(|cx| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone(), cx)));
+    vc.run_until_parked();
     assert!(vc.update(|_, cx| again.read(cx).goal.is_none()));
     // The open session's runtime, with the paused goal: `/goal resume`.
     let rt = runtime_of(&baaz, vc);
@@ -897,7 +943,8 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
     assert_eq!(submitted(&sent), 1);
     // A relaunch: the row the runtime opens over has the same numbers.
     let workspace = vc.update(|_, cx| baaz.read(cx).session_workspace(&session, cx));
-    let reopened = vc.update(|_, cx| cx.new(|_| SessionRuntime::new(session.clone(), "muse".into(), workspace.clone())));
+    let reopened = vc.update(|_, cx| cx.new(|cx| SessionRuntime::new(session.clone(), "muse".into(), workspace.clone(), cx)));
+    vc.run_until_parked();
     let restored = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal came back");
     let model = crate::session::goals::pill_model(&restored, baaz_core::clock::now_ms() as i64, 0).expect("its pill");
     assert_eq!((model.turns, model.tokens.to_string(), model.elapsed.to_string()), paused, "a relaunch keeps what was spent");

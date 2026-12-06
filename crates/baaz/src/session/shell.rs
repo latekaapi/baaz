@@ -402,7 +402,8 @@ impl SessionRuntime {
             }
         });
         self.display_overrides = None;
-        self.sent_items = crate::sent::load(&self.provider_id, &self.session_id);
+        // Read after the copies above: the writer runs them first.
+        self.load_stored(cx);
         if self.handoff_divider.is_some() {
             return;
         }

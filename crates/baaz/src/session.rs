@@ -1322,7 +1322,7 @@ impl SessionRuntime {
         let mut lane = provider_muse::replay::ReadOnly::new("Nothing is running behind this session here: it is read-only.");
         let _ = lane.connect(&crate::conn::connect_info());
         let (provider, events) = crate::conn::gate_quiet(provider::Provider::new(lane));
-        let mut this = Self::new(session_id, provider_id, workspace);
+        let mut this = Self::new(session_id, provider_id, workspace, cx);
         this.read_only = true;
         this.install_lane(provider, events, cx);
         this
@@ -1702,6 +1702,9 @@ impl SessionRuntime {
     /// Load the session's recorded bubble texts once, from its turns in
     /// `baaz.db`: what a resumed view folds replayed turns against after a
     /// restart, when the adapter's own map is gone with the old process.
+    /// The open's background read ([`Self::load_stored`]) normally has them
+    /// already; a delta that comes first reads them here, waiting on the
+    /// writer.
     fn ensure_display_overrides(&mut self) {
         if self.display_overrides.is_none() {
             let (provider, session_id) = (self.provider_id.clone(), self.session_id.clone());

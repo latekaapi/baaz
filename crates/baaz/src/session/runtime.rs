@@ -523,19 +523,26 @@ fn in_git_folder(workspace: &str) -> bool {
 }
 
 impl SessionRuntime {
+    /// What the session sent with its turns, as this runtime holds it.
+    #[cfg(test)]
+    pub(crate) fn sent_items(&self) -> &[crate::sent::SentItem] {
+        &self.sent_items
+    }
+
     /// The provider key its sends and attachments are recorded under.
     pub(crate) fn provider_key(&self) -> &str {
         &self.provider_id
     }
 
     /// A runtime over `session_id` with no lane yet: every field but the
-    /// lane, which [`Self::install_lane`] or an opening lane sets.
-    pub(crate) fn new(session_id: String, provider_id: String, workspace: String) -> Self {
+    /// lane, which [`Self::install_lane`] or an opening lane sets. What the
+    /// session keeps in `baaz.db` (what it sent, its goal, its bubble
+    /// texts) loads in the background and lands a moment later
+    /// ([`Self::load_stored`]): the open never waits on the writer.
+    pub(crate) fn new(session_id: String, provider_id: String, workspace: String, cx: &mut Context<Self>) -> Self {
         let branches_share_folder = !crate::runtime::captures() && !in_git_folder(&workspace);
         let checkpoints = crate::checkpoints::Recorder::new(super::checkpoints::checkpoint_folder(&workspace));
-        let sent_items = crate::sent::load(&provider_id, &session_id);
-        let goal = restored_goal(&session_id);
-        Self {
+        let mut this = Self {
             store: session_store::SessionStore::new(&session_id, aui_protocol::Provider::Muse, workspace.clone()),
             read_only: false,
             #[cfg(feature = "probe")]
@@ -591,8 +598,9 @@ impl SessionRuntime {
             delegated: Vec::new(),
             workers_open: None,
             // docs/90 3.7 (F-065): the session's goal comes back with it
-            // (open, reopen, a cached view landing), unless stopped or met.
-            goal,
+            // (open, reopen, a cached view landing), unless stopped or met:
+            // it lands with the rest of the stored state ([`Self::load_stored`]).
+            goal: None,
             goal_offer: None,
             branch_counts: HashMap::new(),
             branches_share_folder,
@@ -623,7 +631,7 @@ impl SessionRuntime {
             quotes: Vec::new(),
             quote_seq: 0,
             annotation_draft: None,
-            sent_items,
+            sent_items: Vec::new(),
             created_files_through: None,
             history: history::Cursor::new(Vec::new()),
             unqueueing: HashMap::new(),
@@ -649,8 +657,70 @@ impl SessionRuntime {
             display_overrides: None,
             pending_displays: Vec::new(),
             tasks: Vec::new(),
-        }
+        };
+        this.load_stored(cx);
+        this
     }
+
+    /// Read what the session keeps in `baaz.db` — what it sent with its
+    /// turns, its goal, its kept bubble texts — on the background executor,
+    /// and land it ([`Self::land_stored`]). What was sent meanwhile is kept.
+    pub(super) fn load_stored(&mut self, cx: &mut Context<Self>) {
+        let (provider, session) = (self.provider_id.clone(), self.session_id.clone());
+        let kept_from = self.sent_items.len();
+        let read = cx.background_spawn(async move {
+            let sent = crate::sent::load(&provider, &session);
+            let goal = restored_goal(&session);
+            let displays = crate::db::read(crate::db::path(), move |db| crate::db::turns::displays(&db.conn, &provider, &session).unwrap_or_default()).unwrap_or_default();
+            (sent, goal, displays)
+        });
+        let session = self.session_id.clone();
+        cx.spawn(async move |this, cx| {
+            let stored = read.await;
+            let _ = this.update(cx, |rt, cx| rt.land_stored(&session, kept_from, stored, cx));
+        })
+        .detach();
+    }
+
+    /// [`Self::load_stored`]'s read landed for `session`: the sent items
+    /// replace those held when it was asked (`kept_from` on are newer and
+    /// stay), a goal set meanwhile wins, and bubble texts kept meanwhile
+    /// stay beside the stored ones. A read for an id the runtime no longer
+    /// has (an opening's provisional id) is dropped.
+    fn land_stored(
+        &mut self,
+        session: &str,
+        kept_from: usize,
+        (sent, goal, displays): (Vec<crate::sent::SentItem>, Option<baaz_core::goals::Goal>, crate::db::turns::Displays),
+        cx: &mut Context<Self>,
+    ) {
+        if session != self.session_id {
+            return;
+        }
+        let newer: Vec<crate::sent::SentItem> = self.sent_items.drain(kept_from.min(self.sent_items.len())..).collect();
+        self.sent_items = sent;
+        for item in newer {
+            if !self.sent_items.iter().any(|held| held.turn_id == item.turn_id) {
+                self.sent_items.push(item);
+            }
+        }
+        if self.goal.is_none() {
+            self.goal = goal;
+        }
+        match self.display_overrides.as_mut() {
+            None => self.display_overrides = Some(displays),
+            Some(held) => {
+                for (turn, text) in displays.by_turn {
+                    held.by_turn.entry(turn).or_insert(text);
+                }
+                for (turn, text) in displays.branch_inputs {
+                    held.branch_inputs.entry(turn).or_insert(text);
+                }
+            }
+        }
+        cx.emit(RuntimeEvent::Changed);
+    }
+
 }
 
 impl SessionRuntime {

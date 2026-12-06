@@ -13,7 +13,11 @@
 //!   job queued before it. Nothing else opens the file.
 //! * **The UI thread never touches SQLite.** Every connection access
 //!   asserts [`check_off_ui`] (the assert `browser.db`'s worker has used
-//!   since 4.5a) and that it runs on the writer thread.
+//!   since 4.5a) and that it runs on the writer thread. It can still wait
+//!   on it: [`call`], [`read`] and [`flush`] block their caller behind
+//!   every job queued before theirs, so the paths a person waits on (a
+//!   session's open, a switch) queue with [`run`] or read on the
+//!   background executor instead.
 //! * The schema is created in one transaction and stamped with `PRAGMA user_version`.
 //! * **Multi-row writes are one transaction**: a snapshot of the session
 //!   list, a journal, or a sent turn.
@@ -52,6 +56,25 @@ thread_local! {
     pub static IN_JOB: Cell<bool> = const { Cell::new(false) };
     /// Set on this module's writer thread.
     static DB_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times this thread waited on the writer ([`call`], [`read`],
+    /// [`flush`], [`close`]): a test's proof that a UI-thread path queued
+    /// its work and went on.
+    static WAITS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many times the calling thread has waited on the writer.
+#[cfg(any(test, feature = "test-support"))]
+pub fn waits_here() -> u64 {
+    WAITS.with(Cell::get)
+}
+
+fn waited() {
+    #[cfg(any(test, feature = "test-support"))]
+    WAITS.with(|waits| waits.set(waits.get() + 1));
 }
 
 /// Say that the calling thread runs the window. [`check_off_ui`] fails on it
@@ -221,6 +244,7 @@ pub fn call<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> 
         let result = worker.opened(&path).map(work);
         let _ = answer.send(result);
     }));
+    waited();
     answered.recv().ok().flatten()
 }
 /// Read through the writer. A missing database stays absent.
@@ -233,6 +257,7 @@ pub fn read<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> 
         let result = if there { worker.opened(&path).map(work) } else { None };
         let _ = answer.send(result);
     }));
+    waited();
     answered.recv().ok().flatten()
 }
 
@@ -253,6 +278,7 @@ pub fn flush() {
     submit(Box::new(move |_| {
         let _ = done.send(());
     }));
+    waited();
     let _ = finished.recv();
 }
 
@@ -264,6 +290,7 @@ pub fn close(path: PathBuf) {
         worker.open.remove(&path);
         let _ = done.send(());
     }));
+    waited();
     let _ = finished.recv();
 }
 
