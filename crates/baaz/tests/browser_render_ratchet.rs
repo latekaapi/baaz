@@ -74,6 +74,8 @@ fn render_runs_no_browser_reconcile_and_writes_nothing() {
 #[test]
 fn the_frames_browser_work_is_occlusion_only() {
     let browser = browser_source();
+    let view = source("browser/view.rs");
+    assert_clean("BrowserView::render", body(&view, "impl Render for BrowserView {\n    fn render("));
     for marker in [
         "fn occlude_pages(",
         "fn page_covers(",
@@ -83,7 +85,19 @@ fn the_frames_browser_work_is_occlusion_only() {
         "fn peek_split_holes(",
         "fn browser_cover_settling(",
         "fn render_page_progress(",
-        "fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {\n        self.render_page_progress",
+        "fn compose_browse_centre(",
+        "fn render_browse_centre(",
+        "fn render_browse_downloads(",
+        "fn downloads_menu(",
+        "fn render_browse_find(",
+        "fn render_browse_permission(",
+        "fn render_browse_crashed(",
+        "fn render_browse_newtab(",
+        "fn render_browse_empty(",
+        "fn render_omnibox_dropdown(",
+        "fn omnibox_list(",
+        "fn render_peek(",
+        "fn render_split(",
     ] {
         assert_clean(marker, body(&browser, marker));
     }
@@ -101,7 +115,7 @@ fn the_reconcile_follows_the_pages() {
     assert!(peek.contains("this.reconcile_pages(cx)"), "the Peek's page is followed too");
     // `adopt_page` is the one way in: no other `states.insert`.
     assert_eq!(browser.matches("states.insert(").count(), 1, "pages join the view only through adopt_page");
-    for name in ["app.rs", "app/agent_window.rs", "app/peek_split.rs", "overlay.rs", "steps.rs"] {
+    for name in ["app.rs", "app/agent_window.rs", "browser/peek_split_render.rs", "overlay.rs", "steps.rs"] {
         assert!(!source(name).contains("states.insert("), "{name} adds no page behind the view's back");
     }
 }

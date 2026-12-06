@@ -28,17 +28,14 @@ impl Harness {
     /// mid-way through its first navigation is not, even while its live
     /// page still reports `about:blank`.
     pub(crate) fn browse_centre_tab_blank(&self, cx: &gpui::App) -> bool {
-        self.browser.read(cx).browse_centre_shown(cx)
-            .and_then(|id| self.browser.read(cx).tabs.get(id))
-            .is_none_or(|tab| tab.url.is_empty() || tab.url == BLANK)
+        self.browser.read(cx).browse_centre_tab_blank(cx)
     }
 
     /// The Browse centre's live page, when one already exists — the
     /// shown tab's state — never creating. The mouse-down hand-back
     /// reads this instead of the pane's page while in Browse.
     pub(crate) fn browse_centre_state(&self, cx: &gpui::App) -> Option<Entity<WebviewState>> {
-        let id = self.browser.read(cx).browse_centre_shown(cx)?;
-        self.browser.read(cx).states.get(&id).cloned()
+        self.browser.read(cx).browse_centre_state(cx)
     }
 
     /// The open terminal dock's height in window pixels, else zero
@@ -836,4 +833,24 @@ mod tests {
         restore_state(state);
         assert!(leaks.is_empty(), "released pages are still in {leaks:?}");
     }
+}
+
+impl BrowserView {
+    /// Whether the centre's tab itself is blank (its stored URL): a tab
+    /// mid-way through its first navigation is not, even while its live
+    /// page still reports `about:blank`.
+    pub(crate) fn browse_centre_tab_blank(&self, cx: &gpui::App) -> bool {
+        self.browse_centre_shown(cx)
+            .and_then(|id| self.tabs.get(id))
+            .is_none_or(|tab| tab.url.is_empty() || tab.url == BLANK)
+    }
+
+    /// The Browse centre's live page, when one already exists — the
+    /// shown tab's state — never creating. The mouse-down hand-back
+    /// reads this instead of the pane's page while in Browse.
+    pub(crate) fn browse_centre_state(&self, cx: &gpui::App) -> Option<Entity<WebviewState>> {
+        let id = self.browse_centre_shown(cx)?;
+        self.states.get(&id).cloned()
+    }
+
 }

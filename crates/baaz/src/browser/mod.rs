@@ -56,17 +56,20 @@ pub(crate) use baaz_browser_core::chrome_import;
 pub(crate) use baaz_browser_core::favicons;
 pub(crate) use baaz_browser_core::history;
 pub(crate) mod peek_split;
+mod peek_split_render;
 pub(crate) use baaz_browser_core::automation;
 pub use baaz_browser_core::clone_sweep;
 mod sidebar_actions;
 mod view;
+mod presentation;
+pub(crate) use presentation::BROWSE_POPOVER_W;
 mod occlusion;
 pub(crate) mod data;
 pub(crate) mod library;
 mod agent_tabs;
 mod downloads;
 mod find;
-mod keys;
+pub(crate) mod keys;
 #[cfg(target_os = "macos")]
 mod webkit_peek;
 mod omnibox;
@@ -451,6 +454,7 @@ pub(crate) fn page_wheel_event(wheel: &aui_cef::PageWheel) -> gpui::ScrollEvent 
 
 /// What a pick-up row opens: a tab selects, a session opens, and a
 /// closed tab reopens exactly the tab the row names.
+#[derive(Clone)]
 pub(crate) enum PickupTarget {
     /// Select this person tab.
     Tab(TabId),

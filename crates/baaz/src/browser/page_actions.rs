@@ -8,44 +8,15 @@ use crate::layout::LayoutGlobal as _;
 impl Harness {
 
     pub(crate) fn dismiss_browse_popovers(&mut self, cx: &mut Context<Self>) -> bool {
-        use crate::overlay_stack::LayerKind;
-        let open = self.overlays.update(cx, |o, cx| {
-            o.close(LayerKind::Downloads, cx).is_some()
-        });
-        self.browser.update(cx, |browser, _| browser.downloads_rendered = false);
-        if open {
-            cx.notify();
-        }
-        open
+        self.browser.update(cx, |browser, cx| browser.dismiss_browse_popovers(cx))
     }
 
-    /// Copy the shown tab's link (⇧⌘C in Browse, the ⋯ menu): the live
-    /// page's URL, falling back to the tab's. A no-op with no shown tab
-    /// or no URL.
     pub(crate) fn copy_shown_browse_link(&mut self, cx: &mut Context<Self>) {
-        let url = self
-            .browse_centre_state(cx)
-            .map(|state| state.read(cx).url().to_string())
-            .filter(|url| !url.is_empty())
-            .or_else(|| {
-                self.browser.read(cx).browse_centre_shown(cx).and_then(|id| self.browser.read(cx).tabs.get(id).map(|tab| tab.url.clone()))
-            })
-            .unwrap_or_default();
-        if !url.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
-        }
-        self.dismiss_browse_popovers(cx);
+        self.browser.update(cx, |browser, cx| browser.copy_shown_browse_link(cx));
     }
 
-    /// Open the shown tab's developer tools (⌥⌘I in Browse, the ⋯ menu).
-    /// A no-op with no shown page, or where the backend cannot host them.
     pub(crate) fn open_browse_devtools(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = self.browse_centre_state(cx) {
-            if state.read(cx).supports(aui_webview::BackendFeature::DevTools) {
-                state.update(cx, |state, _| state.show_devtools());
-            }
-        }
-        self.dismiss_browse_popovers(cx);
+        self.browser.update(cx, |browser, cx| browser.open_browse_devtools(cx));
     }
 
     /// Toggle annotate mode on the shown tab (the ⋯ menu): Browse hides
@@ -255,6 +226,28 @@ impl Harness {
 /// permission answers in `browser.db`; a page reaching a site takes the
 /// site's kept zoom (or 100 %) on arrival.
 impl Harness {
+    pub(crate) fn zoom_shown_page(&mut self, direction: i8, cx: &mut Context<Self>) {
+        self.browser.update(cx, |browser, cx| browser.zoom_shown_page(direction, cx));
+    }
+
+    pub(crate) fn set_site_zoom(&mut self, origin: &str, percent: u16, cx: &mut Context<Self>) {
+        self.browser.update(cx, |browser, cx| browser.set_site_zoom(origin, percent, cx));
+    }
+
+    pub(crate) fn apply_site_zoom_to_open_pages(&mut self, origin: &str, percent: u16, cx: &mut Context<Self>) {
+        self.browser.update(cx, |browser, cx| browser.apply_site_zoom_to_open_pages(origin, percent, cx));
+    }
+
+    /// The shown page's zoom for the page menu's Zoom row: `None` when its
+    /// engine cannot zoom (the row does not show).
+    pub(crate) fn shown_page_zoom(&self, cx: &gpui::App) -> Option<u16> {
+        let state = self.browse_centre_state(cx)?;
+        let page = state.read(cx);
+        page.supports(aui_webview::BackendFeature::Zoom).then(|| page.zoom())
+    }
+}
+
+impl BrowserView {
     /// Step the shown page's zoom: `direction` +1 in, −1 out, 0 back to
     /// 100 %. Nothing on a page whose engine cannot zoom (rule 13: the
     /// row and keys only work where the engine does).
@@ -272,7 +265,7 @@ impl Harness {
         let origin = baaz_browser_core::sites::origin_of(&url);
         // The level asked last (kept at once) beats the engine's report,
         // which lands a poll later: two quick presses are two steps.
-        let current = origin.as_deref().and_then(|origin| self.browser.read(cx).data.read(cx).sites().zoom(origin)).unwrap_or(current);
+        let current = origin.as_deref().and_then(|origin| self.data.read(cx).sites().zoom(origin)).unwrap_or(current);
         let target = if direction == 0 { 100 } else { baaz_browser_core::sites::zoom_step(current, direction) };
         match origin {
             Some(origin) => self.set_site_zoom(&origin, target, cx),
@@ -285,7 +278,7 @@ impl Harness {
     /// open page on that site to it.
     pub(crate) fn set_site_zoom(&mut self, origin: &str, percent: u16, cx: &mut Context<Self>) {
         let value = (percent != 100).then(|| percent.to_string());
-        let data = self.browser.read(cx).data.clone();
+        let data = self.data.clone();
         data.update(cx, |data, cx| data.set_site(origin, baaz_browser_core::sites::ZOOM_KEY, value.as_deref(), cx));
         self.apply_site_zoom_to_open_pages(origin, percent, cx);
     }
@@ -293,7 +286,7 @@ impl Harness {
     /// Zoom every open page on `origin` to `percent` (its kept zoom just
     /// changed, or was forgotten).
     pub(crate) fn apply_site_zoom_to_open_pages(&mut self, origin: &str, percent: u16, cx: &mut Context<Self>) {
-        let pages: Vec<Entity<WebviewState>> = self.browser.read(cx).states.values().cloned().collect();
+        let pages: Vec<Entity<WebviewState>> = self.states.values().cloned().collect();
         for state in pages {
             let on_site = baaz_browser_core::sites::origin_of(&state.read(cx).url()).as_deref() == Some(origin);
             if on_site && state.read(cx).supports(aui_webview::BackendFeature::Zoom) && state.read(cx).zoom() != percent {
@@ -302,16 +295,6 @@ impl Harness {
         }
     }
 
-    /// The shown page's zoom for the page menu's Zoom row: `None` when its
-    /// engine cannot zoom (the row does not show).
-    pub(crate) fn shown_page_zoom(&self, cx: &gpui::App) -> Option<u16> {
-        let state = self.browse_centre_state(cx)?;
-        let page = state.read(cx);
-        page.supports(aui_webview::BackendFeature::Zoom).then(|| page.zoom())
-    }
-}
-
-impl BrowserView {
     /// Each live page that reached another site since the last pass takes
     /// that site's kept zoom, or 100 % (an engine such as WebKit keeps the
     /// last zoom across navigations, so a site with none must be put back).
@@ -365,10 +348,8 @@ impl Harness {
         }
     }
 
-    /// Whether the page stands open over the Browse centre.
     pub(crate) fn library_open(&self, cx: &gpui::App) -> bool {
-        crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse
-            && self.browser.read(cx).library.as_ref().is_some_and(|page| page.read(cx).is_open())
+        self.browser.read(cx).library_open(cx)
     }
 
     /// ⌘Y / ⇧⌘Y: the shelf, or shut it when it is the one shown.
@@ -392,4 +373,57 @@ impl Harness {
             LibraryEvent::ClearHistory => self.ask_clear_history(cx),
         }
     }
+}
+
+impl BrowserView {
+    pub(crate) fn dismiss_browse_popovers(&mut self, cx: &mut Context<Self>) -> bool {
+        use crate::overlay_stack::LayerKind;
+        let open = self.overlays.update(cx, |o, cx| {
+            o.close(LayerKind::Downloads, cx).is_some()
+        });
+        self.downloads_rendered = false;
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// Copy the shown tab's link (⇧⌘C in Browse, the ⋯ menu): the live
+    /// page's URL, falling back to the tab's. A no-op with no shown tab
+    /// or no URL.
+    pub(crate) fn copy_shown_browse_link(&mut self, cx: &mut Context<Self>) {
+        let url = self
+            .browse_centre_state(cx)
+            .map(|state| state.read(cx).url().to_string())
+            .filter(|url| !url.is_empty())
+            .or_else(|| {
+                self.browse_centre_shown(cx).and_then(|id| self.tabs.get(id).map(|tab| tab.url.clone()))
+            })
+            .unwrap_or_default();
+        if !url.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+        }
+        self.dismiss_browse_popovers(cx);
+    }
+
+    /// Open the shown tab's developer tools (⌥⌘I in Browse, the ⋯ menu).
+    /// A no-op with no shown page, or where the backend cannot host them.
+    pub(crate) fn open_browse_devtools(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.browse_centre_state(cx) {
+            if state.read(cx).supports(aui_webview::BackendFeature::DevTools) {
+                state.update(cx, |state, _| state.show_devtools());
+            }
+        }
+        self.dismiss_browse_popovers(cx);
+    }
+
+}
+
+impl BrowserView {
+    /// Whether the page stands open over the Browse centre.
+    pub(crate) fn library_open(&self, cx: &gpui::App) -> bool {
+        crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse
+            && self.library.as_ref().is_some_and(|page| page.read(cx).is_open())
+    }
+
 }

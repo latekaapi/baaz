@@ -5,7 +5,114 @@
 use super::*;
 use crate::layout::LayoutGlobal as _;
 
+use gpui::{Div, InteractiveElement as _};
+
+use super::presentation::BrowseIntent;
+use crate::layout::Mode;
+
+gpui::actions!(
+    baaz,
+    [
+        /// Switch between Sessions and Browse (⌥⌘B).
+        ToggleBrowseMode,
+        /// Open a blank person tab (⌘T), entering Browse if needed.
+        NewBrowserTab,
+        /// Close the active Browse tab (⌘W in Browse; in Sessions ⌘W
+        /// keeps closing the window).
+        CloseBrowseTab,
+        /// Reopen the most recently closed tab (⌘⇧T), selecting it.
+        ReopenBrowseTab,
+        /// Select the n-th person tab on screen (⌘1–⌘8).
+        BrowseTab1,
+        BrowseTab2,
+        BrowseTab3,
+        BrowseTab4,
+        BrowseTab5,
+        BrowseTab6,
+        BrowseTab7,
+        BrowseTab8,
+        /// Select the last person tab on screen (⌘9).
+        BrowseTabLast,
+        /// Move the active Browse tab down one slot (⌥⌘↓).
+        MoveBrowseTabDown,
+        /// Move the active Browse tab up one slot (⌥⌘↑).
+        MoveBrowseTabUp,
+        /// Open the find strip on the shown Browse tab (⌘F in Browse).
+        FindInPage,
+        /// Zoom the shown Browse page in one step (⌘=), kept for its site.
+        ZoomIn,
+        /// Zoom the shown Browse page out one step (⌘-).
+        ZoomOut,
+        /// The shown Browse page back to 100 % (⌘0).
+        ZoomReset,
+        /// The History page in Browse (⌘Y), or shut it.
+        ShowHistory,
+        /// The Bookmarks page in Browse (⇧⌘Y), or shut it.
+        ShowBookmarks,
+        BookmarkPage,
+        ClosePeek,
+        PeekToTab,
+        /// Copy the shown Browse tab's link (⇧⌘C in Browse).
+        CopyLink,
+        /// Open the shown Browse tab's developer tools (⌥⌘I in Browse).
+        DevTools,
+    ]
+);
+
 impl Harness {
+    /// Switch between Sessions and Browse (⌥⌘B, the sidebar switch, the
+    /// rail toggle, the View menu): whatever the window shows now, show
+    /// the other half.
+    pub(crate) fn toggle_browse_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_mode(crate::layout::Layout::get(cx).mode.other(), window, cx);
+    }
+
+    /// ⌘T, at window level so it fires with a page focused (B2a-H3): a
+    /// person tab in the current project — from Sessions mode it
+    /// switches to Browse first, then opens there. Sessions keep ⌘N;
+    /// ⌘T never leaves the browser.
+    pub(crate) fn new_browser_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::layout::Layout::get(cx).mode != Mode::Browse {
+            self.set_mode(Mode::Browse, window, cx);
+        }
+        self.new_browse_sidebar_tab(window, cx);
+    }
+
+    pub(crate) fn on_browse_intent(&mut self, intent: BrowseIntent, window: &mut Window, cx: &mut Context<Self>) {
+        match intent {
+            BrowseIntent::ToggleMode => self.toggle_browse_mode(window, cx),
+            BrowseIntent::NewTab => self.new_browser_tab(window, cx),
+            BrowseIntent::NewSidebarTab => self.new_browse_sidebar_tab(window, cx),
+            BrowseIntent::CloseTab => self.close_browse_shortcut(window, cx),
+            BrowseIntent::ReopenTab => self.reopen_browse_shortcut(window, cx),
+            BrowseIntent::SelectNth(index, last) => self.select_browse_nth(index, last, window, cx),
+            BrowseIntent::MoveTab(delta) => self.move_browse_shortcut(delta, window, cx),
+            BrowseIntent::PeekToTab => self.peek_to_tab(cx),
+            BrowseIntent::CloseSplitHalf(tab) => self.close_split_half(tab, window, cx),
+            BrowseIntent::BookmarkPage => self.bookmark_shown_page(window, cx),
+            BrowseIntent::ShowLibrary(shelf) => self.toggle_library(shelf, window, cx),
+            BrowseIntent::OpenFind => self.open_browse_find(window, cx),
+            BrowseIntent::FocusAddress => {
+                if !self.settings_open(cx) {
+                    self.focus_browser_address(window, cx);
+                }
+            }
+            BrowseIntent::FocusNewTabAddress => self.focus_browse_address_with("", window, cx),
+            BrowseIntent::CloseFind => self.close_browse_find(window, cx),
+            BrowseIntent::MoveOmnibox(delta) => self.move_omnibox(delta, cx),
+            BrowseIntent::CompleteOmnibox => self.complete_omnibox(window, cx),
+            BrowseIntent::LeaveAddress => self.leave_browse_address(window, cx),
+            BrowseIntent::ActivateOmnibox(index) => self.activate_omnibox_row(index, window, cx),
+            BrowseIntent::PickUp(target) => self.open_pickup_target(&target, window, cx),
+            BrowseIntent::Reload => self.reload_browse_shown(window, cx),
+            BrowseIntent::RetryDownload { tab, url, hosted: true } => {
+                self.run_on_main(cx, move |this, window, cx| this.retry_browse_download(tab, &url, window, cx));
+            }
+            BrowseIntent::RetryDownload { tab, url, hosted: false } => self.retry_browse_download(tab, &url, window, cx),
+            BrowseIntent::Page(intent) => self.handle_browser_intent(intent, window, cx),
+        }
+    }
+
 
     /// Capture-phase mouse-down anywhere in the window: a click outside
     /// the browser page's rect hands the keyboard back when the page
@@ -229,5 +336,94 @@ impl Harness {
             }
         });
         self.tasks.push(task);
+    }
+}
+
+
+impl BrowserView {
+    /// Install on the window's focus root. The same listeners receive keys
+    /// when the sidebar or a field has focus and when the native page hands
+    /// a chord back to GPUI.
+    pub(crate) fn window_actions(browser: &Entity<Self>, root: Div, cx: &mut gpui::App) -> Div {
+        use super::library::Shelf;
+
+        browser.update(cx, |this, cx| {
+            let peek = browser.downgrade();
+            let to_tab = this.host_listener(|_: &PeekToTab| BrowseIntent::PeekToTab);
+            let bookmark = this.host_listener(|_: &BookmarkPage| BrowseIntent::BookmarkPage);
+            let find = this.host_listener(|_: &FindInPage| BrowseIntent::OpenFind);
+            let in_browse = |cx: &gpui::App| crate::layout::Layout::get(cx).mode == Mode::Browse;
+
+            root
+                .on_action(this.host_listener(|_: &ToggleBrowseMode| BrowseIntent::ToggleMode))
+                .on_action(this.host_listener(|_: &NewBrowserTab| BrowseIntent::NewTab))
+                .on_action(this.host_listener(|_: &CloseBrowseTab| BrowseIntent::CloseTab))
+                .on_action(this.host_listener(|_: &ReopenBrowseTab| BrowseIntent::ReopenTab))
+                .on_action(this.host_listener(|_: &BrowseTab1| BrowseIntent::SelectNth(1, false)))
+                .on_action(this.host_listener(|_: &BrowseTab2| BrowseIntent::SelectNth(2, false)))
+                .on_action(this.host_listener(|_: &BrowseTab3| BrowseIntent::SelectNth(3, false)))
+                .on_action(this.host_listener(|_: &BrowseTab4| BrowseIntent::SelectNth(4, false)))
+                .on_action(this.host_listener(|_: &BrowseTab5| BrowseIntent::SelectNth(5, false)))
+                .on_action(this.host_listener(|_: &BrowseTab6| BrowseIntent::SelectNth(6, false)))
+                .on_action(this.host_listener(|_: &BrowseTab7| BrowseIntent::SelectNth(7, false)))
+                .on_action(this.host_listener(|_: &BrowseTab8| BrowseIntent::SelectNth(8, false)))
+                .on_action(this.host_listener(|_: &BrowseTabLast| BrowseIntent::SelectNth(9, true)))
+                .on_action(this.host_listener(|_: &MoveBrowseTabDown| BrowseIntent::MoveTab(1)))
+                .on_action(this.host_listener(|_: &MoveBrowseTabUp| BrowseIntent::MoveTab(-1)))
+                .on_action(cx.listener(|this, _: &ClosePeek, _, cx| {
+                    if this.peek.is_some() {
+                        this.close_peek(cx);
+                    } else {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(move |action: &PeekToTab, window, cx| {
+                    if peek.upgrade().is_some_and(|browser| browser.read(cx).peek.is_some()) {
+                        to_tab(action, window, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                })
+                .on_action(move |action: &BookmarkPage, window, cx| {
+                    if in_browse(cx) {
+                        bookmark(action, window, cx);
+                    }
+                })
+                .on_action(cx.listener(move |this, _: &ZoomIn, _, cx| {
+                    if in_browse(cx) {
+                        this.zoom_shown_page(1, cx);
+                    }
+                }))
+                .on_action(cx.listener(move |this, _: &ZoomOut, _, cx| {
+                    if in_browse(cx) {
+                        this.zoom_shown_page(-1, cx);
+                    }
+                }))
+                .on_action(cx.listener(move |this, _: &ZoomReset, _, cx| {
+                    if in_browse(cx) {
+                        this.zoom_shown_page(0, cx);
+                    }
+                }))
+                .on_action(this.host_listener(|_: &ShowHistory| BrowseIntent::ShowLibrary(Shelf::History)))
+                .on_action(this.host_listener(|_: &ShowBookmarks| BrowseIntent::ShowLibrary(Shelf::Bookmarks)))
+                .on_action(move |action: &FindInPage, window, cx| {
+                    if in_browse(cx) {
+                        find(action, window, cx);
+                    }
+                })
+                .on_action(cx.listener(move |this, _: &CopyLink, _, cx| {
+                    if in_browse(cx) {
+                        this.copy_shown_browse_link(cx);
+                    }
+                }))
+                .on_action(cx.listener(move |this, _: &DevTools, _, cx| {
+                    if in_browse(cx)
+                        && this.browse_centre_state(cx).is_some_and(|state| state.read(cx).supports(aui_webview::BackendFeature::DevTools))
+                    {
+                        this.open_browse_devtools(cx);
+                    }
+                }))
+                .on_action(this.host_listener(|_: &aui_webview::FocusAddress| BrowseIntent::FocusAddress))
+        })
     }
 }

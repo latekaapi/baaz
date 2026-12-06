@@ -39,41 +39,6 @@ impl PermissionAnswer {
     }
 }
 
-impl Harness {
-
-    /// Answer the shown tab's pending permission `id`. "Always" answers
-    /// are kept for the (origin, kinds) asked — the origin as the grant
-    /// table keys it (scheme + host + port; a host-only report borrows them
-    /// from the tab's URL) — and answer the next ask themselves.
-    pub(crate) fn answer_shown_permission(&mut self, id: u64, answer: PermissionAnswer, cx: &mut Context<Self>) {
-        let browser = self.browser.read(cx);
-        let tab_url = browser.browse_centre_shown(cx).filter(|id| browser.uses_browse_permissions(*id))
-            .and_then(|id| browser.tabs.get(id).map(|tab| tab.url.clone()));
-        let ask = self.browse_centre_state(cx).and_then(|state| {
-            state
-                .read(cx)
-                .permissions()
-                .iter()
-                .find(|request| request.id == id)
-                .map(|request| (request.origin.clone(), request.kinds.clone()))
-        });
-        if let (Some(kept), Some((origin, kinds)), Some(tab_url)) = (answer.kept(), &ask, &tab_url) {
-            let origin = chrome::normalize_origin(origin, tab_url);
-            let data = self.browser.read(cx).data.clone();
-            data.update(cx, |data, cx| {
-                for kind in kinds {
-                    data.set_site(&origin, &chrome::permission_kind_key(kind), Some(kept.as_str()), cx);
-                }
-            });
-        }
-        if let Some(state) = self.browse_centre_state(cx) {
-            let decision = if answer.allows() { PermissionDecision::Allow } else { PermissionDecision::Deny };
-            // The page drops the ask and redraws; the strip reads it.
-            state.update(cx, |state, cx| state.answer_permission(id, decision, cx));
-        }
-    }
-}
-
 impl BrowserView {
     /// Only the person's own pages in the Browse profile share its grants.
     /// A browser-chat page can use Browse sign-ins while owned by an agent.
@@ -146,6 +111,39 @@ impl BrowserView {
         }
         if dirty {
             self.tabs_changed(cx);
+        }
+    }
+}
+
+impl BrowserView {
+    /// Answer the shown tab's pending permission `id`. "Always" answers
+    /// are kept for the (origin, kinds) asked — the origin as the grant
+    /// table keys it (scheme + host + port; a host-only report borrows them
+    /// from the tab's URL) — and answer the next ask themselves.
+    pub(crate) fn answer_shown_permission(&mut self, id: u64, answer: PermissionAnswer, cx: &mut Context<Self>) {
+        let tab_url = self.browse_centre_shown(cx).filter(|id| self.uses_browse_permissions(*id))
+            .and_then(|id| self.tabs.get(id).map(|tab| tab.url.clone()));
+        let ask = self.browse_centre_state(cx).and_then(|state| {
+            state
+                .read(cx)
+                .permissions()
+                .iter()
+                .find(|request| request.id == id)
+                .map(|request| (request.origin.clone(), request.kinds.clone()))
+        });
+        if let (Some(kept), Some((origin, kinds)), Some(tab_url)) = (answer.kept(), &ask, &tab_url) {
+            let origin = chrome::normalize_origin(origin, tab_url);
+            let data = self.data.clone();
+            data.update(cx, |data, cx| {
+                for kind in kinds {
+                    data.set_site(&origin, &chrome::permission_kind_key(kind), Some(kept.as_str()), cx);
+                }
+            });
+        }
+        if let Some(state) = self.browse_centre_state(cx) {
+            let decision = if answer.allows() { PermissionDecision::Allow } else { PermissionDecision::Deny };
+            // The page drops the ask and redraws; the strip reads it.
+            state.update(cx, |state, cx| state.answer_permission(id, decision, cx));
         }
     }
 }

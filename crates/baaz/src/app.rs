@@ -39,6 +39,8 @@
 //!   mode's rows), over the [`crate::session_list`] model; the root's half
 //!   (the facts it pushes, the intents it maps, the hover card it seats) is
 //!   `app/sidebar_host.rs`.
+//! * [`crate::browser::BrowserView`] — the Browse centre and its shortcuts.
+//!   The window supplies session facts and handles intents that reach the shell.
 //! * [`crate::dialogs`] — what floats over the window: the modal, the
 //!   palette, the toast stack and the header's overflow menu.
 //! * [`crate::billing`] — the tier probe's lifecycle and the banner it hands
@@ -54,26 +56,25 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use aui::a11y_text::a11y_text_input;
 use aui::composer::composer_state_rows;
 use aui::data::{button, icon_button};
 use aui::feedback::{banner, BannerKind, BannerRun};
 use aui::keys::{Cancel, FocusNext, FocusPrev, TogglePalette, ToggleSidebar};
 use aui::overlay::DialogKind;
 use aui::shell::{RESIZE_HANDLE_W, app_shell, drag_capture_overlay, resize_handle};
-use aui_icons::{icon, IconName};
+use aui_icons::IconName;
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
 use gpui::{
-    Pixels, StatefulInteractiveElement as _,
+    StatefulInteractiveElement as _,
     StyleRefinement, Styled as _, actions, div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths,
     FocusHandle, Focusable, SharedString, Subscription, Task, Window,
 };
 #[cfg(feature = "probe")]
 use gpui::{point, PlatformInput, ScrollDelta, ScrollEvent};
 use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
-use aui::interact::{dismiss_layer, interactive, menu_panel, MENU_ROW_H, ROW_GAP};
+use aui::interact::ROW_GAP;
 use aui::util::{h_flex, v_flex};
 use gpui_kit::component::Root;
 use provider::ProviderEvent;
@@ -81,6 +82,11 @@ use provider::ProviderEvent;
 #[cfg(feature = "probe")]
 use crate::auth::Identity;
 use crate::conn;
+pub(crate) use crate::browser::keys::{
+    BookmarkPage, BrowseTab1, BrowseTab2, BrowseTab3, BrowseTab4, BrowseTab5, BrowseTab6, BrowseTab7, BrowseTab8,
+    BrowseTabLast, CloseBrowseTab, ClosePeek, CopyLink, DevTools, FindInPage, MoveBrowseTabDown, MoveBrowseTabUp,
+    NewBrowserTab, PeekToTab, ReopenBrowseTab, ShowBookmarks, ShowHistory, ToggleBrowseMode, ZoomIn, ZoomOut, ZoomReset,
+};
 use crate::index::{self, IndexEntry};
 use crate::login::{Auth, Login};
 use crate::overlays::{Dialog, DialogAction, MenuKind, Overlays, PaletteKind};
@@ -170,50 +176,6 @@ actions!(
         ShowRightFiles,
         /// Show the Page in the right pane (⌘⇧B).
         ShowRightBrowser,
-        /// Switch between Sessions and Browse (⌥⌘B).
-        ToggleBrowseMode,
-        /// Open a blank browser tab (⌘T): a person tab in Browse, the
-        /// shown owner's tab otherwise.
-        NewBrowserTab,
-        /// Close the active Browse tab (⌘W in Browse; in Sessions ⌘W
-        /// keeps closing the window).
-        CloseBrowseTab,
-        /// Reopen the most recently closed tab (⌘⇧T), selecting it.
-        ReopenBrowseTab,
-        /// Select the n-th person tab on screen (⌘1–⌘8).
-        BrowseTab1,
-        BrowseTab2,
-        BrowseTab3,
-        BrowseTab4,
-        BrowseTab5,
-        BrowseTab6,
-        BrowseTab7,
-        BrowseTab8,
-        /// Select the last person tab on screen (⌘9).
-        BrowseTabLast,
-        /// Move the active Browse tab down one slot (⌥⌘↓).
-        MoveBrowseTabDown,
-        /// Move the active Browse tab up one slot (⌥⌘↑).
-        MoveBrowseTabUp,
-        /// Open the find strip on the shown Browse tab (⌘F in Browse).
-        FindInPage,
-        /// Zoom the shown Browse page in one step (⌘=), kept for its site.
-        ZoomIn,
-        /// Zoom the shown Browse page out one step (⌘-).
-        ZoomOut,
-        /// The shown Browse page back to 100 % (⌘0).
-        ZoomReset,
-        /// The History page in Browse (⌘Y), or shut it.
-        ShowHistory,
-        /// The Bookmarks page in Browse (⇧⌘Y), or shut it.
-        ShowBookmarks,
-        BookmarkPage,
-        ClosePeek,
-        PeekToTab,
-        /// Copy the shown Browse tab's link (⇧⌘C in Browse).
-        CopyLink,
-        /// Open the shown Browse tab's developer tools (⌥⌘I in Browse).
-        DevTools,
         /// Send SIGINT to the active terminal tab (⌃C while the dock is focused).
         TerminalSigint,
         /// Copy the transcript's held text selection (⌘C).
@@ -279,10 +241,6 @@ pub(crate) const SETTINGS_CONTEXT: &str = "HarnessSettings";
 /// the name instead of reaching the composer's send.
 pub(crate) const RENAME_CONTEXT: &str = "BaazRename";
 
-/// The new-tab page's Field width (canvas NewTab board): 560.
-const NEWTAB_FIELD_W: f32 = scale::SP_7 * 17.5;
-/// The Browse chrome popovers' width (Downloads, Extensions, ⋯).
-pub(crate) const BROWSE_POPOVER_W: f32 = 320.0;
 /// The launch-failure screen's stderr block: its widest measure.
 const LAUNCH_STDERR_MAX_W: f32 = 640.0;
 
@@ -524,7 +482,6 @@ pub(crate) use list::Leave;
 mod mode_context;
 mod row_menu;
 mod sidebar_host;
-mod peek_split;
 mod titles;
 mod window_sync;
 
@@ -670,10 +627,6 @@ pub struct Harness {
     /// on its own. Empty without the `probe` feature.
     pub(crate) capture: CaptureToken,
     pub(crate) focus_root: FocusHandle,
-    /// True only while the overlay window draws content the main window
-    /// would otherwise draw (the Browse modal): its listeners then run on
-    /// the main window ([`Harness::main_listener`]).
-    pub(crate) hosting_overlay: bool,
     /// What the billing probe said, or `None` while it has not said it yet
     /// (spec §3.2). A probe that failed is
     /// [`Tier::Unavailable`], never `None`.
@@ -838,7 +791,12 @@ impl Harness {
         // pointed at exactly this path, so a second window keeping another
         // window's name shows up here rather than as a silent misroute.
         crate::baaz_log!("terminal service socket: {}", terminal_service.socket_path().display());
-        let browser = cx.new(|cx| crate::browser::BrowserView::new(overlays.clone(), cx));
+        let harness = cx.weak_entity();
+        let browser = cx.new(|cx| {
+            crate::browser::BrowserView::new(overlays.clone(), std::rc::Rc::new(move |intent, window, cx| {
+                let _ = harness.update(cx, |this, cx| this.on_browse_intent(intent, window, cx));
+            }), cx)
+        });
         // The runtime's provider source, made concrete for this window.
         let providers = crate::providers::Registry::for_window(
             crate::runtime::lanes_for(crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some())),
@@ -866,7 +824,6 @@ impl Harness {
             lights_hidden: false,
             capture,
             focus_root,
-            hosting_overlay: false,
             tier: None,
             tier_probing: false,
             tier_retry: Default::default(),
@@ -1826,71 +1783,6 @@ impl Harness {
         self.refresh_right_now(cx);
     }
 
-    /// Switch between Sessions and Browse (⌥⌘B, the sidebar switch, the
-    /// rail toggle, the View menu): whatever the window shows now, show
-    /// the other half.
-    pub(crate) fn toggle_browse_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_mode(crate::layout::Layout::get(cx).mode.other(), window, cx);
-    }
-
-    /// ⌘T, at window level so it fires with a page focused (B2a-H3): a
-    /// person tab in the current project — from Sessions mode it
-    /// switches to Browse first, then opens there. Sessions keep ⌘N;
-    /// ⌘T never leaves the browser.
-    pub(crate) fn new_browser_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::layout::Layout::get(cx).mode != layout::Mode::Browse {
-            self.set_mode(layout::Mode::Browse, window, cx);
-        }
-        self.new_browse_sidebar_tab(window, cx);
-    }
-
-    /// Set the window's mode, idempotently: asking for the current mode
-    /// sets nothing (in Browse it still ensures the blank tab, so
-    /// `mode:browse` twice never strands an empty centre) and never
-    /// toggles. The open session, the sidebar's scroll and the shown tab
-    /// are single states that a switch leaves alone. Browse's right pane
-    /// stands closed: the Sessions pane waits aside and comes back
-    /// ([`layout::Layout::enter_browse`]).
-    pub(crate) fn set_mode(&mut self, mode: layout::Mode, window: &mut Window, cx: &mut Context<Self>) {
-        if layout::Layout::get(cx).mode == mode {
-            if mode == layout::Mode::Browse {
-                self.ensure_browse_tab(window, cx);
-            }
-            return;
-        }
-        layout::Layout::stage(cx, |layout| layout.mode = mode);
-        // The Skills page stands in the Sessions centre: the web page the
-        // person switched to is what shows (F-222).
-        self.leave_skills(cx);
-        // One sidebar for both modes (owner, 2026-10-12): the switch lives
-        // in the chrome row, so a mode change never opens or closes the
-        // column on its own.
-        // The switch leaves the address field (its dropdown belongs to
-        // Browse's centre) and resets the page-holds edge.
-        // `leave_browse_address` skips its refocus off Browse.
-        self.browser.update(cx, |browser, _| browser.browse_last_holds = false);
-        self.leave_browse_address(window, cx);
-        // A menu belongs to the mode it opened in; left open it would hide a
-        // page. (A modal follows the mode: its entry's host is `Modal`.)
-        self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
-        // The CEF claim check filters `BaazBrowse` rows by this flag, set
-        // here (never read from gpui state inside the router callback).
-        crate::keymap::set_claim_live_browse(mode == layout::Mode::Browse);
-        layout::Layout::update(cx, |layout| match mode {
-            layout::Mode::Browse => layout.enter_browse(),
-            layout::Mode::Sessions => layout.leave_browse(),
-        });
-        // The sidebar's new rows fade in (the pane asks for its own frames
-        // while the fade runs).
-        let at = cx.background_executor().now();
-        self.sidebar_pane.update(cx, |pane, _| pane.start_mode_fade(at));
-        if mode == layout::Mode::Browse {
-            self.ensure_browse_tab(window, cx);
-        }
-        self.prewarm_browser_if_needed(cx);
-        self.refresh_right_now(cx);
-    }
-
     /// Open the right pane on `kind`: records the kind, forces the pane
     /// open, persists, notifies. Task T3 calls this from the ⌘K palette, so
     /// it works with no session open and never touches [`Self::active`].
@@ -2392,517 +2284,6 @@ impl Harness {
 
 
 
-    /// The address field's live input with its omnibox keys (B2a-H4), as
-    /// the new-tab field draws it; the Field panel (`field_panel`) draws the
-    /// same input in its own query row — only one of them renders per frame. ↑/↓ move the highlight, Tab completes,
-    /// Escape restores; plain Enter commits and ⌘↵ asks, both through the
-    /// input's own PressEnter (⌘↵ rides the input context's
-    /// `secondary-enter` binding, so it never also fires the commit).
-    fn browse_address_input(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(input) = self.browser.read(cx).browse_address.clone() else {
-            return div().into_any_element();
-        };
-        let keys = cx.listener(|this: &mut Self, event: &gpui::KeyDownEvent, window, cx| {
-            match event.keystroke.key.as_str() {
-                "up" => this.move_omnibox(-1, cx),
-                "down" => this.move_omnibox(1, cx),
-                "tab" => this.complete_omnibox(window, cx),
-                "escape" => this.leave_browse_address(window, cx),
-                _ => {}
-            }
-        });
-        div()
-            .id("hd-browse-address-keys")
-            .flex_1()
-            .min_w_0()
-            .on_key_down(keys)
-            .child(
-                a11y_text_input("browse-address-field", "Address and search", &input, cx)
-                    .flex_1()
-                    .min_w_0(),
-            )
-            .into_any_element()
-    }
-
-    /// A small chrome button (B2a-H5): the library's small ghost button,
-    /// named for assistive tech, with its click. Find-strip,
-    /// permission-strip and popover rows share it.
-    fn browse_chrome_button(
-        &self,
-        id: impl Into<gpui::ElementId>,
-        label: &str,
-        aria: &str,
-        click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-        _cx: &mut Context<Self>,
-    ) -> aui::data::Button {
-        button(id, label.to_owned()).ghost().sm().accessibility_label(aria.to_owned()).on_click(click)
-    }
-
-    /// One ⋯/popover menu row (B2a-H5): label plus an optional shortcut
-    /// hint on the menu row's height, a MenuItem named for assistive tech,
-    /// painting its hover with the one model.
-    fn browse_menu_row(
-        &self,
-        id: &'static str,
-        label: &str,
-        hint: Option<&str>,
-        click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) -> aui::interact::Interactive {
-        let p = cx.aui().colors;
-        let metrics = cx.aui().metrics;
-        let content = h_flex()
-            .debug_selector(move || id.into())
-            .w_full()
-            .h(px(MENU_ROW_H))
-            .px(metrics.item_px)
-            .gap(metrics.gap)
-            .child(div().flex_1().min_w_0().truncate().text_role(TextRole::Body, cx).child(label.to_owned()))
-            // Shortcut hints: `t-micro` in `ink-4` (docs/83 §7).
-            .children(hint.map(|hint| div().flex_none().text_role(TextRole::Micro, cx).text_color(p.ink_4).child(hint.to_owned())));
-        interactive(id, content).role("menuitem").label(label.to_owned()).on_click(click)
-    }
-
-    /// A Browse chrome popover (B2a-H5): the one floating panel, its rows
-    /// in a column. Absolute under the toolbar, over the page (which the
-    /// covering rule obscures while it stands). Downloads, extensions and ⋯
-    /// share it.
-    fn browse_popover(&self, id: impl Into<gpui::ElementId>, aria: &str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        // In the overlay window (the footer's popovers, R4) it sits in flow,
-        // so the window can put it right above its button; in the main
-        // window it hangs from the top-right of the page.
-        let hosted = self.hosting_overlay;
-        menu_panel(gpui::Empty, cx)
-            .id(id)
-            .when(!hosted, |d| d.absolute().top(px(scale::SP_2)).right(px(scale::SP_3)))
-            .w(px(BROWSE_POPOVER_W))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(ROW_GAP))
-            .role(gpui::Role::Menu)
-            .aria_label(aria.to_owned())
-    }
-
-
-    /// The find strip (B2a-H5): a row above the page — a styled query
-    /// field, "3 / 12", ↑/↓, a Match case chip, Done. Only the shown
-    /// tab's open strip renders, never on a crashed page; the input value
-    /// is set when the strip opens or the tab switches — never here, so
-    /// render mutates nothing. Esc closes (the wrapper owns it, like the
-    /// address field); Enter steps through the input's own PressEnter and
-    /// Shift+Enter steps back.
-    fn render_browse_find(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::browser::chrome::find_count_text;
-        let shown = self.browser.read(cx).browse_centre_shown(cx);
-        let (query, match_case) = match self.browser.read(cx).find_strips.visible(shown) {
-            Some((_, strip)) => (strip.query.clone(), strip.match_case),
-            None => return None,
-        };
-        if self.browse_centre_state(cx).is_some_and(|state| state.read(cx).crashed().is_some()) {
-            return None;
-        }
-        let input = self.browser.read(cx).browse_find.clone()?;
-        let p = cx.aui().colors;
-        let count = self
-            .browse_centre_state(cx)
-            .and_then(|state| state.read(cx).find_state())
-            .filter(|found| found.query == query)
-            .map(|found| (find_count_text(found.active, found.total), found.active, found.total));
-        let keys = cx.listener(|this: &mut Self, event: &gpui::KeyDownEvent, window, cx| {
-            if event.keystroke.key.as_str() == "escape" {
-                this.close_browse_find(window, cx);
-            }
-        });
-        // Shift+Enter steps back in the capture phase and stops there, so
-        // the input never also sees it and emits its own forward PressEnter.
-        let back = cx.listener(|this: &mut Self, event: &gpui::KeyDownEvent, _window, cx| {
-            if event.keystroke.key.as_str() == "enter" && event.keystroke.modifiers.shift {
-                this.find_next(false, cx);
-                cx.stop_propagation();
-            }
-        });
-        let mut row = h_flex()
-            .id("browse-find")
-            .w_full()
-            .flex_none()
-            .items_center()
-            .h(px(scale::H_XL))
-            .px(px(scale::SP_3))
-            .gap(px(scale::SP_2))
-            .bg(p.surface_1)
-            .border_b_1()
-            .border_color(p.line)
-            .role(gpui::Role::Group)
-            .aria_label("Find in page")
-            .capture_key_down(back)
-            .on_key_down(keys)
-            .child(
-                aui::data::field_frame("browse-find-frame", &input, window, cx)
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(scale::SP_2))
-                    .child(icon(IconName::Search).size(px(scale::ICON_SM)).color(p.fg_muted))
-                    .child(
-                        a11y_text_input("browse-find-field", "Find in page", &input, cx).flex_1().min_w_0(),
-                    ),
-            );
-        match count {
-            Some((text, active, total)) => {
-                row = row.child(
-                    div()
-                        .id("browse-find-count")
-                        .flex_none()
-                        .ui(TextRole::Caption, cx)
-                        .text_color(p.fg_muted)
-                        .role(gpui::Role::Label)
-                        .aria_label(format!("{active} of {total} matches"))
-                        .child(text),
-                );
-            }
-            None => {
-                row = row.child(
-                    div()
-                        .id("browse-find-count")
-                        .flex_none()
-                        .ui(TextRole::Caption, cx)
-                        .text_color(p.fg_muted)
-                        .role(gpui::Role::Label)
-                        .aria_label("No matches yet")
-                        .child("…"),
-                );
-            }
-        }
-        let prev = button("browse-find-prev", "↑")
-            .ghost()
-            .sm()
-            .accessibility_label("Previous match")
-            .on_click(cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                this.find_next(false, cx);
-            }));
-        let next = button("browse-find-next", "↓")
-            .ghost()
-            .sm()
-            .accessibility_label("Next match")
-            .on_click(cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                this.find_next(true, cx);
-            }));
-        let case = button("browse-find-case", "Match case")
-            .sm()
-            .accessibility_label(if match_case { "Match case on" } else { "Match case off" })
-            .on_click(cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                this.toggle_browse_find_case(cx);
-            }));
-        let case = if match_case { case.primary() } else { case.ghost() };
-        let done = button("browse-find-done", "Done").sm().on_click(cx.listener(
-            |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                this.close_browse_find(window, cx);
-            },
-        ));
-        row = row.child(prev).child(next).child(case).child(done);
-        Some(row.into_any_element())
-    }
-
-    /// The permission strip (B2a-H5): a row above the page while the shown
-    /// tab holds an unanswered ask — a site glyph, the host in bold, the
-    /// ask, then Block and Always block (ghost), Allow once (secondary) and
-    /// Always allow (primary). Asks with a kept answer never reach it (the
-    /// page reconcile answers them), and a page dismissal drops it with no
-    /// state here.
-    fn render_browse_permission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::browser::chrome::{permission_sentence, permission_want};
-        let p = cx.aui().colors;
-        let state = self.browse_centre_state(cx)?;
-        let request = state.read(cx).permissions().first()?.clone();
-        let sentence = permission_sentence(&request.origin, &request.kinds);
-        let want = permission_want(&request.kinds);
-        let id = request.id;
-        let mut row = h_flex()
-            .id("browse-permission")
-            .w_full()
-            .flex_none()
-            .items_center()
-            .h(px(scale::H_XL))
-            .px(px(scale::SP_3))
-            .gap(px(scale::SP_2))
-            .bg(p.surface_1)
-            .border_b_1()
-            .border_color(p.line)
-            .role(gpui::Role::Group)
-            .aria_label("Permission request")
-            .child(icon(IconName::Globe).size(px(scale::ICON_SM)).color(p.fg_muted))
-            .child(
-                div()
-                    .id("browse-permission-host")
-                    .flex_none()
-                    .ui(TextRole::Body, cx)
-                    .semibold()
-                    .text_color(p.ink)
-                    // The host, as the toolbar shows it (userinfo and scheme
-                    // dropped) — never a spoofable raw origin string.
-                    .child({
-                        let (_, host, _) = crate::browser::toolbar::split_host_path(&request.origin);
-                        if host.is_empty() { request.origin.clone() } else { host }
-                    }),
-            )
-            .child(
-                div()
-                    .id("browse-permission-text")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .ui(TextRole::Body, cx)
-                    .text_color(p.ink)
-                    .role(gpui::Role::Label)
-                    .aria_label(sentence.clone())
-                    .child(format!("wants to {want}")),
-            );
-        use crate::browser::PermissionAnswer;
-        let answer = |id_str: &'static str, label: &'static str, answer: PermissionAnswer, cx: &mut Context<Self>| {
-            button(id_str, label).sm().on_click(cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                this.answer_shown_permission(id, answer, cx);
-            }))
-        };
-        // This time, or for good on this site (docs/82 8.6): the "always"
-        // answers are kept and Settings › Browser › Site permissions lists
-        // them.
-        let block = answer("browse-permission-block", "Block", PermissionAnswer::Block, cx).ghost();
-        let never = answer("browse-permission-always-block", "Always block", PermissionAnswer::AlwaysBlock, cx).ghost();
-        let once = answer("browse-permission-once", "Allow once", PermissionAnswer::AllowOnce, cx);
-        let always = answer("browse-permission-always-allow", "Always allow", PermissionAnswer::AlwaysAllow, cx).primary();
-        let browser = self.browser.read(cx);
-        let can_keep = browser.browse_centre_shown(cx).is_some_and(|id| browser.uses_browse_permissions(id));
-        row = row.child(block).when(can_keep, |row| row.child(never))
-            .child(once).when(can_keep, |row| row.child(always));
-        Some(row.into_any_element())
-    }
-
-    /// The Baaz crashed page (B2a-H5): gpui in the page rect while the
-    /// native view hides under it. The library reports no load-error
-    /// event — only `Crashed` — so every Baaz error page renders from
-    /// that state, with Reload navigating the tab again at its own URL.
-    fn render_browse_crashed(&self, reason: String, cx: &mut Context<Self>) -> AnyElement {
-        let p = cx.aui().colors;
-        let reload = self.browse_chrome_button(
-            "browse-crashed-reload",
-            "Reload",
-            "Reload page",
-            cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                this.reload_browse_shown(window, cx);
-            }),
-            cx,
-        );
-        v_flex()
-            .size_full()
-            .id("browse-crashed")
-            .items_center()
-            .justify_center()
-            .gap(px(scale::SP_3))
-            .role(gpui::Role::Group)
-            .aria_label("This page stopped")
-            .child(div().ui(TextRole::Subtitle, cx).text_color(p.ink).child("This page stopped"))
-            .child(div().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(reason))
-            .child(reload)
-            .into_any_element()
-    }
-
-    /// The downloads popover (B2a-H5): every download's name, its
-    /// size-and-ETA line (or Done/Cancelled/Failed), the session credit on
-    /// agent-saved files — with Reveal in Finder on landed files, Cancel
-    /// download while active, Try again on failed ones — plus All
-    /// downloads for the configured folder.
-    pub(crate) fn render_browse_downloads(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.downloads_menu(crate::system_open::open_detached, cx)
-    }
-
-    pub(crate) fn downloads_menu(
-        &self,
-        open: impl Fn([std::path::PathBuf; 1]) -> std::io::Result<()> + 'static,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        use crate::browser::chrome::{download_line, download_owner_label};
-        if !self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Downloads) {
-            return None;
-        }
-        let p = cx.aui().colors;
-        let downloads = self.browser.read(cx).browse_downloads(cx);
-        let now = crate::browser::tabs::now_ms();
-        let mut menu = self.browse_popover("browse-downloads", "Downloads", cx);
-        if downloads.is_empty() {
-            // R4: the button is always in the footer; an empty list says so.
-            menu = menu.child(
-                div().w_full().px(cx.aui().metrics.item_px).py(px(scale::SP_2)).ui(TextRole::Body, cx).text_color(p.fg_muted).child("No downloads yet."),
-            );
-            let folder = self.browse_menu_row(
-                "browse-downloads-folder",
-                "Open Downloads folder",
-                None,
-                cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                    this.dismiss_browse_popovers(cx);
-                    crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), &open);
-                }),
-                cx,
-            );
-            return Some(menu.child(folder).into_any_element());
-        }
-        for (tab, owner, download) in &downloads {
-            let tab = *tab;
-            let id = download.id;
-            let started = self.browser.read(cx).download_started.get(&(tab, id)).copied().unwrap_or(now);
-            let elapsed = now.saturating_sub(started) / 1000;
-            let line = download_line(download, elapsed);
-            let credit = match owner {
-                crate::browser::Owner::Session(session) => {
-                    download_owner_label(owner, Some(&self.session_display_name(session, cx)))
-                }
-                crate::browser::Owner::Person => None,
-            };
-            let detail = match credit {
-                Some(credit) => format!("{line} · {credit}"),
-                None => line,
-            };
-            let mut item = v_flex()
-                .w_full()
-                .flex_none()
-                .gap(px(scale::SP_1))
-                .px(cx.aui().metrics.item_px)
-                .py(px(scale::SP_2))
-                .child(
-                    div()
-                        .w_full()
-                        .truncate()
-                        .ui(TextRole::Body, cx)
-                        .text_color(p.ink)
-                        .child(download.file_name.clone()),
-                )
-                .child(
-                    div()
-                        .id(("browse-download-line", id))
-                        .ui(TextRole::Micro, cx)
-                        .text_color(p.fg_muted)
-                        .role(gpui::Role::Label)
-                        .aria_label(detail.clone())
-                        .child(detail),
-                );
-            let actions: Option<AnyElement> = match download.state {
-                aui_webview::DownloadStatus::Downloading => {
-                    let cancel = self.browse_chrome_button(
-                        ("browse-download-cancel", id),
-                        "Cancel download",
-                        "Cancel download",
-                        cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                            this.cancel_browse_download(tab, id, cx);
-                        }),
-                        cx,
-                    );
-                    Some(div().flex().flex_row().child(cancel).into_any_element())
-                }
-                aui_webview::DownloadStatus::Complete => {
-                    let path = download.path.clone();
-                    let reveal = self.browse_chrome_button(
-                        ("browse-download-reveal", id),
-                        "Reveal in Finder",
-                        "Reveal in Finder",
-                        cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                            let path = path.clone();
-                            this.reveal_browse_download(&path, cx);
-                        }),
-                        cx,
-                    );
-                    Some(div().flex().flex_row().child(reveal).into_any_element())
-                }
-                aui_webview::DownloadStatus::Failed => {
-                    let url = download.url.clone();
-                    let retry = self.browse_chrome_button(
-                        ("browse-download-retry", id),
-                        "Try again",
-                        "Try again",
-                        self.main_listener(cx, move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                            let url = url.clone();
-                            this.retry_browse_download(tab, &url, window, cx);
-                        }),
-                        cx,
-                    );
-                    Some(div().flex().flex_row().child(retry).into_any_element())
-                }
-                aui_webview::DownloadStatus::Cancelled => None,
-            };
-            if let Some(actions) = actions {
-                item = item.child(actions);
-            }
-            menu = menu.child(item);
-        }
-        let all = self.browse_menu_row(
-            "browse-downloads-all",
-            "All downloads",
-            None,
-            move |_, _, cx| crate::browser::BrowserView::open_downloads_folder(layout::Layout::get(cx), &open),
-            cx,
-        );
-        menu = menu.child(all);
-        // D4: opened from the sidebar's button, the popover hangs under it
-        // (window coordinates), its left edge on the button's.
-        if self.hosting_overlay {
-            return Some(menu.relative().top_0().right_0().into_any_element());
-        }
-        if let Some(anchor) = self.browser.read(cx).downloads_anchor {
-            let at = gpui::point(anchor.left(), anchor.bottom() + px(scale::SP_2));
-            return Some(gpui::deferred(gpui::anchored().position(at).child(menu.relative().top_0().right_0())).with_priority(2).into_any_element());
-        }
-        Some(menu.into_any_element())
-    }
-
-    /// The bar (canvas "Baaz v3", chrome revised 2026-10-13): the sidebar
-    /// toggle past the window's lights, the mode switch at the sidebar's
-    /// edge, the title slot (the session title; in Browse, closed only, the
-    /// page's way back, back / forward / reload and the address at rest) and
-    /// the actions at the right (the session's actions; the toast moved to
-    /// the corner stack in D4).
-    /// The shell draws every slot at the same spot in both states.
-    fn render_bar_chrome(&self, window: &mut Window, cx: &mut Context<Self>) -> BarChrome {
-        let lead = self.render_sidebar_toggle(cx);
-        let switch_to = cx.entity().downgrade();
-        let shown = match crate::layout::Layout::get(cx).mode {
-            layout::Mode::Browse => aui::screens::sidebar::Mode::Browse,
-            _ => aui::screens::sidebar::Mode::Sessions,
-        };
-        let switch = aui::screens::sidebar::mode_switch("bar-modes", shown)
-            .on_switch(move |mode, window, cx| {
-                let target = match mode {
-                    aui::screens::sidebar::Mode::Sessions => layout::Mode::Sessions,
-                    aui::screens::sidebar::Mode::Browse => layout::Mode::Browse,
-                };
-                let _ = switch_to.update(cx, |this, cx| this.set_mode(target, window, cx));
-            })
-            .into_any_element();
-        if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-            // Browse: the page controls and the address live in the sidebar's
-            // own header; the centre is the page, so the row shows nothing.
-            BarChrome { lead, switch: Some(switch), title: None, right: None }
-        } else {
-            BarChrome {
-                lead,
-                switch: Some(switch),
-                title: Some(self.render_session_title(window, cx)),
-                right: Some(self.session_header_actions(cx)),
-            }
-        }
-    }
-
-    /// Hands the shell's hover zones (the peek's corner) to the Browse page,
-    /// so a pointer resting there over the native page still reaches the
-    /// shell; none outside Browse.
-    pub(crate) fn set_browse_hover_zones(&mut self, zones: Vec<gpui::Bounds<Pixels>>, cx: &mut Context<Self>) {
-        let zones: Vec<[f32; 4]> = if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-            zones.iter().map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]).collect()
-        } else {
-            Vec::new()
-        };
-        if let Some(state) = self.browse_centre_state(cx) {
-            state.update(cx, |state, _| state.set_hover_zones(zones));
-        }
-    }
-
     /// The bar's title slot in Sessions: the active session's label (or the
     /// rename field for the session or the project), semibold 13 — and, for
     /// a session in a worktree, its branch beside it, muted. The project is chosen from the sidebar and the Projects
@@ -3337,552 +2718,6 @@ impl Harness {
             .into_any_element()
     }
 
-    /// The Browse centre (B2a-H2): the current project's active person
-    /// tab's page. The page is built here, where it shows, never as a
-    /// render side effect elsewhere. With no person tab open the centre
-    /// names itself and offers a New tab — render never opens one (B2a-H2b).
-    fn render_browse_centre(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // Bookmarks and History fill the centre while open (docs/82 8.6);
-        // the occlusion hides the native page under them.
-        if self.library_open(cx) {
-            if let Some(page) = self.browser.read(cx).library.clone() {
-                return page.into_any_element();
-            }
-        }
-        let harness = cx.weak_entity();
-        let mut blank_page = false;
-        let body = match self.browse_centre_page(window, cx) {
-            Some(state) => {
-                // Blank only when the TAB is blank too: during a slow first
-                // load the live page still reports about:blank, which drew
-                // the new-tab page over a tab already navigating (seen live
-                // 2026-10-11).
-                let blank = matches!(state.read(cx).url().as_ref(), "" | crate::browser::tabs::BLANK)
-                    && self.browse_centre_tab_blank(cx);
-                // `about:blank` tabs render the Baaz new-tab page instead of
-                // a white page — gpui, since about:blank is hidden by the
-                // library.
-                if blank {
-                    blank_page = true;
-                    self.ensure_newtab_ground(cx);
-                    self.render_browse_newtab(window, cx)
-                } else if let Some(reason) =
-                    state.read(cx).crashed().map(|crashed| crashed.to_string())
-                {
-                    // A crashed tab renders the Baaz error page in the page
-                    // rect (B2a-H5) — gpui, while the covering rule hides
-                    // the native view under it. Reload navigates again at
-                    // the tab's own URL, which clears the crash.
-                    self.render_browse_crashed(reason, cx)
-                } else {
-                    // Browse draws its own toolbar above, so the page fills
-                    // the centre with no library nav row of its own.
-                    // (Annotate and Screenshot stay reachable through the
-                    // header's ⋯ menu.)
-                    // The page fills its column edge to edge (docs/83 §3):
-                    // square native corners (a tab that was the Peek's
-                    // rounded page gets them back here).
-                    state.update(cx, |state, _| state.set_corner_radius(0.0));
-                    // The agent cursor (docs/82 8.6) over a page gpui draws;
-                    // over a native page its own float draws it.
-                    let cursor = (!state.read(cx).is_native()).then(|| self.agent_cursor_layer(window, cx)).flatten();
-                    let page = aui_webview::webview_pane("browse-centre-page", &state)
-                        .without_nav()
-                        .on_intent(move |intent, window, cx| {
-                            if let Some(harness) = harness.upgrade() {
-                                harness.update(cx, |harness, cx| {
-                                    harness.handle_browser_intent(intent, window, cx);
-                                });
-                            }
-                        })
-                        .into_any_element();
-                    let page = match cursor {
-                        Some(cursor) => div().relative().size_full().child(page).child(cursor).into_any_element(),
-                        None => page,
-                    };
-                    match self.render_split(page, window, cx) {
-                        Ok(split) => split,
-                        Err(page) => page,
-                    }
-                }
-            }
-            None => self.render_browse_empty(cx),
-        };
-        // The find and permission strips are rows in the chrome above the
-        // page (B2a-H5): in flow, so the page rect shrinks under them —
-        // never drawn over it. The omnibox dropdown and the chrome
-        // popovers drop down over the page instead — painted after it, so
-        // gpui draws them above the screenshot stand-in the covering rule
-        // shows while they stand open.
-        let find = (!blank_page).then(|| self.render_browse_find(window, cx)).flatten();
-        let permission = (!blank_page).then(|| self.render_browse_permission(cx)).flatten();
-        // The one-time default-browser offer (docs/82 8.7) stands in the same
-        // place, behind a permission ask.
-        let offer = (!blank_page && permission.is_none()).then(|| self.render_default_browser_offer(cx)).flatten();
-        let body = if find.is_some() || permission.is_some() || offer.is_some() {
-            div().flex_1().min_h_0().w_full().child(body).into_any_element()
-        } else {
-            body
-        };
-        // With the sidebar hidden there is no overlay window for the Field:
-        // its panel draws in this window over the page — painted after it,
-        // so gpui draws it above the screenshot stand-in the covering rule
-        // shows while it has rows. The new-tab field renders its own list
-        // in flow, under the centred field; the Field overlay carries its
-        // own rows over the page, so no second list draws under it.
-        let omnibox = (!blank_page && !self.field_overlay_wanted(cx))
-            .then(|| self.render_field_in_window(window, cx))
-            .flatten();
-        // The sidebar's downloads popover draws in the overlay window, over the live page.
-        let downloads = (!self.browser.read(cx).downloads_overlay_wanted(cx)).then(|| self.render_browse_downloads(window, cx)).flatten();
-        // A click outside the popovers dismisses them, like the tab menu:
-        // the catcher is a sibling below the popovers in the same relative
-        // column, so popover clicks still land on the popovers.
-        let scrim: Option<AnyElement> =
-            downloads.is_some().then(|| {
-                let dismiss = cx.listener(|this: &mut Self, _: &(), _, cx| {
-                    this.dismiss_browse_popovers(cx);
-                });
-                dismiss_layer("browse-popover-scrim", "Dismiss menu", move |w, cx| dismiss(&(), w, cx)).into_any_element()
-            });
-        let peek = self.render_peek(cx);
-        let peeking = peek.is_some();
-        let centre = v_flex()
-            .size_full()
-            .relative()
-            .id("browse-centre")
-            // R4: Esc closes the Peek and ⌘↩ makes it a tab while gpui holds
-            // the keyboard (the page's own keys come through the router).
-            .when(peeking, |d| {
-                d.on_key_down(cx.listener(|this: &mut Self, event: &gpui::KeyDownEvent, _, cx| {
-                    let k = &event.keystroke;
-                    if k.key == "escape" && !k.modifiers.platform {
-                        this.browser.update(cx, |browser, cx| browser.close_peek(cx));
-                        cx.stop_propagation();
-                    } else if k.key == "enter" && k.modifiers.platform {
-                        this.peek_to_tab(cx);
-                        cx.stop_propagation();
-                    }
-                }))
-            })
-            .role(gpui::Role::Group)
-            .aria_label("Browse")
-            .children(find)
-            .children(permission)
-            .children(offer)
-            .child(body)
-            .children(omnibox)
-            .children(scrim)
-            .children(downloads)
-            .children(peek);
-        // Flat (docs/83 §3): this fills the shell's centre column edge to
-        // edge; the native page's rect and its square corners match
-        // (`browse_centre_page_rect`, `set_corner_radius`). The loading line
-        // rides the column's top edge.
-        // The docked agent column (R3) takes a strip on the column's right:
-        // the page narrows beside it (its own window covers the strip), and
-        // `browse_centre_page_rect` agrees.
-        let column = if self.browser.read(cx).agent_window.card_ui == agent_window::CardUi::Column { agent_window::COLUMN_W + 6.0 } else { 0.0 };
-        div()
-            .size_full()
-            .relative()
-            .pr(px(column))
-            .child(centre)
-            // The loading line is the Browse view's own (task 4.5b).
-            .child(self.browser.clone())
-            .into_any_element()
-    }
-
-    /// Start the new tab's ground bake once per launch (off the main
-    /// thread; [`crate::newtab_ground`]). Captures under the deterministic
-    /// clock skip the desktop picture and bake the mesh, so they never
-    /// depend on the machine's wallpaper.
-    fn ensure_newtab_ground(&mut self, cx: &mut Context<Self>) {
-        if self.browser.read(cx).newtab_ground_asked {
-            return;
-        }
-        self.browser.update(cx, |browser, _| browser.newtab_ground_asked = true);
-        let source = if crate::runtime::captures() { None } else { crate::newtab_ground::current_source() };
-        let bake = cx.background_executor().spawn(async move { crate::newtab_ground::bake(source) });
-        cx.spawn(async move |this, cx| {
-            let baked = bake.await;
-            let _ = this.update(cx, |this, cx| {
-                this.browser.update(cx, |browser, _| browser.newtab_ground = baked);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// The Baaz new-tab page (canvas v27, owner 2026-10-11: board NewTab2 on
-    /// "B with C's background"). The ground is the desktop picture, blurred
-    /// and dimmed with B's centre scrim ([`crate::newtab_ground`]). On it,
-    /// one 560 column a quarter of the way down holds:
-    /// - the Field inline on FF's composer chrome (`input-message.tsx`: p-2,
-    ///   container radius, subtitle 14/20; surface-3, edge = foreground 20 %
-    ///   when focused, else the border; the float shadow over the picture);
-    /// - "Pick up where you left off" as FF menu rows (36 tall, px-2, gap-2,
-    ///   item radius; muted at rest, foreground when hovered) on a panel.
-    ///
-    /// Adaptation: gpui has no backdrop blur, so the panel is surface-1 at
-    /// 62 % over the already-blurred ground, which reads as the mock's frost.
-    /// The rows are a row list: each row hovers plainly with the library's
-    /// one hover model (no gliding block, docs/83 §9).
-    fn render_browse_newtab(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = cx.aui().colors;
-        let metrics = cx.aui().metrics;
-        let editing = self.browser.read(cx).browse_address.is_some();
-        let field_w = px(NEWTAB_FIELD_W);
-        let lit = |on: bool| icon(IconName::Search).size(metrics.icon).color(if on { p.fg } else { p.fg_muted }).lit(on);
-        let shell = |editing: bool| {
-            aui::interact::Shape::Container.rounded(
-                h_flex()
-                    .w(field_w)
-                    .h(metrics.control + metrics.item_px * 2.0)
-                    .px(metrics.item_px * 2.0)
-                    .gap(metrics.gap)
-                    .items_center()
-                    .bg(p.surface(3))
-                    .border_1()
-                    .border_color(if editing { p.fg.alpha(0.2) } else { p.line })
-                    .shadow(p.floating_shadow())
-                    // FF's composer text: subtitle 14/20 at weight 400 (our
-                    // Subtitle role carries the semibold heading weight).
-                    .text_role(TextRole::Subtitle, cx)
-                    .font_weight(gpui::FontWeight::NORMAL),
-            )
-        };
-        let asks = div().flex_none().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child("⌘↵ asks");
-        let field: AnyElement = if editing {
-            shell(true).child(lit(true)).child(div().flex_1().min_w_0().child(self.browse_address_input(window, cx))).child(asks).into_any_element()
-        } else {
-            let focus = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                this.focus_browse_address_with("", window, cx);
-            });
-            interactive("browse-newtab-field", shell(false).text_color(p.fg_muted).child(lit(false)).child(div().flex_1().child("Search, open a page, or ask")).child(asks))
-                .shape(aui::interact::Shape::Container)
-                .label("New tab. Search, open a page, or ask")
-                .on_click(focus)
-                .into_any_element()
-        };
-        let mut column = v_flex().w(field_w).mt(px(scale::SP_7 * 6.25)).gap(px(scale::SP_6)).child(field);
-        // Typing drops the Field's own rows under it (the omnibox list);
-        // the pick-up panel steps aside while they show.
-        let dropdown = self.render_omnibox_dropdown(window, cx);
-        let typing = dropdown.is_some();
-        if let Some(list) = dropdown {
-            column = column.child(list);
-        }
-        let pickup = if typing { Vec::new() } else { self.browse_pickup_full(cx) };
-        if !pickup.is_empty() {
-            let mut rows = v_flex()
-                .id("browse-pickup-list")
-                .w_full()
-                .p(metrics.item_px / 2.0)
-                .role(gpui::Role::List)
-                .aria_label("Pick up where you left off")
-                .child(
-                    div()
-                        .h(metrics.control_md)
-                        .px(metrics.item_px)
-                        .flex()
-                        .items_center()
-                        .text_role(TextRole::Caption, cx)
-                        .text_color(p.fg_muted)
-                        .child("Pick up where you left off"),
-                );
-            let hover = self.browser.read(cx).browse_pickup_hover;
-            let report = cx.entity().downgrade();
-            // Pick-up rows press on mouse-down (pointer timing: the press
-            // must land before the address input's blur drops the field)
-            // and also answer clicks for accessibility presses; the second
-            // call of the pair is a no-op (selecting the same tab, reopening
-            // an already-reopened tab, or opening the now-active session
-            // again changes nothing).
-            let mut targets: Vec<crate::browser::PickupTarget> = Vec::new();
-            let mut list = aui::interact::row_list("browse-pickup-rows")
-                .label("Pick up where you left off")
-                .gap(Pixels::ZERO)
-                .on_highlight(move |index, _, cx| {
-                    let _ = report.update(cx, |this, cx| {
-                        if this.browser.read(cx).browse_pickup_hover != index {
-                            this.browser.update(cx, |browser, _| browser.browse_pickup_hover = index);
-                            cx.notify();
-                        }
-                    });
-                });
-            for (index, (row, target)) in pickup.into_iter().enumerate() {
-                let lit = hover == Some(index);
-                // A tab row's favicon when it has one (open or recently
-                // closed), else its letter tile; a session row its glyph.
-                let favicon = match &target {
-                    crate::browser::PickupTarget::Tab(id) => self.browser.read(cx).tabs.get(*id).and_then(|tab| tab.favicon.clone()),
-                    crate::browser::PickupTarget::Closed(id) => self.browser.read(cx).tabs.closed.iter().find(|tab| tab.id == *id).and_then(|tab| tab.favicon.clone()),
-                    crate::browser::PickupTarget::Session(_) => None,
-                }
-                .and_then(|url| self.browser.read(cx).favicons.file(&url).cloned());
-                let lead: AnyElement = match (&target, favicon) {
-                    (crate::browser::PickupTarget::Session(_), _) => icon(IconName::List).size(metrics.icon).color(p.fg_muted).into_any_element(),
-                    (_, Some(path)) => gpui::img(path).size(metrics.icon).into_any_element(),
-                    _ => aui::interact::Shape::Item
-                        .rounded(
-                            div()
-                                .size(metrics.icon)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(p.surface(4))
-                                .text_role(TextRole::Micro, cx)
-                                .semibold()
-                                .text_color(p.fg_muted)
-                                // The title's own letter: `tab_initial` reads an
-                                // empty URL as a blank tab ("N").
-                                .child(row.title.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect::<String>()).unwrap_or_else(|| "•".to_owned())),
-                        )
-                        .into_any_element(),
-                };
-                let content = aui::interact::Shape::Item.rounded(
-                    h_flex()
-                        .w_full()
-                        .h(metrics.control)
-                        .px(metrics.item_px)
-                        .gap(metrics.gap)
-                        .items_center()
-                        .text_color(if lit { p.fg } else { p.fg_muted })
-                        .child(div().flex_none().size(metrics.icon).flex().items_center().justify_center().child(lead))
-                        .child(div().flex_shrink(1.0).min_w_0().truncate().text_role(TextRole::Body, cx).child(row.title.clone()))
-                        .child(div().flex_1())
-                        .child(div().flex_none().pl(px(scale::SP_4)).text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(row.detail.clone())),
-                );
-                let (verb, key) = match &target {
-                    crate::browser::PickupTarget::Tab(_) => ("Open", "browse-pickup"),
-                    crate::browser::PickupTarget::Session(_) => ("Open", "browse-pickup-session"),
-                    crate::browser::PickupTarget::Closed(_) => ("Reopen", "browse-pickup-closed"),
-                };
-                targets.push(target);
-                list = list.item(index, content.id((key, index)).role(gpui::Role::Button).aria_label(format!("{verb} {}", row.title)));
-            }
-            let targets = std::rc::Rc::new(targets);
-            let (on_press, on_click) = (targets.clone(), targets);
-            let press = cx.listener(move |this: &mut Self, index: &usize, window, cx| {
-                if let Some(target) = on_press.get(*index) {
-                    this.open_pickup_target(target, window, cx);
-                }
-            });
-            let open = cx.listener(move |this: &mut Self, index: &usize, window, cx| {
-                if let Some(target) = on_click.get(*index) {
-                    this.open_pickup_target(target, window, cx);
-                }
-            });
-            let list = list.on_press(move |index, w, cx| press(&index, w, cx)).on_activate(move |index, w, cx| open(&index, w, cx));
-            rows = rows.child(list);
-            // The frosted panel: the ground at 62 %, a `line-strong` edge and
-            // the float shadow (docs/83 §2.3). The picture under it is dimmed
-            // dark in both themes, so light's white at 62 % came out mid-grey
-            // under `fg-muted` text (2.4:1): light fills it opaque with the
-            // Field's own `surface-3` (docs/83 §9, task 2.11).
-            let panel_fill = if cx.aui().kind.is_dark() { p.bg.alpha(0.62) } else { p.surface(3) };
-            let panel = aui::interact::Shape::Container.rounded(div().w_full().bg(panel_fill).border_1().border_color(p.line_strong).shadow(p.floating_shadow()).child(rows));
-            column = column.child(panel);
-        }
-        // The new tab is the page column, square like a page (docs/83 §3).
-        let ground = self.browser.read(cx).newtab_ground.clone().map(|path| {
-            gpui::img(path).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).into_any_element()
-        });
-        div()
-            .size_full()
-            .relative()
-            .id("browse-newtab")
-            .role(gpui::Role::Group)
-            .aria_label("New tab")
-            .children(ground)
-            .child(div().size_full().flex().flex_col().items_center().child(column))
-            .into_any_element()
-    }
-
-    /// What a pick-up row does: select the tab, open the session (unless
-    /// it is already the active one), or reopen exactly the closed tab.
-    fn open_pickup_target(&mut self, target: &crate::browser::PickupTarget, window: &mut Window, cx: &mut Context<Self>) {
-        match target {
-            crate::browser::PickupTarget::Tab(id) => self.select_browse_sidebar_tab(*id, window, cx),
-            crate::browser::PickupTarget::Session(session) => {
-                if self.active_id(cx).as_deref() != Some(session.as_str()) {
-                    self.set_mode(layout::Mode::Sessions, window, cx);
-                    self.resume(session.clone(), window, cx);
-                }
-            }
-            crate::browser::PickupTarget::Closed(id) => self.reopen_browse_closed_tab(*id, window, cx),
-        }
-    }
-
-    /// The new-tab Field's suggestion list (B2a-H4): Ask the agent, Tabs and
-    /// sessions, History and pages you read, then the engine row — in flow
-    /// under the new-tab page's own centred field. Everywhere else the Field
-    /// is the library panel ([`Self::field_panel`]). Rows are list-box
-    /// options; ↑/↓/Tab/⌘↵/Enter ride the field's own keys. Rows press on
-    /// mouse-down (pointer timing: before the address input's blur drops
-    /// the field) and also answer clicks for accessibility presses; the
-    /// second call is a no-op.
-    fn render_omnibox_dropdown(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.browse_omnibox_open(cx) {
-            return None;
-        }
-        let rows = self.browse_suggestions(cx);
-        if rows.is_empty() {
-            return None;
-        }
-        Some(self.omnibox_list(&rows, window, cx).w(px(NEWTAB_FIELD_W)).into_any_element())
-    }
-
-    /// The new-tab list box itself, unsized: section headers and rows for
-    /// the already-ranked `rows` ([`Self::render_omnibox_dropdown`]).
-    /// Row-list indices for the suggestion lists' group labels: past any
-    /// row index, static (never lit, never activated).
-    pub(crate) const OMNI_HEADER_BASE: usize = 10_000;
-
-    fn omnibox_list(
-        &self,
-        rows: &[crate::browser::OmniRow],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let p = cx.aui().colors;
-        let metrics = cx.aui().metrics;
-        let selected = self.browser.read(cx).browse_omnibox_selected.min(rows.len().saturating_sub(1));
-        // FF's dropdown chrome (`dropdown.tsx`): the popup surface, a 4 px
-        // inset, 36 px rows on the item radius lit by the hover overlay,
-        // Caption group labels — the same rows the Field overlay draws.
-        let list = menu_panel(gpui::Empty, cx)
-            .id("browse-omni-list")
-            .debug_selector(|| "browse-omni-list".into())
-            .flex()
-            .flex_col()
-            .role(gpui::Role::ListBox)
-            .aria_label("Address suggestions");
-        // One highlight that the pointer and the arrows both drive — a hover
-        // moves the selection, so Enter opens what is lit. The row list paints
-        // only the selection (`pointer(false)`), so the two never light two
-        // rows at once.
-        let report = cx.entity().downgrade();
-        // Rows press on mouse-down (pointer timing: before the address
-        // input's blur drops the field) and also answer clicks, so an
-        // accessibility press reaches them. The second call of the pair is
-        // a no-op: every arm drops the field first, so the click re-ranks to
-        // no rows — and the session arms guard anyway.
-        let press = cx.listener(move |this: &mut Self, index: &usize, window, cx| {
-            this.activate_omnibox_row(*index, window, cx);
-        });
-        let activate = cx.listener(move |this: &mut Self, index: &usize, window, cx| {
-            this.activate_omnibox_row(*index, window, cx);
-        });
-        let mut rows_list = aui::interact::row_list("browse-omni-rows")
-            .pointer(false)
-            .label("Address suggestions")
-            .gap(Pixels::ZERO)
-            .highlighted(Some(selected))
-            .on_press(move |index, w, cx| press(&index, w, cx))
-            .on_activate(move |index, w, cx| activate(&index, w, cx))
-            .on_highlight(move |index, _, cx| {
-                if let Some(index) = index {
-                    let _ = report.update(cx, |this, cx| this.browser.update(cx, |browser, cx| browser.move_omnibox(crate::browser::OmniboxStep::Hover(index), cx)));
-                }
-            });
-        let mut last_kind: Option<crate::browser::SuggestKind> = None;
-        for (index, row) in rows.iter().enumerate() {
-            let header = match row.suggestion.kind {
-                crate::browser::SuggestKind::Ask => Some("Ask the agent"),
-                crate::browser::SuggestKind::Tab | crate::browser::SuggestKind::Session
-                    if !matches!(last_kind, Some(crate::browser::SuggestKind::Tab) | Some(crate::browser::SuggestKind::Session)) =>
-                {
-                    Some("Tabs and sessions")
-                }
-                crate::browser::SuggestKind::Command
-                    if !matches!(last_kind, Some(crate::browser::SuggestKind::Command)) =>
-                {
-                    Some("Commands")
-                }
-                crate::browser::SuggestKind::Bookmark
-                    if !matches!(last_kind, Some(crate::browser::SuggestKind::Bookmark)) =>
-                {
-                    Some("Bookmarks")
-                }
-                crate::browser::SuggestKind::History
-                    if !matches!(last_kind, Some(crate::browser::SuggestKind::History)) =>
-                {
-                    Some("History and pages you read")
-                }
-                _ => None,
-            };
-            if let Some(header) = header {
-                rows_list = rows_list.item_static(
-                    Self::OMNI_HEADER_BASE + index,
-                    div().h(metrics.control_md).px(metrics.item_px).flex().items_center().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(header),
-                );
-            }
-            last_kind = Some(row.suggestion.kind);
-            let lit = index == selected;
-            let mut item = h_flex()
-                .w_full()
-                .items_center()
-                .gap(metrics.gap)
-                .px(metrics.item_px)
-                .h(metrics.control)
-                .rounded(px(scale::SHAPE_ITEM))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_role(TextRole::Body, cx)
-                        .text_color(if lit { p.fg } else { p.fg_muted })
-                        .child(row.suggestion.title.clone()),
-                );
-            // A history row's address, or the line its words matched (R4).
-            if let Some(detail) = row.suggestion.detail.clone() {
-                item = item.child(
-                    div().flex_shrink(1.0).min_w_0().max_w(gpui::relative(0.5)).truncate().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child(detail),
-                );
-            }
-            if !row.suggestion.hint.is_empty() {
-                item = item.child(div().flex_none().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child(row.suggestion.hint.clone()));
-            }
-            rows_list = rows_list.item(
-                index,
-                item.id(("browse-omni", index)).role(gpui::Role::ListBoxOption).aria_label(row.suggestion.title.clone()),
-            );
-        }
-        let _ = window;
-        list.child(rows_list)
-    }
-
-    /// The Browse centre with no person tab (B2a-H2b): the empty state
-    /// names the key that opens one and carries its own New-tab button
-    /// (role and label from the library button). Render-only: the
-    /// button — like entering Browse or closing the last person tab —
-    /// is what opens tabs, never this.
-    fn render_browse_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = cx.aui().colors;
-        let new_tab = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-            this.new_browse_sidebar_tab(window, cx);
-        });
-        v_flex()
-            .size_full()
-            .id("browse-empty")
-            .items_center()
-            .justify_center()
-            .gap(px(scale::SP_4))
-            .role(gpui::Role::Group)
-            .aria_label("Browse, no tabs")
-            .child(
-                div()
-                    .ui(TextRole::Caption, cx)
-                    .text_color(p.fg_muted)
-                    .child("No tabs — ⌘T for a new tab"),
-            )
-            .child(button("browse-new-tab", "New tab").primary().on_click(new_tab))
-            .into_any_element()
-    }
-
     fn render_centre(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let banner = self.render_wire_banner(cx);
         let mut provider_banner = self.render_provider_banner(cx);
@@ -3903,7 +2738,7 @@ impl Harness {
         } else if pending_dest.is_some() {
             self.render_pending_switch(cx)
         } else if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-            self.render_browse_centre(window, cx)
+            self.compose_browse_centre(window, cx)
         } else {
             match self.active.clone() {
             Some(view) => {
@@ -3974,7 +2809,7 @@ impl Harness {
                                     .children(jump),
                             ),
                     )
-                    .children(self.render_corner_stack(cx).map(Self::corner_above_band))
+                    .children(self.render_corner_stack(false, cx).map(Self::corner_above_band))
                     .into_any_element();
                 let overlay = view.update(cx, |view, cx| view.render_drop_overlay(window, cx));
                 // ⌘F's bar (docs/82 7.5) above the transcript, composed live
@@ -4023,7 +2858,7 @@ impl Harness {
         // holds the corner stack 12 above the column's bottom; Browse's is
         // in the corner window.
         let in_band = !self.skills_open(cx) && pending_dest.is_none() && crate::layout::Layout::get(cx).mode != layout::Mode::Browse && self.active.is_some();
-        let body = match (in_band || self.corner_in_overlay(cx)).then_some(()).map_or_else(|| self.render_corner_stack(cx), |_| None) {
+        let body = match (in_band || self.corner_in_overlay(cx)).then_some(()).map_or_else(|| self.render_corner_stack(false, cx), |_| None) {
             // A flex column, never a block: the Skills page's root is
             // `flex_1`, and in a block parent it took no height — a corner
             // stack put the page in this wrapper and Skills drew a blank
@@ -4737,7 +3572,7 @@ impl Render for Harness {
                 self.sidebar_pane.clone().cached(StyleRefinement::default().size_full()).into_any_element()
             };
             let centre = if let Some(content) = settings_surface {
-                match self.render_corner_stack(cx) {
+                match self.render_corner_stack(false, cx) {
                     Some(stack) => div().relative().size_full().child(content).child(Self::corner_at_sheet_bottom(stack)).into_any_element(),
                     None => content,
                 }
@@ -4795,7 +3630,7 @@ impl Render for Harness {
                 .chrome_lead(chrome.lead)
                 .peek_open(self.capture.peek_pinned())
                 .on_hover_zones({
-                    let zones_to = cx.entity().downgrade();
+                    let zones_to = self.browser.downgrade();
                     move |zones, _, cx| {
                         let _ = zones_to.update(cx, |this, cx| this.set_browse_hover_zones(zones, cx));
                     }
@@ -4988,7 +3823,7 @@ impl Render for Harness {
         // What the next overlay to open gives the keyboard back to.
         let focused = window.focused(cx);
         self.overlays.update(cx, |overlays, _| overlays.stack.note_focus(focused));
-        let root = aui::keys::track_pointer(
+        let root =
             div()
                 .size_full()
                 .relative()
@@ -5081,139 +3916,10 @@ impl Render for Harness {
                     // B7fix2: the key builds the real webview itself, with
                     // the window — render never constructs first.
                     this.prewarm_browser_in(window, cx);
-                }))
-                // ⌥⌘B anywhere in the window, including while a native
-                // page holds the keyboard (the keymap claims it at the
-                // CEF router, and this root binding carries it there).
-                .on_action(cx.listener(|this, _: &ToggleBrowseMode, window, cx| {
-                    this.toggle_browse_mode(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &NewBrowserTab, window, cx| {
-                    this.new_browser_tab(window, cx);
-                }))
-                // B2a-H3: the Browse tab shortcuts. They bind in
-                // `BaazBrowse` (the wrapper above), so with a page
-                // focused the claimed set carries them here; each is a
-                // no-op outside Browse (the context is what scopes them,
-                // the guard is the belt).
-                .on_action(cx.listener(|this, _: &CloseBrowseTab, window, cx| {
-                    this.close_browse_shortcut(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &ReopenBrowseTab, window, cx| {
-                    this.reopen_browse_shortcut(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab1, window, cx| {
-                    this.select_browse_nth(1, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab2, window, cx| {
-                    this.select_browse_nth(2, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab3, window, cx| {
-                    this.select_browse_nth(3, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab4, window, cx| {
-                    this.select_browse_nth(4, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab5, window, cx| {
-                    this.select_browse_nth(5, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab6, window, cx| {
-                    this.select_browse_nth(6, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab7, window, cx| {
-                    this.select_browse_nth(7, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTab8, window, cx| {
-                    this.select_browse_nth(8, false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &BrowseTabLast, window, cx| {
-                    this.select_browse_nth(9, true, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &MoveBrowseTabDown, window, cx| {
-                    this.move_browse_shortcut(1, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &MoveBrowseTabUp, window, cx| {
-                    this.move_browse_shortcut(-1, window, cx);
-                }))
-                // B2a-H5: find, copy-link and devtools. They bind in
-                // `BaazBrowse`, so with a page focused the claimed set
-                // carries them here; each is a no-op outside Browse or
-                // with no shown page (the context is what scopes them,
-                // the guards are the belt).
-                // R4: Esc / ⌘↩ for an open Peek; passed on when there is none.
-                .on_action(cx.listener(|this, _: &ClosePeek, _, cx| {
-                    if this.browser.read(cx).peek.is_some() {
-                        this.browser.update(cx, |browser, cx| browser.close_peek(cx));
-                    } else {
-                        cx.propagate();
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &PeekToTab, _, cx| {
-                    if this.browser.read(cx).peek.is_some() {
-                        this.peek_to_tab(cx);
-                    } else {
-                        cx.propagate();
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &BookmarkPage, window, cx| {
-                    if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-                        this.bookmark_shown_page(window, cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
-                    if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-                        this.zoom_shown_page(1, cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
-                    if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-                        this.zoom_shown_page(-1, cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
-                    if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-                        this.zoom_shown_page(0, cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &ShowHistory, window, cx| {
-                    this.toggle_library(crate::browser::library::Shelf::History, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &ShowBookmarks, window, cx| {
-                    this.toggle_library(crate::browser::library::Shelf::Bookmarks, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &FindInPage, window, cx| {
-                    if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-                        this.open_browse_find(window, cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &CopyLink, window, cx| {
-                    if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
-                        this.copy_shown_browse_link(cx);
-                    }
-                    let _ = window;
-                }))
-                .on_action(cx.listener(|this, _: &DevTools, window, cx| {
-                    if crate::layout::Layout::get(cx).mode == layout::Mode::Browse
-                        && this
-                            .browse_centre_state(cx)
-                            .is_some_and(|state| state.read(cx).supports(aui_webview::BackendFeature::DevTools))
-                    {
-                        this.open_browse_devtools(cx);
-                    }
-                    let _ = window;
-                }))
-                // ⌘L at window level: the webview's own `cmd-l` binding
-                // only fires while gpui holds the keyboard, so this root
-                // binding carries it when the native page has focus. The
-                // handler itself routes to the browser only while the
-                // right pane shows it.
-                .on_action(cx.listener(|this, _: &aui_webview::FocusAddress, window, cx| {
-                    // Ignored while the Settings page stands open (B11b): a
-                    // pane-kind command, like the toggles.
-                    if !this.settings_open(cx) {
-                        this.focus_browser_address(window, cx);
-                    }
-                }))
+                }));
+        let root = crate::browser::BrowserView::window_actions(&self.browser, root, cx);
+        let root = aui::keys::track_pointer(
+            root
                 .on_action(|_: &FocusNext, window, cx| {
                     aui::keys::set_keyboard_nav(true, cx);
                     window.focus_next(cx);
@@ -6289,8 +4995,8 @@ mod tests {
         fake.borrow_mut().script_permission(2, "https://cam.example", vec![PermissionKind::Microphone]);
         settle(vc);
         assert!(fake.borrow().answers().is_empty(), "a first ask waits for the person");
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.answer_shown_permission(1, crate::browser::PermissionAnswer::AlwaysAllow, cx)));
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.answer_shown_permission(2, crate::browser::PermissionAnswer::AlwaysBlock, cx)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |browser, cx| browser.answer_shown_permission(1, crate::browser::PermissionAnswer::AlwaysAllow, cx))));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |browser, cx| browser.answer_shown_permission(2, crate::browser::PermissionAnswer::AlwaysBlock, cx))));
         settle(vc);
         vc.update(|_, cx| {
             let sites = baaz.read(cx).browser.read(cx).data.read(cx).sites().clone();
@@ -7307,7 +6013,7 @@ mod tests {
             });
         }));
         draw_shell(&mut *vc, &baaz);
-        assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.render_corner_stack(cx).is_some())), "the corner stack shows");
+        assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.render_corner_stack(false, cx).is_some())), "the corner stack shows");
         let list = vc.debug_bounds("skills-header").expect("the Skills header draws");
         assert!(f32::from(list.size.height) > 0.0, "the header has height: {list:?}");
         let page = vc.debug_bounds("skills-page").expect("the Skills page draws");

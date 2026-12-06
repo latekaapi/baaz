@@ -18,7 +18,7 @@
 //!
 //! The remaining hits at the time of writing: the Projects palette's folder
 //! drop card (`dialogs.rs`, the library card names itself by its visible
-//! title), `project_menu.rs`, `right_files.rs` and `app/peek_split.rs`.
+//! title), `project_menu.rs`, `right_files.rs` and `browser/peek_split_render.rs`.
 //! Shrinking that list is welcome — lowering `CEILING` along with it is
 //! mandatory.
 

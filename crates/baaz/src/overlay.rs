@@ -605,7 +605,7 @@ impl Harness {
             // (its content sits at the window's bottom edge); a button high
             // in the window still opens below it.
             let above = anchor.top() > window.bounds().size.height / 2.0;
-            let width = gpui::px(crate::app::BROWSE_POPOVER_W);
+            let width = gpui::px(crate::browser::BROWSE_POPOVER_W);
             let inset = gpui::px(scale::SP_3);
             let gap = gpui::px(scale::SP_1 + scale::SP_2);
             let max_height = gpui::px(DOWNLOADS_MAX_H);
@@ -1263,9 +1263,8 @@ impl Harness {
             OverlayKind::SiteInfo => Some(self.render_site_info(cx)),
             OverlayKind::Bookmark => self.render_bookmark_popover(cx),
             OverlayKind::Downloads => {
-                self.hosting_overlay = true;
-                let list = self.render_browse_downloads(window, cx);
-                self.hosting_overlay = false;
+                let downloads = self.browse_download_rows(cx);
+                let list = self.browser.update(cx, |browser, cx| browser.render_browse_downloads(true, &downloads, cx));
                 let above = self.browser.read(cx).downloads_anchor.is_some_and(|a| a.top() > window.bounds().size.height / 2.0);
                 let leave = cx.listener(|this: &mut Self, _: &gpui::MouseDownEvent, _, cx| {
                     this.dismiss_browse_popovers(cx);
@@ -1282,21 +1281,13 @@ impl Harness {
                         .into_any_element(),
                 )
             }
-            OverlayKind::Corner => {
-                self.hosting_overlay = true;
-                let stack = self.render_corner_stack(cx);
-                self.hosting_overlay = false;
-                stack
-            }
+            OverlayKind::Corner => self.render_corner_stack(true, cx),
             OverlayKind::PageFloat => self.render_page_float(window, cx),
             OverlayKind::AgentCursor => self.agent_cursor_layer(window, cx),
             OverlayKind::AgentCard => self.render_agent_card(window, cx),
             OverlayKind::Modal => {
-                // The same elements the main window draws, their listeners
-                // routed back to it (`main_listener`).
-                self.hosting_overlay = true;
+                // The same elements the main window draws.
                 let modal = self.compose_palette(cx).or_else(|| self.compose_attach_picker(cx)).or_else(|| self.compose_dialog(cx));
-                self.hosting_overlay = false;
                 Some(div().size_full().relative().children(modal).into_any_element())
             }
         }
@@ -1586,15 +1577,15 @@ impl Harness {
 
     /// `cx.listener` for content the overlay window may host: drawn in the
     /// main window it is exactly `cx.listener`; drawn in the overlay
-    /// ([`Harness::hosting_overlay`]) the handler runs on the main window's
+    /// (`hosted`) the handler runs on the main window's
     /// next turn instead, so whatever it opens, focuses or measures lands
     /// there — never in the panel that is about to close.
     pub(crate) fn main_listener<E: Clone + 'static>(
         &self,
+        hosted: bool,
         cx: &mut Context<Self>,
         f: impl Fn(&mut Self, &E, &mut Window, &mut Context<Self>) + 'static,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
-        let hosted = self.hosting_overlay;
         let baaz = cx.entity().downgrade();
         let f = std::rc::Rc::new(f);
         move |event: &E, window: &mut Window, cx: &mut App| {

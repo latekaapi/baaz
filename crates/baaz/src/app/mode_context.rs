@@ -38,6 +38,84 @@ pub(crate) fn pages_open(tabs: &[crate::browser::TabId], active: Option<crate::b
 }
 
 impl Harness {
+    /// Set the window's mode, idempotently: asking for the current mode
+    /// sets nothing (in Browse it still ensures the blank tab, so
+    /// `mode:browse` twice never strands an empty centre) and never
+    /// toggles. The open session, the sidebar's scroll and the shown tab
+    /// are single states that a switch leaves alone. Browse's right pane
+    /// stands closed: the Sessions pane waits aside and comes back
+    /// ([`layout::Layout::enter_browse`]).
+    pub(crate) fn set_mode(&mut self, mode: layout::Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if layout::Layout::get(cx).mode == mode {
+            if mode == layout::Mode::Browse {
+                self.ensure_browse_tab(window, cx);
+            }
+            return;
+        }
+        layout::Layout::stage(cx, |layout| layout.mode = mode);
+        // The Skills page stands in the Sessions centre: the web page the
+        // person switched to is what shows.
+        self.leave_skills(cx);
+        // One sidebar for both modes (owner, 2026-10-12): the switch lives
+        // in the chrome row, so a mode change never opens or closes the
+        // column on its own.
+        // The switch leaves the address field (its dropdown belongs to
+        // Browse's centre) and resets the page-holds edge.
+        // `leave_browse_address` skips its refocus off Browse.
+        self.browser.update(cx, |browser, _| browser.browse_last_holds = false);
+        self.leave_browse_address(window, cx);
+        // A menu belongs to the mode it opened in; left open it would hide a
+        // page. (A modal follows the mode: its entry's host is `Modal`.)
+        self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
+        // The CEF claim check filters `BaazBrowse` rows by this flag, set
+        // here (never read from gpui state inside the router callback).
+        crate::keymap::set_claim_live_browse(mode == layout::Mode::Browse);
+        layout::Layout::update(cx, |layout| match mode {
+            layout::Mode::Browse => layout.enter_browse(),
+            layout::Mode::Sessions => layout.leave_browse(),
+        });
+        // The sidebar's new rows fade in (the pane asks for its own frames
+        // while the fade runs).
+        let at = cx.background_executor().now();
+        self.sidebar_pane.update(cx, |pane, _| pane.start_mode_fade(at));
+        if mode == layout::Mode::Browse {
+            self.ensure_browse_tab(window, cx);
+        }
+        self.prewarm_browser_if_needed(cx);
+        self.refresh_right_now(cx);
+    }
+
+    /// Common window chrome, with a title and actions only in Sessions.
+    pub(super) fn render_bar_chrome(&self, window: &mut Window, cx: &mut Context<Self>) -> BarChrome {
+        let lead = self.render_sidebar_toggle(cx);
+        let switch_to = cx.entity().downgrade();
+        let shown = match crate::layout::Layout::get(cx).mode {
+            layout::Mode::Browse => aui::screens::sidebar::Mode::Browse,
+            _ => aui::screens::sidebar::Mode::Sessions,
+        };
+        let switch = aui::screens::sidebar::mode_switch("bar-modes", shown)
+            .on_switch(move |mode, window, cx| {
+                let target = match mode {
+                    aui::screens::sidebar::Mode::Sessions => layout::Mode::Sessions,
+                    aui::screens::sidebar::Mode::Browse => layout::Mode::Browse,
+                };
+                let _ = switch_to.update(cx, |this, cx| this.set_mode(target, window, cx));
+            })
+            .into_any_element();
+        if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
+            // Browse: the page controls and the address live in the sidebar's
+            // own header; the centre is the page, so the row shows nothing.
+            BarChrome { lead, switch: Some(switch), title: None, right: None }
+        } else {
+            BarChrome {
+                lead,
+                switch: Some(switch),
+                title: Some(self.render_session_title(window, cx)),
+                right: Some(self.session_header_actions(cx)),
+            }
+        }
+    }
+
     /// Browse's footer facts (docs/82 8.4): how many sessions wait on the
     /// person (the Sessions nav row's own count) and the session Sessions
     /// stood on — the open one (its chain head, as its row names it), else

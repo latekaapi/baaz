@@ -6,9 +6,6 @@ use crate::layout::LayoutGlobal as _;
 
 impl Harness {
 
-    /// Dismiss every Browse chrome popover (downloads, extensions):
-    /// row activation, the toggle press, click-outside, Escape and tab
-    /// switches all land here. Answers whether one stood open.
     /// The sidebar's downloads button (D4): opens the downloads popover
     /// under it, or closes it.
     pub(crate) fn toggle_browse_downloads(&mut self, anchor: Option<gpui::Bounds<gpui::Pixels>>, cx: &mut Context<Self>) {
@@ -16,14 +13,6 @@ impl Harness {
         self.dismiss_browse_popovers(cx);
         self.overlays.update(cx, |o, cx| o.set(crate::overlay_stack::Layer::Downloads, open, cx));
         self.browser.update(cx, |browser, _| browser.downloads_anchor = anchor);
-    }
-
-    /// Cancel the download `id` on its owning tab's page.
-    pub(crate) fn cancel_browse_download(&mut self, tab: TabId, id: u32, cx: &mut Context<Self>) {
-        if let Some(state) = self.browser.read(cx).states.get(&tab).cloned() {
-            state.update(cx, |state, _| state.cancel_download(id));
-        }
-        cx.notify();
     }
 
     /// Retry a failed download (its "Try again"): re-navigate the owning
@@ -49,16 +38,6 @@ impl Harness {
                 runtime.update(cx, |runtime, cx| runtime.show_download(&download, cx));
             }
         }
-    }
-
-    /// Reveal a landed file in Finder (`open -R -- <path>`). A file that
-    /// moved or vanished toasts instead of revealing nothing.
-    pub(crate) fn reveal_browse_download(&mut self, path: &str, cx: &mut Context<Self>) {
-        if !std::path::Path::new(path).exists() {
-            self.overlays.update(cx, |overlays, cx| overlays.toast("Downloads", "File moved or deleted", cx));
-            return;
-        }
-        let _ = crate::system_open::open_detached([std::ffi::OsStr::new("-R"), std::ffi::OsStr::new("--"), path.as_ref()]);
     }
 }
 
@@ -143,7 +122,9 @@ mod tests {
     impl gpui::Render for DownloadsMenu {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
             let opened = self.opened.clone();
-            self.harness.update(cx, |h, cx| h.downloads_menu(move |[path]| {
+            let harness = self.harness.read(cx);
+            let downloads = harness.browse_download_rows(cx);
+            harness.browser.clone().update(cx, |browser, cx| browser.downloads_menu(false, &downloads, move |[path]| {
                 opened.replace(Some(path));
                 Ok(())
             }, cx)).unwrap_or_else(|| gpui::div().into_any_element())
@@ -184,5 +165,27 @@ mod tests {
         vc.simulate_click(row.center(), gpui::Modifiers::default());
         assert_eq!(*opened.borrow(), Some(chosen));
         restore_state(state);
+    }
+}
+
+impl BrowserView {
+    /// Cancel the download `id` on its owning tab's page.
+    pub(crate) fn cancel_browse_download(&mut self, tab: TabId, id: u32, cx: &mut Context<Self>) {
+        if let Some(state) = self.states.get(&tab).cloned() {
+            state.update(cx, |state, _| state.cancel_download(id));
+        }
+        cx.notify();
+    }
+}
+
+impl BrowserView {
+    /// Reveal a landed file in Finder (`open -R -- <path>`). A file that
+    /// moved or vanished toasts instead of revealing nothing.
+    pub(crate) fn reveal_browse_download(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !std::path::Path::new(path).exists() {
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Downloads", "File moved or deleted", cx));
+            return;
+        }
+        let _ = crate::system_open::open_detached([std::ffi::OsStr::new("-R"), std::ffi::OsStr::new("--"), path.as_ref()]);
     }
 }

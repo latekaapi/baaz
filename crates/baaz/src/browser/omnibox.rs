@@ -302,13 +302,8 @@ impl Harness {
     /// field currently ranks. An explicit move supersedes any Tab
     /// completion: the highlight, not the completed row, now owns Enter.
     pub(crate) fn move_omnibox(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let rows = self.browse_suggestions(cx);
-        if rows.is_empty() {
-            return;
-        }
-        let len = rows.len() as isize;
-        let next = (self.browser.read(cx).browse_omnibox_selected as isize + delta).rem_euclid(len);
-        self.browser.update(cx, |browser, cx| browser.move_omnibox(OmniboxStep::Arrow { index: next as usize, forget_completion: true }, cx));
+        let len = self.browse_suggestions(cx).len();
+        self.browser.update(cx, |browser, cx| browser.step_omnibox(delta, len, cx));
     }
 
     /// Complete the highlighted row's text into the field (Tab): tabs write
@@ -536,6 +531,14 @@ pub(crate) enum OmniboxStep {
 }
 
 impl BrowserView {
+    fn step_omnibox(&mut self, delta: isize, len: usize, cx: &mut Context<Self>) {
+        if len == 0 {
+            return;
+        }
+        let index = (self.browse_omnibox_selected as isize + delta).rem_euclid(len as isize) as usize;
+        self.move_omnibox(OmniboxStep::Arrow { index, forget_completion: true }, cx);
+    }
+
     /// Move the omnibox's highlight — the field's one owner
     /// method — and redraw the rows when anything moved (or the text did).
     pub(crate) fn move_omnibox(&mut self, step: OmniboxStep, cx: &mut Context<Self>) {

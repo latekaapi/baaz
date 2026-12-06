@@ -11,9 +11,13 @@ use support::*;
 #[test]
 fn toggle_browse_mode_is_an_action_handled_and_menued() {
     let app = source("app.rs");
-    assert!(app.contains("ToggleBrowseMode,"), "the action is declared");
+    let keys = source("browser/keys.rs");
+    assert!(keys.contains("ToggleBrowseMode,"), "the action is declared");
+    let bindings = fn_body(&keys, "window_actions");
+    assert!(app.contains("BrowserView::window_actions(&self.browser, root, cx)"), "the root installs the handlers");
     assert!(
-        app.contains("this.toggle_browse_mode(window, cx)"),
+        bindings.contains("|_: &ToggleBrowseMode| BrowseIntent::ToggleMode")
+            && fn_body(&keys, "on_browse_intent").contains("BrowseIntent::ToggleMode => self.toggle_browse_mode(window, cx)"),
         "the window root handles it"
     );
     assert!(

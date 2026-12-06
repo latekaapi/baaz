@@ -40,7 +40,8 @@ fn app_sources() -> Vec<(String, String)> {
             }
         }
     }
-    let mut files = vec![src().join("app.rs")];
+    let mut files = ["app.rs", "browser/view.rs", "browser/presentation.rs", "browser/peek_split_render.rs"]
+        .map(|path| src().join(path)).to_vec();
     walk(&src().join("app"), &mut files);
     files.sort();
     files
@@ -155,11 +156,12 @@ fn offences(body: &str) -> Vec<String> {
     found
 }
 
-/// The root's render helpers in `app.rs` / `app/**`: what `Harness::render`
-/// composes from, directly or through each other. A helper render reaches
+/// The helpers that the shell and Browse compose from, directly or through
+/// each other. A helper render reaches
 /// that is missing here fails [`render_reaches_only_listed_helpers`].
 const RENDER_HELPERS: &[&str] = &[
     "compose_attach_picker",
+    "compose_browse_centre",
     "compose_sidebar",
     "compose_terminal_dock",
     "render_bar_chrome",
@@ -173,6 +175,7 @@ const RENDER_HELPERS: &[&str] = &[
     "render_centre",
     "render_no_session",
     "render_omnibox_dropdown",
+    "render_page_progress",
     "render_peek",
     "render_pending_switch",
     "render_provider_open_error",
@@ -185,8 +188,12 @@ const RENDER_HELPERS: &[&str] = &[
 
 /// The root's render body.
 fn render_body(app: &[(String, String)]) -> String {
-    let text = &app.iter().find(|(path, _)| path == "app.rs").expect("app.rs").1;
-    let start = text.find("impl Render for Harness {").expect("Harness renders");
+    view_render_body(app, "app.rs", "impl Render for Harness {")
+}
+
+fn view_render_body(app: &[(String, String)], file: &str, marker: &str) -> String {
+    let text = &app.iter().find(|(path, _)| path == file).unwrap_or_else(|| panic!("{file} reads")).1;
+    let start = text.find(marker).unwrap_or_else(|| panic!("{marker} exists"));
     let rest = &text[start..];
     let end = rest.find("\n    }\n").expect("render ends");
     rest[..end].to_owned()
@@ -202,7 +209,7 @@ fn reachable(app: &[(String, String)]) -> BTreeMap<String, Vec<String>> {
         }
     }
     let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut todo = vec![render_body(app)];
+    let mut todo = vec![render_body(app), view_render_body(app, "browser/view.rs", "impl Render for BrowserView {")];
     while let Some(body) = todo.pop() {
         for name in self_calls(&body) {
             if seen.contains_key(&name) {
@@ -227,12 +234,15 @@ fn render_and_what_it_reaches_compose_only() {
     assert!(render.contains("self.trace_root_frame(cx);"), "render keeps its one instrument");
     let found = offences(&render);
     assert!(found.is_empty(), "Harness::render does {found:?}: that belongs to the event that causes it");
+    let browse = view_render_body(&app, "browser/view.rs", "impl Render for BrowserView {");
+    let found = offences(&browse);
+    assert!(found.is_empty(), "BrowserView::render does {found:?}: that belongs to the event that causes it");
     let reached = reachable(&app);
     assert!(reached.len() > 20, "the reachable set was computed (got {})", reached.len());
     for (name, bodies) in &reached {
         for body in bodies {
             let found = offences(body);
-            assert!(found.is_empty(), "`{name}`, reached from Harness::render, does {found:?}");
+            assert!(found.is_empty(), "`{name}`, reached from render, does {found:?}");
         }
     }
 }
@@ -253,7 +263,7 @@ fn render_reaches_only_listed_helpers() {
     assert!(unreached.is_empty(), "RENDER_HELPERS lists helpers render no longer reaches: {unreached:?}");
 }
 
-/// Every `fn render_*` / `fn compose_*` in the root's files — reached from
+/// Every `fn render_*` / `fn compose_*` in the shell and Browse — reached from
 /// render or drawn from elsewhere (a picker delegate, the overlay window) —
 /// is held to the same rule.
 #[test]

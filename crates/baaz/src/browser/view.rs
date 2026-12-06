@@ -11,13 +11,13 @@
 //! debounced tabs write) with no frame drawn. What only the root can do —
 //! a screenshot for the composer, the agent tools'
 //! registry, the done task folders — goes out as a [`BrowserEvent`] the root
-//! maps (`Harness::on_browser_event`). It never reaches back into `Harness`.
+//! maps (`Harness::on_browser_event`). Interactions that need the window
+//! go through the intent handler the window supplies.
 //!
-//! As a [`Region`](crate::region::Region) it draws the Browse centre's
-//! loading line, the part of the centre that only the view reads; the rest of
-//! the centre (the page, the new-tab page, the strips and popovers) is still
-//! composed by the root's `render_browse_centre`, whose handlers act on
-//! session state as well.
+//! As a [`Region`](crate::region::Region) it draws the Browse centre,
+//! including the page, new tab, strips, popovers and loading line. The
+//! window supplies frame inputs such as session labels and handles intents
+//! that cross into the shell.
 
 use std::collections::{HashMap, HashSet};
 
@@ -64,6 +64,10 @@ impl EventEmitter<BrowserEvent> for BrowserView {}
 /// Browse mode's state and the entity that owns it (see the module doc).
 /// One field on [`Harness`](crate::app::Harness).
 pub(crate) struct BrowserView {
+    /// Window actions shared with the sidebar and the native key router.
+    pub(super) host: super::presentation::BrowseHost,
+    /// Window-owned inputs for the current centre render.
+    pub(super) frame: super::presentation::BrowseFrame,
     /// One live state per tab. Hidden tabs can release their pages and
     /// rebuild them at their saved URLs when shown.
     pub states: HashMap<TabId, Entity<WebviewState>>,
@@ -327,13 +331,15 @@ pub(crate) struct BrowserView {
 impl BrowserView {
     /// Empty: no tab and no webview exists until the Browser kind first
     /// shows. Tabs load lazily on first use (see `ensure_tabs_loaded`).
-    pub(crate) fn new(overlays: gpui::Entity<crate::overlays::Overlays>, cx: &mut gpui::Context<Self>) -> Self {
+    pub(crate) fn new(overlays: gpui::Entity<crate::overlays::Overlays>, host: super::presentation::BrowseHost, cx: &mut gpui::Context<Self>) -> Self {
         let data = cx.new(super::data::BrowserData::new);
         // A `browser.db` landing (hits, history length, bookmarks) changes
         // what the Field, the ★ and the sidebar draw: redraw the view, never
         // the root (task 4.5b).
         let data_watch = cx.observe(&data, |_, _, cx| cx.notify());
         Self {
+            host,
+            frame: Default::default(),
             states: HashMap::new(),
             favicons: favicons::Favicons::default(),
             drop_cover: false,
@@ -419,7 +425,7 @@ impl BrowserView {
     /// rect — it is cut through the page as a hole while it shows
     /// ([`Self::cut_holes`]), since the native page covers anything gpui
     /// draws under it.
-    fn render_page_progress(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_page_progress(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.occlusion.progress_hole.set(None);
         let state = self.browse_centre_shown(cx).and_then(|id| self.states.get(&id))?;
         let (loading, progress) = {
@@ -468,8 +474,8 @@ impl crate::region::Region for BrowserView {
         "Browse".into()
     }
 
-    /// Browse's header row is the root's bar (the tab's crumb, the mode
-    /// switch): the view adds nothing there yet.
+    /// The window owns the shared mode switch. Browse's page controls are
+    /// in the sidebar header.
     fn actions(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
     }
@@ -482,10 +488,8 @@ impl crate::region::Region for BrowserView {
 }
 
 impl Render for BrowserView {
-    /// The part of the Browse centre the view draws itself: the loading
-    /// line over the page column's top edge. Nothing (an empty, absolute
-    /// box) while no page loads.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_page_progress(cx).unwrap_or_else(|| div().absolute().into_any_element())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = std::mem::take(&mut self.frame);
+        self.render_browse_centre(frame, window, cx)
     }
 }

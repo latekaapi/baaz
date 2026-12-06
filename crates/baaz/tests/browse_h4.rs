@@ -70,9 +70,9 @@ fn omnibox_and_fixture_steps_are_window_verbs_and_documented() {
 /// sidebar's header in the library, 2026-10-13).
 #[test]
 fn toolbar_roles_and_labels() {
-    let app = source("app.rs");
-    assert!(app.contains("Address suggestions"), "the suggestions name themselves");
-    assert!(app.contains("gpui::Role::ListBoxOption"), "suggestions are list-box options");
+    let view = source("browser/presentation.rs");
+    assert!(view.contains(".aria_label(\"Address suggestions\")"), "the suggestions name themselves");
+    assert!(view.contains("gpui::Role::ListBoxOption"), "suggestions are list-box options");
     // D6: the pane's 'Browse full width' button became the nav row's
     // labelled 'Open in Browse' (agentic-ui page.rs), routed here.
     let browser = browser_source();
@@ -104,8 +104,8 @@ fn omnibox_covers_only_while_rows_render() {
     let browser = browser_source();
     let open = fn_body(&browser, "browse_omnibox_open");
     assert!(open.contains("browse_suggestions"), "open means rows actually rank");
-    let app = source("app.rs");
-    let switch = fn_body(&app, "set_mode");
+    let mode = source("app/mode_context.rs");
+    let switch = fn_body(&mode, "set_mode");
     assert!(
         !switch.contains("set_session_tab(None"),
         "a mode switch keeps the session tab the centre holds"
@@ -120,8 +120,8 @@ fn omnibox_covers_only_while_rows_render() {
 /// — no shift, no clip.
 #[test]
 fn browse_centre_hides_the_library_nav_row() {
-    let app = source("app.rs");
-    let centre = fn_body(&app, "render_browse_centre");
+    let view = source("browser/presentation.rs");
+    let centre = fn_body(&view, "render_browse_centre");
     assert!(centre.contains(".without_nav()"), "the centre pane leaves the nav row out");
     assert!(!centre.contains("top(px(-38.0))"), "no shift hack for the nav row");
 }
@@ -139,9 +139,9 @@ fn newtab_placeholder_and_dropdown_anchors() {
         focus.contains("set_placeholder(FIELD_PLACEHOLDER") && browser.contains("FIELD_PLACEHOLDER: &str = \"Search, open a page, or ask\""),
         "the field carries the placeholder"
     );
-    let app = source("app.rs");
-    assert!(app.contains("self.render_omnibox_dropdown(window, cx)"), "the new-tab list drops under the centred field");
-    assert!(app.contains("self.render_field_in_window(window, cx)"), "away from the new tab the Field is the library panel");
+    let view = source("browser/presentation.rs");
+    assert!(fn_body(&view, "render_browse_newtab").contains("self.render_omnibox_dropdown(suggestions, window, cx)"), "the new-tab list drops under the centred field");
+    assert!(fn_body(&view, "compose_browse_centre").contains("self.render_field_in_window(window, cx)"), "away from the new tab the Field is the library panel");
     let overlay = source("overlay.rs");
     let in_window = fn_body(&overlay, "render_field_in_window");
     assert!(
@@ -165,10 +165,10 @@ fn suggestions_pickup_and_row_presses() {
     let pickup = fn_body(&browser, "browse_pickup_full");
     assert!(pickup.contains("tab.owner == Owner::Person"), "closed rows are person tabs");
     assert!(pickup.contains("PickupTarget::Closed(*id)"), "each closed row reopens its own tab");
-    let app = source("app.rs");
-    assert!(app.contains("reopen_browse_closed_tab"), "closed rows reopen on press");
-    assert!(app.contains("\"browse-pickup-closed\""), "closed rows name their own chain");
-    let omni = fn_body(&app, "omnibox_list");
+    let view = source("browser/presentation.rs");
+    assert!(fn_body(&view, "open_pickup_target").contains("reopen_browse_closed_tab"), "closed rows reopen on press");
+    assert!(view.contains("\"browse-pickup-closed\""), "closed rows name their own chain");
+    let omni = fn_body(&view, "omnibox_list");
     assert!(
         omni.contains(".on_press(move |index, w, cx| press(&index, w, cx))"),
         "omnibox rows press on mouse-down (the row list's on_press)"
@@ -204,8 +204,8 @@ fn one_ask_asks_in_place_and_parcels_land_on_arrival() {
         "⌘↵ arrives through the input context"
     );
     assert!(focus.contains("ask_from_browse_address"), "⌘↵ asks instead of committing");
-    let app = source("app.rs");
-    let input = fn_body(&app, "browse_address_input");
+    let view = source("browser/presentation.rs");
+    let input = fn_body(&view, "browse_address_input");
     assert!(!input.contains("platform"), "no parent ⌘↵ arm doubles the Ask");
     let open = source("app/sessions/open.rs");
     let new = fn_body(&open, "new_session_in");

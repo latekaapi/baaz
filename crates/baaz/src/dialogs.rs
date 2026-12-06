@@ -1302,8 +1302,8 @@ impl Harness {
     /// composer ([`Self::corner_above_band`]), with no composer 12 above
     /// the sheet's bottom ([`Self::corner_at_sheet_bottom`]); in Browse in
     /// the corner window over the page ([`Self::corner_in_overlay`]).
-    pub(crate) fn render_corner_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let toast = self.render_toast_pill(cx)?;
+    pub(crate) fn render_corner_stack(&self, hosted: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let toast = self.render_toast_pill(hosted, cx)?;
         Some(v_flex().flex_none().items_end().child(toast).into_any_element())
     }
 
@@ -1338,7 +1338,7 @@ impl Harness {
     /// (docs/82 8.2), and Undo — one hidden row, one "Clear empty" batch,
     /// one archived session, one import, or one undone turn or reverted
     /// file — whichever the newest toast was for.
-    fn render_toast_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_toast_pill(&self, hosted: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toasts = self.overlays.read(cx).toasts.clone();
         let newest = toasts.last()?.clone();
         let queued = toasts.len().saturating_sub(1);
@@ -1349,7 +1349,7 @@ impl Harness {
         };
         let newest_id = newest.id.to_string();
         let dismiss = newest_id.clone();
-        let close = self.main_listener(cx, move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+        let close = self.main_listener(hosted, cx, move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
             this.overlays.update(cx, |overlays, cx| overlays.dismiss_toast(&dismiss, cx));
         });
         // Keyed by the toast, so a new one plays its own enter.
@@ -1360,7 +1360,7 @@ impl Harness {
         if let Some(first) = newest.actions.first() {
             let action = newest_id;
             let open = crate::overlays::toast_open_target(&first.id).map(str::to_owned);
-            let act = self.main_listener(cx, move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+            let act = self.main_listener(hosted, cx, move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 match open.clone() {
                     Some(session) => this.open_parcel_target(session, window, cx),
                     None => this.undo_newest(cx),

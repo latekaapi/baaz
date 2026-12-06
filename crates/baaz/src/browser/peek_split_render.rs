@@ -4,14 +4,15 @@
 
 use aui_icons::{icon, IconName};
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
-use gpui::{div, prelude::*, px, relative, AnyElement, Context, SharedString, Window};
+use gpui::{div, prelude::*, px, relative, AnyElement, Context, SharedString};
 use gpui_kit::base::{h_flex, v_flex, Button};
 
-use super::Harness;
+use super::BrowserView;
+use super::presentation::BrowseIntent;
 use crate::browser::peek_split::{self, CLOSE, CLOSE_INSET, PEEK_H, PEEK_W};
 use crate::browser::TabId;
 
-impl Harness {
+impl BrowserView {
     /// The round × the Peek and each Split half carry: 24 px, a floating
     /// disc (`overlay`, a `line-strong` edge, the float shadow) so it reads
     /// over any page in either theme.
@@ -35,26 +36,21 @@ impl Harness {
     /// The centre as a Split when the shown tab is a half of the open one:
     /// `page` (the shown tab's pane) and its partner side by side, the
     /// original left tab always on the left. `Err(page)` when there is none.
-    pub(crate) fn render_split(&mut self, page: AnyElement, window: &mut Window, cx: &mut Context<Self>) -> Result<AnyElement, AnyElement> {
-        let (Some(pair), Some(shown), Some(partner)) = (self.browser.read(cx).split, self.browser.read(cx).browse_centre_shown(cx), self.browser.read(cx).split_partner(cx)) else {
+    pub(super) fn render_split(&self, page: AnyElement, cx: &mut Context<Self>) -> Result<AnyElement, AnyElement> {
+        let (Some(pair), Some(shown), Some(partner)) = (self.split, self.browse_centre_shown(cx), self.split_partner(cx)) else {
             return Err(page);
         };
-        let state = self.ensure_tab_page(crate::browser::HOME_KEY, partner, window, cx);
-        // Each half is page, square at the column's edges (docs/83 §3).
-        state.update(cx, |state, _| state.set_corner_radius(0.0));
-        let harness = cx.weak_entity();
+        let Some(state) = self.states.get(&partner).cloned() else { return Err(page) };
         let other = aui_webview::webview_pane("browse-split-page", &state)
             .without_nav()
-            .on_intent(move |intent, window, cx| {
-                if let Some(harness) = harness.upgrade() {
-                    harness.update(cx, |harness, cx| harness.handle_browser_intent(intent, window, cx));
-                }
+            .on_intent({
+                let host = self.host.clone();
+                move |intent, window, cx| host(BrowseIntent::Page(intent), window, cx)
             })
             .into_any_element();
         let half = |this: &Self, id: TabId, side: &'static str, content: AnyElement, cx: &mut Context<Self>| -> AnyElement {
-            let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| this.close_split_half(id, window, cx));
+            let close = this.host_listener(move |_| BrowseIntent::CloseSplitHalf(id));
             let label = if side == "left" { "Close the left half of Split" } else { "Close the right half of Split" };
-            let _ = this;
             div()
                 .id(SharedString::from(format!("browse-split-{side}")))
                 .relative()
@@ -79,8 +75,8 @@ impl Harness {
         let ground = cx.aui().colors.surface_1;
         // The left half takes its dragged share; the right the rest. Before
         // the centre has been measured, an even split.
-        let ratio = peek_split::clamp_split(self.browser.read(cx).split_ratio);
-        let centre = self.browser.read(cx).centre_page_rect;
+        let ratio = peek_split::clamp_split(self.split_ratio);
+        let centre = self.centre_page_rect;
         let left = div()
             .h_full()
             .flex_none()
@@ -95,17 +91,17 @@ impl Harness {
         // the pages. The capture layer keeps it once the pointer outruns
         // the strip.
         let drag = |x: f32, this: &mut Self, cx: &mut Context<Self>| {
-            if let Some(centre) = this.browser.read(cx).centre_page_rect {
+            if let Some(centre) = this.centre_page_rect {
                 let ratio = peek_split::split_ratio_at(centre, x);
-                this.browser.update(cx, |browser, cx| browser.split_drag(peek_split::SplitDrag::Move(ratio), cx));
+                this.split_drag(peek_split::SplitDrag::Move(ratio), cx);
             }
         };
         let start = cx.listener(|this: &mut Self, _: &f32, _, cx| {
-            this.browser.update(cx, |browser, cx| browser.split_drag(peek_split::SplitDrag::Press, cx));
+            this.split_drag(peek_split::SplitDrag::Press, cx);
         });
         let moved = cx.listener(move |this: &mut Self, x: &f32, _, cx| drag(*x, this, cx));
         let end = cx.listener(|this: &mut Self, _: &(), _, cx| {
-            this.browser.update(cx, |browser, cx| browser.split_drag(peek_split::SplitDrag::Release, cx));
+            this.split_drag(peek_split::SplitDrag::Release, cx);
         });
         let moved_strip = std::rc::Rc::new(moved);
         let moved_layer = moved_strip.clone();
@@ -127,7 +123,7 @@ impl Harness {
             .relative()
             .size_full()
             .child(h_flex().size_full().bg(ground).child(left).child(divider).child(right));
-        if self.browser.read(cx).split_dragging {
+        if self.split_dragging {
             row = row.child(
                 aui::shell::drag_capture_overlay("browse-split-capture")
                     .on_drag(move |x, w, cx| moved_layer(&x, w, cx))
@@ -139,8 +135,8 @@ impl Harness {
 
     /// The Peek layer over the centre: the scrim (a click closes), the card
     /// with the live page, its × and the caption under it.
-    pub(crate) fn render_peek(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let peek = self.browser.read(cx).peek.as_ref()?;
+    pub(super) fn render_peek(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let peek = self.peek.as_ref()?;
         let p = cx.aui().colors;
         let state = peek.state.clone();
         let url = peek.address(cx);
@@ -148,13 +144,13 @@ impl Harness {
         let host = crate::browser::history::host_of(&url);
         let caption: SharedString = format!("{host}  ·  ⌘↩ open as a tab  ·  esc closes").into();
         aui::data::record_ax_label(&caption);
-        let close = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.browser.update(cx, |browser, cx| browser.close_peek(cx)));
+        let close = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_peek(cx));
         let close_button = self.page_close("browse-peek-close".into(), "Close Peek", cx)
             .debug_selector(|| "peek-close-bounds".into())
             .on_click(close);
         let (over_page, beside_caption) = if webkit { (None, Some(close_button)) } else { (Some(close_button), None) };
-        let scrim_close = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.browser.update(cx, |browser, cx| browser.close_peek(cx)));
-        let to_tab = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.peek_to_tab(cx));
+        let scrim_close = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_peek(cx));
+        let to_tab = self.host_listener(|_| BrowseIntent::PeekToTab);
         let pane = aui_webview::webview_pane("browse-peek-page", &state).without_nav().into_any_element();
         let left = relative((1.0 - PEEK_W) / 2.0);
         let top = relative((1.0 - PEEK_H) / 2.0);

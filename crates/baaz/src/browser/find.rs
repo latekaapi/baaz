@@ -6,22 +6,8 @@ use crate::layout::LayoutGlobal as _;
 
 impl Harness {
 
-    /// Step the find to the next (`forward`) or previous match: Enter, the
-    /// ↑/↓ buttons. A no-op with no open strip or no query.
     pub(crate) fn find_next(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Some(id) = self.browser.read(cx).browse_centre_shown(cx) else { return };
-        let Some((query, match_case)) = self.browser.update(cx, |browser, _| {
-            let strip = browser.find_strips.for_tab(id);
-            if !strip.open || strip.query.is_empty() {
-                return None;
-            }
-            Some((strip.query.clone(), strip.match_case))
-        }) else {
-            return;
-        };
-        if let Some(state) = self.browse_centre_state(cx) {
-            state.update(cx, |state, _| state.find(&query, forward, match_case));
-        }
+        self.browser.update(cx, |browser, cx| browser.find_next(forward, cx));
     }
 
     /// Open the find strip on the shown tab (B2a-H5): ⌘F in Browse with a
@@ -56,24 +42,10 @@ impl Harness {
         cx.notify();
     }
 
-    /// Close the find strip (Done, Esc): `stop_find` clears the highlight.
-    /// Closing a closed strip is a no-op, never a second `stop_find`. The
-    /// shared input lives while any tab's strip stands open, so closing
-    /// one tab's strip never strands the others'.
     pub(crate) fn close_browse_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.browser.read(cx).browse_centre_shown(cx) else { return };
-        let stop = self.browser.update(cx, |browser, _| browser.find_strips.for_tab(id).close());
-        if !self.browser.read(cx).find_strips.any_open() {
-            self.browser.update(cx, |browser, _| browser.browse_find = None);
-            self.browser.update(cx, |browser, _| browser.browse_find_sub = None);
+        if self.browser.update(cx, |browser, cx| browser.close_browse_find(cx)) {
+            window.focus(&self.focus_root, cx);
         }
-        if stop {
-            if let Some(state) = self.browse_centre_state(cx) {
-                state.update(cx, |state, _| state.stop_find());
-            }
-        }
-        window.focus(&self.focus_root, cx);
-        cx.notify();
     }
 
     /// Clear the tab's find highlight as it is left behind (a switch or a
@@ -109,16 +81,6 @@ impl Harness {
                 });
             }
         }
-    }
-
-    /// Flip "Match case" and re-search the kept query.
-    pub(crate) fn toggle_browse_find_case(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.browser.read(cx).browse_centre_shown(cx) else { return };
-        let research = self.browser.update(cx, |browser, _| browser.find_strips.for_tab(id).toggle_case());
-        if research {
-            self.find_next(true, cx);
-        }
-        cx.notify();
     }
 
     /// Focus the find input with `text`, creating it on first use. The
@@ -191,4 +153,50 @@ impl BrowserView {
             }
         }
     }
+    /// Step the find to the next (`forward`) or previous match: Enter, the
+    /// ↑/↓ buttons. A no-op with no open strip or no query.
+    pub(crate) fn find_next(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.browse_centre_shown(cx) else { return };
+        let (query, match_case) = {
+            let strip = self.find_strips.for_tab(id);
+            if !strip.open || strip.query.is_empty() {
+                return;
+            }
+            (strip.query.clone(), strip.match_case)
+        };
+        if let Some(state) = self.browse_centre_state(cx) {
+            state.update(cx, |state, _| state.find(&query, forward, match_case));
+        }
+    }
+
+    /// Close the find strip (Done, Esc): `stop_find` clears the highlight.
+    /// Closing a closed strip is a no-op, never a second `stop_find`. The
+    /// shared input lives while any tab's strip stands open, so closing
+    /// one tab's strip never strands the others'.
+    pub(crate) fn close_browse_find(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.browse_centre_shown(cx) else { return false };
+        let stop = self.find_strips.for_tab(id).close();
+        if !self.find_strips.any_open() {
+            self.browse_find = None;
+            self.browse_find_sub = None;
+        }
+        if stop {
+            if let Some(state) = self.browse_centre_state(cx) {
+                state.update(cx, |state, _| state.stop_find());
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Flip "Match case" and re-search the kept query.
+    pub(crate) fn toggle_browse_find_case(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.browse_centre_shown(cx) else { return };
+        let research = self.find_strips.for_tab(id).toggle_case();
+        if research {
+            self.find_next(true, cx);
+        }
+        cx.notify();
+    }
+
 }
