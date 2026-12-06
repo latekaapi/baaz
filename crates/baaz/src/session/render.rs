@@ -1668,7 +1668,7 @@ impl SessionView {
     /// [`SessionEvent::RevealPath`] to the Files pane — no filesystem work
     /// on the way there. `cmd` is the ⌘ modifier: held, a URL rides
     /// `external: true` (the system browser) and a path keeps the old
-    /// [`Self::reveal_workspace_path`] ("open in default app"); so do
+    /// [`Self::reveal_workspace_path`] (open inside the project, reveal outside); so do
     /// `mailto:` and other non-http schemes, which only a browser
     /// resolves.
     ///
@@ -1711,19 +1711,18 @@ impl SessionView {
         }
     }
 
-    /// Open a linked path in its default place (C5): a folder opens in
-    /// Finder, a file in its default app. Absolute paths open as is, even
-    /// outside the session workspace; relative ones resolve against it.
-    /// Only an existing path opens — through the OS default-app / Finder
-    /// dispatch, never executed and never created (these paths come from
-    /// model output) — and anything else toasts quietly.
+    /// Command-click opens an existing project path in its default app.
+    /// Finder reveals an outside path, including a link out of the project.
     pub(super) fn reveal_workspace_path(&mut self, raw: &str, cx: &mut Context<Self>) {
         // A trailing `:line` is a viewer hint, not part of the path.
         let path_part = raw.split(':').next().unwrap_or(raw);
         let workspace = PathBuf::from(&self.runtime.read(cx).workspace);
         let path = resolve_link_path(&workspace, raw);
         match std::fs::metadata(&path) {
-            Ok(_) => open_externally(&path, cx),
+            Ok(_) => match external_open_in_workspace(&workspace, &path) {
+                Some(inside) => open_externally(&inside, cx),
+                None => cx.reveal_path(&path),
+            },
             Err(_) => self.toast("Link", format!("No such file: {path_part}"), cx),
         }
     }
@@ -4131,6 +4130,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn external_open_checks_the_resolved_workspace_boundary() {
+        let base = std::env::temp_dir().join(format!("transcript-open-boundary-{}", uuid::Uuid::new_v4()));
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let outside = base.join("outside.command");
+        std::fs::write(&outside, "").unwrap();
+        let inside = project.join("document.txt");
+        std::fs::write(&inside, "").unwrap();
+        let link = project.join("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(external_open_in_workspace(&project, &inside).is_some());
+        assert!(external_open_in_workspace(&project, &outside).is_none());
+        assert!(external_open_in_workspace(&project, &link).is_none());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     /// Item 4: the existence check behind the open decision — a file inside
     /// the workspace, a directory, and an absolute path outside it all
     /// exist (so they open); only the missing path toasts.
@@ -4760,6 +4776,14 @@ mod tests {
     }
 }
 
+
+/// Only resolved project files are handed to the system opener. Keep the
+/// workspace's original spelling for the path the user sees.
+fn external_open_in_workspace(workspace: &Path, path: &Path) -> Option<PathBuf> {
+    let root = workspace.canonicalize().ok()?;
+    let target = path.canonicalize().ok()?;
+    Some(workspace.join(target.strip_prefix(root).ok()?))
+}
 
 /// Hand a path to the OS default app / Finder. Tests record it instead: the
 /// gpui test platform does not implement `open_with_system`.

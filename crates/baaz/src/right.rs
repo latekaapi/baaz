@@ -914,7 +914,7 @@ impl Harness {
     /// is `None` when nothing exists there (a quiet toast, like the old
     /// link path); a folder selects and scrolls with no preview, a file
     /// previews banded on `highlight`. A path outside the project falls
-    /// back to the system opener with a toast — the tree cannot show it —
+    /// back to Finder with a toast — the tree cannot show it —
     /// except a small `.md`/`.txt` file (a memory note, a found session's
     /// copy), which reads in the pane as text (docs/85 12.3).
     /// Never touches the filesystem itself.
@@ -936,25 +936,24 @@ impl Harness {
             });
             return;
         };
-        // HTML, SVG and PDF open rendered in the Page, wherever they live
-        // (owner 2026-10-21: "clicking it should open in the browser").
+        let Ok(rel) = abs.strip_prefix(root) else {
+            match outside_link(abs, is_dir) {
+                OutsideLink::Page => {
+                    self.open_url_in_browser(file_url(abs), cx);
+                    return;
+                }
+                OutsideLink::Text if self.show_text_file(abs, cx) => return,
+                OutsideLink::Text | OutsideLink::Finder => cx.reveal_path(abs),
+            }
+            self.overlays.update(cx, |overlays, cx| {
+                overlays.toast("Link", "Outside the project — revealed in Finder.", cx);
+            });
+            return;
+        };
         if !is_dir && opens_in_page(&abs.to_string_lossy()) {
             self.open_url_in_browser(file_url(abs), cx);
             return;
         }
-        let Ok(rel) = abs.strip_prefix(root) else {
-            // A note or a session's copy outside the project reads in the
-            // pane (docs/85 12.3); anything else opens in its default app.
-            let text = abs.extension().is_some_and(|ext| ext == "md" || ext == "txt");
-            if !is_dir && text && self.show_text_file(abs, cx) {
-                return;
-            }
-            cx.open_with_system(abs);
-            self.overlays.update(cx, |overlays, cx| {
-                overlays.toast("Link", "Outside the project — opened in its default app.", cx);
-            });
-            return;
-        };
         let rel = rel.to_string_lossy().into_owned();
         if rel.is_empty() {
             self.select_right(RightKind::Files, cx);
@@ -1575,6 +1574,23 @@ pub(crate) fn markdown_block(text: &str, line: u32) -> Option<std::ops::Range<us
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutsideLink {
+    Page,
+    Text,
+    Finder,
+}
+
+fn outside_link(path: &Path, is_dir: bool) -> OutsideLink {
+    if !is_dir && opens_in_page(&path.to_string_lossy()) {
+        OutsideLink::Page
+    } else if !is_dir && path.extension().is_some_and(|ext| ext == "md" || ext == "txt") {
+        OutsideLink::Text
+    } else {
+        OutsideLink::Finder
+    }
+}
+
 /// Whether a file opens rendered in the Page rather than in the preview
 /// (owner 2026-10-21): HTML and SVG as a browser draws them, PDFs in
 /// Chromium's viewer (which aui-cef must let load — it was cancelled as an
@@ -2123,6 +2139,16 @@ mod tests {
             .collect();
         assert_eq!(session_paths, vec!["src/b.rs", "src/a.rs"]);
         assert_eq!(other_paths, vec!["docs/guide.md"]);
+    }
+
+    #[test]
+    fn outside_transcript_links_reveal_runnable_files() {
+        for (name, dir) in [("Tool.app", true), ("launch.CoMmAnD", false), ("job.workflow", true),
+            ("profile.terminal", false), ("tool", false), ("alias", false), ("build.sh", false)] {
+            assert_eq!(outside_link(Path::new(name), dir), OutsideLink::Finder, "{name}");
+        }
+        assert_eq!(outside_link(Path::new("note.md"), false), OutsideLink::Text);
+        assert_eq!(outside_link(Path::new("diagram.pdf"), false), OutsideLink::Page);
     }
 
     #[test]
