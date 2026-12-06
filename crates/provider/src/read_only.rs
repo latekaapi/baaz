@@ -6,6 +6,7 @@ use crate::{Ack, Capability, CapabilitySet, CapabilityState, Command, ConnectInf
 /// The catalog and the pending pulls answer empty; anything that would act
 /// is refused with `reason`.
 pub struct ReadOnly {
+    id: ProviderId,
     reason: String,
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
@@ -13,19 +14,19 @@ pub struct ReadOnly {
 
 impl ReadOnly {
     /// A read-only lane refusing with `reason`.
-    pub fn new(reason: impl Into<String>) -> Self {
+    pub fn new(id: ProviderId, reason: impl Into<String>) -> Self {
         let (tx, rx) = unbounded();
-        Self { reason: reason.into(), tx, rx }
+        Self { id, reason: reason.into(), tx, rx }
     }
 }
 
 impl ProviderAdapter for ReadOnly {
     fn id(&self) -> ProviderId {
-        ProviderId::Muse
+        self.id
     }
 
     fn connect(&mut self, _client: &ConnectInfo) -> Result<Handshake, ProviderError> {
-        Ok(Handshake { provider: ProviderId::Muse, agent_name: "muse".into(), agent_version: "replay".into() })
+        Ok(Handshake { provider: self.id, agent_name: "replay".into(), agent_version: "replay".into() })
     }
 
     fn capabilities(&self) -> CapabilitySet {
@@ -63,7 +64,8 @@ mod tests {
 
     #[test]
     fn the_read_only_lane_answers_pulls_and_refuses_acts() {
-        let lane = crate::Provider::new(ReadOnly::new("a replayed capture is read-only"));
+        let lane = crate::Provider::new(ReadOnly::new(ProviderId::Acp, "a replayed capture is read-only"));
+        assert_eq!(lane.id(), ProviderId::Acp);
         assert!(lane.send(Command::ListModels { session: None }).is_ok());
         let refused = lane.send(Command::CompactSession { request_id: "r".into(), session_id: "s".into(), through_turn: None, focus: None });
         assert!(matches!(refused, Err(ProviderError::Unsupported { ref reason, .. }) if reason.contains("read-only")));

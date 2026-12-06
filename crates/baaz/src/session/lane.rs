@@ -4836,6 +4836,17 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn read_only_session_keeps_its_provider(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let rt = cx.new(|cx| SessionRuntime::read_only(
+                "read-only-provider".into(), "codex".into(), "/tmp/read-only-provider".into(), cx,
+            ));
+            let session = rt.read(cx).session().expect("offline session");
+            assert_eq!(session.agent, aui_protocol::Provider::Codex);
+        });
+    }
+
     fn assert_recorded_refusal_row(
         cx: &mut gpui::TestAppContext,
         source: &str,

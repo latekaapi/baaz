@@ -558,8 +558,11 @@ impl SessionRuntime {
     pub(crate) fn new(session_id: String, provider_id: String, workspace: String, cx: &mut Context<Self>) -> Self {
         let branches_share_folder = !crate::runtime::captures() && !in_git_folder(&workspace);
         let checkpoints = crate::checkpoints::Recorder::new(super::checkpoints::checkpoint_folder(&workspace));
+        let provider = ProviderId::resolve(&provider_id)
+            .unwrap_or_else(|error| panic!("a session host names no registered provider: {error}"));
+        let agent = baaz_core::handoff::wire_provider(provider);
         let mut this = Self {
-            store: session_store::SessionStore::new(&session_id, aui_protocol::Provider::Muse, workspace.clone()),
+            store: session_store::SessionStore::new(&session_id, agent, workspace.clone()),
             read_only: false,
             #[cfg(feature = "probe")]
             #[cfg(test)]
