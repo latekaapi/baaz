@@ -504,7 +504,6 @@ struct StreamingText {
     turn_id: String,
     key: String,
     index: usize,
-    text: String,
 }
 
 /// B12: the thinking block waiting on its duration (filed under
@@ -1485,13 +1484,11 @@ impl ClaudeFold {
                 self.stream_seq += 1;
                 let key = format!("stream-text-{}", self.stream_seq);
                 self.builder.add(&turn_id, Some(&key), Block::Text { text: String::new(), streaming: true });
-                self.streaming.push(StreamingText { turn_id, key, index: *index, text: String::new() });
+                self.streaming.push(StreamingText { turn_id, key, index: *index });
             }
             StreamPiece::TextDelta { index, text } => {
-                let Some(held) = self.streaming.iter_mut().rev().find(|held| held.index == *index) else { return };
-                held.text.push_str(text);
-                let (key, so_far) = (held.key.clone(), held.text.clone());
-                self.builder.update(&key, Block::Text { text: so_far, streaming: true });
+                let Some(held) = self.streaming.iter().rev().find(|held| held.index == *index) else { return };
+                self.builder.append(&held.key, transcript_core::builder::Stream::Text, text);
             }
             // docs/90 7.7 (F-018): a tool call's card is up from its block's
             // start — before its input has streamed (a long Write streams for
@@ -1543,7 +1540,11 @@ impl ClaudeFold {
     fn settle_streaming(&mut self) {
         self.streaming_tools.clear();
         for held in std::mem::take(&mut self.streaming) {
-            self.builder.update(&held.key, Block::Text { text: held.text, streaming: false });
+            self.builder.modify(&held.key, |block| {
+                if let Block::Text { streaming, .. } = block {
+                    *streaming = false;
+                }
+            });
         }
     }
 
@@ -4883,6 +4884,8 @@ mod tests {
             whole.iter().any(|delta| matches!(delta, Delta::BlockAdded { block: Block::Text { streaming: true, .. }, .. })),
             "the answer's text is streamed while it is written"
         );
+        assert!(whole.iter().any(|delta| matches!(delta, Delta::TextDelta { text, .. } if !text.is_empty())));
+        assert!(!whole.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::Text { streaming: true, .. }, .. })));
         assert!(
             whole_fold.builder.session().turns.iter().flat_map(|turn| turn.blocks()).all(|block| !matches!(block, Block::Text { streaming: true, .. })),
             "no block is left streaming once the turn ended"
