@@ -1874,7 +1874,7 @@ impl ClaudeCodeAdapter {
         images: &[argv::ImageInput],
         turn_id: String,
         display_text: Option<&str>,
-        stop_sequence: u64,
+        last_idle_stop: u64,
     ) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
         // The line's own uuid, which the CLI's echo repeats: the turn that
@@ -1887,7 +1887,7 @@ impl ClaudeCodeAdapter {
         // message before this thread locks the fold again.
         let (drew_bubble, queued) = {
             let mut fold = self.fold.lock().expect("fold mutex");
-            if fold.stop_sequence() != stop_sequence {
+            if fold.last_idle_stop() != last_idle_stop {
                 return Ok(Ack::Accepted);
             }
             let writer = self.hub.current_writer().ok_or_else(|| ProviderError::Unavailable {
@@ -2099,8 +2099,8 @@ impl ProviderAdapter for ClaudeCodeAdapter {
     }
 
     fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
-        let stop_sequence = matches!(command, Command::SubmitInput { .. })
-            .then(|| self.fold.lock().expect("fold mutex").stop_sequence());
+        let last_idle_stop = matches!(command, Command::SubmitInput { .. })
+            .then(|| self.fold.lock().expect("fold mutex").last_idle_stop());
         if !matches!(command, Command::InterruptTurn { .. }) {
             // Settle whatever the pump folded since the last command: a refusal
             // the child already answered must roll back before this command
@@ -2433,7 +2433,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     .map_err(|reason| ProviderError::Unavailable { reason })?;
                 let (text, images) = Self::split_parts(&parts);
                 self.submit_parts(&session_id, &text, &images, request_id, display_text.as_deref(),
-                    stop_sequence.expect("submit sequence"))
+                    last_idle_stop.expect("submit sequence"))
             }
             // A second stdin frame mid-turn is the only lane the process
             // shape offers (probed: docs/90-evidence/6.2).

@@ -539,6 +539,8 @@ pub struct ClaudeFold {
     stopping: bool,
     /// Sequence of Stop commands, including one during submit preparation.
     stop_sequence: u64,
+    /// Only an idle Stop targets the prompt still being prepared.
+    last_idle_stop: u64,
     /// docs/90 7.1: the turn the person's Stop already ended on its one
     /// "Stopped" row, so the CLI's interrupt note and the `result` that
     /// follow it (either order) never draw a second. A new ask clears it.
@@ -1774,13 +1776,16 @@ impl ClaudeFold {
         self.stopping = true;
     }
 
-    pub(crate) fn stop_sequence(&self) -> u64 {
-        self.stop_sequence
+    pub(crate) fn last_idle_stop(&self) -> u64 {
+        self.last_idle_stop
     }
 
     pub(crate) fn request_stop(&mut self) -> Option<u64> {
         self.stop_sequence += 1;
-        if !self.turn_open() { return None; }
+        if !self.turn_open() {
+            self.last_idle_stop = self.stop_sequence;
+            return None;
+        }
         self.note_stopping();
         Some(self.stop_sequence)
     }
