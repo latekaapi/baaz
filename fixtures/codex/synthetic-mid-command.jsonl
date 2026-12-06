@@ -1,3 +1,11 @@
+{"_dir":"client->server","frame":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"fixture","version":"1"}}}}
+{"_dir":"server->client","frame":{"id":1,"result":{"userAgent":"fixture"}}}
+{"_dir":"client->server","frame":{"id":2,"method":"thread/start","params":{"cwd":"/work"}}}
+{"_dir":"server->client","frame":{"id":2,"result":{"thread":{"id":"synthetic-command","sessionId":"synthetic-command"}}}}
+{"_dir":"client->server","frame":{"id":3,"method":"turn/start","params":{"threadId":"synthetic-command","input":[{"type":"text","text":"Run the command."}]}}}
+{"_dir":"server->client","frame":{"id":3,"result":{"turn":{"id":"turn-command","items":[],"status":"inProgress"}}}}
 {"_dir":"server->client","frame":{"method":"turn/started","params":{"threadId":"synthetic-command","turn":{"id":"turn-command","items":[],"status":"inProgress"}}}}
 {"_dir":"server->client","frame":{"method":"item/started","params":{"threadId":"synthetic-command","turnId":"turn-command","item":{"type":"commandExecution","id":"call-command","command":"sleep 30","cwd":"/work","status":"inProgress"}}}}
+{"_dir":"client->server","frame":{"id":4,"method":"turn/interrupt","params":{"threadId":"synthetic-command","turnId":"turn-command"}}}
+{"_dir":"server->client","frame":{"id":4,"result":{}}}
 {"_dir":"server->client","frame":{"method":"turn/completed","params":{"threadId":"synthetic-command","turn":{"id":"turn-command","items":[],"status":"interrupted"}}}}
