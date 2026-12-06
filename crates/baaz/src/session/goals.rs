@@ -674,8 +674,7 @@ impl SessionRuntime {
     /// The provider's goal paused. A provider that holds no goal to pause
     /// refuses (F-119: Muse's `missing_goal` after a relaunch lost its
     /// `goal/set`): the pill says so rather than a plain "Paused", and
-    /// Resume sets the goal again (a goal the provider does not hold
-    /// paused is set, never resumed: `provider_muse::translate`).
+    /// Resume sets the goal again because the provider no longer holds it.
     fn send_pause_command(&mut self, objective: String, cx: &mut Context<Self>) {
         let command = provider::Command::SetGoal { request_id: provider::new_request_id(), session_id: self.session_id.clone(), objective: Some(objective), paused: true };
         self.provider_send(command, cx, |this, result, cx| {

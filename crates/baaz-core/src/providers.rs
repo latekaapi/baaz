@@ -520,6 +520,11 @@ impl Registry {
         }
     }
 
+    /// Transcript roots owned by this app, as declared by the adapters.
+    pub fn managed_transcript_homes(&self, state_dir: &std::path::Path) -> Vec<PathBuf> {
+        self.providers.iter().flat_map(|factory| factory.homes(state_dir, None)).collect()
+    }
+
     /// A spawning window registry with `open` registered in front of every
     /// adapter: a test's stand-in.
     #[cfg(any(test, feature = "test-support"))]

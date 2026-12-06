@@ -61,8 +61,6 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         ProviderTrait::SharedChild,
         ProviderTrait::LocalScriptedDraft,
         ProviderTrait::RoutesModelVendor,
-        ProviderTrait::SideSessionCompletions,
-        ProviderTrait::CatalogEfforts,
         ProviderTrait::ManagedSkills,
         ProviderTrait::AddedMcp,
         ProviderTrait::ForkAtTurn,
@@ -77,6 +75,10 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         ProviderTrait::GoalQueuesMessages,
     ],
     capabilities: |version| crate::capabilities_for_version(version.unwrap_or(crate::MUSE_MCP_VERSION_FLOOR)),
+    model_menu: provider::registry::ModelMenu {
+        effort: provider::registry::EffortFallback::All(&["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]),
+        ..provider::registry::ModelMenu::EXACT
+    },
     command_env: None,
 };
 

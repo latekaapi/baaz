@@ -219,13 +219,16 @@ impl SessionRuntime {
 pub(crate) mod bench_support {
     use std::path::{Path, PathBuf};
 
+    // The cache benchmark replays saved Muse wire captures.
+    use provider_muse::replay::Folder;
+
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp").join(name)
     }
 
     /// The whole capture as the neutral events a lane would deliver.
-    pub(crate) fn capture_events(name: &str) -> (provider_muse::replay::Folder, Vec<provider::ProviderEvent>) {
-        let mut folder = provider_muse::replay::Folder::new();
+    pub(crate) fn capture_events(name: &str) -> (Folder, Vec<provider::ProviderEvent>) {
+        let mut folder = Folder::new();
         let text = std::fs::read_to_string(fixture(name)).expect("capture is readable");
         let events = text.lines().filter_map(|line| line.strip_prefix("<-- ")).flat_map(|body| folder.fold_line(body)).collect();
         (folder, events)
@@ -240,7 +243,7 @@ pub(crate) mod bench_support {
 
     /// `lines` as a new turn `n` (every id the fold keys on made unique),
     /// folded on `folder`.
-    pub(crate) fn renamed_turn(folder: &mut provider_muse::replay::Folder, lines: &[String], n: usize) -> Vec<provider::ProviderEvent> {
+    pub(crate) fn renamed_turn(folder: &mut Folder, lines: &[String], n: usize) -> Vec<provider::ProviderEvent> {
         lines
             .iter()
             .enumerate()

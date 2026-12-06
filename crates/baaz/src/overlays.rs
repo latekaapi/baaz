@@ -941,29 +941,6 @@ pub fn effort_row_id(effort: Option<ReasoningEffort>) -> String {
     effort.map(|e| format!("{e:?}")).unwrap_or_else(|| "default".to_owned())
 }
 
-/// The full closed enum as a menu — what the muse lane offers when the
-/// host names no tiers for the model (pre-1.4.9, or `"unknown"`): MSP
-/// accepts every tier including the `max` tier muse 1.1.1 added between
-/// `xhigh` and `ultra`. Other lanes never read this; they derive
-/// their list from their own catalog (Codex, per model) or offer no
-/// control at all (Claude Code, with its reason).
-pub fn muse_efforts() -> Vec<EffortOption> {
-    [
-        None,
-        Some(ReasoningEffort::None),
-        Some(ReasoningEffort::Minimal),
-        Some(ReasoningEffort::Low),
-        Some(ReasoningEffort::Medium),
-        Some(ReasoningEffort::High),
-        Some(ReasoningEffort::Xhigh),
-        Some(ReasoningEffort::Max),
-        Some(ReasoningEffort::Ultra),
-    ]
-    .into_iter()
-    .map(|effort| EffortOption { effort, detail: effort_detail(effort).to_owned() })
-    .collect()
-}
-
 /// The label for an effort slot; `None` is "Default", which omits the field.
 pub fn effort_label(effort: Option<ReasoningEffort>) -> &'static str {
     match effort {

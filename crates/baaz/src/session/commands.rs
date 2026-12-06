@@ -1064,51 +1064,36 @@ impl SessionRuntime {
             return;
         }
         let current = self.model_id();
-        if self.provider_kind() == ProviderId::Codex {
-            self.codex_efforts = rows
-                .iter()
-                .map(|row| {
-                    (
-                        row.id.clone(),
-                        row.efforts
-                            .iter()
-                            .map(|level| provider_codex::child::SupportedEffort {
-                                id: level.clone(),
-                                description: None,
-                            })
-                            .collect(),
-                    )
-                })
-                .collect();
-        } else if self.provider_kind() == ProviderId::ClaudeCode
-            && rows.iter().any(|row| !row.efforts.is_empty())
-        {
-            // A fold that names no levels anywhere is the supplied offline
-            // fallback, not the child's answer: it leaves the map alone so
-            // the menu keeps offering only Default until the levels land.
-            self.claude_efforts =
-                rows.iter().map(|row| (row.id.clone(), row.efforts.clone())).collect();
+        use provider::registry::EffortFallback;
+        let policy = self.provider_kind().descriptor().model_menu.effort;
+        let detailed_rows = matches!(policy, EffortFallback::All(_));
+        let replace_efforts = match policy {
+            EffortFallback::All(_) => false,
+            EffortFallback::Union { .. } => true,
+            // Offline aliases have no effort data.
+            EffortFallback::Intersection(_) => rows.iter().any(|row| !row.efforts.is_empty()),
+        };
+        if replace_efforts {
+            self.catalog_efforts = rows.iter().map(|row| (row.id.clone(), row.efforts.clone())).collect();
         }
         self.mode_limits = rows
             .iter()
             .filter(|row| !row.unavailable_modes.is_empty())
             .map(|row| (row.id.clone(), row.unavailable_modes.clone()))
             .collect();
-        let muse = self.provider_kind().has(provider::ProviderTrait::CatalogEfforts);
+        let shared_catalog = self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel);
         // docs/90 9.7 (F-101): a model the account was refused stays out.
         let refused = super::refused_models(self.provider_kind());
         self.models = rows
             .into_iter()
             .filter(|row| !refused.contains(&row.id))
             .map(|row| ModelCatalogEntry {
-                // Muse's own tiers, default and notes ride the row: the
-                // effort menu reads them off it (`muse_effort_options`).
-                efforts: if muse { row.efforts.clone() } else { Vec::new() },
-                default_reasoning_effort: row.default_effort.clone(),
-                effort_notes: row.effort_notes.clone(),
+                efforts: if detailed_rows { row.efforts } else { Vec::new() },
+                default_reasoning_effort: row.default_effort,
+                effort_notes: row.effort_notes,
                 context_limit: None,
                 description: row.description,
-                display_label: if muse { SessionRuntime::muse_row_label(&row.id, &row.label) } else { row.label },
+                display_label: if shared_catalog { SessionRuntime::muse_row_label(&row.id, &row.label) } else { row.label },
                 is_active: row.active,
                 is_default: row.is_default,
                 model_id: row.id,
@@ -1126,10 +1111,7 @@ impl SessionRuntime {
             && current != self.provider_id
             && !self.models.iter().any(|row| row.model_id == current)
         {
-            let label = match self.provider_kind() {
-                ProviderId::ClaudeCode => crate::providers::claude_code_model_label(&current),
-                _ => current.clone(),
-            };
+            let label = self.provider_kind().descriptor().model_menu.label_for(&current);
             self.models.push(ModelCatalogEntry {
                 context_limit: None,
                 description: None,
@@ -1171,10 +1153,7 @@ impl SessionRuntime {
     /// visible instead of unmarking every row.
     pub(super) fn apply_model_selected(&mut self, model_id: &str, cx: &mut Context<Self>) {
         if !self.models.iter().any(|row| row.model_id == model_id) {
-            let label = match self.provider_kind() {
-                ProviderId::ClaudeCode => crate::providers::claude_code_model_label(model_id),
-                _ => model_id.to_owned(),
-            };
+            let label = self.provider_kind().descriptor().model_menu.label_for(model_id);
             self.models.push(ModelCatalogEntry {
                 context_limit: None,
                 description: None,
@@ -1323,36 +1302,21 @@ impl SessionRuntime {
             self.request_provider_models(cx);
             return;
         }
-        match self.provider_kind() {
-            ProviderId::ClaudeCode => {
-                // An opening lane lists Baaz's supplied aliases (below)
-                // until its child lands; the attach asks the child itself.
-                if self.lane_live() {
-                    self.request_provider_models(cx);
-                    return;
-                }
-                let current = self.model_id();
-                let rows = crate::providers::claude_code_catalog(Some(current.as_str()));
-                let provider = self.provider_id.clone();
-                self.apply_model_catalog(rows, &provider, cx);
-            }
-            _ => {
-                if self.lane_live() {
-                    self.request_provider_models(cx);
-                    return;
-                }
-                // The child is still answering its open, and attaching it
-                // asks for the catalog, so an open picker fills then.
-                if self.is_starting() {
-                    self.models_unavailable(Some("Models list once the session has started…".to_owned()), false, cx);
-                    return;
-                }
-                self.models_unavailable(Some(format!(
-                    "{} lists models from its own session child, and this view holds none: \
-                     open the session to list them",
-                    self.provider_kind().label(),
-                )), false, cx);
-            }
+        if self.lane_live() {
+            self.request_provider_models(cx);
+            return;
+        }
+        if self.use_offline_model_catalog(cx) {
+            return;
+        }
+        if self.is_starting() {
+            self.models_unavailable(Some("Models list once the session has started…".to_owned()), false, cx);
+        } else {
+            self.models_unavailable(Some(format!(
+                "{} lists models from its own session child, and this view holds none: \
+                 open the session to list them",
+                self.provider_kind().label(),
+            )), false, cx);
         }
     }
 
@@ -2224,11 +2188,11 @@ mod tests {
                     assert_eq!(view.rt(cx).mode_unavailable(mode), None, "{mode:?} stays available");
                 }
                 assert_eq!(
-                    SessionRuntime::resolve_mode_limits("claude-haiku-4-5-20251001", &view.rt(cx).mode_limits),
+                    view.rt(cx).resolve_mode_limits("claude-haiku-4-5-20251001", &view.rt(cx).mode_limits),
                     vec![PermissionMode::OnRequest],
                     "the resolved id finds Haiku's row"
                 );
-                assert!(SessionRuntime::resolve_mode_limits("claude-sonnet-5", &view.rt(cx).mode_limits).is_empty());
+                assert!(view.rt(cx).resolve_mode_limits("claude-sonnet-5", &view.rt(cx).mode_limits).is_empty());
             });
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_model("sonnet", cx)));
             view.update(cx, |view, cx| {
@@ -2315,6 +2279,7 @@ mod tests {
     #[test]
     fn a_same_family_collision_offers_only_the_shared_levels() {
         let levels = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let menu = ProviderId::ClaudeCode.descriptor().model_menu;
         let efforts: std::collections::HashMap<String, Vec<String>> = [
             ("opus[1m]".to_string(), levels(&["low", "medium", "high", "xhigh", "max"])),
             ("opus-4".to_string(), levels(&["low", "medium", "high"])),
@@ -2324,15 +2289,15 @@ mod tests {
         .collect();
         for _ in 0..16 {
             assert_eq!(
-                SessionRuntime::resolve_claude_row("claude-opus-5[1m]", &efforts),
+                SessionRuntime::matching_effort_levels(menu, "claude-opus-5[1m]", &efforts),
                 Some(levels(&["low", "medium", "high"])),
                 "the shared levels of both opus rows, whatever the map order"
             );
         }
         let one: std::collections::HashMap<String, Vec<String>> =
             [("opus[1m]".to_string(), levels(&["low", "high"]))].into_iter().collect();
-        assert_eq!(SessionRuntime::resolve_claude_row("claude-opus-5[1m]", &one), Some(levels(&["low", "high"])));
-        assert_eq!(SessionRuntime::resolve_claude_row("claude-haiku-4-5", &efforts), None, "no haiku row: no match");
+        assert_eq!(SessionRuntime::matching_effort_levels(menu, "claude-opus-5[1m]", &one), Some(levels(&["low", "high"])));
+        assert_eq!(SessionRuntime::matching_effort_levels(menu, "claude-haiku-4-5", &efforts), None, "no haiku row: no match");
     }
 
     /// H3, claude-code: the session runs `claude-opus-5[1m]` — the

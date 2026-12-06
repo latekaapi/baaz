@@ -6,7 +6,7 @@
 //! first prompt never leaves for Muse's model.
 //!
 //! - A provider whose completions run in a side session
-//!   ([`provider::ProviderTrait::SideSessionCompletions`]; Muse, which has
+//!   ([`provider::ProviderTrait::SharedChild`]; Muse, which has
 //!   no one-shot verb): a hidden side session on its shared child's
 //!   cheapest model ([`provider::SharedChild::complete`]). The app mints and
 //!   records the side id first ([`SideSession`]), so the row stays hidden
@@ -41,7 +41,7 @@ pub const COMPLETE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const CLAUDE_UTILITY_MODEL: &str = "haiku";
 
 /// How long a side-session completion may run (a provider with
-/// [`provider::ProviderTrait::SideSessionCompletions`]). Longer than the
+/// [`provider::ProviderTrait::SharedChild`]). Longer than the
 /// titler's watchdog on purpose: the turn is paid for, so a late answer
 /// still lands.
 pub const SIDE_SESSION_COMPLETE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -91,7 +91,7 @@ pub fn complete(
     if crate::runtime::lanes_scripted() {
         return Err("no completions in an offline, replayed or captured run".into());
     }
-    if provider.has(provider::ProviderTrait::SideSessionCompletions) {
+    if provider.has(provider::ProviderTrait::SharedChild) {
         let side = side.ok_or_else(|| format!("{} is not running", provider.label()))?;
         let shared = side.providers.shared().ok_or_else(|| format!("{} is not running", provider.label()))?;
         let workspace = crate::titles::side_workspace_dir().to_string_lossy().into_owned();

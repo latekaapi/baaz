@@ -461,15 +461,11 @@ const REGISTRY: &str = "baaz-core/providers.rs";
 /// What still reaches an adapter crate past the registry, file by file,
 /// each with why. The list may only shrink: a file that stops naming an
 /// adapter must leave it, and a file not listed may not start.
-const WIRE_EXCEPTIONS: [(&str, &str); 14] = [
+const WIRE_EXCEPTIONS: [(&str, &str); 10] = [
     ("app.rs", "the `--bench` replay drives a Muse-format capture event by event (provider_muse::replay)"),
     ("bench.rs", "the bench drives a Muse-format capture"),
     ("perf_turn.rs", "the perf budget folds a Muse-format capture"),
-    ("session/runtime.rs", "the capture folder and Codex's per-model effort table (5.5 declares efforts)"),
-    ("session/composer.rs", "Claude Code's effort levels and model-id normalising (5.5 declares efforts)"),
-    ("session/commands.rs", "Claude Code's and Codex's effort tables (5.5 declares efforts)"),
     ("settings_providers.rs", "Codex's device-code sign-in drives its child from the app"),
-    ("app/sessions/provider_open.rs", "the transcript Trash reads each CLI home"),
     ("baaz-core/import.rs", "the import scan reads each CLI's stored transcripts"),
     ("baaz-core/transcripts/files.rs", "the store finds each CLI's stored transcripts"),
     ("baaz-core/provider_status.rs", "the install and sign-in probes (not yet a factory method)"),

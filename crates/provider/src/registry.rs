@@ -81,6 +81,8 @@ pub struct ProviderDescriptor {
     pub utility_models: &'static [(&'static str, &'static str)],
     /// The approval modes it runs, in picker order, in its own words.
     pub modes: &'static [ModeDescriptor],
+    /// How the composer presents model and effort choices.
+    pub model_menu: ModelMenu,
     /// Its plan mode, if it has one: what the one Plan toggle turns on
     /// (docs/82 5.5). [`PlanMode::None`] leaves the toggle absent.
     pub plan: PlanMode,
@@ -219,6 +221,99 @@ pub struct ConfiguredMcp {
     pub plugin: bool,
 }
 
+/// The composer behavior an adapter declares for its model catalog.
+#[derive(Clone, Copy, Debug)]
+pub struct ModelMenu {
+    /// Reasoning levels to offer when a model names no catalog row.
+    pub effort: EffortFallback,
+    /// Normalizes resolved model IDs when the catalog uses aliases.
+    pub normalize_id: Option<fn(&str) -> String>,
+    /// The provider's own name for a model selected by default.
+    pub default_id: Option<&'static str>,
+    /// What the chip shows when it has no effective model.
+    pub default_label: Option<&'static str>,
+    /// The model the person's setup names before a session has a pick.
+    pub configured_model: Option<fn(Option<&Path>) -> Option<String>>,
+    /// A display label for an id the catalog has no label for.
+    pub label: Option<fn(&str) -> String>,
+    /// Selectable aliases available before the first catalog reply.
+    pub offline_catalog: Option<fn(Option<&str>) -> Vec<crate::ModelSummary>>,
+    /// An arbitrary model id can be sent before a catalog lists it.
+    pub accepts_unlisted: bool,
+    /// The CLI catalog can omit newer models it still runs. The picker
+    /// explains the mismatch, and agents see only the CLI's catalog rows.
+    pub warns_about_unlisted: bool,
+    /// The report is for the session model when it passes this predicate.
+    pub session_model_report: Option<fn(&str, Option<&str>) -> bool>,
+}
+
+impl ModelMenu {
+    /// A per-session catalog with exact ids and no offline aliases.
+    pub const EXACT: Self = Self {
+        effort: EffortFallback::Union {
+            order: &["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+            before_catalog: &["low", "medium", "high", "xhigh"],
+        },
+        normalize_id: None,
+        default_id: None,
+        default_label: None,
+        configured_model: None,
+        label: None,
+        offline_catalog: None,
+        accepts_unlisted: false,
+        warns_about_unlisted: false,
+        session_model_report: None,
+    };
+
+    /// The catalog-independent display label for an effective model id.
+    pub fn label_for(self, model: &str) -> String {
+        self.label.map_or_else(|| model.to_owned(), |label| label(model))
+    }
+
+    /// The exact catalog row wins. Otherwise compare normalized ids, then
+    /// families, returning every match at the first level that has any.
+    pub fn matching_rows<'a, T>(
+        self,
+        model: &str,
+        rows: &'a std::collections::HashMap<String, Vec<T>>,
+    ) -> Vec<&'a [T]> {
+        if let Some(row) = rows.get(model) {
+            return vec![row];
+        }
+        let Some(normalize) = self.normalize_id else { return Vec::new() };
+        let target = normalize(model);
+        let mut exact = Vec::new();
+        let mut family = Vec::new();
+        for (id, values) in rows {
+            let id = normalize(id);
+            if id == target {
+                exact.push(values.as_slice());
+            } else if id.split('-').next() == target.split('-').next() {
+                family.push(values.as_slice());
+            }
+        }
+        if exact.is_empty() { family } else { exact }
+    }
+}
+
+/// Which levels a provider lets a session try without an exact catalog row.
+#[derive(Clone, Copy, Debug)]
+pub enum EffortFallback {
+    /// All levels the wire can spell, including when an old catalog gives
+    /// a model no levels. Rows that name levels may include detail text.
+    All(&'static [&'static str]),
+    /// Levels supported by at least one catalog model.
+    Union {
+        /// Budget order of the selectable levels.
+        order: &'static [&'static str],
+        /// Levels to offer while the catalog is still empty.
+        before_catalog: &'static [&'static str],
+    },
+    /// Levels shared by every model that reports any. Before a catalog
+    /// folds, only Default is available.
+    Intersection(&'static [&'static str]),
+}
+
 /// One approval mode as the adapter runs it: the neutral mode it maps to,
 /// and what the mode actually enforces on this provider, in its words.
 #[derive(Debug)]
@@ -332,11 +427,6 @@ pub enum ProviderTrait {
     /// The open names the model vendor its requests route to and carries
     /// the approval mode only when one was picked.
     RoutesModelVendor,
-    /// Utility completions run as a hidden side session on its shared
-    /// connection, never through a one-shot CLI.
-    SideSessionCompletions,
-    /// Its catalog rows carry its own effort tiers, default and notes.
-    CatalogEfforts,
     /// The Skills page manages its skills: they load into its sessions, and
     /// it writes a new one from a prompt (a `/create-skill` command).
     ManagedSkills,
@@ -658,6 +748,7 @@ mod tests {
         modes: &protocol_modes("Reads only; everything else is refused.", None),
         plan: crate::PlanMode::None,
         routes: &["plain-route"],
+        model_menu: ModelMenu::EXACT,
         traits: &[ProviderTrait::ModelsLimitModes],
         capabilities: |_| {
             use crate::ProviderAdapter as _;

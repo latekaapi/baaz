@@ -27,6 +27,13 @@
 
 use super::*;
 
+// Unit tests inject saved Muse wire frames into a neutral session lane.
+#[cfg(test)]
+#[cfg(feature = "probe")]
+mod test_replay {
+    pub(super) use provider_muse::replay::Folder;
+}
+
 /// One message steered into a turn, not read by the provider yet.
 pub(super) struct UnreadSteer {
     /// The command it went out on.
@@ -68,7 +75,7 @@ pub struct SessionRuntime {
     /// Tests: the wire translation [`Self::apply`] folds raw events through.
     #[cfg(feature = "probe")]
     #[cfg(test)]
-    pub(super) test_wire: provider_muse::replay::Folder,
+    pub(super) test_wire: test_replay::Folder,
     /// A `--replay` session: the transcript is a file, and every command is
     /// refused rather than quietly dropped.
     pub(super) replay: bool,
@@ -290,27 +297,18 @@ pub struct SessionRuntime {
     /// The newest muse mode pick made while another was on the wire —
     /// latest wins, an earlier waiting pick is dropped.
     pub(super) mode_pick_queued: Option<PermissionMode>,
-    /// The model the person's own setup names for a Claude Code session with
-    /// no pick, resolved once: it reads up to three files, and the composer
-    /// asks for it on every frame ([`Self::chip_model_id`]).
-    pub(super) claude_named_model: std::cell::OnceCell<Option<String>>,
+    /// The model the provider's own settings name before a pick, cached
+    /// so the composer can read it without revisiting those files.
+    pub(super) configured_model: std::cell::OnceCell<Option<String>>,
     /// The last model a finished turn reported on the provider lane, in
     /// arrival order: replayed history's footers land here first, so a
     /// reopened session's chip names the session's model instead of the
     /// provider. A later pick (see [`SessionRuntime::pending_model`]) or a
     /// live catalog row still wins; the muse lane never sets this.
     pub(super) history_model: Option<String>,
-    /// The Codex catalog's per-model reasoning levels, folded from the
-    /// neutral catalog: model id → its `supportedReasoningEfforts`, in
-    /// provider order. A snapshot like [`SessionRuntime::models`], keyed because
-    /// the effort menu follows the *selected* model, not the provider.
-    pub(super) codex_efforts: HashMap<String, Vec<provider_codex::child::SupportedEffort>>,
-    /// The Claude Code catalog's per-model effort levels, folded from the
-    /// `initialize` answer's `models[]`: catalog `value` → its
-    /// `supportedEffortLevels`. A snapshot like [`SessionRuntime::codex_efforts`];
-    /// a row that names no levels (Haiku) maps to an empty list, which the
-    /// effort menu explains instead of listing the launch flag's levels.
-    pub(super) claude_efforts: HashMap<String, Vec<String>>,
+    /// The provider's advertised reasoning levels, keyed by catalog model
+    /// id. Empty rows distinguish a catalog model from an off-catalog pick.
+    pub(super) catalog_efforts: HashMap<String, Vec<String>>,
     /// The approval modes each catalog model cannot run in, folded from
     /// the neutral catalog's `unavailable_modes` (Claude Code: Auto on a
     /// row without `supportsAutoMode`). Model id → its limits; a model
@@ -566,7 +564,7 @@ impl SessionRuntime {
             read_only: false,
             #[cfg(feature = "probe")]
             #[cfg(test)]
-            test_wire: provider_muse::replay::Folder::new(),
+            test_wire: test_replay::Folder::new(),
             session_id,
             replay: false,
             provider_id,
@@ -633,10 +631,9 @@ impl SessionRuntime {
             pending_model: None,
             mode_pick_in_flight: false,
             mode_pick_queued: None,
-            claude_named_model: std::cell::OnceCell::new(),
+            configured_model: std::cell::OnceCell::new(),
             history_model: None,
-            codex_efforts: HashMap::new(),
-            claude_efforts: HashMap::new(),
+            catalog_efforts: HashMap::new(),
             mode_limits: HashMap::new(),
             effort: None,
             plan: false,

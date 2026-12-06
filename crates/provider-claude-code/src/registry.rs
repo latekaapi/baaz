@@ -47,6 +47,21 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     routes: &[],
     traits: &[ProviderTrait::ModelsLimitModes, ProviderTrait::GoalSlashCommand, ProviderTrait::ForkAtTurn, ProviderTrait::ForkAfterLastCompaction, ProviderTrait::ForkIntoFolder, ProviderTrait::AddedMcp],
     capabilities: |_| crate::caps::capabilities(),
+    model_menu: provider::registry::ModelMenu {
+        effort: provider::registry::EffortFallback::Intersection(&crate::argv::CLAUDE_EFFORT_LEVELS),
+        normalize_id: Some(crate::frame::normalize_model_id),
+        default_id: Some("default"),
+        default_label: Some(crate::model_menu::CLAUDE_CODE_DEFAULT_LABEL),
+        configured_model: Some(crate::model_menu::claude_code_named_model),
+        label: Some(crate::model_menu::claude_code_model_label),
+        offline_catalog: Some(crate::model_menu::claude_code_catalog),
+        accepts_unlisted: true,
+        session_model_report: Some(|model, pick| {
+            crate::model_menu::claude_code_is_model_id(model)
+                && !crate::model_menu::claude_code_is_subcall_report(model, pick)
+        }),
+        ..provider::registry::ModelMenu::EXACT
+    },
     command_env: None,
 };
 

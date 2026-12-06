@@ -7,7 +7,8 @@
 //! their own files.
 
 use super::*;
-use crate::overlays::{EffortOption, EffortOptions, effort_detail, effort_label, muse_efforts};
+use provider::registry::{EffortFallback, ModelMenu};
+use crate::overlays::{EffortOption, EffortOptions, effort_detail, effort_label};
 
 impl SessionView {
     // ------------------------------------------------------------ the menus
@@ -326,172 +327,122 @@ impl SessionRuntime {
         self.models.iter().position(|m| m.model_id == id)
     }
 
-    /// The effort menu's answer for this session: the current provider's
-    /// levels for the currently selected model, or the typed reason there
-    /// is no control. muse reads the selected row's own tiers (1.4.9's
-    /// `variants`, with its described tiers' text), falling back to the
-    /// whole closed enum when the host sends none; Codex
-    /// reads the selected model's `supportedReasoningEfforts` with the
-    /// provider's own descriptions (or the catalog's union with a note when
-    /// the model names no row); Claude Code reads the selected value's own
-    /// `supportedEffortLevels`, offering only `Default` with a note before
-    /// any catalog folds. Nothing here is a constant shared across
-    /// providers: changing the model re-derives the list, so the chooser
-    /// follows the selection.
+    /// The effort options for the selected model, with the provider's
+    /// fallback policy when a model has no catalog entry.
     pub(super) fn effort_options(&self) -> EffortOptions {
-        // A catalog that carries its own tiers is read off the row; the
-        // others from their CLI's own effort source (5.5 moves these into
-        // the adapters' declarations).
-        if self.provider_kind().has(provider::ProviderTrait::CatalogEfforts) {
-            return self.muse_effort_options();
+        let provider = self.provider_kind();
+        let menu = provider.descriptor().model_menu;
+        let policy = menu.effort;
+        let detailed = matches!(policy, EffortFallback::All(_));
+        let intersection = matches!(policy, EffortFallback::Intersection(_));
+        let current = if detailed {
+            Some(self.model_id())
+        } else {
+            self.models.iter().find(|row| row.is_active).map(|row| row.model_id.clone())
+                .or_else(|| self.pending_model.clone())
+        };
+        let model = current.as_deref().unwrap_or("this model");
+        let row = detailed.then(|| self.models.iter().find(|row| row.model_id == model)).flatten();
+        let levels = if detailed {
+            row.and_then(ModelCatalogEntry::effort_tiers)
+        } else {
+            current.as_deref().and_then(|model| self.catalog_efforts.get(model))
+                .map(|levels| levels.iter().map(String::as_str).collect())
+        };
+        let resolved = current.as_deref().filter(|_| intersection && levels.is_none())
+            .and_then(|id| Self::matching_effort_levels(menu, id, &self.catalog_efforts));
+        let (levels, note, matched) = match (levels, resolved.as_deref()) {
+            (Some(levels), _) => (levels, None, true),
+            (None, Some(levels)) => (levels.iter().map(String::as_str).collect(), None, true),
+            (None, None) => {
+                let catalog = &self.catalog_efforts;
+                let label = provider.label();
+                let off_catalog = || format!("Not in {label}'s model list — {label} validates the level");
+                match policy {
+                    EffortFallback::All(levels) => (levels.to_vec(), None, false),
+                    EffortFallback::Union { order, before_catalog } => {
+                        if current.is_none() {
+                            return EffortOptions::Unavailable(
+                                "No model is selected, so there is no catalog row to read reasoning levels from.".to_owned(),
+                            );
+                        }
+                        let levels = if catalog.is_empty() {
+                            before_catalog.to_vec()
+                        } else {
+                            order.iter().copied().filter(|level| {
+                                catalog.values().any(|row| row.iter().any(|id| id.as_str() == *level))
+                            }).collect()
+                        };
+                        (levels, Some(off_catalog()), false)
+                    }
+                    EffortFallback::Intersection(order) if !catalog.is_empty() => {
+                        let values = catalog.values().map(Vec::as_slice).collect::<Vec<_>>();
+                        (Self::intersect_effort_levels(order, &values), Some(off_catalog()), false)
+                    }
+                    EffortFallback::Intersection(_) => {
+                        (Vec::new(), Some("Levels load when the session starts".to_owned()), false)
+                    }
+                }
+            }
+        };
+        let has_levels = !levels.is_empty();
+        let row = row.filter(|_| matched);
+        let default = row.and_then(|row| row.default_reasoning_effort.as_deref())
+            .and_then(crate::projects::parse_effort)
+            .map_or_else(|| effort_detail(None).to_owned(), |level| {
+                format!("The model's default: {}.", effort_label(Some(level)))
+            });
+        let mut options = vec![EffortOption { effort: None, detail: default }];
+        for id in levels {
+            let Some(effort) = crate::projects::parse_effort(id) else { continue };
+            if intersection && options.iter().any(|option| option.effort == Some(effort)) {
+                continue;
+            }
+            let detail = row.and_then(|row| row.effort_description(id))
+                .unwrap_or_else(|| effort_detail(Some(effort))).to_owned();
+            options.push(EffortOption { effort: Some(effort), detail });
         }
-        match self.provider_kind() {
-            ProviderId::ClaudeCode => self.claude_code_efforts(),
-            _ => self.codex_effort_options(),
-        }
-    }
-
-    /// The muse arm of [`SessionRuntime::effort_options`]: the selected
-    /// catalog row's tiers, `Default` first and described as the row's
-    /// `defaultReasoningEffort` when it names one. A row with no tiers (an
-    /// older host, `"unknown"`, or no row at all) offers the whole closed
-    /// enum as before — MSP validates the tier. A tier the closed enum
-    /// cannot spell is skipped, never fabricated.
-    fn muse_effort_options(&self) -> EffortOptions {
-        let current = self.model_id();
-        let Some(row) = self.models.iter().find(|row| row.model_id == current) else {
-            return EffortOptions::Available(muse_efforts());
-        };
-        let Some(tiers) = row.effort_tiers() else {
-            return EffortOptions::Available(muse_efforts());
-        };
-        let default_detail = match row.default_reasoning_effort.as_deref().and_then(crate::projects::parse_effort) {
-            Some(level) => format!("The model's default: {}.", effort_label(Some(level))),
-            None => effort_detail(None).to_owned(),
-        };
-        let mut options = vec![EffortOption { effort: None, detail: default_detail }];
-        options.extend(tiers.into_iter().filter_map(|tier| {
-            let effort = crate::projects::parse_effort(tier)?;
-            Some(EffortOption {
-                effort: Some(effort),
-                detail: row
-                    .effort_description(tier)
-                    .map_or_else(|| effort_detail(Some(effort)).to_owned(), str::to_owned),
-            })
-        }));
-        if options.len() == 1 {
-            return EffortOptions::Unavailable(format!("{current} accepts no reasoning levels."));
-        }
-        EffortOptions::Available(options)
-    }
-
-    /// The model the effort options read: the session's active (or
-    /// pending) one.
-    fn effort_model(&self) -> Option<&str> {
-        self.models.iter().find(|m| m.is_active).map(|m| m.model_id.as_str()).or(self.pending_model.as_deref())
-    }
-
-    /// The muted note the effort menu shows when the session's model names
-    /// no catalog row. On Codex the levels are the catalog's union, offered
-    /// so the person can steer, and the server validates the pick per turn;
-    /// on Claude Code a model no row matches, even after normalising, still
-    /// offers the levels every row supports (the intersection). Either way
-    /// the note says whose validation the levels carry, by the provider's
-    /// own label (rule 14).
-    fn off_catalog_note(provider: ProviderId) -> String {
-        let label = provider.label();
-        format!("Not in {label}'s model list — {label} validates the level")
-    }
-
-    /// What the Claude Code effort menu says before any catalog folds: the
-    /// picker component has no disabled row, so the menu offers only
-    /// `Default`, and this note rides its detail line saying when the
-    /// levels arrive. The `--effort` launch flag's levels
-    /// (`argv::CLAUDE_EFFORT_LEVELS`) stay argv validation only — never a
-    /// menu offered as if the model validated them.
-    const CLAUDE_PRE_CATALOG_NOTE: &str =
-        "Levels load when the session starts";
-
-    /// The level order a union follows: the closed enum's own spellings,
-    /// least to most budget. A catalog id outside this list fails
-    /// `parse_effort` at option build and is skipped, never fabricated.
-    const CODEX_LEVEL_ORDER: [&str; 8] =
-        ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-
-    /// Levels offered when no catalog folded at all: the middle of the
-    /// range, the same default the owner's config names.
-    const CODEX_EMPTY_CATALOG_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
-
-    /// The Codex arm of [`SessionRuntime::effort_options`]: the selected
-    /// model's levels out of the folded catalog, `Default` first. A level
-    /// the closed enum cannot spell is skipped, never fabricated; a model
-    /// with no row still offers the catalog's union with the muted note
-    /// (the level rides `turn/start` and the server validates it — a
-    /// rejection banners, never silences); a model whose row names no
-    /// levels explains itself instead of opening an empty menu.
-    fn codex_effort_options(&self) -> EffortOptions {
-        let current = self.effort_model();
-        let Some(model) = current else {
-            return EffortOptions::Unavailable(
-                "No model is selected, so there is no catalog row to read reasoning levels from."
-                    .to_owned(),
-            );
-        };
-        let Some(levels) = self.codex_efforts.get(model) else {
-            let union = Self::codex_union_levels(&self.codex_efforts);
-            let mut options =
-                vec![EffortOption { effort: None, detail: effort_detail(None).to_owned() }];
-            options.extend(union.into_iter().filter_map(|id| {
-                let effort = crate::projects::parse_effort(&id)?;
-                Some(EffortOption {
-                    effort: Some(effort),
-                    detail: effort_detail(Some(effort)).to_owned(),
-                })
-            }));
-            return EffortOptions::AvailableWithNote {
-                options,
-                note: Self::off_catalog_note(ProviderId::Codex),
+        let no_levels = if intersection { !has_levels } else { options.len() == 1 };
+        if matched && no_levels {
+            let suffix = match policy {
+                EffortFallback::All(_) => "accepts no reasoning levels.",
+                EffortFallback::Union { .. } => "advertises no reasoning levels in its catalog row.",
+                EffortFallback::Intersection(_) => "offers no reasoning levels, so there is no effort to set.",
             };
-        };
-        let mut options = vec![EffortOption { effort: None, detail: effort_detail(None).to_owned() }];
-        options.extend(levels.iter().filter_map(|level| {
-            let effort = crate::projects::parse_effort(&level.id)?;
-            Some(EffortOption {
-                effort: Some(effort),
-                detail: level
-                    .description
-                    .clone()
-                    .unwrap_or_else(|| effort_detail(Some(effort)).to_owned()),
-            })
-        }));
-        if options.len() == 1 {
-            return EffortOptions::Unavailable(format!(
-                "{model} advertises no reasoning levels in its catalog row."
-            ));
+            return EffortOptions::Unavailable(format!("{model} {suffix}"));
         }
-        EffortOptions::Available(options)
+        match note {
+            Some(note) => EffortOptions::AvailableWithNote { options, note },
+            None => EffortOptions::Available(options),
+        }
     }
 
-    /// The union of level ids every catalog row reports, in
-    /// [`Self::CODEX_LEVEL_ORDER`] — or the middle-of-the-range fallback
-    /// when no catalog folded at all.
-    fn codex_union_levels(
-        efforts: &std::collections::HashMap<String, Vec<provider_codex::child::SupportedEffort>>,
-    ) -> Vec<String> {
-        if efforts.is_empty() {
-            return Self::CODEX_EMPTY_CATALOG_LEVELS.into_iter().map(str::to_owned).collect();
-        }
-        let mut union: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        for levels in efforts.values() {
-            for level in levels {
-                union.insert(level.id.as_str());
+    pub(super) fn matching_effort_levels(
+        menu: ModelMenu,
+        model: &str,
+        efforts: &HashMap<String, Vec<String>>,
+    ) -> Option<Vec<String>> {
+        match menu.matching_rows(model, efforts).as_slice() {
+            [] => None,
+            [row] => Some(row.to_vec()),
+            rows => {
+                let EffortFallback::Intersection(order) = menu.effort else { return None };
+                Some(Self::intersect_effort_levels(order, rows).into_iter().map(str::to_owned).collect())
             }
         }
-        Self::CODEX_LEVEL_ORDER
-            .into_iter()
-            .filter(|level| union.contains(level))
-            .map(str::to_owned)
-            .collect()
+    }
+
+    fn intersect_effort_levels(
+        order: &'static [&'static str],
+        rows: &[&[String]],
+    ) -> Vec<&'static str> {
+        let mut rows = rows.iter().filter(|row| !row.is_empty()).peekable();
+        if rows.peek().is_none() {
+            return Vec::new();
+        }
+        order.iter().copied().filter(|level| {
+            rows.clone().all(|row| row.iter().any(|id| id.as_str() == *level))
+        }).collect()
     }
 }
 
@@ -559,135 +510,6 @@ impl SessionView {
         if let Some(next) = next {
             self.runtime.update(cx, |rt, cx| rt.set_effort(Some(levels[next]), cx));
         }
-    }
-}
-
-impl SessionRuntime {
-    /// The Claude Code arm of [`SessionRuntime::effort_options`]: the selected
-    /// catalog value's own `supportedEffortLevels`, `Default` first. A row
-    /// that names no levels (Haiku, or `supportsEffort: false`) explains
-    /// itself instead of listing levels; a resolved full id the menu never
-    /// lists (the chip reads "Opus 5 · 1M" after a turn) first resolves to
-    /// its catalog row by normalised id, and only a model no row matches
-    /// offers the levels every row supports (the intersection); with no
-    /// catalog folded yet the menu offers only `Default` with the note
-    /// saying the levels load when the session starts. A level the closed
-    /// enum cannot spell is skipped, never fabricated.
-    fn claude_code_efforts(&self) -> EffortOptions {
-        if self.claude_efforts.is_empty() {
-            return EffortOptions::AvailableWithNote {
-                options: vec![EffortOption {
-                    effort: None,
-                    detail: effort_detail(None).to_owned(),
-                }],
-                note: Self::CLAUDE_PRE_CATALOG_NOTE.to_owned(),
-            };
-        }
-        let current = self.effort_model();
-        if let Some(levels) = current.and_then(|model| self.claude_efforts.get(model)) {
-            return Self::claude_row_options(current.unwrap_or("this model"), levels);
-        }
-        if let Some(model) = current {
-            if let Some(levels) = Self::resolve_claude_row(model, &self.claude_efforts) {
-                return Self::claude_row_options(model, &levels);
-            }
-        }
-        EffortOptions::AvailableWithNote {
-            options: Self::claude_level_options(&Self::claude_intersection_levels(&self.claude_efforts)),
-            note: Self::off_catalog_note(ProviderId::ClaudeCode),
-        }
-    }
-
-    /// One Claude Code catalog row as a menu: its own levels, or the
-    /// no-levels reason when the row names none.
-    fn claude_row_options(model: &str, levels: &[String]) -> EffortOptions {
-        if levels.is_empty() {
-            return EffortOptions::Unavailable(format!(
-                "{model} offers no reasoning levels, so there is no effort to set."
-            ));
-        }
-        EffortOptions::Available(Self::claude_level_options(levels))
-    }
-
-    /// Resolve an off-catalog Claude Code model id to catalog levels: both
-    /// sides normalize through `provider_claude_code::frame::normalize_model_id`
-    /// (case, `[...]` context, `-YYYYMMDD` date, leading `claude-`). Rows that
-    /// normalize to the same id win; failing that, rows of the same family
-    /// (the first `-` segment), so a resolved `claude-opus-5[1m]` finds the
-    /// `opus[1m]` row. When several rows match, only the levels every one of
-    /// them supports are offered — never one picked by map order, which two
-    /// same-family models (`opus`, `opus-4`) would make a coin toss.
-    pub(super) fn resolve_claude_row(
-        model: &str,
-        efforts: &std::collections::HashMap<String, Vec<String>>,
-    ) -> Option<Vec<String>> {
-        use provider_claude_code::frame::normalize_model_id;
-        let want = normalize_model_id(model);
-        let family = |id: &str| id.split('-').next().unwrap_or(id).to_owned();
-        let pick = |matches: std::collections::HashMap<String, Vec<String>>| match matches.len() {
-            0 => None,
-            1 => matches.into_values().next(),
-            _ => Some(Self::claude_intersection_levels(&matches)),
-        };
-        let exact: std::collections::HashMap<String, Vec<String>> = efforts
-            .iter()
-            .filter(|(key, _)| normalize_model_id(key) == want)
-            .map(|(key, levels)| (key.clone(), levels.clone()))
-            .collect();
-        pick(exact).or_else(|| {
-            let want_family = family(&want);
-            pick(
-                efforts
-                    .iter()
-                    .filter(|(key, _)| family(&normalize_model_id(key)) == want_family)
-                    .map(|(key, levels)| (key.clone(), levels.clone()))
-                    .collect(),
-            )
-        })
-    }
-
-    /// The levels every catalog row supports, in launch-flag order: rows
-    /// that name no levels offer no control at all, so only rows with
-    /// levels intersect. An empty intersection is `Default` alone — still
-    /// offered with the off-catalog note, never the hardcoded flag list.
-    fn claude_intersection_levels(
-        efforts: &std::collections::HashMap<String, Vec<String>>,
-    ) -> Vec<String> {
-        let mut sets: Vec<std::collections::HashSet<&str>> = efforts
-            .values()
-            .filter(|levels| !levels.is_empty())
-            .map(|levels| levels.iter().map(String::as_str).collect())
-            .collect();
-        let Some(first) = sets.pop() else { return Vec::new() };
-        let shared: std::collections::HashSet<&str> =
-            sets.into_iter().fold(first, |acc, set| acc.intersection(&set).copied().collect());
-        provider_claude_code::argv::CLAUDE_EFFORT_LEVELS
-            .into_iter()
-            .filter(|level| shared.contains(level))
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// One effort menu from catalog level ids, `Default` first, with the
-    /// static detail lines (the catalog names levels, not descriptions).
-    fn claude_level_options(levels: &[String]) -> Vec<EffortOption> {
-        let mut options =
-            vec![EffortOption { effort: None, detail: effort_detail(None).to_owned() }];
-        // The catalog answers in budget order already; keep it, skipping
-        // what the closed enum cannot spell.
-        for level in levels {
-            if let Some(effort) = crate::projects::parse_effort(level) {
-                // `Default` is the menu's first row, never a level row.
-                if options.iter().any(|option| option.effort == Some(effort)) {
-                    continue;
-                }
-                options.push(EffortOption {
-                    effort: Some(effort),
-                    detail: effort_detail(Some(effort)).to_owned(),
-                });
-            }
-        }
-        options
     }
 }
 
@@ -772,63 +594,40 @@ impl SessionRuntime {
         // `initialize` has not answered): Claude Code's supplied list
         // speaks for it, so a remembered Haiku never stands in Auto.
         let supplied;
-        let limits = if self.mode_limits.is_empty() && self.provider_kind() == ProviderId::ClaudeCode {
-            supplied = crate::providers::claude_code_mode_limits();
+        let offline = self.provider_kind().descriptor().model_menu.offline_catalog;
+        let limits = if let Some(catalog) = offline.filter(|_| self.mode_limits.is_empty()) {
+            supplied = catalog(None).into_iter()
+                .filter(|row| !row.unavailable_modes.is_empty())
+                .map(|row| (row.id, row.unavailable_modes))
+                .collect();
             &supplied
         } else {
             &self.mode_limits
         };
-        if model.is_empty() || !Self::resolve_mode_limits(&model, limits).contains(&mode) {
+        if model.is_empty() || !self.resolve_mode_limits(&model, limits).contains(&mode) {
             return None;
         }
         Some(format!("Not available for {}", self.model_label_for(&model)))
     }
 
-    /// `model`'s human name: its catalog row's label, else Claude Code's
-    /// humanised id, else the id itself.
+    /// A model's display name, from the catalog or the provider's fallback.
     pub(super) fn model_label_for(&self, model: &str) -> String {
-        match self.models.iter().find(|row| row.model_id == model) {
-            Some(row) => row.display_label.clone(),
-            None if self.provider_kind() == ProviderId::ClaudeCode => {
-                crate::providers::claude_code_model_label(model)
-            }
-            None => model.to_owned(),
-        }
+        self.models.iter().find(|row| row.model_id == model).map_or_else(
+            || self.provider_kind().descriptor().model_menu.label_for(model),
+            |row| row.display_label.clone(),
+        )
     }
 
-    /// The modes `model` cannot run in: its own catalog entry, else — the
-    /// stream reports resolved full ids (`claude-haiku-4-5-20251001`)
-    /// while the catalog keys on aliases (`haiku`) — the entries that
-    /// normalize to the same id, failing that the same family, the way
-    /// [`Self::resolve_claude_row`] finds effort levels. With several
-    /// matches only the limits every one shares count, so a limit is
-    /// never claimed from a sibling row.
+    /// When more than one catalog row matches a model, a mode is known
+    /// to be unavailable only when all matching rows rule it out.
     pub(super) fn resolve_mode_limits(
+        &self,
         model: &str,
         limits: &HashMap<String, Vec<PermissionMode>>,
     ) -> Vec<PermissionMode> {
-        use provider_claude_code::frame::normalize_model_id;
-        if let Some(own) = limits.get(model) {
-            return own.clone();
-        }
-        let want = normalize_model_id(model);
-        let family = |id: &str| id.split('-').next().unwrap_or(id).to_owned();
-        let shared = |matches: Vec<&Vec<PermissionMode>>| -> Option<Vec<PermissionMode>> {
-            let (first, rest) = matches.split_first()?;
-            Some(first.iter().copied().filter(|mode| rest.iter().all(|other| other.contains(mode))).collect())
-        };
-        shared(limits.iter().filter(|(key, _)| normalize_model_id(key) == want).map(|(_, modes)| modes).collect())
-            .or_else(|| {
-                let want_family = family(&want);
-                shared(
-                    limits
-                        .iter()
-                        .filter(|(key, _)| family(&normalize_model_id(key)) == want_family)
-                        .map(|(_, modes)| modes)
-                        .collect(),
-                )
-            })
-            .unwrap_or_default()
+        let matches = self.provider_kind().descriptor().model_menu.matching_rows(model, limits);
+        let Some((first, rest)) = matches.split_first() else { return Vec::new() };
+        first.iter().copied().filter(|mode| rest.iter().all(|other| other.contains(mode))).collect()
     }
 }
 

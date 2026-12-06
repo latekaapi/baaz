@@ -176,7 +176,7 @@ pub(crate) fn draft_start_model(
 /// Claude Code's `default` row — which a fresh thread already runs, so a
 /// start never sends it (docs/90 9.7, F-100).
 pub(crate) fn names_the_default(provider_id: ProviderId, model: &str) -> bool {
-    provider_id == ProviderId::ClaudeCode && model == "default"
+    provider_id.descriptor().model_menu.default_id == Some(model)
 }
 
 /// The model an open on `provider_id` names at its start: `model` when the
@@ -196,7 +196,7 @@ fn thread_start_model(provider_id: ProviderId, model: Option<String>) -> Option<
 /// so does Claude Code, which takes ids its list leaves out.
 fn name_model(open: Result<ProviderOpen, crate::app::OpenFailed>, model: Option<String>) -> (Result<ProviderOpen, crate::app::OpenFailed>, Option<String>) {
     let (mut open, word) = match (open, model) {
-        (Ok(open), Some(word)) if !open.provider_id.has(provider::ProviderTrait::ModelAtThreadStart) && open.provider_id != ProviderId::ClaudeCode => (open, word),
+        (Ok(open), Some(word)) if !open.provider_id.has(provider::ProviderTrait::ModelAtThreadStart) && !open.provider_id.descriptor().model_menu.accepts_unlisted => (open, word),
         other => return other,
     };
     let listed: Vec<(String, String)> = match open.provider.send(provider::Command::ListModels { session: Some(open.session_id.clone()) }) {
@@ -1542,10 +1542,7 @@ impl Harness {
     pub(crate) fn trash_transcript(&mut self, target: Option<String>, cx: &mut Context<Self>) {
         let Some(target) = target else { return };
         let state_dir = crate::store::support_dir();
-        let homes = [
-            provider_claude_code::home::home_dir(&state_dir),
-            provider_codex::home::home_dir(&state_dir),
-        ];
+        let homes = self.providers.managed_transcript_homes(&state_dir);
         let mut failed = None;
         for path in target.lines().map(std::path::PathBuf::from) {
             let inside = homes.iter().any(|home| path.starts_with(home));

@@ -172,7 +172,7 @@ impl Harness {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> Option<crate::utility::SideSession> {
-        if !provider.has(provider::ProviderTrait::SideSessionCompletions) || !self.providers.shared_ready() {
+        if !provider.has(provider::ProviderTrait::SharedChild) || !self.providers.shared_ready() {
             return None;
         }
         let side_id = titles::side_session_id();
@@ -195,7 +195,7 @@ impl Harness {
     /// through its connection, the others through their CLIs while enabled
     /// — never while the window's lanes are the scripted stand-in.
     pub(crate) fn utility_available(&self, provider: crate::providers::ProviderId) -> bool {
-        if provider.has(provider::ProviderTrait::SideSessionCompletions) {
+        if provider.has(provider::ProviderTrait::SharedChild) {
             return self.providers.shared_ready();
         }
         !self.providers.lands_inline()
@@ -659,7 +659,7 @@ impl Harness {
     /// lands in the right pane ([`crate::right_pane::RightPane::land_draft`])
     /// where the person has not typed.
     pub(crate) fn draft_on_muse(&mut self, root: &std::path::Path, kind: crate::right_changes::DraftKind, prompt: String, cx: &mut Context<Self>) {
-        let side = crate::providers::ProviderId::with(provider::ProviderTrait::SideSessionCompletions);
+        let side = crate::providers::ProviderId::with(provider::ProviderTrait::SharedChild);
         let Some((muse_id, muse)) = side.and_then(|id| self.muse_side(id, "baaz draft", cx).map(|muse| (id, muse))) else {
             self.right_pane.update(cx, |pane, cx| pane.land_draft(root, kind, None, cx));
             return;

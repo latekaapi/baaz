@@ -438,8 +438,10 @@ impl SessionRuntime {
     /// note under the rows. Fails on a session that is not Codex's, where
     /// no note is drawn.
     pub(crate) fn step_fixture_models_unlisted(&mut self, cx: &mut Context<Self>) -> StepResult {
-        if self.provider_kind() != crate::providers::ProviderId::Codex {
-            return Err(format!("the session is not a {} session", crate::providers::ProviderId::Codex.label()));
+        // This capture fixture supplies the Codex wire's particular model rows.
+        let expected = crate::providers::ProviderId::Codex;
+        if self.provider_kind() != expected {
+            return Err(format!("the session is not a {} session", expected.label()));
         }
         let row = |id: &str, label: &str, default: bool| provider::ModelSummary {
             id: id.to_owned(),

@@ -1870,13 +1870,16 @@ impl SessionRuntime {
                 && self.session().is_none_or(|session| session.model.is_empty())
                 && !self.models.iter().any(|m| m.is_active)
                 && self.catalog_default_id().as_deref() == Some(id.as_str()));
-        if !unnamed || self.provider_kind() != crate::providers::ProviderId::ClaudeCode {
+        let Some(configured_model) = self.provider_kind().descriptor().model_menu.configured_model else {
+            return id;
+        };
+        if !unnamed {
             return id;
         }
-        self.claude_named_model
+        self.configured_model
             .get_or_init(|| {
                 let workspace = (!self.workspace.is_empty()).then(|| std::path::Path::new(self.workspace.as_str()));
-                crate::providers::claude_code_named_model(workspace)
+                configured_model(workspace)
             })
             .clone()
             .unwrap_or(id)
@@ -1889,7 +1892,7 @@ impl SessionRuntime {
     /// from the menu until Codex was updated). The menu then lists that
     /// model as a checked row of Baaz's own (`apply_model_catalog`), and
     /// the note says why it stands apart and what fixes it. The catalog's
-    /// own ids are [`Self::codex_efforts`]'s keys. Claude Code's catalog
+    /// own ids are [`Self::catalog_efforts`]'s keys. Claude Code's catalog
     /// lists aliases a resolved full id never equals, and muse's flags the
     /// session's own row, so neither gets a note.
     pub(crate) fn unlisted_model_note(&self) -> Option<String> {
@@ -1903,11 +1906,11 @@ impl SessionRuntime {
             };
             return Some(format!("{label} isn't available on this account, so the menu leaves it out."));
         }
-        if self.provider_kind() != crate::providers::ProviderId::Codex || self.codex_efforts.is_empty() {
+        if !self.provider_kind().descriptor().model_menu.warns_about_unlisted || self.catalog_efforts.is_empty() {
             return None;
         }
         let id = self.model_id();
-        if id.is_empty() || self.codex_efforts.contains_key(&id) {
+        if id.is_empty() || self.catalog_efforts.contains_key(&id) {
             return None;
         }
         let provider = self.provider_kind().label();
@@ -1931,28 +1934,11 @@ impl SessionRuntime {
             return SharedString::from(self.muse_model_label());
         }
         let id = self.chip_model_id();
+        let descriptor = self.provider_kind().descriptor();
         if id.is_empty() {
-            if self.provider_kind() == crate::providers::ProviderId::ClaudeCode {
-                return SharedString::from(crate::providers::CLAUDE_CODE_DEFAULT_LABEL);
-            }
-            return SharedString::from(self.provider_kind().label().to_owned());
+            return SharedString::from(descriptor.model_menu.default_label.unwrap_or(descriptor.label));
         }
-        let label = self
-            .models
-            .iter()
-            .find(|m| m.model_id == id)
-            .map(|m| m.display_label.clone())
-            .unwrap_or_else(|| {
-                // No catalog row names this id (Claude Code reports full
-                // ids the supplied alias menu never lists): humanise it
-                // for the chip rather than wearing the raw wire id. Other
-                // lanes keep today's raw fallback.
-                if self.provider_kind() == crate::providers::ProviderId::ClaudeCode {
-                    crate::providers::claude_code_model_label(&id)
-                } else {
-                    id.clone()
-                }
-            });
+        let label = self.model_label_for(&id);
         SharedString::from(label)
     }
 
@@ -1961,10 +1947,10 @@ impl SessionRuntime {
     /// only the ids its `model/list` named: the session's own off-list
     /// model, which the menu adds as a row, is left out.
     pub(crate) fn listed_models(&self) -> Vec<(String, String, bool)> {
-        let codex = self.provider_kind() == crate::providers::ProviderId::Codex;
+        let only_catalog = self.provider_kind().descriptor().model_menu.warns_about_unlisted;
         self.models
             .iter()
-            .filter(|m| !codex || self.codex_efforts.contains_key(&m.model_id))
+            .filter(|m| !only_catalog || self.catalog_efforts.contains_key(&m.model_id))
             .map(|m| (m.model_id.clone(), m.display_label.clone(), m.is_default))
             .collect()
     }
@@ -2205,7 +2191,8 @@ impl SessionRuntime {
         for turn in &turns {
             if let aui_protocol::Turn::Assistant { id, meta, .. } = turn {
                 self.completed_turns.insert(id.clone(), ());
-                if crate::providers::claude_code_is_model_id(&meta.model) || (!meta.model.is_empty() && self.provider_kind() != ProviderId::ClaudeCode) {
+                let report = self.provider_kind().descriptor().model_menu.session_model_report;
+                if !meta.model.is_empty() && report.is_none_or(|report| report(&meta.model, None)) {
                     self.history_model = Some(meta.model.clone());
                 }
             }

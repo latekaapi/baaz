@@ -48,6 +48,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     routes: &[],
     traits: &[ProviderTrait::ModelsLimitModes, ProviderTrait::DeviceCodeSignIn, ProviderTrait::GoalCommand, ProviderTrait::ForkAtTurn, ProviderTrait::ForkIntoFolder, ProviderTrait::ModelAtThreadStart, ProviderTrait::AddedMcp],
     capabilities: |_| crate::caps::capabilities(),
+    model_menu: provider::registry::ModelMenu { warns_about_unlisted: true, ..provider::registry::ModelMenu::EXACT },
     command_env: None,
 };
 

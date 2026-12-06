@@ -474,7 +474,7 @@ impl RightPane {
             ui.message = written.clone();
             return;
         }
-        if !crate::utility::supports(provider) && !provider.has(provider::ProviderTrait::SideSessionCompletions) {
+        if !crate::utility::supports(provider) && !provider.has(provider::ProviderTrait::SharedChild) {
             return;
         }
         ui.drafting = true;
@@ -1063,7 +1063,7 @@ impl RightPane {
             let r = root_buf.clone();
             let (commits, stat) = cx.background_executor().spawn(async move { git_ops::branch_summary(&r, &base_for_summary) }).await;
             let prompt = pr_prompt(label.as_deref(), &commits, &stat, &files);
-            if provider.is_some_and(|provider| provider.has(provider::ProviderTrait::SideSessionCompletions)) {
+            if provider.is_some_and(|provider| provider.has(provider::ProviderTrait::SharedChild)) {
                 let (root, prompt) = (root_buf.clone(), prompt.clone());
                 let _ = this.update(cx, |_, cx| cx.emit(RightPaneEvent::DraftOnSide { root, kind: DraftKind::PrBody, prompt }));
             }

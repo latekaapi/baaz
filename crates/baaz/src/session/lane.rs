@@ -1311,12 +1311,11 @@ impl SessionRuntime {
                     // report — another family, a fallback — updates history
                     // as before, and a placeholder (`<synthetic>`) never
                     // claims the turn at all.
-                    let subcall_report = self.provider_kind() == ProviderId::ClaudeCode
-                        && crate::providers::claude_code_is_subcall_report(
-                            &meta.model,
-                            self.pending_model.as_deref(),
-                        );
-                    if crate::providers::claude_code_is_model_id(&meta.model) && !subcall_report {
+                    let report = self.provider_kind().descriptor().model_menu.session_model_report;
+                    let model = meta.model.trim();
+                    if !model.is_empty() && !model.starts_with('<')
+                        && report.is_none_or(|report| report(model, self.pending_model.as_deref()))
+                    {
                         self.history_model = Some(meta.model.clone());
                     }
                     // Only the running turn's finish stands the lane down: a
@@ -1853,28 +1852,21 @@ impl SessionRuntime {
     /// child's own.
     pub(super) fn request_provider_models(&mut self, cx: &mut Context<Self>) {
         let command = provider::Command::ListModels { session: Some(self.session_id.clone()) };
-        self.provider_send(command, cx, |this, result, cx| match result {
-            Ok(provider::Ack::ModelCatalog { models, provider }) => {
-                if models.is_empty() && this.provider_kind() == ProviderId::ClaudeCode {
-                    this.apply_supplied_claude_catalog(cx);
-                } else {
+        self.provider_send(command, cx, |this, result, cx| {
+            let reason = match result {
+                Ok(provider::Ack::ModelCatalog { models, provider }) if !models.is_empty() => {
                     this.apply_model_catalog(models, &provider, cx);
+                    return;
                 }
-            }
-            Ok(_) => {
-                if this.provider_kind() == ProviderId::ClaudeCode {
-                    this.apply_supplied_claude_catalog(cx);
-                } else {
-                    this.models_unavailable(Some("the model catalog answered without a catalog".to_owned()), true, cx);
+                Ok(provider::Ack::ModelCatalog { .. }) => "the model catalog answered with no usable model".to_owned(),
+                Ok(_) => "the model catalog answered without a catalog".to_owned(),
+                Err(error) => {
+                    crate::baaz_log!("provider lane: ListModels refused: {error}");
+                    error.to_string()
                 }
-            }
-            Err(error) => {
-                crate::baaz_log!("provider lane: ListModels refused: {error}");
-                if this.provider_kind() == ProviderId::ClaudeCode {
-                    this.apply_supplied_claude_catalog(cx);
-                } else {
-                    this.models_unavailable(Some(error.to_string()), true, cx);
-                }
+            };
+            if !this.use_offline_model_catalog(cx) {
+                this.models_unavailable(Some(reason), true, cx);
             }
         });
     }
@@ -1905,13 +1897,16 @@ impl SessionRuntime {
         });
     }
 
-    /// Fold Baaz's supplied Claude Code alias list: the offline fallback
-    /// when the lane's child has no catalog to serve.
-    fn apply_supplied_claude_catalog(&mut self, cx: &mut Context<Self>) {
-        let current = self.model_id();
-        let rows = crate::providers::claude_code_catalog(Some(current.as_str()));
+    /// Fold the provider's offline catalog while the child cannot list
+    /// its models. Returns whether the provider offers such a catalog.
+    pub(super) fn use_offline_model_catalog(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(catalog) = self.provider_kind().descriptor().model_menu.offline_catalog else {
+            return false;
+        };
+        let rows = catalog(Some(&self.model_id()));
         let provider = self.provider_id.clone();
         self.apply_model_catalog(rows, &provider, cx);
+        true
     }
 
     /// Pull the lane's pending set on (re)open, so an approval or a
