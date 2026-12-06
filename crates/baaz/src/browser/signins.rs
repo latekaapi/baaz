@@ -140,6 +140,11 @@ impl Harness {
                 return;
             }
         };
+        self.browser.update(cx, |browser, cx| {
+            if browser.peek.as_ref().is_some_and(|peek| peek.signins == SignIns::Sessions) {
+                browser.close_peek(cx);
+            }
+        });
         let open: Vec<TabId> = {
             let browser = self.browser.read(cx);
             browser.states.keys().copied().filter(|id| self.tab_signins(*id, cx) == SignIns::Sessions).collect()

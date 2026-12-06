@@ -82,6 +82,7 @@ libc.workspace = true
 # check, the new-tab ground and the Browse float windows.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
 log = "0.4"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString", "NSArray"] }

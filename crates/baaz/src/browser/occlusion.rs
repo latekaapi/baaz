@@ -497,10 +497,10 @@ impl BrowserView {
     fn peek_split_holes(&mut self, cx: &mut gpui::App) -> Option<(gpui::Bounds<Pixels>, Pixels)> {
         let centre = self.centre_page_rect?;
         let r = gpui::px(CLOSE / 2.0);
-        if let Some(peek) = self.peek.as_ref().map(|peek| peek.state.clone()) {
+        if let Some(peek) = self.peek.as_ref().filter(|peek| !peek.webkit) {
             let card = peek_split::peek_rect(centre);
             let hole = [peek_split::close_rect(card)].map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), CLOSE, CLOSE, CLOSE / 2.0]);
-            peek.update(cx, |state, _| state.set_holes(hole.to_vec()));
+            peek.state.update(cx, |state, _| state.set_holes(hole.to_vec()));
         }
         let pair = self.split?;
         let shown = self.browse_centre_shown(cx)?;

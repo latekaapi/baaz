@@ -86,12 +86,8 @@ impl Harness {
         cx: &mut Context<Self>,
     ) {
         // R4: Esc closes the Peek and ⌘↩ makes it a tab, from inside it.
-        if self.browser.read(cx).peek.is_some() {
-            match keystroke {
-                "escape" => return self.browser.update(cx, |browser, cx| browser.close_peek(cx)),
-                "cmd-enter" => return self.peek_to_tab(cx),
-                _ => {}
-            }
+        if self.handle_peek_shortcut(keystroke, cx) {
+            return;
         }
         if let Some(state) = self.existing_browser(cx) {
             state.update(cx, |state, _| state.release_keyboard());

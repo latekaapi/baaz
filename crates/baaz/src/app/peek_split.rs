@@ -1,6 +1,6 @@
 //! R4 Peek and Split in the Browse centre (see `browser::peek_split` for the
-//! model). The native pages fill their rects; the ×s and the caption are
-//! gpui, shown through holes cut in the pages where they overlap.
+//! model). The native pages fill their rects. WebKit's Peek controls sit
+//! below its page. Chromium exposes the overlaid close buttons through holes.
 
 use aui_icons::{icon, IconName};
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
@@ -147,12 +147,16 @@ impl Harness {
         let peek = self.browser.read(cx).peek.as_ref()?;
         let p = cx.aui().colors;
         let state = peek.state.clone();
-        let url = state.read(cx).url().to_string();
-        let url = if url.is_empty() { peek.url.clone() } else { url };
+        let url = peek.address(cx);
+        let webkit = peek.webkit;
         let host = crate::browser::history::host_of(&url);
         let caption: SharedString = format!("{host}  ·  ⌘↩ open as a tab  ·  esc closes").into();
         aui::data::record_ax_label(&caption);
         let close = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.browser.update(cx, |browser, cx| browser.close_peek(cx)));
+        let close_button = self.page_close("browse-peek-close".into(), "Close Peek", cx)
+            .debug_selector(|| "peek-close-bounds".into())
+            .on_click(close);
+        let (over_page, beside_caption) = if webkit { (None, Some(close_button)) } else { (Some(close_button), None) };
         let scrim_close = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.browser.update(cx, |browser, cx| browser.close_peek(cx)));
         let to_tab = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.peek_to_tab(cx));
         let pane = aui_webview::webview_pane("browse-peek-page", &state).without_nav().into_any_element();
@@ -180,6 +184,7 @@ impl Harness {
                 .child(
                     div()
                         .id("browse-peek-card")
+                        .debug_selector(|| "peek-card-bounds".into())
                         .absolute()
                         .left(left)
                         .top(top)
@@ -193,13 +198,7 @@ impl Harness {
                         .shadow(p.floating_shadow())
                         .overflow_hidden()
                         .child(pane)
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(CLOSE_INSET))
-                                .right(px(CLOSE_INSET))
-                                .child(self.page_close("browse-peek-close".into(), "Close Peek", cx).on_click(close)),
-                        ),
+                        .children(over_page.map(|button| div().absolute().top(px(CLOSE_INSET)).right(px(CLOSE_INSET)).child(button))),
                 )
                 .child(
                     v_flex()
@@ -240,7 +239,8 @@ impl Harness {
                                         .text_color(p.fg)
                                         .child("Open as tab")
                                         .on_click(to_tab),
-                                ),
+                                )
+                                .children(beside_caption),
                         ),
                 )
                 .into_any_element(),

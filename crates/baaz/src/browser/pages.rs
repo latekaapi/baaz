@@ -6,6 +6,13 @@ use super::*;
 use baaz_browser_core::signins::SignIns;
 use crate::layout::LayoutGlobal as _;
 
+/// A page carries the policy that its constructor actually received.
+pub(super) struct BuiltPage {
+    pub(super) state: Entity<WebviewState>,
+    pub(super) signins: SignIns,
+    pub(super) webkit: bool,
+}
+
 impl Harness {
 
     /// Choose the backend for tabs and Peek before navigating to `initial`.
@@ -13,21 +20,25 @@ impl Harness {
     pub(super) fn new_page(
         &self,
         initial: &str,
-        signins: &SignIns,
+        signins: SignIns,
         window: Option<&Window>,
         scripts: &[chrome::FakePageScript],
         cx: &mut Context<Self>,
-    ) -> Entity<WebviewState> {
+    ) -> BuiltPage {
         let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
-        cx.new(|cx| {
+        let mut webkit = false;
+        let state = cx.new(|cx| {
             if let Some(window) = window.filter(|_| !fake) {
-                if let Some(backend) = cef_backend(window, initial, signins) {
+                if let Some(backend) = cef_backend(window, initial, &signins) {
                     return WebviewState::new(annotation_bridge(backend), cx);
                 }
                 let bg = gpui::Rgba::from(cx.aui().colors.surface_1);
                 let [r, g, b, a] = [bg.r, bg.g, bg.b, bg.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-                match signins::open_webkit(signins, window, initial, (r, g, b, a), WryBackend::new_at_with_data_store) {
-                    Ok(backend) => return WebviewState::new(annotation_bridge(Box::new(backend)), cx),
+                match signins::open_webkit(&signins, window, initial, (r, g, b, a), WryBackend::new_at_with_data_store) {
+                    Ok(backend) => {
+                        webkit = true;
+                        return WebviewState::new(annotation_bridge(Box::new(backend)), cx);
+                    }
                     Err(error) => crate::baaz_log!("browser: no WKWebView ({error}); falling back to the scripted page"),
                 }
             }
@@ -39,7 +50,8 @@ impl Harness {
                 script.apply_to_fake(&mut backend);
             }
             WebviewState::new(annotation_bridge(Box::new(backend)), cx)
-        })
+        });
+        BuiltPage { state, signins, webkit }
     }
 
     fn build_tab_page(
@@ -48,7 +60,7 @@ impl Harness {
         let url = self.browser.read(cx).tabs.get(id).map(|tab| tab.url.clone()).unwrap_or_default();
         let initial = if url.is_empty() { BLANK } else { &url };
         let signins = self.tab_signins(id, cx);
-        let state = self.new_page(initial, &signins, window, scripts, cx);
+        let BuiltPage { state, signins, .. } = self.new_page(initial, signins, window, scripts, cx);
         self.browser.update(cx, |browser, cx| {
             browser.browser_builds += 1;
             browser.adopt_page_in(id, state.clone(), signins, cx);

@@ -5,8 +5,8 @@
 //! rounded, with the gallery's 35 % scrim. Nothing draws over a live
 //! Chromium page, so while a Peek stands open the page beneath freezes into
 //! its screenshot stand-in (dimmed, a click on it closes Peek) and the ×
-//! is cut through the Peek page as a hole. The host caption sits under the
-//! card. Esc closes; ⌘↩ (or "Open as tab") makes it a real tab with the
+//! shows through a hole in Chromium or beside the caption on WebKit.
+//! The host caption sits under the card. Esc closes; ⌘↩ (or "Open as tab") makes it a real tab with the
 //! same page when the new tab uses its sign-ins.
 //!
 //! **Split** is two of your tabs side by side in the centre. The one shown
@@ -51,7 +51,23 @@ pub(crate) struct Peek {
     /// The tab whose link was ⇧-clicked: "Open as tab" lands after it.
     pub opener: TabId,
     /// The sign-ins selected when this native or scripted page was created.
-    signins: SignIns,
+    pub(super) signins: SignIns,
+    pub(crate) webkit: bool,
+    #[cfg(target_os = "macos")]
+    _keys: Option<super::webkit_peek::KeyMonitor>,
+}
+
+impl Peek {
+    pub(crate) fn address(&self, cx: &gpui::App) -> gpui::SharedString {
+        let page = self.state.read(cx);
+        let live = page.url();
+        // Chromium can announce its bootstrap blank while the first real URL is pending.
+        if live.is_empty() || (super::tabs::is_blank_url(&live) && page.recent_pages().is_empty()) {
+            self.url.clone().into()
+        } else {
+            live
+        }
+    }
 }
 
 /// Two tabs side by side; `left` was the shown tab when it opened.
@@ -133,6 +149,25 @@ pub(crate) fn split_rects(centre: Bounds<Pixels>, ratio: f32) -> (Bounds<Pixels>
 }
 
 impl Harness {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn focused_webkit_peek_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let focused = self.browser.read(cx).peek.as_ref().is_some_and(|peek| peek.webkit && peek.state.read(cx).holds_keyboard());
+        focused && self.handle_peek_shortcut(key, cx)
+    }
+
+    #[cfg(any(target_os = "macos", feature = "cef", all(test, feature = "probe")))]
+    pub(super) fn handle_peek_shortcut(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if self.browser.read(cx).peek.is_none() {
+            return false;
+        }
+        match key {
+            "escape" => self.browser.update(cx, |browser, cx| browser.close_peek(cx)),
+            "cmd-enter" => self.peek_to_tab(cx),
+            _ => return false,
+        }
+        true
+    }
+
     /// The pages' ⇧- and ⌥-clicked links (R4). In Browse a person tab's
     /// link peeks or splits; anywhere else (a session's pane) the link opens
     /// as a background tab, as before.
@@ -184,9 +219,14 @@ impl Harness {
             return;
         }
         self.browser.update(cx, |browser, cx| browser.close_peek(cx));
-        let state = self.new_page(url, &signins, Some(window), &[], cx);
+        let super::pages::BuiltPage { state, signins, webkit } = self.new_page(url, signins, Some(window), &[], cx);
         state.update(cx, |state, _| state.set_corner_radius(12.0));
-        self.browser.update(cx, |browser, cx| browser.adopt_peek(Peek { url: url.to_owned(), state, opener, signins }, cx));
+        let peek = Peek {
+            url: url.to_owned(), state, opener, signins, webkit,
+            #[cfg(target_os = "macos")]
+            _keys: if webkit { super::webkit_peek::KeyMonitor::install(window, cx) } else { None },
+        };
+        self.browser.update(cx, |browser, cx| browser.adopt_peek(peek, cx));
         PEEK_OPEN.store(true, Ordering::Relaxed);
         // A fresh Peek takes the keyboard (so Esc and ⌘↩ reach it), once its
         // page is laid out: after the frame that mounts it.
@@ -214,8 +254,7 @@ impl Harness {
             return;
         };
         PEEK_OPEN.store(false, Ordering::Relaxed);
-        let url = peek.state.read(cx).url().to_string();
-        let url = if url.is_empty() { peek.url.clone() } else { url };
+        let url = peek.address(cx);
         if let Some(id) = self.browser.update(cx, |browser, _| super::chrome::place_popup_tab(&mut browser.tabs, peek.opener, &url, true)) {
             // The opener may have changed owner while the Peek was open.
             // Keep the URL and let the tab build its own page in that case.

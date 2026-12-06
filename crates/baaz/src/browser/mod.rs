@@ -67,6 +67,8 @@ mod agent_tabs;
 mod downloads;
 mod find;
 mod keys;
+#[cfg(target_os = "macos")]
+mod webkit_peek;
 mod omnibox;
 pub(crate) use omnibox::OmniboxStep;
 mod page_actions;

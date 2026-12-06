@@ -216,7 +216,18 @@ fn a_peek_rebuilds_if_its_opener_moves_to_a_session(cx: &mut gpui::TestAppContex
         h.ensure_tabs_loaded(cx);
         let opener = h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Person, "about:blank", None));
         h.open_peek(opener, "https://peek.example/", window, cx);
-        let original = h.browser.read(cx).peek.as_ref().unwrap().state.entity_id();
+        // Script Chromium's first address event, before the requested URL commits.
+        let original = h.browser.update(cx, |browser, cx| {
+            use aui_webview::{fake::FakeWebBackend, WebBackend, WebviewState};
+            let mut backend = FakeWebBackend::new();
+            backend.poll_events();
+            backend.navigate("about:blank");
+            let mut peek = browser.peek.take().unwrap();
+            peek.state = cx.new(|cx| WebviewState::new(Box::new(backend), cx));
+            let id = peek.state.entity_id();
+            browser.adopt_peek(peek, cx);
+            id
+        });
         let owner = Owner::Session("s-1".into());
         h.browser.update(cx, |b, _| assert!(b.tabs.move_to(opener, owner.clone(), None)));
         h.peek_to_tab(cx);
@@ -225,6 +236,25 @@ fn a_peek_rebuilds_if_its_opener_moves_to_a_session(cx: &mut gpui::TestAppContex
         assert_ne!(page.entity_id(), original, "a session cannot adopt the Browse webview");
         assert_eq!(page.read(cx).url(), "https://peek.example/");
         assert_eq!(h.browser.read(cx).page_signins.get(&tab), Some(&SignIns::Sessions));
+
+        // A committed redirect is the address to take across the boundary.
+        h.open_peek(opener, "https://peek.example/", window, cx);
+        let page = h.browser.read(cx).peek.as_ref().unwrap().state.clone();
+        page.update(cx, |page, _| page.navigate("https://redirect.example/"));
+        h.browser.update(cx, |b, _| assert!(b.tabs.move_to(opener, Owner::Person, None)));
+        h.peek_to_tab(cx);
+        let browser = h.browser.read(cx);
+        let tab = browser.tabs.active_of(&Owner::Person, None).unwrap();
+        assert_eq!(browser.tabs.get(tab).unwrap().url, "https://redirect.example/");
+
+        // A blank reached after a real page is an actual destination.
+        h.open_peek(opener, "https://peek.example/", window, cx);
+        let peek = h.browser.read(cx).peek.as_ref().unwrap();
+        peek.state.clone().update(cx, |page, _| page.navigate("about:blank"));
+        h.peek_to_tab(cx);
+        let browser = h.browser.read(cx);
+        let tab = browser.tabs.active_of(&Owner::Person, None).unwrap();
+        assert_eq!(browser.tabs.get(tab).unwrap().url, "about:blank");
     }));
     restore_state(state);
 }
@@ -248,7 +278,71 @@ fn a_second_peek_uses_its_own_openers_store(cx: &mut gpui::TestAppContext) {
         let peek = h.browser.read(cx).peek.as_ref().unwrap();
         assert_ne!(peek.state.entity_id(), original, "the session's link needs its own store");
         assert_eq!(peek.opener, session);
+        let second = peek.state.entity_id();
         h.peek_to_tab(cx);
+        let browser = h.browser.read(cx);
+        let tab = browser.tabs.active_of(&Owner::Session("s-1".into()), None).expect("promoted tab");
+        assert_eq!(browser.page_signins.get(&tab), Some(&SignIns::Sessions));
+        assert_eq!(browser.states[&tab].entity_id(), second, "the promoted page keeps its session store");
+    }));
+    restore_state(state);
+}
+
+#[gpui::test]
+fn a_webkit_peeks_close_button_is_outside_the_native_page(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("peek-close-bounds");
+    let mut args = crate::Args::test(&state.2);
+    args.login = crate::LoginSample::SignedIn;
+    let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.set_mode(crate::layout::Mode::Browse, window, cx);
+        h.step_tab_new("https://browse.example/", window, cx).unwrap();
+        let opener = h.browser.read(cx).browse_centre_shown(cx).unwrap();
+        h.open_peek(opener, "https://peek.example/", window, cx);
+        // Draw the WebKit chrome over the scripted page in the test window.
+        h.browser.update(cx, |b, _| b.peek.as_mut().unwrap().webkit = true);
+    }));
+    vc.run_until_parked();
+    let page = vc.debug_bounds("peek-card-bounds").expect("native page card drawn");
+    let close = vc.debug_bounds("peek-close-bounds").expect("close button drawn");
+    assert!(page.size.width > gpui::px(0.) && page.size.height > gpui::px(0.));
+    assert!(!page.intersects(&close), "native page {page:?} covers the close button {close:?}");
+    vc.simulate_click(close.center(), gpui::Modifiers::default());
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()));
+    restore_state(state);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_focused_webkit_peek_handles_its_two_shortcuts(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("webkit-peek-keys");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.ensure_tabs_loaded(cx);
+        let opener = h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Person, "about:blank", None));
+        for key in ["escape", "cmd-enter"] {
+            h.open_peek(opener, "https://peek.example/", window, cx);
+            let page = h.browser.update(cx, |b, _| {
+                let peek = b.peek.as_mut().unwrap();
+                peek.webkit = true;
+                peek.state.clone()
+            });
+            assert!(!h.focused_webkit_peek_key(key, cx), "the host still has the keyboard");
+            page.update(cx, |page, _| page.focus_page());
+            assert!(!h.focused_webkit_peek_key("enter", cx), "page inputs receive Return");
+            assert!(h.focused_webkit_peek_key(key, cx), "focused WebKit swallowed {key}");
+            let browser = h.browser.read(cx);
+            assert!(browser.peek.is_none());
+            let active = browser.tabs.active_of(&Owner::Person, None).unwrap();
+            if key == "cmd-enter" {
+                assert_eq!(browser.states[&active].entity_id(), page.entity_id());
+            } else {
+                assert_eq!(active, opener);
+            }
+        }
     }));
     restore_state(state);
 }
@@ -328,10 +422,14 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
             let space = h.browser.read(cx).browse_space();
             let person = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Person, "https://mail.example/", None));
             h.ensure_tab_page(crate::browser::HOME_KEY, person, window, cx);
+            h.set_mode(crate::layout::Mode::Browse, window, cx);
+            h.open_field_url(tab, "https://peek.example/", Some(aui_webview::LinkGesture::Peek), window, cx);
+            h.open_settings_page("browser", cx);
             h.ask_clear_session_signins(cx);
             assert_eq!(baaz_browser_core::signins::sessions_folder(&root), old, "asking clears nothing");
             h.clear_session_signins_now(cx);
             let browser = h.browser.read(cx);
+            assert!(browser.peek.is_none(), "the Peek holding the cleared session store closed");
             assert!(!browser.states.contains_key(&tab), "the session's page closed");
             assert!(browser.tabs.get(tab).is_some(), "its tab stays");
             assert!(browser.states.contains_key(&person), "the person's page is live");
@@ -345,6 +443,12 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
     vc.executor().advance_clock(std::time::Duration::from_secs(3));
     vc.run_until_parked();
     assert!(!root.join(&old).exists(), "the old sign-ins are deleted");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.open_peek(person, "https://browse.example/", window, cx);
+        let original = h.browser.read(cx).peek.as_ref().unwrap().state.entity_id();
+        h.clear_session_signins_now(cx);
+        assert_eq!(h.browser.read(cx).peek.as_ref().unwrap().state.entity_id(), original, "Browse keeps its Peek");
+    }));
     restore_state(state);
 }
 
