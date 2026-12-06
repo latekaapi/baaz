@@ -1700,12 +1700,6 @@ impl SessionView {
                 let highlight = parse_link_lines(&path);
                 let workspace = PathBuf::from(&self.runtime.read(cx).workspace);
                 let abs = resolve_link_path(&workspace, &path);
-                // A picture opens in the image view (an agent's screenshot
-                // lives outside the workspace, where Files cannot show it).
-                if crate::right::is_image_path(&abs.to_string_lossy()) && abs.is_file() {
-                    cx.emit(SessionEvent::OpenImage(abs));
-                    return;
-                }
                 cx.emit(SessionEvent::RevealPath { abs, highlight });
             }
         }
@@ -1718,12 +1712,12 @@ impl SessionView {
         let path_part = raw.split(':').next().unwrap_or(raw);
         let workspace = PathBuf::from(&self.runtime.read(cx).workspace);
         let path = resolve_link_path(&workspace, raw);
-        match std::fs::metadata(&path) {
-            Ok(_) => match external_open_in_workspace(&workspace, &path) {
-                Some(inside) => open_externally(&inside, cx),
-                None => cx.reveal_path(&path),
-            },
-            Err(_) => self.toast("Link", format!("No such file: {path_part}"), cx),
+        if let Some(inside) = external_open_in_workspace(&workspace, &path) {
+            open_externally(&inside, cx);
+        } else if path.exists() {
+            cx.reveal_path(&path);
+        } else {
+            self.toast("Link", format!("No such file: {path_part}"), cx);
         }
     }
 
@@ -4780,12 +4774,11 @@ mod tests {
 }
 
 
-/// Only resolved project files are handed to the system opener. Keep the
-/// workspace's original spelling for the path the user sees.
+/// Hand the system opener the precise path that passed the boundary check.
 fn external_open_in_workspace(workspace: &Path, path: &Path) -> Option<PathBuf> {
     let root = workspace.canonicalize().ok()?;
     let target = path.canonicalize().ok()?;
-    Some(workspace.join(target.strip_prefix(root).ok()?))
+    target.starts_with(root).then_some(target)
 }
 
 /// Hand a path to the OS default app / Finder. Tests record it instead: the

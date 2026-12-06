@@ -349,7 +349,16 @@ pub(crate) type StepResult = Result<(), String>;
 pub(crate) fn record_step_failure(step: &str) {
     STEP_FAILURES.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut names) = FAILED_STEP_NAMES.lock() {
-        names.push(step.to_owned());
+        names.push(diagnostic_step(step).to_owned());
+    }
+}
+
+/// URL-bearing steps can contain a login callback or other private input.
+fn diagnostic_step(step: &str) -> &str {
+    let (verb, _) = split(step);
+    match verb {
+        "open-url" | "tab-new" | "browse" | "omnibox" | "peek" | "split" => verb,
+        _ => step,
     }
 }
 
@@ -782,8 +791,8 @@ impl Harness {
         let (root, _) = self.right_project(cx).ok_or("no current project")?;
         let highlight = crate::session::render::parse_link_lines(raw);
         let abs = crate::session::render::resolve_link_path(&root, raw);
-        let is_dir = std::fs::metadata(&abs).ok().map(|meta| meta.is_dir());
-        self.reveal_link_path(&root, &abs, is_dir, highlight, cx);
+        let link = crate::right::TranscriptLink::resolve(&root, &abs);
+        self.reveal_transcript_link(&root, link, highlight, cx);
         Ok(())
     }
 
@@ -1330,6 +1339,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
     capture.set_steps_running(true);
     let task = cx.spawn(async move |this, cx| {
         for step in steps {
+            let label = diagnostic_step(&step);
             if let Some(ms) = step.strip_prefix("wait:") {
                 STEPS_RAN.fetch_add(1, Ordering::Relaxed);
                 let ms: u64 = ms.parse().unwrap_or(0);
@@ -1361,7 +1371,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                         .read_with(cx, |this, cx| this.active_id(cx))
                         .unwrap_or(None);
                     crate::baaz_log!(
-                        "session switch never arrived; `{step}` runs against {active:?}"
+                        "session switch never arrived; `{label}` runs against {active:?}"
                     );
                 }
             }
@@ -1393,7 +1403,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                 }
                 if !settled {
                     record_step_failure(&step);
-                    crate::baaz_log!("steps: `{step}` failed: no finished answer within the bound; ending script");
+                    crate::baaz_log!("steps: `{label}` failed: no finished answer within the bound; ending script");
                     capture.set_steps_running(false);
                     capture.set_steps_done(true);
                     return;
@@ -1412,7 +1422,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
             }
             STEPS_RAN.fetch_add(1, Ordering::Relaxed);
             let Ok(result) = this.update_in(cx, |this, window, cx| run_one_step(this, &step, window, cx)) else {
-                crate::baaz_log!("steps: `{step}` lost its window; ending script");
+                crate::baaz_log!("steps: `{label}` lost its window; ending script");
                 capture.set_steps_running(false);
                 capture.set_steps_done(true);
                 return;
@@ -1422,7 +1432,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
             // did not mean, and the capture exits non-zero on the count.
             if let Err(reason) = result {
                 record_step_failure(&step);
-                crate::baaz_log!("steps: `{step}` failed: {reason}; ending script");
+                crate::baaz_log!("steps: `{label}` failed: {reason}; ending script");
                 capture.set_steps_running(false);
                 capture.set_steps_done(true);
                 return;

@@ -291,7 +291,7 @@ impl Harness {
         }
         let opens_tab = matches!(classify_external_open(&normalize_external_url(url)), ExternalOpen::WebTab(_));
         self.ingest_external_urls(vec![url.to_owned()], window, cx);
-        if opens_tab { Ok(()) } else { Err(format!("`{url}` opens no tab (not a web URL)")) }
+        if opens_tab { Ok(()) } else { Err("the address opens no tab (not a web URL)".into()) }
     }
 }
 

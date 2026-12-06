@@ -442,19 +442,14 @@ impl Harness {
             SessionEvent::RevealPath { abs, highlight } => {
                 let abs = abs.clone();
                 let highlight = highlight.clone();
-                let root = self.right_project(cx).map(|(root, _)| root);
+                let root = self.right_project(cx).map(|(root, _)| root)
+                    .unwrap_or_else(|| std::path::PathBuf::from(runtime.read(cx).workspace_path()));
                 self.tasks.push(cx.spawn(async move |this, cx| {
-                    let probe = abs.clone();
-                    let is_dir = cx
-                        .background_executor()
-                        .spawn(async move { std::fs::metadata(&probe).ok().map(|meta| meta.is_dir()) })
-                        .await;
-                    let _ = this.update(cx, |this: &mut Self, cx| {
-                        let owned = root.or_else(|| this.right_project(cx).map(|(root, _)| root));
-                        if let Some(owned) = owned {
-                            this.reveal_link_path(&owned, &abs, is_dir, highlight, cx);
-                        }
-                    });
+                    let (root, link) = cx.background_executor().spawn(async move {
+                        let link = crate::right::TranscriptLink::resolve(&root, &abs);
+                        (root, link)
+                    }).await;
+                    let _ = this.update(cx, |this: &mut Self, cx| this.reveal_transcript_link(&root, link, highlight, cx));
                 }));
             }
             // D6 (docs/43 §2.9–2.10, §4): the views the transcript opens.

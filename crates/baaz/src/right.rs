@@ -907,7 +907,57 @@ impl RightPane {
     }
 }
 
+pub(crate) enum TranscriptLink {
+    Missing(PathBuf),
+    Finder(PathBuf),
+    Image(PathBuf),
+    Files { path: PathBuf, is_dir: bool },
+}
+
+impl TranscriptLink {
+    pub(crate) fn resolve(root: &Path, path: &Path) -> Self {
+        let Ok(target) = path.canonicalize() else { return Self::Missing(path.to_owned()) };
+        let Ok(metadata) = target.metadata() else { return Self::Missing(path.to_owned()) };
+        let project = root.canonicalize().ok();
+        let relative = project.as_ref().and_then(|base| target.strip_prefix(base).ok());
+        let from_project = path.starts_with(root) || project.as_ref().is_some_and(|base| path.starts_with(base));
+        if from_project && relative.is_none() {
+            return Self::Finder(target);
+        }
+        if metadata.is_file() && is_image_path(&target.to_string_lossy()) {
+            return Self::Image(target);
+        }
+        // The Files tree indexes rows under the selected spelling of its root.
+        let path = relative.map(|rel| root.join(rel)).unwrap_or(target);
+        Self::Files { path, is_dir: metadata.is_dir() }
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+thread_local! {
+    pub(crate) static FINDER_REVEAL: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
 impl Harness {
+    pub(crate) fn reveal_transcript_link(&mut self, root: &Path, link: TranscriptLink, highlight: Option<std::ops::Range<u32>>, cx: &mut Context<Self>) {
+        match link {
+            TranscriptLink::Missing(path) => self.reveal_link_path(root, &path, None, highlight, cx),
+            TranscriptLink::Finder(path) => self.reveal_outside_in_finder(&path, cx),
+            TranscriptLink::Image(path) => self.show_image(path, cx),
+            TranscriptLink::Files { path, is_dir } => self.reveal_link_path(root, &path, Some(is_dir), highlight, cx),
+        }
+    }
+
+    fn reveal_outside_in_finder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        #[cfg(all(test, feature = "probe"))]
+        FINDER_REVEAL.with(|record| *record.borrow_mut() = Some(path.to_owned()));
+        #[cfg(not(all(test, feature = "probe")))]
+        cx.reveal_path(path);
+        self.overlays.update(cx, |overlays, cx| {
+            overlays.toast("Link", "Outside the project — revealed in Finder.", cx);
+        });
+    }
+
     /// Reveal an absolute link path in the Files pane (B9): the landing
     /// behind [`SessionEvent::RevealPath`](crate::session::SessionEvent),
     /// after the lifecycle's background task settled existence. `is_dir`
@@ -943,11 +993,8 @@ impl Harness {
                     return;
                 }
                 OutsideLink::Text if self.show_text_file(abs, cx) => return,
-                OutsideLink::Text | OutsideLink::Finder => cx.reveal_path(abs),
+                OutsideLink::Text | OutsideLink::Finder => self.reveal_outside_in_finder(abs, cx),
             }
-            self.overlays.update(cx, |overlays, cx| {
-                overlays.toast("Link", "Outside the project — revealed in Finder.", cx);
-            });
             return;
         };
         if !is_dir && opens_in_page(&abs.to_string_lossy()) {

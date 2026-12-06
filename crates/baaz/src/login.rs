@@ -203,11 +203,8 @@ impl Harness {
                 crate::log::boot_mark("account/read-reply");
                 this.apply_account(lane, label, cx)
             }
-            Err(error) => {
-                // The wire is up but the probe failed: say so and show
-                // the login screen, like the old probe did. Never logs
-                // more than the failure itself.
-                crate::baaz_log!("account/read failed: {error}");
+            Err(_) => {
+                crate::baaz_log!("account/read failed");
                 crate::baaz_log!("account → loggedOut");
                 crate::provider_status::note_muse_account_unread();
                 this.tier_retry_settled();
@@ -671,7 +668,7 @@ impl Harness {
 fn account_of(ack: Ack) -> Result<(AccountLane, Option<String>), ProviderError> {
     match ack {
         Ack::Account { lane, label, .. } => Ok((lane, label)),
-        other => Err(ProviderError::Rejected { reason: format!("an account read answered {other:?}") }),
+        _ => Err(ProviderError::Rejected { reason: "unexpected account/read reply".into() }),
     }
 }
 

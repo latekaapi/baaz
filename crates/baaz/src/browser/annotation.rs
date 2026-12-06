@@ -17,9 +17,8 @@ struct AnnotationBridge {
 
 impl WebBackend for AnnotationBridge {
     fn set_annotate(&mut self, on: bool) {
-        if on && !self.annotating {
-            // Drain under the old mode so enabling pins cannot admit an
-            // earlier hit. Preserve unrelated events for the UI's next poll.
+        if on != self.annotating {
+            // Assign events already queued to the mode that received them.
             self.pending = self.poll_events();
         }
         self.annotating = on;
@@ -28,10 +27,8 @@ impl WebBackend for AnnotationBridge {
 
     fn poll_events(&mut self) -> Vec<WebEvent> {
         let mut events = std::mem::take(&mut self.pending);
-        events.extend(self.backend.poll_events());
-        if !self.annotating {
-            events.retain(|event| !matches!(event, WebEvent::Annotation(_)));
-        }
+        events.extend(self.backend.poll_events().into_iter()
+            .filter(|event| self.annotating || !matches!(event, WebEvent::Annotation(_))));
         events
     }
 
