@@ -212,6 +212,8 @@ const CARET_MENU_CHROME: f32 = 56.0 + 140.0 + 50.0;
 /// How many skill rows the `/` menu offers at once.
 const SKILL_ROWS: usize = 8;
 
+#[cfg(all(test, feature = "probe"))]
+mod acp_tests;
 mod approvals;
 mod auto_compact;
 mod checkpoints;
@@ -1767,12 +1769,12 @@ impl SessionRuntime {
     /// The steer-into-a-running-turn control's gate: `Some(reason)` means
     /// the control shows disabled with that reason, never present-and-broken.
     pub fn steer_gate(&self) -> Option<String> {
-        crate::providers::gate(self.provider_kind(), provider::Capability::SteerTurn)
+        self.capability_gate(provider::Capability::SteerTurn)
     }
 
     /// The stop/cancel control's gate, same contract as [`Self::steer_gate`].
     pub fn turn_gate(&self) -> Option<String> {
-        crate::providers::gate(self.provider_kind(), provider::Capability::TurnControl)
+        self.capability_gate(provider::Capability::TurnControl)
     }
 
     /// The folder this session runs in, for tests outside this module.
@@ -1790,15 +1792,30 @@ impl SessionRuntime {
         self.store.ensure_live(agent, String::new(), self.workspace.clone());
     }
 
-    /// Whether this session's provider offers `capability` (docs/82 0.7):
-    /// what every control that sends a command asks first.
+    /// ACP lanes learn what they offer from the connected agent.
     pub(crate) fn offers(&self, capability: provider::Capability) -> bool {
-        crate::providers::offers(self.provider_kind(), capability)
+        let id = self.provider_kind();
+        if id == ProviderId::Acp && !self.replay {
+            if let Some(lane) = self.lane_provider() {
+                return lane.capabilities().state(capability).allows_attempt();
+            }
+        }
+        crate::providers::offers(id, capability)
+    }
+
+    fn capability_gate(&self, capability: provider::Capability) -> Option<String> {
+        (!self.offers(capability)).then(|| crate::providers::not_available(self.provider_kind()))
+    }
+
+    /// Keep the session readable and hold sends while its agent cannot continue it.
+    pub(crate) fn hold_agent_history(&mut self, notice: &str, cx: &mut Context<Self>) {
+        self.read_only = true;
+        self.set_lease_lost(notice, cx);
     }
 
     /// The question-answer control's gate, same contract as [`Self::steer_gate`].
     pub fn questions_gate(&self) -> Option<String> {
-        crate::providers::gate(self.provider_kind(), provider::Capability::Questions)
+        self.capability_gate(provider::Capability::Questions)
     }
 
     /// The session's effective model id: the wire spelling, never display.

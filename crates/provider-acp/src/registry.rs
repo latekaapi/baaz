@@ -34,7 +34,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     plan: provider::PlanMode::None,
     routes: &[],
     traits: &[ProviderTrait::ResumesInNamedFolder],
-    capabilities: |_| crate::caps::capabilities(crate::caps::last_handshake().as_ref()),
+    capabilities: |_| crate::caps::capabilities(None),
     model_menu: provider::registry::ModelMenu::EXACT,
     command_env: None,
 };

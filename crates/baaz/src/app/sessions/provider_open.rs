@@ -687,7 +687,7 @@ impl Harness {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_lease_lost(crate::app::LEASE_NOTICE, cx)));
         }
         if let Some(notice) = continuation_notice {
-            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_lease_lost(&notice, cx)));
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.hold_agent_history(&notice, cx)));
         }
         // The swap that makes it the visible session: parks the outgoing
         // view, points the event subscription at the new one, focuses the
@@ -1458,6 +1458,12 @@ impl Harness {
                     Err(error) if error.hint() == provider::RefusalHint::HeldElsewhere => {
                         crate::baaz_log!("resume of {} rejected ({error}); lease notice on the view", record.session_id);
                         (record.session_id.clone(), true)
+                    }
+                    Err(error) if provider_id == ProviderId::Acp && error.capability() == Some("resume-session") => {
+                        return Ok(offline("This agent cannot continue a saved session.".into()));
+                    }
+                    Err(error) if provider_id == ProviderId::Acp && error.hint() == provider::RefusalHint::HistoryMissing => {
+                        return Ok(offline(error.to_string()));
                     }
                     // The child goes with the provider: its stderr
                     // travels with the refusal (docs/71 §3).

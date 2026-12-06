@@ -177,8 +177,7 @@ impl AcpAdapter {
         self.stderr.lines().last().map(|line| format!(" ({})", line.trim())).unwrap_or_default()
     }
 
-    /// Spawn the agent and shake hands: the handshake is remembered for the
-    /// capability table ([`caps::remember`]).
+    /// Start the child and update this lane's handshake.
     fn start(&self) -> Result<AgentHandshake, ProviderError> {
         let client = self.client.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let client = client.unwrap_or_else(|| ConnectInfo::new("baaz", "0"));
@@ -207,7 +206,6 @@ impl AcpAdapter {
                 format!("the agent answered ACP version {}; Baaz speaks version {}", handshake.protocol_version, wire::PROTOCOL_VERSION),
             ));
         }
-        caps::remember(&handshake);
         *self.handshake.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handshake.clone());
         let old = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(Arc::new(running));
         // A dead child's pump already ended; hanging it up only reaps it.
@@ -341,9 +339,6 @@ impl AcpAdapter {
     /// resume's `workspace`): the agent re-opens a session only there, and
     /// this adapter keeps no record of its own.
     fn resume_session(&self, session_id: &str, workspace: Option<&str>) -> Result<Ack, ProviderError> {
-        if !self.handshake().is_some_and(|handshake| handshake.load_session) {
-            return Err(ProviderError::unsupported("resume-session", "this agent cannot re-open a stored session"));
-        }
         let Some(cwd) = workspace.filter(|workspace| !workspace.is_empty()).map(str::to_owned) else {
             return Err(ProviderError::Refused(Refusal {
                 hint: RefusalHint::HistoryMissing,
@@ -365,6 +360,9 @@ impl AcpAdapter {
             None => session_id.to_owned(),
         };
         self.revive()?;
+        if !self.handshake().is_some_and(|handshake| handshake.load_session) {
+            return Err(ProviderError::unsupported("resume-session", "this agent cannot re-open a stored session"));
+        }
         {
             let mut shared = lock(&self.shared);
             shared.fold = AcpFold::new(session_id, &cwd);

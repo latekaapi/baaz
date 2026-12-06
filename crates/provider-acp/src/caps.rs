@@ -7,30 +7,12 @@
 //! the hand-written fixtures in `fixtures/acp/` — no ACP agent was ever run
 //! for these (docs/82 5.7: trying one live is the owner's).
 //!
-//! The app reads a provider's table before any lane connects (its
-//! descriptor's `capabilities`), so the last handshake this process saw is
-//! remembered ([`remember`]) and the descriptor answers from it; before any
-//! handshake the handshake-dependent cells read `Unverified`, which offers
-//! nothing (rule 13).
-
-use std::sync::Mutex;
+//! The adapter reads its own handshake. The registry has no lane yet, so
+//! its handshake-dependent cells are unverified.
 
 use provider::{Capability, CapabilitySet, CapabilityState};
 
 use crate::wire::AgentHandshake;
-
-/// The last handshake an agent answered in this process.
-static LAST: Mutex<Option<AgentHandshake>> = Mutex::new(None);
-
-/// Remember `handshake` as what the configured agent declared.
-pub fn remember(handshake: &AgentHandshake) {
-    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handshake.clone());
-}
-
-/// The last handshake an agent answered in this process, if any.
-pub fn last_handshake() -> Option<AgentHandshake> {
-    LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
-}
 
 fn unavailable(reason: &str) -> CapabilityState {
     CapabilityState::Unavailable { reason: reason.to_owned() }
@@ -50,24 +32,27 @@ pub fn capabilities(handshake: Option<&AgentHandshake>) -> CapabilitySet {
         (Capability::SessionLifecycle, CapabilityState::Native),
         (Capability::ForkSession, unavailable("ACP v1 has no session fork")),
         (Capability::CompactSession, unavailable("ACP v1 has no compaction request")),
-        // ACP agents name their own modes (`session/set_mode`); Baaz's
-        // four approval modes do not map onto them, and v1 has no model
-        // switch.
+        // Agents name their own modes and configuration options. The
+        // adapter has no mapping from Baaz's controls to those options.
         (Capability::SessionConfig, unavailable("an ACP agent names its own modes; Baaz's approval modes do not map onto them")),
         (Capability::SessionShell, unavailable("ACP v1 has no shell outside a turn")),
         (Capability::SubmitTurn, CapabilityState::Native),
         (Capability::SteerTurn, unavailable("an ACP agent takes one prompt at a time; there is no steer")),
         // `session/cancel`, ended `cancelled` (`fixtures/acp/cancel.jsonl`).
         (Capability::TurnControl, CapabilityState::Native),
-        (Capability::ModelCatalog, unavailable("ACP v1 lists no models")),
+        (Capability::ModelCatalog, unavailable("the adapter does not offer a model catalog")),
         // `session/request_permission`, allowed and denied
         // (`fixtures/acp/permission*.jsonl`).
         (Capability::Approvals, CapabilityState::Native),
-        (Capability::Questions, unavailable("ACP v1 asks no questions besides permissions")),
+        (Capability::Questions, unavailable("the adapter does not handle structured questions")),
         (
             Capability::Transcript,
             CapabilityState::Emulated {
-                reason: "follows the live session; a stored one comes back whole with session/load, never paged".into(),
+                reason: if handshake.is_some_and(|agent| agent.load_session) {
+                    "follows the live session and loads its history without paging"
+                } else {
+                    "follows the live session and relies on Baaz's kept transcript after reopen"
+                }.into(),
             },
         ),
         (Capability::Account, unavailable("the agent signs in on its own; Baaz does not drive its sign-in")),

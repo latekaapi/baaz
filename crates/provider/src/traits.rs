@@ -233,6 +233,7 @@ impl Provider {
 
 /// A connected session shared by the app's background command workers.
 pub struct ProviderConnection {
+    provider: std::sync::Arc<Provider>,
     commands: std::sync::Mutex<std::sync::Arc<Provider>>,
     interrupt: provider_runtime::InterruptHandle<Provider, Result<Ack, ProviderError>>,
     closed: std::sync::atomic::AtomicBool,
@@ -251,10 +252,16 @@ impl ProviderConnection {
             })
         }, |p| p.inner.shutdown());
         Self {
+            provider: provider.clone(),
             commands: std::sync::Mutex::new(provider), interrupt, closed: false.into(), reap: std::sync::Once::new(),
             #[cfg(feature = "test-support")]
             sends: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Read a lane's capabilities without waiting behind a wire request.
+    pub fn capabilities(&self) -> CapabilitySet {
+        self.provider.capabilities()
     }
 
     /// Observe command entry before it can wait for the ordinary command lock.
