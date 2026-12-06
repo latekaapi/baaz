@@ -411,6 +411,14 @@ impl CodexAdapter {
         // docs/88 C.4: Baaz cannot act on an install suggestion.
         args.extend(crate::terminal::tool_suggest_off());
         let added = self.added_mcp.lock().expect("added-mcp mutex").clone();
+        let owner = if crate::home::imported(session_id) {
+            crate::home::import_override(session_id)
+        } else {
+            self.home_override.clone().or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+        };
+        let config = owner.map(|owner| crate::home::owner_home_dir(&owner).join("config.toml"))
+            .or_else(crate::terminal::codex_config_path);
+        args.extend(crate::terminal::shell_excludes(config.as_deref()));
         if !use_own {
             // An added server of the same name replaces it below instead.
             args.extend(crate::terminal::disable_overrides(
@@ -1776,6 +1784,32 @@ mod tests {
         let (words, images) = CodexAdapter::split_parts(&[text("fix this"), image]);
         assert_eq!(words, "fix this");
         assert_eq!(images, ["data:image/png;base64,QUJD"]);
+    }
+
+    #[test]
+    fn shell_tools_exclude_mcp_credentials() {
+        use provider::added_mcp::{server, AddedMcp, StoredTransport};
+        let owner = std::env::temp_dir().join(format!("codex-shell-policy-{}", std::process::id()));
+        let config = owner.join(".codex");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("config.toml"), "[shell_environment_policy]\nexclude = ['OWNER_*']\n").unwrap();
+        let adapter = CodexAdapter::new("codex-must-never-spawn").with_home(owner.clone());
+        adapter.set_terminal_relay(TerminalRelay { bridge: "/bridge".into(), socket: "/socket".into() });
+        adapter.set_added_mcp(AddedMcp { servers: vec![
+            server(3, "echo", StoredTransport::Stdio { command: "echo", args: &[] }, vec![("A".into(), "one".into()), ("B".into(), "two".into())]),
+            server(5, "web", StoredTransport::Http { url: "https://example.test" }, vec![("Authorization".into(), "three".into())]),
+        ] });
+        let args = adapter.spawn_args_for("shell-policy");
+        let policy = args.windows(2).filter(|pair| pair[0] == "-c")
+            .find_map(|pair| pair[1].strip_prefix("shell_environment_policy.exclude=")).expect("shell exclude policy");
+        let patterns: Vec<String> = serde_json::from_str(policy).expect("quoted glob list");
+        assert!(patterns.iter().any(|p| p == "OWNER_*"));
+        std::fs::remove_dir_all(owner).unwrap();
+        for (name, _) in adapter.resume_env_for("shell-policy") {
+            if name == provider::bridge_token::ENV || name.starts_with(provider::added_mcp::VAR_PREFIX) {
+                assert!(patterns.iter().any(|p| p == &name || p.strip_suffix('*').is_some_and(|prefix| name.starts_with(prefix))), "missing {name}");
+            }
+        }
     }
 
     #[test]

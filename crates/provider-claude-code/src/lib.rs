@@ -1193,13 +1193,14 @@ impl ClaudeCodeAdapter {
     /// [`argv::owner_config_guard_settings`]) and the ask before a push
     /// (docs/90 11.8, [`hook::before_command`]); a `SessionStart` hook that
     /// puts the login PATH order back after the user's hooks (docs/90 4.9,
-    /// [`argv::path_order_settings`]); Claude's own cross-session inbox set
+    /// [`argv::shell_env_settings`]); Claude's own cross-session inbox set
     /// to refuse (docs/90 6.2, [`argv::inbound_refuse_settings`]); the owner's plugin folder
     /// as the CLI's read-only plugin seed (docs/90 4.1,
     /// [`crate::home::plugin_seed_env`]); and
     /// `--append-system-prompt` with the session's stored note (docs/85
     /// 10.5, [`Self::note_for`]).
     fn with_session_settings(&self, launch: SessionLaunch) -> SessionLaunch {
+        let launch = self.with_added_mcp(launch);
         let known = self.workspace.lock().expect("workspace mutex").clone();
         let cwd = launch.cwd.as_ref().map(PathBuf::from).or(known);
         let reads_agents_md = self.reads_agents_md();
@@ -1236,7 +1237,7 @@ impl ClaudeCodeAdapter {
         // docs/90 4.9: the owner's SessionStart hooks run, then Baaz's puts
         // the login PATH order (every provider's) back in front.
         let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
-        argv::merge_settings(&mut extra, argv::path_order_settings(&path));
+        argv::merge_settings(&mut extra, argv::shell_env_settings(&path, &launch.env));
         // docs/90 2.3: Baaz's reads and consent tools run with no card in
         // every mode (Read-only's deny still wins for the consent ones);
         // the mode-bound allows ride the live layer instead.
@@ -1274,8 +1275,6 @@ impl ClaudeCodeAdapter {
             launch.env.retain(|(key, _)| key != argv::PROMPT_CACHE_TTL_ENV);
             launch.env.push((argv::PROMPT_CACHE_TTL_ENV.to_owned(), "1h".to_owned()));
         }
-        // docs/90 4.6: the servers the person added in Baaz.
-        let launch = self.with_added_mcp(launch);
         let note = self.note_for(&launch.session_id, cwd.as_deref().filter(|_| !reads_agents_md));
         argv::with_appended_note(launch, &note)
     }
@@ -3761,6 +3760,36 @@ mod tests {
             .expect("sh");
         let after = String::from_utf8_lossy(&sourced.stdout).into_owned();
         assert_eq!(after, format!("{}:/owner/hook/bin:/usr/bin:/bin", path.to_string_lossy()), "{written}");
+    }
+
+    #[test]
+    fn shell_tools_exclude_mcp_credentials() {
+        use provider::added_mcp::{server, AddedMcp, StoredTransport};
+        let root = scratch_dir("shell-mcp");
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(root.join("home"));
+        adapter.set_added_mcp(AddedMcp { servers: vec![
+            server(3, "echo", StoredTransport::Stdio { command: "echo", args: &[] }, vec![("A".into(), "one".into()), ("B".into(), "two".into())]),
+            server(5, "web", StoredTransport::Http { url: "https://example.test" }, vec![("Authorization".into(), "three".into())]),
+        ] });
+        let launch = adapter.with_session_settings(argv::argv_for_resume("shell-env", None, None, None));
+        let settings = argv::settings_on(&launch).unwrap();
+        let env_file = root.join("env.sh");
+        for start in settings["hooks"]["SessionStart"].as_array().unwrap() {
+            for hook in start["hooks"].as_array().unwrap() {
+                assert!(std::process::Command::new("/bin/sh").args(["-c", hook["command"].as_str().unwrap()])
+                    .env("CLAUDE_ENV_FILE", &env_file).status().unwrap().success());
+            }
+        }
+        let out = std::process::Command::new("/bin/bash")
+            .args(["-c", r#". "$1" && /usr/bin/env"#, "bash"]).arg(env_file)
+            .env_clear().envs(launch.env).env(provider::bridge_token::ENV, "bridge")
+            .env("KEEP_ME", "yes").output().unwrap();
+        assert!(out.status.success());
+        let env = String::from_utf8(out.stdout).unwrap();
+        assert!(env.lines().any(|line| line == "KEEP_ME=yes"));
+        for name in ["BAAZ_MCP_3_E0", "BAAZ_MCP_3_E1", "BAAZ_MCP_5_H0", provider::bridge_token::ENV] {
+            assert!(!env.lines().any(|line| line.split_once('=').is_some_and(|(key, _)| key == name)), "{name} reached Bash");
+        }
     }
 
     /// docs/90 4.1: every Baaz-homed spawn names the owner's plugin folder

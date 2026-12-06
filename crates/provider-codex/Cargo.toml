@@ -16,6 +16,7 @@ aui-protocol = { workspace = true }
 crossbeam-channel = { workspace = true }
 serde_json = { workspace = true }
 transcript-core = { workspace = true }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 # Fault tests SIGKILL their own stand-in child.

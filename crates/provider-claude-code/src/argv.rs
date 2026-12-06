@@ -455,9 +455,16 @@ pub fn inbound_refuse_settings() -> serde_json::Map<String, serde_json::Value> {
 /// numbered user settings first and the `--settings` layer after, and they
 /// are sourced in that order — so this one is the last writer, and the
 /// user's hook that put Homebrew before nvm still runs.
-pub fn path_order_settings(path: &std::ffi::OsStr) -> serde_json::Map<String, serde_json::Value> {
+/// Only the provider and its MCP servers need the credential carriers.
+pub fn shell_env_settings(path: &std::ffi::OsStr, env: &[(String, String)]) -> serde_json::Map<String, serde_json::Value> {
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
-    let line = format!("export PATH={}:\"$PATH\"", quote(&path.to_string_lossy()));
+    let mut line = format!("export PATH={}:\"$PATH\"\nunset {}", quote(&path.to_string_lossy()), provider::bridge_token::ENV);
+    for (name, _) in env {
+        if name.starts_with(provider::added_mcp::VAR_PREFIX) {
+            line.push(' ');
+            line.push_str(&quote(name));
+        }
+    }
     let command = format!("if [ -n \"$CLAUDE_ENV_FILE\" ]; then printf '%s\\n' {} >> \"$CLAUDE_ENV_FILE\"; fi", quote(&line));
     let mut settings = serde_json::Map::new();
     settings.insert(

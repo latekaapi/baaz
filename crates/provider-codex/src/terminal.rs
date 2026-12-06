@@ -74,6 +74,21 @@ pub fn server_overrides(
     ]
 }
 
+/// Keep MCP credentials available to app-server, but out of the shells it
+/// launches. The CLI replaces the exclusion array, so carry forward the
+/// owner's existing patterns as well. Never include a credential value.
+pub(crate) fn shell_excludes(config: Option<&std::path::Path>) -> [String; 2] {
+    let table = config.and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| text.parse::<toml::Table>().ok());
+    let existing = table.as_ref().and_then(|t| t.get("shell_environment_policy"))
+        .and_then(|policy| policy.get("exclude")).and_then(toml::Value::as_array);
+    let mut patterns: Vec<String> = existing.into_iter().flatten()
+        .filter_map(toml::Value::as_str).map(toml_string).collect();
+    patterns.push(toml_string(provider::bridge_token::ENV));
+    patterns.push(toml_string(&format!("{}*", provider::added_mcp::VAR_PREFIX)));
+    ["-c".into(), format!("shell_environment_policy.exclude=[{}]", patterns.join(","))]
+}
+
 /// The child variable [`server_overrides`] names: `session_id`'s token.
 pub fn bridge_env(session_id: &str) -> (String, String) {
     (provider::bridge_token::ENV.to_owned(), provider::bridge_token::token_for(session_id))
