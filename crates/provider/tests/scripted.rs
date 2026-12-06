@@ -160,6 +160,7 @@ fn refused_commands() -> Vec<(Command, &'static str)> {
     // settings are what the double implements; everything else must refuse.
     let candidates: Vec<Command> = vec![
         Command::ResumeSession {
+            fork: None,
             request_id: "r".into(),
             session_id: "s".into(),
             cursor: None,

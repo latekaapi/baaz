@@ -68,7 +68,7 @@ pub use approval::{ApprovalAnswer, ApprovalOption};
 pub use billing::BillingMode;
 pub use aui_protocol::Delta;
 pub use capability::{Capability, CapabilitySet, CapabilityState};
-pub use command::{Command, ProviderId, QuestionAnswer, SubmissionPart};
+pub use command::{Command, ForkSource, ProviderId, QuestionAnswer, SubmissionPart};
 pub use crossbeam_channel::Receiver;
 pub use error::{ProviderError, Refusal, RefusalHint, Severity};
 pub use event::ProviderEvent;

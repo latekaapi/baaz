@@ -757,6 +757,7 @@ impl CodexAdapter {
     fn resume_session(
         &self,
         session_id: &str,
+        fork: Option<provider::ForkSource>,
         mode: Option<PermissionMode>,
         metadata_only: bool,
         workspace: Option<&str>,
@@ -767,15 +768,9 @@ impl CodexAdapter {
                     .into(),
             });
         }
-        // docs/90 10.5 (F-061): a branch the source's adapter pinned
-        // ([`pin_fork`]) is forked HERE, by this adapter's own app-server,
-        // which then holds the fork as its writer. Forked on the source's
-        // app-server it stayed that server's, and this resume was refused
-        // ("already has an active writer"; letting go with
-        // `thread/unsubscribe` does not free it — both probed live).
-        let pinned = take_fork(session_id);
+        // The branch's own server must be the fork's sole writer.
         // A resume names its session up front, so the bridge answers for
-        // the stored id directly (a branch: the pin's id, which the host
+        // the stored id directly (a branch: the request id, which the host
         // aliases to the fork's on the answer).
         let extra = self.spawn_args_for(session_id);
         // Imported sessions resume in the home containing their rollout.
@@ -785,11 +780,11 @@ impl CodexAdapter {
         }
         let running = self.spawn_handshaken(&extra, &env)?;
         let note = self.note_for(session_id);
-        let answer = match &pinned {
+        let answer = match &fork {
             Some(fork) => running
                 .send_frame(child::thread_fork_as_resume_request(
                     running.next_request_id(),
-                    &fork.source_thread,
+                    &fork.source,
                     fork.through_turn.as_deref(),
                     fork.workspace.as_deref(),
                     mode,
@@ -1332,10 +1327,10 @@ impl ProviderAdapter for CodexAdapter {
                 self.set_workspace(workspace.as_deref());
                 self.open_session(&request_id, workspace.as_deref(), model.as_deref(), mode)
             }
-            Command::ResumeSession { session_id, mode, env, metadata_only, workspace, .. } => {
+            Command::ResumeSession { session_id, fork, mode, env, metadata_only, workspace, .. } => {
                 *self.session_env.lock().expect("session env mutex") = env;
                 self.set_workspace(workspace.as_deref());
-                self.resume_session(&session_id, mode, metadata_only, workspace.as_deref())
+                self.resume_session(&session_id, fork, mode, metadata_only, workspace.as_deref())
             }
             // `thread/fork {threadId, lastTurnId}` (docs/85 16.3, probed
             // live: the fork holds the turns through `lastTurnId`, the
@@ -1343,14 +1338,14 @@ impl ProviderAdapter for CodexAdapter {
             // docs/90 10.5 (F-061): the fork is made by the branch's own
             // app-server, not this one (whose fork stayed its writer, so the
             // branch's lane could never resume it): the source is checked
-            // and the fork pinned under the request id, and the branch's
+            // and its fork parameters returned to the host. The branch's
             // adapter forks on the `ResumeSession` the host sends for that
             // id ([`Self::resume_session`]), answering the fork's real id.
             Command::ForkSession { request_id, session_id, through_turn, workspace, .. } => {
                 self.check_session(&session_id)?;
                 let (thread_id, _) = self.thread_and_model()?;
-                pin_fork(&request_id, PinnedFork { source_thread: thread_id, through_turn, workspace });
-                Ok(Ack::Session { session_id: request_id, title: None })
+                let source = provider::ForkSource { source: thread_id, through_turn, workspace };
+                Ok(Ack::PreparedFork { session_id: request_id, source })
             }
             Command::ListSessions { .. } => Err(ProviderError::Rejected {
                 reason: "thread/list was never captured against a live server; not parsed blind"
@@ -1674,32 +1669,6 @@ impl Drop for CodexAdapter {
 }
 
 
-/// docs/90 10.5: a branch the source's adapter pinned for the branch's own
-/// adapter to fork ([`CodexAdapter::resume_session`]).
-#[derive(Debug, Clone)]
-struct PinnedFork {
-    /// The source's thread id.
-    source_thread: String,
-    /// Fork through this turn, inclusive; `None` copies every turn.
-    through_turn: Option<String>,
-    /// The folder the fork runs in (a branch's worktree), when it moves.
-    workspace: Option<String>,
-}
-
-/// Rule 10: keyed by the fork request's id; taken by the one resume that
-/// forks it, so an entry lives from the pin to that resume only.
-static PENDING_FORKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, PinnedFork>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
-
-fn pin_fork(branch: &str, fork: PinnedFork) {
-    if let Ok(mut pending) = PENDING_FORKS.lock() {
-        pending.insert(branch.to_owned(), fork);
-    }
-}
-
-fn take_fork(branch: &str) -> Option<PinnedFork> {
-    PENDING_FORKS.lock().ok()?.remove(branch)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1983,8 +1952,8 @@ with open(log, "w") as handle:
         (script, log)
     }
 
-    /// docs/90 10.5 (F-061): the source's adapter only pins the branch —
-    /// its own app-server never forks (a fork made there stays its writer,
+    /// The source adapter validates the branch and returns its arguments.
+    /// Its own app-server never forks (a fork made there stays its writer,
     /// and the branch's lane could never resume it) — and the branch's
     /// adapter forks on its own app-server as the first thing it does,
     /// answering the fork's real session. Scripted server only (rule 4).
@@ -2015,17 +1984,18 @@ with open(log, "w") as handle:
                 mode: None,
                 workspace: Some("/wt/branch".into()),
             })
-            .expect("the branch is pinned");
-        // No wire call: the ack is the pin's own id, never a forked thread's.
-        assert!(matches!(&ack, Ack::Session { session_id, .. } if session_id == "branch-req"), "{ack:?}");
+            .expect("the branch is prepared");
+        // The source returns the client id. The branch server assigns the real id.
+        let (id, fork) = ack.into_fork().expect("prepared branch");
+        assert_eq!(id, "branch-req");
+        assert_eq!(fork.as_ref().unwrap().through_turn.as_deref(), Some("turn-1"));
 
         let branch_log = source_log.with_file_name("branch-methods.log");
         let branch = adapter(&branch_log);
         let ack = branch
-            .dispatch(Command::ResumeSession { request_id: "r-2".into(), session_id: "branch-req".into(), cursor: None, metadata_only: false, mode: None, workspace: None, env: Vec::new() })
+            .dispatch(Command::ResumeSession { fork, request_id: "r-2".into(), session_id: "branch-req".into(), cursor: None, metadata_only: false, mode: None, workspace: None, env: Vec::new() })
             .expect("the branch forks on its own app-server");
         assert!(matches!(&ack, Ack::Session { session_id, .. } if session_id == "fork-sess"), "the fork's real session: {ack:?}");
-        assert!(take_fork("branch-req").is_none(), "the pin is taken by the one resume");
         // Only `thread/fork` answers the fork's session ("fork-sess"): the
         // scripted `thread/resume` answers nothing a resume could land.
         source.shutdown();
@@ -2152,6 +2122,7 @@ for line in sys.stdin:
         adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
         let error = adapter
             .dispatch(Command::ResumeSession {
+                fork: None,
                 request_id: "r-resume".into(),
                 session_id: "01a1490e-a2b6-7b03-b824-2647504326ee".into(),
                 cursor: None,
@@ -2443,6 +2414,7 @@ for line in sys.stdin:
             adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
             adapter
                 .dispatch(Command::ResumeSession {
+                    fork: None,
                     request_id: "r-resume".into(),
                     session_id: "sess-1".into(),
                     cursor: None,
@@ -2498,6 +2470,7 @@ for line in sys.stdin:
         let at = std::time::Instant::now();
         adapter
             .dispatch(Command::ResumeSession {
+                fork: None,
                 request_id: "r-resume".into(),
                 session_id: "sess-1".into(),
                 cursor: None,
@@ -2561,6 +2534,7 @@ for line in sys.stdin:
         adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
         adapter
             .dispatch(Command::ResumeSession {
+                fork: None,
                 request_id: "r-resume".into(),
                 session_id: "sess-1".into(),
                 cursor: None,
@@ -2672,6 +2646,7 @@ for line in sys.stdin:
         adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
         let at = std::time::Instant::now();
         let ack = adapter.dispatch(Command::ResumeSession {
+            fork: None,
             request_id: "r-resume".into(),
             session_id: "sess-1".into(),
             cursor: None,
@@ -2942,6 +2917,7 @@ for line in sys.stdin:
         adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
         crate::home::set_import_home(&id, Some(&fixture));
         let ack = adapter.dispatch(Command::ResumeSession {
+            fork: None,
             request_id: "r-resume".into(),
             session_id: id.clone(),
             cursor: None,

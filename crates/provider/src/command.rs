@@ -65,6 +65,17 @@ pub struct QuestionAnswer {
     pub note: Option<String>,
 }
 
+/// The source adapter's validated input for a branch's first resume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkSource {
+    /// Provider identity of the source conversation.
+    pub source: String,
+    /// Inclusive turn or transcript boundary in the provider's vocabulary.
+    pub through_turn: Option<String>,
+    /// Working directory requested for this branch.
+    pub workspace: Option<String>,
+}
+
 /// Everything the app asks a provider to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -98,6 +109,8 @@ pub enum Command {
     /// the suffix after it; with `metadata_only` it serves no history and
     /// the caller pages it later.
     ResumeSession {
+        /// Source supplied by the adapter that prepared this branch.
+        fork: Option<ForkSource>,
         /// Client-minted idempotency handle.
         request_id: String,
         /// The session to load.

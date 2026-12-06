@@ -115,6 +115,7 @@ fn resume_replays_stored_history_once_with_its_model() {
         .with_workspace(cwd);
     let ack = resumed
         .dispatch(Command::ResumeSession {
+            fork: None,
             request_id: "r-1".into(),
             session_id: session_id.into(),
             cursor: None,
@@ -254,6 +255,7 @@ fn a_resume_with_no_transcript_is_refused_typed_before_any_spawn() {
     let adapter = ClaudeCodeAdapter::new("/usr/bin/true").with_home(home).with_workspace(cwd);
     let error = adapter
         .dispatch(Command::ResumeSession {
+            fork: None,
             request_id: "r-1".into(),
             session_id: "0b4d1d4e-0000-4000-8000-00000000dead".into(),
             cursor: None,

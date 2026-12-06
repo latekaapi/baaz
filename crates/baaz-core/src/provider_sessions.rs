@@ -374,6 +374,7 @@ pub fn resume_command(
     let pages = crate::providers::ProviderId::parse_known(&record.provider)
         .is_some_and(|id| id.has(provider::ProviderTrait::PagesHistory));
     provider::Command::ResumeSession {
+        fork: None,
         request_id: request_id.to_owned(),
         session_id: record.session_id.clone(),
         cursor: None,

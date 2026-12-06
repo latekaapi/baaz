@@ -290,6 +290,7 @@ pub(crate) fn open_live_view(vc: &mut VisualTestContext, hub: provider_muse::Mus
     let provider = provider::Provider::new(lane);
     provider
         .send(provider::Command::ResumeSession {
+            fork: None,
             request_id: "r-1".into(),
             session_id: "s-1".into(),
             cursor: None,

@@ -43,6 +43,7 @@ impl Stub {
         let ack = self
             .lane
             .send(Command::ResumeSession {
+                fork: None,
                 request_id: "r-1".into(),
                 session_id: "s-1".into(),
                 cursor: None,
@@ -175,6 +176,7 @@ fn a_forks_turns_name_the_folder_it_was_moved_to_and_it_draws_no_divider() {
     let turn = |session: &str, folder: &std::path::Path| -> Option<serde_json::Value> {
         let send = |command| stub.lane.send(command).expect("accepted");
         send(Command::ResumeSession {
+            fork: None,
             request_id: "r-1".into(),
             session_id: session.into(),
             cursor: None,

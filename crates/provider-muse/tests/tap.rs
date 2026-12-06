@@ -43,6 +43,7 @@ fn malformed_approval_tap_surfaces_a_visible_error() {
     // what the session's frames produce reaches it live.
     adapter
         .send(Command::ResumeSession {
+            fork: None,
             request_id: "cmd-resume".into(),
             session_id: "s-1".into(),
             cursor: None,

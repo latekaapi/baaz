@@ -213,6 +213,7 @@ fn every_command_arm_sends_its_method_params_and_ack() {
             name: "resume-session",
             method: "session/resume",
             command: Prepared::Ready(Command::ResumeSession {
+                fork: None,
                 request_id: "cmd-resume".into(),
                 session_id: "s-1".into(),
                 cursor: Some("c-1".into()),

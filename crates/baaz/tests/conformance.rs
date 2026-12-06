@@ -629,6 +629,7 @@ fn a_resumed_session_replays_its_history() {
         let events = provider.events();
         let ack = provider
             .send(Command::ResumeSession {
+                fork: None,
                 request_id: provider::new_request_id(),
                 session_id: session.clone(),
                 cursor: None,

@@ -287,6 +287,7 @@ fn a_stored_session_reopens_with_its_turns_then_takes_a_prompt() {
     let events = provider.events();
     let ack = provider
         .send(Command::ResumeSession {
+            fork: None,
             request_id: provider::new_request_id(),
             session_id: "sess-stored".into(),
             cursor: None,
@@ -310,7 +311,7 @@ fn a_stored_session_reopens_with_its_turns_then_takes_a_prompt() {
     // A session Baaz has no folder for cannot be re-opened.
     let (provider, _dir) = connected("load-unknown", &[&fixture("load.jsonl")]);
     let refused = provider
-        .send(Command::ResumeSession { request_id: provider::new_request_id(), session_id: "elsewhere".into(), cursor: None, metadata_only: false, mode: None, workspace: None, env: Vec::new() })
+        .send(Command::ResumeSession { fork: None, request_id: provider::new_request_id(), session_id: "elsewhere".into(), cursor: None, metadata_only: false, mode: None, workspace: None, env: Vec::new() })
         .expect_err("no folder, no load");
     assert!(refused.is_session_scoped(), "{refused:?}");
 }
@@ -397,6 +398,7 @@ fn a_resume_starts_the_agent_with_the_sessions_env() {
     provider.connect(&ConnectInfo::new("baaz", "0.0.0-test")).expect("the stand-in shakes hands");
     let ack = provider
         .send(Command::ResumeSession {
+            fork: None,
             request_id: provider::new_request_id(),
             session_id: "sess-stored".into(),
             cursor: None,

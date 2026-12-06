@@ -42,6 +42,7 @@ fn lane(hub: &MuseHub) -> Provider {
 fn resume(provider: &Provider, session: &str) {
     let ack = provider
         .send(Command::ResumeSession {
+            fork: None,
             request_id: format!("r-{session}"),
             session_id: session.into(),
             cursor: None,

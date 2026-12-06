@@ -740,6 +740,7 @@ pub fn run(agent: Agent, case: &Case) -> (Trace, Vec<Violation>) {
                 std::fs::copy(stored, slug.join(format!("{session}.jsonl"))).expect("stored transcript");
             }
             let command = Command::ResumeSession {
+                fork: None,
                 request_id: provider::new_request_id(),
                 session_id: session.clone(),
                 cursor: None,

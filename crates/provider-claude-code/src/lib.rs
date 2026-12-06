@@ -148,6 +148,8 @@ pub struct ClaudeCodeAdapter {
     /// child this lane spawns (the open or resume, and each relaunch)
     /// starts with it.
     session_env: Mutex<Vec<(String, String)>>,
+    /// Retained by this lane while its branch has no saved transcript to resume.
+    branch_source: Mutex<Option<provider::ForkSource>>,
     home_override: Option<PathBuf>,
     config_override: Mutex<Option<PathBuf>>,
     connected: Mutex<bool>,
@@ -394,6 +396,7 @@ impl ClaudeCodeAdapter {
             sent_control: Mutex::new(Vec::new()),
             workspace: Mutex::new(None),
             session_env: Mutex::new(Vec::new()),
+            branch_source: Mutex::new(None),
             home_override: None,
             config_override: Mutex::new(None),
             connected: Mutex::new(false),
@@ -1334,12 +1337,12 @@ impl ClaudeCodeAdapter {
         home.parent().map(PathBuf::from).unwrap_or(home)
     }
 
-    /// Start the fork [`Command::ForkSession`] pinned for `branch`: the
+    /// Start the fork [`Command::ForkSession`] prepared for `branch`: the
     /// source resumed with `--fork-session` under the branch's id, cut at
     /// `cut` when the branch names a turn, in `here` (its own worktree), or
     /// in the source's folder when the host names none. The branch has no transcript of its own until its first turn, so the
     /// view is shown the source's history through the cut.
-    fn spawn_pinned_fork(
+    fn start_branch(
         &self,
         branch: &str,
         source: &str,
@@ -1786,8 +1789,8 @@ impl ClaudeCodeAdapter {
             // turn reached it, or its first one failed) starts as the fork
             // again — opened fresh it was a new, empty conversation under the
             // branch's name, its history on screen only decoration.
-            match crate::home::fork_origin(&launch.session_id) {
-                Some((source, cut)) => argv::as_fork_again(launch, &source, cut.as_deref(), workspace.as_deref()),
+            match self.branch_source.lock().expect("branch source mutex").as_ref() {
+                Some(fork) => argv::as_fork_again(launch, &fork.source, fork.through_turn.as_deref(), workspace.as_deref()),
                 None => argv::as_fresh_open(launch, workspace.as_deref()),
             }
         } else {
@@ -2113,7 +2116,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     self.launch_for_open(&request_id, workspace.as_deref(), model.as_deref())?;
                 self.spawn_launch(&argv::with_permission_mode(launch, mode))
             }
-            Command::ResumeSession { session_id, mode, env, metadata_only, workspace, .. } => {
+            Command::ResumeSession { session_id, fork, mode, env, metadata_only, workspace, .. } => {
                 // The resumed lane's children carry the session's variables
                 // as an opened one's do (docs/82 6.2).
                 *self.session_env.lock().expect("session env mutex") = env;
@@ -2128,8 +2131,11 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 // as a lost child and promised to "pick up where it left
                 // off" over an empty view (QA 2026-10-30). Refused typed
                 // instead, before any spawn.
-                if let Some((source, cut)) = crate::home::take_fork(&session_id) {
-                    return self.spawn_pinned_fork(&session_id, &source, cut.as_deref(), mode, metadata_only, here);
+                if let Some(fork) = fork {
+                    let folder = here.or_else(|| fork.workspace.clone().filter(|path| std::path::Path::new(path).is_dir()));
+                    let ack = self.start_branch(&session_id, &fork.source, fork.through_turn.as_deref(), mode, metadata_only, folder)?;
+                    *self.branch_source.lock().expect("branch source mutex") = Some(fork);
+                    return Ok(ack);
                 }
                 if !self.transcript_exists_anywhere(&session_id) {
                     return Err(ProviderError::launch_refusal(
@@ -2170,13 +2176,13 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 }
                 Ok(ack)
             }
-            Command::ForkSession { request_id, session_id, through_turn, .. } => {
+            Command::ForkSession { request_id, session_id, through_turn, workspace, .. } => {
                 // One child per adapter: the source's adapter already runs
                 // the source, so the branch starts in the NEW session's
                 // adapter, which the host opens with `ResumeSession` on the
                 // id acked here (found live 26 Nov 2026: forking in place
                 // was refused as "already holds a session child"). Here the
-                // source is checked and the fork pinned for that resume.
+                // source is checked and its resolved boundary returned to the host.
                 if !self.transcript_exists_anywhere(&session_id) {
                     return Err(ProviderError::Unavailable {
                         reason: format!("no stored transcript for session {session_id}, so there is nothing to fork"),
@@ -2205,8 +2211,8 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     }
                     None => None,
                 };
-                crate::home::pin_fork(&request_id, &session_id, cut.as_deref());
-                Ok(Ack::Session { session_id: request_id, title: None })
+                let source = provider::ForkSource { source: session_id, through_turn: cut, workspace };
+                Ok(Ack::PreparedFork { session_id: request_id, source })
             }
             // The app sends these over Muse's shared child only: a Claude
             // Code session is never listed or read through its lane.
@@ -3362,12 +3368,14 @@ mod tests {
         // The source's adapter: no spawn, the branch id acked.
         let source_adapter = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(config.clone());
         let ack = fork(&source_adapter, "branch-1", "msg_011ChQyGv7gFNYb56LXj8TTf");
-        assert!(matches!(&ack, Ok(Ack::Session { session_id, .. }) if session_id == "branch-1"), "{ack:?}");
+        let (id, prepared) = ack.unwrap().into_fork().expect("prepared branch");
+        assert_eq!(id, "branch-1");
 
         // The branch's own adapter starts the fork, cut at the turn.
         let branch_adapter = ClaudeCodeAdapter::new(&script.to_string_lossy()).with_config_dir(config.clone());
         let events = branch_adapter.events();
         let ack = branch_adapter.dispatch(Command::ResumeSession {
+            fork: prepared,
             request_id: "r".into(),
             session_id: "branch-1".into(),
             cursor: None,
@@ -3397,7 +3405,6 @@ mod tests {
 
         let error = fork(&source_adapter, "branch-2", "msg_not_in_it").expect_err("an unknown turn is refused");
         assert!(format!("{error:?}").contains("nothing to branch from"), "{error:?}");
-        assert!(crate::home::take_fork("branch-2").is_none(), "nothing pinned for a refused branch");
         let _ = std::fs::remove_dir_all(&config);
     }
 
@@ -3801,6 +3808,7 @@ mod tests {
         }
         let adapter = ClaudeCodeAdapter::new(&script.to_string_lossy()).with_config_dir(baaz);
         let ack = adapter.dispatch(Command::ResumeSession {
+            fork: None,
             request_id: "r-env".into(),
             session_id: id,
             cursor: None,
@@ -3845,6 +3853,7 @@ mod tests {
         };
         let resume = |adapter: &ClaudeCodeAdapter, session: &str| {
             adapter.dispatch(Command::ResumeSession {
+                fork: None,
                 request_id: "r-resume".into(),
                 session_id: session.into(),
                 cursor: None,
@@ -3926,10 +3935,11 @@ mod tests {
             ),
         )
         .expect("transcript");
-        let ran_in = |tag: &str, session: &str, workspace: &std::path::Path| {
+        let ran_in = |tag: &str, session: &str, workspace: &std::path::Path, fork| {
             let (script, out) = recording_claude(tag);
             let adapter = ClaudeCodeAdapter::new(&script.to_string_lossy()).with_config_dir(config.clone());
             let ack = adapter.dispatch(Command::ResumeSession {
+                fork,
                 request_id: "r".into(),
                 session_id: session.into(),
                 cursor: None,
@@ -3953,15 +3963,15 @@ mod tests {
             mode: None,
             workspace: None,
         });
-        assert!(ack.is_ok(), "pinned: {ack:?}");
-        assert_eq!(ran_in("named-fork", &branch, &own_tree), real(&own_tree), "the branch runs in its own folder");
-        assert_eq!(ran_in("named-resume", &source, &own_tree), real(&own_tree), "a resume runs where the host keeps it");
+        assert!(ack.is_ok(), "prepared: {ack:?}");
+        assert_eq!(ran_in("named-fork", &branch, &own_tree, ack.unwrap().into_fork().unwrap().1), real(&own_tree), "the branch runs in its own folder");
+        assert_eq!(ran_in("named-resume", &source, &own_tree, None), real(&own_tree), "a resume runs where the host keeps it");
         // Its history is found by the same id, though the file lives under
         // the folder it began in (docs/90 F-326: it read as an empty chat).
         let moved = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(config.clone()).with_workspace(own_tree.clone());
         let (deltas, _) = moved.stored_history(&source).expect("the history is read");
         assert!(format!("{deltas:?}").contains("hi"), "{deltas:?}");
-        assert_eq!(ran_in("named-gone", &source, &root.join("gone")), real(&source_tree), "a missing folder is not used");
+        assert_eq!(ran_in("named-gone", &source, &root.join("gone"), None), real(&source_tree), "a missing folder is not used");
         let _ = std::fs::remove_dir_all(&root);
     }
 

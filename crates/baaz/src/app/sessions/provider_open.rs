@@ -1595,12 +1595,13 @@ impl Harness {
             cx,
         );
         let registered = session_id.clone();
-        let landing = origin.clone();
+        let mut landing = origin.clone();
         let work = move || -> Result<ProviderOpen, provider::ProviderError> {
             let provider = factory.open(provider_id)?;
             #[cfg(not(all(test, feature = "probe")))]
             let (provider, events) = conn::gate(provider);
             let ack = provider.send(provider::Command::ResumeSession {
+                fork: landing.prepared.take(),
                 request_id: provider::new_request_id(),
                 session_id: session_id.clone(),
                 cursor: None,

@@ -434,9 +434,13 @@ fn opening_a_fork_resumes_it_on_a_new_lane_of_the_same_provider(cx: &mut gpui::T
     let state = hermetic_state("fork");
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
+    let (factory, commands) = recording_resumable_factory();
+    let prepared = provider::ForkSource {
+        source: "upstream-thread".into(), through_turn: Some("turn-9".into()), workspace: None,
+    };
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
-            harness.providers = harness.providers.with_opens_of(&resumable_factory());
+            harness.providers = harness.providers.with_opens_of(&factory);
             mark_muse_up(harness);
         });
     });
@@ -447,7 +451,7 @@ fn opening_a_fork_resumes_it_on_a_new_lane_of_the_same_provider(cx: &mut gpui::T
                 ProviderId::Codex,
                 "s-fork".to_owned(),
                 workspace,
-                crate::session::ForkOrigin { source: "s-source".into(), request_id: "s-fork".into(), ..Default::default() },
+                crate::session::ForkOrigin { source: "s-source".into(), request_id: "s-fork".into(), prepared: Some(prepared.clone()), ..Default::default() },
                 window,
                 cx,
             );
@@ -466,6 +470,9 @@ fn opening_a_fork_resumes_it_on_a_new_lane_of_the_same_provider(cx: &mut gpui::T
             "no failure dialog: the resume answered a session"
         );
     });
+    assert!(commands.lock().unwrap().iter().any(|command| matches!(command,
+        provider::Command::ResumeSession { fork: Some(source), .. } if source == &prepared
+    )), "the source provider's validated boundary reaches the new child");
     restore_state(state);
 }
 

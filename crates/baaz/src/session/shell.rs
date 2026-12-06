@@ -163,7 +163,7 @@ impl SessionRuntime {
             }
         }
         let request_id = provider::new_request_id();
-        let origin = self.fork_origin(&request_id, None, through_turn.as_deref());
+        let mut origin = self.fork_origin(&request_id, None, through_turn.as_deref());
         let command = ProviderCommand::ForkSession {
             request_id,
             session_id: self.session_id.clone(),
@@ -173,8 +173,9 @@ impl SessionRuntime {
             workspace: None,
         };
         let provider = self.provider_kind();
-        self.provider_send(command, cx, move |this, result, cx| match result {
-            Ok(provider::Ack::Session { session_id, .. }) => {
+        self.provider_send(command, cx, move |this, result, cx| match result.map(provider::Ack::into_fork) {
+            Ok(Some((session_id, prepared))) => {
+                origin.prepared = prepared;
                 cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: None, origin });
             }
             Ok(_) => {
@@ -256,7 +257,7 @@ impl SessionRuntime {
     /// branch is recorded and opened as its own session (docs/85 16.3).
     pub(crate) fn send_branch(&mut self, message: String, through: String, workspace: Option<String>, cx: &mut Context<Self>) {
         let request_id = provider::new_request_id();
-        let origin = self.fork_origin(&request_id, Some(message.clone()), Some(&through));
+        let mut origin = self.fork_origin(&request_id, Some(message.clone()), Some(&through));
         let command = ProviderCommand::ForkSession {
             request_id,
             session_id: self.session_id.clone(),
@@ -266,11 +267,12 @@ impl SessionRuntime {
             workspace: workspace.clone(),
         };
         let provider = self.provider_kind();
-        self.provider_send(command, cx, move |this, result, cx| match result {
+        self.provider_send(command, cx, move |this, result, cx| match result.map(provider::Ack::into_fork) {
             // docs/90 10.5: the branch is recorded (`Branched`) once it
             // opens, under the id it opens as — a Codex branch's real id
             // comes from its own app-server, not this ack.
-            Ok(provider::Ack::Session { session_id, .. }) => {
+            Ok(Some((session_id, prepared))) => {
+                origin.prepared = prepared;
                 *this.branch_counts.entry(message.clone()).or_insert(0) += 1;
                 cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: workspace.clone(), origin: origin.clone() });
                 cx.emit(RuntimeEvent::Changed);
@@ -360,7 +362,7 @@ impl SessionRuntime {
         let provider = self.provider_kind();
         let model = Some(self.model_id())
             .filter(|model| !model.is_empty() && *model != self.provider_id && !crate::app::sessions::names_the_default(provider, model));
-        crate::session::ForkOrigin { source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.effort }
+        crate::session::ForkOrigin { prepared: None, source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.effort }
     }
 
     /// docs/90 10.8 (F-156): a branch that just opened stands on its

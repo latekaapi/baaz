@@ -122,6 +122,7 @@ fn open_session(provider: &Provider) -> Ack {
 fn resume_session(provider: &Provider) -> Ack {
     provider
         .send(Command::ResumeSession {
+            fork: None,
             request_id: "cmd-resume".into(),
             session_id: "s-1".into(),
             cursor: None,

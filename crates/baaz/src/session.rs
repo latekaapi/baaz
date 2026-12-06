@@ -225,6 +225,8 @@ pub(crate) use commands::is_shell_line;
 /// branched, and (Muse) its bridge answering as the fork.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForkOrigin {
+    /// The work a branch must perform when opening on its own child.
+    pub prepared: Option<provider::ForkSource>,
     /// The source session's id.
     pub source: String,
     /// The `ForkSession` command's id: the id the fork's bridge answers for

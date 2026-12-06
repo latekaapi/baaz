@@ -168,6 +168,13 @@ pub enum Ack {
         /// Display title, when the provider could derive one.
         title: Option<String>,
     },
+    /// A validated fork to run on the branch's own child.
+    PreparedFork {
+        /// Client id used to open the branch before its provider assigns a session id.
+        session_id: String,
+        /// Information needed to perform the fork.
+        source: crate::ForkSource,
+    },
     /// A stored session, read: who it is, and the first shell command in
     /// its history — a label for a session with nothing else to go by.
     SessionRead {
@@ -256,4 +263,15 @@ pub enum Ack {
         /// True when this range reached the end of the stored output.
         complete: bool,
     },
+}
+
+impl Ack {
+    /// What the host must open when a fork succeeds, with any deferred work.
+    pub fn into_fork(self) -> Option<(String, Option<crate::ForkSource>)> {
+        match self {
+            Self::Session { session_id, .. } => Some((session_id, None)),
+            Self::PreparedFork { session_id, source } => Some((session_id, Some(source))),
+            _ => None,
+        }
+    }
 }
