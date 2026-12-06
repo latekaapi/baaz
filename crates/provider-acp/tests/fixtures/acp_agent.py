@@ -15,7 +15,8 @@ Each spawn takes the next `--plan` (the last one repeats), counted in
 * `crash-at-request` — exit 1 with stderr lines the moment the first agent
   request (a permission) is on the wire, never answering it;
 * `crash-at-start` — the same at the first update after a prompt;
-* `die` — write stderr and exit 1 before reading anything.
+* `die` — write stderr and exit 1 before reading anything;
+* `silent-initialize` — read and log initialize without answering it.
 
 A recording is a script of envelopes, `{"_dir": "client->agent" |
 "agent->client", "frame": ...}`, plus `{"_dir": "agent->client", "exit": 1,
@@ -137,6 +138,7 @@ class Play:
         self.client, self.script, self.mode = client, script, mode
         self.cursor = 0
         self.session = None
+        self.cwd = None
         # Recorded request id -> the live id its answer goes out under.
         self.live_ids = {}
         self.prompted = False
@@ -149,8 +151,11 @@ class Play:
     def out(self, frame):
         frame = json.loads(json.dumps(frame))
         params = frame.get("params")
-        if self.session and isinstance(params, dict) and "sessionId" in params:
-            params["sessionId"] = self.session
+        if isinstance(params, dict):
+            if self.session and "sessionId" in params:
+                params["sessionId"] = self.session
+            if self.cwd and params.get("path", "").startswith("$cwd/"):
+                params["path"] = self.cwd + params["path"][4:]
         if "method" not in frame and "id" in frame:
             frame["id"] = self.live_ids.pop(json.dumps(frame["id"]), frame["id"])
         write(frame)
@@ -167,6 +172,10 @@ class Play:
         """A live client request: answer it from the script."""
         self.name_session(frame)
         method = frame["method"]
+        if method in {"session/new", "session/load"}:
+            self.cwd = frame["params"]["cwd"]
+        if method == "initialize" and self.mode == "silent-initialize":
+            return
         at = self.find(method)
         if at is None:
             if method in FALLBACK:
@@ -195,6 +204,10 @@ class Play:
                 # A recorded answer was already awaited after its request.
                 continue
             self.cursor += 1
+            if "raw" in envelope:
+                sys.stdout.write(envelope["raw"] + "\n")
+                sys.stdout.flush()
+                continue
             if "exit" in envelope:
                 die(envelope.get("stderr"))
             if "method" in frame and "id" in frame:

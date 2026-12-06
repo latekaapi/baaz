@@ -12,9 +12,8 @@
 //! * a `session/request_permission` for one of Baaz's own tools is
 //!   answered from the tool table ([`baaz_tool_answer`], docs/90 2.4) when
 //!   its class settles it; any other raises its card and its tap and is
-//!   parked until the person decides; any other request (the file-system
-//!   and terminal methods this client never offered) is refused with
-//!   "method not found", never left hanging.
+//!   parked until the person decides. Scoped file requests use that same
+//!   approval path. The pump logs and answers unsupported requests.
 //!
 //! When stdout ends without a hang-up the child died under the session
 //! (docs/71 §2): every request in flight fails at once, every approval
@@ -31,6 +30,7 @@ use provider::runtime::{deadlines, exit_sentence, RequestMap, RpcChild};
 use provider::ProviderEvent;
 use serde_json::Value;
 
+use crate::files;
 use crate::fold::{AcpFold, Ending};
 use crate::wire::{self, Frame, StopReason};
 
@@ -58,7 +58,6 @@ impl std::fmt::Display for RpcError {
 }
 
 /// One permission request waiting on the person.
-#[derive(Clone, Debug)]
 pub struct Parked {
     /// The approval's id: the card's and the tap's.
     pub approval: String,
@@ -66,6 +65,17 @@ pub struct Parked {
     pub rpc: Value,
     /// The tap's headline.
     pub headline: String,
+    pub(crate) file: Option<files::Request>,
+}
+
+impl Parked {
+    pub(crate) fn cancelled(&self) -> Value {
+        if self.file.is_some() {
+            wire::request_failed(&self.rpc, wire::REQUEST_REFUSED, "file access was cancelled")
+        } else {
+            wire::permission_cancelled(&self.rpc)
+        }
+    }
 }
 
 /// What the pump and the adapter share, under one lock, one line at a
@@ -75,6 +85,8 @@ pub struct Shared {
     pub fold: AcpFold,
     /// The agent's own id for the session the child serves, once open.
     pub wire: Option<String>,
+    pub(crate) workspace: Option<Arc<files::Workspace>>,
+    pub(crate) modes: Option<provider::SessionModes>,
     /// Prompts in flight, by request id: each one's answer ends its turn.
     pub prompts: HashMap<u64, String>,
     /// Permission requests waiting on the person, oldest first.
@@ -85,18 +97,18 @@ pub struct Shared {
     /// A `session/new` is in flight: its answer names the session, and the
     /// agent may speak for it (its commands) before the open returns, so
     /// the pump adopts the id the moment the answer passes.
-    pub opening: Option<Opening>,
+    pub(crate) opening: Option<Opening>,
 }
 
 /// What a `session/new` in flight is for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Opening {
+pub(crate) enum Opening {
     /// A fresh session in this folder: a fresh fold.
     Fresh {
         /// The folder the session runs in.
         cwd: String,
         /// The configured agent, if this lane was opened from Baaz's catalog.
         agent_id: Option<String>,
+        workspace: Option<Arc<files::Workspace>>,
     },
     /// A revived child's stand-in for a session it could not re-open: the
     /// transcript stays, only the agent's id moves.
@@ -106,7 +118,7 @@ pub enum Opening {
 impl Shared {
     /// Nothing open yet.
     pub fn new() -> Self {
-        Self { fold: AcpFold::new("", ""), wire: None, prompts: HashMap::new(), parked: Vec::new(), muted: false, opening: None }
+        Self { fold: AcpFold::new("", ""), wire: None, workspace: None, modes: None, prompts: HashMap::new(), parked: Vec::new(), muted: false, opening: None }
     }
 
     /// A `session/new` answer passed: the session it names is the one the
@@ -114,15 +126,17 @@ impl Shared {
     fn adopt(&mut self, result: &Value) {
         let Some(id) = result.get("sessionId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return };
         match self.opening.take() {
-            Some(Opening::Fresh { cwd, agent_id }) => {
+            Some(Opening::Fresh { cwd, agent_id, workspace }) => {
                 let session = crate::app_session_id(agent_id.as_deref(), id);
                 self.fold = AcpFold::new(&session, &cwd);
+                self.workspace = workspace;
                 self.prompts.clear();
                 self.parked.clear();
             }
             Some(Opening::Rewire) => {}
             None => return,
         }
+        self.modes = wire::session_modes(result);
         self.wire = Some(id.to_owned());
     }
 }
@@ -177,7 +191,7 @@ pub fn baaz_tool_answer(params: &Value) -> Option<String> {
 /// turn, and its deltas go out before its `TurnSettled`.
 pub fn end_turn(shared: &mut Shared, ending: &Ending, events: &Sender<ProviderEvent>, write: &impl Fn(Value)) {
     for parked in shared.parked.drain(..) {
-        write(wire::permission_cancelled(&parked.rpc));
+        write(parked.cancelled());
     }
     let ended = shared.fold.finish(ending);
     emit_deltas(shared, events);
@@ -231,7 +245,10 @@ impl RunningChild {
                 eprintln!("[acp] {note}");
                 return Flow::Continue;
             }
-            let Some(frame) = wire::decode(&line.text) else { return Flow::Continue };
+            let Some(frame) = wire::decode(&line.text) else {
+                eprintln!("[acp] ignored a malformed JSON-RPC line");
+                return Flow::Continue;
+            };
             // Queued, never written here: the pump never waits on the
             // child's stdin.
             let write = |value: Value| {
@@ -256,6 +273,7 @@ impl RunningChild {
                 shared.parked.clear();
                 shared.prompts.clear();
                 shared.muted = false;
+                shared.modes = None;
                 shared.fold.lost(&reason);
                 emit_deltas(&mut shared, &events);
             }
@@ -354,34 +372,43 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
         Frame::Request { id, method, params } => {
             let mut held = lock(shared);
             let ours = held.wire.as_deref().is_some_and(|wire| wire::session_of(&params) == Some(wire));
-            if method != wire::REQUEST_PERMISSION || !ours {
-                write(wire::method_not_found(&id, &method));
-                return;
-            }
-            // docs/90 2.4: Baaz's own tools are answered from the table.
-            if let Some(option) = baaz_tool_answer(&params) {
-                write(wire::permission_selected(&id, &option));
-                return;
-            }
-            let approval = params
-                .get("toolCall")
-                .and_then(|call| call.get("toolCallId"))
-                .and_then(Value::as_str)
-                .filter(|call| !call.is_empty() && !held.parked.iter().any(|parked| parked.approval == *call))
-                .map_or_else(|| format!("rpc-{id}"), str::to_owned);
-            match held.fold.permission(&approval, &params) {
-                Some((headline, options)) => {
-                    held.parked.push(Parked { approval: approval.clone(), rpc: id, headline: headline.clone() });
-                    emit_deltas(&mut held, events);
-                    let session_id = held.fold.session_id().to_owned();
-                    let _ = events.send(ProviderEvent::ApprovalRequested { session_id, approval_id: approval, headline, options });
+            match method.as_str() {
+                wire::REQUEST_PERMISSION | wire::READ_FILE | wire::WRITE_FILE if !ours => {
+                    refuse(&id, &method, "the request does not name the open session", write);
                 }
-                // No turn to hold the card: the request is moot.
-                None => write(wire::permission_cancelled(&id)),
+                wire::REQUEST_PERMISSION => {
+                    if let Some(option) = baaz_tool_answer(&params) {
+                        write(wire::permission_selected(&id, &option));
+                    } else {
+                        let approval = params["toolCall"]["toolCallId"].as_str()
+                            .filter(|call| !call.is_empty() && !held.parked.iter().any(|parked| parked.approval == *call))
+                            .map_or_else(|| format!("rpc-{id}"), str::to_owned);
+                        offer(&mut held, Parked { approval, rpc: id, headline: String::new(), file: None }, &params, events, write);
+                    }
+                }
+                wire::READ_FILE | wire::WRITE_FILE => {
+                    if held.fold.running_turn().is_none() {
+                        refuse(&id, &method, "file access needs an active turn", write);
+                        return;
+                    }
+                    match files::Request::parse(held.workspace.as_ref(), method == wire::WRITE_FILE, &params) {
+                        Ok(file) => {
+                            let approval = format!("file-{}", provider::new_request_id());
+                            let params = file.approval(&approval);
+                            offer(&mut held, Parked { approval, rpc: id, headline: String::new(), file: Some(file) }, &params, events, write);
+                        }
+                        Err(reason) => refuse(&id, &method, reason, write),
+                    }
+                }
+                _ => {
+                    eprintln!("[acp] refused agent request {method:?}: this client does not serve it");
+                    write(wire::method_not_found(&id, &method));
+                }
             }
         }
         Frame::Notification { method, params } => {
             if method != wire::SESSION_UPDATE {
+                eprintln!("[acp] ignored notification {method:?}: this client does not handle it");
                 return;
             }
             let mut held = lock(shared);
@@ -389,14 +416,43 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
             if !ours || held.muted {
                 return;
             }
+            let update = &params["update"];
+            if update["sessionUpdate"] == "current_mode_update" {
+                let mode_id = update["currentModeId"].as_str();
+                match held.modes.as_mut() {
+                    Some(modes) if modes.available.iter().any(|mode| Some(mode.id.as_str()) == mode_id) => {
+                        modes.current = mode_id.map(str::to_owned);
+                    }
+                    _ => eprintln!("[acp] ignored a mode update for an unadvertised mode"),
+                }
+                return;
+            }
             let mut beside = Vec::new();
-            held.fold.update(params.get("update").unwrap_or(&Value::Null), &mut beside);
+            held.fold.update(update, &mut beside);
             emit_deltas(&mut held, events);
             for event in beside {
                 let _ = events.send(event);
             }
         }
     }
+}
+
+fn refuse(id: &Value, method: &str, reason: &str, write: &impl Fn(Value)) {
+    eprintln!("[acp] refused agent request {method:?}: {reason}");
+    write(wire::request_failed(id, wire::REQUEST_REFUSED, reason));
+}
+
+fn offer(shared: &mut Shared, mut parked: Parked, params: &Value, events: &Sender<ProviderEvent>, write: &impl Fn(Value)) {
+    let Some((headline, options)) = shared.fold.permission(&parked.approval, params) else {
+        write(parked.cancelled());
+        return;
+    };
+    parked.headline = headline.clone();
+    let approval_id = parked.approval.clone();
+    shared.parked.push(parked);
+    emit_deltas(shared, events);
+    let session_id = shared.fold.session_id().to_owned();
+    let _ = events.send(ProviderEvent::ApprovalRequested { session_id, approval_id, headline, options });
 }
 
 #[cfg(test)]

@@ -34,6 +34,11 @@ pub const SESSION_UPDATE: &str = "session/update";
 /// The agent asks before a tool call runs (a request).
 pub const REQUEST_PERMISSION: &str = "session/request_permission";
 
+pub(crate) const SET_MODE: &str = "session/set_mode";
+pub(crate) const READ_FILE: &str = "fs/read_text_file";
+pub(crate) const WRITE_FILE: &str = "fs/write_text_file";
+pub(crate) const REQUEST_REFUSED: i64 = -32001;
+
 /// JSON-RPC's "method not found": what this client answers an agent request
 /// it does not serve (the file-system and terminal methods it never
 /// advertised), never silence.
@@ -111,12 +116,11 @@ pub fn request(id: u64, method: &str, params: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 }
 
-/// The `initialize` params: protocol v1, no file-system or terminal
-/// methods offered (this client serves neither, so an agent never asks).
+/// The `initialize` params: scoped text files, no client-hosted terminals.
 pub fn initialize_params(client_name: &str, client_version: &str) -> Value {
     json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+        "clientCapabilities": {"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": false},
         "clientInfo": {"name": client_name, "version": client_version},
     })
 }
@@ -144,6 +148,17 @@ fn servers(servers: &[StdioServer]) -> Value {
             })
             .collect(),
     )
+}
+
+pub(crate) fn session_modes(result: &Value) -> Option<provider::SessionModes> {
+    let modes = result.get("modes")?;
+    let available: Vec<_> = modes["availableModes"].as_array()?.iter().filter_map(|mode| {
+        let id = mode["id"].as_str().filter(|id| !id.is_empty())?;
+        let name = mode["name"].as_str().filter(|name| !name.trim().is_empty())?;
+        Some(provider::SessionMode { id: id.to_owned(), name: name.to_owned() })
+    }).collect();
+    let current = modes["currentModeId"].as_str().filter(|id| available.iter().any(|mode| mode.id == *id)).map(str::to_owned);
+    (!available.is_empty()).then_some(provider::SessionModes { available, current })
 }
 
 /// The `session/new` params.
@@ -188,7 +203,11 @@ pub fn permission_cancelled(id: &Value) -> Value {
 
 /// The answer to an agent request this client does not serve.
 pub fn method_not_found(id: &Value, method: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": METHOD_NOT_FOUND, "message": format!("baaz does not serve {method}")}})
+    request_failed(id, METHOD_NOT_FOUND, &format!("baaz does not serve {method}"))
+}
+
+pub(crate) fn request_failed(id: &Value, code: i64, reason: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": reason}})
 }
 
 /// What the agent's `initialize` answer says about it: the facts this

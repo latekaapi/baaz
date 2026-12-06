@@ -495,9 +495,7 @@ impl AcpFold {
                     side: SessionSide { context: Some(ContextReading::measured(used, Some(size))), ..SessionSide::default() },
                 });
             }
-            // Modes, config options and session info have no place in the
-            // seam yet: read, not shown.
-            _ => {}
+            kind => eprintln!("[acp] ignored session update {kind:?}: this client does not handle it"),
         }
     }
 
@@ -682,6 +680,10 @@ impl AcpFold {
             self.asks.remove(approval_id);
             self.builder.approval_resolved(approval_id, ApprovalState::Denied);
         }
+    }
+
+    pub(crate) fn file_finished(&mut self, approval_id: &str, ok: bool) {
+        self.tool(approval_id, &serde_json::json!({"status": if ok { "completed" } else { "failed" }}));
     }
 
     /// `approval_id` will never be answered (the turn was cancelled, the

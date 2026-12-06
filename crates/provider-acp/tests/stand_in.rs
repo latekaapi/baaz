@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use aui_protocol::{ApprovalState, Block, Delta, Session, TodoState, ToolKind, ToolStatus, Turn};
 use provider::facts::TurnOutcome;
-use provider::{Ack, Capability, CapabilityState, Command, ConnectInfo, Provider, ProviderEvent, SubmissionPart};
+use provider::{Ack, Capability, CapabilityState, Command, ConnectInfo, Provider, ProviderConnection, ProviderEvent, SubmissionPart};
 use provider_acp::AcpAdapter;
 
 const WAIT: Duration = Duration::from_secs(15);
@@ -50,7 +50,7 @@ fn stand_in(tag: &str, plans: &[&str]) -> (PathBuf, PathBuf) {
 }
 
 struct Rig {
-    provider: Provider,
+    provider: ProviderConnection,
     events: crossbeam_channel::Receiver<ProviderEvent>,
     session: String,
     seen: Vec<ProviderEvent>,
@@ -87,7 +87,7 @@ fn open(tag: &str, plans: &[&str]) -> Rig {
         })
         .expect("the session opens");
     let Ack::Session { session_id, .. } = ack else { panic!("open answered {ack:?}") };
-    Rig { provider, events, session: session_id, seen: Vec::new(), dir }
+    Rig { provider: ProviderConnection::new(provider), events, session: session_id, seen: Vec::new(), dir }
 }
 
 impl Rig {
@@ -255,6 +255,88 @@ fn a_cancel_ends_the_turn_interrupted() {
 }
 
 #[test]
+fn contract_refusals_recover_after_malformed_output_and_keep_one_prompt_in_flight() {
+    let plan = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refusals.jsonl");
+    let mut rig = open("refusals", &[&plan.to_string_lossy()]);
+    let turn = rig.submit("Stay busy.");
+    rig.until(|seen| seen.iter().any(|event| matches!(event,
+        ProviderEvent::Deltas { deltas, .. } if format!("{deltas:?}").contains("Still working."))));
+    let second = rig.provider.send(Command::SubmitInput {
+        request_id: provider::new_request_id(),
+        session_id: rig.session.clone(),
+        parts: vec![SubmissionPart::Text("Do not send this.".into())],
+        display_text: None,
+        effort: None,
+    });
+    assert!(matches!(second, Err(provider::ProviderError::Rejected { reason }) if reason.contains("still running")));
+    rig.provider.send(Command::InterruptTurn {
+        request_id: provider::new_request_id(), session_id: rig.session.clone(), turn: None, retract: false,
+    }).expect("interrupt handle sends cancel");
+    rig.until(settled(&turn));
+    assert_eq!(outcome(&rig.seen, &turn), Some(TurnOutcome::Interrupted));
+    let frames = logged_frames(&rig.dir);
+    assert_eq!(frames.iter().filter(|frame| frame["method"] == "session/prompt").count(), 1);
+    let error = |id| &frames.iter().find(|frame| frame["id"] == id && frame.get("error").is_some()).expect("error reply")["error"];
+    assert_eq!(error(60)["code"], -32601);
+    assert_eq!(error(61)["code"], -32001);
+    assert!(error(61)["message"].as_str().unwrap().contains("outside the session folder"));
+}
+
+#[test]
+fn contract_file_requests_wait_for_permission_and_cannot_follow_a_symlink() {
+    let plan = protocol_fixture("files.jsonl");
+    let mut rig = open("files", &[&plan]);
+    std::fs::write(rig.dir.join("source.txt"), "first\nsecond\nthird\n").unwrap();
+    std::fs::write(rig.dir.join("target.txt"), "original").unwrap();
+    let outside = rig.dir.with_extension("outside");
+    std::fs::write(&outside, "never disclose").unwrap();
+    std::os::unix::fs::symlink(&outside, rig.dir.join("escape.txt")).unwrap();
+    let turn = rig.submit("Read and write a few files.");
+    for (index, choice) in ["allow-once", "allow-once", "reject-once", "allow-once"].into_iter().enumerate() {
+        rig.until(|seen| seen.iter().filter(|event| matches!(event, ProviderEvent::ApprovalRequested { .. })).count() > index);
+        let approval = rig.seen.iter().filter_map(|event| match event {
+            ProviderEvent::ApprovalRequested { approval_id, .. } => Some(approval_id.clone()),
+            _ => None,
+        }).nth(index).unwrap();
+        if index == 1 {
+            assert_eq!(std::fs::read_to_string(rig.dir.join("target.txt")).unwrap(), "original", "write is still parked");
+        }
+        rig.decide(&approval, choice).unwrap();
+    }
+    rig.until(settled(&turn));
+    let frames = logged_frames(&rig.dir);
+    let answer = |id| frames.iter().find(|frame| frame["id"] == id).expect("the agent received an answer");
+    assert_eq!(answer(71)["result"]["content"], "second\n");
+    assert_eq!(answer(72)["result"], serde_json::Value::Null);
+    assert_eq!(std::fs::read_to_string(rig.dir.join("target.txt")).unwrap(), "approved\n");
+    assert!(!rig.dir.join("denied.txt").exists());
+    assert_eq!(answer(73)["error"]["code"], -32001);
+    assert_eq!(answer(74)["error"]["code"], -32001);
+    assert!(!answer(74).to_string().contains("never disclose"));
+    std::fs::remove_file(outside).unwrap();
+}
+
+#[test]
+fn contract_only_advertised_session_modes_go_over_the_wire() {
+    let rig = open("modes", &[&protocol_fixture("modes.jsonl")]);
+    let modes = rig.provider.session_modes().expect("advertised modes");
+    assert_eq!(modes.current.as_deref(), Some("review"));
+    assert_eq!(modes.available[1].name, "Apply");
+    assert!(rig.provider.set_session_mode("unadvertised").is_err());
+    rig.provider.set_session_mode("apply").expect("agent accepted an advertised mode");
+    assert_eq!(rig.provider.session_modes().unwrap().current.as_deref(), Some("apply"));
+    let frames = logged_frames(&rig.dir);
+    let changes: Vec<_> = frames.iter().filter(|frame| frame["method"] == "session/set_mode").collect();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["params"]["modeId"], "apply");
+}
+
+fn logged_frames(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join("state/frames.log")).expect("frames").lines()
+        .map(|line| serde_json::from_str(line.split_once(' ').unwrap().1).unwrap()).collect()
+}
+
+#[test]
 fn a_child_that_dies_settles_everything_and_the_session_revives() {
     let mut rig = open("crash", &[&fixture("crash.jsonl"), &fixture("answer.jsonl")]);
     rig.submit("Delete the build cache.");
@@ -270,7 +352,7 @@ fn a_child_that_dies_settles_everything_and_the_session_revives() {
     let pending = rig.provider.send(Command::ListPending { session_id: rig.session.clone() }).expect("pending lists");
     assert!(matches!(pending, Ack::PendingWork { approvals, .. } if approvals.is_empty()));
     assert!(rig.decide(&approval, "allow-once").expect_err("refused").is_unknown_approval());
-    assert!(rig.provider.stderr_tail().iter().any(|line| line.contains("simulated")), "the child's last words");
+    assert!(rig.provider.stderr_excerpt().iter().any(|line| line.contains("simulated")), "the child's last words");
     // The next send revives the child and re-opens the session.
     let turn = rig.submit("Again.");
     rig.until(settled(&turn));
@@ -298,7 +380,7 @@ fn a_stored_session_reopens_with_its_turns_then_takes_a_prompt() {
         })
         .expect("the stored session re-opens");
     assert!(matches!(&ack, Ack::Session { session_id, .. } if session_id == "sess-stored"));
-    let mut rig = Rig { provider, events, session: "sess-stored".into(), seen: Vec::new(), dir };
+    let mut rig = Rig { provider: ProviderConnection::new(provider), events, session: "sess-stored".into(), seen: Vec::new(), dir };
     while let Ok(event) = rig.events.try_recv() {
         rig.seen.push(event);
     }
@@ -337,6 +419,38 @@ fn every_recording_folds_offline_into_closed_turns() {
         assert!(replay.session_id.is_some(), "{name}: names its session");
     }
     assert!(provider_acp::replay::fold_recording("<-- {\"method\":\"turn/started\"}").is_none(), "another provider's recording");
+}
+
+fn protocol_fixture(name: &str) -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name).to_string_lossy().into_owned()
+}
+
+#[test]
+fn contract_initialize_rejects_a_version_mismatch_and_times_out_when_silent() {
+    let (dir, program) = stand_in("version", &[&protocol_fixture("version-mismatch.jsonl")]);
+    let mut provider = Provider::new(AcpAdapter::new(&program.to_string_lossy(), &[]));
+    let error = provider.connect(&ConnectInfo::new("baaz", "0.0.0-test")).expect_err("a different major is refused");
+    provider.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(error.to_string().contains("version 2"), "{error:?}");
+
+    let plan = format!("{}#silent-initialize", fixture("answer.jsonl"));
+    let (dir, program) = stand_in("silent", &[&plan]);
+    let (events, _) = crossbeam_channel::unbounded();
+    let child = provider_acp::child::RunningChild::spawn(program.to_str().unwrap(), &[], &[],
+        std::sync::Arc::new(std::sync::Mutex::new(provider_acp::child::Shared::new())), events, provider::StderrTail::new(),
+    ).expect("agent spawns");
+    let deadline = Instant::now() + WAIT;
+    while !dir.join("state/frames.log").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let error = child.request(provider_acp::wire::INITIALIZE, provider_acp::wire::initialize_params("baaz", "0"),
+        Duration::from_secs(1)).expect_err("the request has a deadline");
+    child.shutdown();
+    let frames = std::fs::read_to_string(dir.join("state/frames.log")).expect("the agent received initialize");
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(frames.contains("initialize"), "{frames}");
+    assert_eq!(error.message, "initialize timed out");
 }
 
 /// docs/82 6.1: `OpenSession.env` reaches the agent child. The child

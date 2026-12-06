@@ -30,6 +30,7 @@
 pub mod caps;
 pub mod child;
 pub mod fold;
+mod files;
 pub mod registry;
 pub mod replay;
 pub mod wire;
@@ -243,8 +244,10 @@ impl AcpAdapter {
                 lock(&self.shared).muted = true;
                 let params = wire::session_load_params(&wire_id, &place.cwd, &self.servers(&place.session));
                 let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
-                lock(&self.shared).muted = false;
-                loaded.map_err(|error| ProviderError::Unavailable { reason: format!("the agent could not re-open the session: {error}") })?;
+                let mut shared = lock(&self.shared);
+                shared.muted = false;
+                let result = loaded.map_err(|error| ProviderError::Unavailable { reason: format!("the agent could not re-open the session: {error}") })?;
+                shared.modes = wire::session_modes(&result);
             } else {
                 let params = wire::session_new_params(&place.cwd, &self.servers(&place.session));
                 lock(&self.shared).opening = Some(child::Opening::Rewire);
@@ -297,7 +300,10 @@ impl AcpAdapter {
         let params = wire::session_new_params(&cwd, &self.servers(request_id));
         // The pump adopts the session as its answer passes
         // ([`child::Opening`]): the agent may speak for it first.
-        lock(&self.shared).opening = Some(child::Opening::Fresh { cwd: cwd.clone(), agent_id: self.configured_agent.clone() });
+        let workspace = workspace.and_then(files::Workspace::new);
+        lock(&self.shared).opening = Some(child::Opening::Fresh {
+            cwd: cwd.clone(), agent_id: self.configured_agent.clone(), workspace: workspace.clone(),
+        });
         let opened = self.with_child(|running| running.request(wire::SESSION_NEW, params, SESSION_TIMEOUT));
         lock(&self.shared).opening = None;
         let result = opened?.map_err(|error| self.open_failure(&error))?;
@@ -312,6 +318,8 @@ impl AcpAdapter {
             if shared.wire.as_deref() != Some(wire_id) {
                 shared.fold = AcpFold::new(&session, &cwd);
                 shared.wire = Some(wire_id.to_owned());
+                shared.workspace = workspace;
+                shared.modes = wire::session_modes(&result);
                 shared.prompts.clear();
                 shared.parked.clear();
             }
@@ -367,6 +375,8 @@ impl AcpAdapter {
             let mut shared = lock(&self.shared);
             shared.fold = AcpFold::new(session_id, &cwd);
             shared.fold.begin_history();
+            shared.workspace = files::Workspace::new(&cwd);
+            shared.modes = None;
             shared.wire = Some(wire_id.clone());
             shared.prompts.clear();
             shared.parked.clear();
@@ -375,6 +385,7 @@ impl AcpAdapter {
         let params = wire::session_load_params(&wire_id, &cwd, &self.servers(session_id));
         let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
         let mut shared = lock(&self.shared);
+        shared.modes = loaded.as_ref().ok().and_then(wire::session_modes);
         shared.fold.end_history();
         child::emit_deltas(&mut shared, &self.tx);
         drop(shared);
@@ -448,7 +459,7 @@ impl AcpAdapter {
                 .map_err(|error| ProviderError::Unavailable { reason: error.to_string() })?;
             for ask in std::mem::take(&mut shared.parked) {
                 shared.fold.abandoned(&ask.approval, "The turn was stopped before it was answered.");
-                let _ = running.send(&wire::permission_cancelled(&ask.rpc));
+                let _ = running.send(&ask.cancelled());
             }
             child::emit_deltas(&mut shared, &self.tx);
             Ok(Ack::Accepted)
@@ -457,7 +468,7 @@ impl AcpAdapter {
 
     fn decide(&self, session_id: &str, approval: &str, choice: &str) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
-        let rpc = {
+        let (parked, allow, turn) = {
             let mut shared = lock(&self.shared);
             let Some(at) = shared.parked.iter().position(|parked| parked.approval == approval) else {
                 return Err(ProviderError::unknown_approval(approval, "it may have resolved"));
@@ -465,20 +476,38 @@ impl AcpAdapter {
             let Some(kind) = shared.fold.option_kind(approval, choice) else {
                 return Err(ProviderError::Refused(Refusal {
                     hint: RefusalHint::InvalidChoice,
-                    title: "Not one of the agent's options".into(),
-                    reason: format!("{choice:?} is not an option the agent offered for {approval:?}"),
+                    title: "Not one of the offered options".into(),
+                    reason: format!("{choice:?} is not an option offered for {approval:?}"),
                     severity: Severity::Banner,
                     session_scoped: true,
                 }));
             };
             let parked = shared.parked.remove(at);
-            // Recorded before the answer goes out: the call it lets run can
-            // finish before this returns.
+            // Record the decision before the answer goes out.
             shared.fold.decided(approval, kind);
+            if parked.file.is_some() && !kind.allows() {
+                shared.fold.file_finished(approval, false);
+            }
             child::emit_deltas(&mut shared, &self.tx);
-            parked.rpc
+            (parked, kind.allows(), shared.fold.running_turn().map(str::to_owned))
         };
-        self.with_child(|running| running.send(&wire::permission_selected(&rpc, choice)))?
+        let answer = match parked.file {
+            None => wire::permission_selected(&parked.rpc, choice),
+            Some(_) if !allow => wire::request_failed(&parked.rpc, wire::REQUEST_REFUSED, "the person denied file access"),
+            Some(file) => {
+                let result = file.perform();
+                let mut shared = lock(&self.shared);
+                if turn.as_deref() == shared.fold.running_turn() {
+                    shared.fold.file_finished(approval, result.is_ok());
+                    child::emit_deltas(&mut shared, &self.tx);
+                }
+                match result {
+                    Ok(result) => serde_json::json!({"jsonrpc": "2.0", "id": parked.rpc, "result": result}),
+                    Err(error) => wire::request_failed(&parked.rpc, wire::REQUEST_REFUSED, &error.to_string()),
+                }
+            }
+        };
+        self.with_child(|running| running.send(&answer))?
             .map_err(|error| ProviderError::Unavailable { reason: format!("the agent is unreachable: {error}") })?;
         Ok(Ack::Accepted)
     }
@@ -518,6 +547,31 @@ impl ProviderAdapter for AcpAdapter {
 
     fn capabilities(&self) -> CapabilitySet {
         caps::capabilities(self.handshake().as_ref())
+    }
+
+    fn session_modes(&self) -> Option<provider::SessionModes> {
+        lock(&self.shared).modes.clone()
+    }
+
+    fn set_session_mode(&self, mode: &str) -> Result<(), ProviderError> {
+        let (session, before) = {
+            let shared = lock(&self.shared);
+            let modes = shared.modes.as_ref().filter(|modes| modes.available.iter().any(|item| item.id == mode));
+            let Some((session, modes)) = shared.wire.clone().zip(modes) else {
+                return Err(ProviderError::unsupported("session-mode", "the open session did not offer that mode"));
+            };
+            (session, modes.current.clone())
+        };
+        let params = serde_json::json!({"sessionId": session, "modeId": mode});
+        self.with_child(|running| running.request(wire::SET_MODE, params, deadlines::CONTROL))?
+            .map_err(|error| ProviderError::Rejected { reason: error.message })?;
+        let mut shared = lock(&self.shared);
+        if shared.wire.as_deref() == Some(&session) {
+            if let Some(modes) = shared.modes.as_mut().filter(|modes| modes.current == before) {
+                modes.current = Some(mode.to_owned());
+            }
+        }
+        Ok(())
     }
 
     fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {

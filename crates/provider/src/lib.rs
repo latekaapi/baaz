@@ -79,7 +79,7 @@ pub use registry::{
     ConfiguredMcp, McpListing, McpServer, ModeDescriptor, PlanMode, ProviderDescriptor, ProviderFactory, ProviderRegistry, ProviderTrait, Registration,
     Replay, SessionSpawn, SharedChild, SharedStart, StoredSessions, UnknownProvider,
 };
-pub use traits::{ConnectInfo, Handshake, Provider, ProviderAdapter, ProviderConnection, STDERR_TAIL_LINES};
+pub use traits::{ConnectInfo, Handshake, Provider, ProviderAdapter, ProviderConnection, SessionMode, SessionModes, STDERR_TAIL_LINES};
 pub use provider_runtime::StderrTail;
 /// The process runtime every adapter stands on: spawn, group kill, the pid
 /// ledger, the line reader, the stdin writer, the request map, the pump.

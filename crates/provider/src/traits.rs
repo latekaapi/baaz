@@ -60,6 +60,24 @@ pub struct Handshake {
     pub agent_version: String,
 }
 
+/// One operating mode named by the connected agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionMode {
+    /// Stable id used to select this mode.
+    pub id: String,
+    /// Display name supplied by the agent.
+    pub name: String,
+}
+
+/// The agent-defined modes available on one open session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionModes {
+    /// The active mode, by id, when the agent reported one.
+    pub current: Option<String>,
+    /// The modes the adapter can select.
+    pub available: Vec<SessionMode>,
+}
+
 /// One agent, behind the neutral vocabulary.
 ///
 /// Implementors translate *into* this vocabulary: neutral [`Command`]s in,
@@ -89,6 +107,15 @@ pub trait ProviderAdapter: Send + Sync {
     /// refuse what is [`crate::CapabilityState::Unavailable`] before any adapter
     /// code runs.
     fn capabilities(&self) -> CapabilitySet;
+
+    /// Read the connected session's agent-defined mode choices. These are
+    /// independent of the app's fixed permission modes.
+    fn session_modes(&self) -> Option<SessionModes> { None }
+
+    /// Select a mode from [`Self::session_modes`].
+    fn set_session_mode(&self, _mode: &str) -> Result<(), ProviderError> {
+        Err(ProviderError::unsupported("session-mode", "this connection has no agent-defined modes"))
+    }
 
     /// The adapter's real dispatch. Raw and ungated: it runs only when
     /// [`Provider::send`] has already refused what is
@@ -183,6 +210,20 @@ impl Provider {
         self.inner.capabilities()
     }
 
+    /// The connected session's supported agent-defined mode choices.
+    pub fn session_modes(&self) -> Option<SessionModes> { self.inner.session_modes() }
+
+    /// Select a mode currently offered by the connected session.
+    pub fn set_session_mode(&self, mode: &str) -> Result<(), ProviderError> {
+        let Some(modes) = self.session_modes() else {
+            return Err(ProviderError::unsupported("session-mode", "this connection has no agent-defined modes"));
+        };
+        if !modes.available.iter().any(|offered| offered.id == mode) {
+            return Err(ProviderError::Rejected { reason: "the agent did not offer that mode".into() });
+        }
+        self.inner.set_session_mode(mode)
+    }
+
     /// Do one thing, synchronously. Admission only: the ack says the
     /// provider took the command, and the outcome arrives as
     /// [`ProviderEvent`]s. A provider that cannot do it answers
@@ -262,6 +303,16 @@ impl ProviderConnection {
     /// Read a lane's capabilities without waiting behind a wire request.
     pub fn capabilities(&self) -> CapabilitySet {
         self.provider.capabilities()
+    }
+
+    /// Read the connected session's modes without waiting for a wire request.
+    pub fn session_modes(&self) -> Option<SessionModes> { self.provider.session_modes() }
+
+    /// Serialize a mode change with the connection's other commands.
+    pub fn set_session_mode(&self, mode: &str) -> Result<(), ProviderError> {
+        let provider = self.commands.lock().unwrap_or_else(|p| p.into_inner());
+        self.check_open()?;
+        provider.set_session_mode(mode)
     }
 
     /// Observe command entry before it can wait for the ordinary command lock.
