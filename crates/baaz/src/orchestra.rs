@@ -2394,8 +2394,8 @@ pub(crate) fn land_overlap(task: &str, paths: &[String]) -> Value {
         "overlapping": paths,
         "next": "Ask the person which they want (in your reply); never copy, apply or merge the change by hand.",
         "choices": [
-            {"choice": "commit_or_stash_first", "say": format!("Commit or stash your own edits to {}, then I land the whole change.", paths.join(", ")), "then": "task_land again with the same tasks"},
-            {"choice": "land_without", "say": format!("Land the rest now and leave the worker's change to {} on its branch; your edits stay as they are.", paths.join(", ")), "then": {"tool": "task_land", "tasks": [task], "skip_paths": paths}},
+            {"choice": "commit_or_stash_first", "say": format!("Commit or stash your own edits to {}, then I land the whole change.", paths.join(", ")), "then": format!("{} again with the same tasks", names::TASK_LAND)},
+            {"choice": "land_without", "say": format!("Land the rest now and leave the worker's change to {} on its branch; your edits stay as they are.", paths.join(", ")), "then": {"tool": names::TASK_LAND, "tasks": [task], "skip_paths": paths}},
         ],
     })
 }

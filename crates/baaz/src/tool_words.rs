@@ -26,7 +26,7 @@ pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
         mcp_bridge::TOOL_RUN | mcp_bridge::TOOL_SEARCH if !param(params, "call").is_empty() => {
             let arguments = serde_json::from_str(param(params, "arguments")).unwrap_or_default();
             inner = transcript_core::approval::call_params(&arguments);
-            (param(params, "call"), inner.as_slice())
+            (mcp_bridge::bare_tool_name(param(params, "call")), inner.as_slice())
         }
         tool => (tool.rsplit("__").next().unwrap_or(tool), params.as_slice()),
     };
