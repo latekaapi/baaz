@@ -39,7 +39,8 @@ impl<K, R> Waiter<K, R> {
         &self.key
     }
 
-    pub(crate) fn deadline(&self) -> Instant {
+    /// The absolute deadline shared by writing this request and waiting for its reply.
+    pub fn deadline(&self) -> Instant {
         self.deadline
     }
 

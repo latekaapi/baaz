@@ -1710,6 +1710,7 @@ impl RunningChild {
         } else {
             self.rpc.request(key, wire.to_string(), timeout)
         }.map_err(unreachable)?;
+        let deadline = waiter.deadline();
         match self.rpc.requests().wait(waiter) {
             Ok(Ok(result)) => {
                 let took = if thread_frame { reported_mode(&result).or(sets_mode) } else { sets_mode };
@@ -1718,8 +1719,12 @@ impl RunningChild {
                 }
                 Ok(result)
             }
-            Ok(Err(message)) => Err(RequestError { reason: format!("{method} errored: {message}") }),
-            Err(_) => Err(RequestError { reason: format!("{method} timed out") }),
+            // Expiring a partial frame ends the child. The pump may report
+            // that exit before the waiter observes the same deadline.
+            Ok(Err(message)) if std::time::Instant::now() < deadline => {
+                Err(RequestError { reason: format!("{method} errored: {message}") })
+            }
+            Ok(Err(_)) | Err(_) => Err(RequestError { reason: format!("{method} timed out") }),
         }
     }
 
