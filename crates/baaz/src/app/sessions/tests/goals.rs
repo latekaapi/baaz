@@ -1175,7 +1175,7 @@ fn a_goal_asks_about_a_declared_check_and_never_about_the_persons_own(cx: &mut g
     finish_turn(&rt, vc, 1, "Done.");
     let ask = waiting(vc).pop().expect("a card");
     assert!(!root.join("ran.txt").exists() && goal_of(&rt, vc).state == GoalState::Running);
-    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.decide_approval(ask, "deny".into(), None, cx)));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.decide(ask, "deny".into(), None, cx)));
     vc.run_until_parked();
     assert!(!root.join("ran.txt").exists());
     assert_eq!(goal_of(&rt, vc).state, GoalState::Blocked, "it needs them");

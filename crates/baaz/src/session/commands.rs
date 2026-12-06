@@ -910,19 +910,10 @@ impl SessionRuntime {
             && self.handed_off_to.is_none()
     }
 
-    /// Switch the session's model. On the muse lane that is the existing
-    /// `session/setModel` path, and the chip moves only on
-    /// `session/modelChanged`, never here. On a provider kind (Claude
-    /// Code / Codex) the pick travels as a neutral `SelectModel` — never
-    /// past the seam to the muse wire — and the chip reads the recorded
-    /// pick at once, since no echo flows back into this fold for those
-    /// sessions. A live lane sends it now through the dispatch point; with
-    /// no lane attached the command parks on the outbox the lane drains,
-    /// so an offline pick still records. Both lanes apply to a session
-    /// with turns in it exactly as to a fresh one: model is switchable,
-    /// provider is not. The one exception counts turns: a thread that took
-    /// its model at its start and has none yet is restarted on the pick,
-    /// not switched ([`Self::restarts_on_model`]).
+    /// Record the pick for the chip. An opening session queues the model
+    /// for its start, a live session sends it to the provider, and a
+    /// read-only session keeps the pick locally. An empty thread whose
+    /// model was set at launch restarts on a new pick.
     pub(crate) fn set_model(&mut self, model_id: &str, cx: &mut Context<Self>) {
         // A still-empty thread that took its model at its start is not
         // switched: the window restarts the session on the pick, so its
@@ -943,22 +934,19 @@ impl SessionRuntime {
             self.leave_auto_on(true, cx);
             return;
         }
+        let previous = self.pending_model.clone();
+        let had_row = self.models.iter().any(|row| row.model_id == model_id);
+        self.apply_model_selected(model_id, cx);
+        if self.read_only {
+            self.leave_auto_on(true, cx);
+            return;
+        }
         let command = ProviderCommand::SelectModel {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
             model: model_id.to_owned(),
             model_provider: None,
         };
-        let previous = self.pending_model.clone();
-        let had_row = self.models.iter().any(|row| row.model_id == model_id);
-        self.apply_model_selected(model_id, cx);
-        // Nothing live to ask: the pick stands on the chip and waits in the
-        // outbox for whoever attaches.
-        if self.read_only {
-            self.external_outbox.push(command);
-            self.leave_auto_on(true, cx);
-            return;
-        }
         let picked = model_id.to_owned();
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
@@ -1615,7 +1603,7 @@ impl SessionView {
                 PlanAction::Reject => ("deny", Some(provider::plan::REJECT_NOTE)),
             };
             let (approval, note) = (id.to_owned(), note.map(str::to_owned));
-            self.runtime.update(cx, |rt, cx| rt.decide_provider_approval(approval, choice.to_owned(), note, cx));
+            self.runtime.update(cx, |rt, cx| rt.decide(approval, choice.to_owned(), note, cx));
             // The provider's answer redraws the card; nothing here to draw.
             if action == PlanAction::Refine {
                 self.focus_composer(window, cx);
@@ -2025,15 +2013,12 @@ mod tests {
                 assert!(view.rt(cx).models_error.is_none());
                 assert!(view.rt(cx).models.iter().all(|m| !m.is_active));
             });
-            // The pick routes through the seam (outbox `SelectModel`) and
-            // the chip updates at once, with the human name.
+            // The read-only session records the pick under its wire id
+            // and shows its human name on the chip.
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_model("opus", cx)));
             view.update(cx, |view, cx| {
                 assert_eq!(view.rt(cx).model().as_ref(), "Opus");
-                assert!(view.runtime().clone().update(cx, |rt, _| rt.take_external_outbox()).iter().any(|command| matches!(
-                    command,
-                    ProviderCommand::SelectModel { model, .. } if model == "opus"
-                )));
+                assert_eq!(view.rt(cx).pending_model.as_deref(), Some("opus"));
                 // Reopening the chip marks the pick.
                 view.runtime().clone().update(cx, |rt, cx| rt.load_models(cx));
             });
@@ -2063,8 +2048,7 @@ mod tests {
                 assert!(view.rt(cx).has_turns(), "the session has turns in it");
                 view.runtime().clone().update(cx, |rt, cx| rt.apply_model_catalog(codex_fixture_catalog(), "openai", cx));
             });
-            // The pick routes through the seam and the chip updates, with
-            // turns in the session exactly as without.
+            // The read-only chip follows the pick with existing turns, too.
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_model("gpt-5.6-terra", cx)));
             view.update(cx, |view, cx| {
                 assert_eq!(view.rt(cx).model().as_ref(), "GPT-5.6-Terra");
@@ -2076,16 +2060,8 @@ mod tests {
                     .collect();
                 assert_eq!(active, ["gpt-5.6-terra"]);
                 assert_eq!(view.rt(cx).provider_kind(), ProviderId::Codex, "the lane never moves");
-                let outbox = view.runtime().clone().update(cx, |rt, _| rt.take_external_outbox());
-                assert_eq!(outbox.len(), 1, "one seam command, never past it");
-                assert!(
-                    matches!(
-                        &outbox[0],
-                        ProviderCommand::SelectModel { session_id, model, .. }
-                        if session_id == "s-turns" && model == "gpt-5.6-terra"
-                    ),
-                    "the pick travels as SelectModel: {outbox:?}"
-                );
+                assert_eq!(view.rt(cx).session_id, "s-turns");
+                assert_eq!(view.rt(cx).pending_model.as_deref(), Some("gpt-5.6-terra"));
             });
         });
     }

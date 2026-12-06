@@ -1791,16 +1791,6 @@ impl SessionRuntime {
         crate::providers::gate(self.provider_kind(), provider::Capability::Questions)
     }
 
-    /// Decisions the press sent that the server has not answered yet, for
-    /// the provider lane to drain. The card waits on these; it never
-    /// settles on the press.
-    ///
-    /// [`SessionRuntime::decide_external_approval`] drains this the moment a
-    /// press lands, oldest first, through the lane's dispatch point.
-    pub fn take_external_outbox(&mut self) -> Vec<ProviderCommand> {
-        std::mem::take(&mut self.external_outbox)
-    }
-
     /// The session's effective model id: the wire spelling, never display.
     /// The provider lane's pick wins while it stands: no server echo flows
     /// back into this fold for those sessions, so the id reads the
@@ -2509,7 +2499,7 @@ impl SessionRuntime {
             })
         });
         match own {
-            Some(choice_id) => self.decide_provider_approval(id.to_owned(), choice_id, None, cx),
+            Some(choice_id) => self.decide(id.to_owned(), choice_id, None, cx),
             None => crate::baaz_log!("approval {id}: offers no {} answer; nothing sent", if allow { "allowing" } else { "refusing" }),
         }
     }

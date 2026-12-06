@@ -1079,13 +1079,13 @@ impl ExternalApproval {
 }
 
 /// The pending external approvals of one session, keyed by provider-side
-/// id. Pure state — no widgets, no wire — so the decide-then-wait rule is
+/// id. Pure state — no widgets, no wire — so the send-then-wait rule is
 /// testable without a window:
 ///
-/// * `decide` records the sent choice and returns the decision token. It
+/// * `mark_sent` records the sent choice and returns the parked request. It
 ///   never settles the card: the card changes only on `resolve`, which is
 ///   what the server's notification calls.
-/// * a second `decide` while one is in flight is refused (`None`): one
+/// * a second press while one is in flight is refused (`None`): one
 ///   press, one command, then wait.
 #[derive(Clone, Debug, Default)]
 pub struct ExternalApprovalStore {
@@ -1120,19 +1120,21 @@ impl ExternalApprovalStore {
         pending.into_iter().map(|(_, approval)| approval).collect()
     }
 
-    /// Record the press: returns the `(choice_id, stage_token)` the
-    /// provider lane sends. The card stays pending — the server's
-    /// notification settles it through [`Self::resolve`]. A repeat press
-    /// while one is in flight, or an unknown id, returns `None` and sends
-    /// nothing twice.
-    pub fn decide(&mut self, id: &str, choice: &str) -> Option<(String, Option<String>)> {
+    /// The arrival of the request currently parked under this id. A new
+    /// stage can reuse an id before the previous decision finishes.
+    pub fn arrival(&self, id: &str) -> Option<u64> {
+        self.approvals.get(id).map(|(arrival, _)| *arrival)
+    }
+
+    /// Mark a parked request as sent until the provider resolves it.
+    /// A missing request or a second press on the same one claims nothing.
+    pub fn mark_sent(&mut self, id: &str, choice: &str) -> Option<&ExternalApproval> {
         let (_, approval) = self.approvals.get_mut(id)?;
-        if approval.decision_sent.is_some() {
+        if !approval.is_pending() {
             return None;
         }
-        let token = (choice.to_owned(), approval.stage_token.clone());
         approval.decision_sent = Some(choice.to_owned());
-        Some(token)
+        Some(approval)
     }
 
     /// Settle the card from the server's notification. Returns whether
@@ -1621,11 +1623,11 @@ mod tests {
         store.inject(sample());
         assert!(store.has_pending());
         // The press sends exactly one decision and the card stays pending.
-        let sent = store.decide("appr-1", "decline").expect("sent");
-        assert_eq!(sent.0, "decline");
+        let sent = store.mark_sent("appr-1", "decline").expect("sent");
+        assert_eq!(sent.decision_sent.as_deref(), Some("decline"));
         assert!(store.has_pending(), "a sent decision still waits on the server");
         // A repeat press sends nothing twice.
-        assert!(store.decide("appr-1", "accept").is_none());
+        assert!(store.mark_sent("appr-1", "accept").is_none());
         // Only the server's notification settles the card.
         assert!(store.resolve("appr-1"));
         assert!(!store.has_pending());

@@ -79,14 +79,8 @@ pub struct SessionRuntime {
     /// setter, so no code path can attach a second writer.
     pub(super) lane: lane::Lane,
     pub(super) lane_reaper: crate::wire::LaneReaper,
-    /// Approvals from a new provider (Claude Code / Codex) waiting on the
-    /// person. The legacy lane has no room for them, so they live here and
-    /// render on the same approvals surface.
+    /// Provider approval taps and their in-flight choices for this session.
     pub(super) external_approvals: ExternalApprovalStore,
-    /// Decisions the press sent that the server has not answered yet: the
-    /// `DecideApproval` commands the provider lane drains, oldest first.
-    /// The card waits on them; it never settles on the press.
-    pub(super) external_outbox: Vec<ProviderCommand>,
     /// Questions a new provider raised, waiting on the person. The full
     /// prompt arrived as a delta; this is the tap on the shoulder, kept so
     /// the question surface can answer it.
@@ -576,7 +570,6 @@ impl SessionRuntime {
             lane: lane::Lane::unattached(),
             lane_reaper: crate::wire::LaneReaper::for_app(cx),
             external_approvals: ExternalApprovalStore::empty(),
-            external_outbox: Vec::new(),
             external_questions: lane::ExternalQuestions::default(),
             memory_watch: lane::MemoryWatch::default(),
             workspace,

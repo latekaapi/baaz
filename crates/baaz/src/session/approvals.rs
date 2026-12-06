@@ -10,24 +10,6 @@
 use super::*;
 use crate::providers::ExternalApproval;
 
-impl SessionRuntime {
-    /// A server-minted choice was pressed: `approval/decide`.
-    ///
-    /// The `requirementId` is the guard MSP requires: it must equal the
-    /// approval's **current** stage token, or the wire answers
-    /// `approvalRequirementStale`. It is read from the pending request the fold
-    /// keeps rather than from the card, because the block has no room for it and
-    /// the choices change between stages.
-    pub fn decide_approval(&mut self, approval_id: String, choice_id: String, feedback: Option<String>, cx: &mut Context<Self>) {
-        // A provider lane has no muse wire: the inline card's choice
-        // travels as the adapter's own `DecideApproval`, carrying the
-        // card's choice id verbatim (each adapter answers its own
-        // choices). The card stays pending — only the server's
-        // resolution moves it, never this send.
-        self.decide_provider_approval(approval_id, choice_id, feedback, cx);
-    }
-}
-
 impl SessionView {
     /// Open (or close) the feedback field a choice asks for.
     pub fn toggle_feedback(&mut self, approval_id: String, choice_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -55,7 +37,7 @@ impl SessionView {
         if let Some((approval_id, choice_id)) = self.feedback_open.clone() {
             let text = self.feedback.read(cx).value().to_string();
             let feedback = (!text.trim().is_empty()).then_some(text);
-            self.runtime.update(cx, |rt, cx| rt.decide_approval(approval_id, choice_id, feedback, cx));
+            self.runtime.update(cx, |rt, cx| rt.decide(approval_id, choice_id, feedback, cx));
             // The field is gone with the decision; the keyboard goes back
             // to the composer rather than to a field no longer drawn.
             self.focus_composer(window, cx);
@@ -456,19 +438,8 @@ impl SessionRuntime {
 }
 
 impl SessionRuntime {
-    // --------------------------------------- external approvals (S46)
-
-    /// Park a new provider's approval request on this surface: Claude
-    /// Code's `can_use_tool` control request, or one of Codex's five
-    /// server->client approval requests.
-    ///
-    /// The card this renders is never ahead of the server: it shows
-    /// pending until [`Self::resolve_external_approval`] runs on the
-    /// server's notification.
-    /// Park a new provider's approval request on this surface.
-    ///
-    /// The provider lane task calls this the moment an `ApprovalRequested`
-    /// lands.
+    /// Park the provider's request as soon as its tap arrives, even if
+    /// the transcript has yet to receive the corresponding inline card.
     pub fn inject_external_approval(&mut self, approval: ExternalApproval, cx: &mut Context<Self>) {
         self.external_approvals.inject(approval);
         cx.emit(RuntimeEvent::ApprovalRequested);
@@ -477,78 +448,10 @@ impl SessionRuntime {
         cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
     }
 
-    /// Decide an external approval: `decline` ("no, do something else",
-    /// the turn continues) and `cancel` ("no, stop", the turn is
-    /// interrupted) ride as the different answers they are.
-    ///
-    /// The press sends exactly one `DecideApproval` onto the outbox the
-    /// provider lane drains, then waits: the card shows "sent, waiting"
-    /// and changes only when the server's notification resolves it. A
-    /// repeat press while one is in flight sends nothing twice.
-    pub fn decide_external_approval(
-        &mut self,
-        approval_id: String,
-        choice: &str,
-        feedback: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.decide_own(&approval_id, choice, cx) {
-            return;
-        }
-        let headline =
-            self.external_approvals.get(&approval_id).map(|a| a.headline.clone()).unwrap_or_default();
-        let Some((choice_id, stage_token)) = self.external_approvals.decide(&approval_id, choice) else {
-            crate::baaz_log!("external approval {approval_id}: nothing pending under that id, or a decision is already in flight; sending nothing twice");
-            return;
-        };
-        crate::baaz_log!("external approval {approval_id} ({headline}): deciding {choice_id}");
-        self.note_terminal_answer(&approval_id, &choice_id);
-        cx.emit(RuntimeEvent::ApprovalDecided(approval_id.clone()));
-        self.external_outbox.push(ProviderCommand::DecideApproval {
-            request_id: uuid::Uuid::new_v4().to_string(),
-            session_id: self.session_id.clone(),
-            approval: approval_id,
-            choice: choice_id,
-            stage_token,
-            feedback,
-        });
-        // Drain the outbox oldest-first through the lane, now — this is the
-        // production caller `take_external_outbox` was waiting for. The
-        // card stays as the press left it ("sent, waiting"): only the
-        // server's resolution moves it, never the ack below.
-        for command in self.take_external_outbox() {
-            let approval = match &command {
-                ProviderCommand::DecideApproval { approval, .. } => approval.clone(),
-                _ => String::new(),
-            };
-            self.provider_send(command, cx, move |this, result, cx| {
-                if let Err(error) = result {
-                    // The provider holds nothing under that id: nothing
-                    // will ever settle it, so it leaves here too rather
-                    // than staying armed for the next key.
-                    if error.is_unknown_approval() {
-                        crate::baaz_log!("external approval {approval}: the provider holds no such approval: {error}");
-                        this.drop_gone_approval(&approval, cx);
-                        return;
-                    }
-                    // The decision never landed: re-park the card so the
-                    // press can be tried again, and banner the reason —
-                    // an `Unsupported` refusal shows it verbatim.
-                    crate::baaz_log!("external approval {approval}: the decision did not land: {error}");
-                    this.external_approvals.repark(&approval);
-                    this.report_provider_error(&error, cx);
-                }
-            });
-        }
-    }
-
-    /// Decide the inline approval card on a provider lane: the card's own
-    /// choice id travels as `DecideApproval`, with the parked tap's stage
-    /// token when one is parked. The card stays pending here — only the
-    /// provider's deltas move it (Codex and ACP restate it as soon as the
-    /// answer is written, docs/90 2.11), never this send; a refused send
-    /// banners and leaves the press retryable.
-    pub fn decide_provider_approval(
+    /// Send the choice and feedback from an inline card or a parked request.
+    /// The provider settles the card. A tap supplies its current stage token
+    /// and remembers the press until resolution or refusal.
+    pub(crate) fn decide(
         &mut self,
         approval_id: String,
         choice_id: String,
@@ -558,58 +461,55 @@ impl SessionRuntime {
         if self.decide_own(&approval_id, &choice_id, cx) {
             return;
         }
-        let stage_token =
-            self.external_approvals.get(&approval_id).and_then(|tap| tap.stage_token.clone());
-        crate::baaz_log!("provider approval {approval_id}: deciding {choice_id} on the inline card");
+        let arrival = self.external_approvals.arrival(&approval_id);
+        // An unattached lane cannot send the choice. Keep the tap retryable.
+        let stage_token = if arrival.is_some() && self.lane_attached() {
+            let Some(tap) = self.external_approvals.mark_sent(&approval_id, &choice_id) else {
+                return;
+            };
+            tap.stage_token.clone()
+        } else {
+            None
+        };
         self.note_terminal_answer(&approval_id, &choice_id);
-        // The press is the field's send: the field closes with it, as the
-        // muse lane's does. Left open, it kept the composer's ⏎ bound to
-        // `ConfirmField`, which re-sent this settled decision on every
-        // later Enter ("unknown approval", live 2026-10-17).
+        // Close feedback on dispatch so the next Enter returns to the composer.
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.clone()));
-        self.external_outbox.push(ProviderCommand::DecideApproval {
+        let command = ProviderCommand::DecideApproval {
             request_id: uuid::Uuid::new_v4().to_string(),
             session_id: self.session_id.clone(),
             approval: approval_id.clone(),
             choice: choice_id,
             stage_token,
             feedback,
-        });
-        for command in self.take_external_outbox() {
-            let approval = match &command {
-                ProviderCommand::DecideApproval { approval, .. } => approval.clone(),
-                _ => String::new(),
-            };
-            self.provider_send(command, cx, move |this, result, cx| {
-                if let Err(error) = result {
-                    if error.is_unknown_approval() {
-                        this.drop_gone_approval(&approval, cx);
-                        return;
-                    }
-                    // A lost race the provider already settled in the
-                    // transcript: someone else decided it, or the choices
-                    // moved to the next stage. Logged, never bannered.
-                    match error.hint() {
-                        provider::RefusalHint::AlreadySettled | provider::RefusalHint::StaleChoice => {
-                            crate::baaz_log!("provider approval {approval}: lost the race ({error}); the card follows the provider");
-                            return;
-                        }
-                        provider::RefusalHint::InvalidChoice => {
-                            this.set_banner("That choice is no longer offered for this command.", None, cx);
-                            return;
-                        }
-                        provider::RefusalHint::ItemGone => {
-                            let agent = this.provider_kind().label();
-                            this.set_banner(&format!("{agent} no longer knows about that approval."), None, cx);
-                            return;
-                        }
-                        _ => {}
-                    }
-                    this.report_provider_error(&error, cx);
-                    crate::baaz_log!("provider approval {approval}: the decision never landed: {error}");
+        };
+        self.provider_send(command, cx, move |this, result, cx| {
+            let Err(error) = result else { return };
+            // A delayed refusal belongs to the request that sent the choice.
+            if this.external_approvals.arrival(&approval_id) != arrival {
+                return;
+            }
+            if error.is_unknown_approval() {
+                this.drop_gone_approval(&approval_id, cx);
+                return;
+            }
+            if arrival.is_some() {
+                this.external_approvals.repark(&approval_id);
+                cx.notify();
+            }
+            match error.hint() {
+                provider::RefusalHint::AlreadySettled | provider::RefusalHint::StaleChoice => {
+                    crate::baaz_log!("provider approval {approval_id}: lost the race ({error}); the card follows the provider");
                 }
-            });
-        }
+                provider::RefusalHint::InvalidChoice => {
+                    this.set_banner("That choice is no longer offered for this command.", None, cx);
+                }
+                provider::RefusalHint::ItemGone => {
+                    let agent = this.provider_kind().label();
+                    this.set_banner(&format!("{agent} no longer knows about that approval."), None, cx);
+                }
+                _ => this.report_provider_error(&error, cx),
+            }
+        });
     }
 }
 
@@ -724,10 +624,8 @@ impl SessionRuntime {
 impl SessionView {
     /// The newest approval still awaiting a decision, and its current choices.
     ///
-    /// Read from the transcript rather than from the pending map, because the
-    /// transcript is in wire order and "newest" is a question about order —
-    /// but read from the render cache rather than re-scanned, because the
-    /// answer only changes when the fold does (finding `performance-2`).
+    /// The render cache keeps the newest inline card in transcript order
+    /// with the choices the person sees, including choices that take feedback.
     /// [`Self::refresh_render_cache`] fills it, and every fold change sets
     /// `follow`, so the cache is refreshed before the frame that could show a
     /// new card and before any keystroke that frame's reader could send.
@@ -792,9 +690,9 @@ impl SessionRuntime {
 
 impl SessionView {
     /// Press the `n`-th choice (from 1) of the newest pending approval —
-    /// the digits on the card, and the `choose:<n>` step. With no muse card
-    /// pending, a parked provider tap answers to the same digits (V1) —
-    /// the newest undecided one, in the card's own choice order. A choice
+    /// the digits on the card, and the `choose:<n>` step. With no inline card
+    /// pending, the same digits answer the most recently arrived pending tap,
+    /// in the order of the options the provider supplied. A choice
     /// that takes feedback opens its field on the first press (the second
     /// sends). Fails with nothing pending or a number past the card's
     /// choices.
@@ -814,18 +712,15 @@ impl SessionView {
                 return Ok(());
             }
             let feedback = self.feedback_open.is_some().then(|| self.feedback.read(cx).value().to_string());
-            self.runtime.update(cx, |rt, cx| rt.decide_approval(approval_id, choice.id.clone(), feedback, cx));
+            self.runtime.update(cx, |rt, cx| rt.decide(approval_id, choice.id.clone(), feedback, cx));
             return Ok(());
         }
-        let tap = self.runtime.read(cx).external_approvals.pending().last().cloned().cloned().ok_or("no approval is pending")?;
-        // The tap's own options, in the vocabulary's card order (docs/82
-        // 5.5): what the provider said it takes, never a fixed list.
-        let option = tap
-            .options
-            .get(n - 1)
+        let pending = self.runtime.read(cx).external_approvals.pending();
+        let tap = pending.last().ok_or("no approval is pending")?;
+        let option = tap.options.get(n - 1)
             .ok_or_else(|| format!("the pending approval has {} choices, not {n}", tap.options.len()))?;
-        let choice = option.choice.clone();
-        self.runtime.update(cx, |rt, cx| rt.decide_external_approval(tap.id.clone(), &choice, None, cx));
+        let (id, choice) = (tap.id.clone(), option.choice.clone());
+        self.runtime.update(cx, |rt, cx| rt.decide(id, choice, None, cx));
         Ok(())
     }
 }

@@ -1996,7 +1996,7 @@ impl SessionView {
     /// a click on a card and a keystroke on the same card run the same code.
     pub(super) fn card_intents(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Cards {
         let choose = cx.listener(|this: &mut Self, (approval, choice, feedback): &(String, String, Option<String>), _, cx| {
-            this.runtime.update(cx, |rt, cx| rt.decide_approval(approval.clone(), choice.clone(), feedback.clone(), cx));
+            this.runtime.update(cx, |rt, cx| rt.decide(approval.clone(), choice.clone(), feedback.clone(), cx));
         });
         let feedback_toggle = cx.listener(|this: &mut Self, (approval, choice): &(String, Option<String>), window, cx| {
             this.toggle_feedback(approval.clone(), choice.clone(), window, cx);

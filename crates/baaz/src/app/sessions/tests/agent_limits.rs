@@ -43,7 +43,7 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
     let led = ask(vc, &lead, AskKind::Command);
     let id = pending(vc, &lead)[0].clone();
     let runtime = runtime_by_id(&baaz, vc, &lead);
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, "session".into(), None, cx)));
     assert!(matches!(led.try_recv(), Ok(Ok(()))));
     assert!(matches!(ask(vc, &worker, AskKind::Command).try_recv(), Ok(Ok(()))), "the lead's answer covers it");
     assert!(ask(vc, &worker, AskKind::Push(provider::shell_guard::Push::Plain)).try_recv().is_err(), "a push is still asked about");
@@ -210,7 +210,7 @@ fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut 
     let press = |vc: &mut gpui::VisualTestContext, choice: &str| {
         let id = card(vc).expect("a card in the sending session");
         let runtime = runtime_by_id(&baaz, vc, &lead);
-        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, choice.into(), None, cx)));
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, choice.into(), None, cx)));
         vc.run_until_parked();
     };
     set_mode(&baaz, vc, &lead, OnRequest);
@@ -309,7 +309,7 @@ pub(super) fn cards(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id
 pub(super) fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, choice: &str) {
     let card = cards(baaz, vc, id).first().cloned().expect("a card").0;
     let runtime = runtime_by_id(baaz, vc, id);
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(card, choice.into(), None, cx)));
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(card, choice.into(), None, cx)));
     vc.run_until_parked();
 }
 

@@ -2740,7 +2740,7 @@ mod tests {
                 assert_eq!(asked.try_recv().is_err(), holds, "{provider} {mode:?} {kind:?}: only a push no card of the provider's was answered for");
                 if holds {
                     let id = card(vc).0;
-                    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "deny".into(), None, cx)));
+                    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, "deny".into(), None, cx)));
                 }
             }
             let denied = ask(vc, PermissionMode::OnRequest);
@@ -2750,7 +2750,7 @@ mod tests {
             assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Once", "This session", "Deny"]);
             assert!(command.contains(line), "{command}");
             assert_eq!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().len()), 1, "the row needs you");
-            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "deny".into(), None, cx)));
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, "deny".into(), None, cx)));
             assert!(matches!(denied.try_recv(), Ok(Err(why)) if why.contains("said no")));
             assert_eq!(cards(vc), 0, "{provider}: an answered card leaves (F-168)");
             // Its turn ends first: the agent hears so.
@@ -2766,7 +2766,7 @@ mod tests {
             if kind == AskKind::Command {
                 let once = ask(vc, PermissionMode::OnRequest);
                 let id = card(vc).0;
-                vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "once".into(), None, cx)));
+                vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, "once".into(), None, cx)));
                 assert!(matches!(once.try_recv(), Ok(Ok(()))));
             } else {
                 vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.withdraw_turn_taps(cx)));
@@ -2777,7 +2777,7 @@ mod tests {
             assert!(beside.try_recv().is_err(), "{provider}: Once does not free the next");
             let allowed = ask(vc, PermissionMode::OnRequest);
             let id = card(vc).0;
-            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, "session".into(), None, cx)));
             assert!(matches!(allowed.try_recv(), Ok(Ok(()))));
             assert!(matches!(beside.try_recv(), Ok(Ok(()))), "{provider}: the same question is answered with it");
             assert!(matches!(ask(vc, PermissionMode::OnRequest).try_recv(), Ok(Ok(()))), "{provider}: allowed for the session");
@@ -2791,7 +2791,7 @@ mod tests {
             let first = ask_of(vc, PermissionMode::OnRequest, force, "git push --force", true);
             let (id, _, choices, _) = card(vc);
             assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Once", "Deny"]);
-            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide_approval(id, "session".into(), None, cx)));
+            vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, "session".into(), None, cx)));
             assert!(matches!(first.try_recv(), Ok(Ok(()))));
             assert!(ask_of(vc, PermissionMode::OnRequest, force, "git push --force", true).try_recv().is_err(), "{provider}: asked again");
         }
@@ -2890,6 +2890,7 @@ mod tests {
         catalog: Vec<provider::ModelSummary>,
         catalog_provider: String,
         submit_error: Option<provider::ProviderError>,
+        decision_error: Option<provider::ProviderError>,
         fail_interrupt: bool,
         usage: Option<provider::UsageReport>,
         /// Approvals already answered: a second decision for one of these
@@ -3071,6 +3072,7 @@ mod tests {
                     catalog: Vec::new(),
                     catalog_provider: "recording".to_owned(),
                     submit_error: None,
+                    decision_error: None,
                     fail_interrupt: false,
                     usage: None,
                     decided: std::collections::HashSet::new(),
@@ -3239,6 +3241,9 @@ mod tests {
                 // adapter whose pending request is gone.
                 provider::Command::DecideApproval { approval, .. } => {
                     let mut state = self.inner.state.lock().expect("recording mutex");
+                    if let Some(error) = state.decision_error.take() {
+                        return Err(error);
+                    }
                     if !state.decided.insert(approval.clone()) {
                         return Err(provider::ProviderError::unknown_approval(&approval, "no pending request carries that id"));
                     }
@@ -3851,9 +3856,9 @@ mod tests {
                 }, cx));
             });
             view.update(cx, |view, cx| {
-                view.runtime().clone().update(cx, |rt, cx| rt.decide_external_approval(
+                view.runtime().clone().update(cx, |rt, cx| rt.decide(
                     "ap-1".to_owned(),
-                    "accept",
+                    "accept".into(),
                     Some("looks fine".to_owned()),
                     cx,
                 ));
@@ -3886,6 +3891,98 @@ mod tests {
             );
             assert!(view.read(cx).rt(cx).external_approvals.get("ap-1").is_none());
         });
+    }
+
+    #[gpui::test]
+    fn approval_card_and_tap_share_one_in_flight_press(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        deliver_deny_with_reason_card(&tx, vc);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            rt.answer_external("ap-1", true, cx);
+            rt.answer_external("ap-1", false, cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(decisions(&handle), [("accept".into(), None)]);
+        assert_eq!(inline_approvals(&view, vc), [aui_protocol::ApprovalState::Pending]);
+    }
+
+    #[gpui::test]
+    fn approval_card_and_tap_share_one_in_flight_press_per_stage(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        deliver_deny_with_reason_card(&tx, vc);
+        handle.inner.state.lock().unwrap().decided.insert("ap-1".into());
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            rt.answer_external("ap-1", true, cx);
+            // The next stage arrives before the previous stage's refusal.
+            let mut next = rt.external_approvals.get("ap-1").unwrap().clone();
+            next.stage_token = Some("stage-two".into());
+            next.decision_sent = None;
+            rt.inject_external_approval(next, cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(decisions(&handle), [("accept".into(), None)]);
+        vc.update(|_, cx| {
+            let pending = runtime.read(cx).external_approvals.pending();
+            assert_eq!(pending.last().and_then(|a| a.stage_token.as_deref()), Some("stage-two"));
+        });
+    }
+
+    #[gpui::test]
+    fn approval_tap_refusal_explains_the_choice_and_allows_retry(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        handle.inner.state.lock().unwrap().decision_error = Some(provider::ProviderError::Refused(provider::Refusal {
+            title: "Rejected".into(),
+            reason: "Invalid answer".into(),
+            hint: provider::RefusalHint::InvalidChoice,
+            severity: provider::Severity::Banner,
+            session_scoped: true,
+        }));
+        tx.unbounded_send(provider::ProviderEvent::ApprovalRequested {
+            session_id: "s-1".into(),
+            approval_id: "ap-1".into(),
+            headline: "Run command?".into(),
+            options: provider::ApprovalOption::of_choices(&provider_codex::fold::codex_choices(false)),
+        }).unwrap();
+        vc.run_until_parked();
+        vc.update(|window, cx| view.update(cx, |v, cx| v.choose(1, window, cx))).unwrap();
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            assert_eq!(view.read(cx).rt(cx).banner.as_deref(), Some("That choice is no longer offered for this command."));
+        });
+        vc.update(|window, cx| view.update(cx, |v, cx| v.choose(2, window, cx))).unwrap();
+        vc.run_until_parked();
+        assert_eq!(decisions(&handle), [("accept".into(), None), ("decline".into(), None)]);
+    }
+
+    #[gpui::test]
+    fn approval_press_only_sends_the_decision_after_a_read_only_model_pick(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+        deliver_deny_with_reason_card(&tx, vc);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            rt.read_only = true;
+            rt.set_model("test-model", cx);
+            assert_eq!(rt.pending_model.as_deref(), Some("test-model"));
+            // Keep the recording adapter attached to detect any queued send.
+            rt.answer_external("ap-1", true, cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(decisions(&handle), [("accept".into(), None)]);
+        assert!(!handle.received().iter().any(|c| matches!(c, provider::Command::SelectModel { .. })));
     }
 
     /// W8c: an approval turn settles however its decision ack interleaves —
@@ -3978,9 +4075,9 @@ mod tests {
                     "ack-first={ack_first}: the approval turn runs while it waits"
                 );
                 view.update(cx, |view, cx| {
-                    view.runtime().clone().update(cx, |rt, cx| rt.decide_external_approval(
+                    view.runtime().clone().update(cx, |rt, cx| rt.decide(
                         approval_id.clone(),
-                        "accept",
+                        "accept".into(),
                         None,
                         cx,
                     ));
@@ -6131,7 +6228,7 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().clone().update(cx, |rt, cx| rt.decide_approval("ap-1".to_owned(), "accept".to_owned(), None, cx))
+                view.runtime().clone().update(cx, |rt, cx| rt.decide("ap-1".to_owned(), "accept".to_owned(), None, cx))
             });
         });
         vc.run_until_parked();

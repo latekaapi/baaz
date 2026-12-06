@@ -1075,9 +1075,9 @@ fn a_parked_cancelled_approval_stops_reading_needs_approval(cx: &mut gpui::TestA
                 .registry.parked(&first)
                 .expect("the parked view");
             view.update(cx, |view, cx| {
-                view.runtime().clone().update(cx, |rt, cx| rt.decide_external_approval(
+                view.runtime().clone().update(cx, |rt, cx| rt.decide(
                     "mcp-elicitation-0".to_owned(),
-                    "decline",
+                    "decline".into(),
                     None,
                     cx,
                 ));
