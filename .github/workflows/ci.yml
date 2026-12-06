@@ -10,6 +10,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Flat gate (static checks)
+        run: |
+          read -r repository tag <<< "$(python3 -c 'import tomllib; aui = tomllib.load(open("Cargo.toml", "rb"))["workspace"]["dependencies"]["aui"]; print(aui["git"], aui["tag"])')"
+          export AUI_SOURCE_DIR="$RUNNER_TEMP/agentic-ui"
+          git clone --depth 1 --branch "$tag" "$repository" "$AUI_SOURCE_DIR"
+          python3 scripts/flat-gate.py --no-pixels
+
+      - name: UI probe entry inventory
+        run: python3 scripts/uiprobe.py --check-docs
+
       - name: Install Rust stable
         run: |
           rustup toolchain install stable --profile minimal --component clippy

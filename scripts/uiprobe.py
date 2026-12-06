@@ -1701,19 +1701,25 @@ def prime_adoptions(cmd, env, pristine):
 
 
 def check_docs(plant=None):
-    """Every declared entry is named in CLAUDE.md, and CLAUDE.md names only
-    declared entries. Returns the exit code."""
     import re
     names = set(ENTRIES) | ({plant} if plant else set())
-    text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "CLAUDE.md")).read()
-    listed = set(re.findall(r"--entry ([\w-]+)", text))
-    missing, unknown = sorted(names - listed), sorted(listed - names)
-    for name in missing:
-        print(f"uiprobe --check-docs: entry `{name}` is declared in scripts/uiprobe.py but not listed in CLAUDE.md")
-    for name in unknown:
-        print(f"uiprobe --check-docs: CLAUDE.md lists `{name}`, which scripts/uiprobe.py does not declare")
-    print(f"uiprobe --check-docs: {len(names)} entries, {len(listed)} listed, {len(missing)} missing, {len(unknown)} unknown")
-    return 1 if missing or unknown else 0
+    inventory = "fixtures/uiprobe-entries.txt"
+    with open(os.path.join(REPO, inventory), encoding="utf-8") as source:
+        lists = {inventory: set(source.read().split())}
+    local_docs = os.path.join(REPO, "CLAUDE.md")
+    if os.path.isfile(local_docs):
+        with open(local_docs, encoding="utf-8") as source:
+            lists["CLAUDE.md"] = set(re.findall(r"--entry ([\w-]+)", source.read()))
+    failed = False
+    for path, listed in lists.items():
+        missing, unknown = sorted(names - listed), sorted(listed - names)
+        for name in missing:
+            print(f"uiprobe --check-docs: entry `{name}` is declared in scripts/uiprobe.py but not listed in {path}")
+        for name in unknown:
+            print(f"uiprobe --check-docs: {path} lists `{name}`, which scripts/uiprobe.py does not declare")
+        print(f"uiprobe --check-docs: {path}: {len(names)} entries, {len(listed)} listed, {len(missing)} missing, {len(unknown)} unknown")
+        failed |= bool(missing or unknown)
+    return int(failed)
 
 
 def main():

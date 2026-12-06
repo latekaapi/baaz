@@ -52,7 +52,7 @@ import argparse, json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HARNESS = os.path.dirname(HERE)
-AUI = os.path.join(os.path.dirname(HARNESS), "agentic-ui")
+AUI = os.environ.get("AUI_SOURCE_DIR", os.path.join(os.path.dirname(HARNESS), "agentic-ui"))
 PROJECTS = os.path.dirname(HARNESS)
 
 DEPTH_ROOTS = [os.path.join(AUI, "crates"), os.path.join(HARNESS, "crates")]
@@ -545,6 +545,8 @@ def main():
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true", help="list every allowed literal with its reason")
     a = ap.parse_args()
+    if not os.path.isfile(os.path.join(COLOUR_ROOTS[0], "lib.rs")):
+        ap.error(f"agentic-ui source missing at {AUI}; set AUI_SOURCE_DIR to its checkout")
     if a.self_test:
         return self_test(a.shot)
     r = run(a)
