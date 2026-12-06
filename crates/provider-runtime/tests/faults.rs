@@ -67,6 +67,33 @@ fn a_killed_child_fails_its_requests_at_once_and_holds_nothing() {
     assert!(started.elapsed() < Duration::from_secs(1), "nothing to wait for");
 }
 
+#[test]
+fn an_expired_rpc_frame_is_withdrawn_before_the_pipe_drains() {
+    let release = std::env::temp_dir().join(format!("rpc-release-{}", std::process::id()));
+    let _ = std::fs::remove_file(&release);
+    let mut command = support::stand_in_command("held-echo");
+    command.arg(&release);
+    let (rpc, stdout) = provider_runtime::RpcChild::<u64, Answer>::spawn(
+        &command, "held-rpc", provider_runtime::StderrTail::new(), None,
+        |pending, key, error| {
+            if let Ok(key) = key.parse() {
+                pending.complete(&key, Err(error.to_owned()));
+            }
+        },
+    ).unwrap();
+    let _reap = Reap::process(rpc.process());
+    let mut output = BufReader::new(stdout).lines();
+    rpc.notify("x".repeat(256 * 1024)).unwrap();
+    let waiter = rpc.request(1, "expired".into(), Duration::from_millis(30)).unwrap();
+    assert_eq!(rpc.requests().wait(waiter), Err(Unanswered::Expired));
+    rpc.notify("after".into()).unwrap();
+    std::fs::write(&release, "").unwrap();
+    assert_eq!(output.next().unwrap().unwrap().len(), 256 * 1024);
+    let next = output.next().unwrap().unwrap();
+    let _ = std::fs::remove_file(&release);
+    assert_eq!(next, "after", "the expired request reached the child");
+}
+
 /// THE GARBAGE LINE. Invalid UTF-8 reads lossily and a 9 MB line is
 /// dropped with a note; the line after both still arrives.
 #[test]

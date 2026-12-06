@@ -14,6 +14,10 @@ case "$1" in
     ;;
   # Never reads its stdin.
   deaf) while :; do sleep 1; done ;;
+  held-echo)
+    while [ ! -f "$2" ]; do sleep 0.01; done
+    while read -r line; do echo "$line"; done
+    ;;
   # Echoes each stdin line.
   echo) while read -r line; do echo "$line"; done ;;
   *) echo "unknown mode: $1" >&2; exit 2 ;;
