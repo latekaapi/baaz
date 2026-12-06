@@ -493,7 +493,7 @@ impl Harness {
             .map(|tab| {
                 let ago = tab
                     .last_shown
-                    .map(|shown| toolbar::relative_ago(now.saturating_sub(shown)))
+                    .map(|shown| crate::clock::relative_time(shown, now, crate::clock::AgeStyle::Tabs))
                     .unwrap_or_else(|| "a while ago".to_owned());
                 let label = tabs::tab_label(&tab.title, &tab.url);
                 (tab.id, if label.is_empty() { tab.url.clone() } else { label }, ago)

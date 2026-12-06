@@ -1838,53 +1838,10 @@ fn wall_now_ms() -> u64 {
     chrono::Local::now().timestamp_millis().max(0) as u64
 }
 
-/// How-long-ago words for a turn's timestamp: `just now`, `N minutes ago`,
-/// `N hours ago`, `yesterday`, else the calendar date (`Sep 8`, with the
-/// year when it is not this one).
-///
-/// The sibling of the sidebar's `elapsed_at` and the library's `format_age`:
-/// the same explicit-clock discipline — the caller reads its clock once per
-/// frame ([`transcript_now_ms`]) and hands both instants in, so one frame
-/// formats once — the same quantisation against the same saturation (a stamp
-/// from the future reads `just now`), with the words a caption needs.
-pub fn relative_words(sent_ms: u64, now_ms: u64) -> String {
-    let seconds = now_ms.saturating_sub(sent_ms) / 1000;
-    match seconds {
-        s if s < 60 => "just now".to_owned(),
-        s if s < 3_600 => {
-            let minutes = s / 60;
-            if minutes == 1 {
-                "1 minute ago".to_owned()
-            } else {
-                format!("{minutes} minutes ago")
-            }
-        }
-        s if s < 86_400 => {
-            let hours = s / 3_600;
-            if hours == 1 {
-                "1 hour ago".to_owned()
-            } else {
-                format!("{hours} hours ago")
-            }
-        }
-        s if s < 172_800 => "yesterday".to_owned(),
-        _ => {
-            use chrono::{Datelike, TimeZone};
-            let sent = chrono::Local.timestamp_millis_opt(sent_ms as i64).single();
-            let now = chrono::Local.timestamp_millis_opt(now_ms as i64).single();
-            match (sent, now) {
-                (Some(sent), Some(now)) if sent.year() == now.year() => sent.format("%b %-d").to_string(),
-                (Some(sent), Some(_)) => sent.format("%b %-d, %Y").to_string(),
-                _ => "older".to_owned(),
-            }
-        }
-    }
-}
-
 /// The age caption for a turn with a reported timestamp, else `None` — a
 /// turn the wire never timed draws no caption and keeps its old height.
 fn turn_age(timestamp: Option<u64>, now_ms: u64) -> Option<String> {
-    timestamp.map(|sent| relative_words(sent, now_ms))
+    timestamp.map(|sent| crate::clock::relative_time(sent, now_ms, crate::clock::AgeStyle::Transcript))
 }
 
 /// How many transcript rows a turn occupies: one for the person's bubble;
@@ -3381,26 +3338,26 @@ mod tests {
     #[test]
     fn turn_ages_are_just_now_under_a_minute() {
         let now = 1_800_000_000_000;
-        assert_eq!(relative_words(now, now), "just now");
-        assert_eq!(relative_words(now - 59_000, now), "just now");
+        assert_eq!(crate::clock::relative_time(now, now, crate::clock::AgeStyle::Transcript), "just now");
+        assert_eq!(crate::clock::relative_time(now - 59_000, now, crate::clock::AgeStyle::Transcript), "just now");
         // A stamp from the future reads as now, never negative.
-        assert_eq!(relative_words(now + 60_000, now), "just now");
+        assert_eq!(crate::clock::relative_time(now + 60_000, now, crate::clock::AgeStyle::Transcript), "just now");
     }
 
     #[test]
     fn turn_ages_count_minutes_then_hours() {
         let now = 1_800_000_000_000;
-        assert_eq!(relative_words(now - 60_000, now), "1 minute ago");
-        assert_eq!(relative_words(now - 59 * 60_000, now), "59 minutes ago");
-        assert_eq!(relative_words(now - 3_600_000, now), "1 hour ago");
-        assert_eq!(relative_words(now - 23 * 3_600_000, now), "23 hours ago");
+        assert_eq!(crate::clock::relative_time(now - 60_000, now, crate::clock::AgeStyle::Transcript), "1 minute ago");
+        assert_eq!(crate::clock::relative_time(now - 59 * 60_000, now, crate::clock::AgeStyle::Transcript), "59 minutes ago");
+        assert_eq!(crate::clock::relative_time(now - 3_600_000, now, crate::clock::AgeStyle::Transcript), "1 hour ago");
+        assert_eq!(crate::clock::relative_time(now - 23 * 3_600_000, now, crate::clock::AgeStyle::Transcript), "23 hours ago");
     }
 
     #[test]
     fn turn_ages_say_yesterday_for_the_second_day() {
         let now = 1_800_000_000_000;
-        assert_eq!(relative_words(now - 86_400_000, now), "yesterday");
-        assert_eq!(relative_words(now - 47 * 3_600_000, now), "yesterday");
+        assert_eq!(crate::clock::relative_time(now - 86_400_000, now, crate::clock::AgeStyle::Transcript), "yesterday");
+        assert_eq!(crate::clock::relative_time(now - 47 * 3_600_000, now, crate::clock::AgeStyle::Transcript), "yesterday");
     }
 
     #[test]
@@ -3414,7 +3371,7 @@ mod tests {
         } else {
             date.format("%b %-d, %Y").to_string()
         };
-        assert_eq!(relative_words(sent, now), expected);
+        assert_eq!(crate::clock::relative_time(sent, now, crate::clock::AgeStyle::Transcript), expected);
     }
 
     #[test]

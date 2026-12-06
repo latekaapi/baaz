@@ -466,21 +466,6 @@ pub fn by_day(visits: Vec<Visit>, now_ms: u64, offset_ms: i64, local_date: impl 
     out.into_iter().map(|(_, heading, rows)| (heading, rows)).collect()
 }
 
-/// A relative word for a visit (`just now`, `5 min ago`, `today`,
-/// `yesterday`, `3 days ago`, `last week`, `12 Oct`).
-pub fn ago(then: u64, now: u64) -> String {
-    let delta = now.saturating_sub(then);
-    match delta {
-        d if d < 60_000 => "just now".to_owned(),
-        d if d < 3_600_000 => format!("{} min ago", d / 60_000),
-        d if d < DAY_MS => "today".to_owned(),
-        d if d < 2 * DAY_MS => "yesterday".to_owned(),
-        d if d < 7 * DAY_MS => format!("{} days ago", d / DAY_MS),
-        d if d < 14 * DAY_MS => "last week".to_owned(),
-        d => format!("{} weeks ago", d / (7 * DAY_MS)),
-    }
-}
-
 /// What each live tab is doing, for history: the URL last recorded and
 /// since when it has been shown, so a page is recorded once per visit and
 /// its words once per dwell.
@@ -724,11 +709,11 @@ mod tests {
 
     #[test]
     fn ago_reads_like_the_board() {
-        assert_eq!(ago(T0, T0 + 5_000), "just now");
-        assert_eq!(ago(T0, T0 + 5 * 60_000), "5 min ago");
-        assert_eq!(ago(T0, T0 + DAY_MS + 1), "yesterday");
-        assert_eq!(ago(T0, T0 + 2 * DAY_MS + 1), "2 days ago");
-        assert_eq!(ago(T0, T0 + 8 * DAY_MS), "last week");
+        assert_eq!(baaz_core::clock::relative_time(T0, T0 + 5_000, baaz_core::clock::AgeStyle::History), "just now");
+        assert_eq!(baaz_core::clock::relative_time(T0, T0 + 5 * 60_000, baaz_core::clock::AgeStyle::History), "5 min ago");
+        assert_eq!(baaz_core::clock::relative_time(T0, T0 + DAY_MS + 1, baaz_core::clock::AgeStyle::History), "yesterday");
+        assert_eq!(baaz_core::clock::relative_time(T0, T0 + 2 * DAY_MS + 1, baaz_core::clock::AgeStyle::History), "2 days ago");
+        assert_eq!(baaz_core::clock::relative_time(T0, T0 + 8 * DAY_MS, baaz_core::clock::AgeStyle::History), "last week");
     }
 
     #[test]

@@ -536,22 +536,6 @@ pub(crate) fn pickup_rows(
     rows
 }
 
-/// How long ago `ms` milliseconds were, for closed-tab rows.
-pub(crate) fn relative_ago(ms: u64) -> String {
-    const MINUTE: u64 = 60_000;
-    const HOUR: u64 = 60 * MINUTE;
-    const DAY: u64 = 24 * HOUR;
-    if ms < MINUTE {
-        "just now".to_owned()
-    } else if ms < HOUR {
-        format!("{} min ago", ms / MINUTE)
-    } else if ms < DAY {
-        format!("{} h ago", ms / HOUR)
-    } else {
-        format!("{} d ago", ms / DAY)
-    }
-}
-
 /// The draft text for `text` arriving over `existing` (a hand-off's draft,
 /// docs/82 8.2): an empty composer takes it as is, otherwise it appends on
 /// a new line — never replacing, never sent.
@@ -691,11 +675,11 @@ mod tests {
 
     #[test]
     fn relative_ages_read() {
-        assert_eq!(relative_ago(0), "just now");
-        assert_eq!(relative_ago(30_000), "just now");
-        assert_eq!(relative_ago(600_000), "10 min ago");
-        assert_eq!(relative_ago(7_200_000), "2 h ago");
-        assert_eq!(relative_ago(90_000_000), "1 d ago");
+        assert_eq!(crate::clock::relative_time(0, 0, crate::clock::AgeStyle::Tabs), "just now");
+        assert_eq!(crate::clock::relative_time(0, 30_000, crate::clock::AgeStyle::Tabs), "just now");
+        assert_eq!(crate::clock::relative_time(0, 600_000, crate::clock::AgeStyle::Tabs), "10 min ago");
+        assert_eq!(crate::clock::relative_time(0, 7_200_000, crate::clock::AgeStyle::Tabs), "2 h ago");
+        assert_eq!(crate::clock::relative_time(0, 90_000_000, crate::clock::AgeStyle::Tabs), "1 d ago");
     }
 
 

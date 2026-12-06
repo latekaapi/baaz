@@ -109,6 +109,66 @@ fn ms_at(frozen: bool, wall_ms: u64, tick: u64) -> u64 {
     }
 }
 
+/// The existing relative-time copy for each surface.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AgeStyle {
+    /// Full unit names, yesterday, then a calendar date.
+    Transcript,
+    /// Minutes, today, yesterday, then day and week groups.
+    History,
+    /// Abbreviated minutes, hours and days with a space before the unit.
+    Tabs,
+    /// Abbreviated units without a space, showing hours through 47.
+    Usage,
+}
+
+/// Format a timestamp relative to an explicit clock, both in milliseconds.
+pub fn relative_time(then: u64, now: u64, style: AgeStyle) -> String {
+    use AgeStyle::*;
+    let minutes = now.saturating_sub(then) / 60_000;
+    let hours = minutes / 60;
+    let days = hours / 24;
+    let full_unit = |value, unit| {
+        let plural = if value == 1 { "" } else { "s" };
+        format!("{value} {unit}{plural} ago")
+    };
+    if minutes == 0 {
+        return "just now".into();
+    }
+    if hours == 0 {
+        return match style {
+            Transcript => full_unit(minutes, "minute"),
+            Usage => format!("{minutes}m ago"),
+            History | Tabs => format!("{minutes} min ago"),
+        };
+    }
+    match style {
+        History => match days {
+            0 => "today".into(),
+            1 => "yesterday".into(),
+            2..=6 => full_unit(days, "day"),
+            7..=13 => "last week".into(),
+            _ => full_unit(days / 7, "week"),
+        },
+        Tabs if days == 0 => format!("{hours} h ago"),
+        Tabs => format!("{days} d ago"),
+        Usage if days < 2 => format!("{hours}h ago"),
+        Usage => format!("{days}d ago"),
+        Transcript if days == 0 => full_unit(hours, "hour"),
+        Transcript if days == 1 => "yesterday".into(),
+        Transcript => {
+            use chrono::{Datelike, TimeZone};
+            let then = Local.timestamp_millis_opt(then as i64).single();
+            let now = Local.timestamp_millis_opt(now as i64).single();
+            match (then, now) {
+                (Some(then), Some(now)) if then.year() == now.year() => then.format("%b %-d").to_string(),
+                (Some(then), Some(_)) => then.format("%b %-d, %Y").to_string(),
+                _ => "older".into(),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

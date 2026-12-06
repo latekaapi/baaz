@@ -521,7 +521,7 @@ impl BrowserData {
                 hits.visits
                     .iter()
                     .map(|visit| HistoryHit {
-                        ago: history::ago(visit.last_ms, now),
+                        ago: crate::clock::relative_time(visit.last_ms, now, crate::clock::AgeStyle::History),
                         title: visit.title.clone(),
                         url: visit.url.clone(),
                         last_ms: visit.last_ms,

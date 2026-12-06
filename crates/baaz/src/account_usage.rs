@@ -389,19 +389,8 @@ pub fn resets_in_text(resets_at: Option<i64>, now: i64) -> String {
 /// A reading's age footnote (`just now`, `2m ago`, `3h ago`, `4d ago`):
 /// how long since `as_of` at `now`.
 pub fn age_text(as_of: i64, now: i64) -> String {
-    let age = now.saturating_sub(as_of);
-    if age < 60 {
-        return "just now".into();
-    }
-    let minutes = age / 60;
-    if minutes < 60 {
-        return format!("{minutes}m ago");
-    }
-    let hours = minutes / 60;
-    if hours < 48 {
-        return format!("{hours}h ago");
-    }
-    format!("{}d ago", hours / 24)
+    let age = now.saturating_sub(as_of).max(0) as u64;
+    crate::clock::relative_time(0, age.saturating_mul(1_000), crate::clock::AgeStyle::Usage)
 }
 
 #[cfg(feature = "probe")]
