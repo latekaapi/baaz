@@ -8,7 +8,7 @@ use aui_icons::{icon, IconName};
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
 use gpui::{div, prelude::*, px, Context, Entity, SharedString, Window};
 use gpui_kit::base::input::InputState;
-use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::base::{h_flex, v_flex, Button};
 
 use super::{menu_panel, SHADOW_PAD};
 use crate::app::Harness;
@@ -16,6 +16,8 @@ use crate::browser::bookmarks;
 
 /// The popover's width (the board's 300).
 pub(crate) const BOOKMARK_W: f32 = 300.0;
+/// The most vertical room the popover reserves for its contents.
+pub(crate) const BOOKMARK_MAX_H: f32 = 460.0;
 
 /// The bookmark popover as its own view (plan 4.6): it owns what is being
 /// edited — the name field, the folder, whether the folder list stands
@@ -172,18 +174,16 @@ impl Render for BookmarkView {
         let label = |text: &'static str, cx: &gpui::App| {
             div().px(metrics.item_px).pt(px(scale::SP_2)).pb(px(scale::SP_1)).text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(text)
         };
-        let field_box = |inner: gpui::AnyElement| {
-            h_flex()
+        let field_box = |id: &'static str, cx: &gpui::App| {
+            aui::data::field(id, false, cx)
                 .mx(metrics.item_px)
                 .h(px(scale::FIELD_H))
                 .px(px(scale::ROW_PAD_X))
                 .gap(px(scale::SP_2))
-                .items_center()
+                .py_0()
                 .rounded(px(scale::R_SM))
                 .bg(p.surface_1)
-                .border_1()
                 .border_color(p.line)
-                .child(inner)
         };
         let toggle = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
             this.folders_open = !this.folders_open;
@@ -206,28 +206,29 @@ impl Render for BookmarkView {
                     .child(div().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child("⌘D")),
             )
             .child(label("Name", cx))
-            .child(field_box(aui::a11y_text::a11y_text_input("bookmark-name", "Bookmark name", &name, cx).flex_1().min_w(px(0.0)).text_color(p.fg).into_any_element()))
+            .child(field_box("bookmark-name-frame", cx).child(
+                aui::a11y_text::a11y_text_input("bookmark-name", "Bookmark name", &name, cx)
+                    .flex_1().min_w(px(0.0)).text_color(p.fg),
+            ))
             .child(label("Folder", cx))
             .child(
-                div()
-                    .id("bookmark-folder")
+                Button::new("bookmark-folder")
+                    .debug_selector(|| "bookmark-folder-trigger".into())
+                    .focusable(false)
+                    .flex_col()
+                    .items_stretch()
                     .cursor_pointer()
-                    .role(gpui::Role::Button)
-                    .aria_label(SharedString::from(format!("Folder, {folder_name}")))
+                    .accessibility_label(format!("Folder, {folder_name}"))
                     .on_click(toggle)
-                    .child(field_box(
-                        h_flex()
-                            .flex_1()
-                            .gap(px(scale::SP_2))
-                            .items_center()
+                    .child(
+                        field_box("bookmark-folder-frame", cx)
                             .child(icon(IconName::Folder).size(px(13.0)).color(p.fg_muted))
                             .child(div().flex_1().truncate().text_role(TextRole::Body, cx).text_color(p.fg).child(folder_name))
-                            .child(icon(IconName::ChevronDown).size(px(11.0)).color(p.fg_muted))
-                            .into_any_element(),
-                    )),
+                            .child(icon(IconName::ChevronDown).size(px(11.0)).color(p.fg_muted)),
+                    ),
             );
         if folders_open {
-            let mut list = v_flex().mx(metrics.item_px).mt(px(scale::SP_1)).rounded(px(scale::R_SM)).border_1().border_color(p.line).py(px(2.0));
+            let mut list = v_flex().mx(metrics.item_px).mt(px(scale::SP_1)).rounded(px(scale::R_SM)).border_1().border_color(p.line).py(px(scale::SP_1));
             for f in all.iter() {
                 let id = f.id;
                 let path = bookmarks::folder_path(&all, id);
@@ -237,16 +238,16 @@ impl Render for BookmarkView {
                     cx.notify();
                 });
                 list = list.child(
-                    h_flex()
-                        .id(SharedString::from(format!("bookmark-folder-{id}")))
+                    Button::new(SharedString::from(format!("bookmark-folder-{id}")))
+                        .debug_selector(move || format!("bookmark-folder-{id}"))
+                        .focusable(false)
                         .h(px(scale::MENU_ROW))
                         .px(px(scale::ROW_PAD_X))
                         .gap(px(scale::SP_2))
-                        .items_center()
+                        .justify_start()
                         .cursor_pointer()
                         .hover(|s| s.bg(p.surface_2))
-                        .role(gpui::Role::Button)
-                        .aria_label(SharedString::from(format!("Move to {path}")))
+                        .accessibility_label(format!("Move to {path}"))
                         .on_click(pick)
                         .child(div().flex_1().truncate().text_role(TextRole::Body, cx).text_color(p.fg).child(path))
                         .when(id == folder, |d| d.child(icon(IconName::Check).size(px(12.0)).color(p.fg))),
@@ -273,5 +274,41 @@ impl Render for BookmarkView {
             .p(px(SHADOW_PAD))
             .on_mouse_down(gpui::MouseButton::Left, leave)
             .child(div().w_full().occlude().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu_panel(panel, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::Focusable as _;
+
+    #[gpui::test]
+    fn choosing_a_bookmark_folder_keeps_the_name_focused(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (view, vc) = cx.add_window_view(|window, cx| {
+            let name = cx.new(|cx| InputState::new(window, cx));
+            name.update(cx, |input, cx| input.focus(window, cx));
+            BookmarkView {
+                id: 1, name, folder: bookmarks::BAR, folders_open: false,
+                folders: vec![
+                    bookmarks::Folder { id: bookmarks::BAR, name: "Bar".into(), parent: None, count: 0 },
+                    bookmarks::Folder { id: bookmarks::OTHER, name: "Other".into(), parent: None, count: 0 },
+                ],
+                _enter: gpui::Subscription::new(|| {}),
+            }
+        });
+        vc.run_until_parked();
+        let trigger = vc.debug_bounds("bookmark-folder-trigger").expect("folder picker drawn");
+        assert_eq!(trigger.size.height, px(scale::FIELD_H));
+        vc.simulate_click(trigger.center(), gpui::Modifiers::default());
+        let other = vc.debug_bounds("bookmark-folder-2").expect("other folder offered");
+        assert_eq!(other.size.height, px(scale::MENU_ROW));
+        vc.simulate_click(other.center(), gpui::Modifiers::default());
+        vc.update(|window, cx| {
+            let edit = view.read(cx);
+            assert_eq!(edit.folder, bookmarks::OTHER);
+            assert!(!edit.folders_open);
+            assert!(edit.name.read(cx).focus_handle(cx).is_focused(window));
+        });
     }
 }

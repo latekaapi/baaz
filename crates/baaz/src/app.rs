@@ -282,7 +282,7 @@ pub(crate) const RENAME_CONTEXT: &str = "BaazRename";
 /// The new-tab page's Field width (canvas NewTab board): 560.
 const NEWTAB_FIELD_W: f32 = scale::SP_7 * 17.5;
 /// The Browse chrome popovers' width (Downloads, Extensions, ⋯).
-const BROWSE_POPOVER_W: f32 = 320.0;
+pub(crate) const BROWSE_POPOVER_W: f32 = 320.0;
 /// The launch-failure screen's stderr block: its widest measure.
 const LAUNCH_STDERR_MAX_W: f32 = 640.0;
 

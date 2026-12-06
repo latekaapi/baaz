@@ -8,15 +8,15 @@ use std::sync::Arc;
 
 use aui::data::button;
 use aui::skills::{format_tokens, import_preview, ImportPreviewIntent, ImportRow, ImportStatus as LibraryImportStatus};
-use aui_tokens::{scale, ActiveAui as _, AuiStyled as _, TextRole};
+use aui_tokens::{ActiveAui as _, AuiStyled as _, TextRole};
 use baaz_core::skill_packs::{self, Pack};
 use baaz_core::skills::ImportStatus;
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, SharedString, Window};
 use gpui_kit::component::input::Textarea;
-use gpui_kit::base::{h_flex, v_flex};
 use serde_json::{json, Value};
 
 use crate::app::Harness;
+use crate::dialogs::{form_body, SKILLS_FORM};
 use crate::skills_page::{SkillsDialog, SkillsPage};
 use crate::terminal::service::PaneCall;
 use crate::wire::WireCall as _;
@@ -221,10 +221,7 @@ impl SkillsPage {
         let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_skills_dialog(cx));
         let read = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.read_typed_link(cx));
         let hint = if reading { "Reading the skills in it…" } else { "A git repository, a GitHub folder, owner/repo, or a folder on this Mac. You choose what is added next." };
-        let mut card = v_flex()
-            .w_full()
-            .gap(px(scale::SP_3))
-            .child(div().flex_none().text_role(TextRole::Title, cx).text_color(p.ink).child(TITLE))
+        let mut card = form_body(TITLE, cx)
             .child(
                 aui::data::field_frame("skills-link-field", &self.link, window, cx).flex_none().w_full().child(
                     Textarea::new(&self.link)
@@ -242,16 +239,8 @@ impl SkillsPage {
         }
         let mut go = button("skills-link-read", "Continue").primary().accessibility_label("Read the link");
         go = if reading { go.disabled(true) } else { go.on_click(read) };
-        card = card.child(
-            h_flex()
-                .flex_none()
-                .w_full()
-                .justify_end()
-                .gap(px(scale::SP_2))
-                .child(button("skills-link-cancel", "Cancel").accessibility_label("Cancel adding skills").on_click(cancel))
-                .child(go),
-        );
-        self.dialog_shell(TITLE, card.into_any_element(), cx)
+        let cancel = button("skills-link-cancel", "Cancel").accessibility_label("Cancel adding skills").on_click(cancel);
+        SKILLS_FORM.show(TITLE, card, [cancel, go], cx)
     }
 
     fn render_link_pick(&mut self, pack: &Pack, ticked: &[String], cx: &mut Context<Self>) -> AnyElement {

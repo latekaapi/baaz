@@ -37,6 +37,44 @@ use crate::wire::WireCall;
 use crate::{files, skills};
 use crate::layout::LayoutGlobal as _;
 
+/// A form's stable card and scrim IDs. Skills and MCP use the same compact
+/// arrangement of the library's modal parts.
+pub(crate) struct FormDialog {
+    card: &'static str,
+    scrim: &'static str,
+}
+
+pub(crate) const SKILLS_FORM: FormDialog = FormDialog { card: "skills-dialog-card", scrim: "skills-dialog-scrim" };
+pub(crate) const MCP_FORM: FormDialog = FormDialog { card: "settings-mcp-sheet", scrim: "settings-mcp-sheet-scrim" };
+
+/// The form panel supplies the inset on all sides, so its header takes just
+/// the height of the title line.
+pub(crate) fn form_body(title: impl Into<SharedString>, cx: &gpui::App) -> gpui::Div {
+    let header = aui::overlay::modal_header(title, None, None, cx)
+        .h_auto().px_0().border_b_0();
+    v_flex().w_full().gap(px(scale::SP_3)).child(header)
+}
+
+impl FormDialog {
+    pub(crate) fn show<const N: usize>(
+        &self,
+        title: impl Into<SharedString>,
+        body: gpui::Div,
+        actions: [aui::data::Button; N],
+        cx: &gpui::App,
+    ) -> AnyElement {
+        let actions = actions.into_iter().map(|button| button.into_any_element()).collect();
+        let footer = aui::overlay::modal_footer(None, actions).px_0().pb_0().gap(px(scale::SP_2));
+        let panel = aui::overlay::modal_panel(520.0, cx)
+            .id(self.card)
+            .p(px(aui::overlay::MODAL_PAD))
+            .role(gpui::Role::Dialog)
+            .aria_label(title.into())
+            .child(body.child(footer));
+        aui::screens::sheet_scrim(self.scrim, panel, None)
+    }
+}
+
 /// The overflow row that hands a worktree's changes to the project root.
 const MOVE_BACK_LABEL: &str = "Move back to project folder";
 /// The overflow row that undoes the newest undoable turn (docs/82 6.4).
@@ -1362,6 +1400,41 @@ impl Harness {
 mod tests {
     use crate::test_support::*;
     use crate::layout::LayoutGlobal as _;
+
+    #[gpui::test]
+    fn form_header_and_footer_keep_the_body_inset_at_both_densities(cx: &mut gpui::TestAppContext) {
+        use aui_tokens::{scale, AuiTheme, Density, TextRole, ThemeKind};
+        use gpui::{div, prelude::*, px, Context, Window};
+
+        struct Form;
+        impl Render for Form {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let body = super::form_body("New skill", cx)
+                    .debug_selector(|| "form-body".into())
+                    .child(div().h(px(scale::FIELD_H)).debug_selector(|| "form-field".into()));
+                let action = aui::data::icon_button("form-action", aui_icons::IconName::Check)
+                    .accessibility_label("Confirm")
+                    .leading(div().size(px(scale::SP_3)).debug_selector(|| "form-glyph".into()));
+                super::SKILLS_FORM.show("New skill", body, [action], cx)
+            }
+        }
+
+        cx.update(|cx| aui::init(ThemeKind::Dark, cx));
+        let (_, vc) = cx.add_window_view(|_, _| Form);
+        for density in [Density::Comfortable, Density::Compact] {
+            let line = vc.update(|window, cx| {
+                AuiTheme::set_density(density, Some(window), cx);
+                TextRole::Title.line_height(cx)
+            });
+            vc.run_until_parked();
+            let body = vc.debug_bounds("form-body").expect("form contents");
+            let field = vc.debug_bounds("form-field").expect("first field");
+            let glyph = vc.debug_bounds("form-glyph").expect("last action");
+            assert_eq!(field.top() - body.top(), line + px(scale::SP_3));
+            assert_eq!(body.bottom() - field.bottom(), px(scale::SP_3 + scale::BTN_H_DENSE));
+            assert_eq!(body.right() - glyph.center().x, px(scale::BTN_H_DENSE / 2.0));
+        }
+    }
 
     /// The header ⋯'s own rows after the session menu's (docs/82 8.9):
     /// only what the open session has — Run (or Show run and Stop run),

@@ -5,7 +5,7 @@
 use aui_icons::{icon, IconName};
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
 use gpui::{div, prelude::*, px, relative, AnyElement, Context, SharedString, Window};
-use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::base::{h_flex, v_flex, Button};
 
 use super::Harness;
 use crate::browser::peek_split::{self, CLOSE, CLOSE_INSET, PEEK_H, PEEK_W};
@@ -15,23 +15,19 @@ impl Harness {
     /// The round × the Peek and each Split half carry: 24 px, a floating
     /// disc (`overlay`, a `line-strong` edge, the float shadow) so it reads
     /// over any page in either theme.
-    fn page_close(&self, id: SharedString, label: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn page_close(&self, id: SharedString, label: &'static str, cx: &mut Context<Self>) -> Button {
         let p = cx.aui().colors;
         aui::data::record_ax_label(label);
-        div()
-            .id(id)
+        Button::new(id)
+            .focusable(false)
             .size(px(CLOSE))
             .rounded_full()
             .bg(p.overlay)
             .border_1()
             .border_color(p.line_strong)
             .shadow(p.floating_shadow())
-            .flex()
-            .items_center()
-            .justify_center()
             .cursor_pointer()
-            .role(gpui::Role::Button)
-            .aria_label(label)
+            .accessibility_label(label)
             .child(icon(IconName::X).size(px(12.0)).color(p.fg))
             .hover(move |s| s.bg(p.surface_4))
     }
@@ -190,7 +186,7 @@ impl Harness {
                         .top(top)
                         .w(relative(PEEK_W))
                         .h(relative(PEEK_H))
-                        .rounded(px(12.0))
+                        .rounded(px(scale::R_XL))
                         // It floats over the scrim: a `line-strong` edge and
                         // the one float shadow (docs/83 §2.3).
                         .border_1()

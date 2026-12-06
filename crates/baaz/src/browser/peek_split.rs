@@ -220,7 +220,7 @@ impl Harness {
         }
         self.browser.update(cx, |browser, cx| browser.close_peek(cx));
         let super::pages::BuiltPage { state, signins, webkit } = self.new_page(url, signins, Some(window), &[], cx);
-        state.update(cx, |state, _| state.set_corner_radius(12.0));
+        state.update(cx, |state, _| state.set_corner_radius(aui_tokens::scale::R_XL));
         let peek = Peek {
             url: url.to_owned(), state, opener, signins, webkit,
             #[cfg(target_os = "macos")]

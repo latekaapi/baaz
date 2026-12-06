@@ -164,6 +164,9 @@ const LINE_SLACK: f32 = 0.0;
 /// `aui::overlay::palette_width`, `palette_top`).
 const FIELD_MAX_H: f32 = 46.0 + 512.0 + 32.0 + 2.0;
 
+/// The maximum height reserved for the downloads panel.
+const DOWNLOADS_MAX_H: f32 = 420.0;
+
 /// The clear margin around every overlay panel inside its window: room for
 /// the near part of the float shadow, which the window's edge would
 /// otherwise clip (the panel's edge is its own 1 px `line-strong` border;
@@ -515,7 +518,7 @@ impl Harness {
             let width = aui::overlay::palette_width(win.width) + pad * 2.0;
             let left = (win.width - width) / 2.0;
             let origin = window.bounds().origin + gpui::point(left, top - pad);
-            let height = (win.height - top - gpui::px(16.0)).min(gpui::px(FIELD_MAX_H)) + pad;
+            let height = (win.height - top - gpui::px(scale::SP_5)).min(gpui::px(FIELD_MAX_H)) + pad;
             return Some((OverlayKind::Field, Bounds::new(origin, gpui::size(width, height))));
         }
         if self.overlays.read(cx).stack.bookmark().is_some() && crate::layout::Layout::get(cx).sidebar_open && self.browse_centre_state(cx).is_some() {
@@ -523,7 +526,7 @@ impl Harness {
             let pad = gpui::px(SHADOW_PAD);
             let top = metrics.header + metrics.item_px / 2.0 + metrics.control_lg + gpui::px(scale::SP_1);
             let origin = window.bounds().origin + gpui::point(metrics.item_px - pad, top - pad);
-            let height = (window.bounds().size.height - top - metrics.item_px).min(gpui::px(460.0)) + pad;
+            let height = (window.bounds().size.height - top - metrics.item_px).min(gpui::px(bookmark::BOOKMARK_MAX_H)) + pad;
             return Some((OverlayKind::Bookmark, Bounds::new(origin, gpui::size(gpui::px(bookmark::BOOKMARK_W) + pad * 2.0, height))));
         }
         if self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::SiteInfo) && crate::layout::Layout::get(cx).sidebar_open && self.browse_centre_state(cx).is_some() {
@@ -543,17 +546,20 @@ impl Harness {
             // (its content sits at the window's bottom edge); a button high
             // in the window still opens below it.
             let above = anchor.top() > window.bounds().size.height / 2.0;
-            let width = gpui::px(320.0);
-            let left = anchor.left().min(window.bounds().size.width - width - gpui::px(8.0)).max(gpui::px(8.0));
+            let width = gpui::px(crate::app::BROWSE_POPOVER_W);
+            let inset = gpui::px(scale::SP_3);
+            let gap = gpui::px(scale::SP_1 + scale::SP_2);
+            let max_height = gpui::px(DOWNLOADS_MAX_H);
+            let left = anchor.left().min(window.bounds().size.width - width - inset).max(inset);
             let (top, room) = if above {
-                let room = (anchor.top() - gpui::px(12.0)).min(gpui::px(420.0));
-                (anchor.top() - gpui::px(6.0) - room, room)
+                let room = (anchor.top() - gap * 2.0).min(max_height);
+                (anchor.top() - gap - room, room)
             } else {
-                (anchor.bottom() + gpui::px(6.0), (window.bounds().size.height - anchor.bottom() - gpui::px(12.0)).min(gpui::px(420.0)))
+                (anchor.bottom() + gap, (window.bounds().size.height - anchor.bottom() - gap * 2.0).min(max_height))
             };
-            let origin = window.bounds().origin + gpui::point(left - pad, top - pad);
-            let size = gpui::size(width + pad * 2.0, room + pad * 2.0);
-            return Some((OverlayKind::Downloads, Bounds::new(origin, size)));
+            let origin = window.bounds().origin + gpui::point(left, top);
+            let panel = Bounds::new(origin, gpui::size(width, room));
+            return Some((OverlayKind::Downloads, panel.dilate(pad)));
         }
         let menu = &self.browse_menu_now(cx)?;
         let space = self.browser.read(cx).browse_space().unwrap_or_default();
@@ -565,15 +571,16 @@ impl Harness {
         // Kept inside the window: a menu opened near the bottom (the space
         // chips) flips up so its last row ("Delete space") is never cut off.
         let win = window.bounds().size;
+        let inset = gpui::px(scale::SP_3);
         let mut at = menu.at;
-        if at.y + size.height > win.height - gpui::px(8.0) {
-            at.y = (at.y - size.height).max(gpui::px(8.0));
+        if at.y + size.height > win.height - inset {
+            at.y = (at.y - size.height).max(inset);
         }
-        if at.x + size.width > win.width - gpui::px(8.0) {
-            at.x = (win.width - size.width - gpui::px(8.0)).max(gpui::px(8.0));
+        if at.x + size.width > win.width - inset {
+            at.x = (win.width - size.width - inset).max(inset);
         }
-        let origin = window.bounds().origin + at - gpui::point(pad, pad);
-        Some((OverlayKind::BrowseMenu, Bounds::new(origin, gpui::size(size.width + pad * 2.0, size.height + pad * 2.0))))
+        let panel = Bounds::new(window.bounds().origin + at, size);
+        Some((OverlayKind::BrowseMenu, panel.dilate(pad)))
     }
 
     /// Open, move or close the overlay window to match what is wanted.
@@ -700,12 +707,9 @@ impl Harness {
         }
         let sheet = self.browser.read(cx).centre_page_rect?;
         let pad = gpui::px(SHADOW_PAD);
-        let height = gpui::px(aui::feedback::PILL_H) + pad * 2.0;
-        let width = gpui::px(aui::feedback::TOAST_MAX_W) + pad * 2.0;
-        let right = sheet.right() - gpui::px(12.0) + pad;
-        let bottom = sheet.bottom() - gpui::px(12.0) + pad;
-        let origin = window.bounds().origin + gpui::point(right - width, bottom - height);
-        Some(Bounds::new(origin, gpui::size(width, height)))
+        let corner = window.bounds().origin + sheet.inset(gpui::px(scale::SP_4)).bottom_right();
+        let size = gpui::size(gpui::px(aui::feedback::TOAST_MAX_W), gpui::px(aui::feedback::PILL_H));
+        Some(Bounds::from_anchor_and_size(gpui::Anchor::BottomRight, corner, size).dilate(pad))
     }
 
     /// Open, move or close the corner window to match [`Self::wanted_corner`]

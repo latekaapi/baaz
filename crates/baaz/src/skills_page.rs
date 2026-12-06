@@ -52,13 +52,13 @@ use aui::composer::composer_state_rows;
 use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Task, Window};
 use gpui_kit::base::input::TextareaState;
 use aui::interact::{dismiss_layer, dropdown_separator, menu_panel};
-use aui::overlay::modal_panel;
 use aui::util::{h_flex, v_flex};
 use gpui_kit::component::input::Textarea;
 
 use crate::app::{
     Harness, SkillsClose, SkillsDown, SkillsEnter, SkillsFind, SkillsToggle, SkillsUp,
 };
+use crate::dialogs::{form_body, SKILLS_FORM};
 use crate::overlays::Overlays;
 use crate::region::Region;
 use crate::skills::{self, scope_word, Activation, ScopeSection, Skill, SkillsCatalog};
@@ -82,8 +82,6 @@ const SKILLS_DETAIL_W: f32 = 460.0;
 const SKILLS_SEARCH_W: f32 = 220.0;
 /// The Add skill menu's width.
 const ADD_MENU_W: f32 = 380.0;
-/// The custom dialogs' width (New skill, Install preview, Import, Remove).
-const SKILLS_DIALOG_W: f32 = 520.0;
 /// The empty list's breathing room above and below its two lines.
 const EMPTY_PAD_Y: f32 = 48.0;
 
@@ -2342,20 +2340,6 @@ impl SkillsPage {
         }
     }
 
-    /// The scrim-and-card shell every custom dialog draws through: the
-    /// library's sheet scrim with a centred dialog panel wearing the dialog
-    /// role and its name.
-    pub(crate) fn dialog_shell(&self, name: &str, card: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        let panel = modal_panel(SKILLS_DIALOG_W, cx)
-            .id("skills-dialog-card")
-            .p(px(scale::SP_5))
-            .gap(px(scale::SP_3))
-            .role(gpui::Role::Dialog)
-            .aria_label(name.to_owned())
-            .child(card);
-        aui::screens::sheet_scrim("skills-dialog-scrim", panel, None)
-    }
-
     /// New skill… (A2): name and description fields with inline errors, the
     /// scope segmented, Cancel and Create.
     fn render_new_dialog(
@@ -2376,10 +2360,7 @@ impl SkillsPage {
         });
         let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_skills_dialog(cx));
         let create = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.create_new_skill(window, cx));
-        let mut card = v_flex()
-            .w_full()
-            .gap(px(scale::SP_3))
-            .child(div().flex_none().text_role(TextRole::Title, cx).text_color(p.ink).child("New skill"))
+        let mut card = form_body("New skill", cx)
             .child(
                 v_flex()
                     .w_full()
@@ -2443,21 +2424,11 @@ impl SkillsPage {
         if let Some(error) = error {
             card = card.child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.warning).child(error));
         }
-        card = card.child(
-            h_flex()
-                .flex_none()
-                .w_full()
-                .justify_end()
-                .gap(px(scale::SP_2))
-                .child(button("skills-new-cancel", "Cancel").accessibility_label("Cancel new skill").on_click(cancel))
-                .child(
-                    button("skills-new-create", "Create skill")
-                        .accessibility_label("Create skill")
-                        .on_click(create),
-                ),
-        );
-        let _ = window;
-        self.dialog_shell("New skill", card.into_any_element(), cx)
+        let actions = [
+            button("skills-new-cancel", "Cancel").accessibility_label("Cancel new skill").on_click(cancel),
+            button("skills-new-create", "Create skill").accessibility_label("Create skill").on_click(create),
+        ];
+        SKILLS_FORM.show("New skill", card, actions, cx)
     }
 
     /// Install from folder…'s preview (A3): name, description, startup
@@ -2498,10 +2469,7 @@ impl SkillsPage {
         if armed_replace {
             install_button = install_button.danger();
         }
-        let card = v_flex()
-            .w_full()
-            .gap(px(scale::SP_3))
-            .child(div().flex_none().text_role(TextRole::Title, cx).text_color(p.ink).child("Install skill"))
+        let card = form_body("Install skill", cx)
             .child(div().flex_none().w_full().ui(TextRole::Body, cx).medium().text_color(p.ink).child(name))
             .child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.fg_muted).child(description))
             .child(
@@ -2521,21 +2489,12 @@ impl SkillsPage {
                     .accessibility_label("Where the skill lands")
                     .on_select(move |index, window, cx| pick_scope(&index, window, cx)),
             )
-            .child(div().flex_none().w_full().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(hint))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .w_full()
-                    .justify_end()
-                    .gap(px(scale::SP_2))
-                    .child(
-                        button("skills-install-cancel", "Cancel")
-                            .accessibility_label("Cancel install")
-                            .on_click(cancel),
-                    )
-                    .child(install_button.on_click(install)),
-            );
-        self.dialog_shell("Install skill", card.into_any_element(), cx)
+            .child(div().flex_none().w_full().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(hint));
+        let actions = [
+            button("skills-install-cancel", "Cancel").accessibility_label("Cancel install").on_click(cancel),
+            install_button.on_click(install),
+        ];
+        SKILLS_FORM.show("Install skill", card, actions, cx)
     }
 
     /// Import from Claude Code / Codex (A4): the library preview over the
@@ -2564,15 +2523,9 @@ impl SkillsPage {
                         .text_color(p.ink)
                         .child(format!("Import from {}", source.label())),
                 )
-                .child(div().flex_none().ui(TextRole::Body, cx).text_color(p.fg_muted).child("Reading skills…"))
-                .child(
-                    h_flex().flex_none().w_full().justify_end().child(
-                        button("skills-import-cancel", "Cancel")
-                            .accessibility_label("Cancel import")
-                            .on_click(cancel),
-                    ),
-                );
-            return self.dialog_shell(&format!("Import from {}", source.label()), card.into_any_element(), cx);
+                .child(div().flex_none().ui(TextRole::Body, cx).text_color(p.fg_muted).child("Reading skills…"));
+            let action = button("skills-import-cancel", "Cancel").accessibility_label("Cancel import").on_click(cancel);
+            return SKILLS_FORM.show(format!("Import from {}", source.label()), card, [action], cx);
         }
         if let Some(error) = error {
             let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_skills_dialog(cx));
@@ -2587,15 +2540,9 @@ impl SkillsPage {
                         .text_color(p.ink)
                         .child(format!("Import from {}", source.label())),
                 )
-                .child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.warning).child(error))
-                .child(
-                    h_flex().flex_none().w_full().justify_end().child(
-                        button("skills-import-close", "Close")
-                            .accessibility_label("Close import")
-                            .on_click(cancel),
-                    ),
-                );
-            return self.dialog_shell(&format!("Import from {}", source.label()), card.into_any_element(), cx);
+                .child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.warning).child(error));
+            let action = button("skills-import-close", "Close").accessibility_label("Close import").on_click(cancel);
+            return SKILLS_FORM.show(format!("Import from {}", source.label()), card, [action], cx);
         }
         let library_rows: Vec<ImportRow> = rows.iter().map(ImportDialogRow::library_row).collect();
         let mut subtitle = format!("{} from {}", if rows.len() == 1 { "1 skill".to_owned() } else { format!("{} skills", rows.len()) }, source.label());
@@ -2633,31 +2580,14 @@ impl SkillsPage {
         let p = cx.aui().colors;
         let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.close_skills_dialog(cx));
         let remove = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.confirm_remove(cx));
-        let card = v_flex()
-            .w_full()
-            .gap(px(scale::SP_3))
-            .child(div().flex_none().text_role(TextRole::Title, cx).text_color(p.ink).child("Remove skill"))
+        let card = form_body("Remove skill", cx)
             .child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.ink).child(headline))
-            .child(div().flex_none().w_full().mono(TextRole::Caption, cx).text_color(p.fg_muted).child(detail))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .w_full()
-                    .justify_end()
-                    .gap(px(scale::SP_2))
-                    .child(
-                        button("skills-remove-cancel", "Cancel")
-                            .accessibility_label("Keep skill")
-                            .on_click(cancel),
-                    )
-                    .child(
-                        button("skills-remove-confirm", "Remove")
-                            .accessibility_label("Remove skill")
-                            .danger()
-                            .on_click(remove),
-                    ),
-            );
-        self.dialog_shell("Remove skill", card.into_any_element(), cx)
+            .child(div().flex_none().w_full().mono(TextRole::Caption, cx).text_color(p.fg_muted).child(detail));
+        let actions = [
+            button("skills-remove-cancel", "Cancel").accessibility_label("Keep skill").on_click(cancel),
+            button("skills-remove-confirm", "Remove").accessibility_label("Remove skill").danger().on_click(remove),
+        ];
+        SKILLS_FORM.show("Remove skill", card, actions, cx)
     }
 
     /// One live row: name, chips, description, tokens, mode chip, switch.

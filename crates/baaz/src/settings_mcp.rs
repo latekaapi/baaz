@@ -13,7 +13,6 @@
 //! [`SettingsPage`].
 
 use aui::data::{button, segmented, settings_row, ButtonSize};
-use aui::overlay::modal_panel;
 use aui::util::{h_flex, v_flex};
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
 use baaz_core::mcp_servers::{self, Draft, StoredServer, StoredTransport};
@@ -21,10 +20,8 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Focusable as _, Sha
 use gpui_kit::base::input::TextareaState;
 use gpui_kit::component::input::Textarea;
 
+use crate::dialogs::{form_body, MCP_FORM};
 use crate::settings::SettingsPage;
-
-/// The sheet's width: the Skills page's dialogs' measure.
-const SHEET_W: f32 = 520.0;
 
 /// What a server runs as, the sheet's segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,10 +364,7 @@ impl SettingsPage {
         let save = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.mcp_intent(McpIntent::Save, None, cx));
         let (name, command, env, url, headers) = (sheet.name.clone(), sheet.command.clone(), sheet.env.clone(), sheet.url.clone(), sheet.headers.clone());
         let (kind, error, saving, editing) = (sheet.kind, sheet.error.clone(), sheet.saving, sheet.editing.is_some());
-        let mut card = v_flex()
-            .w_full()
-            .gap(px(scale::SP_3))
-            .child(div().flex_none().text_role(TextRole::Title, cx).text_color(p.ink).child(title))
+        let mut card = form_body(title, cx)
             .child(field("settings-mcp-sheet-name", "Name", Some("Letters, digits, - and _ · how agents see its tools."), &name, window, cx))
             .child(
                 segmented("settings-mcp-sheet-kind", labels, active)
@@ -398,29 +392,15 @@ impl SettingsPage {
             card = card.child(div().flex_none().w_full().ui(TextRole::Body, cx).text_color(p.warning).child(error));
         }
         let primary = if editing { "Save" } else { "Add server" };
-        card = card.child(
-            h_flex()
-                .flex_none()
-                .w_full()
-                .justify_end()
-                .gap(px(scale::SP_2))
-                .child(button("settings-mcp-sheet-cancel", "Cancel").accessibility_label("Cancel adding an MCP server").on_click(cancel))
-                .child(
-                    button("settings-mcp-sheet-save", primary)
-                        .primary()
-                        .disabled(saving)
-                        .accessibility_label(if editing { "Save MCP server" } else { "Add MCP server" })
-                        .on_click(save),
-                ),
-        );
-        let panel = modal_panel(SHEET_W, cx)
-            .id("settings-mcp-sheet")
-            .p(px(scale::SP_5))
-            .gap(px(scale::SP_3))
-            .role(gpui::Role::Dialog)
-            .aria_label(title)
-            .child(card);
-        Some(aui::screens::sheet_scrim("settings-mcp-sheet-scrim", panel, None))
+        let actions = [
+            button("settings-mcp-sheet-cancel", "Cancel").accessibility_label("Cancel adding an MCP server").on_click(cancel),
+            button("settings-mcp-sheet-save", primary)
+                .primary()
+                .disabled(saving)
+                .accessibility_label(if editing { "Save MCP server" } else { "Add MCP server" })
+                .on_click(save),
+        ];
+        Some(MCP_FORM.show(title, card, actions, cx))
     }
 }
 

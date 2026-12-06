@@ -2339,15 +2339,14 @@ fn origin_row(id: &str, origin: &baaz_core::origin::Origin, body: &str, folds: &
         };
         aui::data::record_ax_label(&label);
         words = words.child(
-            div()
-                .id(SharedString::from(format!("{id}:origin-sender")))
+            gpui_kit::base::Link::new(SharedString::from(format!("{id}:origin-sender")))
+                .tab_stop(false)
                 .flex_none()
                 .underline()
                 .cursor_pointer()
                 .hover(|style| style.text_color(p.ink))
-                .role(gpui::Role::Link)
-                .aria_label(label.clone())
-                .on_click(move |_, window, cx| open_sender(sender.clone(), window, cx))
+                .accessibility_label(label.clone())
+                .on_activate(move |_, window, cx| open_sender(sender.clone(), window, cx))
                 .child(label),
         );
     }
