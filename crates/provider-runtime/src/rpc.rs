@@ -137,7 +137,7 @@ impl<K: Eq + Hash + Clone + ToString + Send + 'static, R: Send + 'static> RpcChi
     pub fn request(&self, key: K, line: String, timeout: Duration) -> Result<Waiter<K, R>, String> {
         if self.state.retired() { return Err("the child has shut down".into()); }
         let waiter = self.requests.insert(key.clone(), timeout)?;
-        if let Err(error) = self.writer.enqueue(line, Some(key.to_string())) {
+        if let Err(error) = self.writer.enqueue_request(line, key.to_string(), waiter.deadline()) {
             self.requests.forget(&key);
             return Err(error.to_string());
         }

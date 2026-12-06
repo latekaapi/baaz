@@ -39,6 +39,10 @@ impl<K, R> Waiter<K, R> {
         &self.key
     }
 
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
     /// The answer channel, for a caller that waits on its own terms (a
     /// detached request): the deadline is then the caller's, and an answer
     /// nobody reads is dropped when it lands.

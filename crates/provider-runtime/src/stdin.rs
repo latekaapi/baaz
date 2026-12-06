@@ -175,6 +175,16 @@ impl StdinWriter {
         self.tx.send(WriteJob { line, reply: None, tag, admission: None }).map_err(|_| stopped())
     }
 
+    /// Queue a tagged request with the same absolute deadline as its reply.
+    pub(crate) fn enqueue_request(&self, line: String, tag: String, deadline: Instant) -> io::Result<()> {
+        self.tx.send(WriteJob {
+            line,
+            reply: None,
+            tag: Some(tag),
+            admission: Some((deadline, Arc::new(AtomicBool::new(false)))),
+        }).map_err(|_| stopped())
+    }
+
     /// Queue one line and hand back where its write result lands, without
     /// waiting for it: a caller holding a lock the pump needs waits only
     /// after releasing it.
