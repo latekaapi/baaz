@@ -54,7 +54,7 @@ pub const ORIGIN_BAAZ: &str = "baaz";
 /// exact row, else adopts the id's unattributed row (re-keying it in
 /// place, same uuid), else makes one.
 pub fn ensure_session(conn: &Connection, provider: &str, id: &str, origin: &str) -> rusqlite::Result<String> {
-    let agent_id = (provider == "acp").then(|| provider_acp::configured_agent_id(id)).flatten()
+    let agent_id = (provider == "acp").then(|| crate::providers::configured_acp_agent_id(id)).flatten()
         .filter(|agent| uuid::Uuid::parse_str(agent).is_ok());
     if provider.is_empty() {
         if let Some(uuid) = any_row(conn, id)? {

@@ -36,6 +36,8 @@ use provider::{
     SharedChild, UnknownProvider,
 };
 
+pub(crate) use provider_acp::configured_agent_id as configured_acp_agent_id;
+
 /// Every adapter this build registers, in the one provider order.
 ///
 /// This table's order is the order every list of providers shows —
