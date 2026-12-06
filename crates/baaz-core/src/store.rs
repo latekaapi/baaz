@@ -346,7 +346,7 @@ pub struct JsonStore<T> {
     next: std::sync::atomic::AtomicU64,
     queue: std::sync::Mutex<Queue<T>>,
     changed: std::sync::Condvar,
-    writer: std::sync::OnceLock<()>,
+    registered: std::sync::OnceLock<()>,
 }
 
 struct Queue<T> {
@@ -356,6 +356,8 @@ struct Queue<T> {
     pending: Vec<Pending<T>>,
     /// The newest generation on disk, per path.
     written: Vec<(PathBuf, u64)>,
+    /// A writer was successfully started for this queue.
+    running: bool,
     /// The writer holds a snapshot it took off the queue.
     writing: bool,
 }
@@ -396,9 +398,9 @@ where
             delay: std::time::Duration::from_millis(750),
             encode: pretty::<T>,
             next: std::sync::atomic::AtomicU64::new(1),
-            queue: std::sync::Mutex::new(Queue { pending: Vec::new(), written: Vec::new(), writing: false }),
+            queue: std::sync::Mutex::new(Queue { pending: Vec::new(), written: Vec::new(), running: false, writing: false }),
             changed: std::sync::Condvar::new(),
-            writer: std::sync::OnceLock::new(),
+            registered: std::sync::OnceLock::new(),
         }
     }
 
@@ -466,6 +468,16 @@ where
     pub fn flush(&self) {
         let mut queue = self.lock();
         let now = std::time::Instant::now();
+        if !queue.running {
+            // Thread creation failed. Quit owns the last chance to persist
+            // this queue; ordinary saves can still retry starting a worker.
+            for pending in std::mem::take(&mut queue.pending) {
+                if pending.generation > queue.written(&pending.path) && self.write_bytes(&pending.path, &pending.value).is_ok() {
+                    queue.mark_written(&pending.path, pending.generation);
+                }
+            }
+            return;
+        }
         for pending in &mut queue.pending {
             pending.due = now;
         }
@@ -490,6 +502,9 @@ where
         let generation = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let path = self.path();
         let due = std::time::Instant::now() + wait;
+        self.registered.get_or_init(|| {
+            WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(self);
+        });
         {
             let mut queue = self.lock();
             match queue.pending.iter_mut().find(|pending| pending.path == path) {
@@ -501,13 +516,14 @@ where
                 }
                 None => queue.pending.push(Pending { generation, path, value, due }),
             }
+            if !queue.running {
+                queue.running = self.start_writer();
+            }
             self.changed.notify_all();
         }
-        self.writer.get_or_init(|| self.start_writer());
     }
 
-    fn start_writer(&'static self) {
-        WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(self);
+    fn start_writer(&'static self) -> bool {
         let spawn = || std::thread::Builder::new()
             .name(format!("store:{}", self.name))
             .spawn(move || self.run_writer());
@@ -520,7 +536,9 @@ where
         let spawned = spawn();
         if let Err(error) = spawned {
             crate::baaz_log!("store: no writer for {}: {error}", self.name);
+            return false;
         }
+        true
     }
 
     fn run_writer(&'static self) {
@@ -559,8 +577,7 @@ where
     }
 }
 
-/// A store [`flush_all`] can reach: every [`JsonStore`] whose writer has
-/// started.
+/// A store reachable by [`flush_all`] after its first save.
 trait Flush: Sync {
     fn flush(&self);
 }
@@ -574,7 +591,7 @@ where
     }
 }
 
-/// The stores with a running writer, in the order they started.
+/// Stores that have accepted saves, in registration order.
 static WRITERS: std::sync::Mutex<Vec<&'static dyn Flush>> = std::sync::Mutex::new(Vec::new());
 
 /// Block until every store's queued snapshot is on disk: the quit's and the
