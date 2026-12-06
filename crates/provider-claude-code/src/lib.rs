@@ -5654,7 +5654,7 @@ mod tests {
             assert!(!adapter.fold.lock().unwrap().turn_open());
         }
         let stop = || adapter.dispatch(Command::InterruptTurn {
-            request_id: "stop".into(), session_id: "sess-1".into(), turn: finish_before_stop.then(|| "previous".into()), retract: false,
+            request_id: "stop".into(), session_id: "sess-1".into(), turn: previous_turn_open.then(|| "previous-turn".into()), retract: false,
         });
         if previous_turn_open && !finish_before_stop {
             std::thread::scope(|scope| {

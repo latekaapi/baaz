@@ -95,10 +95,10 @@ impl BusyLane {
         }
     }
 
-    fn stop(&self) -> Command {
+    fn stop(&self, turn: Option<&str>) -> Command {
         Command::InterruptTurn {
             request_id: provider::new_request_id(), session_id: self.session.clone(),
-            turn: Some("t-1".into()), retract: false,
+            turn: turn.map(str::to_owned), retract: false,
         }
     }
 
@@ -128,10 +128,7 @@ impl Drop for BusyLane {
 fn stop_mid_submit(agent: Agent) {
     let setup = BusyLane::open(agent, "rpc-busy");
     let submit = setup.start_blocked(agent);
-    let mut stop = setup.stop();
-    if matches!(agent, Agent::Codex) {
-        if let Command::InterruptTurn { turn, .. } = &mut stop { *turn = None; }
-    }
+    let stop = setup.stop(matches!(agent, Agent::Muse).then_some("t-1"));
     let lane = setup.lane.clone();
     let (starting, started) = crossbeam_channel::bounded(0);
     let worker = thread::spawn(move || { starting.send(()).unwrap(); lane.send(stop) });
@@ -160,18 +157,18 @@ fn muse_stop_mid_submit() { stop_mid_submit(Agent::Muse); }
 fn stop_behind_a_full_pipe(agent: Agent, known_turn: bool) {
     let setup = BusyLane::open(agent, "rpc-quit");
     let submit = setup.start_blocked(agent);
-    let mut stop = setup.stop();
-    if !known_turn {
-        if let Command::InterruptTurn { turn, .. } = &mut stop { *turn = None; }
-    }
+    let stop = setup.stop(known_turn.then_some("t-1"));
     let lane = setup.lane.clone();
     let (done, stopped) = crossbeam_channel::bounded(1);
     let worker = thread::spawn(move || done.send(lane.send(stop)).unwrap());
     let result = stopped.recv_timeout(SECOND);
     std::fs::write(setup.dir.join("state/release"), "").unwrap();
-    let _ = submit.join().unwrap();
+    let sent = submit.join().unwrap();
     worker.join().unwrap();
     assert!(result.expect("Stop waited for the occupied writer").is_err());
+    if !known_turn {
+        assert!(sent.is_err(), "the stopped prompt was admitted after the reader resumed");
+    }
     assert!(!wait_for(&setup.dir.join("state/interrupted"), SECOND), "a rejected Stop was delivered later");
 }
 
@@ -213,7 +210,7 @@ fn submit_decide_and_interrupt_share_the_pipe_for_200_rounds() {
         };
         let barrier = std::sync::Barrier::new(3);
         thread::scope(|scope| {
-            let jobs: Vec<_> = [setup.submit(round.to_string()), decide, setup.stop()].into_iter()
+            let jobs: Vec<_> = [setup.submit(round.to_string()), decide, setup.stop(Some("t-1"))].into_iter()
                 .map(|command| scope.spawn(|| { barrier.wait(); setup.lane.send(command) })).collect();
             for job in jobs { job.join().unwrap().expect("each command is acknowledged"); }
         });
@@ -227,6 +224,8 @@ fn submit_decide_and_interrupt_share_the_pipe_for_200_rounds() {
 fn stop_and_decide_during_submissions(agent: Agent, choice: &str) {
     let setup = BusyLane::open(agent, "approval-rounds");
     let events = setup.lane.lock().unwrap().events();
+    let (entered, entered_rx) = crossbeam_channel::unbounded();
+    setup.lane.observe_sends_for_test(entered);
     for round in 1..=200 {
         let gate = std::sync::Barrier::new(3);
         thread::scope(|scope| {
@@ -254,6 +253,11 @@ fn stop_and_decide_during_submissions(agent: Agent, choice: &str) {
                 })
             });
             gate.wait();
+            assert_eq!(entered_rx.recv_deadline(deadline).unwrap(), "submit-input");
+            let mut contenders = [entered_rx.recv_deadline(deadline).unwrap(), entered_rx.recv_deadline(deadline).unwrap()];
+            contenders.sort_unstable();
+            assert_eq!(contenders, ["decide-approval", "interrupt-turn"]);
+            assert!(!submit.is_finished(), "both contenders must enter the connection before Submit finishes");
             if matches!(agent, Agent::ClaudeCode) {
                 std::fs::write(setup.dir.join(format!("state/drain-{round}")), "").unwrap();
             }
@@ -338,7 +342,7 @@ fn stderr_on_loss_returns_while_a_command_is_in_flight() {
 fn stop_hangs_up_claude_when_the_pipe_stays_full() {
     let setup = BusyLane::open(Agent::ClaudeCode, "rpc-quit");
     let submit = setup.start_blocked(Agent::ClaudeCode);
-    let stop = setup.stop();
+    let stop = setup.stop(None);
     let lane = setup.lane.clone();
     let worker = thread::spawn(move || lane.send(stop));
     let killed = wait_for(&setup.dir.join("state/terminated"), SECOND);
@@ -430,7 +434,7 @@ fn a_delayed_muse_interrupt_reply_can_confirm_delivery() { delayed_reply(Agent::
 
 fn delayed_reply(agent: Agent) {
     let setup = BusyLane::open(agent, "slow-reply");
-    setup.lane.send(setup.stop()).expect("the child confirmed Stop");
+    setup.lane.send(setup.stop(Some("t-1"))).expect("the child confirmed Stop");
     assert!(setup.dir.join("state/interrupted").exists());
 }
 
@@ -508,7 +512,7 @@ fn acp_cancel_after_turn_running_follows_the_prompt() {
     let worker = thread::spawn(move || lane.send(submit));
     let limit = Instant::now() + WAIT;
     while !matches!(events.recv_deadline(limit).expect("running turn"), provider::ProviderEvent::TurnRunning { .. }) {}
-    setup.lane.send(setup.stop()).unwrap();
+    setup.lane.send(setup.stop(Some("t-1"))).unwrap();
     worker.join().unwrap().unwrap();
     assert!(wait_for(&setup.dir.join("state/interrupted"), WAIT));
     let methods = std::fs::read_to_string(setup.dir.join("state/methods")).unwrap();

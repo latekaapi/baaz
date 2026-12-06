@@ -8,6 +8,9 @@ authors.workspace = true
 repository.workspace = true
 description = "The neutral provider vocabulary: what the app asks any agent to do, and what comes back."
 
+[features]
+test-support = []
+
 [dependencies]
 aui-protocol = { workspace = true }
 crossbeam-channel = { workspace = true }

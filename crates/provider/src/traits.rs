@@ -237,6 +237,8 @@ pub struct ProviderConnection {
     interrupt: provider_runtime::InterruptHandle<Provider, Result<Ack, ProviderError>>,
     closed: std::sync::atomic::AtomicBool,
     reap: std::sync::Once,
+    #[cfg(feature = "test-support")]
+    sends: std::sync::OnceLock<crossbeam_channel::Sender<&'static str>>,
 }
 
 impl ProviderConnection {
@@ -248,11 +250,25 @@ impl ProviderConnection {
                 request_id: stop.request_id, session_id: stop.session_id, turn: stop.turn, retract: stop.retract,
             })
         }, |p| p.inner.shutdown());
-        Self { commands: std::sync::Mutex::new(provider), interrupt, closed: false.into(), reap: std::sync::Once::new() }
+        Self {
+            commands: std::sync::Mutex::new(provider), interrupt, closed: false.into(), reap: std::sync::Once::new(),
+            #[cfg(feature = "test-support")]
+            sends: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Observe command entry before it can wait for the ordinary command lock.
+    #[cfg(feature = "test-support")]
+    pub fn observe_sends_for_test(&self, sends: crossbeam_channel::Sender<&'static str>) {
+        self.sends.set(sends).expect("one observer per test connection");
     }
 
     /// Serialize ordinary commands. Stop only writes its protocol's interrupt.
     pub fn send(&self, command: Command) -> Result<Ack, ProviderError> {
+        #[cfg(feature = "test-support")]
+        if let Some(sends) = self.sends.get() {
+            let _ = sends.try_send(command.capability());
+        }
         if let Command::InterruptTurn { request_id, session_id, turn, retract } = command {
             self.check_open()?;
             return self.interrupt.send(provider_runtime::Interrupt { request_id, session_id, turn, retract });
