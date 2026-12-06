@@ -51,10 +51,32 @@ const SHELL_PROBE: &str = "printf '\n__BAAZ_PATH__%s__BAAZ_PATH__\n' \"$PATH\"";
 /// known install dirs, de-duplicated, order preserved. Computed once per
 /// process.
 pub fn login_path() -> &'static OsStr {
-    LOGIN_PATH.get_or_init(login_path_uncached)
+    cli_search().value.as_os_str()
 }
 
-static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
+static LOGIN_PATH: OnceLock<CliSearch> = OnceLock::new();
+
+/// The login-shell directories and the known install locations appended to them.
+pub struct CliSearch {
+    shell: Vec<PathBuf>,
+    fallback: Vec<PathBuf>,
+    value: OsString,
+}
+
+impl CliSearch {
+    /// Look for a provider on the captured shell path and then in known install locations.
+    pub fn resolve(&self, name: &str, chosen: Option<(&Path, Found)>) -> Option<Resolution> {
+        let explicit = chosen.is_some();
+        locate(name, chosen, &self.shell, &self.fallback).or_else(|| {
+            if explicit { return None; }
+            let inherited = current_path_dirs();
+            locate(name, None, &inherited, &[])
+        })
+    }
+}
+
+/// The search used by all providers for this process.
+pub fn cli_search() -> &'static CliSearch { LOGIN_PATH.get_or_init(cli_search_uncached) }
 
 /// A command Baaz runs itself — `git`, `gh`, a project's check through the
 /// shell — with the tools the person's own terminal finds (F-348). Opened
@@ -129,7 +151,7 @@ pub fn git_missing() -> bool {
         return true;
     }
     let dirs = match LOGIN_PATH.get() {
-        Some(path) => split_os_paths(path),
+        Some(path) => split_os_paths(&path.value),
         None => current_path_dirs(),
     };
     let developer = [
@@ -151,12 +173,15 @@ fn git_missing_in(dirs: &[PathBuf], developer: &[PathBuf]) -> bool {
 
 /// The same merge as [`login_path`], recomputed on every call so tests can
 /// drive it with [`LOGIN_PATH_ENV`] without poisoning the cached value.
-pub fn login_path_uncached() -> OsString {
+pub fn login_path_uncached() -> OsString { cli_search_uncached().value }
+
+/// Fresh CLI search, for a caller working with a changed login environment.
+pub fn cli_search_uncached() -> CliSearch {
     let shell = std::env::var_os("SHELL")
         .filter(|shell| !shell.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/bin/zsh"));
-    compute_login_path_with(&shell, SHELL_TIMEOUT, Path::new("/usr/libexec/path_helper"))
+    search_with(&shell, SHELL_TIMEOUT, Path::new("/usr/libexec/path_helper"))
 }
 
 /// The `PATH` value for a provider child spawning `program`: [`login_path`],
@@ -174,19 +199,62 @@ pub fn child_path_for(program: &Path) -> OsString {
 /// The merge behind [`child_path_for`], with the login dirs injected so
 /// tests can drive it without touching the cached [`login_path`].
 fn child_path_for_with(program: &Path, login_dirs: &[PathBuf]) -> OsString {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut push = |dir: PathBuf| {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
+    child_path_value(login_dirs, program, &[])
+}
+
+/// Combine the child search directories, the executable's directory and
+/// optional fallbacks, keeping the first occurrence of each directory.
+pub fn child_path_value(current: &[PathBuf], program: &Path, fallback: &[PathBuf]) -> OsString {
+    let parent = program.parent().filter(|path| !path.as_os_str().is_empty());
+    let mut dirs = Vec::new();
+    for dir in current.iter().map(PathBuf::as_path).chain(parent).chain(fallback.iter().map(PathBuf::as_path)) {
+        if !dirs.iter().any(|kept| kept == dir) {
+            dirs.push(dir.to_owned());
         }
-    };
-    for dir in login_dirs {
-        push(dir.clone());
-    }
-    if let Some(parent) = program.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        push(parent.to_path_buf());
     }
     join_dirs(&dirs)
+}
+
+/// Where a provider binary was found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// An explicit environment variable.
+    Env(&'static str),
+    /// The file or directory set in Settings.
+    PathYouSet,
+    /// The executable search path.
+    LoginPath,
+    /// A known installation directory.
+    KnownDir,
+}
+
+/// An installed CLI and the source of its location.
+pub struct Resolution {
+    /// The file to execute.
+    pub path: PathBuf,
+    /// Where it was found.
+    pub how: Found,
+}
+
+/// Resolve a declared binary. An explicit file or directory is authoritative,
+/// including when it names a missing installation.
+pub fn locate(name: &str, chosen: Option<(&Path, Found)>, path: &[PathBuf], fallback: &[PathBuf]) -> Option<Resolution> {
+    if let Some((entry, how)) = chosen.filter(|(entry, _)| !entry.as_os_str().is_empty()) {
+        let path = if entry.is_dir() { entry.join(name) } else { entry.to_path_buf() };
+        return path.is_file().then_some(Resolution { path, how });
+    }
+    if let Some(path) = find_program_in(name, path) {
+        return Some(Resolution { path, how: Found::LoginPath });
+    }
+    find_program_in(name, fallback).map(|path| Resolution { path, how: Found::KnownDir })
+}
+
+/// Resolve a command supplied by the caller, preserving a path as written.
+pub fn command_path(program: &Path, dirs: &[PathBuf]) -> Option<PathBuf> {
+    if program.parent().is_some_and(|parent| !parent.as_os_str().is_empty()) {
+        return program.is_file().then(|| program.to_owned());
+    }
+    dirs.iter().map(|dir| dir.join(program)).find(|path| path.is_file())
 }
 
 /// Find `name` on [`login_path`]: the first entry whose `<dir>/<name>` is
@@ -212,7 +280,12 @@ fn find_program_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 
 /// The merge behind [`login_path_uncached`], with the shell, timeout and
 /// `path_helper` injected so tests can drive the timeout path fast.
+#[cfg(test)]
 fn compute_login_path_with(shell: &Path, timeout: Duration, path_helper: &Path) -> OsString {
+    search_with(shell, timeout, path_helper).value
+}
+
+fn search_with(shell: &Path, timeout: Duration, path_helper: &Path) -> CliSearch {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     // docs/90 4.9: without the shell's own order, version managers come
     // before whatever the fallback lists first (Homebrew, usually).
@@ -226,20 +299,21 @@ fn compute_login_path_with(shell: &Path, timeout: Duration, path_helper: &Path) 
             }
         },
     };
+    let fallback = fallback_dirs(&home);
     let mut merged: Vec<PathBuf> = Vec::new();
-    for dir in base.iter().chain(fallback_dirs(&home).iter()) {
+    for dir in base.iter().chain(&fallback) {
         if !merged.contains(dir) {
             merged.push(dir.clone());
         }
     }
-    join_dirs(&merged)
+    CliSearch { shell: base, fallback, value: join_dirs(&merged) }
 }
 
 /// Every `~/.nvm/versions/node/*/bin`, newest version first, then the fixed
 /// fallback install dirs: version managers before Homebrew (docs/90 4.9).
 /// Never empty-filtered: a dir that does not exist on this machine simply
 /// never matches a lookup.
-fn fallback_dirs(home: &Path) -> Vec<PathBuf> {
+pub fn fallback_dirs(home: &Path) -> Vec<PathBuf> {
     let mut dirs = nvm_bin_dirs(home);
     dirs.extend([
         home.join(".local/bin"),

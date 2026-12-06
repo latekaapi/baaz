@@ -104,6 +104,18 @@ pub struct ProviderDescriptor {
 }
 
 impl ProviderDescriptor {
+    /// Locate the provider's CLI from its declaration and Settings.
+    pub fn resolve(&self, settings: Option<&std::path::Path>, search: &crate::env_path::CliSearch) -> Option<crate::env_path::Resolution> {
+        use crate::env_path::Found;
+        let binary = self.binaries.first()?;
+        let override_path = self.env_overrides.iter().find_map(|name| {
+            std::env::var_os(name).filter(|value| !value.is_empty()).map(|path| (std::path::PathBuf::from(path), Found::Env(name)))
+        });
+        let chosen = override_path.as_ref().map(|(p, how)| (p.as_path(), how.clone()))
+            .or_else(|| settings.map(|path| (path, Found::PathYouSet)));
+        search.resolve(binary, chosen)
+    }
+
     /// Whether this provider declares `trait_`.
     pub fn has(&self, trait_: ProviderTrait) -> bool {
         self.traits.contains(&trait_)

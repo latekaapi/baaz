@@ -40,7 +40,7 @@ pub use caps::{
 pub use hub::{side_of, MuseHub, MuseLane};
 pub use terminal::TerminalRelay;
 
-/// Where the `muse` program is: `MUSE_PROGRAM`, `PATH`, then the install
+/// Where the `muse` program is: its declared environment overrides, PATH, then the install
 /// fallbacks (the Dock launches with a minimal `PATH`). `None` when none
 /// exists.
 pub use crate::client::resolve_muse_program as resolve_program;
@@ -111,11 +111,8 @@ pub(crate) fn tap_for(
 ///
 /// Blocking: run it on the background executor.
 pub fn spawn(program: &str) -> Result<MuseClient, ProviderError> {
-    let removals = provider::child_env::scrubbed_removals();
     let config = MuseConfig { program: program.into(), trust_workspace: true, no_session_log: false, extra_args: Vec::new() };
-    let mut command = MuseClient::serve_command(&config, &removals, &[]).map_err(translate::transport_error)?;
-    let path = provider::env_path::child_path_for(std::path::Path::new(command.get_program()));
-    command.env("PATH", path);
+    let mut command = MuseClient::serve_command(&config, &[], &[]).map_err(translate::transport_error)?;
     if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|home| home.is_dir()) {
         command.current_dir(home);
     }

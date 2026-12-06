@@ -52,18 +52,7 @@ pub fn set_path_override(id: ProviderId, path: Option<&Path>) {
 
 // ------------------------------------------------------------ where it came from
 
-/// How the resolved binary was found, in the words the card uses.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Found {
-    /// An env override (`BAAZ_CLAUDE`, `BAAZ_CODEX`, `BAAZ_MUSE`, `MUSE_BIN`).
-    Env(&'static str),
-    /// The person's Settings override.
-    PathYouSet,
-    /// A directory on the login shell's `PATH`.
-    LoginPath,
-    /// None of the above: a usual install place Baaz checks itself.
-    KnownDir,
-}
+pub use provider::env_path::Found;
 
 /// The env override that names `id`'s binary, when set and non-empty.
 fn env_override_set(id: ProviderId) -> Option<&'static str> {
@@ -72,22 +61,8 @@ fn env_override_set(id: ProviderId) -> Option<&'static str> {
 
 /// How `path` was found for `id`.
 pub fn found(id: ProviderId, path: &Path) -> Found {
-    if let Some(name) = env_override_set(id) {
-        return Found::Env(name);
-    }
-    if path_override(id).is_some_and(|chosen| chosen == path) {
-        return Found::PathYouSet;
-    }
-    let on_login_path = path
-        .parent()
-        .is_some_and(|dir| login_shell_dirs().iter().any(|candidate| candidate == dir));
-    if on_login_path { Found::LoginPath } else { Found::KnownDir }
-}
-
-/// The directories the login shell itself put on `PATH` (without the
-/// known install dirs Baaz appends).
-fn login_shell_dirs() -> Vec<PathBuf> {
-    std::env::split_paths(provider::env_path::login_path()).collect()
+    crate::providers::installed_cli(id).filter(|resolved| resolved.path == path)
+        .map(|resolved| resolved.how).unwrap_or(Found::KnownDir)
 }
 
 /// The login shell's name for the Found line (`zsh`).

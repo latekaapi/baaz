@@ -315,12 +315,6 @@ fn binary_name(id: ProviderId) -> Option<&'static str> {
     id.descriptor().binaries.first().copied()
 }
 
-/// The env override naming the binary, when the provider has one and its
-/// lanes spawn through [`resolve_program`].
-fn env_override(id: ProviderId) -> Option<&'static str> {
-    binary_name(id).and_then(|_| id.descriptor().env_overrides.first().copied())
-}
-
 /// The project memory folder every provider shares (docs/85 10.1, 12.3):
 /// Claude Code's auto-memory folder for `workspace`'s main repo under the
 /// owner's `~/.claude`, or under `redirected` when the state is redirected.
@@ -405,30 +399,36 @@ pub fn compacts_idle_itself(id: ProviderId) -> bool {
 /// `None` for a shared-child provider (no binary per lane) and when nothing
 /// on the search path exists.
 pub fn resolve_program(id: ProviderId) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    // The login `PATH` first (it already ends in the install dirs), then
-    // the fixed fallbacks again so a bare `PATH` search and this one agree.
-    let mut path_dirs: Vec<PathBuf> = std::env::split_paths(provider::env_path::login_path()).collect();
-    for dir in fallback_dirs(&home) {
-        if !path_dirs.contains(&dir) {
-            path_dirs.push(dir);
-        }
-    }
-    // A provider the person configures runs the program its command names
-    // (docs/82 5.7), and nothing when it names none.
+    binary_name(id)?;
+    installed_cli(id).map(|resolved| resolved.path)
+}
+
+/// The installation used by sessions, status, and diagnostics.
+pub fn installed_cli(id: ProviderId) -> Option<provider::env_path::Resolution> {
     if id.descriptor().command_env.is_some() {
-        let program = configured_command(id)?.into_iter().next()?;
-        return resolve_configured(&program, &path_dirs);
+        let command = configured_command(id)?;
+        let program = Path::new(command.first()?);
+        let dirs: Vec<_> = std::env::split_paths(provider::env_path::login_path()).collect();
+        return provider::env_path::command_path(program, &dirs)
+            .map(|path| provider::env_path::Resolution { path, how: provider::env_path::Found::LoginPath });
     }
-    // The env override wins; then the path the person set in Settings
-    // (D5 B4); either names the binary outright — a wrong one reads Not
-    // installed rather than silently falling back to another.
-    let env = env_override(id)
-        .and_then(std::env::var_os)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| crate::details::path_override(id));
-    resolve_program_with(id, env.as_deref(), &path_dirs, &fallback_dirs(&home))
+    id.descriptor().resolve(crate::details::path_override(id).as_deref(), provider::env_path::cli_search())
+}
+
+/// Resolve the shared process used by the window and its tier probe. An
+/// explicitly supplied stand-in or executable takes precedence.
+pub fn shared_program(id: ProviderId, requested: &str) -> Result<PathBuf, ProviderError> {
+    let descriptor = id.descriptor();
+    let from_environment = descriptor.env_overrides.iter().any(|name| {
+        std::env::var_os(name).is_some_and(|value| value == std::ffi::OsStr::new(requested))
+    });
+    let path = if !requested.is_empty() && !descriptor.binaries.contains(&requested) && !from_environment {
+        let dirs: Vec<_> = std::env::split_paths(provider::env_path::login_path()).collect();
+        provider::env_path::command_path(Path::new(requested), &dirs)
+    } else {
+        installed_cli(id).map(|resolved| resolved.path)
+    };
+    path.ok_or_else(|| ProviderError::Unavailable { reason: format!("{} was not found", id.label()) })
 }
 
 /// The command line a provider the person configures runs
@@ -442,64 +442,6 @@ fn configured_command(id: ProviderId) -> Option<Vec<String>> {
         return None;
     }
     Some(words)
-}
-
-/// A configured command's program: a path as written (it must exist), a
-/// bare name on the search path. Pure, so tests drive it with a temp dir.
-fn resolve_configured(program: &str, path_dirs: &[PathBuf]) -> Option<PathBuf> {
-    if program.contains('/') {
-        let path = PathBuf::from(program);
-        return is_executable_file(&path).then_some(path);
-    }
-    path_dirs.iter().map(|dir| dir.join(program)).find(|candidate| is_executable_file(candidate))
-}
-
-/// The fixed fallbacks in search order: the home installs first, then the
-/// two system prefixes. Rooted at `home` so tests can point them at a temp
-/// dir instead of the real filesystem.
-fn fallback_dirs(home: &Path) -> Vec<PathBuf> {
-    vec![
-        home.join(".local/bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        home.join(".claude/local"),
-    ]
-}
-
-/// The search behind [`resolve_program`], pure so tests can drive it with a
-/// temp dir instead of the real `PATH` and `HOME`: pass an empty fallback
-/// list and nothing outside the given dirs can answer.
-fn resolve_program_with(
-    id: ProviderId,
-    env_override: Option<&Path>,
-    path_dirs: &[PathBuf],
-    fallback_dirs: &[PathBuf],
-) -> Option<PathBuf> {
-    let binary = binary_name(id)?;
-    if let Some(candidate) = env_override.filter(|p| !p.as_os_str().is_empty()) {
-        // An explicit override names the binary directly; a directory names
-        // the binary inside it. Either way it must exist to count.
-        let direct = candidate.to_path_buf();
-        if is_executable_file(&direct) {
-            return Some(direct);
-        }
-        let nested = candidate.join(binary);
-        if is_executable_file(&nested) {
-            return Some(nested);
-        }
-        return None;
-    }
-    if let Some(found) = path_dirs.iter().map(|dir| dir.join(binary)).find(|p| is_executable_file(p)) {
-        return Some(found);
-    }
-    fallback_dirs.iter().map(|dir| dir.join(binary)).find(|p| is_executable_file(p))
-}
-
-/// An existing file counts as a program. The executable bit is deliberately
-/// not checked: the unit tests seed plain files, and a missing bit surfaces
-/// as the spawn's own error rather than as "not installed".
-fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
 }
 
 /// The window's registry: every adapter's factory as registered, and how
@@ -1531,10 +1473,10 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let agent = dir.join("my-agent");
         std::fs::write(&agent, "#!/bin/sh\n").expect("agent");
-        assert_eq!(resolve_configured(&agent.to_string_lossy(), &[]), Some(agent.clone()), "a path as written");
-        assert_eq!(resolve_configured("my-agent", std::slice::from_ref(&dir)), Some(agent.clone()), "a name on the path");
-        assert_eq!(resolve_configured("my-agent", &[]), None);
-        assert_eq!(resolve_configured("/nonexistent/baaz-test/agent", &[]), None, "a path that is not there is not installed");
+        assert_eq!(provider::env_path::command_path(&agent, &[]), Some(agent.clone()), "a path as written");
+        assert_eq!(provider::env_path::command_path(Path::new("my-agent"), std::slice::from_ref(&dir)), Some(agent.clone()), "a name on the path");
+        assert_eq!(provider::env_path::command_path(Path::new("my-agent"), &[]), None);
+        assert_eq!(provider::env_path::command_path(Path::new("/nonexistent/baaz-test/agent"), &[]), None, "a path that is not there is not installed");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1695,6 +1637,11 @@ mod tests {
         path
     }
 
+    fn lane_path(id: ProviderId, chosen: Option<&Path>, dirs: &[PathBuf], fallbacks: &[PathBuf]) -> Option<PathBuf> {
+        provider::env_path::locate(binary_name(id)?, chosen.map(|p| (p, provider::env_path::Found::PathYouSet)), dirs, fallbacks)
+            .map(|resolved| resolved.path)
+    }
+
     /// No `PATH` entries and no fallbacks: nothing outside the dirs the
     /// test names can answer, on any machine this runs on.
     fn empty_search() -> (Vec<PathBuf>, Vec<PathBuf>) {
@@ -1704,7 +1651,7 @@ mod tests {
     #[test]
     fn muse_has_no_binary_to_resolve() {
         let (paths, fallbacks) = empty_search();
-        assert_eq!(resolve_program_with(ProviderId::Muse, None, &paths, &fallbacks), None);
+        assert_eq!(lane_path(ProviderId::Muse, None, &paths, &fallbacks), None);
     }
 
     #[test]
@@ -1715,14 +1662,14 @@ mod tests {
         let claude = seeded_binary(&dir, "claude");
         let (_, fallbacks) = empty_search();
         assert_eq!(
-            resolve_program_with(ProviderId::ClaudeCode, None, std::slice::from_ref(&dir), &fallbacks),
+            lane_path(ProviderId::ClaudeCode, None, std::slice::from_ref(&dir), &fallbacks),
             Some(claude)
         );
         // `codex` was never seeded, so only `claude` resolves here — and
         // the empty fallback list keeps the real install locations out of
         // the answer on any machine this runs on.
         assert_eq!(
-            resolve_program_with(ProviderId::Codex, None, std::slice::from_ref(&dir), &fallbacks),
+            lane_path(ProviderId::Codex, None, std::slice::from_ref(&dir), &fallbacks),
             None
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1741,7 +1688,7 @@ mod tests {
         let (_, fallbacks) = empty_search();
         // A directory override names the binary inside it.
         assert_eq!(
-            resolve_program_with(
+            lane_path(
                 ProviderId::Codex,
                 Some(&env_dir),
                 std::slice::from_ref(&path_dir),
@@ -1753,7 +1700,7 @@ mod tests {
         // explicit but wrong path must not silently resolve elsewhere.
         let missing = env_dir.join("no-such-dir");
         assert_eq!(
-            resolve_program_with(ProviderId::Codex, Some(&missing), &[], &fallbacks),
+            lane_path(ProviderId::Codex, Some(&missing), &[], &fallbacks),
             None
         );
         let _ = std::fs::remove_dir_all(&path_dir);
@@ -1773,7 +1720,7 @@ mod tests {
         // No PATH entries at all, as from the Dock: the fallbacks still
         // find it, `~/.local/bin` ahead of `~/.claude/local`.
         assert_eq!(
-            resolve_program_with(ProviderId::ClaudeCode, None, &[], &fallback_dirs(&home)),
+            lane_path(ProviderId::ClaudeCode, None, &[], &provider::env_path::fallback_dirs(&home)),
             Some(claude)
         );
         let _ = std::fs::remove_dir_all(&home);

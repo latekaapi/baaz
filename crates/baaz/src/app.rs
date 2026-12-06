@@ -1515,16 +1515,7 @@ impl Harness {
     pub(crate) fn connect(&mut self, cx: &mut Context<Self>) {
         let Some(shared_id) = crate::providers::Registry::shared_id() else { return };
         crate::log::boot_mark("connect-sent");
-        // The path set in Settings (D5 B4) unless an env override names one.
-        let env_named = shared_id
-            .descriptor()
-            .env_overrides
-            .iter()
-            .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
-        let program = match crate::details::path_override(shared_id) {
-            Some(chosen) if !env_named => chosen.to_string_lossy().into_owned(),
-            _ => self.args.program.clone(),
-        };
+        let requested = self.args.program.clone();
         // Its sessions' terminal relay rides the client-tools grant.
         let relay = crate::providers::terminal_relay(self.terminal_service.socket_path());
         let providers = self.providers.clone();
@@ -1535,7 +1526,8 @@ impl Harness {
                 let shared = providers.shared().ok_or_else(|| provider::ProviderError::Unavailable {
                     reason: "no provider shares a child".into(),
                 })?;
-                let out = conn::connect(shared, &program, relay);
+                let program = crate::providers::shared_program(shared_id, &requested)?;
+                let out = conn::connect(shared, &program.to_string_lossy(), relay);
                 crate::log::boot_mark(&format!("connect-work-done ok={} in={}ms", out.is_ok(), at.elapsed().as_millis()));
                 out
             },

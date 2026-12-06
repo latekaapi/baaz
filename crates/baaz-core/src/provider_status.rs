@@ -620,47 +620,12 @@ impl Probes {
 /// Dock fallbacks). A Dock launch still finds a home install the minimal
 /// `PATH` never names.
 fn default_resolve(id: ProviderId) -> Option<PathBuf> {
-    if id.has(provider::ProviderTrait::SharedChild) {
-        resolve_shared(id, provider::env_path::find_program)
-    } else {
-        crate::providers::resolve_program(id)
-    }
+    crate::providers::installed_cli(id).map(|resolved| resolved.path)
 }
 
 /// [`default_resolve`] for "Copy diagnostics": where Baaz finds `id` now.
 pub fn resolve_for_diagnostics(id: ProviderId) -> Option<PathBuf> {
     default_resolve(id)
-}
-
-/// A shared child's resolution ladder — its declared env overrides
-/// (Muse's `BAAZ_MUSE`, `MUSE_BIN`), the path set in Settings, `PATH`, then
-/// the login `PATH` through `find_login` (the cached lookup in production).
-fn resolve_shared(id: ProviderId, find_login: fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let declared = id.descriptor();
-    // Its env overrides, in declared order (`BAAZ_MUSE`, then the
-    // `MUSE_BIN` its sessions honour too, so the Providers page never
-    // disagrees with a session that works).
-    for name in declared.env_overrides {
-        if let Some(program) = std::env::var_os(name) {
-            let candidate = PathBuf::from(&program);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    // The path the person set in Settings (D5 B4), after the env overrides.
-    if let Some(chosen) = crate::details::path_override(id) {
-        return chosen.is_file().then_some(chosen);
-    }
-    let binary = declared.binaries.first()?;
-    if let Some(program) = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths).map(|dir| dir.join(binary)).find(|candidate| {
-            candidate.is_file()
-        })
-    }) {
-        return Some(program);
-    }
-    find_login(binary)
 }
 
 /// Resolve one provider's binary the way the probes do. Used for the
@@ -2755,10 +2720,10 @@ mod tests {
         std::env::set_var("HOME", &home);
         std::env::set_var("PATH", "/usr/bin:/bin");
         std::env::remove_var("BAAZ_MUSE");
-        std::env::remove_var(provider::env_path::LOGIN_PATH_ENV);
+        std::env::set_var(provider::env_path::LOGIN_PATH_ENV, "/usr/bin:/bin");
         // The uncached login PATH: the process-wide one may already hold
         // the real HOME from an earlier test.
-        let resolved = resolve_shared(ProviderId::Muse, provider::env_path::find_program_uncached);
+        let resolved = ProviderId::Muse.descriptor().resolve(crate::details::path_override(ProviderId::Muse).as_deref(), &provider::env_path::cli_search_uncached());
         match &old_path {
             Some(value) => std::env::set_var("PATH", value),
             None => std::env::remove_var("PATH"),
@@ -2776,7 +2741,9 @@ mod tests {
             None => std::env::remove_var(provider::env_path::LOGIN_PATH_ENV),
         }
         let _ = std::fs::remove_dir_all(&home);
-        assert_eq!(resolved, Some(expected));
+        let resolved = resolved.expect("the install directory is searched");
+        assert_eq!(resolved.path, expected);
+        assert_eq!(resolved.how, provider::env_path::Found::KnownDir);
     }
 
     #[test]

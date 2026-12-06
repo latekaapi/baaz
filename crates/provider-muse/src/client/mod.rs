@@ -64,8 +64,8 @@ pub use client::{
     PROTOCOL_ERROR,
 };
 pub use program::{
-    child_path_value, muse_fallback_dirs, muse_not_found_message, resolve_muse_program,
-    resolve_muse_program_with, MUSE_BIN_ENV, MUSE_BINARY,
+    child_path_value, muse_not_found_message, resolve_muse_program,
+    MUSE_BIN_ENV, MUSE_BINARY,
 };
 pub use error::{MuseError, Result};
 pub use frame::Frame;

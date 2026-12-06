@@ -23,10 +23,7 @@ use uuid::Uuid;
 
 use crate::client::error::{MuseError, Result};
 use crate::client::frame::{notification_line, parse_line, request_line, Frame};
-use crate::client::program::{
-    child_path_needs_repair, child_path_value, muse_fallback_dirs, resolve_muse_program,
-    resolve_spawn_program, MUSE_BINARY,
-};
+use crate::client::program::{resolve_muse_program, serve_program, MUSE_BINARY};
 use crate::client::schema::{
     AccountLoginCancelResult, AccountLoginStartParams, AccountLoginStartResult, AccountState,
     ApprovalDecideParams, ApprovalDecideResult,
@@ -449,7 +446,7 @@ impl MuseClient {
     /// fallbacks (see [`resolve_muse_program`](crate::client::resolve_muse_program)),
     /// so a Dock launch with launchd's minimal `PATH` still finds a
     /// `~/.local/bin/muse`. When nothing is found the error says where it
-    /// looked. The child's `PATH` is the current `PATH` plus the program's
+    /// looked. The child's `PATH` is the login-shell search path plus the program's
     /// directory plus the existing fallback dirs, so the `muse` wrapper and
     /// the tools muse runs work from that same minimal launch.
     pub fn spawn(config: &MuseConfig) -> Result<Self> {
@@ -508,17 +505,14 @@ impl MuseClient {
         env_remove: &[String],
         env_set: &[(String, String)],
     ) -> Result<Command> {
-        let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
-            .map(|paths| std::env::split_paths(&paths).collect())
-            .unwrap_or_default();
-        let fallbacks = muse_fallback_dirs();
-        let program = resolve_spawn_program(&config.program, &path_dirs, &fallbacks)?;
-        let mut command = Command::new(&program);
-        if child_path_needs_repair(&program, &path_dirs, &fallbacks) {
-            let existing: Vec<PathBuf> =
-                fallbacks.iter().filter(|dir| dir.is_dir()).cloned().collect();
-            command.env("PATH", child_path_value(&path_dirs, &program, &existing));
-        }
+        let dirs: Vec<_> = std::env::split_paths(provider_runtime::env_path::login_path()).collect();
+        let program = if config.program == std::path::Path::new(MUSE_BINARY) {
+            resolve_muse_program().ok_or_else(|| MuseError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound, crate::client::program::muse_not_found_message())))?
+        } else {
+            serve_program(&config.program, &dirs)?
+        };
+        let mut command = provider_runtime::launch_env::child_command(program);
         for name in env_remove {
             command.env_remove(name);
         }

@@ -1813,37 +1813,13 @@ fn flatten(raw: &str) -> String {
 // The pseudo-terminal
 // ---------------------------------------------------------------------------
 
-/// Which `muse` the probe spawns: an explicit path that names a file wins
-/// as-is, else the `muse` search (env override, then `PATH`, then the Dock
-/// fallbacks) and the login-shell `PATH` — never a bare `"muse"`, which a
-/// Dock launch (minimal `PATH`) cannot execute.
-fn resolve_probe_muse(muse: &str) -> PathBuf {
-    let candidate = Path::new(muse);
-    if !muse.is_empty() && candidate.is_file() {
-        return candidate.to_path_buf();
-    }
-    if let Some(program) = provider_muse::resolve_program() {
-        return program;
-    }
-    if let Some(program) = provider::env_path::find_program("muse") {
-        return program;
-    }
-    PathBuf::from(muse)
-}
-
 /// The `muse` invocation the probe spawns: the throwaway workspace, sized
 /// for the card's own lines, and trusted for this run only.
 ///
-/// A pure builder — no process touched — so the trust flag is a unit-testable
-/// fact rather than something only a live probe could catch a regression in.
-///
-/// The command runs the resolved absolute `muse` with the login-shell
-/// `PATH` (the program's own directory first), so a Dock launch still runs
-/// a home install. No other env var is changed.
-fn probe_command(muse: &str) -> std::process::Command {
-    let program = resolve_probe_muse(muse);
-    let mut command = std::process::Command::new(&program);
-    command.env("PATH", provider::env_path::child_path_for(&program));
+/// The driver resolves the program before building the command. Its child
+/// receives the same login PATH and environment scrub as a session.
+fn probe_command(program: &Path) -> std::process::Command {
+    let mut command = provider::child_env::child_command(program);
     command
         .arg("--workspace")
         .arg(probe_workspace())
@@ -1909,7 +1885,8 @@ impl Pty {
         // A Baaz process that was force-quit mid-probe left its child behind;
         // SIGKILL it before starting the next one.
         sweep_stale_probe();
-        let command = probe_command(muse);
+        let program = crate::providers::shared_program(crate::providers::ProviderId::Muse, muse).map_err(|error| error.to_string())?;
+        let command = probe_command(&program);
         let pty = Self::spawn(command)?;
         let pid = pty.child.id();
         if let Ok(mut live) = LIVE_PROBES.lock() {
@@ -2378,7 +2355,7 @@ mod tests {
     /// the card never draws (v0.1 prep task 2).
     #[test]
     fn the_probe_trusts_its_own_scratch_workspace() {
-        let command = probe_command("muse");
+        let command = probe_command(Path::new("/tmp/stand-in"));
         let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.contains(&"--trust-workspace".to_owned()), "{args:?}");
         assert!(args.contains(&"--workspace".to_owned()), "{args:?}");
@@ -2390,7 +2367,7 @@ mod tests {
         // `PATH`, so the command carries the login-shell `PATH` itself —
         // and no other env var is added here beyond the pre-existing
         // TERM/LINES/COLUMNS.
-        let command = probe_command("muse");
+        let command = probe_command(Path::new("/tmp/stand-in"));
         let path = command
             .get_envs()
             .find(|(key, _)| *key == "PATH")
@@ -2413,7 +2390,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
         let file = dir.join("muse");
         std::fs::write(&file, b"fake").expect("seed muse");
-        assert_eq!(resolve_probe_muse(&file.to_string_lossy()), file);
+        assert_eq!(crate::providers::shared_program(crate::providers::ProviderId::Muse, &file.to_string_lossy()).unwrap(), file);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
