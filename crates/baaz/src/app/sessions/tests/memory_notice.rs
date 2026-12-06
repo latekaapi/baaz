@@ -222,7 +222,7 @@ fn tool_updates_read_the_memory_folder_once_per_ended_call_off_the_ui_thread(cx:
         Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
         Delta::BlockAdded { turn_id: "t-1".into(), block: group(vec![call("c-1", ToolStatus::Running), call("c-2", ToolStatus::Running)]) },
     ]);
-    assert_eq!((on_ui, all), (0, 1), "the baseline: one read, off the UI thread");
+    assert_eq!((on_ui, all), (0, 0), "tool start reuses the baseline gathered at open");
     std::fs::write(notes.join("package-manager.md"), "---\nname: package-manager\ndescription: \"pnpm, never npm\"\nmetadata:\n  type: project\n---\n\nUse pnpm, never npm.\n").unwrap();
     let ended = || group(vec![call("c-1", ToolStatus::Success), call("c-2", ToolStatus::Running)]);
     let (on_ui, all) = fold(vc, vec![Delta::BlockUpdated { turn_id: "t-1".into(), block_index: 0, block: ended() }]);
