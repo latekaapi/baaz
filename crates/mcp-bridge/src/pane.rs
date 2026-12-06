@@ -6,6 +6,7 @@
 //! Each description carries the phrases a person would say (rule 19), so a
 //! provider that defers tools finds them by search.
 
+use crate::names;
 use serde_json::{Value, json};
 
 use crate::terminal::TerminalTarget;
@@ -21,7 +22,7 @@ pub const INSTRUCTIONS: &str = "To show the person something — a file at a lin
     To install a skill or a skill pack use skills_add, which adds it for every agent; never a CLI plugin install.";
 
 /// The tools, in contract order.
-pub const PANE_TOOL_NAMES: [&str; 7] = ["pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status", "skills_add"];
+pub use crate::names::PANE_TOOL_NAMES;
 
 const SCOPE: &str = "all (the working tree against HEAD, the default), session (since this session began), last_turn, or turn_<n>.";
 
@@ -30,7 +31,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     let def = |name: &str, description: &str, schema: Value| (name.to_owned(), description.to_owned(), schema);
     vec![
         def(
-            "pane_show",
+            names::PANE_SHOW,
             "Whenever the person says \"show me\", \"open\" or \"switch to\": put it on their screen in Baaz's right pane — a file \
              in the preview (at a line), a file in the tree, one file's diff, what changed (all, this session, the last \
              turn, turn N), the terminal, the browser, Tasks, or the pull request. Use for \"open X in the preview\", \"show \
@@ -45,7 +46,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "changes_read",
+            names::CHANGES_READ,
             "What changed, for you to read and answer from (to put it on the person's screen use pane_show) — use this \
              instead of git diff or git status: a diff stat (files, \
              +added −removed) by default, one file's diff when file is given. Scopes include this session, the last turn and \
@@ -57,7 +58,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "changes_revert",
+            names::CHANGES_REVERT,
             "Undo a change to one file through the pane's Revert — use this instead of git checkout or git restore: back to \
              HEAD (scope all) or out of one turn (last_turn, turn_<n>). The person confirms first; the answer says reverted, \
              declined, or waiting for the person. Use for \"undo your change to X\", \"revert X\", \"take back what the last \
@@ -68,7 +69,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "changes_comment",
+            names::CHANGES_COMMENT,
             "Leave a review comment on a line of a file; the person sees it in Changes under that file's diff. Use for \"comment \
              on line N of X\", review notes.",
             json!({"type": "object", "required": ["path", "line", "text"], "properties": {
@@ -78,7 +79,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "changes_commit",
+            names::CHANGES_COMMIT,
             "Commit — use this instead of running git commit or git push yourself, so the person's Changes pane and pull \
              request card stay in step: what you changed and what the person ticked, never the rest of their own edits, with your \
              message, then push when push is true (the person approves a push unless the session has full access). Use for \
@@ -90,14 +91,14 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "pr_status",
+            names::PR_STATUS,
             "The pull request for the current branch — use this instead of gh: state, checks (failing ones named) and review \
              comments. Use for \"did CI pass?\", \"which checks fail?\", \"any review comments on the PR?\", \"show me the pull \
              request\". Read-only.",
             json!({"type": "object", "properties": {}}),
         ),
         def(
-            "skills_add",
+            names::SKILLS_ADD,
             "Add skills for every agent (Claude Code, Codex, Muse …) from a git repository, a GitHub folder or owner/repo on \
              the web, not a folder on this Mac — use this instead of a plugin install, an installer command, or writing a skills folder \
              yourself. Baaz lists what it holds and the person ticks what they want; the answer says which were added, or that \

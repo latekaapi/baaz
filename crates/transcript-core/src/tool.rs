@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use aui_protocol::{Block, DiffStat, ToolBody, ToolKind, ToolStatus};
+use mcp_bridge::names::{self, ToolFamily};
 use serde_json::Value;
 
 /// The running verb of a baaz terminal tool card (D51).
@@ -42,20 +43,9 @@ fn denial_words(body: &ToolBody) -> Option<Option<String>> {
 /// Whether `tool` is one of the baaz terminal tools (`docs/14-terminal.md`
 /// §4), by its bare name. A call to one folds to a shell card with
 /// terminal verbs (D51) — the command in the header, the run's output as
-/// the body — never the raw request/response JSON. The one list: a change
-/// to Baaz's own terminal tools is made here.
+/// the body — never the raw request/response JSON.
 pub fn is_terminal_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        "terminal_list"
-            | "terminal_open"
-            | "terminal_run"
-            | "terminal_read"
-            | "terminal_screen"
-            | "terminal_send"
-            | "terminal_close"
-            | "terminal_stop"
-    )
+    ToolFamily::of(tool) == Some(ToolFamily::Terminal)
 }
 
 /// Wall-clock milliseconds since `start`, saturating at `u64`: the clock a
@@ -104,6 +94,20 @@ impl Verbs {
         Self { present: "Stopping a command in the terminal", past: "Stopped a command in the terminal" },
         Self { present: "Looking at the terminal's tabs", past: "Looked at the terminal's tabs" },
     ];
+
+    /// The verbs shared by terminal cards and MCP rows for calls that run no command.
+    pub fn terminal_other(tool: &str) -> Option<Self> {
+        let [send, read, open, close, stop, list] = Self::TERMINAL_OTHER;
+        Some(match tool {
+            names::TERMINAL_SEND => send,
+            names::TERMINAL_READ | names::TERMINAL_SCREEN => read,
+            names::TERMINAL_OPEN => open,
+            names::TERMINAL_CLOSE => close,
+            names::TERMINAL_STOP => stop,
+            names::TERMINAL_LIST => list,
+            _ => return None,
+        })
+    }
 
     /// Whether `verb` is one of [`Self::TERMINAL_OTHER`]'s: a terminal call
     /// that ran nothing, so no summary counts it as a command.
@@ -281,22 +285,21 @@ impl TerminalAnswer {
 /// and counted as thirty commands (docs/90 F-309).
 pub fn terminal_call(tool: &str, args: &Value) -> (Verbs, String) {
     let said = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned);
-    let [send, read, open, close, stop, list] = Verbs::TERMINAL_OTHER;
-    match tool {
-        "terminal_send" => {
+    let Some(verbs) = Verbs::terminal_other(tool) else {
+        return (Verbs::TERMINAL, said("command").unwrap_or_else(|| tool.to_owned()));
+    };
+    let target = match tool {
+        names::TERMINAL_SEND => {
             let keys = match args.get("keys") {
                 Some(Value::Array(keys)) => Some(keys.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
                 _ => said("keys"),
             };
-            (send, said("text").or(keys).unwrap_or_default())
+            said("text").or(keys).unwrap_or_default()
         }
-        "terminal_read" | "terminal_screen" => (read, String::new()),
-        "terminal_open" => (open, said("title").unwrap_or_default()),
-        "terminal_close" => (close, String::new()),
-        "terminal_stop" => (stop, String::new()),
-        "terminal_list" => (list, String::new()),
-        _ => (Verbs::TERMINAL, said("command").unwrap_or_else(|| tool.to_owned())),
-    }
+        names::TERMINAL_OPEN => said("title").unwrap_or_default(),
+        _ => String::new(),
+    };
+    (verbs, target)
 }
 
 /// A terminal card's header: the command, then the tab it ran in when the

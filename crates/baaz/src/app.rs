@@ -743,7 +743,7 @@ pub struct Harness {
     /// root, D43), focus, resize drag and bridge providers
     /// ([`terminal::TerminalDock`], task 4.4).
     pub(crate) terminal_dock: Entity<terminal::TerminalDock>,
-    /// The agent's seven tools over the unix socket (D46): sessions the
+    /// The agent's tools over the unix socket (D46): sessions the
     /// app registers may list, open, run, read, screen, send and close
     /// these tabs. Dropped (and its socket removed) on quit.
     pub(crate) terminal_service: TerminalService,

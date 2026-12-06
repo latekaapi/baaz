@@ -1,5 +1,5 @@
 //! The browser relay: Baaz's browser tools as MCP, forwarded to
-//! the app's unix socket beside the seven terminal tools.
+//! the app's unix socket beside the terminal tools.
 //!
 //! Same socket, same routing, same [`UNAVAILABLE`][super::terminal::UNAVAILABLE]
 //! rule as [`super::terminal`]: each `tools/call` sends one
@@ -9,6 +9,7 @@
 //! the service replies with `{"image_base64": …}` and the handler renders
 //! it as an MCP image content block rather than text.
 
+use crate::names;
 use serde_json::{Value, json};
 
 use crate::terminal::TerminalTarget;
@@ -33,23 +34,7 @@ pub const INSTRUCTIONS: &str = "Baaz's browser tools drive a real Chromium brows
 
 /// The tools, in contract order (`docs/27` §6.1). Every tool that acts on a page
 /// takes `tab`, defaulting to the session's current tab.
-pub const BROWSER_TOOL_NAMES: [&str; 15] = [
-    "browser_tabs",
-    "browser_navigate",
-    "browser_snapshot",
-    "browser_act",
-    "browser_read",
-    "browser_screenshot",
-    "browser_wait",
-    "browser_run",
-    "browser_fetch",
-    "browser_console",
-    "browser_network",
-    "browser_errors",
-    "browser_emulate",
-    "browser_upload",
-    "browser_ask",
-];
+pub use crate::names::BROWSER_TOOL_NAMES;
 
 /// A tool's schema with the common `tab` argument added.
 fn with_tab(mut schema: Value) -> Value {
@@ -62,7 +47,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     let def = |name: &str, description: &str, schema: Value| (name.to_owned(), description.to_owned(), schema);
     vec![
         def(
-            "browser_tabs",
+            names::BROWSER_TABS,
             "This session's tabs: list them, open a new one (with `url`), close one, make one current, or name it. A tab you open here opens in front of the person and becomes your current tab. In a browser chat they are the person's tabs you were given: the one you were asked in, and the ones you open here. A coding session's tabs are its own task folder in Browse, and its current tab shows in the session's Page. To follow a link on the page, click it with browser_act; to open it in a new tab, open its address (from browser_snapshot) here. Close tabs you are done with; one left unused may reload when you return to it.",
             json!({"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["list", "open", "close", "activate", "name"], "description": "Default: list."},
@@ -72,14 +57,14 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "browser_navigate",
+            names::BROWSER_NAVIGATE,
             "Open a URL in the tab and wait for it to load. Answers with its final url and title, and login_wall: true when the page wants the person to sign in (then call browser_ask kind=login).",
             with_tab(json!({"type": "object", "required": ["url"], "properties": {
                 "url": {"type": "string", "description": "http, https, file, or about:blank URL to open."},
             }})),
         ),
         def(
-            "browser_snapshot",
+            names::BROWSER_SNAPSHOT,
             "Read the page as an accessibility tree, one element per line, with [ref=eN] handles for browser_act. A link ends with `→ address` (a path on the page's own site). Refs last until the page navigates. Read-only.",
             with_tab(json!({"type": "object", "properties": {
                 "interactive": {"type": "boolean", "description": "Only elements that can be acted on."},
@@ -90,7 +75,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
-            "browser_act",
+            names::BROWSER_ACT,
             "Act on the page with trusted input by ref or x,y: click, type, fill, press, hover, select, scroll, drag. Answers with what changed and `effect`: none, committed or unknown. Send, Pay, Delete, Upload and sign-in stop and ask the person; if they decline you get `stopped`, and nothing was done.",
             with_tab(json!({"type": "object", "required": ["action"], "properties": {
                 "action": {"type": "string", "enum": ["click", "type", "fill", "press", "hover", "select", "scroll", "drag"]},
@@ -105,7 +90,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
-            "browser_read",
+            names::BROWSER_READ,
             "Read the page. By default a short summary: its title, headings, first links and the start of its text, with how much more there is. Pass detail: true (or a format) for the full text as text, markdown or links. Read-only.",
             with_tab(json!({"type": "object", "properties": {
                 "detail": {"type": "boolean", "description": "The full text, not the summary."},
@@ -114,7 +99,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
-            "browser_screenshot",
+            names::BROWSER_SCREENSHOT,
             "The page as a PNG: the viewport, the full page (a long one is its top, and the result says how much is below), or one element. Read-only. The image is also kept as a file; the result names its path, which the person can open from the transcript.",
             with_tab(json!({"type": "object", "properties": {
                 "full": {"type": "boolean"},
@@ -123,7 +108,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
-            "browser_wait",
+            names::BROWSER_WAIT,
             "Wait for time, text on the page, a CSS selector, or the network going idle.",
             with_tab(json!({"type": "object", "properties": {
                 "ms": {"type": "integer"}, "text": {"type": "string"}, "selector": {"type": "string"},
@@ -131,26 +116,26 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
-            "browser_run",
+            names::BROWSER_RUN,
             "Run JavaScript in the page (a function body; `return` the answer; may await; 30 s). On a page that isn't this machine's it asks the person first.",
             with_tab(json!({"type": "object", "required": ["code"], "properties": {"code": {"type": "string"}}})),
         ),
         def(
-            "browser_fetch",
+            names::BROWSER_FETCH,
             "GET a URL of the site the open page is on, with its cookies, without leaving the page (an API it calls, the next page of a list). It needs a page open and cannot read other sites, which refuse a page's script: open those with browser_navigate and read them with browser_read. Read-only.",
             with_tab(json!({"type": "object", "required": ["url"], "properties": {
                 "url": {"type": "string"}, "max_chars": {"type": "integer", "description": "Default 20000."},
             }})),
         ),
         def(
-            "browser_console",
+            names::BROWSER_CONSOLE,
             "The page's console since the tab was first watched. Read-only.",
             with_tab(json!({"type": "object", "properties": {
                 "since": {"type": "string", "enum": ["last_action"]}, "errors_only": {"type": "boolean"},
             }})),
         ),
         def(
-            "browser_network",
+            names::BROWSER_NETWORK,
             "The page's requests with status and type, or one response's body with `body_of`. Read-only.",
             with_tab(json!({"type": "object", "properties": {
                 "since": {"type": "string", "enum": ["last_action"]}, "failed_only": {"type": "boolean"},
@@ -158,12 +143,12 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
-            "browser_errors",
+            names::BROWSER_ERRORS,
             "Uncaught errors with their location and stack. Read-only.",
             with_tab(json!({"type": "object", "properties": {"since": {"type": "string", "enum": ["last_action"]}}})),
         ),
         def(
-            "browser_emulate",
+            names::BROWSER_EMULATE,
             "Set the viewport (width and height, or device: phone, tablet, desktop), dark mode or offline; reset clears them.",
             with_tab(json!({"type": "object", "properties": {
                 "device": {"type": "string", "enum": ["phone", "tablet", "desktop"]},
@@ -172,14 +157,14 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
-            "browser_upload",
+            names::BROWSER_UPLOAD,
             "Put files into a file input by ref. Always asks the person first.",
             with_tab(json!({"type": "object", "required": ["ref", "files"], "properties": {
                 "ref": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}},
             }})),
         ),
         def(
-            "browser_ask",
+            names::BROWSER_ASK,
             "Stop and ask the person for what only they can do (login, captcha, one-time code, a confirmation). Answers when they press Done.",
             with_tab(json!({"type": "object", "required": ["message"], "properties": {
                 "message": {"type": "string"},
@@ -233,7 +218,7 @@ pub fn forward_browser_call(
     args: &Value,
 ) -> Result<ToolOutcome, String> {
     let outcome = super::terminal::forward_call_with(&target.socket, &target.session, target.token.as_deref(), tool, args)?;
-    if tool != "browser_screenshot" {
+    if tool != names::BROWSER_SCREENSHOT {
         return Ok(outcome);
     }
     for block in &outcome.content {

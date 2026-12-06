@@ -11,3 +11,4 @@ description = "One transcript builder under every provider fold: block positions
 [dependencies]
 aui-protocol = { workspace = true }
 serde_json = { workspace = true }
+mcp-bridge.workspace = true

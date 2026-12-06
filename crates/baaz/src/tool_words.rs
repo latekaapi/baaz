@@ -2,6 +2,7 @@
 //! chat says it. A person who opened a page's work read "baaz · browser_act
 //! e1" and the page's raw JSON, once per field of a form.
 
+use mcp_bridge::names;
 use aui_protocol::{ToolBody, ToolCall, ToolKind, ToolStatus};
 
 /// A call's parameters by name.
@@ -22,7 +23,7 @@ pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
     let inner;
     let (tool, params) = match tool.as_str() {
         // A found tool runs through these two: the words are that tool's.
-        "tool_run" | "tool_search" if !param(params, "call").is_empty() => {
+        mcp_bridge::TOOL_RUN | mcp_bridge::TOOL_SEARCH if !param(params, "call").is_empty() => {
             let arguments = serde_json::from_str(param(params, "arguments")).unwrap_or_default();
             inner = transcript_core::approval::call_params(&arguments);
             (param(params, "call"), inner.as_slice())
@@ -42,8 +43,8 @@ pub(crate) fn reported_result(call: &ToolCall) -> Option<String> {
         return None;
     }
     let result = match tool.rsplit("__").next().unwrap_or(tool) {
-        "report" => param(params, "result").to_owned(),
-        "tool_run" | "tool_search" if param(params, "call") == "report" => {
+        names::REPORT => param(params, "result").to_owned(),
+        mcp_bridge::TOOL_RUN | mcp_bridge::TOOL_SEARCH if param(params, "call") == names::REPORT => {
             let arguments: serde_json::Value = serde_json::from_str(param(params, "arguments")).ok()?;
             arguments.get("result")?.as_str()?.trim().to_owned()
         }
@@ -57,27 +58,36 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
     let address = || param(params, "url").trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
     let said = |name: &str| param(params, name).to_owned();
     let none = String::new;
+    let opening = || ("Opening", "Opened", address());
+    if let Some(verbs) = transcript_core::Verbs::terminal_other(tool) {
+        let target = match tool {
+            names::TERMINAL_OPEN => said("title"),
+            names::TERMINAL_SEND => said("text"),
+            _ => none(),
+        };
+        return Some((verbs.present, verbs.past, target));
+    }
     Some(match tool {
-        "browser_navigate" => ("Opening", "Opened", address()),
-        "browser_tabs" => match param(params, "op") {
-            "open" => ("Opening", "Opened", address()),
+        names::BROWSER_NAVIGATE => opening(),
+        names::BROWSER_TABS => match param(params, "op") {
+            "open" => opening(),
             "close" => ("Closing a page", "Closed a page", none()),
             "activate" => ("Switching pages", "Switched pages", none()),
             "name" => ("Naming a page", "Named a page", said("name")),
             _ => ("Looking at its pages", "Looked at its pages", none()),
         },
-        "browser_snapshot" | "browser_read" => ("Reading the page", "Read the page", none()),
-        "browser_screenshot" => ("Taking a screenshot", "Took a screenshot", none()),
-        "browser_wait" => ("Waiting for the page", "Waited for the page", none()),
-        "browser_run" => ("Running a script on the page", "Ran a script on the page", none()),
-        "browser_fetch" => ("Fetching", "Fetched", address()),
-        "browser_console" => ("Reading the page's console", "Read the page's console", none()),
-        "browser_network" => ("Checking the page's requests", "Checked the page's requests", none()),
-        "browser_errors" => ("Checking the page for errors", "Checked the page for errors", none()),
-        "browser_emulate" => ("Resizing the page", "Resized the page", page_size(params)),
-        "browser_upload" => ("Uploading a file", "Uploaded a file", none()),
-        "browser_ask" => ("Asking you", "Asked you", said("message")),
-        "browser_act" => {
+        names::BROWSER_SNAPSHOT | names::BROWSER_READ => ("Reading the page", "Read the page", none()),
+        names::BROWSER_SCREENSHOT => ("Taking a screenshot", transcript_core::Verbs::SCREENSHOT.past, none()),
+        names::BROWSER_WAIT => ("Waiting for the page", "Waited for the page", none()),
+        names::BROWSER_RUN => ("Running a script on the page", "Ran a script on the page", none()),
+        names::BROWSER_FETCH => ("Fetching", transcript_core::Verbs::of(&ToolKind::Web).past, address()),
+        names::BROWSER_CONSOLE => ("Reading the page's console", "Read the page's console", none()),
+        names::BROWSER_NETWORK => ("Checking the page's requests", "Checked the page's requests", none()),
+        names::BROWSER_ERRORS => ("Checking the page for errors", "Checked the page for errors", none()),
+        names::BROWSER_EMULATE => ("Resizing the page", "Resized the page", page_size(params)),
+        names::BROWSER_UPLOAD => ("Uploading a file", "Uploaded a file", none()),
+        names::BROWSER_ASK => ("Asking you", "Asked you", said("message")),
+        names::BROWSER_ACT => {
             let on = acted_on(result);
             match param(params, "action") {
                 "type" | "fill" => ("Filling in", "Filled in", if on.is_empty() { "a field".to_owned() } else { on }),
@@ -89,47 +99,44 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
                 _ => ("Clicking", "Clicked", if on.is_empty() { "the page".to_owned() } else { on }),
             }
         }
-        "pane_show" => match param(params, "path") {
-            "" => ("Showing you", "Showed you", view_name(param(params, "view"))),
-            path => ("Showing you", "Showed you", path.to_owned()),
-        },
-        "changes_read" => ("Reading the changes", "Read the changes", said("file")),
-        "changes_revert" => ("Undoing changes to", "Undid changes to", said("path")),
-        "changes_comment" => ("Commenting on", "Commented on", said("path")),
-        "changes_commit" => ("Committing", "Committed", said("message")),
-        "pr_status" => ("Checking the pull request", "Checked the pull request", none()),
-        "skills_add" => ("Adding a skill", "Added a skill", said("source")),
-        "memory_save" => ("Saving to memory", "Saved to memory", said("title")),
-        "memory_edit" => ("Changing memory", "Changed memory", said("title")),
-        "memory_read" => ("Reading memory", "Read memory", said("title")),
-        "session_search" => ("Searching past sessions", "Searched past sessions", none()),
-        "session_read" => ("Reading a past session", "Read a past session", none()),
-        "session_list" => ("Looking at your sessions", "Looked at your sessions", none()),
-        "session_rename" => ("Renaming this session", "Renamed this session", said("name")),
-        "session_compact" => ("Shortening this session's history", "Shortened this session's history", none()),
-        "session_archive" => ("Archiving this session", "Archived this session", none()),
-        "session_send" => ("Messaging another session", "Messaged another session", none()),
-        "session_watch" => ("Watching another session", "Watched another session", none()),
-        "session_new" => ("Opening a new session", "Opened a new session", none()),
-        "session_continue_in" => ("Continuing in another provider", "Continued in another provider", none()),
-        "terminal_list" => ("Looking at the terminal's tabs", "Looked at the terminal's tabs", none()),
-        "terminal_open" => ("Opening a terminal tab", "Opened a terminal tab", said("title")),
-        "terminal_run" => ("Running in the terminal", "Ran in the terminal", said("command")),
-        "terminal_read" | "terminal_screen" => ("Reading the terminal", "Read the terminal", none()),
-        "terminal_send" => ("Typing in the terminal", "Typed in the terminal", said("text")),
-        "terminal_close" => ("Closing a terminal tab", "Closed a terminal tab", none()),
-        "terminal_stop" => ("Stopping a command in the terminal", "Stopped a command in the terminal", none()),
-        "agents_available" => ("Looking at the agents it can ask", "Looked at the agents it can ask", none()),
-        "delegate" => ("Handing work to a worker", "Handed work to a worker", said("title")),
-        "task_status" => ("Checking its workers", "Checked its workers", none()),
-        "task_send" => ("Messaging a worker", "Messaged a worker", none()),
-        "task_stop" => ("Stopping a worker", "Stopped a worker", none()),
-        "task_wait" => ("Waiting for a worker", "Waited for a worker", none()),
-        "task_land" => ("Landing a worker's changes", "Landed a worker's changes", none()),
-        "report" => ("Reporting its result", "Reported its result", none()),
-        "escalate" => ("Asking the session that started it", "Asked the session that started it", said("question")),
-        "code_find" => ("Searching the code", "Searched the code", said("query")),
-        "tool_search" => ("Looking for a tool", "Looked for a tool", said("query")),
+        names::PANE_SHOW => {
+            let target = match param(params, "path") {
+                "" => view_name(param(params, "view")),
+                path => path.to_owned(),
+            };
+            ("Showing you", "Showed you", target)
+        }
+        names::CHANGES_READ => ("Reading the changes", "Read the changes", said("file")),
+        names::CHANGES_REVERT => ("Undoing changes to", "Undid changes to", said("path")),
+        names::CHANGES_COMMENT => ("Commenting on", "Commented on", said("path")),
+        names::CHANGES_COMMIT => ("Committing", "Committed", said("message")),
+        names::PR_STATUS => ("Checking the pull request", "Checked the pull request", none()),
+        names::SKILLS_ADD => ("Adding a skill", "Added a skill", said("source")),
+        names::MEMORY_SAVE => ("Saving to memory", "Saved to memory", said("title")),
+        names::MEMORY_EDIT => ("Changing memory", "Changed memory", said("title")),
+        names::MEMORY_READ => ("Reading memory", "Read memory", said("title")),
+        names::SESSION_SEARCH => ("Searching past sessions", "Searched past sessions", none()),
+        names::SESSION_READ => ("Reading a past session", "Read a past session", none()),
+        names::SESSION_LIST => ("Looking at your sessions", "Looked at your sessions", none()),
+        names::SESSION_RENAME => ("Renaming this session", "Renamed this session", said("name")),
+        names::SESSION_COMPACT => ("Shortening this session's history", "Shortened this session's history", none()),
+        names::SESSION_ARCHIVE => ("Archiving this session", "Archived this session", none()),
+        names::SESSION_SEND => ("Messaging another session", "Messaged another session", none()),
+        names::SESSION_WATCH => ("Watching another session", "Watched another session", none()),
+        names::SESSION_NEW => ("Opening a new session", "Opened a new session", none()),
+        names::SESSION_CONTINUE_IN => ("Continuing in another provider", "Continued in another provider", none()),
+        names::TERMINAL_RUN => ("Running in the terminal", "Ran in the terminal", said("command")),
+        names::AGENTS_AVAILABLE => ("Looking at the agents it can ask", "Looked at the agents it can ask", none()),
+        names::DELEGATE => ("Handing work to a worker", "Handed work to a worker", said("title")),
+        names::TASK_STATUS => ("Checking its workers", "Checked its workers", none()),
+        names::TASK_SEND => ("Messaging a worker", "Messaged a worker", none()),
+        names::TASK_STOP => ("Stopping a worker", "Stopped a worker", none()),
+        names::TASK_WAIT => ("Waiting for a worker", "Waited for a worker", none()),
+        names::TASK_LAND => ("Landing a worker's changes", "Landed a worker's changes", none()),
+        names::REPORT => ("Reporting its result", "Reported its result", none()),
+        names::ESCALATE => ("Asking the session that started it", "Asked the session that started it", said("question")),
+        names::CODE_FIND => ("Searching the code", "Searched the code", said("query")),
+        mcp_bridge::TOOL_SEARCH => ("Looking for a tool", "Looked for a tool", said("query")),
         _ => return None,
     })
 }
@@ -193,6 +200,28 @@ mod tests {
         assert_eq!(running.0, "Reading the page");
     }
 
+    #[test]
+    fn terminal_and_browser_rows_keep_their_words_and_targets() {
+        let params = [("command", "echo hi"), ("title", "build"), ("text", "y"), ("url", "https://example.org/")];
+        for (tool, now, done, target) in [
+            ("terminal_list", "Looking at the terminal's tabs", "Looked at the terminal's tabs", ""),
+            ("terminal_open", "Opening a terminal tab", "Opened a terminal tab", "build"),
+            ("terminal_run", "Running in the terminal", "Ran in the terminal", "echo hi"),
+            ("terminal_read", "Reading the terminal", "Read the terminal", ""),
+            ("terminal_screen", "Reading the terminal", "Read the terminal", ""),
+            ("terminal_send", "Typing in the terminal", "Typed in the terminal", "y"),
+            ("terminal_close", "Closing a terminal tab", "Closed a terminal tab", ""),
+            ("terminal_stop", "Stopping a command in the terminal", "Stopped a command in the terminal", ""),
+            ("browser_screenshot", "Taking a screenshot", "Took a screenshot", ""),
+            ("browser_fetch", "Fetching", "Fetched", "example.org"),
+        ] {
+            for (status, verb) in [(ToolStatus::Pending, now), (ToolStatus::Running, now), (ToolStatus::Success, done)] {
+                assert_eq!(own_tool_words(&call(tool, &params, "", status)), Some((verb.into(), target.into())), "{tool}");
+            }
+        }
+        assert_eq!(said("terminal_send", &[("keys", "enter")], ""), "Typed in the terminal");
+    }
+
     /// With tool search on, most of Baaz's tools run through `tool_run`.
     #[test]
     fn a_tool_run_by_name_has_that_tools_words() {
@@ -204,9 +233,7 @@ mod tests {
     /// "Using baaz \u{b7} task_wait" while it waited.
     #[test]
     fn every_tool_baaz_gives_an_agent_has_words() {
-        let classes = include_str!("../../mcp-bridge/src/classes.rs");
-        let table = classes.split("pub const TOOL_TABLE").nth(1).and_then(|rest| rest.split("\n];").next()).expect("the table");
-        let names: Vec<&str> = table.lines().filter(|line| !line.trim_start().starts_with("//")).filter_map(|line| line.split('"').nth(1)).collect();
+        let names = mcp_bridge::classes::TOOL_TABLE.map(|entry| entry.name);
         assert!(names.len() > 40, "{names:?}");
         let without: Vec<&&str> = names.iter().filter(|name| words(name, &[], "").is_none()).collect();
         assert!(without.is_empty(), "{without:?}");

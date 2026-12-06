@@ -1,5 +1,4 @@
-//! The terminal service: the agent's seven terminal tools plus its six
-//! browser tools over a unix socket (D46, Z7b).
+//! The service for the agent's tools over a unix socket (D46, Z7b).
 //!
 //! The app serves the `docs/14-terminal.md` §4 contract on
 //! `<support_dir>/run/terminal-<pid>.sock` (dir `0700`, socket `0600`).
@@ -56,41 +55,12 @@ use aui_webview::WebviewState;
 #[cfg(test)]
 use base64::Engine as _;
 use gpui::{App, Entity};
+use mcp_bridge::names::{self, ToolFamily, BROWSER_TOOL_NAMES, TOOL_NAMES};
+use mcp_bridge::terminal::UNAVAILABLE;
 use serde_json::{Value, json};
 
 use super::{TabOwner, TerminalHost, title_from_command};
 use crate::browser::automation::{tools, Job as PageJob, JobStep, PersonAsk, TabHandle};
-
-/// The eight tools, in contract order.
-pub const TOOL_NAMES: [&str; 8] = [
-    "terminal_list",
-    "terminal_open",
-    "terminal_run",
-    "terminal_read",
-    "terminal_screen",
-    "terminal_send",
-    "terminal_close",
-    "terminal_stop",
-];
-
-/// The six browser tools, in contract order (`docs/15-browser-tools.md`).
-pub const BROWSER_TOOL_NAMES: [&str; 15] = [
-    "browser_tabs",
-    "browser_navigate",
-    "browser_snapshot",
-    "browser_act",
-    "browser_read",
-    "browser_screenshot",
-    "browser_wait",
-    "browser_run",
-    "browser_fetch",
-    "browser_console",
-    "browser_network",
-    "browser_errors",
-    "browser_emulate",
-    "browser_upload",
-    "browser_ask",
-];
 
 /// How long a `browser_*` evaluation waits for the page's answer before
 /// the tool reports [`BROWSER_NO_ANSWER`].
@@ -130,9 +100,6 @@ pub const RUN_MAX_TIMEOUT_MS: u64 = 600_000;
 /// arrives (it used to sleep 50 ms between non-blocking accepts, ~25 ms on
 /// every agent terminal call).
 const ACCEPT_POLL: Duration = Duration::from_millis(250);
-/// What every relay tool reports when Baaz is not serving its socket.
-pub const UNAVAILABLE: &str = "Baaz isn't running; the terminal is unavailable";
-
 /// The socket path for a support dir and pid:
 /// `<support_dir>/run/terminal-<pid>.sock`.
 pub fn socket_path_for(support_dir: &Path, pid: u32) -> PathBuf {
@@ -560,11 +527,6 @@ pub(crate) fn answer_tabs(call: &TabsCall, outcome: Result<Value, String>) {
 
 /// What the harness runs for `browser_tabs` (deferred, like [`BrowserOpenHook`]).
 type BrowserTabsHook = Box<dyn Fn(&mut App, TabsCall) + Send + Sync>;
-
-/// The pane tools (docs/85 13.1–13.4, W4): show something in the right
-/// pane, read or act on Changes. The harness answers them: it owns the
-/// pane, the sessions and their checkpoints.
-pub const PANE_TOOL_NAMES: [&str; 7] = ["pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status", "skills_add"];
 
 /// A pane tool's call, answered by the harness. `session` is the bridge's
 /// (rule 20), resolved to the lane's current id; `root` its project root.
@@ -1133,7 +1095,7 @@ impl TerminalService {
         // docs/90 11.8 (F-125), 12.1 (A-01): the harness is asked about
         // every command before it is typed, whatever provider the session is
         // on; it lets one through where the mode or the person already did.
-        if matches!(job.tool.as_str(), "terminal_run" | "terminal_send") {
+        if matches!(job.tool.as_str(), names::TERMINAL_RUN | names::TERMINAL_SEND) {
             // Refused outright whoever says yes, so nobody is asked.
             if self.owner_config_line(&job.tool, &root, &job.params, cx) {
                 send(&job.reply, &job.id, false, json!({"error": provider::shell_guard::OWNER_CONFIG_REFUSAL}));
@@ -1153,28 +1115,29 @@ impl TerminalService {
         // `terminal_run` sends its own replies: refusals and `wait: none`
         // answer at once, while `wait: exit` queues and answers later from
         // `poll_runs` — its reply channel rides the pending run, not this.
-        if job.tool == "terminal_run" {
+        if job.tool == names::TERMINAL_RUN {
             self.run(&root, Some(session.clone()), &job.params, &job.id, job.reply, cx);
             return;
         }
         // `browser_*` likewise sends its own replies: refusals answer at
         // once, while navigations and evaluations queue for
         // `poll_jobs` — their reply channels ride the pending item.
-        if BROWSER_TOOL_NAMES.contains(&job.tool.as_str()) {
+        let family = ToolFamily::of(&job.tool);
+        if family == Some(ToolFamily::Browser) {
             self.browser_tool(&session, &job.tool, &job.params, &job.id, job.reply, cx);
             return;
         }
         // docs/85 12.3: past sessions and memory notes, answered on a worker
         // thread (baaz.db and the transcript store stay off this one).
-        if super::memory_tools::MEMORY_TOOL_NAMES.contains(&job.tool.as_str()) {
+        if family == Some(ToolFamily::Memory) {
             let Job { id, tool, params, reply, .. } = job;
-            let reading = tool == "session_read";
+            let reading = tool == names::SESSION_READ;
             let target = self.resolve_session(&super::memory_tools::read_target(&params, &session));
             let answer: LiveTurnsReply = Box::new(move |live| {
                 std::thread::spawn(move || {
                     let root = root.to_string_lossy();
                     // docs/90 2.1: a Read-only worker reads only its lead's project.
-                    let limit = matches!(tool.as_str(), "session_search" | "session_read").then(|| super::memory_tools::read_limit(&session, &root)).flatten();
+                    let limit = matches!(tool.as_str(), names::SESSION_SEARCH | names::SESSION_READ).then(|| super::memory_tools::read_limit(&session, &root)).flatten();
                     match super::memory_tools::handle(&tool, &params, &root, &session, limit.as_deref(), live) {
                         Ok(result) => send(&reply, &id, true, result),
                         Err(error) => send(&reply, &id, false, json!({"error": error})),
@@ -1191,10 +1154,7 @@ impl TerminalService {
         }
         // docs/85 13.1–13.4: the pane tools, answered by the harness.
         // docs/90 6.4: the session's own commands go the same way.
-        if PANE_TOOL_NAMES.contains(&job.tool.as_str())
-            || crate::orchestra::ORCHESTRA_TOOL_NAMES.contains(&job.tool.as_str())
-            || crate::own_session::OWN_SESSION_TOOL_NAMES.contains(&job.tool.as_str())
-        {
+        if matches!(family, Some(ToolFamily::Pane | ToolFamily::Orchestra | ToolFamily::OwnSession)) {
             let Job { id, tool, params, reply, .. } = job;
             let call = PaneCall { tool, session, root, params, id, reply };
             match self.shared.pane.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
@@ -1204,13 +1164,13 @@ impl TerminalService {
             return;
         }
         let outcome: Result<Value, String> = match job.tool.as_str() {
-            "terminal_list" => self.list(&root, &session, cx),
-            "terminal_open" => self.open(&root, Some(session.clone()), &job.params, cx),
-            "terminal_read" => self.read(&root, &job.params, cx),
-            "terminal_screen" => self.screen(&root, &job.params, cx),
-            "terminal_send" => self.send(&root, &session, &job.params, cx),
-            "terminal_close" => self.close(&root, &job.params, cx),
-            "terminal_stop" => self.stop(&root, &session, &job.params, cx),
+            names::TERMINAL_LIST => self.list(&root, &session, cx),
+            names::TERMINAL_OPEN => self.open(&root, Some(session.clone()), &job.params, cx),
+            names::TERMINAL_READ => self.read(&root, &job.params, cx),
+            names::TERMINAL_SCREEN => self.screen(&root, &job.params, cx),
+            names::TERMINAL_SEND => self.send(&root, &session, &job.params, cx),
+            names::TERMINAL_CLOSE => self.close(&root, &job.params, cx),
+            names::TERMINAL_STOP => self.stop(&root, &session, &job.params, cx),
             other => {
                 let mut names = TOOL_NAMES.to_vec();
                 names.extend(BROWSER_TOOL_NAMES);
@@ -1486,7 +1446,7 @@ fn write_reply(stream: &mut UnixStream, id: &Value, ok: bool, payload: Value) ->
     stream.flush()
 }
 
-/// The seven tools. Each runs on the UI thread, inside `drain`, and reads
+/// The terminal tools. Each runs on the UI thread, inside `drain`, and reads
 /// only the calling session's project: `root` is the registered root from
 /// [`TerminalService::register_session`].
 impl TerminalService {
@@ -1975,7 +1935,7 @@ impl TerminalService {
     /// is already on it.
     fn owner_config_line(&self, tool: &str, root: &Path, params: &Value, cx: &App) -> bool {
         let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
-        let lines = if tool == "terminal_run" {
+        let lines = if tool == names::TERMINAL_RUN {
             self.run_lines(root, params, text("command"), cx)
         } else {
             match self.tab_in_project(root, text("tab"), cx) {
@@ -2060,7 +2020,7 @@ impl TerminalService {
     /// tool itself refuses.
     fn typed_in(&self, job: &Job, root: &Path, cx: &App) -> Option<Typed> {
         let text = |key: &str| job.params.get(key).and_then(Value::as_str).unwrap_or_default();
-        if job.tool == "terminal_run" {
+        if job.tool == names::TERMINAL_RUN {
             let command = text("command");
             let lines = (!command.trim().is_empty()).then(|| self.run_lines(root, &job.params, command, cx))?;
             return Some(Typed { lines, enters: true, keys: String::new(), types: true });
@@ -2164,7 +2124,7 @@ impl TerminalService {
 /// One session's use of a tab it does not own: who, the page, read-only.
 type TabGrant = (String, Entity<WebviewState>, bool);
 
-/// The six browser tools (Z7b). Each runs on the UI thread, inside `drain`,
+/// The browser tools (Z7b). Each runs on the UI thread, inside `drain`,
 /// and acts only on the calling session's own webview: `session` is the
 /// registered id from [`TerminalService::register_session`], and the
 /// webview is the harness's [`register_browser`][TerminalService::register_browser]
@@ -2178,13 +2138,13 @@ pub(crate) fn browser_activity_label(tool: &str, params: &Value) -> String {
         format!("\u{201C}{s}\u{201D}")
     };
     match tool {
-        "browser_navigate" => {
+        names::BROWSER_NAVIGATE => {
             let url = arg("url");
             let host = url.split_once("://").map(|(_, r)| r).unwrap_or(&url).split('/').next().unwrap_or("").to_owned();
             format!("opening {host}")
         }
-        "browser_snapshot" | "browser_read" => "reading the page".into(),
-        "browser_act" => {
+        names::BROWSER_SNAPSHOT | names::BROWSER_READ => "reading the page".into(),
+        names::BROWSER_ACT => {
             let target = quoted(arg("ref"));
             match arg("action").as_str() {
                 "type" | "fill" => format!("typing into {target}"),
@@ -2194,15 +2154,15 @@ pub(crate) fn browser_activity_label(tool: &str, params: &Value) -> String {
                 _ => format!("clicking {target}"),
             }
         }
-        "browser_screenshot" => "taking a screenshot".into(),
-        "browser_console" | "browser_errors" => "reading the console".into(),
-        "browser_network" => "reading the network log".into(),
-        "browser_emulate" => "setting up the viewport".into(),
-        "browser_wait" => "waiting for the page".into(),
-        "browser_run" => "running a script".into(),
-        "browser_fetch" => "fetching a page".into(),
-        "browser_upload" => "uploading files".into(),
-        "browser_ask" => "waiting for you".into(),
+        names::BROWSER_SCREENSHOT => "taking a screenshot".into(),
+        names::BROWSER_CONSOLE | names::BROWSER_ERRORS => "reading the console".into(),
+        names::BROWSER_NETWORK => "reading the network log".into(),
+        names::BROWSER_EMULATE => "setting up the viewport".into(),
+        names::BROWSER_WAIT => "waiting for the page".into(),
+        names::BROWSER_RUN => "running a script".into(),
+        names::BROWSER_FETCH => "fetching a page".into(),
+        names::BROWSER_UPLOAD => "uploading files".into(),
+        names::BROWSER_ASK => "waiting for you".into(),
         _ => "working on the page".into(),
     }
 }
@@ -2651,7 +2611,7 @@ impl TerminalService {
         let label = browser_activity_label(tool, &self.with_ref_name(session, tab, params));
         let args = params.clone();
         let start: JobStart = match tool {
-            "browser_tabs" => {
+            names::BROWSER_TABS => {
                 let call = TabsCall { session: session.to_owned(), params: args, id: job_id.clone(), reply };
                 match self.shared.browser_tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
                     Some(hook) => hook(cx, call),
@@ -2659,7 +2619,7 @@ impl TerminalService {
                 }
                 return;
             }
-            "browser_navigate" => {
+            names::BROWSER_NAVIGATE => {
                 let url = params.get("url").and_then(Value::as_str).unwrap_or("").to_owned();
                 if url.trim().is_empty() {
                     send(&reply, job_id, false, json!({"error": "browser_navigate needs url"}));
@@ -2686,20 +2646,20 @@ impl TerminalService {
                 }
                 Box::new(move |handle| PageJob::new(handle, move |ctx| tools::navigate(ctx, url)))
             }
-            "browser_snapshot" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::snapshot(ctx, args))),
-            "browser_act" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::act(ctx, args))),
-            "browser_read" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::read(ctx, args))),
-            "browser_screenshot" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::screenshot(ctx, args))),
-            "browser_wait" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::wait(ctx, args))),
-            "browser_run" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::run(ctx, args))),
-            "browser_fetch" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::fetch(ctx, args))),
-            "browser_console" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::console(ctx, args))),
-            "browser_network" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::network(ctx, args))),
-            "browser_errors" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::errors(ctx, args))),
-            "browser_emulate" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::emulate(ctx, args))),
-            "browser_upload" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::upload(ctx, args))),
-            "browser_ask" => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::ask_tool(ctx, args))),
-            // `execute` only routes names in `BROWSER_TOOL_NAMES`.
+            names::BROWSER_SNAPSHOT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::snapshot(ctx, args))),
+            names::BROWSER_ACT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::act(ctx, args))),
+            names::BROWSER_READ => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::read(ctx, args))),
+            names::BROWSER_SCREENSHOT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::screenshot(ctx, args))),
+            names::BROWSER_WAIT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::wait(ctx, args))),
+            names::BROWSER_RUN => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::run(ctx, args))),
+            names::BROWSER_FETCH => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::fetch(ctx, args))),
+            names::BROWSER_CONSOLE => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::console(ctx, args))),
+            names::BROWSER_NETWORK => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::network(ctx, args))),
+            names::BROWSER_ERRORS => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::errors(ctx, args))),
+            names::BROWSER_EMULATE => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::emulate(ctx, args))),
+            names::BROWSER_UPLOAD => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::upload(ctx, args))),
+            names::BROWSER_ASK => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::ask_tool(ctx, args))),
+            // `execute` only routes the browser family here.
             _ => {
                 send(&reply, job_id, false, json!({"error": format!("unknown tool: {tool}")}));
                 return;
@@ -2708,7 +2668,7 @@ impl TerminalService {
         // docs/90 2.8: a worker reads its lead's page; acting there is the
         // lead's (and the person's) — refused before anything runs.
         // Opening a page without naming a tab gives it one of its own.
-        let opens = tool == "browser_navigate" && tab.is_none();
+        let opens = tool == names::BROWSER_NAVIGATE && tab.is_none();
         let borrowed = self.borrowed_page(session, tab).is_some();
         if !opens && !read_only_tool(tool) && borrowed {
             let whose = match tab {
@@ -2742,7 +2702,7 @@ impl TerminalService {
                 waking = Some((woken, None));
             }
         }
-        if tool != "browser_navigate" && waking.is_none() {
+        if tool != names::BROWSER_NAVIGATE && waking.is_none() {
             match self.page_for(session, tab) {
                 Ok(Some(_)) => {}
                 Ok(None) => {
@@ -2776,7 +2736,7 @@ pub(crate) const WAKE_TAB: &str = "wake";
 pub(crate) fn read_only_tool(tool: &str) -> bool {
     matches!(
         tool,
-        "browser_snapshot" | "browser_read" | "browser_screenshot" | "browser_wait" | "browser_console" | "browser_network" | "browser_errors"
+        names::BROWSER_SNAPSHOT | names::BROWSER_READ | names::BROWSER_SCREENSHOT | names::BROWSER_WAIT | names::BROWSER_CONSOLE | names::BROWSER_NETWORK | names::BROWSER_ERRORS
     )
 }
 
@@ -3062,7 +3022,7 @@ mod tests {
                 // Past sessions and notes are read on a worker thread from
                 // the database: where the mode lets one through, the
                 // table's own tests cover it, and nothing is read here.
-                if card != ToolAnswer::Refuse && super::super::memory_tools::MEMORY_TOOL_NAMES.contains(&entry.name) {
+                if card != ToolAnswer::Refuse && names::MEMORY_TOOL_NAMES.contains(&entry.name) {
                     continue;
                 }
                 let reply = call_judged(cx, &fx, &session, entry.name, json!({}), Some(mode));
@@ -3163,7 +3123,7 @@ mod tests {
         assert_eq!(seen[0].0, "pane_show");
         assert_eq!(seen[0].1, "sp-1", "the bridge's session, never the agent's word");
         assert_eq!(seen[0].2, fx.root);
-        for tool in PANE_TOOL_NAMES {
+        for tool in names::PANE_TOOL_NAMES {
             assert!(!TOOL_NAMES.contains(&tool) && !BROWSER_TOOL_NAMES.contains(&tool), "{tool} routes once");
         }
     }

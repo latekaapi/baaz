@@ -27,19 +27,6 @@ const FORBIDDEN: &[(&str, &str)] = &[
     ("dbg!", "debug output leaks bytes to stderr"),
 ];
 
-/// Every tool the §4 contract names must be dispatched by the service: a
-/// match arm each, so removing one fails here as well as in the unit tests.
-const TOOLS: &[&str] = &[
-    "terminal_list",
-    "terminal_open",
-    "terminal_run",
-    "terminal_read",
-    "terminal_screen",
-    "terminal_send",
-    "terminal_close",
-    "terminal_stop",
-];
-
 fn service_source() -> String {
     let path: PathBuf =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("terminal").join("service.rs");
@@ -60,9 +47,17 @@ fn the_service_carries_no_logging() {
 #[test]
 fn the_service_dispatches_all_eight_tools() {
     let source = service_source();
-    for tool in TOOLS {
+    let dispatch = source.split_once("    fn execute(").expect("socket dispatch").1;
+    let dispatch = dispatch.split_once("\n    }\n").expect("end of dispatch").0;
+    for tool in mcp_bridge::terminal::TOOL_NAMES {
+        let name = format!("names::{}", tool.to_ascii_uppercase());
+        let route = if tool == "terminal_run" {
+            format!("if job.tool == {name} {{")
+        } else {
+            format!("{name} => self.")
+        };
         assert!(
-            source.contains(&format!("\"{tool}\"")),
+            dispatch.contains(&route),
             "terminal/service.rs no longer dispatches `{tool}`"
         );
     }

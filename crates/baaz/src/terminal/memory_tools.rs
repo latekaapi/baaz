@@ -6,12 +6,10 @@
 //! itself. The calling session is the bridge's, never the agent's word
 //! (rule 20): its id and project root come from the service's registry.
 
+use mcp_bridge::names;
 use std::path::Path;
 
 use serde_json::{json, Value};
-
-/// The tools this module answers.
-pub const MEMORY_TOOL_NAMES: [&str; 6] = ["session_search", "session_read", "memory_save", "memory_edit", "code_find", "memory_read"];
 
 /// Answer one call. `root` is the calling session's project root and
 /// `session` its id; `limit`, when set, the one project its past-session
@@ -20,12 +18,12 @@ pub const MEMORY_TOOL_NAMES: [&str; 6] = ["session_search", "session_read", "mem
 /// ([`read_target`] names it).
 pub fn handle(tool: &str, params: &Value, root: &str, session: &str, limit: Option<&Path>, live: Option<Vec<aui_protocol::Turn>>) -> Result<Value, String> {
     match tool {
-        "session_search" => search(params, root, session, limit),
-        "session_read" => read(params, session, limit, live),
-        "memory_save" => save(params, root),
-        "memory_edit" => edit(params, root),
-        "memory_read" => read_note(params, root),
-        "code_find" => code_find(params, root),
+        names::SESSION_SEARCH => search(params, root, session, limit),
+        names::SESSION_READ => read(params, session, limit, live),
+        names::MEMORY_SAVE => save(params, root),
+        names::MEMORY_EDIT => edit(params, root),
+        names::MEMORY_READ => read_note(params, root),
+        names::CODE_FIND => code_find(params, root),
         other => Err(format!("unknown tool: {other}")),
     }
 }

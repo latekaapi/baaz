@@ -19,6 +19,7 @@ use baaz_core::pane_tools::{self as core, Scope, Show, TurnEnds};
 use gpui::Context;
 use serde_json::{json, Value};
 
+use mcp_bridge::names::{self, ToolFamily};
 use crate::app::Harness;
 use crate::layout::{LayoutGlobal as _, RightKind};
 use crate::right_scopes::ChangesScope;
@@ -80,7 +81,7 @@ impl Harness {
     /// The service's hook: one pane tool call (see the module doc).
     pub(crate) fn pane_tool_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         match call.tool.as_str() {
-            "pane_show" => {
+            names::PANE_SHOW => {
                 let outcome = self.pane_show(&call.session, &call.root, &call.params, cx);
                 match outcome {
                     // The card is drawn from what `gh` answers: the agent is
@@ -94,22 +95,22 @@ impl Harness {
                     outcome => call.answer(outcome),
                 }
             }
-            "changes_read" => self.changes_read_call(call, cx),
-            "changes_revert" => self.changes_revert_call(call, cx),
-            "changes_commit" => self.changes_commit_call(call, cx),
-            "skills_add" => self.skills_add_call(call, cx),
-            "changes_comment" => {
+            names::CHANGES_READ => self.changes_read_call(call, cx),
+            names::CHANGES_REVERT => self.changes_revert_call(call, cx),
+            names::CHANGES_COMMIT => self.changes_commit_call(call, cx),
+            names::SKILLS_ADD => self.skills_add_call(call, cx),
+            names::CHANGES_COMMENT => {
                 let outcome = self.changes_comment(&call.session, &call.root, &call.params, cx);
                 call.answer(outcome);
             }
-            "pr_status" => {
+            names::PR_STATUS => {
                 std::thread::spawn(move || {
                     let pr = baaz_core::git_ops::pr_for_branch(&call.root);
                     call.answer(Ok(core::pr_summary(pr.as_ref())));
                 });
             }
-            other if crate::orchestra::ORCHESTRA_TOOL_NAMES.contains(&other) => self.orchestra_call(call, cx),
-            other if crate::own_session::OWN_SESSION_TOOL_NAMES.contains(&other) => self.own_session_call(call, cx),
+            other if ToolFamily::of(other) == Some(ToolFamily::Orchestra) => self.orchestra_call(call, cx),
+            other if ToolFamily::of(other) == Some(ToolFamily::OwnSession) => self.own_session_call(call, cx),
             other => call.answer(Err(format!("unknown pane tool: {other}"))),
         }
     }

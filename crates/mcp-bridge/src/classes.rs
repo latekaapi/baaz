@@ -80,74 +80,118 @@ const fn consent(name: &'static str, destructive: bool) -> ToolEntry {
     ToolEntry { name, class: ToolClass::Consent, network: false, destructive }
 }
 
-/// Every tool the bridge registers, by family in contract order. Named,
-/// never defaulted: a new tool has no class until it is listed here.
-pub const TOOL_TABLE: [ToolEntry; 53] = [
-    // The terminal.
-    read("terminal_list"),
-    act("terminal_open"),
-    destructive_act("terminal_run"),
-    read("terminal_read"),
-    read("terminal_screen"),
-    destructive_act("terminal_send"),
-    destructive_act("terminal_close"),
-    destructive_act("terminal_stop"),
-    // The browser. `browser_tabs` opens a URL too (`op: open`), so it is
-    // marked like `browser_navigate`.
-    network_read("browser_tabs"),
-    network_read("browser_navigate"),
-    read("browser_snapshot"),
-    destructive_act("browser_act"),
-    read("browser_read"),
-    read("browser_screenshot"),
-    read("browser_wait"),
-    destructive_act("browser_run"),
-    network_read("browser_fetch"),
-    read("browser_console"),
-    read("browser_network"),
-    read("browser_errors"),
-    act("browser_emulate"),
-    // "Always asks the person first" / "Stop and ask the person".
-    consent("browser_upload", true),
-    consent("browser_ask", false),
-    // Past sessions, memory notes, code search. A save replaces the note
-    // of the same title.
-    read("session_search"),
-    read("session_read"),
-    destructive_act("memory_save"),
-    destructive_act("memory_edit"),
-    read("memory_read"),
-    read("code_find"),
-    // The right pane and Changes. A revert is confirmed on Baaz's own card.
-    read("pane_show"),
-    read("changes_read"),
-    consent("changes_revert", true),
-    act("changes_comment"),
-    destructive_act("changes_commit"),
-    read("pr_status"),
-    // The person ticks what is added on Baaz's own sheet (docs/90 4.4).
-    consent("skills_add", false),
-    // Orchestration.
-    read("agents_available"),
-    act("delegate"),
-    read("task_status"),
-    act("task_send"),
-    destructive_act("task_stop"),
-    read("task_wait"),
-    destructive_act("task_land"),
-    read("session_list"),
-    act("session_send"),
-    act("session_watch"),
-    act("session_new"),
-    read("report"),
-    read("escalate"),
-    // The session's own commands (docs/90 6.4). An archive has Undo; the
-    // hand-off asks the person on Baaz's own Continue in… confirm.
-    act("session_rename"),
-    act("session_compact"),
-    act("session_archive"),
-    consent("session_continue_in", false),
-];
+// A family's public name array may have a historical order of its own.
+macro_rules! ordered_names {
+    ($default:expr) => { $default };
+    ($default:expr, $order:expr) => { $order };
+}
+
+macro_rules! tool_catalog {
+    ($( $family:ident, $list:ident [$size:literal] $(in $order:tt)? {
+        $( $id:ident = $class:ident($name:literal $(, $destructive:literal)?) ),+ $(,)?
+    } )+) => {
+        /// Bare tool names and the socket families that serve them.
+        pub mod names {
+            $(
+                $(pub const $id: &str = $name;)+
+                pub const $list: [&str; $size] = ordered_names!([$($id),+] $(, $order)?);
+            )+
+
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            pub enum ToolFamily { $($family),+ }
+
+            impl ToolFamily {
+                /// Socket requests carry bare names. Adapters handle host prefixes.
+                pub fn of(tool: &str) -> Option<Self> {
+                    match tool {
+                        $($($id)|+ => Some(Self::$family),)+
+                        _ => None,
+                    }
+                }
+            }
+        }
+
+        /// Every socket tool in permission-table order.
+        pub const TOOL_TABLE: [ToolEntry; 53] = [
+            $($($class(names::$id $(, $destructive)?),)+)+
+        ];
+    };
+}
+
+tool_catalog! {
+    Terminal, TOOL_NAMES [8] {
+        TERMINAL_LIST = read("terminal_list"),
+        TERMINAL_OPEN = act("terminal_open"),
+        TERMINAL_RUN = destructive_act("terminal_run"),
+        TERMINAL_READ = read("terminal_read"),
+        TERMINAL_SCREEN = read("terminal_screen"),
+        TERMINAL_SEND = destructive_act("terminal_send"),
+        TERMINAL_CLOSE = destructive_act("terminal_close"),
+        TERMINAL_STOP = destructive_act("terminal_stop"),
+    }
+    Browser, BROWSER_TOOL_NAMES [15] {
+        // Opening a tab reaches a URL, just like navigating.
+        BROWSER_TABS = network_read("browser_tabs"),
+        BROWSER_NAVIGATE = network_read("browser_navigate"),
+        BROWSER_SNAPSHOT = read("browser_snapshot"),
+        BROWSER_ACT = destructive_act("browser_act"),
+        BROWSER_READ = read("browser_read"),
+        BROWSER_SCREENSHOT = read("browser_screenshot"),
+        BROWSER_WAIT = read("browser_wait"),
+        BROWSER_RUN = destructive_act("browser_run"),
+        BROWSER_FETCH = network_read("browser_fetch"),
+        BROWSER_CONSOLE = read("browser_console"),
+        BROWSER_NETWORK = read("browser_network"),
+        BROWSER_ERRORS = read("browser_errors"),
+        BROWSER_EMULATE = act("browser_emulate"),
+        BROWSER_UPLOAD = consent("browser_upload", true),
+        BROWSER_ASK = consent("browser_ask", false),
+    }
+    // The public name array lists code_find before memory_read; permission rules list them in the opposite order.
+    Memory, MEMORY_TOOL_NAMES [6] in [
+        SESSION_SEARCH, SESSION_READ, MEMORY_SAVE, MEMORY_EDIT, CODE_FIND, MEMORY_READ,
+    ] {
+        SESSION_SEARCH = read("session_search"),
+        SESSION_READ = read("session_read"),
+        // A save replaces a note with the same title.
+        MEMORY_SAVE = destructive_act("memory_save"),
+        MEMORY_EDIT = destructive_act("memory_edit"),
+        MEMORY_READ = read("memory_read"),
+        CODE_FIND = read("code_find"),
+    }
+    Pane, PANE_TOOL_NAMES [7] {
+        PANE_SHOW = read("pane_show"),
+        CHANGES_READ = read("changes_read"),
+        CHANGES_REVERT = consent("changes_revert", true),
+        CHANGES_COMMENT = act("changes_comment"),
+        CHANGES_COMMIT = destructive_act("changes_commit"),
+        PR_STATUS = read("pr_status"),
+        // The person chooses what is added on the install sheet.
+        SKILLS_ADD = consent("skills_add", false),
+    }
+    Orchestra, ORCHESTRA_TOOL_NAMES [13] {
+        AGENTS_AVAILABLE = read("agents_available"),
+        DELEGATE = act("delegate"),
+        TASK_STATUS = read("task_status"),
+        TASK_SEND = act("task_send"),
+        TASK_STOP = destructive_act("task_stop"),
+        TASK_WAIT = read("task_wait"),
+        TASK_LAND = destructive_act("task_land"),
+        SESSION_LIST = read("session_list"),
+        SESSION_SEND = act("session_send"),
+        SESSION_WATCH = act("session_watch"),
+        SESSION_NEW = act("session_new"),
+        REPORT = read("report"),
+        ESCALATE = read("escalate"),
+    }
+    OwnSession, OWN_SESSION_TOOL_NAMES [4] {
+        SESSION_RENAME = act("session_rename"),
+        SESSION_COMPACT = act("session_compact"),
+        // Archive has Undo. Continuing in another provider has its own confirmation.
+        SESSION_ARCHIVE = act("session_archive"),
+        SESSION_CONTINUE_IN = consent("session_continue_in", false),
+    }
+}
 
 /// The row for `name`, spelled bare or with a host's prefix
 /// ([`crate::bare_tool_name`]). `None` for a tool Baaz does not serve.

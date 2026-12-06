@@ -3,6 +3,7 @@
 //! tools forwarded to the app's socket — same routing, same token, same
 //! absence rule. Who calls is the bridge's session, never the agent's word.
 
+use crate::names;
 use serde_json::{Value, json};
 
 use crate::terminal::TerminalTarget;
@@ -23,21 +24,7 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     notify (never poll it or read Baaz's database).";
 
 /// The tools, in contract order.
-pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
-    "agents_available",
-    "delegate",
-    "task_status",
-    "task_send",
-    "task_stop",
-    "task_wait",
-    "task_land",
-    "session_list",
-    "session_send",
-    "session_watch",
-    "session_new",
-    "report",
-    "escalate",
-];
+pub use crate::names::ORCHESTRA_TOOL_NAMES;
 
 /// One tool's advertisement: name, description, JSON Schema.
 pub fn tool_defs() -> Vec<(String, String, Value)> {
@@ -45,12 +32,12 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     let task = json!({"type": "object", "required": ["task"], "properties": {"task": {"type": "string", "description": "A task id from delegate."}}});
     vec![
         def(
-            "agents_available",
+            names::AGENTS_AVAILABLE,
             "Which agents can take a task now: each provider (Claude Code, Codex, Muse, …), whether it is signed in, its models and effort levels, how it bills and whether it can be steered mid-turn; and the limits. Read-only.",
             json!({"type": "object", "properties": {}}),
         ),
         def(
-            "delegate",
+            names::DELEGATE,
             "Hand a task to another agent, which works in its own session the person can watch: \"write this with Sonnet\", \"have Codex review it\", \"use Muse to import them\", \"do these in parallel\". A writer gets its own worktree, cut from this folder as it is now (your uncommitted work included); a reviewer reads, changing nothing and writing no file: its findings come back in its report, which a task chained after it receives. Give 2-5 acceptance criteria from the person's words; Baaz checks the work before it counts as done. Use after to chain tasks (the next starts when the previous passes, with its report and branch). You are woken once when your tasks settle. A brief over ~1 KB goes in a file you write first (brief_file), never inline.",
             json!({"type": "object", "required": ["provider"], "properties": {
                 "task": {"type": "string", "description": "What the worker should do, complete enough to act on alone. Over ~1 KB, write it to a file and pass brief_file instead (a long inline brief can fail to parse)."},
@@ -69,12 +56,12 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "task_status",
+            names::TASK_STATUS,
             "Your tasks (or one): state, worker, minutes, what it is doing now, its report and Baaz's verdict. A worker reads \"starting\" until its first output (a lane can take a minute to open): that is not a stall. To wait for a task, call task_wait (or end your turn: you are woken when your tasks settle); never poll task_status in a loop. Read-only.",
             json!({"type": "object", "properties": {"task": {"type": "string"}}}),
         ),
         def(
-            "task_send",
+            names::TASK_SEND,
             "Steer your task's worker: a message steered into its running turn where the provider allows, else queued for its next. It reads as from its lead (you), and the worker follows it as a revision of its task. When the person changes what the task must do, pass amend: its criteria (and scope) in the task are replaced, so Baaz checks the worker against the revised ones.",
             json!({"type": "object", "required": ["task"], "properties": {
                 "task": {"type": "string"},
@@ -86,14 +73,14 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 }},
             }}),
         ),
-        def("task_stop", "Stop a task: its worker's turn ends and the task is stopped.", task.clone()),
+        def(names::TASK_STOP, "Stop a task: its worker's turn ends and the task is stopped.", task.clone()),
         def(
-            "task_wait",
+            names::TASK_WAIT,
             "Wait briefly (at most 60 seconds) for a task to settle; prefer ending your turn — you are woken when your tasks settle. Read-only.",
             json!({"type": "object", "required": ["task"], "properties": {"task": {"type": "string"}, "seconds": {"type": "integer"}}}),
         ),
         def(
-            "task_land",
+            names::TASK_LAND,
             "The only way a worker's change reaches this folder: never copy, apply or merge it by hand. Lands passed tasks into this folder's branch one at a time, one commit each holding only that task's own change, running the check after each. Uncommitted work here stays as it is; a task that changed one of those files stops with the files and two choices to put to the person: they commit or stash their edits and you land again, or you land again with skip_paths (the rest lands, the worker's change to those files stays on its branch). A conflict stops with the files named (never resolved). Each worktree is saved to a ref before it is removed. When the person wants work that came back without passing its check, land it here too: Baaz asks them on a card first.",
             json!({"type": "object", "required": ["tasks"], "properties": {
                 "tasks": {"type": "array", "items": {"type": "string"}},
@@ -101,17 +88,17 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "session_list",
+            names::SESSION_LIST,
             "Baaz's sessions by the names the person sees in the sidebar (their rename first): each one's id, link (written as a markdown link, [title](baaz://session/<id>), a click opens it in Baaz), title, provider, project, state, whether a turn is running and whether it is open in Baaz; yours is marked. Newest first; this project unless scope is all. Use it to find \"the deploy session\" before session_send or session_watch. Read-only.",
             json!({"type": "object", "properties": {"scope": {"type": "string", "enum": ["project", "all"], "description": "Default project."}}}),
         ),
         def(
-            "session_send",
+            names::SESSION_SEND,
             "Send another Baaz session a message (by session id from session_list, session_search or task_status): steered where its provider allows, else queued; an idle session starts a turn. It reads as from your session (an agent), not the person; to your own task's worker use task_send. At most 10 an hour to one session; the person is asked first when it is another project's or may do more than this one.",
             json!({"type": "object", "required": ["session", "text"], "properties": {"session": {"type": "string"}, "text": {"type": "string"}}}),
         ),
         def(
-            "session_watch",
+            names::SESSION_WATCH,
             "Be told when other sessions finish, on any provider (\"tell me when the codex session finishes\"): with notify true you get one message when each next finishes a turn or is closed, and are woken by it; nothing is spent in the watched session, and a watch expires after 12 hours. Never poll, run ps or read Baaz's files to find out. Without notify, the sessions become your tasks (\"these three sessions, then land and push\"): Baaz checks and lands them like delegated work. Session ids come from session_list.",
             json!({"type": "object", "required": ["sessions"], "properties": {
                 "sessions": {"type": "array", "items": {"type": "string"}},
@@ -120,7 +107,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "session_new",
+            names::SESSION_NEW,
             "Open a new session that runs your prompt now, nested under this one in the sidebar: \"open a new session with Codex and have it…\", \"start a session that…\", \"spin up a session to do X\". The person watches it there; you stay here. Its result does not come back to you (for work you need back, checked, use delegate). At most 5 an hour; a session an agent opened opens more only when the person asks there. Set draft only when the person wants to review the prompt first (\"draft\", \"let me check it\"): it then waits in its composer, unsent. Answers the new session's id and link; to point the person at it, write the link as a markdown link, [its title](baaz://session/<id>): a click opens it in Baaz.",
             json!({"type": "object", "required": ["prompt"], "properties": {
                 "prompt": {"type": "string", "description": "The prompt, complete enough for the new session to act on alone."},
@@ -132,7 +119,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "report",
+            names::REPORT,
             "Finish the task you were given: your result and, for each acceptance criterion, how you met it. Baaz then checks the work. Only for a session that was given a task.",
             json!({"type": "object", "required": ["result"], "properties": {
                 "result": {"type": "string"},
@@ -140,7 +127,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "escalate",
+            names::ESCALATE,
             "Ask for a decision you cannot make on the task you were given: it shows as a question to the person and your lead, and your task pauses until answered.",
             json!({"type": "object", "required": ["question"], "properties": {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}}),
         ),

@@ -7,9 +7,8 @@
 //! mcp-bridge --terminal --socket <path> --session <id> # session tools
 //! ```
 //!
-//! Pipe NDJSON requests in, read NDJSON replies out. The terminal and
-//! browser tools forward to Baaz's socket; when the socket is gone they
-//! answer that the terminal is unavailable rather than failing.
+//! Pipe NDJSON requests in, read NDJSON replies out. Session tools forward to Baaz's socket and
+//! report when it is unavailable.
 
 use std::io::{BufReader, stdin, stdout};
 use std::path::PathBuf;

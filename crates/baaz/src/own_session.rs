@@ -13,6 +13,7 @@
 //!   for a session to open); an idle session acts at once.
 //! * Every path that does nothing answers an error (rule 37).
 
+use mcp_bridge::names;
 use baaz_core::tasks::{Code, Refusal};
 use gpui::Context;
 use serde_json::{json, Value};
@@ -20,9 +21,6 @@ use serde_json::{json, Value};
 use crate::app::Harness;
 use crate::providers::ProviderId;
 use crate::terminal::service::PaneCall;
-
-/// The tools the harness answers, in the bridge's contract order.
-pub const OWN_SESSION_TOOL_NAMES: [&str; 4] = ["session_rename", "session_compact", "session_archive", "session_continue_in"];
 
 /// How often a deferred command looks whether its session's turn ended.
 const AFTER_TURN_TICK: std::time::Duration = std::time::Duration::from_millis(250);
@@ -57,13 +55,13 @@ impl Harness {
             Err(why) => return call.answer(Err(why)),
         };
         let outcome = match call.tool.as_str() {
-            "session_rename" => self.agent_rename(&target, &call.params, cx),
-            "session_compact" => {
+            names::SESSION_RENAME => self.agent_rename(&target, &call.params, cx),
+            names::SESSION_COMPACT => {
                 let focus = text(&call.params, "focus");
                 self.agent_compact(&target, focus, cx)
             }
-            "session_archive" => self.agent_defer(&target, Deferred::Archive, cx),
-            "session_continue_in" => self.agent_continue_in(&target, &call.params, cx),
+            names::SESSION_ARCHIVE => self.agent_defer(&target, Deferred::Archive, cx),
+            names::SESSION_CONTINUE_IN => self.agent_continue_in(&target, &call.params, cx),
             other => Err(refuse(Code::NotFound, format!("{other} is not one of the session's own tools"))),
         };
         call.answer(outcome);

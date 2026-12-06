@@ -2,6 +2,7 @@
 //! (docs/85 12.3), forwarded to the app's socket beside the terminal and
 //! browser tools — same routing, same token, same absence rule.
 
+use crate::names;
 use serde_json::{Value, json};
 
 use crate::terminal::TerminalTarget;
@@ -17,14 +18,14 @@ pub const INSTRUCTIONS: &str = "Baaz keeps every past session and a shared memor
     is defined or used in this project, use code_find before reading files one by one.";
 
 /// The tools, in contract order.
-pub const MEMORY_TOOL_NAMES: [&str; 6] = ["session_search", "session_read", "memory_save", "memory_edit", "code_find", "memory_read"];
+pub use crate::names::MEMORY_TOOL_NAMES;
 
 /// One tool's advertisement: name, description, JSON Schema.
 pub fn tool_defs() -> Vec<(String, String, Value)> {
     let def = |name: &str, description: &str, schema: Value| (name.to_owned(), description.to_owned(), schema);
     vec![
         def(
-            "session_search",
+            names::SESSION_SEARCH,
             "Find other past sessions (never this one): each result names its title, date, provider, project, digest and the text around the match. Pass 3-5 different phrasings of what you are looking for. Searches this project unless scope is all. Read-only.",
             json!({"type": "object", "required": ["queries"], "properties": {
                 "queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "3-5 phrasings: different words for the same thing."},
@@ -32,7 +33,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "session_read",
+            names::SESSION_READ,
             "Read a past session's turns around a query (or its last turns), secrets removed. Omit session for this session's own earlier turns, including those from before a compaction. Read-only.",
             json!({"type": "object", "properties": {
                 "session": {"type": "string", "description": "A session id from session_search. Default: this session."},
@@ -40,7 +41,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "memory_save",
+            names::MEMORY_SAVE,
             "Remember something for later sessions (\"remember that…\", \"save a note…\"): one memory note that every agent in \
              this project will see — a decision, a convention, a fact about the person. Project notes are shared by every agent in this project; personal notes go with the person across projects. Saving a title again replaces that note.",
             json!({"type": "object", "required": ["title", "description", "type", "body"], "properties": {
@@ -52,7 +53,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "code_find",
+            names::CODE_FIND,
             "Find code in this project — use this before grep or rg: kind symbol gives a name's definitions first (Rust, TypeScript/JavaScript, Python, Go), then its uses; kind text gives every line containing the query. Honours .gitignore. Answers path:line and the line. Read-only.",
             json!({"type": "object", "required": ["query"], "properties": {
                 "query": {"type": "string", "description": "A symbol name or the text to find."},
@@ -60,7 +61,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "memory_edit",
+            names::MEMORY_EDIT,
             "Forget or change a memory note: \"forget the note about X\", \"forget that…\", \"that note is wrong, it is…\". \
              Delete (delete: true) or rewrite one note by its title; Baaz's notes are changed only through this tool.",
             json!({"type": "object", "required": ["title"], "properties": {
@@ -72,7 +73,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "memory_read",
+            names::MEMORY_READ,
             "Read one memory note in full by its title (the titles are in the project's memory index you were given): its text, as every agent in this project shares it. Use this, never the memory folder's files. Without a title, lists the notes. Read-only.",
             json!({"type": "object", "properties": {
                 "title": {"type": "string", "description": "The note's title from the index. Omit to list the notes."},

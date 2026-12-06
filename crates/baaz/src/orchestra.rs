@@ -13,6 +13,7 @@
 //! * The database is read and written off the UI thread; this module hops
 //!   back to it to touch sessions.
 
+use mcp_bridge::names;
 use std::collections::HashMap;
 
 use baaz_core::tasks::{self as core, Budget, Code, Criterion, Effect, Proof, Refusal, Role, Status, Task};
@@ -68,23 +69,6 @@ fn push_unguarded(provider: ProviderId) -> Refusal {
         format!("{} has no mode here that asks before a push, as yours does: do this here, or ask the person to open it", provider.label()),
     )
 }
-
-/// The orchestration tools the harness answers (lead, then worker).
-pub const ORCHESTRA_TOOL_NAMES: [&str; 13] = [
-    "agents_available",
-    "delegate",
-    "task_status",
-    "task_send",
-    "task_stop",
-    "task_wait",
-    "task_land",
-    "session_list",
-    "session_send",
-    "session_watch",
-    "session_new",
-    "report",
-    "escalate",
-];
 
 /// What the app keeps of orchestration in memory: which live session is
 /// which task's worker (the database is the truth; this answers "is this
@@ -454,28 +438,28 @@ impl Harness {
     /// The service's hook for an orchestration tool.
     pub(crate) fn orchestra_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         match call.tool.as_str() {
-            "agents_available" => {
+            names::AGENTS_AVAILABLE => {
                 let answer = self.agents_available(cx);
                 call.answer(Ok(answer));
             }
-            "delegate" => self.delegate_call(call, cx),
-            "task_status" => self.task_status_call(call, cx),
-            "task_stop" => self.task_stop_call(call, cx),
-            "task_send" => self.task_send_call(call, cx),
-            "session_list" => {
+            names::DELEGATE => self.delegate_call(call, cx),
+            names::TASK_STATUS => self.task_status_call(call, cx),
+            names::TASK_STOP => self.task_stop_call(call, cx),
+            names::TASK_SEND => self.task_send_call(call, cx),
+            names::SESSION_LIST => {
                 let answer = self.session_list_answer(&call.session, &call.root, &call.params, cx);
                 call.answer(Ok(answer));
             }
-            "session_send" => match (text(&call.params, "session").or_else(|| text(&call.params, "sessionId")), text(&call.params, "text")) {
+            names::SESSION_SEND => match (text(&call.params, "session").or_else(|| text(&call.params, "sessionId")), text(&call.params, "text")) {
                 (Some(to), Some(words)) => self.session_send_call(call, to, words, cx),
                 _ => call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the session and the text")))),
             },
-            "session_watch" => self.session_watch_call(call, cx),
-            "session_new" => self.session_new_call(call, cx),
-            "task_wait" => self.task_wait_call(call, cx),
-            "task_land" => self.task_land_call(call, cx),
-            "report" => self.report_call(call, cx),
-            "escalate" => self.escalate_call(call, cx),
+            names::SESSION_WATCH => self.session_watch_call(call, cx),
+            names::SESSION_NEW => self.session_new_call(call, cx),
+            names::TASK_WAIT => self.task_wait_call(call, cx),
+            names::TASK_LAND => self.task_land_call(call, cx),
+            names::REPORT => self.report_call(call, cx),
+            names::ESCALATE => self.escalate_call(call, cx),
             other => call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("{other} is not built yet"))))),
         }
     }

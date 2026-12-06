@@ -44,22 +44,12 @@ fn engine_tag_carries_the_agent_api() {
 #[test]
 fn service_routes_every_tool_with_refusals_and_timeout() {
     let service = source("terminal/service.rs");
-    for tool in [
-        "browser_tabs",
-        "browser_navigate",
-        "browser_snapshot",
-        "browser_act",
-        "browser_read",
-        "browser_screenshot",
-        "browser_console",
-        "browser_network",
-        "browser_errors",
-        "browser_emulate",
-        "browser_ask",
-    ] {
-        assert!(service.contains(tool), "the service routes {tool}");
+    assert!(service.contains("let family = ToolFamily::of(&job.tool)") && service.contains("if family == Some(ToolFamily::Browser)"), "the bridge's family routes browser calls");
+    let dispatch = fn_body(&service, "browser_tool");
+    for tool in mcp_bridge::browser::BROWSER_TOOL_NAMES {
+        let arm = format!("names::{} =>", tool.to_ascii_uppercase());
+        assert!(dispatch.contains(&arm), "the service routes {tool}");
     }
-    assert!(service.contains("BROWSER_TOOL_NAMES"), "the tools are one named list");
     assert!(service.contains("RunningJob"), "running tools survive across drains");
     assert!(service.contains("browser_url_allowed"), "URLs are allow-listed");
     assert!(service.contains("the page did not answer"), "the timeout names itself");
@@ -88,7 +78,7 @@ fn agent_open_updates_the_saved_pane_state() {
     assert!(open.contains("show_browser_for_agent") && open.contains("ensure_agent_page"), "the open path shows the pane and builds the page");
 }
 
-/// The bridge lists its tools next to the seven terminal ones, and
+/// The bridge lists its tools next to the terminal ones, and
 /// the docs name the steering text.
 #[test]
 fn bridge_lists_the_tools_and_docs_steer() {

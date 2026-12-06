@@ -13,6 +13,7 @@
 //! command that would reach the wire is refused with a banner rather than
 //! quietly doing nothing.
 
+use mcp_bridge::names;
 use std::cell::RefCell;
 use aui_tokens::TextRole;
 use std::collections::{HashMap, HashSet};
@@ -63,7 +64,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         "Edit" | "MultiEdit" => "Edit this file".to_owned(),
         "Read" => "Read this file".to_owned(),
         "WebFetch" => "Fetch this URL".to_owned(),
-        "WebSearch" => "Search the web".to_owned(),
+        "WebSearch" => transcript_core::Verbs::WEB_SEARCH.present.to_owned(),
         "Permissions" => "Change permissions".to_owned(),
         tool if is_terminal_tool_name(tool) => "Run this command in the terminal".to_owned(),
         UNPROVEN_LAND => "Bring in work that did not pass its check".to_owned(),
@@ -85,30 +86,30 @@ fn tool_does(tool: &str) -> String {
     let (server, name) = transcript_core::approval::mcp_name(tool);
     if matches!(server, "baaz" | "") {
         let own = match name {
-            "browser_act" => "click or type on a web page",
-            "browser_run" => "run a script on a web page",
-            "browser_tabs" | "browser_navigate" => "open a web page",
-            "browser_fetch" => "fetch a web page",
-            "browser_emulate" => "show a web page at another size",
-            "browser_upload" => "upload a file to a web page",
-            "browser_ask" => "ask you on a web page",
-            "memory_save" | "memory_edit" => "change the project's memory",
-            "changes_revert" => "undo changes to files",
-            "changes_comment" => "comment on changes",
-            "changes_commit" => "commit its changes",
-            "skills_add" => "add a skill",
-            "delegate" => "start another agent",
-            "task_send" => "message an agent it started",
-            "task_stop" => "stop an agent it started",
-            "task_land" => "bring in an agent's work",
-            "session_send" => "message another session",
-            "session_watch" => "watch another session",
-            "session_new" => "open a new session",
-            "session_rename" => "rename this session",
-            "session_compact" => "shorten this session's history",
-            "session_archive" => "archive this session",
-            "session_continue_in" => "continue this session elsewhere",
-            "tool_run" | "tool_search" => "use one of Baaz's tools",
+            names::BROWSER_ACT => "click or type on a web page",
+            names::BROWSER_RUN => "run a script on a web page",
+            names::BROWSER_TABS | names::BROWSER_NAVIGATE => "open a web page",
+            names::BROWSER_FETCH => "fetch a web page",
+            names::BROWSER_EMULATE => "show a web page at another size",
+            names::BROWSER_UPLOAD => "upload a file to a web page",
+            names::BROWSER_ASK => "ask you on a web page",
+            names::MEMORY_SAVE | names::MEMORY_EDIT => "change the project's memory",
+            names::CHANGES_REVERT => "undo changes to files",
+            names::CHANGES_COMMENT => "comment on changes",
+            names::CHANGES_COMMIT => "commit its changes",
+            names::SKILLS_ADD => "add a skill",
+            names::DELEGATE => "start another agent",
+            names::TASK_SEND => "message an agent it started",
+            names::TASK_STOP => "stop an agent it started",
+            names::TASK_LAND => "bring in an agent's work",
+            names::SESSION_SEND => "message another session",
+            names::SESSION_WATCH => "watch another session",
+            names::SESSION_NEW => "open a new session",
+            names::SESSION_RENAME => "rename this session",
+            names::SESSION_COMPACT => "shorten this session's history",
+            names::SESSION_ARCHIVE => "archive this session",
+            names::SESSION_CONTINUE_IN => "continue this session elsewhere",
+            mcp_bridge::TOOL_RUN | mcp_bridge::TOOL_SEARCH => "use one of Baaz's tools",
             UNPROVEN_LAND => "use a worker's change",
             _ => "",
         };
@@ -125,17 +126,7 @@ fn tool_does(tool: &str) -> String {
 /// prefix. The approval title asks what the tool would do, so both
 /// spellings map to the terminal verb.
 fn is_terminal_tool_name(tool: &str) -> bool {
-    const TOOLS: [&str; 8] = [
-        "terminal_list",
-        "terminal_open",
-        "terminal_run",
-        "terminal_read",
-        "terminal_screen",
-        "terminal_send",
-        "terminal_close",
-        "terminal_stop",
-    ];
-    TOOLS.iter().any(|name| tool == *name || tool == format!("mcp__baaz__{name}"))
+    transcript_core::is_terminal_tool(tool.strip_prefix("mcp__baaz__").unwrap_or(tool))
 }
 
 /// The pending question for one approval card: what is asked, never which
@@ -3828,12 +3819,15 @@ mod tests {
         assert_eq!(approval_title(K::FileWrite, "Edit"), "Edit this file?");
         assert_eq!(approval_title(K::FileWrite, "MultiEdit"), "Edit this file?");
         assert_eq!(approval_title(K::Other, "WebFetch"), "Fetch this URL?");
+        assert_eq!(approval_title(K::Other, "WebSearch"), "Search the web?");
         assert_eq!(approval_title(K::Other, "Permissions"), "Change permissions?");
         assert_eq!(approval_title(K::Other, "mcp__docs__find_page"), "Use find page from docs?");
         assert_eq!(approval_title(K::Other, "baaz/browser_act"), "Click or type on a web page?");
         assert_eq!(approval_subtitle(K::Other, "mcp__baaz__task_land", "/ws/acme"), "The agent wants to bring in an agent's work in acme");
         assert_eq!(approval_title(K::Command, "mcp__baaz__terminal_run"), "Run this command in the terminal?");
         assert_eq!(approval_title(K::Command, "terminal_run"), "Run this command in the terminal?");
+        assert_eq!(approval_title(K::Command, "baaz__terminal_run"), "Run this command?");
+        assert_eq!(approval_title(K::Command, "mcp__other__terminal_run"), "Run this command?");
         assert_eq!(approval_title(K::Other, "session_send"), "Message another session?");
         let titles = HashMap::from([("s-2".to_owned(), "Tide times".to_owned())]);
         let shown = |tool: &str, command: &str, state: aui_protocol::ApprovalState| approval_shown(tool, command, &state, &titles);

@@ -1,4 +1,4 @@
-//! The terminal relay: Baaz's seven terminal tools as MCP, forwarded to
+//! The terminal relay: Baaz's terminal tools as MCP, forwarded to
 //! the app's unix socket.
 //!
 //! The relay owns no terminal state: each `tools/call` opens the socket,
@@ -13,6 +13,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::names;
 use serde_json::{Value, json};
 
 use crate::{ToolOutcome, ToolRegistry};
@@ -32,7 +33,7 @@ pub const MEMORY_UNAVAILABLE: &str = "Baaz isn't running; past sessions, memory 
 pub fn unavailable_for(tool: &str) -> &'static str {
     if tool.starts_with("browser_") {
         BROWSER_UNAVAILABLE
-    } else if tool.starts_with("session_") || tool.starts_with("memory_") || tool == "code_find" {
+    } else if tool.starts_with("session_") || tool.starts_with("memory_") || tool == names::CODE_FIND {
         MEMORY_UNAVAILABLE
     } else {
         UNAVAILABLE
@@ -50,16 +51,7 @@ pub const INSTRUCTIONS: &str = "Baaz's terminal tools drive the person's visible
     unavailable — say so and carry on without it.";
 
 /// The eight tools, in contract order (`docs/14-terminal.md` §4).
-pub const TOOL_NAMES: [&str; 8] = [
-    "terminal_list",
-    "terminal_open",
-    "terminal_run",
-    "terminal_read",
-    "terminal_screen",
-    "terminal_send",
-    "terminal_close",
-    "terminal_stop",
-];
+pub use crate::names::TOOL_NAMES;
 
 /// Where to forward calls: the socket path and the session id Baaz
 /// registered for this agent.
@@ -83,12 +75,12 @@ pub const TOKEN_ENV: &str = "BAAZ_BRIDGE_TOKEN";
 pub fn tool_defs() -> Vec<(String, String, Value)> {
     vec![
         (
-            "terminal_list".to_owned(),
+            names::TERMINAL_LIST.to_owned(),
             "List this project's terminal tabs: id, title, owner (user or agent), the session that opened it, whether it is yours (mine), busy state. Read-only.".to_owned(),
             json!({"type": "object", "properties": {}}),
         ),
         (
-            "terminal_open".to_owned(),
+            names::TERMINAL_OPEN.to_owned(),
             "Open a new agent-owned terminal tab. It belongs to the project and the person can see it. \
             `cwd` may name any directory the user could open themselves (same privilege as the user); \
             it defaults to the project root."
@@ -99,7 +91,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         (
-            "terminal_run".to_owned(),
+            names::TERMINAL_RUN.to_owned(),
             "Run a command in the terminal the person can watch. Use this when the user says \
             terminal, for long-running or interactive commands, or anything the user should watch; \
             use the shell tool for quick captured checks. `tab` is auto (the idle active tab, else \
@@ -116,7 +108,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         (
-            "terminal_read".to_owned(),
+            names::TERMINAL_READ.to_owned(),
             "Read a tab's output: a finished or running block, or what is new since a cursor. Read-only."
                 .to_owned(),
             json!({"type": "object", "required": ["tab"], "properties": {
@@ -127,14 +119,14 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         (
-            "terminal_screen".to_owned(),
+            names::TERMINAL_SCREEN.to_owned(),
             "The tab's visible grid as text, for prompts and TUIs. Read-only.".to_owned(),
             json!({"type": "object", "required": ["tab"], "properties": {
                 "tab": {"type": "string"},
             }}),
         ),
         (
-            "terminal_send".to_owned(),
+            names::TERMINAL_SEND.to_owned(),
             "Type into a tab: pasted text and/or named keys (answer prompts, interrupt with ctrl-c). \
             Tabs the person opened take only answers to a prompt of a command the agent ran there."
                 .to_owned(),
@@ -145,14 +137,14 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         (
-            "terminal_close".to_owned(),
+            names::TERMINAL_CLOSE.to_owned(),
             "Close an agent-opened tab. Refused for tabs the person opened.".to_owned(),
             json!({"type": "object", "required": ["tab"], "properties": {
                 "tab": {"type": "string"},
             }}),
         ),
         (
-            "terminal_stop".to_owned(),
+            names::TERMINAL_STOP.to_owned(),
             "Stop a job you started in a terminal tab (a dev server, a watcher): it is interrupted, \
             then terminated if it does not exit; the tab stays. Only your own tabs (terminal_list \
             marks them mine); refused for the person's and another session's. Use this, never pkill \
@@ -165,7 +157,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     ]
 }
 
-/// Register the seven tools, each forwarding to `target`.
+/// Register the terminal tools, each forwarding to `target`.
 pub fn register_terminal_tools(registry: &mut ToolRegistry, target: &TerminalTarget) {
     for (name, description, schema) in tool_defs() {
         let target = target.clone();

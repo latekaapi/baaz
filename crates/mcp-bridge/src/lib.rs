@@ -13,7 +13,9 @@ use std::io::{BufRead, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// The terminal relay: the seven tools as MCP, forwarded to Baaz's socket.
+pub use classes::names;
+
+/// The terminal relay: the terminal tools as MCP, forwarded to Baaz's socket.
 pub mod terminal;
 /// The browser relay: the browser tools as MCP, over the same socket.
 pub mod browser;
@@ -171,7 +173,7 @@ pub const TOOL_SEARCH: &str = "tool_search";
 pub const TOOL_RUN: &str = "tool_run";
 
 /// The tools a tool-search bridge always lists: what a person asks for most.
-pub const ALWAYS_ON_TOOL_NAMES: [&str; 5] = ["pane_show", "terminal_run", "session_search", "memory_save", "browser_navigate"];
+pub const ALWAYS_ON_TOOL_NAMES: [&str; 5] = [names::PANE_SHOW, names::TERMINAL_RUN, names::SESSION_SEARCH, names::MEMORY_SAVE, names::BROWSER_NAVIGATE];
 
 /// What a `tool_search` query answers at most.
 const TOOL_SEARCH_HITS: usize = 6;

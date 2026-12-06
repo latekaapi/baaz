@@ -5,6 +5,7 @@
 //! it opened (`session_new`, `delegate`); who calls is the bridge's
 //! session, never the agent's word.
 
+use crate::names;
 use serde_json::{Value, json};
 
 use crate::terminal::TerminalTarget;
@@ -18,7 +19,7 @@ pub const INSTRUCTIONS: &str = "This session's own commands are tools: when the 
     to change provider: session_continue_in asks the person to confirm Continue in….";
 
 /// The tools, in contract order.
-pub const OWN_SESSION_TOOL_NAMES: [&str; 4] = ["session_rename", "session_compact", "session_archive", "session_continue_in"];
+pub use crate::names::OWN_SESSION_TOOL_NAMES;
 
 /// One tool's advertisement: name, description, JSON Schema.
 pub fn tool_defs() -> Vec<(String, String, Value)> {
@@ -26,7 +27,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
     let session = json!({"type": "string", "description": "A session you opened (session_new, delegate); omit for this session."});
     vec![
         def(
-            "session_rename",
+            names::SESSION_RENAME,
             "Rename this session (Baaz's /name): \"rename this session to X\", \"call this chat X\". The sidebar shows the new name at once.",
             json!({"type": "object", "required": ["name"], "properties": {
                 "name": {"type": "string", "description": "The new name, a few words."},
@@ -34,7 +35,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "session_compact",
+            names::SESSION_COMPACT,
             "Compact this conversation (Baaz's /compact): the provider summarises it to free up context, and the session shows \
              \"Context compacted\". Use for \"compact this conversation\", \"free up context\". This session compacts when your \
              turn ends; end your turn after calling it.",
@@ -44,14 +45,14 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }}),
         ),
         def(
-            "session_archive",
+            names::SESSION_ARCHIVE,
             "Archive this session (Baaz's /archive): it leaves the sidebar, stays on disk and comes back from Settings › Archived \
              (the person also gets Undo). Use for \"archive this session\", \"I'm done with this chat\". This session is archived \
              when your turn ends.",
             json!({"type": "object", "properties": {"session": session.clone()}}),
         ),
         def(
-            "session_continue_in",
+            names::SESSION_CONTINUE_IN,
             "Move this conversation to another provider (Baaz's /continue, Continue in…): \"switch this session to Codex\", \
              \"continue this in Claude Code\". Opens the Continue in… confirm for the person; on Continue, a new session on that \
              provider picks up this one's context. Never open a fresh session or a worker for this.",
