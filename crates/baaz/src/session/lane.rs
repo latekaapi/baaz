@@ -6477,6 +6477,8 @@ mod tests {
         vc.update(|_, cx| rt.update(cx, |rt, _| rt.bind_sent_turn("optimistic-1", "user-1")));
         vc.run_until_parked();
         vc.update(|_, cx| assert_eq!(rt.read(cx).sent_items().iter().map(|item| item.turn_id.as_str()).collect::<Vec<_>>(), ["user-1"]));
+        let stored = crate::sent::load("codex", "binding");
+        assert_eq!(stored.iter().map(|item| item.turn_id.as_str()).collect::<Vec<_>>(), ["user-1"]);
         restore_state(state);
     }
 

@@ -762,6 +762,10 @@ fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("f4-chat-rekey");
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
+    let executor = vc.executor().clone();
+    baaz_core::db::set_wait_check(Some(Box::new(move || {
+        assert!(!executor.is_main_thread(), "the minted-id rename waited on the foreground executor");
+    })));
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.insert("req-1".into(), vec![("Page".into(), "https://a.test".into())]));
@@ -774,6 +778,9 @@ fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
             assert_eq!(harness.sidebar_pane.read(cx).reveal_unknown, Some(("thread-9".into(), 3)));
         });
     });
+    vc.run_until_parked();
+    baaz_core::db::set_wait_check(None);
+    crate::db::flush();
     restore_state(state);
 }
 
