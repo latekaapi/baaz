@@ -48,6 +48,9 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use crate::app::Harness;
 use crate::layout::RightKind;
 
+mod annotation;
+pub(crate) use annotation::annotation_bridge;
+
 pub(crate) mod adblock;
 pub(crate) use baaz_core::browser_prefs::agents;
 pub(crate) mod assistant;

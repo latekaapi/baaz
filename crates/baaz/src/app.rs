@@ -6200,6 +6200,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn annotator_bridge_accepts_hits_only_in_annotate_mode() {
+        use aui_webview::WebEvent;
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut page = crate::browser::annotation_bridge(Box::new(LinkPage { events: events.clone() }));
+        let hit = || WebEvent::Annotation(aui::workbench::Annotation::new(1, "p", "").pending(true));
+        events.borrow_mut().push(hit());
+        assert!(page.poll_events().is_empty(), "a pin arrived while Annotate was off");
+        events.borrow_mut().extend([hit(), WebEvent::GotFocus]);
+        page.set_annotate(true);
+        assert!(matches!(page.poll_events().as_slice(), [WebEvent::GotFocus]), "enabling Annotate must not admit an earlier hit");
+        events.borrow_mut().push(hit());
+        assert!(matches!(page.poll_events().as_slice(), [WebEvent::Annotation(_)]));
+        page.set_annotate(false);
+        events.borrow_mut().push(hit());
+        assert!(page.poll_events().is_empty());
+    }
+
     /// A scripted page the test keeps a handle on: every call reaches the
     /// shared fake, so the test can move it (a `pushState`) and read what
     /// Baaz asked of it (zoom, permission answers).

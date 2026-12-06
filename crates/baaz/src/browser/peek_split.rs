@@ -140,12 +140,12 @@ impl Harness {
             if !fake {
                 #[cfg(feature = "cef")]
                 if let Some(backend) = super::cef_backend(window, url, (255, 255, 255, 255), profile.as_deref()) {
-                    return WebviewState::new(backend, cx);
+                    return WebviewState::new(super::annotation_bridge(backend), cx);
                 }
             }
             let mut backend = FakeWebBackend::new();
             backend.navigate(url);
-            WebviewState::new(Box::new(backend), cx)
+            WebviewState::new(super::annotation_bridge(Box::new(backend)), cx)
         })
     }
 

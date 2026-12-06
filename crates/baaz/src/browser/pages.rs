@@ -49,7 +49,7 @@ impl Harness {
                 if backend.url().as_ref() != initial {
                     backend.navigate(initial);
                 }
-                WebviewState::new(Box::new(backend), cx)
+                WebviewState::new(annotation_bridge(Box::new(backend)), cx)
             } else {
                 // WebKit paints white before and beneath a page; paint the
                 // pane's own surface instead, so about:blank is not a white slab.
@@ -58,7 +58,7 @@ impl Harness {
                     [bg.r, bg.g, bg.b, bg.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
                 let rgba = (rgba[0], rgba[1], rgba[2], rgba[3]);
                 if let Some(backend) = cef_backend(&*window, initial, rgba, profile.as_deref()) {
-                    return WebviewState::new(backend, cx);
+                    return WebviewState::new(annotation_bridge(backend), cx);
                 }
                 match WryBackend::new_at_with_background(
                     &*window,
@@ -67,7 +67,7 @@ impl Harness {
                     (0.0, 0.0),
                     rgba,
                 ) {
-                    Ok(backend) => WebviewState::new(Box::new(backend), cx),
+                    Ok(backend) => WebviewState::new(annotation_bridge(Box::new(backend)), cx),
                     Err(error) => {
                         crate::baaz_log!(
                             "browser: no WKWebView ({error}); falling back to the scripted page"
@@ -76,7 +76,7 @@ impl Harness {
                         if backend.url().as_ref() != initial {
                             backend.navigate(initial);
                         }
-                        WebviewState::new(Box::new(backend), cx)
+                        WebviewState::new(annotation_bridge(Box::new(backend)), cx)
                     }
                 }
             }
@@ -182,7 +182,7 @@ impl Harness {
             if backend.url().as_ref() != initial {
                 backend.navigate(initial);
             }
-            WebviewState::new(Box::new(backend), cx)
+            WebviewState::new(annotation_bridge(Box::new(backend)), cx)
         });
         self.browser.update(cx, |browser, cx| browser.adopt_page_in(id, state.clone(), signins, cx));
         let key = self.browser_key(cx);
@@ -341,14 +341,14 @@ impl Harness {
                 for script in &scripts {
                     script.apply_to_fake(&mut backend);
                 }
-                WebviewState::new(Box::new(backend), cx)
+                WebviewState::new(annotation_bridge(Box::new(backend)), cx)
             } else {
                 let bg = gpui::Rgba::from(cx.aui().colors.surface_1);
                 let rgba =
                     [bg.r, bg.g, bg.b, bg.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
                 let rgba = (rgba[0], rgba[1], rgba[2], rgba[3]);
                 if let Some(backend) = cef_backend(&*window, initial, rgba, profile.as_deref()) {
-                    return WebviewState::new(backend, cx);
+                    return WebviewState::new(annotation_bridge(backend), cx);
                 }
                 match WryBackend::new_at_with_background(
                     &*window,
@@ -357,7 +357,7 @@ impl Harness {
                     (0.0, 0.0),
                     rgba,
                 ) {
-                    Ok(backend) => WebviewState::new(Box::new(backend), cx),
+                    Ok(backend) => WebviewState::new(annotation_bridge(Box::new(backend)), cx),
                     Err(error) => {
                         crate::baaz_log!(
                             "browser: no WKWebView ({error}); falling back to the scripted page"
@@ -366,7 +366,7 @@ impl Harness {
                         if backend.url().as_ref() != initial {
                             backend.navigate(initial);
                         }
-                        WebviewState::new(Box::new(backend), cx)
+                        WebviewState::new(annotation_bridge(Box::new(backend)), cx)
                     }
                 }
             }
@@ -514,7 +514,7 @@ impl BrowserView {
             for (url, foreground, backend) in popups {
                 let foreground = chrome::popup_foreground(foreground, opener, shown);
                 let Some(id) = chrome::place_popup_tab(&mut self.tabs, opener, &url, foreground) else { continue };
-                let page = cx.new(|cx| WebviewState::new(backend, cx));
+                let page = cx.new(|cx| WebviewState::new(annotation_bridge(backend), cx));
                 // The engine opened it in its opener's profile.
                 match self.page_signins.get(&opener).cloned() {
                     Some(signins) => self.adopt_page_in(id, page, signins, cx),
