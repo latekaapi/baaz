@@ -2062,11 +2062,12 @@ mod tests {
         let vc = cx.add_empty_window();
         let (view, tx) = open_lane_view(vc, "s-1");
         vc.update(|_, cx| {
-            // Three runtime tasks: the lane's one drain loop, plus the one-shot
+            // Four runtime tasks: the lane's one drain loop, plus the one-shot
             // `ListPending` the open pulls so a missed approval still
             // shows, plus the one-shot `ListModels` the open pulls so the
-            // menu lists what the child returns.
-            assert_eq!(view.read(cx).rt(cx).tasks.len(), 3, "the drain loop plus the open's two pulls");
+            // menu lists what the child returns, plus the stored-session
+            // read the open queues behind the database writer.
+            assert_eq!(view.read(cx).rt(cx).tasks.len(), 4, "the drain loop, the open's two pulls and its stored read");
             assert!(view.read(cx).rt(cx).provider_kind() != crate::providers::ProviderId::Muse);
         });
         submit_and_deliver(&view, &tx, vc, "hello");
