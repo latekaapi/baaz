@@ -184,7 +184,7 @@ impl Worker {
                 Err(error) => {
                     let error = error.to_string();
                     if self.failed.get(path) != Some(&error) {
-                        crate::baaz_log!("db: {} does not open ({error}); nothing is read or written", path.display());
+                        crate::baaz_log!("db: {} does not open ({error}); no database reads or writes", path.display());
                         crate::store::report(crate::store::StoreProblem::DatabaseUnavailable { error: error.clone() });
                         self.failed.insert(path.to_owned(), error);
                     }
@@ -268,6 +268,18 @@ pub fn queued_call<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Open
     submit(Box::new(move |worker| {
         let result = worker.opened(&path).map(work);
         let _ = answer.send(result);
+    }));
+    Reply(answered)
+}
+
+/// Keep file work in writer order even if its database cannot open.
+pub fn queued_call_with_optional_db<R: Send + 'static>(
+    path: PathBuf, work: impl FnOnce(Option<&mut Opened>) -> R + Send + 'static,
+) -> Reply<R> {
+    let (answer, answered) = mpsc::channel();
+    submit(Box::new(move |worker| {
+        let result = work(worker.opened(&path));
+        let _ = answer.send(Some(result));
     }));
     Reply(answered)
 }

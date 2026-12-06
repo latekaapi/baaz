@@ -1252,24 +1252,19 @@ impl SessionRuntime {
         } else {
             let (provider, session) = (self.provider_id.clone(), self.session_id.clone());
             let all_paths = created.clone();
-            let reply = crate::db::queued_call(crate::db::path(), move |db| {
+            let reply = crate::db::queued_call_with_optional_db(crate::db::path(), move |db| {
                 let mut item = item;
                 let mut failed = Vec::new();
-                let mut saved = Vec::new();
                 for (path, bytes) in writes {
                     if let Err(error) = crate::sent::write_picture(&path, &bytes.decoded()) {
                         crate::baaz_log!("sent: could not keep {}: {error}", path.display());
                         failed.push(path.to_string_lossy().into_owned());
-                    } else {
-                        saved.push(path);
                     }
                 }
                 clear_missing_paths(std::slice::from_mut(&mut item), &failed);
-                if let Err(error) = crate::db::attachments::append(&mut db.conn, &provider, &session, &item) {
-                    crate::baaz_log!("sent: could not record the turn's attachments: {error}");
-                    for path in saved {
-                        let _ = std::fs::remove_file(&path);
-                        failed.push(path.to_string_lossy().into_owned());
+                if let Some(db) = db {
+                    if let Err(error) = crate::db::attachments::append(&mut db.conn, &provider, &session, &item) {
+                        crate::baaz_log!("sent: could not record the turn's attachments: {error}");
                     }
                 }
                 failed

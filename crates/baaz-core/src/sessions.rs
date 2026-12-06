@@ -513,7 +513,7 @@ fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
 pub fn queue_rekey_session(provider: &str, old: &str, new: &str) -> crate::db::Reply<Vec<(std::path::PathBuf, std::path::PathBuf)>> {
     let state_dir = crate::store::support_dir();
     let (provider, old, new) = (provider.to_owned(), old.to_owned(), new.to_owned());
-    crate::db::queued_call(crate::db::path_in(&state_dir), move |db| {
+    crate::db::queued_call_with_optional_db(crate::db::path_in(&state_dir), move |db| {
         rekey_session_in(db, &state_dir, &provider, &old, &new)
     })
 }
@@ -525,7 +525,7 @@ pub fn rekey_session(provider: &str, old: &str, new: &str) -> Vec<(std::path::Pa
 }
 
 fn rekey_session_in(
-    db: &mut crate::db::Opened,
+    db: Option<&mut crate::db::Opened>,
     state_dir: &std::path::Path,
     provider: &str,
     old: &str,
@@ -533,50 +533,14 @@ fn rekey_session_in(
 ) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
     if old == new { return Vec::new(); }
     let (old_stem, new_stem) = (crate::sent::file_stem(old), crate::sent::file_stem(new));
-    // Link first so the original remains readable until the database has committed.
-    // A collision or failed link leaves the original file and its recorded path together.
-    let from_dir = state_dir.join("sent").join(&old_stem);
-    let to_dir = state_dir.join("sent").join(&new_stem);
-    let mut pictures = Vec::new();
-    if old_stem != new_stem && from_dir.is_dir() {
-        match std::fs::create_dir_all(&to_dir) {
-            Ok(()) => {
-                for entry in std::fs::read_dir(&from_dir).into_iter().flatten().flatten() {
-                    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                        continue;
-                    }
-                    let from = entry.path();
-                    let to = to_dir.join(entry.file_name());
-                    match std::fs::hard_link(&from, &to) {
-                        Ok(()) => pictures.push((from, to)),
-                        Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from.display()),
-                    }
-                }
-            }
-            Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from_dir.display()),
-        }
-    }
     let stored_provider;
     let provider = if provider.is_empty() {
-        stored_provider = crate::db::sessions::provider_of(&db.conn, old).ok().flatten().unwrap_or_default();
+        stored_provider = db.as_ref().and_then(|db| crate::db::sessions::provider_of(&db.conn, old).ok().flatten()).unwrap_or_default();
         &stored_provider
     } else {
         provider
     };
-    if let Err(error) = crate::db::sessions::rekey(&mut db.conn, provider, old, new, &pictures) {
-        crate::baaz_log!("db: could not move {old} to {new}: {error}");
-        for (_, to) in pictures.drain(..) {
-            let _ = std::fs::remove_file(to);
-        }
-    }
-    if !pictures.is_empty() {
-        for (from, _) in &pictures {
-            let _ = std::fs::remove_file(from);
-        }
-        if old_stem != new_stem {
-            let _ = std::fs::remove_dir(&from_dir);
-        }
-    }
+    let pictures = db.map(|db| rekey_session_rows(db, state_dir, provider, old, new, &old_stem, &new_stem)).unwrap_or_default();
     match crate::transcripts::with_store(state_dir, |conn| crate::transcripts::rekey(conn, provider, old, new)) {
         Ok(Ok(())) => {}
         Ok(Err(error)) | Err(error) => crate::baaz_log!("rekey: the transcript store keeps {old} ({error})"),
@@ -600,6 +564,56 @@ fn rekey_session_in(
     }
     crate::memory::forget_marks(state_dir, &[old.to_owned()]);
     remove_all(&running_files(state_dir, old));
+    pictures
+}
+
+/// Keep the original file readable until its row has moved. If the row
+/// cannot move, it keeps the original path and the extra link is removed.
+fn rekey_session_rows(
+    db: &mut crate::db::Opened,
+    state_dir: &std::path::Path,
+    provider: &str,
+    old: &str,
+    new: &str,
+    old_stem: &str,
+    new_stem: &str,
+) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    // A collision or failed link leaves the original file and its recorded path together.
+    let from_dir = state_dir.join("sent").join(old_stem);
+    let to_dir = state_dir.join("sent").join(new_stem);
+    let mut pictures = Vec::new();
+    if old_stem != new_stem && from_dir.is_dir() {
+        match std::fs::create_dir_all(&to_dir) {
+            Ok(()) => {
+                for entry in std::fs::read_dir(&from_dir).into_iter().flatten().flatten() {
+                    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                        continue;
+                    }
+                    let from = entry.path();
+                    let to = to_dir.join(entry.file_name());
+                    match std::fs::hard_link(&from, &to) {
+                        Ok(()) => pictures.push((from, to)),
+                        Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from.display()),
+                    }
+                }
+            }
+            Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from_dir.display()),
+        }
+    }
+    if let Err(error) = crate::db::sessions::rekey(&mut db.conn, provider, old, new, &pictures) {
+        crate::baaz_log!("db: could not move {old} to {new}: {error}");
+        for (_, to) in pictures.drain(..) {
+            let _ = std::fs::remove_file(to);
+        }
+    }
+    if !pictures.is_empty() {
+        for (from, _) in &pictures {
+            let _ = std::fs::remove_file(from);
+        }
+        if old_stem != new_stem {
+            let _ = std::fs::remove_dir(&from_dir);
+        }
+    }
     pictures
 }
 
