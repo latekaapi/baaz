@@ -1089,7 +1089,8 @@ impl ExternalApproval {
 ///   press, one command, then wait.
 #[derive(Clone, Debug, Default)]
 pub struct ExternalApprovalStore {
-    approvals: HashMap<String, ExternalApproval>,
+    approvals: HashMap<String, (u64, ExternalApproval)>,
+    next_arrival: u64,
     /// The ones their turn's end does not withdraw (a background
     /// sub-agent's).
     outliving: std::collections::HashSet<String>,
@@ -1103,20 +1104,20 @@ impl ExternalApprovalStore {
 
     /// Park a provider approval request on the surface.
     pub fn inject(&mut self, approval: ExternalApproval) {
-        self.approvals.insert(approval.id.clone(), approval);
+        self.next_arrival += 1;
+        self.approvals.insert(approval.id.clone(), (self.next_arrival, approval));
     }
 
     /// Look one up, for the card.
     pub fn get(&self, id: &str) -> Option<&ExternalApproval> {
-        self.approvals.get(id)
+        self.approvals.get(id).map(|(_, approval)| approval)
     }
 
-    /// The ones still waiting on the person, oldest first by id.
+    /// The unanswered requests, in the order the session received them.
     pub fn pending(&self) -> Vec<&ExternalApproval> {
-        let mut out: Vec<&ExternalApproval> =
-            self.approvals.values().filter(|a| a.is_pending()).collect();
-        out.sort_by(|a, b| a.id.cmp(&b.id));
-        out
+        let mut pending: Vec<_> = self.approvals.values().filter(|(_, approval)| approval.is_pending()).collect();
+        pending.sort_unstable_by_key(|(arrival, _)| *arrival);
+        pending.into_iter().map(|(_, approval)| approval).collect()
     }
 
     /// Record the press: returns the `(choice_id, stage_token)` the
@@ -1125,7 +1126,7 @@ impl ExternalApprovalStore {
     /// while one is in flight, or an unknown id, returns `None` and sends
     /// nothing twice.
     pub fn decide(&mut self, id: &str, choice: &str) -> Option<(String, Option<String>)> {
-        let approval = self.approvals.get_mut(id)?;
+        let (_, approval) = self.approvals.get_mut(id)?;
         if approval.decision_sent.is_some() {
             return None;
         }
@@ -1141,7 +1142,7 @@ impl ExternalApprovalStore {
         self.approvals.remove(id).is_some()
     }
 
-    /// Every id parked here, pressed or not, oldest first by id.
+    /// Every id parked here, pressed or not, in id order.
     pub fn ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.approvals.keys().cloned().collect();
         ids.sort();
@@ -1171,7 +1172,7 @@ impl ExternalApprovalStore {
     /// clear the in-flight mark so the press can be tried again. The card
     /// never settled — settling is the server's job alone.
     pub fn repark(&mut self, id: &str) {
-        if let Some(approval) = self.approvals.get_mut(id) {
+        if let Some((_, approval)) = self.approvals.get_mut(id) {
             approval.decision_sent = None;
         }
     }
@@ -1602,6 +1603,16 @@ mod tests {
             stage_token: None,
             decision_sent: None,
         }
+    }
+
+    #[test]
+    fn pending_approvals_follow_arrival_order() {
+        let mut store = ExternalApprovalStore::empty();
+        for id in ["appr-9", "appr-10"] {
+            store.inject(ExternalApproval { id: id.into(), ..sample() });
+        }
+        let pending: Vec<_> = store.pending().iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(pending, ["appr-9", "appr-10"]);
     }
 
     #[test]
