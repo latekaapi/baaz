@@ -50,6 +50,27 @@ fn replay(path: &Path) -> MuseFold {
     fold
 }
 
+#[test]
+fn refused_and_failed_terminal_calls_keep_their_outcomes() {
+    use aui_protocol::{Block, ToolBody, ToolStatus};
+    let fold = replay(&fixtures_dir().join("synthetic-refused-terminal.jsonl"));
+    let turn = fold.session("synthetic-terminal").unwrap().turn("t-syn-1").unwrap();
+    let mut calls = Vec::new();
+    for block in turn.blocks() {
+        match block {
+            Block::ToolGroup { calls: members, .. } => calls.extend(members.iter().cloned()),
+            _ => calls.extend(block.as_tool_call()),
+        }
+    }
+    assert_eq!(calls.len(), 2);
+    assert_eq!((calls[0].status, calls[1].status), (ToolStatus::Cancelled, ToolStatus::Error));
+    assert!(matches!(turn.blocks(), [Block::ToolCall { .. }, Block::ToolCall { .. }]), "the failed call breaks the group");
+    assert_eq!(calls[0].verb, "Denied");
+    assert_eq!(calls[0].body, ToolBody::None);
+    assert!(matches!(&calls[1].body, ToolBody::Shell { output_lines, exit_code: None, live: false }
+        if output_lines == &["The terminal tab is closed."]));
+}
+
 /// Each session's side state after replaying one capture.
 fn snapshot(fold: &MuseFold) -> serde_json::Value {
     let sessions: Vec<serde_json::Value> = fold

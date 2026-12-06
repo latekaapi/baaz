@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use transcript_core::builder::{approval_key, Stream};
-use transcript_core::{approval, wall_ms_since, TranscriptBuilder, Verbs};
+use transcript_core::{approval, wall_ms_since, ToolEvent, TranscriptBuilder, Verbs};
+use transcript_core::tool::{terminal_target, TerminalAnswer};
 
 use aui_protocol::{
     ActivityState, ApprovalBadges, ApprovalBodyKind, ApprovalChoice, ApprovalScope, ApprovalStage,
@@ -1655,15 +1656,9 @@ impl Folded {
                 }
             }
             msp::ItemKind::ToolCall => {
-                let tool = item.tool.clone().unwrap_or_default();
-                let (kind, verbs, target) = tool_shape(&tool, item.args.as_deref());
-                let (verb, target, status, body) =
-                    tool_presentation(&kind, verbs, target, item, terminal);
-                // The header chip comes from the summary already on the wire,
-                // beside `patchRef`. Never a body fetch: `fold.rs` never draws
-                // a body the wire did not send.
-                let diff_stat = diff_stat_for(item);
-                Block::ToolCall { id: item.item_id.clone(), kind, verb, target, status, duration_ms: item.duration_ms, body, diff_stat }
+                let (kind, verbs, target) = tool_shape(item.tool.as_deref().unwrap_or_default(), item.args.as_deref());
+                tool_presentation(kind, verbs, target, item, terminal)
+                    .duration(item.duration_ms).diff_stat(diff_stat_for(item)).block()
             }
             msp::ItemKind::UserShell => Block::ToolCall {
                 id: item.item_id.clone(),
@@ -2630,58 +2625,23 @@ fn tool_shape(tool: &str, args: Option<&str>) -> (ToolKind, Verbs, String) {
     }
 }
 
-/// A terminal tool call's card (D51): the command (plus the tab the result
-/// names) in the header, the run's output as the body, the exit code as
-/// the status. While the item is still open the card reads running with a
-/// live body; once terminal it reads ran. A result without an `output`
-/// field (list, open, send, close) renders the result text itself.
-fn terminal_presentation(
-    verbs: Verbs,
-    target: String,
-    item: &msp::Item,
-    terminal: bool,
-) -> (String, String, ToolStatus, ToolBody) {
+/// The bridge's terminal result and the wire's outcome describe different
+/// failures: a request can fail before there is a process exit code.
+fn terminal_presentation(verbs: Verbs, target: String, item: &msp::Item, terminal: bool) -> ToolEvent {
     let visible = mcp_said(item.visible_output.as_deref().unwrap_or(""));
-    let result: Option<serde_json::Map<String, Value>> =
-        serde_json::from_str(visible.trim()).ok().filter(|value: &Value| value.is_object()).map(
-            |value: Value| value.as_object().cloned().unwrap_or_default(),
-        );
-    let tab = result
-        .as_ref()
-        .and_then(|result| result.get("tab"))
-        .and_then(Value::as_str)
-        .filter(|tab| !tab.trim().is_empty());
-    let target = match tab {
-        Some(tab) if verbs == Verbs::TERMINAL && target.trim() != tab => format!("{target} · {tab}"),
-        _ => target,
+    let answer = TerminalAnswer::parse(visible).unwrap_or_default();
+    let target = if verbs == Verbs::TERMINAL { terminal_target(target, answer.tab.as_deref()) } else { target };
+    let output_lines = answer.output_lines.unwrap_or_else(|| {
+        pretty_json_object(visible).map_or_else(|| split_lines(visible), |pretty| split_lines(&pretty))
+    });
+    let exit_code = answer.exit_code.or(item.exit_code);
+    let status = match (terminal, tool_status(&item.status)) {
+        (false, _) => ToolStatus::Running,
+        (true, ToolStatus::Success) if exit_code.is_some_and(|code| code != 0) => ToolStatus::Error,
+        (true, status) => status,
     };
-    let output_lines = match result
-        .as_ref()
-        .and_then(|result| result.get("output"))
-        .and_then(Value::as_str)
-    {
-        Some(output) => split_lines(output),
-        None => match pretty_json_object(visible) {
-            Some(pretty) => pretty.lines().map(str::to_owned).collect(),
-            None => split_lines(visible),
-        },
-    };
-    let exit_code = result
-        .as_ref()
-        .and_then(|result| result.get("exit_code"))
-        .and_then(Value::as_i64)
-        .and_then(|code| i32::try_from(code).ok())
-        .or(item.exit_code);
-    let status = if !terminal {
-        ToolStatus::Running
-    } else {
-        match exit_code {
-            Some(0) | None => ToolStatus::Success,
-            Some(_) => ToolStatus::Error,
-        }
-    };
-    let body = ToolBody::Shell { output_lines, exit_code, live: !terminal };
-    (verbs.verb(status).to_owned(), target, status, body)
+    ToolEvent::new(&item.item_id, ToolKind::Shell, target, status).verbs(verbs)
+        .body(ToolBody::Shell { output_lines, exit_code, live: !terminal })
 }
 
 /// What a tool call's card shows: the structured shapes a raw
@@ -2705,12 +2665,12 @@ fn terminal_presentation(
 /// * everything else keeps the raw output, because a card with no body would
 ///   hide what the tool actually said.
 fn tool_presentation(
-    kind: &ToolKind,
+    kind: ToolKind,
     verbs: Verbs,
     target: String,
     item: &msp::Item,
     terminal: bool,
-) -> (String, String, ToolStatus, ToolBody) {
+) -> ToolEvent {
     if verbs == Verbs::TERMINAL || Verbs::is_terminal_other(verbs.past) {
         return terminal_presentation(verbs, target, item, terminal);
     }
@@ -2733,14 +2693,14 @@ fn tool_presentation(
                 exit_code,
                 live: !terminal || is_running_state(envelope.execution_state.as_deref()),
             };
-            return (verbs.verb(status).to_owned(), target, status, body);
+            return ToolEvent::new(&item.item_id, kind, target, status).verbs(verbs).body(body);
         }
     }
     let status = if visible.starts_with("tool denied:") { ToolStatus::Cancelled } else { tool_status(&item.status) };
     let lines = split_lines(visible);
-    let body = match kind {
+    let body = match &kind {
         ToolKind::Mcp { server, .. } if server != "muse" => ToolBody::Mcp {
-            params: mcp_params(kind, item.args.as_deref()),
+            params: mcp_params(&kind, item.args.as_deref()),
             result_json: pretty_json_object(visible).unwrap_or_else(|| visible.to_owned()),
         },
         ToolKind::Read => ToolBody::Read { lines: lines.len(), output_lines: lines },
@@ -2750,7 +2710,7 @@ fn tool_presentation(
         },
         _ => match pretty_json_object(visible) {
             Some(result_json) => {
-                ToolBody::Mcp { params: mcp_params(kind, item.args.as_deref()), result_json }
+                ToolBody::Mcp { params: mcp_params(&kind, item.args.as_deref()), result_json }
             }
             None => ToolBody::Shell {
                 output_lines: lines,
@@ -2759,7 +2719,7 @@ fn tool_presentation(
             },
         },
     };
-    (verbs.verb(status).to_owned(), target, status, body)
+    ToolEvent::new(&item.item_id, kind, target, status).verbs(verbs).body(body)
 }
 
 /// A shell result carried as one JSON object rather than as plain text: the
@@ -4016,7 +3976,8 @@ mod tests {
         let item = tool_item(tool, args, visible, if terminal { "completed" } else { "inProgress" });
         let (kind, verb, target) =
             tool_shape(&item.tool.clone().unwrap_or_default(), item.args.as_deref());
-        tool_presentation(&kind, verb, target, &item, terminal)
+        let call = tool_presentation(kind, verb, target, &item, terminal).block().as_tool_call().unwrap();
+        (call.verb, call.target, call.status, call.body)
     }
 
     #[test]

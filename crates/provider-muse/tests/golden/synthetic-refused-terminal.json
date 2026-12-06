@@ -17,47 +17,37 @@
           "id": "t-syn-1",
           "blocks": [
             {
-              "kind": "tool_group",
-              "calls": [
-                {
-                  "id": "i-syn-term-1",
-                  "tool_kind": {
-                    "kind": "shell"
-                  },
-                  "verb": "Ran in terminal",
-                  "target": "pnpm vitest run",
-                  "status": "success",
-                  "duration_ms": 412,
-                  "body": {
-                    "kind": "shell",
-                    "output_lines": [
-                      "tool failed: the person said no to this: command was refused"
-                    ],
-                    "exit_code": null,
-                    "live": false
-                  }
-                },
-                {
-                  "id": "i-terminal-failed",
-                  "tool_kind": {
-                    "kind": "shell"
-                  },
-                  "verb": "Ran in terminal",
-                  "target": "pnpm vitest run",
-                  "status": "success",
-                  "duration_ms": 412,
-                  "body": {
-                    "kind": "shell",
-                    "output_lines": [
-                      "The terminal tab is closed."
-                    ],
-                    "exit_code": null,
-                    "live": false
-                  }
-                }
-              ],
-              "summary": "Ran 2 commands",
-              "state": "done"
+              "kind": "tool_call",
+              "id": "i-syn-term-1",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Denied",
+              "target": "pnpm vitest run",
+              "status": "cancelled",
+              "duration_ms": 412,
+              "body": {
+                "kind": "none"
+              }
+            },
+            {
+              "kind": "tool_call",
+              "id": "i-terminal-failed",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Ran in terminal",
+              "target": "pnpm vitest run",
+              "status": "error",
+              "duration_ms": 412,
+              "body": {
+                "kind": "shell",
+                "output_lines": [
+                  "The terminal tab is closed."
+                ],
+                "exit_code": null,
+                "live": false
+              }
             }
           ],
           "meta": {
@@ -77,15 +67,15 @@
   },
   "steps": [
     "1:9ee05c9800221ed2",
-    "3:aeddc05ec152f46e",
-    "4:32c6d39786247c81",
-    "5:1f135a97d4dd1738"
+    "3:904f95a278e4b5e2",
+    "4:79dd6d7c29754d7b",
+    "5:aabed05e5f5e58da"
   ],
   "abandon": [
     "1:9ee05c9800221ed2",
     "2:9ee05c9800221ed2",
-    "3:82dfcaa86f00710b",
-    "4:b74c37cca17f14aa",
-    "5:1f135a97d4dd1738"
+    "3:2b6c2a1f5c731e07",
+    "4:3a2fca2afa594994",
+    "5:aabed05e5f5e58da"
   ]
 }
