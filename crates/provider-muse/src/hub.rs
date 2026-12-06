@@ -592,23 +592,13 @@ impl Core {
                     other => vec![other.clone()],
                 };
                 for target in targets {
-                    let deltas = routed.fold.apply(MuseEvent::Notification {
-                        method: method.clone(),
-                        params: params.clone(),
-                        cursor: cursor.clone(),
-                        session_id: target.clone(),
-                    });
-                    // `session/started` files its id inside `session`.
-                    let Some(session) = target.or_else(|| routed.fold.last_touched().map(str::to_owned)) else {
-                        continue;
+                    let event = MuseEvent::Notification {
+                        method: method.clone(), params: params.clone(), cursor: cursor.clone(), session_id: target,
                     };
-                    let mut out = Vec::new();
-                    if !deltas.is_empty() {
-                        out.push(ProviderEvent::Deltas { session_id: Some(session.clone()), deltas });
-                    }
                     let Routed { fold, tracker, .. } = &mut *routed;
-                    out.extend(tracker.after(fold, &session, &method, &params));
-                    route(&mut routed, &self.connection.0, &session, out, true);
+                    if let Some((session, out)) = tracker.fold_message(fold, &event, None) {
+                        route(&mut routed, &self.connection.0, &session, out, true);
+                    }
                 }
                 true
             }
@@ -624,18 +614,12 @@ impl Core {
                     Ok(tap) => tap,
                     Err(error) => Some(ProviderEvent::ConnectionLost { reason: error.to_string() }),
                 };
-                let session = params.get("sessionId").and_then(serde_json::Value::as_str).map(str::to_owned);
+                let event = MuseEvent::ServerRequest { id, method, params };
                 let mut routed = self.routed.lock().expect("routed mutex");
-                let deltas = routed.fold.apply(MuseEvent::ServerRequest { id, method, params });
-                let Some(session) = session else { return true };
-                let mut out = Vec::new();
-                if !deltas.is_empty() {
-                    out.push(ProviderEvent::Deltas { session_id: Some(session.clone()), deltas });
-                }
-                out.extend(tap);
                 let Routed { fold, tracker, .. } = &mut *routed;
-                out.extend(tracker.changed(fold, &session));
-                route(&mut routed, &self.connection.0, &session, out, true);
+                if let Some((session, out)) = tracker.fold_message(fold, &event, tap) {
+                    route(&mut routed, &self.connection.0, &session, out, true);
+                }
                 true
             }
         }

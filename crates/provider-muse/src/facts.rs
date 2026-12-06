@@ -40,6 +40,35 @@ impl FactTracker {
         self.sent.remove(session_id);
     }
 
+    /// Fold one session message and translate its movement in delivery order.
+    /// A live request may have a decision tap. Replay supplies none.
+    pub(crate) fn fold_message(
+        &mut self, fold: &mut MuseFold, event: &crate::client::MuseEvent, tap: Option<ProviderEvent>,
+    ) -> Option<(String, Vec<ProviderEvent>)> {
+        use crate::client::MuseEvent;
+
+        let deltas = fold.apply_message(event);
+        let (method, params, session) = match event {
+            MuseEvent::Notification { method, params, session_id, .. } => {
+                (method, params, session_id.as_deref().or_else(|| fold.last_touched())?)
+            }
+            MuseEvent::ServerRequest { method, params, .. } => (method, params, params.get("sessionId")?.as_str()?),
+            MuseEvent::Closed(_) => return None,
+        };
+        let session = session.to_owned();
+        let mut out = Vec::new();
+        if !deltas.is_empty() {
+            out.push(ProviderEvent::Deltas { session_id: Some(session.clone()), deltas });
+        }
+        out.extend(tap);
+        if matches!(event, MuseEvent::Notification { .. }) {
+            out.extend(self.after(fold, &session, method, params));
+        } else {
+            out.extend(self.changed(fold, &session));
+        }
+        Some((session, out))
+    }
+
     /// The events one folded notification implies, beyond its deltas:
     /// `method`/`params` are the notification's, already folded into `fold`.
     pub fn after(&mut self, fold: &mut MuseFold, session_id: &str, method: &str, params: &Value) -> Vec<ProviderEvent> {

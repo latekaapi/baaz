@@ -146,19 +146,7 @@ impl Folder {
 
     /// One raw transport event, folded.
     pub fn fold(&mut self, event: MuseEvent) -> Vec<ProviderEvent> {
-        let (method, params) = match &event {
-            MuseEvent::Notification { method, params, .. } => (method.clone(), params.clone()),
-            MuseEvent::ServerRequest { method, params, .. } => (method.clone(), params.clone()),
-            MuseEvent::Closed(_) => return Vec::new(),
-        };
-        let deltas = self.fold.apply(event);
-        let Some(session) = self.fold.last_touched().map(str::to_owned) else { return Vec::new() };
-        let mut out = Vec::new();
-        if !deltas.is_empty() {
-            out.push(ProviderEvent::Deltas { session_id: Some(session.clone()), deltas });
-        }
-        out.extend(self.tracker.after(&mut self.fold, &session, &method, &params));
-        out
+        self.tracker.fold_message(&mut self.fold, &event, None).map(|(_, events)| events).unwrap_or_default()
     }
 }
 

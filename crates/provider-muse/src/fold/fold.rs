@@ -239,9 +239,13 @@ impl MuseFold {
     /// create it, because `view/page` backfill and a resume can both deliver
     /// items before any `session/started`.
     pub fn apply(&mut self, event: MuseEvent) -> Vec<Delta> {
+        self.apply_message(&event)
+    }
+
+    pub(crate) fn apply_message(&mut self, event: &MuseEvent) -> Vec<Delta> {
         match event {
             MuseEvent::Notification { method, params, cursor, session_id } => {
-                self.notification(&method, &params, cursor, session_id)
+                self.notification(method, params, cursor.clone(), session_id.clone())
             }
             MuseEvent::ServerRequest { method, params, .. } => {
                 // A server request carries the same params as its sibling
@@ -253,7 +257,7 @@ impl MuseFold {
                     other => other,
                 };
                 let cursor = params.get("viewCursor").and_then(Value::as_str).map(str::to_owned);
-                self.notification(requested, &params, cursor, session_id)
+                self.notification(requested, params, cursor, session_id)
             }
             MuseEvent::Closed(_) => Vec::new(),
         }
