@@ -50,7 +50,7 @@ pub mod child_env;
 pub mod shell_guard;
 pub mod skill_switches;
 mod command;
-pub mod env_path;
+pub use provider_runtime::env_path;
 mod error;
 mod event;
 pub mod facts;
