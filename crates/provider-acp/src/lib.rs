@@ -72,7 +72,7 @@ pub struct AcpAdapter {
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
     shared: Arc<Mutex<Shared>>,
-    child: Mutex<Option<RunningChild>>,
+    child: Mutex<Option<Arc<RunningChild>>>,
     handshake: Mutex<Option<AgentHandshake>>,
     client: Mutex<Option<ConnectInfo>>,
     place: Mutex<Option<Place>>,
@@ -113,7 +113,7 @@ impl AcpAdapter {
 
     /// The child's pid, while one runs (tests).
     pub fn pid(&self) -> Option<u32> {
-        self.child.lock().ok()?.as_ref().map(RunningChild::pid)
+        self.child.lock().ok()?.as_deref().map(RunningChild::pid)
     }
 
     fn handshake(&self) -> Option<AgentHandshake> {
@@ -181,7 +181,7 @@ impl AcpAdapter {
         }
         caps::remember(&handshake);
         *self.handshake.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handshake.clone());
-        let old = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(running);
+        let old = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(Arc::new(running));
         // A dead child's pump already ended; hanging it up only reaps it.
         drop(old);
         Ok(handshake)
@@ -189,13 +189,13 @@ impl AcpAdapter {
 
     /// Whether the child is gone (it died, or was never started).
     fn child_lost(&self) -> bool {
-        self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().is_none_or(RunningChild::is_lost)
+        self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref().is_none_or(RunningChild::is_lost)
     }
 
     /// Run `f` on the live child.
     fn with_child<T>(&self, f: impl FnOnce(&RunningChild) -> T) -> Result<T, ProviderError> {
-        let child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match child.as_ref() {
+        let child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        match child.as_deref() {
             Some(running) if !running.is_lost() => Ok(f(running)),
             _ => Err(ProviderError::Unavailable { reason: "the agent is not running".into() }),
         }
@@ -569,7 +569,7 @@ impl ProviderAdapter for AcpAdapter {
         self.stderr.lines()
     }
 
-    fn shutdown(&mut self) {
+    fn shutdown(&self) {
         let child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(running) = child {
             running.shutdown();

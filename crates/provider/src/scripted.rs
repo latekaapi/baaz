@@ -276,7 +276,7 @@ impl ProviderAdapter for ScriptedProvider {
         self.inner.rx.clone()
     }
 
-    fn shutdown(&mut self) {
+    fn shutdown(&self) {
         self.inner.state.lock().expect("scripted mutex").shutdown = true;
     }
 }

@@ -85,7 +85,7 @@ pub struct ClaudeCodeAdapter {
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
     fold: Arc<Mutex<ClaudeFold>>,
-    child: Mutex<Option<RunningChild>>,
+    child: Mutex<Option<Arc<RunningChild>>>,
     /// The held session id, shared with the [`ControlHub`] so a refusal
     /// banner scopes to the right session even when the pump confirms it.
     session_id: Arc<Mutex<Option<String>>>,
@@ -723,6 +723,14 @@ impl ClaudeCodeAdapter {
         id
     }
 
+    fn write_session_line(&self, line: &str) -> Result<(), ProviderError> {
+        let writer = self.hub.current_writer().ok_or_else(|| ProviderError::Unavailable {
+            reason: "no session child is running".into(),
+        })?;
+        writer.write_line_within(line, provider::runtime::deadlines::CONTROL).map_err(|error|
+            ProviderError::Unavailable { reason: format!("the session child is unreachable: {error}") })
+    }
+
     /// Address one host→child control request: written when a child runs
     /// (recorded in test builds), and TRACKED from the send until the child's
     /// answer confirms or refuses it (see [`ControlHub`]). With no child
@@ -736,13 +744,17 @@ impl ClaudeCodeAdapter {
         #[cfg(test)]
         self.sent_control.lock().expect("sent control mutex").push(line.to_owned());
         let request_id = pending.request_id.clone();
-        self.hub.track(pending);
-        let delivered = match self.child.lock().expect("child mutex").as_mut() {
-            Some(running) => running.send_line(line).map_err(|error| ProviderError::Unavailable {
-                reason: format!("the session child is unreachable: {error}"),
-            }),
-            None => Ok(()),
+        let limit = if pending.kind == PendingControlKind::Interrupt {
+            provider::runtime::deadlines::INTERRUPT_WRITE
+        } else {
+            provider::runtime::deadlines::CONTROL
         };
+        self.hub.track(pending);
+        let delivered = self.hub.current_writer().map_or(Ok(()), |writer| {
+            writer.write_line_within(line, limit).map_err(|error| ProviderError::Unavailable {
+                reason: format!("the session child is unreachable: {error}"),
+            })
+        });
         if delivered.is_err() {
             self.hub.untrack(&request_id);
         }
@@ -1422,7 +1434,7 @@ impl ClaudeCodeAdapter {
             ),
             _ => ProviderError::Unavailable { reason: format!("could not spawn claude: {error}") },
         })?;
-        *child = Some(running);
+        *child = Some(Arc::new(running));
         // The guard drops here: `send_initialize` locks the child again to
         // write, and holding both would hang the open forever.
         drop(child);
@@ -1473,9 +1485,10 @@ impl ClaudeCodeAdapter {
     /// commands are dispatched off the UI thread.
     fn stop_turn(&self, session_id: &str) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
-        if !self.fold.lock().expect("fold mutex").has_live_turn() {
+        if !self.fold.lock().expect("fold mutex").turn_open() {
             return Ok(Ack::Accepted);
         }
+        let epoch = self.hub.child_epoch.load(std::sync::atomic::Ordering::SeqCst);
         let request_id = self.next_control_id();
         self.fold.lock().expect("fold mutex").note_stopping();
         let sent = self.send_control(
@@ -1486,7 +1499,7 @@ impl ClaudeCodeAdapter {
             let deadline = std::time::Instant::now() + self.interrupt_grace;
             while std::time::Instant::now() < deadline {
                 self.hub.drain_confirmations();
-                if !self.fold.lock().expect("fold mutex").has_live_turn() {
+                if !self.fold.lock().expect("fold mutex").turn_open() {
                     self.hub.untrack(&request_id);
                     return Ok(Ack::Accepted);
                 }
@@ -1494,17 +1507,19 @@ impl ClaudeCodeAdapter {
             }
         }
         self.hub.untrack(&request_id);
-        self.end_child_interrupted();
+        self.end_child_interrupted(epoch);
         Ok(Ack::Accepted)
     }
 
     /// Stop's fallback: hang the child up on purpose (its end of stream is
     /// not a loss), close the open turns as interrupted with no error card,
     /// and leave the session to `--resume` on the next send.
-    fn end_child_interrupted(&self) {
+    fn end_child_interrupted(&self, epoch: u64) {
         use std::sync::atomic::Ordering;
-        self.hub.retire_child(self.hub.child_epoch.load(Ordering::SeqCst));
-        if let Some(mut running) = self.child.lock().expect("child mutex").take() {
+        let mut slot = self.child.lock().expect("child mutex");
+        if self.hub.child_epoch.load(Ordering::SeqCst) != epoch { return; }
+        self.hub.retire_child(epoch);
+        if let Some(running) = slot.take() {
             running.shutdown();
         }
         self.hub.forget_pending();
@@ -1578,16 +1593,7 @@ impl ClaudeCodeAdapter {
         // "is it pending" check — the loser finds nothing and fails
         // cleanly instead of writing a second `control_response`.
         let claimed = self.claim_approval(approval, choice, feedback)?;
-        let delivered = match self.child.lock().expect("child mutex").as_mut() {
-            Some(running) => running.send_line(claimed.line()).map_err(|error| {
-                ProviderError::Unavailable {
-                    reason: format!("the session child is unreachable: {error}"),
-                }
-            }),
-            None => Err(ProviderError::Unavailable {
-                reason: "no session child is running".into(),
-            }),
-        };
+        let delivered = self.write_session_line(claimed.line());
         match delivered {
             Ok(()) => {
                 let deltas = self.fold.lock().expect("fold mutex").pressed(approval, choice);
@@ -1626,12 +1632,7 @@ impl ClaudeCodeAdapter {
             })?
         };
         if let Some(line) = step.line.as_deref() {
-            match self.child.lock().expect("child mutex").as_mut() {
-                Some(running) => running.send_line(line).map_err(|error| ProviderError::Unavailable {
-                    reason: format!("the session child is unreachable: {error}"),
-                })?,
-                None => return Err(ProviderError::Unavailable { reason: "no session child is running".into() }),
-            }
+            self.write_session_line(line)?;
         }
         if !step.deltas.is_empty() {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas: step.deltas });
@@ -1823,7 +1824,7 @@ impl ClaudeCodeAdapter {
         let running = self.spawn_child(&launch).map_err(|error| {
             ProviderError::Unavailable { reason: format!("could not respawn claude: {error}") }
         })?;
-        *self.child.lock().expect("child mutex") = Some(running);
+        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
         // A relaunched child restates the whole session, catalog included
         // — and its mode, which must land after the launched one.
         self.note_launch_mode(&launch);
@@ -1903,12 +1904,7 @@ impl ClaudeCodeAdapter {
         if drew_bubble {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas: bubble });
         }
-        let sent = match self.child.lock().expect("child mutex").as_mut() {
-            Some(running) => running.send_line(&line).map_err(|error| ProviderError::Unavailable {
-                reason: format!("the session child is unreachable: {error}"),
-            }),
-            None => Err(ProviderError::Unavailable { reason: "no session child is running".into() }),
-        };
+        let sent = self.write_session_line(&line);
         if let Err(error) = sent {
             let retracted = {
                 let mut fold = self.fold.lock().expect("fold mutex");
@@ -2161,20 +2157,22 @@ impl ProviderAdapter for ClaudeCodeAdapter {
     }
 
     fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
-        // Settle whatever the pump folded since the last command: a refusal
-        // the child already answered must roll back before this command
-        // reads the record — never one command later.
-        self.hub.drain_confirmations();
-        // A model switch the child confirmed since: Auto follows the model
-        // it actually runs, before this command reads the mode. A mode pick
-        // is the person's answer already — it supersedes the fallback, so
-        // no stale banner lands beside the mode they just chose.
-        if let Some(model) = self.hub.take_confirmed_model() {
-            if !matches!(command, Command::SelectApprovalMode { .. }) {
-                self.leave_auto_if_unsupported(&model);
+        if !matches!(command, Command::InterruptTurn { .. }) {
+            // Settle whatever the pump folded since the last command: a refusal
+            // the child already answered must roll back before this command
+            // reads the record — never one command later.
+            self.hub.drain_confirmations();
+            // A model switch the child confirmed since: Auto follows the model
+            // it actually runs, before this command reads the mode. A mode pick
+            // is the person's answer already — it supersedes the fallback, so
+            // no stale banner lands beside the mode they just chose.
+            if let Some(model) = self.hub.take_confirmed_model() {
+                if !matches!(command, Command::SelectApprovalMode { .. }) {
+                    self.leave_auto_if_unsupported(&model);
+                }
             }
+            self.ensure_read_only_layer();
         }
-        self.ensure_read_only_layer();
         match command {
             Command::OpenSession { request_id, workspace, model, mode, env, .. } => {
                 *self.session_env.lock().expect("session env mutex") = env;
@@ -2304,12 +2302,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 if !opened.is_empty() {
                     let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.clone()), deltas: opened });
                 }
-                match self.child.lock().expect("child mutex").as_mut() {
-                    Some(running) => running.send_line(&line).map_err(|error| ProviderError::Unavailable {
-                        reason: format!("the session child is unreachable: {error}"),
-                    })?,
-                    None => return Err(ProviderError::Unavailable { reason: "no session child is running".into() }),
-                }
+                self.write_session_line(&line)?;
                 Ok(Ack::Accepted)
             }
             Command::SelectModel { session_id, model, .. } => {
@@ -2511,12 +2504,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 let uuid = argv::line_uuid();
                 let line = argv::user_content_line(&text, &images, Some(&uuid));
                 self.fold.lock().expect("fold mutex").note_steer(&uuid);
-                let sent = match self.child.lock().expect("child mutex").as_mut() {
-                    Some(running) => running.send_line(&line).map_err(|error| ProviderError::Unavailable {
-                        reason: format!("the session child is unreachable: {error}"),
-                    }),
-                    None => Err(ProviderError::Unavailable { reason: "no session child is running".into() }),
-                };
+                let sent = self.write_session_line(&line);
                 if let Err(error) = sent {
                     self.fold.lock().expect("fold mutex").forget_line(&uuid);
                     return Err(error);
@@ -2714,7 +2702,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
         self.hub.stderr.lines()
     }
 
-    fn shutdown(&mut self) {
+    fn shutdown(&self) {
         // Poison-tolerant: the child is hung up even when a panic left the
         // lock poisoned (docs/81 B PM-3).
         let mut child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -6338,7 +6326,7 @@ mod tests {
             env: Vec::new(),
         };
         let child = crate::child::RunningChild::spawn_in_owner_home("/bin/sh", &launch, &adapter.hub).expect("sh runs");
-        *adapter.child.lock().expect("child mutex") = Some(child);
+        *adapter.child.lock().expect("child mutex") = Some(Arc::new(child));
         let pid = {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
@@ -6445,7 +6433,7 @@ mod tests {
             env: Vec::new(),
         };
         let cat = crate::child::RunningChild::spawn_in_owner_home("/bin/cat", &launch, &adapter.hub).expect("cat runs");
-        *adapter.child.lock().expect("child mutex") = Some(cat);
+        *adapter.child.lock().expect("child mutex") = Some(Arc::new(cat));
         let events = adapter.events();
         submit(&adapter).expect("cat takes the line");
         let first = events.recv_timeout(std::time::Duration::from_secs(5)).expect("the bubble");

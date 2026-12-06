@@ -76,7 +76,7 @@ pub struct Handshake {
 /// it from another crate. Sealing would narrow *who* can implement without
 /// stopping an implementor from misbehaving; the wrapper narrows *what any
 /// caller can reach*, which is the property that holds.
-pub trait ProviderAdapter: Send {
+pub trait ProviderAdapter: Send + Sync {
     /// Which agent this is.
     fn id(&self) -> ProviderId;
 
@@ -124,7 +124,7 @@ pub trait ProviderAdapter: Send {
     fn events(&self) -> Receiver<ProviderEvent>;
 
     /// Hang up. Idempotent; also runs on drop.
-    fn shutdown(&mut self);
+    fn shutdown(&self);
 
     /// The latest usage reading this adapter has observed, if any. A
     /// read-only peek at the fold — never a wire call, never a spend —
@@ -231,33 +231,65 @@ impl Provider {
     }
 }
 
+/// The out-of-band path captured when the app attaches a connected provider.
+/// Its only wire operation is an interrupt, which still passes the capability gate.
+struct InterruptHandle(std::sync::Arc<Provider>);
+
+impl InterruptHandle {
+    fn send(&self, request_id: String, session_id: String, turn: Option<String>, retract: bool) -> Result<Ack, ProviderError> {
+        self.0.send(Command::InterruptTurn { request_id, session_id, turn, retract })
+    }
+}
+
 /// A connected session shared by the app's background command workers.
-pub struct ProviderConnection(std::sync::Mutex<Provider>);
+pub struct ProviderConnection {
+    commands: std::sync::Mutex<std::sync::Arc<Provider>>,
+    interrupt: InterruptHandle,
+    closed: std::sync::atomic::AtomicBool,
+}
 
 impl ProviderConnection {
-    /// Attach an already connected provider.
+    /// Attach a connected provider and capture its interrupt path.
     pub fn new(provider: Provider) -> Self {
-        Self(std::sync::Mutex::new(provider))
+        let provider = std::sync::Arc::new(provider);
+        Self { commands: std::sync::Mutex::new(provider.clone()), interrupt: InterruptHandle(provider), closed: false.into() }
     }
 
-    /// Send a gated command on this lane.
+    /// Serialize ordinary commands. Stop only writes its protocol's interrupt.
     pub fn send(&self, command: Command) -> Result<Ack, ProviderError> {
-        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).send(command)
+        if let Command::InterruptTurn { request_id, session_id, turn, retract } = command {
+            self.check_open()?;
+            return self.interrupt.send(request_id, session_id, turn, retract);
+        }
+        let provider = self.commands.lock().unwrap_or_else(|p| p.into_inner());
+        self.check_open()?;
+        let result = provider.send(command);
+        // A revive may have been starting a replacement child as quit began.
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) { provider.inner.shutdown(); }
+        result
     }
 
-    /// The current child's stderr excerpt for a loss card.
+    fn check_open(&self) -> Result<(), ProviderError> {
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            Err(ProviderError::Unavailable { reason: "the provider connection has shut down".into() })
+        } else { Ok(()) }
+    }
+
+    /// A loss card can omit a busy lane's stderr excerpt.
     pub fn stderr_excerpt(&self) -> Vec<String> {
-        self.lock().ok().map(|provider| provider.stderr_tail()).unwrap_or_default()
+        self.commands.try_lock().map(|provider| provider.stderr_tail()).unwrap_or_default()
     }
 
-    /// Hang up this lane's provider.
+    /// Hang up the lane without taking its command lock.
     pub fn shutdown(&self) {
-        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).shutdown();
+        if !self.closed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            self.interrupt.0.inner.shutdown();
+        }
     }
 }
 
 impl std::ops::Deref for ProviderConnection {
-    type Target = std::sync::Mutex<Provider>;
+    type Target = std::sync::Mutex<std::sync::Arc<Provider>>;
 
-    fn deref(&self) -> &Self::Target { &self.0 }
+    fn deref(&self) -> &Self::Target { &self.commands }
 }

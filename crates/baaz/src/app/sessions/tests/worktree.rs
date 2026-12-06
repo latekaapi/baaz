@@ -50,7 +50,7 @@ pub(super) fn recording_factory_counting() -> (crate::providers::Registry, Seen,
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
             self.inner.events()
         }
-        fn shutdown(&mut self) {
+        fn shutdown(&self) {
             self.shutdowns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.inner.shutdown();
         }

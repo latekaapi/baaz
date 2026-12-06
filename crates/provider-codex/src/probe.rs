@@ -144,7 +144,7 @@ impl CodexProbe {
 /// handshake failure, or a per-method wait past `timeout`.
 pub fn probe_app_server(program: &str, timeout: Duration) -> Result<CodexProbe, String> {
     let (events, _dropped) = unbounded();
-    let mut child = RunningChild::spawn(
+    let child = RunningChild::spawn(
         program,
         &[],
         Arc::new(Mutex::new(CodexFold::new())),

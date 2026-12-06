@@ -45,11 +45,8 @@ use provider::{Ack, Command, ProviderError};
 /// [`provider::Provider::send`] is blocking, so the handle only ever travels onto the
 /// background executor (see [`ProviderCall`]).
 ///
-/// A mutex, not a bare `Arc`: the adapter trait is `Send` but not `Sync`
-/// (the muse transport holds its I/O join handles), so a bare `Arc` could
-/// not cross onto the executor. A session's commands therefore serialize on
-/// this lock; each provider lane holds its own provider, so sessions never
-/// wait on each other.
+/// The connection serializes ordinary commands. Interrupt and hang-up can
+/// reach the attached child while a command is still awaiting its reply.
 pub type SharedProvider = Arc<provider::ProviderConnection>;
 
 /// The background-call-then-update shape, for any entity that keeps its

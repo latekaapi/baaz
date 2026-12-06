@@ -381,7 +381,8 @@ impl Inner {
 
     fn request_value(&self, method: &str, params: Option<Value>) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let waiter = self.requests.insert(id, REQUEST_TIMEOUT).map_err(|_| MuseError::Closed)?;
+        let timeout = if method == "turn/interrupt" { provider_runtime::deadlines::INTERRUPT_REPLY } else { REQUEST_TIMEOUT };
+        let waiter = self.requests.insert(id, timeout).map_err(|_| MuseError::Closed)?;
         let line = request_line(id, method, params.as_ref());
         if self.write_line(line, Some(id)).is_err() {
             self.requests.forget(&id);

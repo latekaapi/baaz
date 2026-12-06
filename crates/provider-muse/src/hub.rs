@@ -1304,7 +1304,7 @@ impl ProviderAdapter for MuseLane {
 
     /// Stop following: the session is unbound and may be evicted. The
     /// shared child stays — other sessions ride it.
-    fn shutdown(&mut self) {
+    fn shutdown(&self) {
         if let Some(session) = self.session.lock().expect("session mutex").take() {
             self.core.unbind(&session, &self.tx);
         }

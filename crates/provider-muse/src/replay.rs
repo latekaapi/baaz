@@ -249,7 +249,7 @@ impl ProviderAdapter for ReadOnly {
         self.rx.clone()
     }
 
-    fn shutdown(&mut self) {}
+    fn shutdown(&self) {}
 }
 
 #[cfg(test)]

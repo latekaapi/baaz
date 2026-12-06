@@ -83,7 +83,7 @@ pub struct CodexAdapter {
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
     fold: Arc<Mutex<CodexFold>>,
-    child: Mutex<Option<RunningChild>>,
+    child: Mutex<Option<Arc<RunningChild>>>,
     session_id: Mutex<Option<String>>,
     thread_id: Mutex<Option<String>>,
     model: Mutex<Option<String>>,
@@ -562,7 +562,7 @@ impl CodexAdapter {
         // handing over the child, so the usage card has a reading from
         // the first frame rather than waiting on the first push.
         self.refresh_rate_limits(&running);
-        *self.child.lock().expect("child mutex") = Some(running);
+        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
         Ok(Ack::Session { session_id, title: None })
     }
 
@@ -596,11 +596,10 @@ impl CodexAdapter {
         });
     }
 
-    fn with_child<T>(&self, f: impl FnOnce(&RunningChild) -> T) -> Result<T, ProviderError> {
-        self.require_child()?;
-        let child = self.child.lock().expect("child mutex");
-        let running = child.as_ref().expect("checked present above");
-        Ok(f(running))
+    fn running(&self) -> Result<Arc<RunningChild>, ProviderError> {
+        self.child.lock().expect("child mutex").clone().ok_or_else(|| ProviderError::Unavailable {
+            reason: "no session child is running".into(),
+        })
     }
 
     /// Walk every `model/list` page over `running`: `includeHidden` on page
@@ -632,7 +631,7 @@ impl CodexAdapter {
             *self.model_defaults.lock().expect("defaults mutex") = Some(defaults);
             return Ok(found);
         }
-        let rows = self.with_child(Self::fetch_catalog)?.unwrap_or_default();
+        let rows = Self::fetch_catalog(self.running()?.as_ref()).unwrap_or_default();
         let defaults = Self::defaults_of(&rows);
         let found = defaults.get(model).cloned().flatten();
         self.remember_defaults(defaults);
@@ -676,7 +675,7 @@ impl CodexAdapter {
     /// paged catalog is finished by the next synchronous read.
     fn settle_effort_later(&self, session_id: &str, model: &str, level: String) {
         let first = child::model_list_request(0, None);
-        let answer = self.with_child(|running| running.request_detached("model/list", first["params"].clone()));
+        let answer = self.running().map(|running| running.request_detached("model/list", first["params"].clone()));
         let Ok(Ok(answer)) = answer else {
             // The child is gone or unwritable: the next read reports that.
             *self.sent_effort.lock().expect("effort mutex") = Some(level);
@@ -841,7 +840,7 @@ impl CodexAdapter {
         // same way an open does, best-effort.
         self.refresh_rate_limits(&running);
 
-        *self.child.lock().expect("child mutex") = Some(running);
+        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
         // The level the thread runs at, which an earlier session's pick may
         // have left above or below the model's default: it stands until a
         // turn changes it, so the chip reads it and a Default turn resets
@@ -926,7 +925,7 @@ impl CodexAdapter {
         }
         // The dead child goes first: its pump already settled what it
         // asked, and its retirement keeps a late end of stream quiet.
-        if let Some(mut dead) = self.child.lock().expect("child mutex").take() {
+        if let Some(dead) = self.child.lock().expect("child mutex").take() {
             dead.shutdown();
         }
         self.revive_owed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -950,7 +949,7 @@ impl CodexAdapter {
         // A new child knows no catalog yet: a Default reset reads it again.
         *self.model_defaults.lock().expect("defaults mutex") = None;
         self.refresh_rate_limits(&running);
-        *self.child.lock().expect("child mutex") = Some(running);
+        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
         self.revive_owed.store(false, std::sync::atomic::Ordering::SeqCst);
         let _ = self.tx.send(ProviderEvent::ConnectionRestored);
         Ok(true)
@@ -976,7 +975,7 @@ impl CodexAdapter {
     fn remode_thread(&self, thread_id: &str) -> Result<(), ProviderError> {
         let Some(mode) = *self.pending_turn_mode.lock().expect("mode mutex") else { return Ok(()) };
         let roots = self.git_roots.lock().expect("git roots mutex").clone();
-        self.with_child(|running| {
+        self.running().map(|running| {
             let mut frame = child::thread_settings_update_request(running.next_request_id(), thread_id, mode);
             worktree_git::with_writable_roots(&mut frame, &roots);
             running.send_frame(frame)
@@ -1027,7 +1026,7 @@ impl CodexAdapter {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
             return self.submit_text(session_id, &words, &[], None, None);
         };
-        self.with_child(|running| running.send_frame(turn_steer_request(running.next_request_id(), &thread_id, &turn, &words)))?.map_err(Self::unavailable)?;
+        self.running().map(|running| running.send_frame(turn_steer_request(running.next_request_id(), &thread_id, &turn, &words)))?.map_err(Self::unavailable)?;
         let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
         Ok(Ack::Accepted)
     }
@@ -1069,7 +1068,7 @@ impl CodexAdapter {
         let roots = self.git_roots.lock().expect("git roots mutex").clone();
         let cwd = self.pending_turn_cwd.lock().expect("cwd mutex").clone();
         let turn = self
-            .with_child(|running| {
+            .running().map(|running| {
                 let mut frame = turn_start_request(
                     running.next_request_id(),
                     &thread_id,
@@ -1433,7 +1432,7 @@ impl ProviderAdapter for CodexAdapter {
                 if self.fold.lock().expect("fold mutex").turn_running() {
                     return Err(ProviderError::Rejected { reason: "a turn is running; compact when it finishes".into() });
                 }
-                self.with_child(|running| running.send_frame(thread_compact_request(running.next_request_id(), &thread_id)))?
+                self.running().map(|running| running.send_frame(thread_compact_request(running.next_request_id(), &thread_id)))?
                     .map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
             }
@@ -1454,7 +1453,7 @@ impl ProviderAdapter for CodexAdapter {
                 if objective.is_some() && !paused && !self.fold.lock().expect("fold mutex").turn_running() {
                     self.remode_thread(&thread_id)?;
                 }
-                self.with_child(|running| {
+                self.running().map(|running| {
                     let id = running.next_request_id();
                     running.send_frame(match &objective {
                         Some(objective) => thread_goal_set_request(id, &thread_id, objective, paused),
@@ -1502,7 +1501,7 @@ impl ProviderAdapter for CodexAdapter {
                 self.check_session(&session_id)?;
                 let (text, images) = Self::split_parts(&parts);
                 let (thread_id, _) = self.thread_and_model()?;
-                self.with_child(|running| {
+                self.running().map(|running| {
                     let mut frame = turn_steer_request(running.next_request_id(), &thread_id, &expected_turn, &text);
                     child::with_images(&mut frame, &images);
                     running.send_frame(frame)
@@ -1523,7 +1522,7 @@ impl ProviderAdapter for CodexAdapter {
                         reason: "no running turn was ever observed; nothing to stop".into(),
                     });
                 };
-                self.with_child(|running| {
+                self.running().map(|running| {
                     running.send_frame(turn_interrupt_request(
                         running.next_request_id(),
                         &thread_id,
@@ -1545,8 +1544,7 @@ impl ProviderAdapter for CodexAdapter {
                             .flatten()
                     })
                     .unwrap_or_default();
-                let rows = self
-                    .with_child(Self::fetch_catalog)?
+                let rows = Self::fetch_catalog(self.running()?.as_ref())
                     .map_err(Self::unavailable)?;
                 self.remember_defaults(Self::defaults_of(&rows));
                 // Human labels ride `label`; the wire id stays in `id`.
@@ -1583,7 +1581,7 @@ impl ProviderAdapter for CodexAdapter {
                 // The lane the request arrived on decides which answer
                 // shape is legal; the kind-tagged answer then routes to
                 // the per-kind writer, which refuses a mismatched pairing.
-                let kind = self.with_child(|running| running.approval_kind(&approval))?;
+                let kind = self.running().map(|running| running.approval_kind(&approval))?;
                 let Some(kind) = kind else {
                     return Err(ProviderError::unknown_approval(&approval, "it may have resolved"));
                 };
@@ -1595,7 +1593,7 @@ impl ProviderAdapter for CodexAdapter {
                 // Taken back if the answer never reached the child.
                 self.fold.lock().expect("fold mutex").record_decision(&approval, &choice);
                 let answered = self
-                    .with_child(|running| running.answer_approval(&approval, &answer))
+                    .running().map(|running| running.answer_approval(&approval, &answer))
                     .and_then(|answered| {
                         answered.map_err(|error| ProviderError::Unavailable {
                             reason: format!("the session child is unreachable: {error}"),
@@ -1617,7 +1615,7 @@ impl ProviderAdapter for CodexAdapter {
             }
             Command::ListPending { session_id } => {
                 self.check_session(&session_id)?;
-                let (approvals, questions) = self.with_child(|running| {
+                let (approvals, questions) = self.running().map(|running| {
                     (running.pending_approvals(), running.pending_questions())
                 })?;
                 let asked = self.fold.lock().expect("fold mutex").pending_asks();
@@ -1720,7 +1718,7 @@ impl ProviderAdapter for CodexAdapter {
         self.stderr.lines()
     }
 
-    fn shutdown(&mut self) {
+    fn shutdown(&self) {
         // Poison-tolerant: the child is hung up even when a panic left the
         // lock poisoned (docs/81 B PM-3).
         let mut child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -754,7 +754,7 @@ mod tests {
             rx
         }
 
-        fn shutdown(&mut self) {}
+        fn shutdown(&self) {}
     }
 
     #[test]
@@ -837,7 +837,7 @@ mod tests {
                 rx
             }
 
-            fn shutdown(&mut self) {}
+            fn shutdown(&self) {}
         }
         let mut store = ProviderSessionStore::new();
         upsert_open(&mut store, &mut Overrides::new(), "codex", "s-old", None, None, None);

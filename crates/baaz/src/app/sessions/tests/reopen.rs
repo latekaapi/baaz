@@ -589,7 +589,7 @@ fn muse_resume_factory(
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
             self.rx.clone()
         }
-        fn shutdown(&mut self) {}
+        fn shutdown(&self) {}
     }
     let commands = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let factory_commands = commands.clone();

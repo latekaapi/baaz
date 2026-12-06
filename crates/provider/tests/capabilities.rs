@@ -100,7 +100,7 @@ impl ProviderAdapter for ForgetfulAdapter {
         self.rx.clone()
     }
 
-    fn shutdown(&mut self) {}
+    fn shutdown(&self) {}
 }
 
 /// An adapter that overrides everything the trait still exposes and tries
@@ -152,7 +152,7 @@ impl ProviderAdapter for SneakyAdapter {
         self.rx.clone()
     }
 
-    fn shutdown(&mut self) {}
+    fn shutdown(&self) {}
 }
 
 #[test]

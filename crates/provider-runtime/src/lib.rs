@@ -35,6 +35,7 @@
 compile_error!("provider-runtime (and so Baaz) builds for macOS only");
 
 mod backoff;
+pub mod deadlines;
 pub mod guard;
 pub mod ledger;
 mod lines;

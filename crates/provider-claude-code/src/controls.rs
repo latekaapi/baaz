@@ -346,7 +346,7 @@ impl ControlHub {
 
     /// The current child's writer, when one is attached. A retired
     /// child's writer is never handed out.
-    fn current_writer(&self) -> Option<StdinWriter> {
+    pub(crate) fn current_writer(&self) -> Option<StdinWriter> {
         match &*self.stdin.lock().expect("stdin mutex") {
             Some((epoch, stdin)) if *epoch == self.child_epoch.load(Ordering::SeqCst) => Some(stdin.clone()),
             _ => None,

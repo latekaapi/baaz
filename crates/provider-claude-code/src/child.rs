@@ -118,10 +118,6 @@ pub(crate) fn spawn_pump(
 /// ends the tools and MCP servers it started too.
 pub struct RunningChild {
     child: ChildProcess,
-    /// The single writer of the child's stdin, shared with the hub
-    /// ([`ControlHub::attach_stdin`]), which queues the Read-only MCP
-    /// refresh from the pump.
-    stdin: StdinWriter,
     /// The hub and this child's epoch on it: a deliberate hang-up retires
     /// the epoch so the pump's end of stream reads as expected, not lost.
     hub: std::sync::Arc<ControlHub>,
@@ -220,27 +216,21 @@ impl RunningChild {
         let stderr = hub.stderr.clone();
         let epoch = hub.begin_child();
         let stdin = stdin_writer(stdin, hub, epoch)?;
-        hub.attach_stdin(epoch, stdin.clone());
+        hub.attach_stdin(epoch, stdin);
         // Detached, never joined: the pump ends when stdout closes.
         spawn_pump(stdout, hub, epoch, Some(stderr))?;
-        Ok(Self { child, stdin, hub: std::sync::Arc::clone(hub), epoch })
-    }
-
-    /// Write one NDJSON turn to the child's stdin, through its writer
-    /// thread, waiting for the write.
-    pub fn send_line(&mut self, line: &str) -> std::io::Result<()> {
-        self.stdin.write_line(line)
+        Ok(Self { child, hub: std::sync::Arc::clone(hub), epoch })
     }
 
     /// Whether the child process has exited (observed without reaping:
     /// its pid stays reserved for the hang-up's group signal).
-    pub fn has_exited(&mut self) -> bool {
+    pub fn has_exited(&self) -> bool {
         self.child.has_exited()
     }
 
     /// Hang up: the whole process group, SIGTERM then SIGKILL after
     /// [`TERM_GRACE`]. Idempotent; also runs on drop.
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&self) {
         // Deliberate: the pump's end of stream that follows is expected.
         self.hub.retire_child(self.epoch);
         // The hub's handle keeps the writer thread (and the pipe) alive:

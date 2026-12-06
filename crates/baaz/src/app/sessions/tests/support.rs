@@ -89,7 +89,7 @@ pub(super) fn resumable_factory() -> crate::providers::Registry {
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
             self.rx.clone()
         }
-        fn shutdown(&mut self) {}
+        fn shutdown(&self) {}
     }
     crate::providers::Registry::test(|_: ProviderId| {
         let (_, rx) = crossbeam_channel::unbounded::<provider::ProviderEvent>();
@@ -269,7 +269,7 @@ pub(super) fn parking_factory() -> crate::providers::Registry {
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
             self.rx.clone()
         }
-        fn shutdown(&mut self) {}
+        fn shutdown(&self) {}
     }
     let next = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(1));
     crate::providers::Registry::test(move |_: ProviderId| {
@@ -618,7 +618,7 @@ pub(super) fn recording_resumable_factory_replying(
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
             self.rx.clone()
         }
-        fn shutdown(&mut self) {}
+        fn shutdown(&self) {}
     }
     let commands = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let factory_commands = commands.clone();
@@ -748,7 +748,7 @@ impl provider::ProviderAdapter for Y2b2Adapter {
     fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
         self.rx.clone()
     }
-    fn shutdown(&mut self) {
+    fn shutdown(&self) {
         // Recorded once per child: hanging up is idempotent by
         // contract ([`SessionRuntime::shutdown_lane`], and a dropped view
         // hangs up again), so a re-hangup on drop must not read as a

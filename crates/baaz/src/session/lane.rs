@@ -71,7 +71,7 @@ pub(super) struct OpeningLane {
 }
 
 /// What a provider-lane view holds beyond the shared view state: the gated
-/// provider, behind an `Arc<Mutex<..>>` so background sends can share it
+/// provider, shared with background sends through its connection
 /// without moving it out of the view.
 pub(super) struct ProviderLane {
     provider: SharedProvider,
@@ -284,38 +284,11 @@ impl SessionRuntime {
     /// the runtime does the same through [`Drop`]. Dropping a view never
     /// does.
     ///
-    /// Never waits on the UI thread for a command in flight on the lane
-    /// (docs/81 A F12): when one holds the lane's mutex — a revive, a
-    /// resume, a catalog pull on a hung child — the hang-up waits for it on
-    /// a thread of its own. Quit, which must not leave before the child is
-    /// gone, waits instead ([`Self::shutdown_lane_and_wait`]).
+    /// The connected lane can hang up while a background command is in flight.
     pub(crate) fn shutdown_lane(&mut self) {
-        let Lane::Provider(lane) = &self.lane else { return };
-        match lane.provider.try_lock() {
-            Ok(mut provider) => provider.shutdown(),
-            // A poisoned lock still hangs the child up (docs/81 B PM-3).
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().shutdown(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                let provider = lane.provider.clone();
-                let spawned = std::thread::Builder::new().name("lane-hangup".into()).spawn(move || {
-                    provider.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).shutdown();
-                });
-                if let Err(error) = spawned {
-                    crate::baaz_log!("lane hang-up: no thread to wait on the busy lane ({error}); waiting here");
-                    lane.provider.shutdown();
-                }
-            }
-        }
+        if let Some(lane) = self.lane_provider() { lane.shutdown(); }
     }
 
-    /// [`Self::shutdown_lane`] for quit: hang up now, waiting for a command
-    /// in flight if one holds the lane, so the app never exits ahead of
-    /// its child.
-    pub(crate) fn shutdown_lane_and_wait(&mut self) {
-        if let Lane::Provider(lane) = &self.lane {
-            lane.provider.shutdown();
-        }
-    }
 }
 
 /// What joins a provider turn's id to the number of a later part a
@@ -1052,14 +1025,7 @@ impl SessionRuntime {
     /// and released when `send` returns — never across an await on the UI
     /// thread.
     ///
-    /// An `InterruptTurn` is never stuck behind a long in-flight send:
-    /// neither adapter's `SubmitInput` spans the turn. Claude Code's
-    /// `submit_text` writes one stdin line and returns the submission
-    /// handle (`crates/provider-claude-code/src/lib.rs`), and Codex's
-    /// `submit_text` sends one `turn/start` frame and waits only for its
-    /// `turn_id` (`crates/provider-codex/src/lib.rs`) — both millisecond
-    /// RPCs, after which the turn streams back as events. The mutex hold is
-    /// that RPC, so a stop press waits behind at most one short send.
+    /// The lane keeps an independent path for Stop and hang-up.
     pub(crate) fn lane_provider(&self) -> Option<SharedProvider> {
         match &self.lane {
             Lane::Provider(lane) => Some(lane.provider.clone()),
@@ -3145,7 +3111,7 @@ mod tests {
             self.inner.state.lock().expect("recording mutex").usage.clone()
         }
 
-        fn shutdown(&mut self) {}
+        fn shutdown(&self) {}
     }
 
     /// Forward what the recording double emitted onto the lane channel, the

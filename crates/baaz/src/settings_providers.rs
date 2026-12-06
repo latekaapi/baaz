@@ -331,7 +331,7 @@ pub(crate) fn codex_account_logout(program: &str) -> Result<(), String> {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     let (events, _dropped) = unbounded();
-    let mut child = RunningChild::spawn(
+    let child = RunningChild::spawn(
         program,
         &[],
         Arc::new(Mutex::new(CodexFold::new())),

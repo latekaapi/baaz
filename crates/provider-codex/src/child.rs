@@ -1672,7 +1672,8 @@ impl RunningChild {
     }
 
     fn deliver(&self, key: String, method: &str, wire: Value) -> Result<Value, RequestError> {
-        self.deliver_with_timeout(key, method, wire, REQUEST_TIMEOUT)
+        let timeout = if method == "turn/interrupt" { provider::runtime::deadlines::INTERRUPT_REPLY } else { REQUEST_TIMEOUT };
+        self.deliver_with_timeout(key, method, wire, timeout)
     }
 
     fn deliver_with_timeout(
@@ -1884,7 +1885,7 @@ impl RunningChild {
 
     /// Hang up: the whole process group, SIGTERM then SIGKILL after
     /// [`TERM_GRACE`]. Idempotent; also runs on drop.
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&self) {
         // Deliberate: the pump's end of stream that follows is expected.
         self.retired.store(true, std::sync::atomic::Ordering::SeqCst);
         // SIGTERM first: a SIGKILLed app-server keeps its thread's writer

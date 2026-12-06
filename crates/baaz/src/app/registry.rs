@@ -288,9 +288,23 @@ impl SessionRegistry {
     /// Shut every live runtime's lane down (quit), drawn or not, waiting
     /// for each child to hang up.
     pub(crate) fn shutdown_all(&self, active: Option<&Entity<SessionView>>, cx: &mut App) {
-        for runtime in self.runtimes(active, cx) {
-            runtime.update(cx, |runtime, _| runtime.shutdown_lane_and_wait());
+        let lanes: Vec<_> = self.runtimes(active, cx).into_iter()
+            .filter_map(|runtime| runtime.read(cx).lane_provider()).collect();
+        let (done, finished) = crossbeam_channel::unbounded();
+        for lane in lanes {
+            let done = done.clone();
+            let worker = lane.clone();
+            if std::thread::Builder::new().name("quit-lane".into()).spawn(move || {
+                worker.shutdown();
+                let _ = done.send(());
+            }).is_err() {
+                lane.shutdown();
+            }
         }
+        drop(done);
+        let deadline = std::time::Instant::now() + provider::runtime::deadlines::QUIT;
+        while finished.recv_deadline(deadline).is_ok() {}
+
     }
 
     /// How many subscriptions are live (a runtime's and a view's each).

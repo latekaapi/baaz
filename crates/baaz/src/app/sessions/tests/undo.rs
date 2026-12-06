@@ -125,7 +125,7 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
             self.inner.events()
         }
-        fn shutdown(&mut self) {
+        fn shutdown(&self) {
             self.inner.shutdown();
         }
     }
