@@ -1,0 +1,134 @@
+{
+  "final": {
+    "sess-stored": {
+      "id": "sess-stored",
+      "agent": "acp",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "user",
+          "id": "sess-stored:asked-1",
+          "text": "Which file holds the retry helper?",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "sess-stored:stored-2",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "It lives in `src/net.rs`.",
+              "streaming": false
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        },
+        {
+          "kind": "user",
+          "id": "sess-stored:asked-3",
+          "text": "Show me its signature.",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "sess-stored:stored-4",
+          "blocks": [
+            {
+              "kind": "tool_call",
+              "id": "call-old-read",
+              "tool_kind": {
+                "kind": "read"
+              },
+              "verb": "Read",
+              "target": "src/net.rs",
+              "status": "success",
+              "duration_ms": "set",
+              "body": {
+                "kind": "read",
+                "lines": 1,
+                "output_lines": [
+                  "pub fn retry_with_backoff<T>(op: impl FnMut() -> Result<T>) -> Result<T>"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "`retry_with_backoff<T>(op) -> Result<T>`.",
+              "streaming": false
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        },
+        {
+          "kind": "user",
+          "id": "turn-1:ask",
+          "text": "Thanks — and where is it called from?",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "turn-1",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "From `fetch_manifest` and `upload_artifact`.",
+              "streaming": false
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:625a10c1a2a2e3f1",
+    "2:2818639815512a86",
+    "3:4334316b2b777d0b",
+    "4:3f4c801af5f570fb",
+    "5:b142b11e46b361e0",
+    "6:b9d8347a9371f27b",
+    "8:6a621c4df930f864",
+    "9:b8006e6e2cebc919"
+  ],
+  "abandon": []
+}

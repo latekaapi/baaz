@@ -1,0 +1,114 @@
+{
+  "final": {
+    "sess-crash": {
+      "id": "sess-crash",
+      "agent": "acp",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "user",
+          "id": "turn-1:ask",
+          "text": "Delete the build cache.",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "turn-1",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "Clearing it.",
+              "streaming": false
+            },
+            {
+              "kind": "tool_call",
+              "id": "call-rm",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Denied",
+              "target": "rm -rf target/cache",
+              "status": "cancelled",
+              "duration_ms": null,
+              "body": {
+                "kind": "shell",
+                "output_lines": [],
+                "exit_code": null,
+                "live": false
+              }
+            },
+            {
+              "kind": "approval",
+              "id": "call-rm",
+              "tool": "Shell",
+              "command": "rm -rf target/cache",
+              "reason": "",
+              "cwd": "/Users/ada/work/acme-web",
+              "capabilities": [],
+              "scope": "this_command",
+              "body_kind": "command",
+              "state": {
+                "kind": "cancelled",
+                "reason": "the agent process exited: stand-in-agent: exiting with status 1"
+              },
+              "rule": null,
+              "choices": [
+                {
+                  "id": "allow-once",
+                  "label": "Once",
+                  "decision": "once",
+                  "scope": "this_command",
+                  "accepts_feedback": false
+                },
+                {
+                  "id": "reject-once",
+                  "label": "Deny",
+                  "decision": "deny",
+                  "scope": "this_command",
+                  "accepts_feedback": false
+                }
+              ],
+              "badges": {
+                "protected_write": false,
+                "judge_escalated": false
+              }
+            },
+            {
+              "kind": "error",
+              "title": "The agent stopped unexpectedly",
+              "detail": "the agent process exited: stand-in-agent: exiting with status 1",
+              "retryable": false
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:f6880371575fc413",
+    "3:c08d9c000a2fcd5b",
+    "4:e322a93e4364d2ee",
+    "5:6f03c9dc950884d8",
+    "7:b19186d90b690185"
+  ],
+  "abandon": []
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "sessionId": "synthetic-terminal",
+    "side": {
+      "context": null,
+      "cumulative": {
+        "outputTokens": 0,
+        "promptTokens": 0,
+        "totalTokens": 0
+      },
+      "calls_tools": false,
+      "goal": null,
+      "queued": [],
+      "retry": null,
+      "pending_approvals": {},
+      "pending_inputs": {},
+      "model": null,
+      "approval_mode": "onRequest",
+      "last_cursor": "v:syn:7",
+      "command_text": {},
+      "restored_prompt": null,
+      "model_route_unserved": null,
+      "decode_failures": 0
+    }
+  }
+]

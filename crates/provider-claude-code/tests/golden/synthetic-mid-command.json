@@ -1,0 +1,65 @@
+{
+  "final": {
+    "claude": {
+      "id": "claude",
+      "agent": "claude",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "assistant",
+          "id": "turn-command",
+          "blocks": [
+            {
+              "kind": "tool_call",
+              "id": "call-command",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Run",
+              "target": "sleep 30",
+              "status": "running",
+              "duration_ms": null,
+              "body": {
+                "kind": "shell",
+                "output_lines": [],
+                "exit_code": null,
+                "live": true
+              }
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": 0,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:ffdc458af9e37b66",
+    "2:edb4f0b2a2fcd8aa"
+  ],
+  "abandon": [
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "1:ffdc458af9e37b66",
+    "2:5596a7e01a8436b7",
+    "2:166abac2e307e945",
+    "2:edb4f0b2a2fcd8aa",
+    "2:44967d802f09baa7"
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "final": {
+    "synthetic-terminal": {
+      "id": "synthetic-terminal",
+      "agent": "muse",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "assistant",
+          "id": "t-syn-1",
+          "blocks": [
+            {
+              "kind": "tool_call",
+              "id": "i-syn-term-1",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Denied",
+              "target": "sleep 30",
+              "status": "cancelled",
+              "duration_ms": null,
+              "body": {
+                "kind": "shell",
+                "output_lines": [],
+                "exit_code": null,
+                "live": false
+              }
+            },
+            {
+              "kind": "marker",
+              "marker_kind": {
+                "kind": "turn_cancelled"
+              },
+              "text": "Turn cancelled"
+            }
+          ],
+          "meta": {
+            "model": "muse-spark-test",
+            "duration_ms": 415,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:9ee05c9800221ed2",
+    "3:d3607aab2bbdb2e9",
+    "4:67ad5ce6459d2ed2"
+  ],
+  "abandon": [
+    "1:9ee05c9800221ed2",
+    "2:9ee05c9800221ed2",
+    "3:2787852df8c800af",
+    "4:67ad5ce6459d2ed2"
+  ]
+}

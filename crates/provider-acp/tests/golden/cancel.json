@@ -1,0 +1,71 @@
+{
+  "final": {
+    "sess-cancel": {
+      "id": "sess-cancel",
+      "agent": "acp",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "user",
+          "id": "turn-1:ask",
+          "text": "Watch the build and tell me when it settles.",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "turn-1",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "Starting the watcher.",
+              "streaming": false
+            },
+            {
+              "kind": "tool_call",
+              "id": "call-watch",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Ran",
+              "target": "cargo watch -x build",
+              "status": "error",
+              "duration_ms": "set",
+              "body": {
+                "kind": "shell",
+                "output_lines": [],
+                "exit_code": null,
+                "live": false
+              }
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:36cf7817cc9b26b4",
+    "3:91b1279e7fce364f",
+    "4:2f9229f26a0c559f",
+    "5:a6e51ad7a0193f4c"
+  ],
+  "abandon": []
+}

@@ -1,0 +1,128 @@
+{
+  "final": {
+    "sess-permission": {
+      "id": "sess-permission",
+      "agent": "acp",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "user",
+          "id": "turn-1:ask",
+          "text": "Run the test suite.",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "turn-1",
+          "blocks": [
+            {
+              "kind": "text",
+              "text": "I'll run the tests.",
+              "streaming": false
+            },
+            {
+              "kind": "tool_call",
+              "id": "call-test",
+              "tool_kind": {
+                "kind": "shell"
+              },
+              "verb": "Ran",
+              "target": "cargo test --workspace",
+              "status": "success",
+              "duration_ms": "set",
+              "body": {
+                "kind": "shell",
+                "output_lines": [
+                  "running 42 tests",
+                  "test result: ok. 42 passed; 0 failed"
+                ],
+                "exit_code": 0,
+                "live": false
+              }
+            },
+            {
+              "kind": "approval",
+              "id": "call-test",
+              "tool": "Shell",
+              "command": "cargo test --workspace",
+              "reason": "cargo test",
+              "cwd": "/Users/ada/work/acme-web",
+              "capabilities": [],
+              "scope": "this_command",
+              "body_kind": "command",
+              "state": {
+                "kind": "allowed_once",
+                "exit_code": 0,
+                "duration_ms": "set"
+              },
+              "rule": null,
+              "choices": [
+                {
+                  "id": "allow-once",
+                  "label": "Once",
+                  "decision": "once",
+                  "scope": "this_command",
+                  "accepts_feedback": false
+                },
+                {
+                  "id": "allow-always",
+                  "label": "Always here",
+                  "decision": "policy_amendment",
+                  "scope": "this_worktree",
+                  "accepts_feedback": false
+                },
+                {
+                  "id": "reject-once",
+                  "label": "Deny",
+                  "decision": "deny",
+                  "scope": "this_command",
+                  "accepts_feedback": false
+                }
+              ],
+              "badges": {
+                "protected_write": false,
+                "judge_escalated": false
+              }
+            },
+            {
+              "kind": "text",
+              "text": "All 42 tests pass.",
+              "streaming": false
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:aec597b9f435d3e3",
+    "3:49c16d5296ccd832",
+    "4:cf4227f16e478c97",
+    "5:6799ca69d549a032",
+    "6:c411eb0c10b22e7d",
+    "7:2d166f600780595e",
+    "8:00bb7537b67551cf",
+    "9:8e819c9c38337d74",
+    "10:53d070b9c5870389"
+  ],
+  "abandon": []
+}

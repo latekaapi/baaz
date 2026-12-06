@@ -1,0 +1,91 @@
+{
+  "final": {
+    "synthetic-terminal": {
+      "id": "synthetic-terminal",
+      "agent": "muse",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "assistant",
+          "id": "t-syn-1",
+          "blocks": [
+            {
+              "kind": "tool_group",
+              "calls": [
+                {
+                  "id": "i-syn-term-1",
+                  "tool_kind": {
+                    "kind": "shell"
+                  },
+                  "verb": "Ran in terminal",
+                  "target": "pnpm vitest run",
+                  "status": "success",
+                  "duration_ms": 412,
+                  "body": {
+                    "kind": "shell",
+                    "output_lines": [
+                      "tool failed: the person said no to this: command was refused"
+                    ],
+                    "exit_code": null,
+                    "live": false
+                  }
+                },
+                {
+                  "id": "i-terminal-failed",
+                  "tool_kind": {
+                    "kind": "shell"
+                  },
+                  "verb": "Ran in terminal",
+                  "target": "pnpm vitest run",
+                  "status": "success",
+                  "duration_ms": 412,
+                  "body": {
+                    "kind": "shell",
+                    "output_lines": [
+                      "The terminal tab is closed."
+                    ],
+                    "exit_code": null,
+                    "live": false
+                  }
+                }
+              ],
+              "summary": "Ran 2 commands",
+              "state": "done"
+            }
+          ],
+          "meta": {
+            "model": "muse-spark-test",
+            "duration_ms": 415,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "1:9ee05c9800221ed2",
+    "3:aeddc05ec152f46e",
+    "4:32c6d39786247c81",
+    "5:1f135a97d4dd1738"
+  ],
+  "abandon": [
+    "1:9ee05c9800221ed2",
+    "2:9ee05c9800221ed2",
+    "3:82dfcaa86f00710b",
+    "4:b74c37cca17f14aa",
+    "5:1f135a97d4dd1738"
+  ]
+}

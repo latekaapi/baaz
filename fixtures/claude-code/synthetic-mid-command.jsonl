@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"synthetic-command","model":"fixture-model","cwd":"/work"}
+{"type":"assistant","session_id":"synthetic-command","message":{"id":"turn-command","model":"fixture-model","role":"assistant","content":[{"type":"tool_use","id":"call-command","name":"Bash","input":{"command":"sleep 30"}}]}}

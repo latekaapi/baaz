@@ -1,0 +1,63 @@
+{
+  "final": {
+    "sess-answer": {
+      "id": "sess-answer",
+      "agent": "acp",
+      "model": "",
+      "mode": "onRequest",
+      "plan": false,
+      "cwd": "",
+      "branch": null,
+      "environment": {
+        "kind": "local"
+      },
+      "turns": [
+        {
+          "kind": "user",
+          "id": "turn-1:ask",
+          "text": "What does the retry helper in src/net.rs do?",
+          "attachments": [],
+          "mentions": []
+        },
+        {
+          "kind": "assistant",
+          "id": "turn-1",
+          "blocks": [
+            {
+              "kind": "thinking",
+              "text": "The question is about the retry helper; I know this file.",
+              "elapsed_ms": "set",
+              "summary": null,
+              "state": "done"
+            },
+            {
+              "kind": "text",
+              "text": "`retry_with_backoff` calls the request up to **five** times, doubling the wait after each failure (100 ms, 200 ms, 400 ms …) and giving up early on a 4xx.\n\nIt returns the last error when every attempt fails.",
+              "streaming": false
+            }
+          ],
+          "meta": {
+            "model": "",
+            "duration_ms": "set",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.0,
+            "cache_read_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 0
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    "2:bf36b7ec6e3997b7",
+    "4:94388aea76524441",
+    "5:6fb1f7944424f6c8",
+    "6:5a02911e3d438f0c",
+    "7:5afe66ec4b8e4ed8",
+    "9:a08038aabd0b3d95"
+  ],
+  "abandon": []
+}
