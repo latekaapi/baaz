@@ -57,6 +57,19 @@ struct ProviderOpen {
     resumed_in: Option<aui_protocol::PermissionMode>,
 }
 
+/// A freshly opened draft, whose connection can already be reaped while
+/// its view waits to switch to the minted id on disk.
+struct OpenedDraft {
+    provider_id: ProviderId,
+    provider: crate::wire::SharedProvider,
+    events: futures::channel::mpsc::UnboundedReceiver<provider::ProviderEvent>,
+    session_id: String,
+    project: Option<String>,
+    workspace: String,
+    title: Option<String>,
+    fresh_thread_model: Option<Option<String>>,
+}
+
 /// The branch record's word on where `session` came from, for its first row
 /// on a reopen; `None` for a session that is no branch. Blocking.
 fn recorded_origin(state_dir: &std::path::Path, session: &str) -> Option<crate::session::ForkOrigin> {
@@ -1008,6 +1021,9 @@ impl Harness {
             self.forget_provisional(provisional, cx);
             return;
         };
+        let ProviderOpen { provider_id, provider, events, session_id, project, workspace, title, fresh_thread_model, .. } = open;
+        let provider = std::sync::Arc::new(provider::ProviderConnection::new(provider));
+        let open = OpenedDraft { provider_id, provider, events, session_id, project, workspace, title, fresh_thread_model };
         let rekey = self.rekey_session(provisional, &open.session_id, cx);
         self.register_terminal_session(
             &open.session_id,
@@ -1016,13 +1032,16 @@ impl Harness {
             cx,
         );
         if let Some(rekey) = rekey {
-            view.read(cx).runtime().clone().update(cx, |rt, cx| rt.rename_opening(&open.session_id, cx));
+            view.read(cx).runtime().clone().update(cx, |rt, cx| {
+                rt.own_opening_provider(open.provider.clone());
+                rt.rename_opening(&open.session_id, cx);
+            });
             self.wire_call_in(cx, move || rekey.wait().unwrap_or_default(), move |this, pictures, window, cx| {
                 let view = this.find_view(&open.session_id, cx).filter(|current| current == &view && current.read(cx).rt(cx).is_starting());
                 if let Some(view) = view.filter(|_| !this.open_state.provider_opens_cancelled.load(std::sync::atomic::Ordering::SeqCst)) {
                     this.finish_provider_draft(view, open, &pictures, window, cx);
                 } else {
-                    open.provider.shutdown();
+                    crate::wire::LaneReaper::for_app(cx).start([open.provider]);
                 }
             });
         } else {
@@ -1033,12 +1052,12 @@ impl Harness {
     fn finish_provider_draft(
         &mut self,
         view: Entity<SessionView>,
-        open: ProviderOpen,
+        open: OpenedDraft,
         pictures: &[(std::path::PathBuf, std::path::PathBuf)],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ProviderOpen { provider_id, provider, events, session_id, project, workspace, title, fresh_thread_model, .. } = open;
+        let OpenedDraft { provider_id, provider, events, session_id, project, workspace, title, fresh_thread_model } = open;
         view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.attach_provider(session_id.clone(), provider, events, pictures, cx)));
         // The model the thread started on: the draft noted the one it
         // asked for, and this is what the open carried.

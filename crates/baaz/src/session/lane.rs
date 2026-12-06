@@ -12,7 +12,8 @@
 //! The runtime owns the `Provider` handle and the drain task; dropping the
 //! runtime (never a view) hangs the child up.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 #[cfg(all(test, feature = "probe"))]
 use std::sync::Mutex;
@@ -60,7 +61,7 @@ pub(super) enum Lane {
 impl Lane {
     /// A view's lane before it takes one: opening, in the default mode.
     pub(super) fn unattached() -> Self {
-        Lane::Opening(OpeningLane { mode: aui_protocol::PermissionMode::default() })
+        Lane::Opening(OpeningLane { mode: aui_protocol::PermissionMode::default(), migrating: None })
     }
 }
 
@@ -68,6 +69,8 @@ impl Lane {
 /// the open asked for, which the chip reads until the child reports one.
 pub(super) struct OpeningLane {
     pub(super) mode: aui_protocol::PermissionMode,
+    /// The child is ready, but commands still wait for the disk rename.
+    migrating: Option<SharedProvider>,
 }
 
 /// What a provider-lane view holds beyond the shared view state: the gated
@@ -172,12 +175,25 @@ pub(super) struct MemoryWatch {
     rows: usize,
     /// Commands that can start tools await this baseline before sending.
     baseline: Option<MemoryBaseline>,
+    /// Submissions stay withdrawable until the baseline releases them.
+    held_submits: Vec<HeldSubmit>,
+    /// Goal commands must reach the provider in the order the person asked.
+    goals: VecDeque<(provider::Command, ProviderCompletion)>,
+    goal_in_flight: bool,
     /// The calls already seen ended.
     ended: HashSet<String>,
     /// A read runs on the background executor.
     reading: bool,
     /// Calls whose end asked for a read.
     queued: std::collections::VecDeque<Vec<aui_protocol::ToolCall>>,
+}
+
+type ProviderCompletion = Box<dyn FnOnce(&mut SessionRuntime, Result<provider::Ack, provider::ProviderError>, &mut Context<SessionRuntime>)>;
+
+struct HeldSubmit {
+    request_id: String,
+    claimed: Arc<AtomicBool>,
+    then: ProviderCompletion,
 }
 
 type MemoryBaseline = futures::future::Shared<gpui::Task<(std::path::PathBuf, baaz_core::memory::Manifest)>>;
@@ -354,9 +370,7 @@ impl SessionRuntime {
     ///
     /// Reaping runs on a background worker and can overlap an in-flight command.
     pub(crate) fn shutdown_lane(&mut self) {
-        if let Some(lane) = self.lane_provider() {
-            self.lane_reaper.start([lane]);
-        }
+        self.lane_reaper.start(self.provider_to_reap());
     }
 }
 
@@ -402,7 +416,7 @@ impl SessionRuntime {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(session_id, provider_id, workspace, cx);
-        this.lane = Lane::Opening(OpeningLane { mode });
+        this.lane = Lane::Opening(OpeningLane { mode, migrating: None });
         this.begin_start();
         this
     }
@@ -441,6 +455,20 @@ impl SessionView {
 }
 
 impl SessionRuntime {
+    /// Own the opened child while the provisional id is migrating on disk.
+    pub(crate) fn own_opening_provider(&mut self, provider: SharedProvider) {
+        if let Lane::Opening(opening) = &mut self.lane {
+            opening.migrating = Some(provider);
+        }
+    }
+
+    pub(crate) fn provider_to_reap(&self) -> Option<SharedProvider> {
+        match &self.lane {
+            Lane::Opening(opening) => opening.migrating.clone(),
+            Lane::Provider(lane) => Some(lane.provider.clone()),
+        }
+    }
+
     /// The opening view's child answered: take the real id if the view
     /// has yet to adopt it, remap the draft's pictures, and install the
     /// provider and event stream exactly once. A second attach —
@@ -450,15 +478,14 @@ impl SessionRuntime {
     pub(crate) fn attach_provider(
         &mut self,
         session_id: String,
-        provider: provider::Provider,
+        provider: SharedProvider,
         events: UnboundedReceiver<provider::ProviderEvent>,
         pictures: &[(std::path::PathBuf, std::path::PathBuf)],
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.lane, Lane::Opening(_)) {
             crate::baaz_log!("provider attach refused: session {} already has its lane", self.session_id);
-            let mut provider = provider;
-            provider.shutdown();
+            self.lane_reaper.start([provider]);
             return;
         }
         self.rename_opening(&session_id, cx);
@@ -470,7 +497,8 @@ impl SessionRuntime {
             }
         }
         let requested = self.opening_mode();
-        self.install_lane(provider, events, cx);
+        let agent = provider.lock().expect("opening provider").id();
+        self.install_connection(agent, provider, events, cx);
         if let Lane::Provider(lane) = &mut self.lane {
             lane.unreported_mode = requested;
         }
@@ -494,13 +522,23 @@ impl SessionRuntime {
     pub(super) fn install_lane(
         &mut self,
         provider: provider::Provider,
-        mut events: UnboundedReceiver<provider::ProviderEvent>,
+        events: UnboundedReceiver<provider::ProviderEvent>,
         cx: &mut Context<Self>,
     ) {
         let agent = provider.id();
+        self.install_connection(agent, Arc::new(provider::ProviderConnection::new(provider)), events, cx);
+    }
+
+    fn install_connection(
+        &mut self,
+        agent: provider::ProviderId,
+        provider: SharedProvider,
+        mut events: UnboundedReceiver<provider::ProviderEvent>,
+        cx: &mut Context<Self>,
+    ) {
         let workspace = self.workspace.clone();
         self.store.ensure_live(agent, String::new(), workspace);
-        self.lane = Lane::Provider(ProviderLane { provider: Arc::new(provider::ProviderConnection::new(provider)), unreported_mode: None });
+        self.lane = Lane::Provider(ProviderLane { provider, unreported_mode: None });
         // A (re)opened lane may have missed an approval or a question while
         // it was away: pull the pending set, the way the muse lane's
         // `reconnected` re-reads `approval/listPending` before trusting the
@@ -1148,16 +1186,71 @@ impl SessionRuntime {
             }
             return;
         };
-        if let Some(baseline) = self.memory_watch.baseline.clone().filter(|_| matches!(
-            command, provider::Command::SubmitInput { .. } | provider::Command::SetGoal { paused: false, .. }
-        )) {
-            self.wire_future(cx, async move {
-                baseline.await;
-                provider.send(command)
-            }, then);
-        } else {
-            self.provider_call(cx, provider, command, then);
+        match &command {
+            provider::Command::SubmitInput { request_id, .. } if self.memory_watch.baseline.is_some() => {
+                let baseline = self.memory_watch.baseline.clone().expect("baseline is pending");
+                let request_id = request_id.clone();
+                let claimed = Arc::new(AtomicBool::new(false));
+                self.memory_watch.held_submits.push(HeldSubmit {
+                    request_id: request_id.clone(), claimed: claimed.clone(), then: Box::new(then),
+                });
+                self.wire_future(cx, async move {
+                    baseline.await;
+                    (!claimed.swap(true, Ordering::AcqRel)).then(|| provider.send(command))
+                }, move |this, result, cx| {
+                    let held = &mut this.memory_watch.held_submits;
+                    if let Some(index) = held.iter().position(|submit| submit.request_id == request_id) {
+                        (held.remove(index).then)(this, result.expect("the submit was claimed by the sender"), cx);
+                    }
+                });
+            }
+            provider::Command::SetGoal { .. } => {
+                self.memory_watch.goals.push_back((command, Box::new(then)));
+                self.send_next_goal(provider, cx);
+            }
+            _ => self.provider_call(cx, provider, command, then),
         }
+    }
+
+    /// Restore submissions still waiting for the opening memory snapshot.
+    /// A queued completion checks ownership before dispatching the command.
+    pub(super) fn stop_held_submits(&mut self, cx: &mut Context<Self>) -> bool {
+        let held = std::mem::take(&mut self.memory_watch.held_submits);
+        let (in_flight, stopped): (Vec<_>, Vec<_>) = held.into_iter().partition(|submit| {
+            submit.claimed.swap(true, Ordering::AcqRel)
+        });
+        self.memory_watch.held_submits = in_flight;
+        let handled = !stopped.is_empty() && self.memory_watch.held_submits.is_empty() && self.pending_optimistic.iter().all(|pending| {
+            stopped.iter().any(|submit| pending.id.strip_prefix(crate::sent::OPTIMISTIC_PREFIX) == Some(submit.request_id.as_str()))
+        });
+        for submit in stopped {
+            (submit.then)(self, Err(provider::ProviderError::Rejected {
+                reason: "The prompt was stopped before it was sent.".into(),
+            }), cx);
+        }
+        handled
+    }
+
+    fn send_next_goal(&mut self, provider: SharedProvider, cx: &mut Context<Self>) {
+        if self.memory_watch.goal_in_flight {
+            return;
+        }
+        let Some((command, then)) = self.memory_watch.goals.pop_front() else { return };
+        let baseline = self.memory_watch.baseline.clone().filter(|_| {
+            matches!(command, provider::Command::SetGoal { objective: Some(_), paused: false, .. })
+        });
+        self.memory_watch.goal_in_flight = true;
+        let lane = provider.clone();
+        self.wire_future(cx, async move {
+            if let Some(baseline) = baseline {
+                baseline.await;
+            }
+            lane.send(command)
+        }, move |this, result, cx| {
+            then(this, result, cx);
+            this.memory_watch.goal_in_flight = false;
+            this.send_next_goal(provider, cx);
+        });
     }
 
     /// One place that surfaces a provider refusal: an `Unsupported` shows
@@ -6840,7 +6933,8 @@ mod tests {
         let (adapter, _) = RecordingProvider::new();
         let (_tx, rx) = futures::channel::mpsc::unbounded();
         rt.update(cx, |rt, cx| {
-            rt.attach_provider(new.into(), provider::Provider::new(adapter), rx, &pictures, cx);
+            let provider = Arc::new(provider::ProviderConnection::new(provider::Provider::new(adapter)));
+            rt.attach_provider(new.into(), provider, rx, &pictures, cx);
             let path = rt.annotation_draft.first().unwrap().screenshot.as_ref().unwrap();
             assert_eq!(std::fs::read(path).ok().as_deref(), Some(b"screenshot".as_slice()));
         });

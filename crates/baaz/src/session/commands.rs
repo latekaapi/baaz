@@ -781,6 +781,9 @@ impl SessionRuntime {
         // itself settles the view (see `settle_early_stop`), whether
         // the provider acks, errors, or later emits nothing.
         let early = self.running.is_none();
+        if early && self.stop_held_submits(cx) {
+            return;
+        }
         let command = ProviderCommand::InterruptTurn {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),

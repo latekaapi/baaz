@@ -288,7 +288,7 @@ impl SessionRegistry {
     /// Hang up every live runtime in parallel and wait to one quit deadline.
     pub(crate) fn shutdown_all(&self, active: Option<&Entity<SessionView>>, cx: &mut App) {
         let lanes: Vec<_> = self.runtimes(active, cx).into_iter()
-            .filter_map(|runtime| runtime.read(cx).lane_provider()).collect();
+            .filter_map(|runtime| runtime.read(cx).provider_to_reap()).collect();
         let deadline = std::time::Instant::now() + provider::runtime::deadlines::QUIT;
         let reaper = crate::wire::LaneReaper::for_app(cx);
         reaper.start(lanes);
