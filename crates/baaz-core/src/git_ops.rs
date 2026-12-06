@@ -335,14 +335,19 @@ pub fn parse_numstat_z(raw: &str) -> HashMap<String, (u32, u32)> {
     counts
 }
 
+/// Whether `bytes` read as binary: a NUL in the first 8 KB, as git decides.
+fn binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8192).any(|b| *b == 0)
+}
+
 /// Lines in a file, for an untracked file's `+N`. Big files count as 0, and
-/// so do binary ones (a NUL in the first 8 KB, as git decides), whose
-/// newlines mean nothing — a PNG read as +2,475 live (2026-10-19).
+/// so do binary ones ([`binary`]), whose newlines mean nothing — a PNG read
+/// as +2,475 live (2026-10-19).
 fn count_lines(path: &Path) -> u32 {
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() && meta.len() <= UNTRACKED_BYTES_CAP => std::fs::read(path)
             .map(|bytes| {
-                if bytes.iter().take(8192).any(|b| *b == 0) {
+                if binary(&bytes) {
                     return 0;
                 }
                 let n = bytes.iter().filter(|b| **b == b'\n').count();
@@ -351,6 +356,23 @@ fn count_lines(path: &Path) -> u32 {
             .unwrap_or(0),
         _ => 0,
     }
+}
+
+/// A file on disk as text, read no further than [`UNTRACKED_BYTES_CAP`]:
+/// `None` when it cannot be read, is binary ([`binary`]) or is not UTF-8.
+/// A longer file yields its whole lines up to the cap.
+fn capped_text(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(UNTRACKED_BYTES_CAP + 1).read_to_end(&mut bytes).ok()?;
+    if binary(&bytes) {
+        return None;
+    }
+    if bytes.len() as u64 > UNTRACKED_BYTES_CAP {
+        let end = bytes[..UNTRACKED_BYTES_CAP as usize].iter().rposition(|b| *b == b'\n').map_or(0, |at| at + 1);
+        bytes.truncate(end);
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// Read the working tree for `root`: `None` when it is not a git checkout.
@@ -400,12 +422,14 @@ pub fn moved_since(root: &Path, drawn: &[(String, DiffKey)]) -> Option<String> {
 }
 
 /// One file's diff against HEAD, cut at [`DIFF_LINE_CAP`] lines. An
-/// untracked file is all additions. `None` when nothing can be read.
+/// untracked file is all additions, read no further than the untracked
+/// cap ([`capped_text`]). `None` when nothing can be read, or the file is
+/// binary.
 pub fn read_file_diff(root: &Path, change: &FileChange) -> Option<Diff> {
     if change.change == ChangeKind::Added {
         // Untracked (or added): the file is the diff. `diff HEAD` would show
         // a staged add too, but an untracked one shows nothing.
-        let text = std::fs::read_to_string(root.join(&change.path)).ok()?;
+        let text = capped_text(&root.join(&change.path))?;
         let lines: Vec<&str> = text.lines().collect();
         let n = lines.len() as u32;
         let mut hunk = Hunk { header: format!("@@ -0,0 +1,{n} @@"), lines: Vec::new() };
@@ -470,10 +494,16 @@ pub fn parse_one_diff(path: &str, raw: &str) -> Diff {
 }
 
 /// Lines `range` (1-based, end exclusive) of the file as it is on disk: an
-/// unchanged run a diff row expands.
+/// unchanged run a diff row expands. Read line by line no further than the
+/// range's end; none of a binary file ([`binary`]).
 pub fn read_lines(root: &Path, path: &str, range: std::ops::Range<u32>) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(root.join(path)) else { return Vec::new() };
-    text.lines().skip(range.start.saturating_sub(1) as usize).take((range.end - range.start) as usize).map(str::to_string).collect()
+    use std::io::BufRead as _;
+    let Ok(file) = std::fs::File::open(root.join(path)) else { return Vec::new() };
+    let mut reader = std::io::BufReader::with_capacity(8192, file);
+    if reader.fill_buf().map_or(true, binary) {
+        return Vec::new();
+    }
+    reader.lines().skip(range.start.saturating_sub(1) as usize).take(range.end.saturating_sub(range.start) as usize).map_while(Result::ok).collect()
 }
 
 // ─────────────────────────────────────────────────────────────── writes
@@ -1381,6 +1411,39 @@ mod tests {
         let all: Vec<String> = tree.files.iter().map(|f| f.path.clone()).collect();
         assert_eq!(commit_paths(root, "Change a, add b\n\nBody.", &all), CommitOutcome::Done);
         assert!(read_tree(root).unwrap().files.is_empty(), "every listed file was committed");
+    }
+
+    /// An untracked file's diff reads at most the untracked cap: a file
+    /// far over it shows its first lines and stops there, and a binary one
+    /// (a NUL early on) shows no diff at all, as its `+N` already says.
+    /// A row's quote context reads line by line up to its range, and none
+    /// of a binary file.
+    #[test]
+    fn an_untracked_file_diff_is_bounded_and_skips_binary() {
+        let dir = scratch_repo();
+        let root = dir.path();
+        // Three times the cap, one short line each.
+        let line_bytes = 2u64;
+        let total_lines = (3 * UNTRACKED_BYTES_CAP / line_bytes) as u32;
+        std::fs::write(root.join("big.log"), "x\n".repeat(total_lines as usize)).unwrap();
+        let mut binary = b"text first\n".to_vec();
+        binary.extend_from_slice(&[0u8, 1, 2, b'\n']);
+        binary.extend_from_slice(b"more text\n");
+        std::fs::write(root.join("blob.bin"), &binary).unwrap();
+        let big = FileChange { path: "big.log".into(), change: ChangeKind::Added, added: 0, removed: 0 };
+        let diff = read_file_diff(root, &big).expect("the first lines of a big file still show");
+        assert_eq!(diff.hunks[0].lines.len(), DIFF_LINE_CAP, "cut at the line cap");
+        assert!(
+            u64::from(diff.added) <= UNTRACKED_BYTES_CAP / line_bytes,
+            "read no further than the cap: {} lines counted of {total_lines}",
+            diff.added
+        );
+        let blob = FileChange { path: "blob.bin".into(), change: ChangeKind::Added, added: 0, removed: 0 };
+        assert_eq!(read_file_diff(root, &blob), None, "a binary file has no line diff");
+        assert!(read_lines(root, "blob.bin", 1..3).is_empty(), "nor quote context");
+        let far = total_lines - 2;
+        assert_eq!(read_lines(root, "big.log", far..far + 1), vec!["x".to_owned()], "context reads up to its range, wherever it is");
+        assert_eq!(read_lines(root, "big.log", 1..3), vec!["x".to_owned(), "x".to_owned()]);
     }
 
     /// docs/82 0.13: Commit takes only the files it was given — another
