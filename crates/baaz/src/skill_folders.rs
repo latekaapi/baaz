@@ -238,6 +238,11 @@ fn fixture() -> Vec<CatalogSkill> {
     ]
 }
 
+#[cfg(feature = "probe")]
+pub(crate) fn fixture_enabled() -> bool {
+    FIXTURE.load(Ordering::Relaxed)
+}
+
 /// `skills-folders-fixture` (captures): the Skills page's folder section
 /// and the `/` menu read the fixture skills.
 #[cfg(feature = "probe")]

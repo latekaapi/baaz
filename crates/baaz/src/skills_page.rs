@@ -491,6 +491,8 @@ pub(crate) struct SkillsPage {
     /// The newest folder read asked for; an older one landing late is dropped.
     folders_asked: u64,
     folders_root: Option<String>,
+    /// A capture supplied the managed catalog and preview.
+    fixture_open: bool,
     project_hint: Option<SharedString>,
     codex_keys: std::collections::HashMap<std::path::PathBuf, String>,
     /// The detail's SKILL.md body: the selected skill id and its stripped
@@ -571,6 +573,7 @@ impl SkillsPage {
             folders: Default::default(),
             folders_asked: 0,
             folders_root: None,
+            fixture_open: false,
             project_hint: None,
             codex_keys: Default::default(),
             detail_body: None,
@@ -625,6 +628,7 @@ impl SkillsPage {
     /// Settings): no layer-by-layer peel.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         self.link_ask = None;
+        self.fixture_open = false;
         if self.open || self.detail_focused {
             self.open = false;
             self.detail_focused = false;
@@ -766,6 +770,7 @@ impl SkillsPage {
     /// shows stale rows while the new list lands.
     pub(crate) fn open_skills(&mut self, cx: &mut Context<Self>) {
         self.open = true;
+        self.fixture_open = false;
         self.detail_focused = false;
         let root = self.root();
         if self.catalog.project_root != root {
@@ -876,6 +881,9 @@ impl SkillsPage {
     /// Re-list on the background executor; the previous catalog stays until
     /// the new one lands. A failed run keeps the rows and sets the banner.
     pub(crate) fn relist_skills(&mut self, cx: &mut Context<Self>) {
+        if self.fixture_open {
+            return;
+        }
         crate::skill_folders::forget();
         self.reload_folders(cx);
         if managed_missing(cx) {
@@ -892,6 +900,9 @@ impl SkillsPage {
         let root = self.root();
         let asked_root = root.clone();
         self.wire_call(cx, move || skills::list_catalog(&program, &root), move |this, catalog, cx| {
+            if this.fixture_open {
+                return;
+            }
             if this.facts.root != asked_root {
                 this.loading = false;
                 this.relist_skills(cx);
@@ -1668,6 +1679,18 @@ impl SkillsPage {
         }
         let which = if which.is_empty() { "page" } else { which };
         self.open = true;
+        self.fixture_open = true;
+        self.folders_asked += 1;
+        self.folders_root = None;
+        self.folders = Default::default();
+        self.codex_keys.clear();
+        self.project_hint = None;
+        if crate::skill_folders::fixture_enabled() {
+            self.reload_folders(cx);
+        }
+        self.selected = None;
+        self.detail_body = None;
+        self.detail_loading = false;
         self.detail_focused = false;
         self.loading = false;
         self.error = None;
@@ -1731,10 +1754,12 @@ impl SkillsPage {
         // Window focus re-lists while the page stands open (D55): edge
         // triggered, so a focused frame does no work of its own.
         let focused = window.is_window_active();
-        if self.folders_root.as_ref() != Some(&self.facts.root) {
-            self.open_skills(cx);
-        } else if focused && !self.window_focused {
-            self.relist_skills(cx);
+        if !self.fixture_open {
+            if self.folders_root.as_ref() != Some(&self.facts.root) {
+                self.open_skills(cx);
+            } else if focused && !self.window_focused {
+                self.relist_skills(cx);
+            }
         }
         self.window_focused = focused;
 
