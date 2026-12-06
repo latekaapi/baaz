@@ -8551,6 +8551,19 @@ mod tests {
                 std::fs::remove_file(link).unwrap();
                 std::fs::remove_file(outside).unwrap();
             }
+            // An absolute transcript link can spell the project through an
+            // additional directory alias, independently of the selected root.
+            let alias = root.with_file_name(format!("alias-{}", uuid::Uuid::new_v4()));
+            let outside = alias.with_extension("txt");
+            std::fs::write(&outside, "outside").unwrap();
+            std::os::unix::fs::symlink(&root, &alias).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
+            h.step_files_reveal(alias.join("linked.txt").to_str().unwrap(), cx).unwrap();
+            let revealed = crate::right::FINDER_REVEAL.with(|record| record.take());
+            let expected = outside.canonicalize().unwrap();
+            std::fs::remove_file(alias).unwrap();
+            std::fs::remove_file(outside).unwrap();
+            assert_eq!(revealed, Some(expected));
             assert!(h.overlays.read(cx).toasts.iter().any(|toast| toast.body.contains("Finder")));
         }));
         restore_state(state);
