@@ -3,16 +3,32 @@
 use rusqlite::{params, Connection};
 
 /// The schema written by this build.
-pub const VERSION: i32 = 14;
+pub const VERSION: i32 = 15;
 
-/// Open the session schema. No older version has an upgrade path.
+fn update_from(version: i32) -> Option<&'static str> {
+    match version {
+        14 => Some("CREATE TABLE acp_agent(
+                        id TEXT PRIMARY KEY,
+                        position INTEGER NOT NULL UNIQUE,
+                        config TEXT NOT NULL
+                    );
+                    ALTER TABLE session ADD COLUMN acp_agent_id TEXT;"),
+        _ => None,
+    }
+}
+
+pub(crate) fn supports(version: i32) -> bool {
+    version == VERSION || update_from(version).is_some()
+}
+
+/// Open the session schema, preserving rows on supported upgrades.
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     super::check_writer("initialize schema");
-    initialize(conn, VERSION, include_str!("baaz.sql"), |_| None)
+    initialize(conn, VERSION, include_str!("baaz.sql"), update_from)
 }
 
 /// Create the complete schema, or run a supported update after taking a backup.
-/// Each database currently supplies no updates. Unknown versions stay intact.
+/// Unknown versions stay intact.
 pub(crate) fn initialize(
     conn: &mut Connection, expected: i32, schema: &str, update_from: fn(i32) -> Option<&'static str>,
 ) -> rusqlite::Result<()> {

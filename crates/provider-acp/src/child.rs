@@ -92,7 +92,12 @@ pub struct Shared {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opening {
     /// A fresh session in this folder: a fresh fold.
-    Fresh(String),
+    Fresh {
+        /// The folder the session runs in.
+        cwd: String,
+        /// The configured agent, if this lane was opened from Baaz's catalog.
+        agent_id: Option<String>,
+    },
     /// A revived child's stand-in for a session it could not re-open: the
     /// transcript stays, only the agent's id moves.
     Rewire,
@@ -109,8 +114,9 @@ impl Shared {
     fn adopt(&mut self, result: &Value) {
         let Some(id) = result.get("sessionId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return };
         match self.opening.take() {
-            Some(Opening::Fresh(cwd)) => {
-                self.fold = AcpFold::new(id, &cwd);
+            Some(Opening::Fresh { cwd, agent_id }) => {
+                let session = crate::app_session_id(agent_id.as_deref(), id);
+                self.fold = AcpFold::new(&session, &cwd);
                 self.prompts.clear();
                 self.parked.clear();
             }

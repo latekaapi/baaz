@@ -1086,6 +1086,13 @@ fn probe_provider(
         return status;
     };
     let program = program.to_string_lossy().into_owned();
+    // Configured agents expose their version over ACP when a lane connects.
+    if id == ProviderId::Acp {
+        status.installed = Installed::yes("", &program);
+        status.auth = Auth::Unverified;
+        status.checked_at = Some(crate::clock::unix_secs() as i64);
+        return status;
+    }
     let version = (probes.run)(&program, &["--version".into()]);
     match version {
         RunOutcome::NotFound => {

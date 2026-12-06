@@ -1,5 +1,11 @@
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
 
+CREATE TABLE acp_agent(
+    id TEXT PRIMARY KEY,
+    position INTEGER NOT NULL UNIQUE,
+    config TEXT NOT NULL
+);
+
 CREATE TABLE worktree(
     id TEXT PRIMARY KEY,
     project_id TEXT,
@@ -21,6 +27,7 @@ CREATE TABLE session(
     provider_key TEXT NOT NULL,
     provider_session_id TEXT NOT NULL,
     id TEXT NOT NULL UNIQUE,
+    acp_agent_id TEXT,
     project_id TEXT,
     worktree_id TEXT REFERENCES worktree(id),
     workspace_path TEXT,

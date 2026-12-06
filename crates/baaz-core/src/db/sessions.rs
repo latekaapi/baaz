@@ -54,6 +54,8 @@ pub const ORIGIN_BAAZ: &str = "baaz";
 /// exact row, else adopts the id's unattributed row (re-keying it in
 /// place, same uuid), else makes one.
 pub fn ensure_session(conn: &Connection, provider: &str, id: &str, origin: &str) -> rusqlite::Result<String> {
+    let agent_id = (provider == "acp").then(|| provider_acp::configured_agent_id(id)).flatten()
+        .filter(|agent| uuid::Uuid::parse_str(agent).is_ok());
     if provider.is_empty() {
         if let Some(uuid) = any_row(conn, id)? {
             return Ok(uuid);
@@ -63,18 +65,27 @@ pub fn ensure_session(conn: &Connection, provider: &str, id: &str, origin: &str)
             return Ok(uuid);
         }
         if let Some(uuid) = exact_row(conn, "", id)? {
-            super::exec(conn, "UPDATE session SET provider_key = ?1 WHERE id = ?2", params![provider, uuid])?;
+            super::exec(conn, "UPDATE session SET provider_key = ?1, acp_agent_id = ?3 WHERE id = ?2", params![provider, uuid, agent_id])?;
             return Ok(uuid);
         }
     }
     let uuid = uuid::Uuid::new_v4().to_string();
     let now = crate::clock::now_ms() as i64;
     super::exec(conn, 
-        "INSERT INTO session(provider_key, provider_session_id, id, origin, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-        params![provider, id, uuid, origin, now],
+        "INSERT INTO session(provider_key, provider_session_id, id, origin, created_at, updated_at, acp_agent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+        params![provider, id, uuid, origin, now, agent_id],
     )?;
     Ok(uuid)
+}
+
+/// The saved agent identity, including when that agent was removed.
+pub(crate) fn acp_agent_id(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT acp_agent_id FROM session WHERE provider_key = 'acp' AND provider_session_id = ?1",
+        [session_id],
+        |row| row.get(0),
+    ).optional().map(Option::flatten)
 }
 
 /// The uuid of exactly `(provider, id)`.

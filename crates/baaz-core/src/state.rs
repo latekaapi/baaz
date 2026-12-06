@@ -35,7 +35,7 @@ pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
 /// Consult SQLite's committed WAL view without letting recovery write to the
 /// original shared-memory file. The snapshot owns all three SQLite files.
 /// A damaged header has no known version and stays with the crash repair.
-fn database_is_old(path: &Path, current: i32) -> io::Result<bool> {
+fn database_is_old(path: &Path, supported: impl Fn(i32) -> bool) -> io::Result<bool> {
     let wal = sidecar(path, "-wal");
     let shm = sidecar(path, "-shm");
     let journal = sidecar(path, "-journal");
@@ -59,11 +59,11 @@ fn database_is_old(path: &Path, current: i32) -> io::Result<bool> {
         Err(e) => return Err(e),
     }
     if (kind(&wal)?.is_none() || fs::metadata(&wal)?.len() == 0) && kind(&journal)?.is_none() {
-        return Ok(i32::from_be_bytes(header[60..64].try_into().unwrap()) != current);
+        return Ok(!supported(i32::from_be_bytes(header[60..64].try_into().unwrap())));
     }
     let version = inspect_database(path, |conn| conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0)))?;
     match version {
-        Ok(version) => Ok(version != current),
+        Ok(version) => Ok(!supported(version)),
         Err(error) if is_corruption(&error) => Ok(false),
         Err(error) => Err(io::Error::other(error)),
     }
@@ -182,8 +182,8 @@ fn retired(dir: &Path) -> io::Result<bool> {
             }
         }
     }
-    Ok(database_is_old(&dir.join(crate::db::FILE_NAME), crate::db::schema::VERSION)?
-        || database_is_old(&crate::transcripts::db_path(dir), crate::transcripts::VERSION)?
+    Ok(database_is_old(&dir.join(crate::db::FILE_NAME), crate::db::schema::supports)?
+        || database_is_old(&crate::transcripts::db_path(dir), |version| version == crate::transcripts::VERSION)?
         || retired_preferences(dir)?)
 }
 
@@ -387,6 +387,28 @@ mod tests {
         let before = tree(&state);
         assert_eq!(prepare(&state).unwrap(), None);
         assert_eq!(tree(&state), before);
+    }
+
+    #[test]
+    fn acp_agent_schema_upgrade_keeps_existing_sessions_in_place() {
+        let scratch = Fixture::new();
+        let state = scratch.0.join("state");
+        fs::create_dir(&state).unwrap();
+        let path = crate::db::path_in(&state);
+        let session_uuid = crate::db::as_writer(|| {
+            let conn = crate::db::open_at(&path).unwrap();
+            let uuid = crate::db::sessions::ensure_session(&conn, "codex", "existing", crate::db::sessions::ORIGIN_BAAZ).unwrap();
+            conn.execute_batch("DROP TABLE acp_agent; ALTER TABLE session DROP COLUMN acp_agent_id; PRAGMA user_version = 14;").unwrap();
+            uuid
+        });
+        assert_eq!(prepare(&state).unwrap(), None);
+        crate::db::as_writer(|| {
+            let conn = crate::db::open_at(&path).unwrap();
+            let row = crate::db::sessions::exact_row(&conn, "codex", "existing").unwrap();
+            assert_eq!(row, Some(session_uuid));
+            let count: i64 = conn.query_row("SELECT count(*) FROM acp_agent", [], |row| row.get(0)).unwrap();
+            assert_eq!(count, 0);
+        });
     }
 
     #[test]

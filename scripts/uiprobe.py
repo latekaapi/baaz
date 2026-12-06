@@ -1196,11 +1196,11 @@ ENTRIES.update({
 #   acp-approval     fixtures/acp/permission-pending.jsonl: a shell call that
 #                    asked first and is still waiting (Once / Always here / Deny)
 ENTRIES.update({
-    "acp-transcript":          {"shot": ["--no-connect", "--login", "signed-in",
+    "acp-transcript":          {"shot": ["--no-connect", "--login", "signed-in", "--acp-fixture-agent",
                                          "--replay", "fixtures/acp/plan.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-acp-state-")}},
-    "acp-approval":            {"shot": ["--no-connect", "--login", "signed-in",
+    "acp-approval":            {"shot": ["--no-connect", "--login", "signed-in", "--acp-fixture-agent",
                                          "--replay", "fixtures/acp/permission-pending.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-acp-approval-state-")}},

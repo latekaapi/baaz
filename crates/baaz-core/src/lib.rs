@@ -20,6 +20,7 @@ macro_rules! eprintln {
     }};
 }
 
+pub mod acp_agents;
 pub mod attachments;
 pub mod auth;
 pub mod auto_compact;

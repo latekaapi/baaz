@@ -380,19 +380,12 @@ fn a_configured_lane_resolves_its_command_without_a_declared_binary() {
     let dir = scratch("configured-command");
     let agent = dir.join("test-agent");
     std::fs::write(&agent, "").unwrap();
-    let id = baaz_core::providers::ProviderId::parse_known("acp").unwrap();
-    let name = id.descriptor().command_env.unwrap();
-    let saved = std::env::var_os(name);
-    std::env::set_var(name, format!("{} --test-argument", agent.display()));
-    let resolved = baaz_core::providers::resolve_program(id);
-    let source = baaz_core::providers::installed_cli(id).map(|cli| cli.how);
-    match saved {
-        Some(value) => std::env::set_var(name, value),
-        None => std::env::remove_var(name),
-    }
+    let configured = baaz_core::acp_agents::Agent::new(
+        "Stand-in".into(), agent.to_string_lossy().into_owned(), vec!["--test-argument".into()], Vec::new(),
+    );
+    assert_eq!(configured.resolve().unwrap(), agent);
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(resolved, Some(agent));
-    assert_eq!(source, Some(provider::env_path::Found::Env(name)));
+    assert!(configured.resolve().unwrap_err().contains("could not be found"));
 }
 
 #[test]

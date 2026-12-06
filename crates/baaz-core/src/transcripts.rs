@@ -219,6 +219,11 @@ pub fn kept_if_fresh(state: &Path, provider: &str, session_id: &str, muse_stamp:
     .ok()?
 }
 
+/// The stored copy of an ACP session when its agent cannot reopen it.
+pub fn kept_acp(state: &Path, session_id: &str) -> Option<Vec<aui_protocol::Turn>> {
+    with_store(state, |conn| read(conn, "acp", session_id)).ok()?.ok()?
+}
+
 /// The fingerprint prefix of a text-only fold of a provider file
 /// ([`lite_turns`]): what `session_read` keeps for a session Baaz never
 /// opened. Never equal to [`source_now`], so a reopen never serves it.

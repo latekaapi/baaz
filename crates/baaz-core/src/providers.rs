@@ -8,11 +8,9 @@
 //! [`ProviderFactory`](provider::ProviderFactory) that opens its lanes.
 //! [`ProviderId`] is the app's handle on one registration; this module is
 //! the one place that names the adapter crates' registrations (its
-//! `REGISTRATIONS` table: one line per provider — ACP joined with one,
-//! docs/82 5.7), and the rest of the app asks the registry — a trait, a
-//! label, a factory — never "is this provider X?". A provider the person
-//! configures (ACP) is registered always and offered only once configured
-//! ([`ProviderId::all`]).
+//! `REGISTRATIONS` table. The rest of the app asks the registry for its
+//! traits, labels and factories. ACP is always registered and is offered
+//! once the person configures at least one agent ([`ProviderId::all`]).
 //!
 //! Capability maps are read live from the adapter that owns the evidence
 //! (its descriptor's `capabilities`): this registry never re-probes and
@@ -38,10 +36,7 @@ use provider::{
     SharedChild, UnknownProvider,
 };
 
-/// Every adapter this build registers, in **the one provider order**: the
-/// one place the app names an adapter crate's registration (docs/82 5.4,
-/// 5.7). A provider joins with one line here — nothing else in the app
-/// names it.
+/// Every adapter this build registers, in the one provider order.
 ///
 /// This table's order is the order every list of providers shows —
 /// the first-run Connect rows, Settings › Providers, the "New sessions
@@ -69,10 +64,7 @@ static REGISTRATIONS: &[&provider::Registration] = &[
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProviderId(&'static str);
 
-/// The registrations the app's own code still names: Muse's shared child,
-/// Claude Code's and Codex's per-CLI details. A registration nothing in
-/// the app names (ACP) has no handle here — the app reaches it through the
-/// registry alone.
+/// The named registrations used by the app.
 #[allow(non_upper_case_globals)]
 impl ProviderId {
     /// The `provider-muse` registration.
@@ -81,6 +73,8 @@ impl ProviderId {
     pub const ClaudeCode: ProviderId = ProviderId("claude-code");
     /// The `provider-codex` registration.
     pub const Codex: ProviderId = ProviderId("codex");
+    /// Configured Agent Client Protocol agents share this registration.
+    pub const Acp: ProviderId = ProviderId("acp");
 }
 
 impl std::fmt::Debug for ProviderId {
@@ -128,14 +122,15 @@ impl ProviderId {
         REGISTRATIONS.iter().map(|registration| ProviderId(registration.descriptor.key))
     }
 
-    /// Every provider the app offers, in the one provider order
-    /// (`REGISTRATIONS`): each registration whose descriptor says it is
-    /// offered — one the person configures
-    /// ([`provider::ProviderDescriptor::command_env`]) only once it is
-    /// configured (rule 13). Every list of providers reads this; none sorts
-    /// it again (docs/82 8.7).
+    /// Every offered provider, in registration order. ACP is offered when
+    /// the person's catalog has an agent or an isolated capture scripts one.
     pub fn all() -> Vec<ProviderId> {
-        ProviderId::registered().filter(|id| id.descriptor().command_env.is_none() || configured_command(*id).is_some()).collect()
+        Self::offered(crate::runtime::acp_scripted() ||
+            crate::runtime::acp_agents().is_some_and(|catalog| !catalog.is_empty()))
+    }
+
+    fn offered(acp: bool) -> Vec<ProviderId> {
+        ProviderId::registered().filter(|id| *id != ProviderId::Acp || acp).collect()
     }
 
     /// The first provider in the one order: the fallback where one is
@@ -390,16 +385,9 @@ pub fn compacts_idle_itself(id: ProviderId) -> bool {
     }
 }
 
-/// Where a per-lane CLI's binary comes from, in order: the env override
-/// (`BAAZ_CLAUDE` / `BAAZ_CODEX`), else the login-shell `PATH` (which
-/// already carries the fixed fallbacks). The login `PATH` matters because
-/// the app also launches from the Dock with a minimal `PATH` that names
-/// almost nothing.
-///
-/// `None` for a shared-child provider (no binary per lane) and when nothing
-/// on the search path exists.
+/// The executable for a provider that spawns a child per lane.
 pub fn resolve_program(id: ProviderId) -> Option<PathBuf> {
-    if id.descriptor().command_env.is_none() && binary_name(id).is_none() {
+    if id != ProviderId::Acp && binary_name(id).is_none() {
         return None;
     }
     installed_cli(id).map(|resolved| resolved.path)
@@ -407,12 +395,9 @@ pub fn resolve_program(id: ProviderId) -> Option<PathBuf> {
 
 /// The installation used by sessions, status, and diagnostics.
 pub fn installed_cli(id: ProviderId) -> Option<provider::env_path::Resolution> {
-    if let Some(name) = id.descriptor().command_env {
-        let command = configured_command(id)?;
-        let program = Path::new(command.first()?);
-        let dirs: Vec<_> = std::env::split_paths(provider::env_path::login_path()).collect();
-        return provider::env_path::command_path(program, &dirs)
-            .map(|path| provider::env_path::Resolution { path, how: provider::env_path::Found::Env(name) });
+    if id == ProviderId::Acp {
+        let path = crate::runtime::acp_agents()?.select(None)?.resolve().ok()?;
+        return Some(provider::env_path::Resolution { path, how: provider::env_path::Found::PathYouSet });
     }
     id.descriptor().resolve(crate::details::path_override(id).as_deref(), provider::env_path::cli_search())
 }
@@ -431,19 +416,6 @@ pub fn shared_program(id: ProviderId, requested: &str) -> Result<PathBuf, Provid
         installed_cli(id).map(|resolved| resolved.path)
     };
     path.ok_or_else(|| ProviderError::Unavailable { reason: format!("{} was not found", id.label()) })
-}
-
-/// The command line a provider the person configures runs
-/// ([`provider::ProviderDescriptor::command_env`]), when one is set. Under
-/// test only a stand-in under the temp dir counts: a developer's own
-/// configured agent never reaches a test (standing rule 4).
-fn configured_command(id: ProviderId) -> Option<Vec<String>> {
-    let words = id.descriptor().configured_command()?;
-    #[cfg(any(test, feature = "test-support"))]
-    if !crate::skills::is_stand_in(&words[0]) {
-        return None;
-    }
-    Some(words)
 }
 
 /// The window's registry: every adapter's factory as registered, and how
@@ -490,6 +462,12 @@ enum Opens {
     StandInUntilShared,
     /// A test's registration, off the UI thread.
     Test(TestOpen),
+}
+
+enum AcpSelection<'a> {
+    First,
+    Agent(&'a str),
+    ExistingSession(&'a str),
 }
 
 impl Registry {
@@ -586,11 +564,28 @@ impl Registry {
 
     /// Connect a lane for `id`. Blocking unless [`Self::lands_inline`].
     pub fn open(&self, id: ProviderId) -> Result<Provider, ProviderError> {
+        self.open_with(id, AcpSelection::First)
+    }
+
+    /// Open a chosen ACP agent instead of the first one in the catalog.
+    pub fn open_acp_agent(&self, agent_id: &str) -> Result<Provider, ProviderError> {
+        self.open_with(ProviderId::Acp, AcpSelection::Agent(agent_id))
+    }
+
+    /// Open the lane owning a saved session. ACP never substitutes another agent.
+    pub fn open_existing(&self, id: ProviderId, session_id: &str) -> Result<Provider, ProviderError> {
+        self.open_with(id, AcpSelection::ExistingSession(session_id))
+    }
+
+    fn open_with(&self, id: ProviderId, acp: AcpSelection<'_>) -> Result<Provider, ProviderError> {
+        if id == ProviderId::Acp && crate::runtime::acp_scripted() {
+            return scripted_lane();
+        }
         match &self.opens {
             Opens::StandIn => scripted_lane(),
             Opens::StandInUntilShared if !self.shared_ready() => scripted_lane(),
             Opens::Test(open) => open(id),
-            Opens::Factories | Opens::StandInUntilShared => self.open_through_factory(id),
+            Opens::Factories | Opens::StandInUntilShared => self.open_through_factory(id, acp),
         }
     }
 
@@ -610,7 +605,22 @@ impl Registry {
     /// when the binary is missing or the handshake fails — the caller
     /// surfaces it with the provider's name and opens nothing, never a
     /// fallback to another provider.
-    fn open_through_factory(&self, id: ProviderId) -> Result<Provider, ProviderError> {
+    fn open_through_factory(&self, id: ProviderId, acp: AcpSelection<'_>) -> Result<Provider, ProviderError> {
+        let state_dir = crate::store::support_dir();
+        let (program, configured_agent) = if id == ProviderId::Acp {
+            let agent = select_acp(crate::runtime::acp_agents(), &state_dir, acp)?;
+            let program = agent.resolve().map_err(|reason| ProviderError::launch_refusal(
+                provider::RefusalHint::NotInstalled, "The agent's command is missing", reason,
+            ))?;
+            #[cfg(any(test, feature = "test-support"))]
+            if !crate::skills::is_stand_in(&program.to_string_lossy()) {
+                return Err(ProviderError::Unavailable { reason: "Tests require a stand-in agent".into() });
+            }
+            let configured = provider::registry::ConfiguredAgent { id: agent.id().to_owned(), args: agent.args, env: agent.env };
+            (Some(program), Some(configured))
+        } else {
+            (resolve_program(id), None)
+        };
         let factory = self.providers.get(id.as_str()).map_err(|error| ProviderError::Unavailable { reason: error.to_string() })?;
         // Z5: the inherit-owner-servers opt-ins, read once per session
         // open — a flip applies to sessions started after it, never live
@@ -618,8 +628,9 @@ impl Registry {
         let use_own = crate::layout::read().use_own_mcp;
         let spawn = provider::SessionSpawn {
             client: crate::conn::connect_info(),
-            program: resolve_program(id),
-            state_dir: crate::store::support_dir(),
+            program,
+            configured_agent,
+            state_dir,
             owner_home: std::env::var_os("HOME").map(PathBuf::from),
             mcp_servers: vec![terminal_relay(&self.socket)],
             inherit_owner_mcp: use_own.inherits(id),
@@ -639,6 +650,36 @@ impl Registry {
         };
         factory.open(&spawn)
     }
+}
+
+fn select_acp(
+    catalog: Option<&crate::acp_agents::Catalog>, state: &Path, selection: AcpSelection<'_>,
+) -> Result<crate::acp_agents::Agent, ProviderError> {
+    let existing = match selection {
+        AcpSelection::ExistingSession(session) => {
+            let session = session.to_owned();
+            crate::db::read(crate::db::path_in(state), move |db| crate::db::sessions::acp_agent_id(&db.conn, &session))
+                .transpose()
+                .map_err(|error| ProviderError::Unavailable { reason: format!("Could not read the session's agent: {error}") })?
+                .flatten()
+        }
+        _ => None,
+    };
+    let agent = catalog.and_then(|catalog| match selection {
+        AcpSelection::First => catalog.select(None),
+        AcpSelection::Agent(id) => catalog.select(Some(id)),
+        AcpSelection::ExistingSession(_) => existing.as_deref().and_then(|id| catalog.select(Some(id))),
+    });
+    agent.ok_or_else(|| match selection {
+        AcpSelection::ExistingSession(_) => ProviderError::Refused(provider::Refusal {
+            hint: provider::RefusalHint::HistoryMissing,
+            title: "This session needs its agent to continue".into(),
+            reason: "The agent for this session is no longer configured.".into(),
+            severity: provider::Severity::Banner,
+            session_scoped: true,
+        }),
+        _ => ProviderError::launch_refusal(provider::RefusalHint::NotInstalled, "Set up an agent first", "No configured agent was found."),
+    })
 }
 
 /// One connected scripted stand-in. Each its own session: the first keeps
@@ -995,6 +1036,43 @@ pub fn codex_cached_model_ids() -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn removed_acp_agent_leaves_its_session_readable_and_needing_that_agent() {
+        let state = std::env::temp_dir().join(format!("baaz-acp-removed-{}", uuid::Uuid::new_v4()));
+        let path = crate::db::path_in(&state);
+        let catalog = crate::acp_agents::Catalog::new(path.clone());
+        let listed = |name: &str| crate::acp_agents::Agent::new(name.into(), "/test/agent".into(), Vec::new(), Vec::new());
+        let owner = listed("Original");
+        let owner_id = owner.id().to_owned();
+        let session = format!("acp-{owner_id}.c2Vzc2lvbg");
+        catalog.edit(move |agents| agents.extend([owner, listed("Replacement")])).wait().unwrap().unwrap();
+        let stored_id = session.clone();
+        crate::db::call(path.clone(), move |db| {
+            crate::db::sessions::ensure_session(&db.conn, "acp", &stored_id, crate::db::sessions::ORIGIN_BAAZ).unwrap();
+        }).unwrap();
+        let turn = crate::transcripts::synthetic_turn(1);
+        crate::transcripts::record_settled(&state, "acp", &session, None, 0, std::slice::from_ref(&turn));
+
+        catalog.edit(|agents| agents.swap(0, 1)).wait().unwrap().unwrap();
+        let selected = select_acp(Some(&catalog), &state, AcpSelection::ExistingSession(&session)).ok().unwrap();
+        assert_eq!(selected.id(), owner_id, "reorder may not change the owner");
+
+        catalog.edit(|agents| { agents.pop(); }).wait().unwrap().unwrap();
+        crate::db::close(path.clone());
+        let reopened = crate::acp_agents::Catalog::new(path.clone());
+        reopened.load().unwrap();
+        assert_eq!(reopened.list().into_iter().map(|agent| agent.name).collect::<Vec<_>>(), ["Replacement"]);
+        let refusal = select_acp(Some(&reopened), &state, AcpSelection::ExistingSession(&session)).err().unwrap();
+        assert_eq!(refusal.hint(), provider::RefusalHint::HistoryMissing);
+        assert_eq!(refusal.title(), "This session needs its agent to continue");
+        let kept = crate::transcripts::kept_acp(&state, &session).unwrap();
+        assert_eq!(kept, [turn]);
+        let still_stored = crate::db::read(path.clone(), move |db| crate::db::sessions::acp_agent_id(&db.conn, &session).unwrap()).flatten();
+        assert_eq!(still_stored.as_deref(), Some(owner_id.as_str()));
+        crate::db::close(path);
+        let _ = std::fs::remove_dir_all(state);
+    }
+
     /// The offline lanes run the scripted stand-in under every provider's
     /// descriptor (docs/82 5.9): each composer control the descriptor
     /// offers — every approval mode it declares, its own Plan toggle, the
@@ -1238,8 +1316,8 @@ mod tests {
         let keys: Vec<&str> = ProviderId::registered().map(ProviderId::as_str).collect();
         assert_eq!(keys, vec!["claude-code", "codex", "muse", "acp"], "the one provider order");
         let acp = ProviderId::parse_known("acp").expect("registered");
-        assert_eq!(acp.descriptor().command_env, Some("BAAZ_ACP_AGENT"));
-        assert!(!ProviderId::all().contains(&acp), "no stand-in configured under test: not offered");
+        assert!(!ProviderId::all().contains(&acp), "no agent configured under test: not offered");
+        assert!(ProviderId::offered(true).contains(&acp), "a configured agent makes ACP available");
         assert_eq!(resolve_program(acp), None, "nothing configured, nothing to run");
         assert_eq!(format!("{:?}", ProviderId::ClaudeCode), "ClaudeCode");
         assert_eq!(format!("{acp:?}"), "Acp");

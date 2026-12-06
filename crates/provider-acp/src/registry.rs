@@ -1,21 +1,9 @@
-//! ACP in the registry (docs/82 5.4, 5.7): what it declares about itself,
-//! and how its lanes open. The app reaches this adapter through
-//! [`REGISTRATION`] alone — one line in its registry table.
-//!
-//! The agent is configured, not found: [`COMMAND_ENV`] holds its command
-//! line (`BAAZ_ACP_AGENT="gemini --experimental-acp"`: the program, then its
-//! arguments, split on whitespace). Until it is set the provider is not
-//! offered anywhere ([`provider::ProviderDescriptor::offered`]; rule 13).
-
-use std::path::Path;
+//! The ACP declaration and factory. Baaz supplies the command for each lane.
 
 use aui_protocol::PermissionMode;
 use provider::{ModeDescriptor, Provider, ProviderDescriptor, ProviderError, ProviderFactory, ProviderTrait, SessionSpawn};
 
 use crate::AcpAdapter;
-
-/// The environment variable holding the agent's command line.
-pub const COMMAND_ENV: &str = "BAAZ_ACP_AGENT";
 
 /// ACP's declaration. Its label is the one place an "ACP" word lives
 /// (rule 14: a provider's own row reads it from here).
@@ -48,7 +36,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     traits: &[ProviderTrait::ResumesInNamedFolder],
     capabilities: |_| crate::caps::capabilities(crate::caps::last_handshake().as_ref()),
     model_menu: provider::registry::ModelMenu::EXACT,
-    command_env: Some(COMMAND_ENV),
+    command_env: None,
 };
 
 /// The one mode an ACP agent runs in as far as Baaz can tell: its own
@@ -76,13 +64,13 @@ impl ProviderFactory for AcpFactory {
         &DESCRIPTOR
     }
 
-    /// The configured agent behind the gate, with the window's terminal
-    /// relay, connected (the agent's `initialize`). It keeps nothing under
-    /// Baaz's state dir: a resume names its folder.
     fn open(&self, spawn: &SessionSpawn) -> Result<Provider, ProviderError> {
-        let program = spawn.program.as_ref().ok_or_else(not_configured)?;
-        let args: Vec<String> = DESCRIPTOR.configured_command().map(|words| words[1..].to_vec()).unwrap_or_default();
-        let adapter = AcpAdapter::new(&program.to_string_lossy(), &args);
+        let Some(configured) = &spawn.configured_agent else {
+            return Err(ProviderError::launch_refusal(provider::RefusalHint::NotInstalled, "Set up an agent first", "No agent was selected."));
+        };
+        let program = spawn.program.as_ref().ok_or_else(|| ProviderError::Unavailable { reason: "The agent's command could not be found.".into() })?;
+        let adapter = AcpAdapter::new(&program.to_string_lossy(), &configured.args)
+            .configured(configured.id.clone(), configured.env.clone());
         if let Some(relay) = spawn.mcp_servers.first() {
             adapter.set_terminal_relay(relay.clone());
         }
@@ -94,18 +82,4 @@ impl ProviderFactory for AcpFactory {
     fn replay(&self, recording: &str) -> Option<provider::Replay> {
         crate::replay::fold_recording(recording)
     }
-}
-
-/// The open's refusal when no agent is configured, or its program is not
-/// found.
-fn not_configured() -> ProviderError {
-    let named = DESCRIPTOR.configured_command().and_then(|words| words.into_iter().next());
-    let reason = match named {
-        Some(program) if !Path::new(&program).is_absolute() => {
-            format!("{COMMAND_ENV} names `{program}`, which is not on PATH")
-        }
-        Some(program) => format!("{COMMAND_ENV} names `{program}`, which does not exist"),
-        None => format!("no agent is configured: set {COMMAND_ENV} to its command line"),
-    };
-    ProviderError::launch_refusal(provider::RefusalHint::NotInstalled, format!("{} isn't set up", DESCRIPTOR.label), reason)
 }

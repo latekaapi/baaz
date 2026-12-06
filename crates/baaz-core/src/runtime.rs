@@ -59,6 +59,8 @@ pub struct Runtime {
     pub browser_backend: BrowserBackend,
     /// The capture-only presentation hooks ([`captures`]).
     captures: bool,
+    scripted_acp: bool,
+    acp_agents: crate::acp_agents::Catalog,
     adopt_launch_project: bool,
 }
 
@@ -148,6 +150,13 @@ impl Runtime {
         runtime
     }
 
+    /// Offer the stand-in agent for an isolated replay capture.
+    #[cfg(feature = "probe")]
+    pub fn with_scripted_acp(mut self, requested: bool) -> Self {
+        self.scripted_acp = requested && self.captures && self.provider_factory.lanes == Lanes::Scripted;
+        self
+    }
+
     /// [`lanes_scripted`] for this runtime.
     fn lanes_scripted(&self) -> bool {
         self.provider_factory.lanes == Lanes::Scripted || self.provider_factory.scripted
@@ -155,12 +164,16 @@ impl Runtime {
 
     /// The runtime of a run whose capture flag is `capture`, lanes spawned.
     fn from_env(capture: bool) -> Self {
+        let state_dir = StateDir::resolve(capture);
+        let acp_agents = crate::acp_agents::Catalog::new(crate::db::path_in(&state_dir.path));
         Self {
-            state_dir: StateDir::resolve(capture),
+            state_dir,
+            acp_agents,
             clock: if capture { Clock::Frozen } else { Clock::Wall },
             provider_factory: ProviderSource { lanes: Lanes::Spawn, scripted: capture },
             browser_backend: if capture { BrowserBackend::Memory } else { BrowserBackend::Native },
             captures: capture,
+            scripted_acp: false,
             adopt_launch_project: capture,
         }
     }
@@ -270,6 +283,24 @@ pub fn install(runtime: Runtime) {
     let path = runtime.state_dir.path.clone();
     if INSTALLED.set(runtime).is_ok() {
         provider::child_env::install_state_dir(path);
+    }
+}
+
+/// Whether this capture offers a scripted ACP agent.
+pub fn acp_scripted() -> bool {
+    INSTALLED.get().is_some_and(|runtime| runtime.scripted_acp)
+}
+
+/// The installed catalog. Callers without a runtime have no configured agents.
+pub fn acp_agents() -> Option<&'static crate::acp_agents::Catalog> {
+    INSTALLED.get().map(|runtime| &runtime.acp_agents)
+}
+
+/// Read configured agents once state preparation and instance locking are done.
+pub fn load_acp_agents() -> Result<(), String> {
+    match acp_agents() {
+        Some(catalog) if !state_isolated() => catalog.load(),
+        _ => Ok(()),
     }
 }
 

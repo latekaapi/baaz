@@ -266,6 +266,9 @@ pub struct Args {
     /// a replayed session are refused with a banner rather than silently
     /// dropped.
     pub replay: Option<PathBuf>,
+    /// Offer the stand-in ACP agent for the capture's replay.
+    #[cfg(feature = "probe")]
+    pub acp_fixture_agent: bool,
     /// `--steps <a;b;c>`: what to do to the open session before the capture.
     ///
     /// One step per item, `;`-separated because a step's payload may contain a
@@ -383,6 +386,8 @@ impl Default for Args {
             send: None,
             offline: false,
             replay: None,
+            #[cfg(feature = "probe")]
+            acp_fixture_agent: false,
             steps: Vec::new(),
             tier: None,
             print_tier: false,
@@ -459,6 +464,8 @@ impl Args {
             send: None,
             offline: true,
             replay: None,
+            #[cfg(feature = "probe")]
+            acp_fixture_agent: false,
             steps: Vec::new(),
             tier: None,
             print_tier: false,
@@ -595,7 +602,7 @@ const PROBE_FLAGS: &[&str] = &[
     "--screenshot", "--screenshot-delay", "--send", "--steps", "--tier", "--login",
     "--no-connect", "--replay", "--bench", "--bench-cadence-ms", "--bench-scroll", "--bench-frames",
     "--bench-open-turn", "--bench-bare", "--sidebar-fixture", "--no-project", "--bench-out",
-    "--perf-store", "--perf-turn",
+    "--perf-store", "--perf-turn", "--acp-fixture-agent",
 ];
 
 /// One probe flag into `out`, taking its value from `args`; `false` when
@@ -642,6 +649,7 @@ fn parse_probe_flag(flag: &str, args: &mut impl Iterator<Item = String>, out: &m
             };
         }
         "--no-connect" => out.offline = true,
+        "--acp-fixture-agent" => out.acp_fixture_agent = true,
         "--replay" => {
             let value = args.next().unwrap_or_else(|| usage("--replay needs <capture.jsonl>"));
             out.replay = Some(PathBuf::from(shellexpand(&value)));
@@ -978,11 +986,14 @@ fn main() {
     // The runtime this process runs against (state dir, clock, provider
     // source, browser backend, capture hooks), decided once before anything
     // reads state.
-    crate::runtime::install(crate::runtime::Runtime::new(
+    let runtime = crate::runtime::Runtime::new(
         crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some()),
         args.screenshot.is_some(),
         args.scripted_project_boot(),
-    ));
+    );
+    #[cfg(feature = "probe")]
+    let runtime = runtime.with_scripted_acp(args.acp_fixture_agent);
+    crate::runtime::install(runtime);
     let archive = prepare_state(&crate::store::support_dir());
     // Every `baaz_log!` line also lands in `<state dir>/logs/baaz.log`: a
     // Finder launch has no stderr anyone reads (the 2026-10-31 hang left
@@ -1062,6 +1073,11 @@ fn main() {
         crate::browser::clone_sweep::sweep_in_background();
     }
     crate::store::sweep_dead_capture_states();
+    if !args.print_tier {
+        if let Err(error) = crate::runtime::load_acp_agents() {
+            crate::baaz_log!("Could not load configured agents: {error}");
+        }
+    }
     // The provider status service (Y4): read the cache, log the statuses,
     // and probe every backend in the background — never gating the window.
     crate::provider_status::boot();

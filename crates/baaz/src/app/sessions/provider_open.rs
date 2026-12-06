@@ -33,6 +33,8 @@ struct ProviderOpen {
     /// ([`provider::RefusalHint::HeldElsewhere`]): the lane still lands,
     /// read-only under the lease notice.
     lease_held: bool,
+    /// The stored ACP transcript can be read, but the agent cannot continue it.
+    continuation_notice: Option<String>,
     /// The session's history from Baaz's own transcript store, when it held
     /// a fresh copy (docs/85 11.1): the view shows these, and the provider
     /// resumed without sending history.
@@ -145,7 +147,7 @@ fn provider_open_work(
             workspace,
             title,
             epoch,
-            lease_held: false,
+            lease_held: false, continuation_notice: None,
             stored_turns: None, stopped_turns: Vec::new(),
             fresh_thread_model,
             origin: None,
@@ -508,7 +510,7 @@ impl Harness {
         self.register_terminal_session(&record.session_id, std::path::PathBuf::from(workspace.clone()), record.provider.as_str(), cx);
         let project = self.session_list.read(cx).overrides.get(&record.session_id).and_then(|meta| meta.project.clone());
         let work = move || -> Result<ProviderOpen, crate::app::OpenFailed> {
-            let provider = factory.open(provider_id)?;
+            let provider = factory.open_existing(provider_id, &record.session_id)?;
             #[cfg(not(all(test, feature = "probe")))]
             let (provider, events) = conn::gate(provider);
             let env = baaz_core::worktrees::env_for_folder(&crate::store::support_dir(), std::path::Path::new(&workspace));
@@ -517,7 +519,7 @@ impl Harness {
             #[cfg(feature = "probe")]
             #[cfg(test)]
             let (provider, events) = conn::gate_sync(provider);
-            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, stored_turns: None, stopped_turns: Vec::new(), fresh_thread_model: None, origin: None, resumed_in: Some(mode) })
+            Ok(ProviderOpen { provider_id, provider, events, session_id, project, workspace, title: None, epoch: 0, lease_held: false, continuation_notice: None, stored_turns: None, stopped_turns: Vec::new(), fresh_thread_model: None, origin: None, resumed_in: Some(mode) })
         };
         self.run_open(inline, work, move |this, result, window, cx| match result {
             Ok(open) => {
@@ -595,7 +597,7 @@ impl Harness {
     /// row, and the centre pane with the composer focused — so it becomes
     /// the visible session.
     fn finish_provider_open(&mut self, open: ProviderOpen, window: &mut Window, cx: &mut Context<Self>) {
-        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, stored_turns, stopped_turns, fresh_thread_model, origin, resumed_in } =
+        let ProviderOpen { provider_id, mut provider, events, session_id, project, workspace, title, epoch, lease_held, continuation_notice, stored_turns, stopped_turns, fresh_thread_model, origin, resumed_in } =
             open;
         // Last ask wins: an earlier open finishing after a newer one was
         // asked for never steals focus or the send — its child is shut
@@ -683,6 +685,9 @@ impl Harness {
         // the lease notice, with no dialog — the row stays selectable.
         if lease_held {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_lease_lost(crate::app::LEASE_NOTICE, cx)));
+        }
+        if let Some(notice) = continuation_notice {
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_lease_lost(&notice, cx)));
         }
         // The swap that makes it the visible session: parks the outgoing
         // view, points the event subscription at the new one, focuses the
@@ -1344,7 +1349,7 @@ impl Harness {
             .get(&record.session_id)
             .map(|meta| (meta.project.clone(), meta.provider_title.clone()))
             .unwrap_or_default();
-        if self.record_holds_no_history(&record, cx) {
+        if provider_id != ProviderId::Acp && self.record_holds_no_history(&record, cx) {
             crate::baaz_log!(
                 "provider reopen: {} has no turns, opening fresh",
                 record.session_id
@@ -1401,7 +1406,25 @@ impl Harness {
         let work = move || -> Result<ProviderOpen, crate::app::OpenFailed> {
             crate::import::set_resume_home(&record);
             let state = crate::store::support_dir();
-            let provider = factory.open(provider_id)?;
+            let offline = |notice: String| {
+                let lane = provider::ReadOnly::new(baaz_core::handoff::wire_provider(provider_id), notice.clone());
+                let (provider, events) = conn::gate_quiet(provider::Provider::new(lane));
+                ProviderOpen {
+                    provider_id, provider, events, session_id: record.session_id.clone(),
+                    project: stored_project.clone(), workspace: workspace.clone(), title: stored_title.clone(),
+                    epoch, lease_held: false, continuation_notice: Some(notice),
+                    stored_turns: crate::transcripts::kept_acp(&state, &record.session_id),
+                    stopped_turns: Vec::new(), fresh_thread_model: None,
+                    origin: recorded_origin(&state, &record.session_id), resumed_in: None,
+                }
+            };
+            let provider = match factory.open_existing(provider_id, &record.session_id) {
+                Ok(provider) => provider,
+                Err(error) if provider_id == ProviderId::Acp && matches!(
+                    error.hint(), provider::RefusalHint::HistoryMissing | provider::RefusalHint::NotInstalled
+                ) => return Ok(offline(format!("This session needs its agent to continue. {error}"))),
+                Err(error) => return Err(error.into()),
+            };
             crate::log::trace_mark("reopen adapter connected");
             #[cfg(not(all(test, feature = "probe")))]
             let (provider, events) = conn::gate(provider);
@@ -1457,6 +1480,7 @@ impl Harness {
                 title: stored_title.clone(),
                 epoch,
                 lease_held,
+                continuation_notice: None,
                 stored_turns,
                 stopped_turns,
                 fresh_thread_model: None,
@@ -1671,7 +1695,7 @@ impl Harness {
                     workspace: workspace_bg,
                     title,
                     epoch,
-                    lease_held: false,
+                    lease_held: false, continuation_notice: None,
                     stored_turns: None, stopped_turns: Vec::new(),
                     fresh_thread_model: None,
                     origin: Some(landing),
@@ -1797,7 +1821,7 @@ mod migration_tests {
                 provider_id: ProviderId::Codex, provider: provider::Provider::new(ReapProbe {
                     scripted: provider::scripted::ScriptedProvider::new(), reaped: reaped.clone(),
                 }), events, session_id: minted.into(), project: None, workspace,
-                title: None, epoch: 0, lease_held: false, stored_turns: None, stopped_turns: Vec::new(),
+                title: None, epoch: 0, lease_held: false, continuation_notice: None, stored_turns: None, stopped_turns: Vec::new(),
                 fresh_thread_model: None, origin: None, resumed_in: None,
             };
             harness.land_provider_draft("provisional", open, window, cx);

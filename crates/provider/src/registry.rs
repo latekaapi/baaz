@@ -512,6 +512,23 @@ pub struct McpServer {
     pub socket: PathBuf,
 }
 
+/// Data supplied to a factory for an agent that the person configured.
+#[derive(Clone)]
+pub struct ConfiguredAgent {
+    /// Stable id of the agent's configuration.
+    pub id: String,
+    /// The arguments to pass to the resolved program.
+    pub args: Vec<String>,
+    /// The extra environment pairs to give the agent.
+    pub env: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for ConfiguredAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfiguredAgent").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
 /// What an open needs beyond the provider: everything construction used to
 /// set through per-adapter setters. The session itself (workspace, mode,
 /// model) opens afterwards with `Command::OpenSession` or
@@ -522,6 +539,8 @@ pub struct SessionSpawn {
     pub client: ConnectInfo,
     /// The resolved CLI, for a provider that spawns a child per session.
     pub program: Option<PathBuf>,
+    /// The configuration of a user-supplied agent, if this lane uses one.
+    pub configured_agent: Option<ConfiguredAgent>,
     /// Baaz's own state dir: the adapter's private home lives under it.
     pub state_dir: PathBuf,
     /// The person's home, for an adapter that links or reads its owner's
@@ -544,7 +563,7 @@ pub struct SessionSpawn {
 impl SessionSpawn {
     /// A spawn as `client` under `state_dir`, with nothing else set.
     pub fn new(client: ConnectInfo, state_dir: PathBuf) -> Self {
-        Self { client, program: None, state_dir, owner_home: None, mcp_servers: Vec::new(), inherit_owner_mcp: false, added_mcp: Default::default(), bills_by_key: false }
+        Self { client, program: None, configured_agent: None, state_dir, owner_home: None, mcp_servers: Vec::new(), inherit_owner_mcp: false, added_mcp: Default::default(), bills_by_key: false }
     }
 }
 

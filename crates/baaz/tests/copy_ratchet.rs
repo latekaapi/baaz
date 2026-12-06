@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 /// The names rule 14 keeps out of shared copy. "Claude" covers "Claude
 /// Code"; "ACP" is the ACP provider's own label (docs/82 5.7), which lives
 /// in its descriptor; case-sensitive, so wire keys (`claude-code`, `codex`,
-/// `acp`) and env names (`ANTHROPIC_API_KEY`, `BAAZ_ACP_AGENT`) are not
+/// `acp`) and env names (such as `ANTHROPIC_API_KEY`) are not
 /// words of copy.
 const NAMES: [&str; 6] = ["Muse", "Claude", "Codex", "OpenAI", "Anthropic", "ACP"];
 

@@ -18,9 +18,8 @@
 //! table its handshake fills ([`caps`]), and its registration
 //! ([`registry`]).
 //!
-//! The agent is whatever the person configured: the command line in
-//! `BAAZ_ACP_AGENT` ([`registry::COMMAND_ENV`]). Nothing is installed or run
-//! until it is set, and until then the provider is not offered at all.
+//! Baaz supplies the command, arguments, and environment for the configured
+//! agent. The provider is offered once at least one agent is configured.
 //!
 //! Every wire spelling lives in this crate; nothing outside it names an
 //! ACP method or field.
@@ -38,6 +37,7 @@ pub mod wire;
 use std::sync::{Arc, Mutex};
 use provider::runtime::deadlines;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use provider::{
     Ack, CapabilitySet, Command, ConnectInfo, Handshake, McpServer, PendingApproval, ProviderAdapter, ProviderError,
@@ -57,6 +57,19 @@ use deadlines::ACP_INITIALIZE as INITIALIZE_TIMEOUT;
 /// whole stored session first).
 use deadlines::APP_SERVER as SESSION_TIMEOUT;
 
+/// The configured agent that owns a Baaz ACP session id, if it has one.
+pub fn configured_agent_id(session_id: &str) -> Option<&str> {
+    let (agent_id, wire_id) = session_id.strip_prefix("acp-")?.split_once('.')?;
+    (!agent_id.is_empty() && !wire_id.is_empty()).then_some(agent_id)
+}
+
+fn app_session_id(agent_id: Option<&str>, wire_id: &str) -> String {
+    match agent_id {
+        Some(agent_id) => format!("acp-{agent_id}.{}", URL_SAFE_NO_PAD.encode(wire_id)),
+        None => wire_id.to_owned(),
+    }
+}
+
 /// Where the session runs: its id as the app knows it, and its folder.
 #[derive(Clone, Debug)]
 struct Place {
@@ -69,6 +82,8 @@ struct Place {
 pub struct AcpAdapter {
     program: String,
     args: Vec<String>,
+    configured_agent: Option<String>,
+    configured_env: Vec<(String, String)>,
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
     shared: Arc<Mutex<Shared>>,
@@ -93,6 +108,8 @@ impl AcpAdapter {
         Self {
             program: program.to_owned(),
             args: args.to_vec(),
+            configured_agent: None,
+            configured_env: Vec::new(),
             tx,
             rx,
             shared: Arc::new(Mutex::new(Shared::new())),
@@ -105,6 +122,14 @@ impl AcpAdapter {
             stderr: provider::StderrTail::new(),
             env: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Identify the configured agent and supply the environment for every spawn.
+    /// Namespacing the local session id lets two agents return the same wire id.
+    pub fn configured(mut self, agent_id: String, env: Vec<(String, String)>) -> Self {
+        self.configured_agent = Some(agent_id);
+        self.configured_env = env;
+        self
     }
 
     /// Give every session the terminal relay's bridge as a stdio MCP
@@ -157,7 +182,8 @@ impl AcpAdapter {
     fn start(&self) -> Result<AgentHandshake, ProviderError> {
         let client = self.client.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let client = client.unwrap_or_else(|| ConnectInfo::new("baaz", "0"));
-        let env = self.env.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let mut env = self.configured_env.clone();
+        env.extend(self.env.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().cloned());
         let running = RunningChild::spawn_for(Some(&self.owner), &self.program, &self.args, &env, Arc::clone(&self.shared), self.tx.clone(), self.stderr.clone())
             .map_err(|error| ProviderError::Unavailable { reason: format!("could not start the agent `{}`: {error}", self.program) })?;
         let answer = running.request(
@@ -273,21 +299,21 @@ impl AcpAdapter {
         let params = wire::session_new_params(&cwd, &self.servers(request_id));
         // The pump adopts the session as its answer passes
         // ([`child::Opening`]): the agent may speak for it first.
-        lock(&self.shared).opening = Some(child::Opening::Fresh(cwd.clone()));
+        lock(&self.shared).opening = Some(child::Opening::Fresh { cwd: cwd.clone(), agent_id: self.configured_agent.clone() });
         let opened = self.with_child(|running| running.request(wire::SESSION_NEW, params, SESSION_TIMEOUT));
         lock(&self.shared).opening = None;
         let result = opened?.map_err(|error| self.open_failure(&error))?;
-        let session = result
+        let wire_id = result
             .get("sessionId")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| ProviderError::Unavailable { reason: "the agent opened a session with no id".into() })?
-            .to_owned();
+            .ok_or_else(|| ProviderError::Unavailable { reason: "the agent opened a session with no id".into() })?;
+        let session = app_session_id(self.configured_agent.as_deref(), wire_id);
         {
             let mut shared = lock(&self.shared);
-            if shared.wire.as_deref() != Some(session.as_str()) {
+            if shared.wire.as_deref() != Some(wire_id) {
                 shared.fold = AcpFold::new(&session, &cwd);
-                shared.wire = Some(session.clone());
+                shared.wire = Some(wire_id.to_owned());
                 shared.prompts.clear();
                 shared.parked.clear();
             }
@@ -327,17 +353,28 @@ impl AcpAdapter {
                 session_scoped: true,
             }));
         };
+        let wire_id = match self.configured_agent.as_deref() {
+            Some(agent_id) if configured_agent_id(session_id) == Some(agent_id) => {
+                session_id.split_once('.')
+                    .and_then(|(_, wire)| URL_SAFE_NO_PAD.decode(wire).ok())
+                    .and_then(|wire| String::from_utf8(wire).ok())
+                    .filter(|wire| !wire.is_empty())
+                    .ok_or_else(|| ProviderError::Rejected { reason: "invalid ACP session id".into() })?
+            }
+            Some(_) => return Err(ProviderError::Rejected { reason: "this session belongs to another agent".into() }),
+            None => session_id.to_owned(),
+        };
         self.revive()?;
         {
             let mut shared = lock(&self.shared);
             shared.fold = AcpFold::new(session_id, &cwd);
             shared.fold.begin_history();
-            shared.wire = Some(session_id.to_owned());
+            shared.wire = Some(wire_id.clone());
             shared.prompts.clear();
             shared.parked.clear();
         }
         *self.place.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Place { session: session_id.to_owned(), cwd: cwd.clone() });
-        let params = wire::session_load_params(session_id, &cwd, &self.servers(session_id));
+        let params = wire::session_load_params(&wire_id, &cwd, &self.servers(session_id));
         let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
         let mut shared = lock(&self.shared);
         shared.fold.end_history();

@@ -381,3 +381,16 @@ fn a_large_muse_index_mirrors_only_what_baaz_holds() {
         .unwrap();
     assert!(bytes < 512 * 1024, "the file stays small: {bytes} bytes");
 }
+
+#[test]
+fn configured_agent_rows_were_missing_from_the_session_database() {
+    let conn = super::open_memory();
+    for (table, column) in [("acp_agent", "position"), ("session", "acp_agent_id")] {
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2",
+            [table, column],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 1, "{table}.{column} must survive a restart");
+    }
+}
