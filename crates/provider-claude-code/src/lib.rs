@@ -6447,8 +6447,8 @@ mod tests {
 
     /// The person's message is on screen from the submit, not from the
     /// CLI's echo: a child that never echoes (it died) still leaves it, the
-    /// echo that does come adds no second bubble, and a line that never
-    /// reached any child takes its bubble back down.
+    /// echo that does come adds no second bubble, and a submit with no
+    /// child to take it is refused before any bubble goes up.
     #[test]
     fn the_sent_message_bubbles_on_the_submit() {
         use aui_protocol::{Delta, Turn};
@@ -6488,15 +6488,15 @@ mod tests {
             })
         };
 
-        // No child to take it: the bubble goes up, then comes back down.
+        // No child to take it: refused before any bubble goes up, so there
+        // is nothing to take back down (3.1 review fixes: the writer is
+        // checked under the fold lock before the bubble is drawn).
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
         submit(&adapter).expect_err("no child");
         let events = drain_events(&adapter);
-        let shown = user_turns(&events);
-        assert_eq!(shown.len(), 1, "{events:?}");
-        assert_eq!(shown[0].1, "say HI");
-        assert_eq!(removed(&events), vec![shown[0].0.clone()]);
+        assert!(user_turns(&events).is_empty(), "{events:?}");
+        assert!(removed(&events).is_empty(), "{events:?}");
 
         // `cat` echoes the line back exactly as `--replay-user-messages`
         // does, uuid and all — it folds as the echo — so one bubble, from
