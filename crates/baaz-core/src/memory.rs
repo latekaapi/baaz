@@ -419,8 +419,23 @@ fn record_note(dir: &Path, file: &str, action: &str) -> Option<String> {
 /// seen by comparing before and after.
 pub type Manifest = std::collections::BTreeMap<String, (std::time::SystemTime, u64)>;
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many folder reads [`manifest`] made on this thread: a test's
+    /// proof that a path did not read the folder.
+    static MANIFEST_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`manifest`] read a folder on the calling thread.
+#[cfg(any(test, feature = "test-support"))]
+pub fn manifest_reads_here() -> u64 {
+    MANIFEST_READS.with(std::cell::Cell::get)
+}
+
 /// `dir`'s [`Manifest`]; empty when it does not exist.
 pub fn manifest(dir: &Path) -> Manifest {
+    #[cfg(any(test, feature = "test-support"))]
+    MANIFEST_READS.with(|reads| reads.set(reads.get() + 1));
     let Ok(entries) = std::fs::read_dir(dir) else { return Manifest::new() };
     entries
         .filter_map(Result::ok)

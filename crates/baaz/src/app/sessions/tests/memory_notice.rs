@@ -160,3 +160,54 @@ fn a_note_changed_by_a_shell_command_is_a_memory_event(cx: &mut gpui::TestAppCon
     let _ = std::fs::remove_dir_all(&notes);
     cleanup(&root, state);
 }
+
+/// A tool group re-sent on every call's status change reads the memory
+/// folder once per call that newly ended, never once per update, and never
+/// on the UI thread: the event handler queues the read and the memory row
+/// lands after it.
+#[gpui::test]
+fn tool_updates_read_the_memory_folder_once_per_ended_call_off_the_ui_thread(cx: &mut gpui::TestAppContext) {
+    use aui::protocol::{ActivityState, Block, Delta, ToolCall, ToolKind, ToolStatus, Turn, TurnMeta};
+    let state = hermetic_state("memory-per-call");
+    let root = folder(&state.2, true);
+    let notes = baaz_core::memory::project_dir(&root);
+    let _ = std::fs::remove_dir_all(&notes);
+    baaz_core::memory::save(&notes, &baaz_core::memory::Note { title: "Package manager".into(), description: "npm or pnpm".into(), kind: "project".into(), body: "Use npm.".into() }).expect("a note");
+    let (factory, _sent) = recording_factory();
+    let (baaz, vc, id) = session_with(cx, &root, factory);
+    let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap().read(cx).runtime().clone());
+    let call = |id: &str, status: ToolStatus| ToolCall { id: id.into(), kind: ToolKind::Shell, verb: "Bash".into(), target: "sed -i '' s/npm/pnpm/ package-manager.md".into(), status, duration_ms: None, body: aui::protocol::ToolBody::None, diff_stat: None };
+    let group = |calls: Vec<ToolCall>| Block::ToolGroup { calls, summary: "Edited notes".into(), state: ActivityState::Working };
+    // Folds `deltas` and says how many folder reads the handler made on
+    // the UI thread, and how many happened in all once it settled.
+    let fold = |vc: &mut gpui::VisualTestContext, deltas: Vec<Delta>| -> (u64, u64) {
+        let before = baaz_core::memory::manifest_reads_here();
+        let on_ui = vc.update(|_, cx| {
+            let start = baaz_core::memory::manifest_reads_here();
+            runtime.update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::Deltas { session_id: Some(id.clone()), deltas }, cx));
+            baaz_core::memory::manifest_reads_here() - start
+        });
+        vc.run_until_parked();
+        (on_ui, baaz_core::memory::manifest_reads_here() - before)
+    };
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_provider_event(provider::ProviderEvent::TurnRunning { session_id: id.clone(), turn_id: "t-1".into() }, cx)));
+    let (on_ui, all) = fold(vc, vec![
+        Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+        Delta::BlockAdded { turn_id: "t-1".into(), block: group(vec![call("c-1", ToolStatus::Running), call("c-2", ToolStatus::Running)]) },
+    ]);
+    assert_eq!((on_ui, all), (0, 1), "the baseline: one read, off the UI thread");
+    std::fs::write(notes.join("package-manager.md"), "---\nname: package-manager\ndescription: \"pnpm, never npm\"\nmetadata:\n  type: project\n---\n\nUse pnpm, never npm.\n").unwrap();
+    let ended = || group(vec![call("c-1", ToolStatus::Success), call("c-2", ToolStatus::Running)]);
+    let (on_ui, all) = fold(vc, vec![Delta::BlockUpdated { turn_id: "t-1".into(), block_index: 0, block: ended() }]);
+    assert_eq!((on_ui, all), (0, 1), "c-1 ended: one read, off the UI thread");
+    assert_eq!(memory_rows(vc, &runtime), [notes.join("package-manager.md").to_string_lossy().into_owned()], "the change's row landed");
+    for _ in 0..5 {
+        let (on_ui, all) = fold(vc, vec![Delta::BlockUpdated { turn_id: "t-1".into(), block_index: 0, block: ended() }]);
+        assert_eq!((on_ui, all), (0, 0), "the same ended call re-sent reads nothing");
+    }
+    let (_, all) = fold(vc, vec![Delta::BlockUpdated { turn_id: "t-1".into(), block_index: 0, block: group(vec![call("c-1", ToolStatus::Success), call("c-2", ToolStatus::Success)]) }]);
+    assert_eq!(all, 1, "c-2 ending reads once more");
+    assert_eq!(memory_rows(vc, &runtime).len(), 1, "nothing else changed");
+    let _ = std::fs::remove_dir_all(&notes);
+    cleanup(&root, state);
+}

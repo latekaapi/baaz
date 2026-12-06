@@ -158,8 +158,10 @@ impl ExternalQuestions {
 /// the folder against it: whatever changed there — by a shell (`sed`,
 /// `cat >`, `rm`), an Edit on a provider without Baaz's hook, anything —
 /// is a memory event, logged and indexed as memory_save's would be, with
-/// the transcript's memory row. Read once per tool call's start (only when
-/// there is no baseline yet) and once per call's end, never per frame.
+/// the transcript's memory row. Read once for the first call this runtime
+/// sees (the baseline) and once per call that newly ends — a group re-sent
+/// on every status change reads nothing for a call already seen ended —
+/// and always on the background executor, one read at a time, in order.
 #[derive(Default)]
 pub(super) struct MemoryWatch {
     /// The folder, resolved once.
@@ -168,39 +170,61 @@ pub(super) struct MemoryWatch {
     seen: Option<baaz_core::memory::Manifest>,
     /// How many rows it has added, for their ids.
     rows: usize,
+    /// The baseline read is asked for.
+    based: bool,
+    /// The calls already seen ended.
+    ended: HashSet<String>,
+    /// A read runs on the background executor.
+    reading: bool,
+    /// Reads waiting for it: the baseline (`None`) or the calls whose end
+    /// asked for the read.
+    queued: std::collections::VecDeque<Option<Vec<aui_protocol::ToolCall>>>,
 }
+
+/// What a memory folder read found: the folder now, and the changes it
+/// recorded (`(file, action, title)`).
+type MemoryRead = (baaz_core::memory::Manifest, Vec<(String, &'static str, String)>);
 
 impl SessionRuntime {
     /// docs/90 6.11 (F-142): a tool call landed or changed (`block`): see
     /// what it did to the project's memory folder ([`MemoryWatch`]).
-    pub(super) fn watch_memory(&mut self, block: &Block) {
-        use aui_protocol::{ToolKind, ToolStatus};
+    pub(super) fn watch_memory(&mut self, block: &Block, cx: &mut Context<Self>) {
+        use aui_protocol::ToolStatus;
         let calls: Vec<aui_protocol::ToolCall> = match block {
             Block::ToolCall { .. } => block.as_tool_call().into_iter().collect(),
             Block::ToolGroup { calls, .. } => calls.clone(),
             _ => return,
         };
-        let dir = self.memory_watch.dir.get_or_insert_with(|| baaz_core::memory::project_dir(std::path::Path::new(&self.workspace))).clone();
-        let ended = calls.iter().any(|call| matches!(call.status, ToolStatus::Success | ToolStatus::Error | ToolStatus::Cancelled));
-        let Some(before) = self.memory_watch.seen.as_ref() else {
+        let watch = &mut self.memory_watch;
+        let mut newly_ended = false;
+        for call in &calls {
+            if matches!(call.status, ToolStatus::Success | ToolStatus::Error | ToolStatus::Cancelled) {
+                newly_ended |= watch.ended.insert(call.id.clone());
+            }
+        }
+        if !watch.based {
             // The first call this runtime sees: the baseline.
-            self.memory_watch.seen = Some(baaz_core::memory::manifest(&dir));
-            return;
-        };
-        if !ended {
+            watch.based = true;
+            watch.queued.push_back(None);
+        } else if newly_ended {
+            watch.queued.push_back(Some(calls));
+        }
+        self.next_memory_read(cx);
+    }
+
+    /// Start the next queued memory read, unless one runs.
+    fn next_memory_read(&mut self, cx: &mut Context<Self>) {
+        use aui_protocol::ToolKind;
+        if self.memory_watch.reading {
             return;
         }
-        let after = baaz_core::memory::manifest(&dir);
-        let changes = baaz_core::memory::changed_notes(before, &after);
-        self.memory_watch.seen = Some(after);
-        if changes.is_empty() {
-            return;
-        }
+        let Some(job) = self.memory_watch.queued.pop_front() else { return };
+        self.memory_watch.reading = true;
+        let dir = self.memory_watch.dir.get_or_insert_with(|| baaz_core::memory::project_dir(std::path::Path::new(&self.workspace))).clone();
+        let before = self.memory_watch.seen.clone();
+        let calls = job.unwrap_or_default();
         // Baaz's own memory tools log and draw themselves.
         let own_tool = calls.iter().any(|call| matches!(&call.kind, ToolKind::Mcp { tool, .. } if matches!(tool.rsplit("__").next().unwrap_or(tool), "memory_save" | "memory_edit")));
-        if own_tool {
-            return;
-        }
         // A Write or Edit of a note draws its own memory row (6.5), and on
         // Claude Code Baaz's hook already logged it.
         let written: Vec<String> = calls
@@ -209,7 +233,29 @@ impl SessionRuntime {
             .filter_map(|call| std::path::Path::new(&call.target).file_name().and_then(|f| f.to_str()).map(str::to_owned))
             .collect();
         let hooked = if self.provider_kind() == ProviderId::ClaudeCode { written.clone() } else { Vec::new() };
-        for (file, action, title) in baaz_core::memory::record_changes(&dir, &changes, &hooked) {
+        let folder = dir.clone();
+        let read = cx.background_spawn(async move {
+            let after = baaz_core::memory::manifest(&folder);
+            let Some(before) = before.filter(|_| !calls.is_empty()) else { return (after, Vec::new()) };
+            let changes = baaz_core::memory::changed_notes(&before, &after);
+            let recorded = if changes.is_empty() || own_tool { Vec::new() } else { baaz_core::memory::record_changes(&folder, &changes, &hooked) };
+            (after, recorded)
+        });
+        cx.spawn(async move |this, cx| {
+            let landed: MemoryRead = read.await;
+            let _ = this.update(cx, |rt, cx| rt.land_memory_read(landed, &dir, &written, cx));
+        })
+        .detach();
+    }
+
+    /// A memory read landed: the folder as it is now, a memory row for each
+    /// change a tool made, then the next read.
+    fn land_memory_read(&mut self, (after, recorded): MemoryRead, dir: &std::path::Path, written: &[String], cx: &mut Context<Self>) {
+        use aui_protocol::{ToolKind, ToolStatus};
+        self.memory_watch.seen = Some(after);
+        self.memory_watch.reading = false;
+        let mut appended = false;
+        for (file, action, title) in recorded {
             crate::baaz_log!("memory: {file} {action} by a tool ({title})");
             if action == "removed" || written.contains(&file) {
                 continue;
@@ -229,7 +275,12 @@ impl SessionRuntime {
                 diff_stat: None,
             };
             self.append_client_block(&id, Block::tool_call(row));
+            appended = true;
         }
+        if appended {
+            cx.emit(RuntimeEvent::EntriesAppended);
+        }
+        self.next_memory_read(cx);
     }
 
     /// The mode an opening provider view's open asked for, while no child
@@ -1339,7 +1390,7 @@ impl SessionRuntime {
                     // docs/90 6.11 (F-142): a tool call starting or ending
                     // is when the memory folder is compared.
                     if matches!(block, Block::ToolCall { .. } | Block::ToolGroup { .. }) && !replaying {
-                        self.watch_memory(block);
+                        self.watch_memory(block, cx);
                     }
                     // docs/90 6.9 (F-140): a question card landing or being
                     // answered moves the row too — it stands on the needs-you
