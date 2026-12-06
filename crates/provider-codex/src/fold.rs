@@ -604,6 +604,8 @@ pub struct CodexFold {
     asks: Vec<AsyncAsk>,
     raised_ask: Option<(String, String)>,
     answer_echoes: Vec<String>,
+    /// Answer echoes have no transcript bubble. Remember their wire identity for replays.
+    suppressed_answers: std::collections::HashSet<(String, String)>,
     /// The messages still being written, as `(turn_id, item_id)`: a chunk
     /// drew them and no `item/completed` has closed them yet.
     open_messages: Vec<(String, String)>,
@@ -2075,10 +2077,14 @@ impl CodexFold {
                 // that recorded `display_text` shows the short text
                 // instead, while the model still received the full text.
                 let full = item.text();
+                let identity = (turn_id.to_owned(), item.id().to_owned());
+                if self.suppressed_answers.contains(&identity) {
+                    return;
+                }
                 if let Some(at) = self.answer_echoes.iter().position(|sent| sent == full) {
-                    // An older bubble with the same words cannot consume the answer.
                     if !self.builder.has_turn(item.id()) {
                         self.answer_echoes.remove(at);
+                        self.suppressed_answers.insert(identity);
                     }
                     return;
                 }
@@ -2816,6 +2822,26 @@ mod tests {
         assert_eq!(answers.len(), 1, "one answer, not the abandoned stream too: {answers:?}");
         assert!(answers[0].starts_with("# More Trees, Better Streets"), "the finished bullet answer");
         assert_eq!(deltas.iter().filter(|d| matches!(d, Delta::TurnFinished { .. })).count(), 1);
+    }
+
+    #[test]
+    fn replaying_an_answer_echo_keeps_the_next_identical_answer_pending() {
+        let mut fold = CodexFold::new();
+        let echo = |fold: &mut CodexFold, id: &str| {
+            let line = serde_json::json!({"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{
+                "type":"userMessage","id":id,"content":[{"type":"text","text":"Blue","text_elements":[]}]
+            }}});
+            step_line(fold, &line.to_string(), &mut |_| {});
+        };
+        fold.answered_asks(&[], "Blue");
+        echo(&mut fold, "first");
+        fold.answered_asks(&[], "Blue");
+        echo(&mut fold, "first");
+        echo(&mut fold, "second");
+        echo(&mut fold, "second");
+        assert!(fold.builder.session().turns.iter().all(|turn| !matches!(turn, Turn::User { .. })));
+        echo(&mut fold, "typed");
+        assert!(fold.builder.has_turn("typed"), "a later ordinary message with those words draws");
     }
 
     /// docs/90 F-274 (recorded live 3 Dec 2026, codex-cli 0.172.0,

@@ -426,9 +426,9 @@ impl Tabs {
     /// leaves any folder (a person's folder means nothing to a session, and
     /// a task folder is the session itself). `space` places it: `Some` for
     /// the person's current space, `None` to keep the one it has. The old
-    /// owner's active pointer falls back to its newest remaining tab (or is
-    /// cleared); the new owner's moves onto the tab. False for an unknown
-    /// tab; true and nothing changed when it already is `owner`'s there.
+    /// owner selects its newest remaining tab if the moved tab was active.
+    /// The new owner selects the moved tab. Returns false for an unknown
+    /// tab and true when the tab already belongs to this owner and Space.
     pub fn move_to(&mut self, id: TabId, owner: Owner, space: Option<&str>) -> bool {
         let index = match self.tabs.iter().position(|tab| tab.id == id) {
             Some(index) => index,
@@ -443,19 +443,14 @@ impl Tabs {
         self.tabs[index].owner = owner.clone();
         self.tabs[index].space = new_space.clone();
         self.tabs[index].folder = None;
-        // The old owner falls back like a close; the new owner selects.
-        let siblings: Vec<TabId> = self
-            .tabs
-            .iter()
-            .filter(|tab| tab.owner == old && tab.space == old_space)
-            .map(|tab| tab.id)
-            .collect();
         let key = active_key(&old, old_space.as_deref());
-        match siblings.last() {
-            Some(id) => {
-                self.active.insert(key, *id);
-            }
-            None => {
+        if self.active.get(&key) == Some(&id) {
+            let sibling = self.tabs.iter().rev().find(|tab| {
+                tab.owner == old && (old != Owner::Person || tab.space == old_space)
+            });
+            if let Some(tab) = sibling {
+                self.active.insert(key, tab.id);
+            } else {
                 self.active.remove(&key);
             }
         }
@@ -1114,6 +1109,20 @@ mod tests {
         assert_eq!(model.get(back).map(|tab| tab.url.as_str()), Some("https://a.example/"));
         assert_eq!(model.active_of(&Owner::Person, Some("p")), Some(first));
         assert!(!model.closed.iter().any(|tab| tab.id == first), "reopened leaves the closed list");
+    }
+
+    #[test]
+    fn keeping_a_tab_preserves_the_session_selection_across_spaces() {
+        let mut model = tabs();
+        let owner = session("s");
+        let first = model.open(Some("work".into()), owner.clone(), "https://first.example/", None);
+        let second = model.open(Some("home".into()), owner.clone(), "https://second.example/", None);
+        assert!(model.activate(first));
+        assert!(model.move_to(second, Owner::Person, Some("home")));
+        assert_eq!(model.active_of(&owner, None), Some(first));
+        let selected = model.open(Some("other".into()), owner.clone(), "https://third.example/", None);
+        assert!(model.move_to(selected, Owner::Person, Some("home")));
+        assert_eq!(model.active_of(&owner, None), Some(first));
     }
 
     #[test]

@@ -503,12 +503,12 @@ pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &s
 
 /// A provisional id `old` became the id its child minted, `new`: what was
 /// sent under `old` joins what `new` holds ([`super::attachments::rekey`]),
-/// its picture paths following the folder (`folders`: the `/sent/<stem>/`
-/// part, old then new); the goal, branch, opened, task and import rows and
-/// a worktree's maker move to `new` (a row `new` already has wins); and the
+/// its picture paths following files successfully linked under the new id.
+/// The goal, branch, opened, task and import rows and a worktree's maker
+/// move to `new` (a row `new` already has wins), and the
 /// emptied provisional row goes. An empty `provider` means the one the
 /// provisional row was recorded under.
-pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str, folders: (&str, &str)) -> rusqlite::Result<()> {
+pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str, pictures: &[(std::path::PathBuf, std::path::PathBuf)]) -> rusqlite::Result<()> {
     super::check_writer("rekey session");
     // No provider named (the draft's view is gone): the one its row has.
     let known: Option<String> = if provider.is_empty() {
@@ -519,11 +519,16 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
     let provider = known.as_deref().unwrap_or(provider);
     super::attachments::rekey(conn, provider, old, new)?;
     let tx = conn.transaction()?;
-    if let Some(into) = read_row(&tx, provider, new)? {
-        super::exec(&tx, 
-            "UPDATE attachment SET body = replace(body, ?2, ?3) WHERE session_id = ?1 AND instr(body, ?2) > 0",
-            params![into, folders.0, folders.1],
-        )?;
+    // Inherited branch rows can reference the same picture. Rewrite only the
+    // path field, including the screenshot field of a saved annotation batch.
+    for (from, to) in pictures {
+        for field in ["$.path", "$.screenshot"] {
+            super::exec(&tx,
+                "UPDATE attachment SET body = json_set(body, ?1, ?3)
+                 WHERE json_valid(body) AND json_extract(body, ?1) = ?2",
+                params![field, from.to_string_lossy(), to.to_string_lossy()],
+            )?;
+        }
     }
     for sql in [
         "UPDATE OR IGNORE goal SET session = ?2, record = json_set(record, '$.session', ?2) WHERE session = ?1",

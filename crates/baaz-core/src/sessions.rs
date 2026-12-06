@@ -500,29 +500,49 @@ pub fn rekey_session(provider: &str, old: &str, new: &str) {
     let state_dir = crate::store::support_dir();
     let (old_stem, new_stem) = (crate::sent::file_stem(old), crate::sent::file_stem(new));
     let (key, from, to) = (provider.to_owned(), old.to_owned(), new.to_owned());
-    let folders = (format!("/sent/{old_stem}/"), format!("/sent/{new_stem}/"));
-    crate::db::call(crate::db::path_in(&state_dir), move |db| {
-        if let Err(error) = crate::db::sessions::rekey(&mut db.conn, &key, &from, &to, (&folders.0, &folders.1)) {
-            crate::baaz_log!("db: could not move {from} to {to}: {error}");
+    // Link first so the original remains readable until the database has committed.
+    // A collision or failed link leaves the original file and its recorded path together.
+    let from_dir = state_dir.join("sent").join(&old_stem);
+    let to_dir = state_dir.join("sent").join(&new_stem);
+    let mut pictures = Vec::new();
+    if old_stem != new_stem && from_dir.is_dir() {
+        match std::fs::create_dir_all(&to_dir) {
+            Ok(()) => {
+                for entry in std::fs::read_dir(&from_dir).into_iter().flatten().flatten() {
+                    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                        continue;
+                    }
+                    let from = entry.path();
+                    let to = to_dir.join(entry.file_name());
+                    match std::fs::hard_link(&from, &to) {
+                        Ok(()) => pictures.push((from, to)),
+                        Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from.display()),
+                    }
+                }
+            }
+            Err(error) => crate::baaz_log!("rekey: {} stays ({error})", from_dir.display()),
         }
-    });
+    }
+    let committed = crate::db::call(crate::db::path_in(&state_dir), move |db| {
+        match crate::db::sessions::rekey(&mut db.conn, &key, &from, &to, &pictures) {
+            Ok(()) => Some(pictures),
+            Err(error) => {
+                crate::baaz_log!("db: could not move {from} to {to}: {error}");
+                None
+            }
+        }
+    }).flatten();
+    if let Some(pictures) = committed {
+        for (from, _) in pictures {
+            let _ = std::fs::remove_file(from);
+        }
+        if old_stem != new_stem {
+            let _ = std::fs::remove_dir(&from_dir);
+        }
+    }
     match crate::transcripts::with_store(&state_dir, |conn| crate::transcripts::rekey(conn, provider, old, new)) {
         Ok(Ok(())) => {}
         Ok(Err(error)) | Err(error) => crate::baaz_log!("rekey: the transcript store keeps {old} ({error})"),
-    }
-    // The pictures: into the new folder beside anything already there.
-    let (from_dir, to_dir) = (state_dir.join("sent").join(&old_stem), state_dir.join("sent").join(&new_stem));
-    if from_dir.is_dir() && old_stem != new_stem {
-        let _ = std::fs::create_dir_all(&to_dir);
-        for entry in std::fs::read_dir(&from_dir).into_iter().flatten().flatten() {
-            let target = to_dir.join(entry.file_name());
-            if !target.exists() {
-                if let Err(error) = std::fs::rename(entry.path(), &target) {
-                    crate::baaz_log!("rekey: {} stays ({error})", entry.path().display());
-                }
-            }
-        }
-        let _ = std::fs::remove_dir_all(&from_dir);
     }
     let moves = [
         (state_dir.join("handoff").join(format!("{old_stem}.json")), state_dir.join("handoff").join(format!("{new_stem}.json"))),

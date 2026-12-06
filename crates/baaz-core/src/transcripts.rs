@@ -536,9 +536,12 @@ pub fn forget_everywhere(conn: &mut Connection, provider: &str, session_id: &str
 /// writes them under `new`).
 pub fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
-    for table in ["session", "turn", "stopped"] {
-        tx.execute(&format!("UPDATE OR IGNORE {table} SET session_id = ?3 WHERE provider = ?1 AND session_id = ?2"), params![provider, old, new])?;
+    if stored(&tx, provider, new)?.is_none() {
+        for table in ["session", "turn"] {
+            tx.execute(&format!("UPDATE {table} SET session_id = ?3 WHERE provider = ?1 AND session_id = ?2"), params![provider, old, new])?;
+        }
     }
+    tx.execute("UPDATE OR IGNORE stopped SET session_id = ?3 WHERE provider = ?1 AND session_id = ?2", params![provider, old, new])?;
     forget(&tx, provider, old)?;
     tx.execute("DELETE FROM stopped WHERE provider = ?1 AND session_id = ?2", params![provider, old])?;
     for table in ["sessions_fts", "sessions_tri", "sessions_state", "files_fts", "files_seen"] {
@@ -627,6 +630,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp");
         dir
+    }
+
+    #[test]
+    fn rekey_preserves_a_whole_destination_transcript() {
+        let dir = temp("rekey-conflict");
+        let mut conn = open_at(&dir.join("transcript.db")).unwrap();
+        write_from(&mut conn, "codex", "old", "a", &[turn(0), turn(1), turn(2)], 0).unwrap();
+        write_from(&mut conn, "codex", "new", "b", &[turn(4)], 0).unwrap();
+        rekey(&mut conn, "codex", "old", "new").unwrap();
+        assert_eq!(read(&conn, "codex", "new").unwrap(), Some(vec![turn(4)]));
+        assert!(stored(&conn, "codex", "old").unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn texts(turns: &[Turn]) -> Vec<String> {
