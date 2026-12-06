@@ -19,3 +19,14 @@ pub const INTERRUPT_REPLY: Duration = Duration::from_millis(750);
 /// One shared deadline for hanging up every lane at quit.
 pub const QUIT: Duration = Duration::from_secs(3);
 
+
+/// Initial ACP handshake.
+pub const ACP_INITIALIZE: Duration = Duration::from_secs(60);
+/// Collecting the last line after a failed ACP handshake.
+pub const HANDSHAKE_STDERR: Duration = Duration::from_millis(300);
+/// Grace for a Claude turn to settle after accepting its interrupt.
+pub const TURN_SETTLE: Duration = Duration::from_millis(1500);
+/// Waiting for the Read-only MCP layer to settle.
+pub const MCP_LAYER: Duration = Duration::from_secs(3);
+/// The first usage reading after opening a Codex child.
+pub const USAGE: Duration = Duration::from_secs(10);

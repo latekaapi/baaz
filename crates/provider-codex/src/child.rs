@@ -24,25 +24,18 @@
 //! response — note the key is `data`, not `models`.
 
 use std::collections::HashMap;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aui_protocol::PermissionMode;
 use crossbeam_channel::{Receiver, Sender};
-use provider::runtime::pump::{spawn_pump, Flow, PumpEnd};
-use provider::runtime::{ChildProcess, RequestMap, Spawned, StdinWriter, TERM_GRACE};
+use provider::runtime::pump::{Flow, PumpEnd};
+use provider::runtime::{deadlines, exit_sentence, RpcChild};
 use provider::ProviderEvent;
 use serde_json::{json, Value};
 
 use crate::fold::{step_line, CodexFold};
 use crate::frame::{decode_line, Frame, Notification};
-
-/// How long [`RunningChild::send_request`] waits for the server's answer
-/// before giving up. The wire is local stdio, so two minutes is generous, not
-/// tight: expiry means the child is wedged, and hanging the caller forever
-/// would be worse.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Which approval lane a pending server request arrived on. The kind is
 /// fixed when the request arrives (from its method) and decides which answer
@@ -306,10 +299,6 @@ pub struct PendingQuestionView {
 /// error message (or why no answer can come: the child exited, the write
 /// failed).
 pub type Answer = Result<Value, String>;
-
-/// Requests in flight by request id (`id.to_string()`), each with its own
-/// deadline; closed when the child's stdout ends.
-type Requests = RequestMap<String, Answer>;
 
 /// What the pump and the request lane share.
 #[derive(Debug, Default)]
@@ -1249,31 +1238,12 @@ impl PermissionsApprovalParams {
     }
 }
 
-/// Queue `value` as one line on the child's stdin, tagged with `tag` (a
-/// request id) so a failed write fails that request at once. Never blocks:
-/// the writer thread owns the pipe, so a child that stops reading stalls
-/// neither the pump nor a dispatch (docs/81 B PM-8).
-fn write_value(stdin: &StdinWriter, value: &Value, tag: Option<String>) -> std::io::Result<()> {
-    let line = serde_json::to_string(value).map_err(|error| std::io::Error::other(error.to_string()))?;
-    stdin.enqueue(line, tag)
-}
-
 /// A running session child: request/response calls in, a pump thread for
 /// everything the server sends unprompted. The child leads its own process
-/// group ([`ChildProcess`]).
+/// group ([`provider::runtime::ChildProcess`]).
 pub struct RunningChild {
-    child: ChildProcess,
-    stdin: StdinWriter,
-    next_id: Mutex<u64>,
+    rpc: RpcChild<String, Answer>,
     shared: Arc<Mutex<Shared>>,
-    requests: Arc<Requests>,
-    /// Set by [`Self::shutdown`] before the child is stopped: the pump's
-    /// end of stream that follows is a hang-up, not a loss — it settles
-    /// nothing and reports nothing.
-    retired: Arc<std::sync::atomic::AtomicBool>,
-    /// Set by the pump when stdout ended on its own (the child died): the
-    /// adapter revives the session on the next send.
-    lost: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What the pump says when the child died under the session, with the
@@ -1289,18 +1259,7 @@ fn fold_or_fail(fold: &Mutex<CodexFold>) -> std::sync::MutexGuard<'_, CodexFold>
     fold.lock().unwrap_or_else(|_| panic!("the Codex fold was poisoned by an earlier panic"))
 }
 
-/// How long the pump waits, after stdout closes, for stderr to close too
-/// before it names the exit with whatever tail it has.
-const STDERR_SETTLE: Duration = Duration::from_millis(400);
-
 impl RunningChild {
-    /// Spawn `codex app-server` and pump its stdout: responses complete
-    /// pending [`Self::send_request`] calls, server approval/question
-    /// requests become [`ProviderEvent`]s, unservable server requests get an
-    /// honest JSON-RPC error, and notifications run the shared fold path.
-    /// The fold is shared with the adapter (for `ReadAccount`) and locked
-    /// one line at a time, never for the whole stream.
-    /// Blocking: run it on the background executor.
     /// Spawn `codex app-server` reading the owner's home: the status
     /// probe and the sign-in/out flows, which verify or change the
     /// owner's own login. The inherited desktop-agent env is still
@@ -1346,29 +1305,15 @@ impl RunningChild {
         // (docs/90 4.9), so a Dock launch still runs a home install and its
         // `env`-shebang neighbours. The inherited desktop-agent env is
         // scrubbed ([`provider::child_env`]).
-        let mut command = Command::new(program);
-        command
-            .arg("app-server")
-            .args(extra_args)
-            .env("PATH", provider::env_path::child_path_for(std::path::Path::new(program)));
-        provider::child_env::scrub_command(&mut command);
+        let mut command = provider::child_env::child_command(program);
+        command.arg("app-server").args(extra_args);
         for (key, value) in env {
             command.env(key, value);
         }
-        // A new session and process group, in the pid ledger while it runs.
-        let Spawned { process: child, stdin, stdout, stderr: stderr_pipe } = ChildProcess::spawn(&command)?;
-        stderr.drain(stderr_pipe, "provider-codex-stderr", Some("codex"))?;
-        let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (rpc, stdout) = RpcChild::spawn(&command, "provider-codex", stderr.clone(), Some("codex"),
+            |requests, key, error| { requests.complete(&key.to_owned(), Err(format!("the session child is unreachable: {error}"))); })?;
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let requests = Arc::new(Requests::new());
-        // A request whose line never reached the child fails now, not at
-        // its deadline.
-        let failed_requests = Arc::clone(&requests);
-        let stdin = StdinWriter::spawn(stdin, "provider-codex-stdin", move |id, reason| {
-            failed_requests.complete(&id.to_owned(), Err(format!("the session child is unreachable: {reason}")));
-        })?;
-        let (pump_stdin, pump_shared, pump_requests) = (stdin.clone(), Arc::clone(&shared), Arc::clone(&requests));
+        let (pump_stdin, pump_shared, pump_requests) = (rpc.writer().clone(), shared.clone(), rpc.requests().clone());
         let (pump_fold, pump_events) = (Arc::clone(&fold), events.clone());
         let step = move |line: provider::runtime::Line| {
             if let Some(note) = line.note() {
@@ -1396,7 +1341,7 @@ impl RunningChild {
                     let wire = pump_shared.lock().map(|shared| shared.modes).unwrap_or_default();
                     let mode = mcp_gate_mode(chip, wire);
                     if let Some(answer) = mcp_tool_answer(&id, &method, &params, mode) {
-                        let _ = write_value(&pump_stdin, &answer, None);
+                        let _ = pump_stdin.enqueue(answer.to_string(), None);
                         return Flow::Continue;
                     }
                     // Approval requests card their pending approval on the
@@ -1417,7 +1362,7 @@ impl RunningChild {
                     // Queued, never written here: the pump never waits on
                     // the child's stdin.
                     let write = |value: Value| {
-                        let _ = write_value(&pump_stdin, &value, None);
+                        let _ = pump_stdin.enqueue(value.to_string(), None);
                     };
                     Self::serve_server_request(&write, &pump_shared, &pump_events, &id, &method, &params);
                 }
@@ -1438,7 +1383,7 @@ impl RunningChild {
                     // Before the app hears the turn ended: whatever it sends
                     // next comes after these words.
                     if let Some((thread_id, words)) = fold.take_cut_off() {
-                        let _ = write_value(&pump_stdin, &cut_off_request(&thread_id, &words), None);
+                        let _ = pump_stdin.enqueue(cut_off_request(&thread_id, &words).to_string(), None);
                     }
                     for event in events {
                         let _ = pump_events.send(event);
@@ -1447,9 +1392,8 @@ impl RunningChild {
             }
             Flow::Continue
         };
-        let (end_shared, end_requests, end_retired, end_lost) =
-            (Arc::clone(&shared), Arc::clone(&requests), Arc::clone(&retired), Arc::clone(&lost));
-        let end = move |end: PumpEnd| {
+        let end_shared = shared.clone();
+        let end = move |end: PumpEnd, state: &provider::runtime::ChildState| {
             // A step that panicked ends the session like a lost child, with
             // the poison it left cleared (docs/81 B PM-3).
             let failed = match end {
@@ -1460,35 +1404,22 @@ impl RunningChild {
                 }
                 PumpEnd::Closed => None,
             };
-            // The child's stdout ended: every in-flight caller is woken
-            // with an error naming the exit, and a request made after this
-            // fails at once — then the loss is reported.
-            end_requests.close(EXITED_BEFORE_ANSWERING, |reason| Err(reason.to_owned()));
-            // A hang-up (shutdown, a revive replacing this child) is not a
-            // loss: nothing to settle, nothing to report.
-            if end_retired.load(std::sync::atomic::Ordering::SeqCst) {
-                return;
-            }
-            let reason = failed.unwrap_or_else(|| {
-                let said = stderr.settled(STDERR_SETTLE);
-                match said.last() {
-                    Some(line) => format!("{CHILD_EXITED_REASON}: {}", line.trim()),
-                    None => CHILD_EXITED_REASON.to_owned(),
-                }
-            });
+            if state.retired() { return; }
+            let reason = failed.unwrap_or_else(|| exit_sentence(CHILD_EXITED_REASON, CHILD_EXITED_REASON,
+                &stderr.settled(deadlines::STDERR), 1, ""));
             settle_lost_child(&end_shared, &fold, &events, &reason);
-            end_lost.store(true, std::sync::atomic::Ordering::SeqCst);
+            state.mark_lost();
             let _ = events.send(ProviderEvent::ConnectionLost { reason });
         };
         // Detached, never joined: the pump ends when stdout closes.
-        spawn_pump("provider-codex-pump", stdout, step, end)?;
-        Ok(Self { child, stdin, next_id: Mutex::new(1), shared, requests, retired, lost })
+        rpc.pump("provider-codex-pump", stdout, step, EXITED_BEFORE_ANSWERING, |s| Err(s.to_owned()), end)?;
+        Ok(Self { rpc, shared })
     }
 
     /// Whether this child's stdout ended on its own: it died, and the
     /// session revives on the next send.
     pub fn is_lost(&self) -> bool {
-        self.lost.load(std::sync::atomic::Ordering::SeqCst)
+        self.rpc.is_lost()
     }
 
     /// The JSON-RPC refusal for a server request Baaz cannot serve: an
@@ -1623,10 +1554,7 @@ impl RunningChild {
 
     /// Mint a fresh request id (starting at 1, as in the fixtures).
     pub fn next_request_id(&self) -> u64 {
-        let mut next = self.next_id.lock().expect("request counter mutex");
-        let id = *next;
-        *next += 1;
-        id
+        self.rpc.next_id()
     }
 
     /// Call one client→server method and wait for its `result`. The id is
@@ -1650,7 +1578,7 @@ impl RunningChild {
         timeout: Duration,
     ) -> Result<Value, RequestError> {
         let id = self.next_request_id();
-        self.deliver_with_timeout(
+        self.exchange(
             id.to_string(),
             method,
             json!({"id": id, "method": method, "params": params}),
@@ -1672,11 +1600,11 @@ impl RunningChild {
     }
 
     fn deliver(&self, key: String, method: &str, wire: Value) -> Result<Value, RequestError> {
-        let timeout = if method == "turn/interrupt" { provider::runtime::deadlines::INTERRUPT_REPLY } else { REQUEST_TIMEOUT };
-        self.deliver_with_timeout(key, method, wire, timeout)
+        let timeout = if method == "turn/interrupt" { deadlines::INTERRUPT_REPLY } else { deadlines::APP_SERVER };
+        self.exchange(key, method, wire, timeout)
     }
 
-    fn deliver_with_timeout(
+    fn exchange(
         &self,
         key: String,
         method: &str,
@@ -1686,24 +1614,18 @@ impl RunningChild {
         let sets_mode = frame_mode(&wire);
         let thread_frame = matches!(method, "thread/start" | "thread/resume");
         let unreachable = |reason: String| RequestError { reason: format!("the session child is unreachable: {reason}") };
-        // A closed map (the child already exited) refuses at once.
-        let waiter = self.requests.insert(key.clone(), timeout).map_err(unreachable)?;
         // Before the write: a request the turn raises can arrive before
         // this answer does.
         if sets_mode.is_some() {
             match self.shared.lock() {
                 Ok(mut shared) => shared.modes.attempted = sets_mode,
                 Err(_) => {
-                    self.requests.forget(&key);
                     return Err(RequestError { reason: "the session state lock is poisoned".into() });
                 }
             }
         }
-        if let Err(error) = write_value(&self.stdin, &wire, Some(key.clone())) {
-            self.requests.forget(&key);
-            return Err(unreachable(error.to_string()));
-        }
-        match self.requests.wait(waiter) {
+        let waiter = self.rpc.request(key, wire.to_string(), timeout).map_err(unreachable)?;
+        match self.rpc.requests().wait(waiter) {
             Ok(Ok(result)) => {
                 let took = if thread_frame { reported_mode(&result).or(sets_mode) } else { sets_mode };
                 if let (Some(took), Ok(mut shared)) = (took, self.shared.lock()) {
@@ -1726,20 +1648,15 @@ impl RunningChild {
         let id = self.next_request_id();
         let key = id.to_string();
         let unreachable = |reason: String| RequestError { reason: format!("the session child is unreachable: {reason}") };
-        // The caller keeps its own deadline; the map's only forgets a
-        // waiter nobody collected.
-        let waiter = self.requests.insert(key.clone(), REQUEST_TIMEOUT).map_err(unreachable)?;
-        if let Err(error) = write_value(&self.stdin, &json!({"id": id, "method": method, "params": params}), Some(key.clone())) {
-            self.requests.forget(&key);
-            return Err(unreachable(error.to_string()));
-        }
+        let frame = json!({"id": id, "method": method, "params": params});
+        let waiter = self.rpc.request(key, frame.to_string(), deadlines::APP_SERVER).map_err(unreachable)?;
         Ok(waiter.into_receiver())
     }
 
     /// Send one client→server notification (no id, no answer). Queued:
     /// never waits on the child reading its stdin.
     pub fn send_notification(&self, method: &str, params: Value) -> std::io::Result<()> {
-        write_value(&self.stdin, &json!({"method": method, "params": params}), None)
+        self.rpc.notify(json!({"method": method, "params": params}).to_string())
     }
 
     /// Answer a pending command-execution approval. True when the approval
@@ -1798,7 +1715,7 @@ impl RunningChild {
             .approvals
             .remove(item_id);
         let Some(pending) = pending else { return Ok(false) };
-        write_value(&self.stdin, &json!({"id": pending.request_id, "result": result}), None)?;
+        self.rpc.notify(json!({"id": pending.request_id, "result": result}).to_string())?;
         Ok(true)
     }
 
@@ -1880,17 +1797,13 @@ impl RunningChild {
 
     /// The child's pid (its process group too).
     pub fn pid(&self) -> u32 {
-        self.child.pid()
+        self.rpc.process().pid()
     }
 
     /// Hang up: the whole process group, SIGTERM then SIGKILL after
-    /// [`TERM_GRACE`]. Idempotent; also runs on drop.
+    /// [`provider::runtime::TERM_GRACE`]. Idempotent; also runs on drop.
     pub fn shutdown(&self) {
-        // Deliberate: the pump's end of stream that follows is expected.
-        self.retired.store(true, std::sync::atomic::Ordering::SeqCst);
-        // SIGTERM first: a SIGKILLed app-server keeps its thread's writer
-        // lease, and the next resume of that thread waits ~5 s and fails.
-        self.child.terminate(TERM_GRACE);
+        self.rpc.shutdown();
     }
 }
 
@@ -2777,7 +2690,7 @@ mod tests {
             let fold = Arc::new(Mutex::new(CodexFold::new()));
             fold.lock().expect("fold").note_permission_mode(mode);
             let (events, events_rx) = unbounded();
-            let mut child = RunningChild::spawn_with_env(
+            let child = RunningChild::spawn_with_env(
                 program.to_str().expect("utf-8 path"),
                 &[],
                 &[("BAAZ_ELICIT".into(), request), ("BAAZ_ANSWERS".into(), answers.to_string_lossy().into_owned())],
@@ -3039,7 +2952,7 @@ mod tests {
     #[test]
     fn a_poisoned_fold_is_an_internal_error_not_an_exit() {
         let fold = Arc::new(Mutex::new(CodexFold::new()));
-        let (mut child, events, dir) = stand_in_with_fold("poke", Arc::clone(&fold));
+        let (child, events, dir) = stand_in_with_fold("poke", Arc::clone(&fold));
         let poisoner = Arc::clone(&fold);
         let _ = std::thread::spawn(move || {
             let _held = poisoner.lock().expect("fold");
@@ -3080,7 +2993,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         let lost = events.recv_timeout(Duration::from_secs(5)).expect("the loss is reported");
         assert!(matches!(lost, ProviderEvent::ConnectionLost { .. }), "{lost:?}");
-        let mut child = child.lock().expect("child").take().expect("child");
+        let child = child.lock().expect("child").take().expect("child");
         assert!(child.is_lost());
         let started = std::time::Instant::now();
         assert!(child.send_request("model/list", json!({})).is_err());
@@ -3096,7 +3009,7 @@ mod tests {
     /// notification queues at once, and the hang-up returns promptly.
     #[test]
     fn a_child_that_never_reads_stdin_stalls_no_dispatch() {
-        let (mut child, _events, dir) = stand_in("deaf");
+        let (child, _events, dir) = stand_in("deaf");
         let started = std::time::Instant::now();
         let error = child
             .send_request_with_timeout("thread/start", json!({"blob": "x".repeat(2 << 20)}), Duration::from_millis(300))

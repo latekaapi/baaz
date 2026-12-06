@@ -36,7 +36,7 @@ pub mod replay;
 pub mod wire;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use provider::runtime::deadlines;
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use provider::{
@@ -51,11 +51,11 @@ use wire::AgentHandshake;
 
 /// How long an agent may take to answer `initialize`: an agent started
 /// through a package runner fetches itself first.
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
+use deadlines::ACP_INITIALIZE as INITIALIZE_TIMEOUT;
 
 /// How long `session/new` and `session/load` may take (a load streams the
 /// whole stored session first).
-const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+use deadlines::APP_SERVER as SESSION_TIMEOUT;
 
 /// Where the session runs: its id as the app knows it, and its folder.
 #[derive(Clone, Debug)]
@@ -168,7 +168,7 @@ impl AcpAdapter {
             .and_then(|result| AgentHandshake::decode(&result))
             .map_err(|reason| {
                 running.shutdown();
-                let words = self.stderr.settled(Duration::from_millis(300)).last().map(|line| format!(" ({})", line.trim())).unwrap_or_default();
+                let words = self.stderr.settled(deadlines::HANDSHAKE_STDERR).last().map(|line| format!(" ({})", line.trim())).unwrap_or_default();
                 ProviderError::Unavailable { reason: format!("the agent did not shake hands: {reason}{words}") }
             })?;
         if handshake.protocol_version != wire::PROTOCOL_VERSION {

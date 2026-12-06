@@ -4,20 +4,18 @@
 //! spawned in a new session and process group, recorded in the pid
 //! ledger, hung up as a group (SIGTERM, then SIGKILL), its stdout read
 //! lossily with a line cap, its stdin owned by one writer thread, its
-//! requests held in a [`RequestMap`] whose close no insert can slip past.
+//! requests held in a [`provider_runtime::RequestMap`] whose close no insert can slip past.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use provider_runtime::pump::{spawn_pump, Flow, PumpEnd};
-use provider_runtime::{ChildProcess, RequestMap, Spawned, StderrTail, StdinWriter, Unanswered, TERM_GRACE};
+use provider_runtime::pump::{Flow, PumpEnd};
+use provider_runtime::{deadlines, RpcChild, StderrTail, Unanswered};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -47,16 +45,13 @@ use crate::client::schema::{
     ViewUnsubscribeParams, ViewUnsubscribeResult, SCHEMA_FINGERPRINT,
 };
 
-/// How long a request waits before giving up on a silent server.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
-
 /// The page size used to fill a [`view/gap`](MuseEvent) hole. The wire caps
 /// `view/page.limit` at 1000.
 const GAP_PAGE_LIMIT: u64 = 1000;
 
 /// How many `view/page` requests one backfill may make before giving up.
 ///
-/// The loop used to be unbounded and could block up to [`REQUEST_TIMEOUT`]
+/// The loop used to be unbounded and could block up to [`deadlines::SHARED_SERVER`]
 /// per page, so a server that kept handing back a `nextCursor` held a
 /// session's live events parked indefinitely (finding `client-adapter-7`).
 /// At [`GAP_PAGE_LIMIT`] events a page this is 64 000 events, far more than
@@ -347,48 +342,27 @@ struct GapState {
 }
 
 struct Inner {
-    next_id: AtomicI64,
-    /// The wire capture, when `MUSE_CAPTURE` named a file.
+    rpc: RpcChild<i64, Result<Value>>,
     capture: Option<Arc<Capture>>,
-    /// Requests in flight by id. Closed when the child's stdout ends or the
-    /// client shuts down: every open request fails then, and a request made
-    /// after fails at once instead of waiting [`REQUEST_TIMEOUT`] on a dead
-    /// child (docs/81 B PM-9).
-    requests: RequestMap<i64, Result<Value>>,
-    /// The child's stdin writer. An `Option` so [`MuseClient::shutdown`] can
-    /// drop it: the writer thread ends once its last handle is gone.
-    writes: Mutex<Option<StdinWriter>>,
     events: Sender<MuseEvent>,
     gap: Mutex<GapState>,
-    /// The child's last stderr lines, drained on their own thread so the
-    /// child can never block on a full pipe.
-    stderr: StderrTail,
+
 }
 
 impl Inner {
-    /// Hand one framed line to the writer thread. `id` tags a request's
-    /// line, so a failed write fails that request at once.
-    fn write_line(&self, line: String, id: Option<i64>) -> Result<()> {
-        if let Some(capture) = &self.capture {
-            capture.write("-->", &line);
-        }
-        let writes = self.writes.lock().expect("writes mutex");
-        let Some(writes) = writes.as_ref() else { return Err(MuseError::Closed) };
-        // The writer adds the newline the framed line already ends with.
-        let line = line.strip_suffix('\n').map(str::to_owned).unwrap_or(line);
-        writes.enqueue(line, id.map(|id| id.to_string())).map_err(|_| MuseError::Closed)
+    fn wire_line(&self, line: String) -> String {
+        if let Some(capture) = &self.capture { capture.write("-->", &line); }
+        let mut line = line;
+        if line.ends_with('\n') { line.pop(); }
+        line
     }
 
-    fn request_value(&self, method: &str, params: Option<Value>) -> Result<Value> {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let timeout = if method == "turn/interrupt" { provider_runtime::deadlines::INTERRUPT_REPLY } else { REQUEST_TIMEOUT };
-        let waiter = self.requests.insert(id, timeout).map_err(|_| MuseError::Closed)?;
-        let line = request_line(id, method, params.as_ref());
-        if self.write_line(line, Some(id)).is_err() {
-            self.requests.forget(&id);
-            return Err(MuseError::Closed);
-        }
-        match self.requests.wait(waiter) {
+    fn exchange(&self, method: &str, params: Option<Value>) -> Result<Value> {
+        let id = self.rpc.next_id() as i64;
+        let line = self.wire_line(request_line(id, method, params.as_ref()));
+        let timeout = if method == "turn/interrupt" { deadlines::INTERRUPT_REPLY } else { deadlines::SHARED_SERVER };
+        let waiter = self.rpc.request(id, line, timeout).map_err(|_| MuseError::Closed)?;
+        match self.rpc.requests().wait(waiter) {
             Ok(result) => result,
             Err(Unanswered::Expired) => Err(MuseError::Timeout(method.to_owned())),
             Err(Unanswered::Forgotten) => Err(MuseError::Closed),
@@ -396,7 +370,8 @@ impl Inner {
     }
 
     fn notify(&self, method: &str, params: Option<Value>) -> Result<()> {
-        self.write_line(notification_line(method, params.as_ref()), None)
+        let line = self.wire_line(notification_line(method, params.as_ref()));
+        self.rpc.notify(line).map_err(|_| MuseError::Closed)
     }
 
     /// Emit an event, or park it if its session is mid-backfill.
@@ -464,10 +439,7 @@ impl Inner {
 pub struct MuseClient {
     inner: Arc<Inner>,
     events: Receiver<MuseEvent>,
-    /// The child, shared with the reader (which reads its exit code). A
-    /// hang-up needs no lock: [`MuseClient::shutdown`] takes `&self`, so a
-    /// client shared behind an `Arc` is still killed (docs/81 B PM-12).
-    child: Arc<ChildProcess>,
+
 }
 
 impl MuseClient {
@@ -504,8 +476,26 @@ impl MuseClient {
     /// through the shared runtime: a new session and process group, in the
     /// pid ledger while it runs, stdio piped.
     pub fn spawn_command(command: &Command) -> Result<Self> {
-        let Spawned { process, stdin, stdout, stderr } = ChildProcess::spawn(command)?;
-        Self::from_parts(process, stdin, stdout, stderr)
+        let (rpc, stdout) = RpcChild::spawn(command, "muse", StderrTail::new(), None, |requests, key, _| {
+            if let Ok(id) = key.parse::<i64>() { requests.complete(&id, Err(MuseError::Closed)); }
+        })?;
+        let (events, events_rx) = unbounded();
+        let inner = Arc::new(Inner {
+            rpc, capture: Capture::from_env(), events,
+            gap: Mutex::new(GapState { buffering: HashMap::new(), abandoned: HashSet::new(), fills: Vec::new() }),
+        });
+        let (reader, ending) = (inner.clone(), inner.clone());
+        inner.rpc.pump("muse-reader", stdout, move |line| {
+            read_line(&reader, line);
+            Flow::Continue
+        }, "the child exited", |_| Err(MuseError::Closed), move |end, _| {
+            if let PumpEnd::Panicked(message) = end {
+                protocol_fault(&ending, format!("the reader failed and stopped: {message}"));
+            }
+            let code = ending.rpc.process().wait_exit(deadlines::EXIT_EXCERPT).and_then(provider_runtime::Exit::code);
+            let _ = ending.events.send(MuseEvent::Closed(code));
+        })?;
+        Ok(Self { inner, events: events_rx })
     }
 
     /// The `muse serve` [`Command`] for `config`, before the stdio pipes:
@@ -546,64 +536,9 @@ impl MuseClient {
         Ok(command)
     }
 
-    fn from_parts(
-        child: ChildProcess,
-        stdin: std::fs::File,
-        stdout: std::fs::File,
-        stderr: std::fs::File,
-    ) -> Result<Self> {
-        let (events_tx, events_rx) = unbounded::<MuseEvent>();
-        let inner = Arc::new(Inner {
-            next_id: AtomicI64::new(1),
-            capture: Capture::from_env(),
-            requests: RequestMap::new(),
-            writes: Mutex::new(None),
-            events: events_tx,
-            gap: Mutex::new(GapState {
-                buffering: HashMap::new(),
-                abandoned: HashSet::new(),
-                fills: Vec::new(),
-            }),
-            stderr: StderrTail::new(),
-        });
-        let child = Arc::new(child);
-
-        // A request whose line could not be written fails now, not at its
-        // deadline. Weak: the writer must not keep the client alive.
-        let failed = Arc::downgrade(&inner);
-        let writer = StdinWriter::spawn(stdin, "muse-writer", move |id, _| {
-            if let (Some(inner), Ok(id)) = (failed.upgrade(), id.parse::<i64>()) {
-                inner.requests.complete(&id, Err(MuseError::Closed));
-            }
-        })?;
-        *inner.writes.lock().expect("writes mutex") = Some(writer);
-
-        // The child's stderr is diagnostics, never protocol — but when the
-        // child dies unexpectedly it is the only record of why. Drained
-        // into a bounded tail so a chatty child cannot grow the client
-        // without bound and a dead one cannot block on a full pipe.
-        inner.stderr.drain(stderr, "muse-stderr", None)?;
-
-        // The reader is detached, never joined: it ends when stdout closes,
-        // and a grandchild still holding the pipe must not hang a teardown
-        // (docs/81 B PM-5).
-        let (reader_inner, end_inner, end_child) = (Arc::clone(&inner), Arc::clone(&inner), Arc::clone(&child));
-        spawn_pump(
-            "muse-reader",
-            stdout,
-            move |line| {
-                read_line(&reader_inner, line);
-                Flow::Continue
-            },
-            move |end| reader_ended(&end_inner, &end_child, end),
-        )?;
-
-        Ok(Self { inner, events: events_rx, child })
-    }
-
     /// The child's pid (its session and process group too), for the log.
     pub fn pid(&self) -> u32 {
-        self.child.pid()
+        self.inner.rpc.process().pid()
     }
 
     /// The child's stderr, line-capped at the tail: what the child was saying
@@ -611,7 +546,7 @@ impl MuseClient {
     /// `muse serve` carries no device-code flow on stderr, and the tail is
     /// bounded either way.
     pub fn stderr_tail(&self) -> String {
-        self.inner.stderr.lines().join("\n")
+        self.inner.rpc.stderr().lines().join("\n")
     }
 
     /// The event stream, in wire order.
@@ -630,35 +565,34 @@ impl MuseClient {
     /// This is the escape hatch for methods the typed wrappers do not cover
     /// (the `subagent/*` family). MSP results are always objects, possibly `{}`.
     pub fn request(&self, method: &str, params: Option<Value>) -> Result<Value> {
-        self.inner.request_value(method, params)
+        self.inner.exchange(method, params)
     }
 
     fn call<P: Serialize, R: DeserializeOwned>(&self, method: &str, params: &P) -> Result<R> {
         let params = serde_json::to_value(params)?;
-        let result = self.inner.request_value(method, Some(params))?;
+        let result = self.inner.exchange(method, Some(params))?;
         serde_json::from_value(result).map_err(MuseError::Json)
     }
 
     /// [`MuseClient::call`]'s sibling for a method that takes no params
     /// (finding `client-adapter-17`): `account/read`, `account/loginCancel`
-    /// and `account/logout` each hand-rolled this `request_value` +
+    /// and `account/logout` each hand-rolled this `exchange` +
     /// `from_value` + `map_err` sequence because they have no params struct.
     fn call_no_params<R: DeserializeOwned>(&self, method: &str) -> Result<R> {
-        let result = self.inner.request_value(method, None)?;
+        let result = self.inner.exchange(method, None)?;
         serde_json::from_value(result).map_err(MuseError::Json)
     }
 
     /// Hang up: fail every request in flight, stop the writer, and end
     /// the child's whole process group (SIGTERM, then SIGKILL after
-    /// [`TERM_GRACE`]). `&self`, so a client shared behind an `Arc` is
+    /// [`provider_runtime::TERM_GRACE`]). `&self`, so a client shared behind an `Arc` is
     /// killed too. Idempotent, so `Drop` can call this after an explicit
     /// `shutdown`. The reader and stderr threads are never joined: they end
     /// when their pipes close (docs/81 B PM-5).
     pub fn shutdown(&self) {
-        self.inner.requests.close("the client shut down", |_| Err(MuseError::Closed));
-        drop(self.inner.writes.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take());
-        self.child.terminate(TERM_GRACE);
-        // A gap fill parks in `request_value`, which fails the moment the
+        self.inner.rpc.requests().close("the client shut down", |_| Err(MuseError::Closed));
+        self.inner.rpc.shutdown();
+        // A gap fill parks in `exchange`, which fails the moment the
         // request map closes, so these return rather than outliving the
         // client (finding `client-adapter-7`). Taken under the lock, joined
         // outside it: the thread takes the same lock on its way out.
@@ -998,30 +932,16 @@ fn read_line(inner: &Arc<Inner>, line: provider_runtime::Line) {
     }
 }
 
-/// The child's stdout ended (or the reader failed): fail every request in
-/// flight — and every one made after — so no caller waits on a dead child,
-/// then say the child is gone, with its exit code when it has one. The
-/// wait for that code is bounded and takes no lock: a child that closed
-/// its stdout but lives on never wedges the reader (docs/81 B PM-6).
-fn reader_ended(inner: &Inner, child: &ChildProcess, end: PumpEnd) {
-    if let PumpEnd::Panicked(message) = end {
-        protocol_fault(inner, format!("the reader failed and stopped: {message}"));
-    }
-    inner.requests.close("the child exited", |_| Err(MuseError::Closed));
-    let code = child.wait_exit(Duration::from_millis(500)).and_then(provider_runtime::Exit::code);
-    let _ = inner.events.send(MuseEvent::Closed(code));
-}
-
 fn handle_frame(inner: &Arc<Inner>, frame: Frame) {
     match frame {
         Frame::Response { id, result } => {
             // No waiter means either the id is unknown (a protocol fault) or
-            // `request_value` already gave up after `REQUEST_TIMEOUT` — a
+            // `exchange` already gave up after `deadlines::SHARED_SERVER` — a
             // response that arrives after that is otherwise silently
             // dropped, leaving no trace to distinguish "the server never
             // answered" from "the server answered late" (finding
             // `client-adapter-5`).
-            if !inner.requests.complete(&id, Ok(result)) {
+            if !inner.rpc.requests().complete(&id, Ok(result)) {
                 let _ = inner.events.send(MuseEvent::Notification {
                     method: PROTOCOL_ERROR.into(),
                     params: serde_json::json!({
@@ -1035,7 +955,7 @@ fn handle_frame(inner: &Arc<Inner>, frame: Frame) {
         }
         Frame::ErrorResponse { id, error } => {
             let unowned = match id {
-                Some(id) => inner.requests.deliver(&id, Err(MuseError::Rpc(error))).err(),
+                Some(id) => inner.rpc.requests().deliver(&id, Err(MuseError::Rpc(error))).err(),
                 None => Some(Err(MuseError::Rpc(error))),
             };
             // A `null` id means an unrecoverable parse error: no request
@@ -1103,7 +1023,7 @@ fn start_gap_fill(inner: &Arc<Inner>, params: &Value) {
             if let Some(cursor) = &cursor {
                 page.insert("cursor".into(), Value::String(cursor.clone()));
             }
-            let result = match inner.request_value("view/page", Some(Value::Object(page))) {
+            let result = match inner.exchange("view/page", Some(Value::Object(page))) {
                 Ok(result) => result,
                 Err(error) => {
                     // Silent `break` was the old behaviour: the parked events

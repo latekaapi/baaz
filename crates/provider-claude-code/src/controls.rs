@@ -38,7 +38,7 @@ pub(crate) const TEST_PANIC_LINE: &str = "__baaz_test_panic__";
 /// before the silence itself counts as a refusal. Ten seconds is generous
 /// for a local child answering a flag flip, and short enough that a
 /// rejected pick never poses as applied for long.
-pub const CONTROL_CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
+pub use provider::runtime::deadlines::CONTROL as CONTROL_CONFIRM_TIMEOUT;
 
 /// How long a Read-only turn waits for the child to confirm the deny layer
 /// on the owner's own MCP tools (the `mcp_status` answer, then the apply
@@ -46,7 +46,7 @@ pub const CONTROL_CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
 /// over a layer the child already confirmed — at worst the
 /// [`MCP_WILDCARD_DENY`] that rides until the first answer — and is
 /// refused when there is none: failing closed, never open.
-pub const MCP_LAYER_HOLD: Duration = Duration::from_secs(3);
+pub use provider::runtime::deadlines::MCP_LAYER as MCP_LAYER_HOLD;
 
 /// The deny rule covering every MCP tool, whatever server serves it. The
 /// CLI glob-matches deny rules on the tool name (2.1.276: the deny check

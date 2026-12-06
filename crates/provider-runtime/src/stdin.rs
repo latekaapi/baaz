@@ -98,14 +98,19 @@ impl StdinWriter {
     /// Queue one line and wait for its write (never from the pump, which
     /// never waits on a write).
     pub fn write_line(&self, line: &str) -> std::io::Result<()> {
-        self.enqueue_with_reply(line.to_owned()).recv().unwrap_or_else(|_| Err(stopped()))
+        self.write_line_within(line, crate::deadlines::CONTROL)
     }
 
     /// [`Self::write_line`], giving up after `timeout`: the line stays
     /// queued (and lands if the child ever reads), but the caller is free.
     /// A child that never reads its stdin cannot hold the caller longer.
     pub fn write_line_within(&self, line: &str, timeout: Duration) -> std::io::Result<()> {
-        match self.enqueue_with_reply(line.to_owned()).recv_timeout(timeout) {
+        Self::wait_written(self.enqueue_with_reply(line.to_owned()), timeout)
+    }
+
+    /// Wait for a write that was queued while its protocol state was locked.
+    pub fn wait_written(reply: Receiver<std::io::Result<()>>, timeout: Duration) -> std::io::Result<()> {
+        match reply.recv_timeout(timeout) {
             Ok(written) => written,
             Err(RecvTimeoutError::Timeout) => Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,

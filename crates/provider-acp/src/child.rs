@@ -22,14 +22,12 @@
 //! and only then is the connection reported lost.
 
 use std::collections::HashMap;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use provider::runtime::pump::{spawn_pump, Flow, PumpEnd};
-use provider::runtime::{ChildProcess, RequestMap, Spawned, StdinWriter};
+use provider::runtime::pump::{Flow, PumpEnd};
+use provider::runtime::{deadlines, exit_sentence, RequestMap, RpcChild};
 use provider::ProviderEvent;
 use serde_json::Value;
 
@@ -42,10 +40,6 @@ pub const CHILD_EXITED_REASON: &str = "the agent process exited";
 
 /// Why a request in flight fails once the child's stdout has ended.
 const EXITED_BEFORE_ANSWERING: &str = "the agent process exited before answering";
-
-/// How long the pump waits, after stdout closes, for stderr to close too
-/// before it names the exit with whatever tail it has.
-const STDERR_SETTLE: Duration = Duration::from_millis(400);
 
 /// A request that got no result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,20 +185,7 @@ type Requests = RequestMap<u64, Result<Value, RpcError>>;
 
 /// A running agent.
 pub struct RunningChild {
-    child: ChildProcess,
-    stdin: StdinWriter,
-    next_id: AtomicU64,
-    requests: Arc<Requests>,
-    /// Set by [`Self::shutdown`] before the child is stopped: the pump's end
-    /// of stream that follows is a hang-up, not a loss.
-    retired: Arc<AtomicBool>,
-    /// Set by the pump when stdout ended on its own: the child died.
-    lost: Arc<AtomicBool>,
-}
-
-fn write_value(stdin: &StdinWriter, value: &Value, tag: Option<u64>) -> std::io::Result<()> {
-    let line = serde_json::to_string(value).map_err(|error| std::io::Error::other(error.to_string()))?;
-    stdin.enqueue(line, tag.map(|id| id.to_string()))
+    rpc: RpcChild<u64, Result<Value, RpcError>>,
 }
 
 impl RunningChild {
@@ -221,27 +202,16 @@ impl RunningChild {
         events: Sender<ProviderEvent>,
         stderr: provider::StderrTail,
     ) -> std::io::Result<Self> {
-        let mut command = Command::new(program);
-        command.args(args).env("PATH", provider::env_path::child_path_for(std::path::Path::new(program)));
-        provider::child_env::scrub_command(&mut command);
-        for (key, value) in env {
-            command.env(key, value);
-        }
-        let Spawned { process: child, stdin, stdout, stderr: stderr_pipe } = ChildProcess::spawn(&command)?;
-        stderr.drain(stderr_pipe, "provider-acp-stderr", Some("acp"))?;
-        let retired = Arc::new(AtomicBool::new(false));
-        let lost = Arc::new(AtomicBool::new(false));
-        let requests = Arc::new(Requests::new());
-        // A request whose line never reached the child fails now, not at
-        // its deadline.
-        let failed = Arc::clone(&requests);
-        let stdin = StdinWriter::spawn(stdin, "provider-acp-stdin", move |id, reason| {
-            if let Ok(id) = id.parse::<u64>() {
-                failed.complete(&id, Err(RpcError { code: None, message: format!("the agent is unreachable: {reason}") }));
-            }
-        })?;
+        let mut command = provider::child_env::child_command(program);
+        command.args(args).envs(env.iter().cloned());
+        let (rpc, stdout) = RpcChild::spawn(&command, "provider-acp", stderr.clone(), Some("acp"),
+            |pending, key, reason| {
+                if let Ok(id) = key.parse() {
+                    pending.complete(&id, Err(RpcError { code: None, message: format!("the agent is unreachable: {reason}") }));
+                }
+            })?;
         let (pump_stdin, pump_shared, pump_requests, pump_events) =
-            (stdin.clone(), Arc::clone(&shared), Arc::clone(&requests), events.clone());
+            (rpc.writer().clone(), shared.clone(), rpc.requests().clone(), events.clone());
         let step = move |line: provider::runtime::Line| {
             if let Some(note) = line.note() {
                 eprintln!("[acp] {note}");
@@ -251,13 +221,12 @@ impl RunningChild {
             // Queued, never written here: the pump never waits on the
             // child's stdin.
             let write = |value: Value| {
-                let _ = write_value(&pump_stdin, &value, None);
+                let _ = pump_stdin.enqueue(value.to_string(), None);
             };
             step(frame, &pump_shared, &pump_requests, &pump_events, &write);
             Flow::Continue
         };
-        let (end_requests, end_retired, end_lost) = (Arc::clone(&requests), Arc::clone(&retired), Arc::clone(&lost));
-        let end = move |end: PumpEnd| {
+        let end = move |end: PumpEnd, state: &provider::runtime::ChildState| {
             let failed = match end {
                 PumpEnd::Panicked(message) => {
                     shared.clear_poison();
@@ -265,14 +234,9 @@ impl RunningChild {
                 }
                 PumpEnd::Closed => None,
             };
-            end_requests.close(EXITED_BEFORE_ANSWERING, |reason| Err(RpcError { code: None, message: reason.to_owned() }));
-            if end_retired.load(Ordering::SeqCst) {
-                return;
-            }
-            let reason = failed.unwrap_or_else(|| match stderr.settled(STDERR_SETTLE).last() {
-                Some(line) => format!("{CHILD_EXITED_REASON}: {}", line.trim()),
-                None => CHILD_EXITED_REASON.to_owned(),
-            });
+            if state.retired() { return; }
+            let reason = failed.unwrap_or_else(|| exit_sentence(CHILD_EXITED_REASON, CHILD_EXITED_REASON,
+                &stderr.settled(deadlines::STDERR), 1, ""));
             {
                 let mut shared = lock(&shared);
                 shared.parked.clear();
@@ -281,39 +245,32 @@ impl RunningChild {
                 shared.fold.lost(&reason);
                 emit_deltas(&mut shared, &events);
             }
-            end_lost.store(true, Ordering::SeqCst);
+            state.mark_lost();
             let _ = events.send(ProviderEvent::ConnectionLost { reason });
         };
         // Detached, never joined: the pump ends when stdout closes.
-        spawn_pump("provider-acp-pump", stdout, step, end)?;
-        Ok(Self { child, stdin, next_id: AtomicU64::new(1), requests, retired, lost })
+        rpc.pump("provider-acp-pump", stdout, step, EXITED_BEFORE_ANSWERING,
+            |reason| Err(RpcError { code: None, message: reason.to_owned() }), end)?;
+        Ok(Self { rpc })
     }
 
     /// Whether this child's stdout ended on its own: it died.
     pub fn is_lost(&self) -> bool {
-        self.lost.load(Ordering::SeqCst)
+        self.rpc.is_lost()
     }
 
     /// The child's pid.
     pub fn pid(&self) -> u32 {
-        self.child.pid()
-    }
-
-    fn next_id(&self) -> u64 {
-        self.next_id.fetch_add(1, Ordering::SeqCst)
+        self.rpc.process().pid()
     }
 
     /// Call `method` and wait up to `timeout` for its result.
     pub fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
-        let id = self.next_id();
+        let id = self.rpc.next_id();
         let unreachable = |reason: String| RpcError { code: None, message: format!("the agent is unreachable: {reason}") };
-        // A closed map (the child already exited) refuses at once.
-        let waiter = self.requests.insert(id, timeout).map_err(unreachable)?;
-        if let Err(error) = write_value(&self.stdin, &wire::request(id, method, params), Some(id)) {
-            self.requests.forget(&id);
-            return Err(unreachable(error.to_string()));
-        }
-        match self.requests.wait(waiter) {
+        let frame = wire::request(id, method, params);
+        let waiter = self.rpc.request(id, frame.to_string(), timeout).map_err(unreachable)?;
+        match self.rpc.requests().wait(waiter) {
             Ok(answer) => answer,
             Err(_) => Err(RpcError { code: None, message: format!("{method} timed out") }),
         }
@@ -323,9 +280,9 @@ impl RunningChild {
     /// written, so an answer that beats this call still ends the turn.
     /// Never waits for the answer — the turn ends when it lands.
     pub fn prompt(&self, shared: &Mutex<Shared>, turn: &str, params: Value) -> std::io::Result<()> {
-        let id = self.next_id();
+        let id = self.rpc.next_id();
         lock(shared).prompts.insert(id, turn.to_owned());
-        let written = write_value(&self.stdin, &wire::request(id, wire::SESSION_PROMPT, params), None);
+        let written = self.rpc.notify(wire::request(id, wire::SESSION_PROMPT, params).to_string());
         if written.is_err() {
             lock(shared).prompts.remove(&id);
         }
@@ -335,13 +292,12 @@ impl RunningChild {
     /// Send a notification or an answer: queued, never waiting on the
     /// child reading its stdin.
     pub fn send(&self, value: &Value) -> std::io::Result<()> {
-        write_value(&self.stdin, value, None)
+        self.rpc.notify(value.to_string())
     }
 
     /// Hang up: the pump's end of stream that follows reports nothing.
     pub fn shutdown(&self) {
-        self.retired.store(true, Ordering::SeqCst);
-        self.child.terminate(provider::runtime::TERM_GRACE);
+        self.rpc.shutdown();
     }
 }
 

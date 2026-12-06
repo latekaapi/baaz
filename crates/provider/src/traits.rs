@@ -231,20 +231,10 @@ impl Provider {
     }
 }
 
-/// The out-of-band path captured when the app attaches a connected provider.
-/// Its only wire operation is an interrupt, which still passes the capability gate.
-struct InterruptHandle(std::sync::Arc<Provider>);
-
-impl InterruptHandle {
-    fn send(&self, request_id: String, session_id: String, turn: Option<String>, retract: bool) -> Result<Ack, ProviderError> {
-        self.0.send(Command::InterruptTurn { request_id, session_id, turn, retract })
-    }
-}
-
 /// A connected session shared by the app's background command workers.
 pub struct ProviderConnection {
     commands: std::sync::Mutex<std::sync::Arc<Provider>>,
-    interrupt: InterruptHandle,
+    interrupt: provider_runtime::InterruptHandle<Provider, Result<Ack, ProviderError>>,
     closed: std::sync::atomic::AtomicBool,
 }
 
@@ -252,14 +242,19 @@ impl ProviderConnection {
     /// Attach a connected provider and capture its interrupt path.
     pub fn new(provider: Provider) -> Self {
         let provider = std::sync::Arc::new(provider);
-        Self { commands: std::sync::Mutex::new(provider.clone()), interrupt: InterruptHandle(provider), closed: false.into() }
+        let interrupt = provider_runtime::InterruptHandle::new(provider.clone(), |p, stop| {
+            p.send(Command::InterruptTurn {
+                request_id: stop.request_id, session_id: stop.session_id, turn: stop.turn, retract: stop.retract,
+            })
+        }, |p| p.inner.shutdown());
+        Self { commands: std::sync::Mutex::new(provider), interrupt, closed: false.into() }
     }
 
     /// Serialize ordinary commands. Stop only writes its protocol's interrupt.
     pub fn send(&self, command: Command) -> Result<Ack, ProviderError> {
         if let Command::InterruptTurn { request_id, session_id, turn, retract } = command {
             self.check_open()?;
-            return self.interrupt.send(request_id, session_id, turn, retract);
+            return self.interrupt.send(provider_runtime::Interrupt { request_id, session_id, turn, retract });
         }
         let provider = self.commands.lock().unwrap_or_else(|p| p.into_inner());
         self.check_open()?;
@@ -283,7 +278,7 @@ impl ProviderConnection {
     /// Hang up the lane without taking its command lock.
     pub fn shutdown(&self) {
         if !self.closed.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            self.interrupt.0.inner.shutdown();
+            self.interrupt.shutdown();
         }
     }
 }

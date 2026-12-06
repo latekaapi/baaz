@@ -8,12 +8,16 @@
 //! Nothing here runs in tests: spawning `claude` spends the owner's money
 //! and every test stays offline against the checked-in fixtures.
 
+#[cfg(test)]
 use std::io::{Read, Write};
-use std::process::Command;
 use std::sync::Arc;
 
-use provider::runtime::pump::{spawn_pump as spawn_line_pump, Flow, PumpEnd};
-use provider::runtime::{ChildProcess, Spawned, StdinWriter, TERM_GRACE};
+use provider::runtime::pump::{Flow, PumpEnd};
+#[cfg(test)]
+use provider::runtime::pump::spawn_pump as spawn_line_pump;
+use provider::runtime::{deadlines, exit_sentence, RpcChild};
+#[cfg(test)]
+use provider::runtime::StdinWriter;
 
 use crate::argv::SessionLaunch;
 use crate::controls::ControlHub;
@@ -21,7 +25,8 @@ use crate::controls::ControlHub;
 /// The child's stdin writer ([`StdinWriter`], shared by every adapter) for
 /// the child of `epoch`: a hub control line whose write fails is refused
 /// through [`ControlHub::hub_write_failed`] at once, not at its timeout.
-pub(crate) fn stdin_writer(
+#[cfg(test)]
+pub(crate) fn test_writer(
     stdin: impl Write + Send + 'static,
     hub: &Arc<ControlHub>,
     epoch: u64,
@@ -43,81 +48,44 @@ pub(crate) fn trace_enabled() -> bool {
 /// adapter keeps [`provider::STDERR_TAIL_LINES`] for the failure view).
 const EXIT_CARD_LINES: usize = 6;
 
-/// The exit card's words from a settled stderr tail: the last
-/// [`EXIT_CARD_LINES`] lines joined into one, `None` when the child said
-/// nothing there.
-fn exit_card_text(lines: &[String]) -> Option<String> {
-    let start = lines.len().saturating_sub(EXIT_CARD_LINES);
-    let said: Vec<&str> = lines[start..].iter().map(|line| line.trim()).collect();
-    (!said.is_empty()).then(|| said.join(" "))
-}
-
 /// How every end-of-stream reason opens: the app's failure sentence
 /// already says the process exited, so it strips this lead (baaz-core
 /// `provider_status::failure_detail`) rather than naming the CLI itself.
 pub const EXITED: &str = "the Claude Code process exited";
 
-/// The end-of-stream reason for a child whose stderr said `stderr`: the
-/// CLI's own words lead, and the resume hint follows.
-pub(crate) fn exit_reason(stderr: Option<&str>) -> String {
-    match stderr {
-        Some(said) => format!("{EXITED}: {said}; send again to resume the session"),
-        None => CHILD_EXITED_REASON.to_owned(),
+fn ingest(hub: &ControlHub, epoch: u64, line: provider::runtime::Line) -> Flow {
+    match line.note() {
+        Some(note) => eprintln!("[Claude Code] {note}"),
+        None => hub.ingest_line_of(epoch, &line.text),
     }
+    Flow::Continue
 }
 
-/// How long the pump waits, after stdout closes, for the child's stderr to
-/// close too before it cards the exit with whatever tail it has.
-const STDERR_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+fn ended(hub: &ControlHub, epoch: u64, end: PumpEnd, stderr: Option<&provider::StderrTail>) {
+    let reason = match end {
+        PumpEnd::Panicked(message) => {
+            hub.recover_from_panic();
+            provider::guard::panic_reason("Claude Code", &message)
+        }
+        PumpEnd::Closed => {
+            let lines = stderr.map(|tail| tail.settled(deadlines::EXIT_EXCERPT)).unwrap_or_default();
+            exit_sentence(EXITED, CHILD_EXITED_REASON, &lines, EXIT_CARD_LINES, "; send again to resume the session")
+        }
+    };
+    hub.ingest_end_of_stream(epoch, &reason);
+}
 
-/// Pump one child's stdout into the hub, gated to its epoch, until the
-/// stream ends: the same per-line ingest the scripted-frame tests drive,
-/// through the shared pump ([`provider::runtime::pump`]): lines read
-/// lossily with a cap, each one guarded. The end-of-stream card quotes
-/// `stderr`'s tail when the child left one.
-pub(crate) fn spawn_pump(
-    stdout: impl Read + Send + 'static,
-    hub: &Arc<ControlHub>,
-    epoch: u64,
-    stderr: Option<provider::StderrTail>,
-) -> std::io::Result<std::thread::JoinHandle<()>> {
-    let (pump_hub, end_hub) = (Arc::clone(hub), Arc::clone(hub));
-    spawn_line_pump(
-        "provider-claude-code-pump",
-        stdout,
-        move |line| {
-            match line.note() {
-                Some(note) => eprintln!("[Claude Code] {note}"),
-                None => pump_hub.ingest_line_of(epoch, &line.text),
-            }
-            Flow::Continue
-        },
-        move |end| {
-            // A turn the child never finished ends here, carded, and the
-            // lane learns the connection is gone — unless Baaz hung up on
-            // purpose (`shutdown` retired the epoch). A fold that panicked
-            // ends the session like a lost child, with the poison it left
-            // cleared (docs/81 B PM-3).
-            let reason = match end {
-                PumpEnd::Panicked(message) => {
-                    end_hub.recover_from_panic();
-                    provider::guard::panic_reason("Claude Code", &message)
-                }
-                PumpEnd::Closed => {
-                    let said = stderr.and_then(|tail| exit_card_text(&tail.settled(STDERR_SETTLE)));
-                    exit_reason(said.as_deref())
-                }
-            };
-            end_hub.ingest_end_of_stream(epoch, &reason);
-        },
-    )
+#[cfg(test)]
+pub(crate) fn test_pump(stdout: impl Read + Send + 'static, hub: &Arc<ControlHub>, epoch: u64) -> std::io::Result<std::thread::JoinHandle<()>> {
+    let (reader, end) = (hub.clone(), hub.clone());
+    spawn_line_pump("scripted-claude", stdout, move |line| ingest(&reader, epoch, line), move |why| ended(&end, epoch, why, None))
 }
 
 /// A running session child: stdin for turns, a pump thread for stdout.
-/// The child leads its own process group ([`ChildProcess`]), so a hang-up
+/// The child leads its own process group ([`provider::runtime::ChildProcess`]), so a hang-up
 /// ends the tools and MCP servers it started too.
 pub struct RunningChild {
-    child: ChildProcess,
+    rpc: RpcChild<String, ()>,
     /// The hub and this child's epoch on it: a deliberate hang-up retires
     /// the epoch so the pump's end of stream reads as expected, not lost.
     hub: std::sync::Arc<ControlHub>,
@@ -131,16 +99,7 @@ pub const CHILD_EXITED_REASON: &str =
     "the Claude Code process exited before the turn finished; send again to resume the session";
 
 impl RunningChild {
-    /// Spawn `program` with `launch.argv` in `launch.cwd`, holding stdin
-    /// open (a closed stdin is not the same as no stdin — doc §1) and
-    /// pumping stdout through the shared ingest path
-    /// ([`ControlHub::ingest_line_of`], gated to this child's epoch, over the
-    /// same [`ControlHub::ingest_line`] the scripted-frame
-    /// tests drive) into `events`. The fold is shared with the adapter
-    /// (for `ReadAccount`) and locked one line at a time, never for the
-    /// whole stream.
-    /// Blocking: run it on the background executor.
-    /// Spawn a imported child: the owner's real home, i.e. no
+    /// Spawn an imported child: the owner's real home, i.e. no
     /// `CLAUDE_CONFIG_DIR` override at all. The inherited desktop-agent
     /// env is still scrubbed ([`provider::child_env`]); only the home
     /// stays the owner's, so a `--resume` finds the transcript where it
@@ -150,7 +109,7 @@ impl RunningChild {
         launch: &SessionLaunch,
         hub: &std::sync::Arc<ControlHub>,
     ) -> std::io::Result<Self> {
-        Self::spawn_inner(program, launch, hub, None)
+        Self::launch(program, launch, hub, None)
     }
 
     /// Spawn a Baaz-homed child: `CLAUDE_CONFIG_DIR` names `claude_home`
@@ -163,10 +122,10 @@ impl RunningChild {
         hub: &std::sync::Arc<ControlHub>,
         claude_home: &std::path::Path,
     ) -> std::io::Result<Self> {
-        Self::spawn_inner(program, launch, hub, Some(claude_home))
+        Self::launch(program, launch, hub, Some(claude_home))
     }
 
-    fn spawn_inner(
+    fn launch(
         program: &str,
         launch: &SessionLaunch,
         hub: &std::sync::Arc<ControlHub>,
@@ -183,11 +142,8 @@ impl RunningChild {
         // filesystem work happens here: the adapter re-ensures the
         // absent-only owner links before every Baaz-homed spawn, so
         // late-created owner dirs are linked without a restart.
-        let mut command = Command::new(program);
-        command
-            .args(&launch.argv)
-            .env("PATH", provider::env_path::child_path_for(std::path::Path::new(program)));
-        provider::child_env::scrub_command(&mut command);
+        let mut command = provider::child_env::child_command(program);
+        command.args(&launch.argv);
         if let Some(home) = claude_home {
             for (key, value) in crate::home::child_env(home) {
                 command.env(key, value);
@@ -207,36 +163,41 @@ impl RunningChild {
                 claude_home.map_or_else(|| "inherited".to_owned(), |home| home.display().to_string())
             );
         }
-        // A new session and process group, in the pid ledger while it runs.
-        let Spawned { process: child, stdin, stdout, stderr } = ChildProcess::spawn(&command)?;
-        // The adapter's one ring (on the hub): it outlives this child, so
-        // a child that dies on its first breath still leaves its words for
-        // the failure view.
-        hub.stderr.drain(stderr, "provider-claude-code-stderr", Some("claude"))?;
-        let stderr = hub.stderr.clone();
-        let epoch = hub.begin_child();
-        let stdin = stdin_writer(stdin, hub, epoch)?;
-        hub.attach_stdin(epoch, stdin);
-        // Detached, never joined: the pump ends when stdout closes.
-        spawn_pump(stdout, hub, epoch, Some(stderr))?;
-        Ok(Self { child, hub: std::sync::Arc::clone(hub), epoch })
+        let generation = Arc::new(std::sync::OnceLock::new());
+        let writer_generation = generation.clone();
+        let failed = Arc::downgrade(hub);
+        let (rpc, stdout) = RpcChild::spawn(&command, "provider-claude-code", hub.stderr.clone(), Some("claude"),
+            move |_, key, error| {
+                if let (Some(hub), Some(&epoch)) = (failed.upgrade(), writer_generation.get()) {
+                    hub.hub_write_failed(epoch, key, error);
+                }
+            })?;
+        let epoch = *generation.get_or_init(|| hub.begin_child());
+        let child = Self { rpc, hub: hub.clone(), epoch };
+        hub.attach_stdin(epoch, child.rpc.writer().clone());
+        let (reader, ending) = (hub.clone(), hub.clone());
+        child.rpc.pump("provider-claude-code-pump", stdout, move |line| ingest(&reader, epoch, line),
+            "the child exited", |_| (), move |end, state| {
+                if !state.retired() { ended(&ending, epoch, end, Some(&ending.stderr)); }
+            })?;
+        Ok(child)
     }
 
     /// Whether the child process has exited (observed without reaping:
     /// its pid stays reserved for the hang-up's group signal).
     pub fn has_exited(&self) -> bool {
-        self.child.has_exited()
+        self.rpc.process().has_exited()
     }
 
     /// Hang up: the whole process group, SIGTERM then SIGKILL after
-    /// [`TERM_GRACE`]. Idempotent; also runs on drop.
+    /// [`provider::runtime::TERM_GRACE`]. Idempotent; also runs on drop.
     pub fn shutdown(&self) {
         // Deliberate: the pump's end of stream that follows is expected.
         self.hub.retire_child(self.epoch);
         // The hub's handle keeps the writer thread (and the pipe) alive:
         // drop it, so the writer ends once its queue drains.
         self.hub.detach_stdin(self.epoch);
-        self.child.terminate(TERM_GRACE);
+        self.rpc.shutdown();
     }
 }
 
@@ -331,8 +292,8 @@ mod tests {
     #[test]
     fn every_exit_reason_opens_with_the_exited_lead() {
         assert!(CHILD_EXITED_REASON.starts_with(EXITED));
-        assert!(exit_reason(Some("boom")).starts_with(EXITED));
-        assert!(exit_reason(None).starts_with(EXITED));
+        assert!(exit_sentence(EXITED, CHILD_EXITED_REASON, &["boom".into()], 6, "").starts_with(EXITED));
+        assert!(exit_sentence(EXITED, CHILD_EXITED_REASON, &[], 6, "").starts_with(EXITED));
     }
 
     /// A child's stdout that says when it has been read to the end.
@@ -374,7 +335,7 @@ mod tests {
         let stdin = ScriptedStdin::new(None);
         let (lines, open) = (Arc::clone(&stdin.lines), Arc::clone(&stdin.open));
         open.store(false, Ordering::SeqCst);
-        let writer = stdin_writer(stdin, &hub, epoch).expect("writer");
+        let writer = test_writer(stdin, &hub, epoch).expect("writer");
         hub.attach_stdin(epoch, writer.clone());
         hub.query_mcp_status();
         let query: serde_json::Value =
@@ -398,7 +359,7 @@ mod tests {
             bytes: std::io::Cursor::new(format!("{answer}\n").into_bytes()),
             drained: Arc::clone(&drained),
         };
-        let pump = spawn_pump(stdout, &hub, epoch, None).expect("pump");
+        let pump = test_pump(stdout, &hub, epoch).expect("pump");
         assert!(wait_until(|| drained.load(Ordering::SeqCst)), "the pump drained stdout while the prompt was blocked");
         // Only now does the child read its stdin.
         open.store(true, Ordering::SeqCst);

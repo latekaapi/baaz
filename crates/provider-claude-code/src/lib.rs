@@ -193,7 +193,7 @@ pub struct ClaudeCodeAdapter {
 /// `interrupt` control request. Past it, Stop ends the child, marks the turn
 /// interrupted and leaves the session to resume on the next send: Stop
 /// always stops, whether or not this CLI honours the request (docs/82 0.8).
-pub const INTERRUPT_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
+pub use provider::runtime::deadlines::TURN_SETTLE as INTERRUPT_GRACE;
 
 /// `interrupt`, the host→child control request that stops the running
 /// turn (the CLI's documented stream-json control protocol; the child
@@ -1001,9 +1001,7 @@ impl ClaudeCodeAdapter {
         #[cfg(not(test))]
         let _ = line;
         let delivered = match reply {
-            Some(reply) => reply
-                .recv()
-                .unwrap_or_else(|_| Err(std::io::Error::other("the child's stdin writer has stopped"))),
+            Some(reply) => provider::runtime::StdinWriter::wait_written(reply, provider::runtime::deadlines::CONTROL),
             None => Ok(()),
         };
         if let Err(error) = delivered {
@@ -1435,8 +1433,7 @@ impl ClaudeCodeAdapter {
             _ => ProviderError::Unavailable { reason: format!("could not spawn claude: {error}") },
         })?;
         *child = Some(Arc::new(running));
-        // The guard drops here: `send_initialize` locks the child again to
-        // write, and holding both would hang the open forever.
+        // Publish the child before sending its first control frame.
         drop(child);
         // Before `initialize` goes out: its answer reports the mode the
         // child really took, and must land after the launched one.
@@ -5392,7 +5389,7 @@ mod tests {
         let stdin = child::testing::ScriptedStdin::new(hook);
         let handles = (Arc::clone(&stdin.lines), Arc::clone(&stdin.fail));
         let epoch = adapter.hub.child_epoch.load(std::sync::atomic::Ordering::SeqCst);
-        let writer = child::stdin_writer(stdin, &adapter.hub, epoch).expect("writer");
+        let writer = child::test_writer(stdin, &adapter.hub, epoch).expect("writer");
         adapter.hub.attach_stdin(epoch, writer);
         handles
     }
@@ -5918,7 +5915,7 @@ mod tests {
         feed.push_str(crate::controls::TEST_PANIC_LINE);
         feed.push('\n');
         // The turn opened before this child; reopen it on this epoch.
-        let pump = crate::child::spawn_pump(std::io::Cursor::new(feed.into_bytes()), &adapter.hub, epoch, None)
+        let pump = crate::child::test_pump(std::io::Cursor::new(feed.into_bytes()), &adapter.hub, epoch)
             .expect("pump");
         pump.join().expect("the pump thread ends without panicking");
         assert!(adapter.fold.lock().is_ok(), "the poison is cleared");
@@ -6250,7 +6247,7 @@ mod tests {
     /// the hang-up returns promptly.
     #[test]
     fn a_killed_child_is_reported_lost_and_holds_no_lock() {
-        let mut adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
         let launch = SessionLaunch {
             argv: vec!["-c".into(), "echo $$ >&2; exec cat".into()],
@@ -6356,7 +6353,7 @@ mod tests {
             frame::decode_line(&argv::user_content_line("say HI", &[], Some("u-1"))),
             Ok(frame::Frame::UserText { uuid, .. }) if uuid == "u-1"
         ));
-        let mut adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
+        let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
         adapter.fold.lock().expect("fold mutex").set_session_id("sess-1");
         let launch = SessionLaunch {

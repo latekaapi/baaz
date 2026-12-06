@@ -569,7 +569,7 @@ impl CodexAdapter {
     /// How long the lane waits for the usage read on connect. The method
     /// is read-only and normally answers at once; the bound is what keeps
     /// a hung server from holding a session open hostage.
-    const RATE_LIMITS_TIMEOUT: Duration = Duration::from_secs(10);
+    const RATE_LIMITS_TIMEOUT: Duration = provider::runtime::deadlines::USAGE;
 
     /// Ask the lane's own server for its rate limits and fold the answer
     /// into the account snapshot. Best-effort: an old server that never
@@ -648,7 +648,7 @@ impl CodexAdapter {
     fn await_effort_lookup(&self) {
         let pending = self.effort_lookup.lock().expect("lookup mutex").take();
         if let Some(done) = pending {
-            let _ = done.recv_timeout(Duration::from_secs(120));
+            let _ = done.recv_timeout(provider::runtime::deadlines::APP_SERVER);
         }
     }
 
@@ -688,7 +688,7 @@ impl CodexAdapter {
         let (home, session_id, model) = (self.resolved_home(), session_id.to_owned(), model.to_owned());
         let spawned = std::thread::Builder::new().name("codex-effort".into()).spawn(move || {
             let _done = done_tx;
-            match answer.recv_timeout(Duration::from_secs(120)) {
+            match answer.recv_timeout(provider::runtime::deadlines::APP_SERVER) {
                 Ok(Ok(result)) if child::next_cursor(&result).is_none() => {
                     let defaults = Self::defaults_of(&child::model_catalog(&result));
                     let default = defaults.get(&model).cloned().flatten();
@@ -898,7 +898,7 @@ impl CodexAdapter {
         if let Err(error) = shaken {
             // The child died on its first breath: let its stderr land, so
             // the failure view quotes what it said.
-            let _ = self.stderr.settled(Duration::from_millis(400));
+            let _ = self.stderr.settled(provider::runtime::deadlines::STDERR);
             return Err(error);
         }
         Ok(running)
@@ -1998,7 +1998,7 @@ with open(log, "w") as handle:
             adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
             adapter
         };
-        let mut source = adapter(&source_log);
+        let source = adapter(&source_log);
         source
             .dispatch(Command::OpenSession { request_id: "r-open".into(), workspace: None, model: Some("gpt-test".into()), model_provider: None, mode: None, env: Vec::new() })
             .expect("the source opens");
@@ -2016,7 +2016,7 @@ with open(log, "w") as handle:
         assert!(matches!(&ack, Ack::Session { session_id, .. } if session_id == "branch-req"), "{ack:?}");
 
         let branch_log = source_log.with_file_name("branch-methods.log");
-        let mut branch = adapter(&branch_log);
+        let branch = adapter(&branch_log);
         let ack = branch
             .dispatch(Command::ResumeSession { request_id: "r-2".into(), session_id: "branch-req".into(), cursor: None, metadata_only: false, mode: None, workspace: None, env: Vec::new() })
             .expect("the branch forks on its own app-server");
