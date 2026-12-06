@@ -59,6 +59,7 @@ pub struct Runtime {
     pub browser_backend: BrowserBackend,
     /// The capture-only presentation hooks ([`captures`]).
     captures: bool,
+    adopt_launch_project: bool,
 }
 
 /// Where Baaz's state lives this run.
@@ -135,12 +136,14 @@ impl BrowserBackend {
 
 impl Runtime {
     /// The runtime `args` and the environment describe: a capture
-    /// (`BAAZ_DETERMINISTIC=1`, probe builds only) isolates the state,
+    /// (`--screenshot` or `BAAZ_DETERMINISTIC=1`, probe builds only) isolates the state,
     /// freezes the clock, scripts the provider statuses, keeps the browser
     /// in memory and draws at rest; the run's command line picks `lanes`
     /// (`--no-connect` / `--replay` open scripted ones: [`Lanes::scripted_if`]).
-    pub fn new(lanes: Lanes) -> Self {
-        let mut runtime = Self::from_env(env_captures());
+    pub fn new(lanes: Lanes, screenshot: bool, adopt_launch_project: bool) -> Self {
+        let capture = cfg!(feature = "probe") && (screenshot || env_captures());
+        let mut runtime = Self::from_env(capture);
+        runtime.adopt_launch_project |= adopt_launch_project;
         runtime.provider_factory.lanes = lanes;
         runtime
     }
@@ -158,6 +161,7 @@ impl Runtime {
             provider_factory: ProviderSource { lanes: Lanes::Spawn, scripted: capture },
             browser_backend: if capture { BrowserBackend::Memory } else { BrowserBackend::Native },
             captures: capture,
+            adopt_launch_project: capture,
         }
     }
 }
@@ -336,6 +340,11 @@ pub fn lanes_for(from_args: Lanes) -> Lanes {
     INSTALLED.get().map_or(from_args, |runtime| runtime.provider_factory.lanes)
 }
 
+/// Whether a scripted launch may adopt its current folder as a project.
+pub fn adopt_launch_project(from_args: bool) -> bool {
+    INSTALLED.get().map_or_else(|| from_args || captures(), |runtime| runtime.adopt_launch_project)
+}
+
 /// The browser's stores this run.
 pub fn browser_backend() -> BrowserBackend {
     match INSTALLED.get() {
@@ -462,7 +471,7 @@ mod tests {
     /// offline run, Gate 7). A wall-clock run with spawned lanes may.
     #[test]
     fn offline_and_capture_runs_refuse_completions() {
-        assert!(Runtime::new(Lanes::Scripted).lanes_scripted());
+        assert!(Runtime::new(Lanes::Scripted, false, true).lanes_scripted());
         assert!(Runtime::from_env(true).lanes_scripted());
         assert!(!Runtime::from_env(false).lanes_scripted());
     }
@@ -513,6 +522,17 @@ mod tests {
     }
 
     /// A capture is all five facts at once; a plain run is none of them.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_screenshot_alone_uses_the_capture_runtime() {
+        let runtime = Runtime::new(Lanes::Spawn, true, false);
+        assert!(runtime.captures);
+        assert!(runtime.state_dir.isolated);
+        assert!(runtime.browser_backend.in_memory());
+        assert!(runtime.clock.is_frozen());
+        assert!(runtime.adopt_launch_project);
+    }
+
     #[test]
     fn a_capture_runtime_sets_every_fact_and_a_plain_one_none() {
         let capture = Runtime::from_env(true);

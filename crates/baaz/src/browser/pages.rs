@@ -25,7 +25,7 @@ impl Harness {
         scripts: &[chrome::FakePageScript],
         cx: &mut Context<Self>,
     ) -> BuiltPage {
-        let fake = self.browser.read(cx).fake || cfg!(all(test, feature = "probe"));
+        let fake = crate::runtime::fake_browser();
         let mut webkit = false;
         let state = cx.new(|cx| {
             if let Some(window) = window.filter(|_| !fake) {
@@ -167,7 +167,7 @@ impl Harness {
         {
             return;
         }
-        if !(self.browser.read(cx).fake || cfg!(all(test, feature = "probe"))) {
+        if !crate::runtime::fake_browser() {
             return;
         }
         self.ensure_tabs_loaded(cx);
@@ -233,7 +233,7 @@ impl Harness {
         // A person's own open earns URL-field focus; a link never does —
         // undo the arm `open_right_on` owes the person.
         self.browser.update(cx, |browser, _| browser.browser_url_focus_armed = false);
-        if self.browser.read(cx).fake || cfg!(all(test, feature = "probe")) {
+        if crate::runtime::fake_browser() {
             self.ensure_tabs_loaded(cx);
             let owner = self.shown_tab_owner(cx);
             let id = self.ensure_owner_tab(&owner, cx);

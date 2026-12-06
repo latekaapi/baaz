@@ -440,7 +440,7 @@ impl Harness {
 
     /// Put the palette up on `kind`, replacing whatever list it showed.
     pub(crate) fn show_palette(&mut self, kind: PaletteKind, cx: &mut Context<Self>) -> Entity<PaletteView> {
-        let delegate = PaletteDelegate::new(kind, self.palette_facts(kind, cx), self.still());
+        let delegate = PaletteDelegate::new(kind, self.palette_facts(kind, cx), crate::runtime::captures());
         let view = match kind {
             // Commands and Projects type in a field of their own; the search
             // palette's field is the root's, because the search reads it.

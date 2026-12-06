@@ -952,7 +952,7 @@ impl Harness {
     /// right after, in this same frame) — or `None` when none is up.
     pub(crate) fn compose_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = self.overlays.read(cx).stack.view_as::<DialogView>(crate::overlay_stack::LayerKind::Dialog)?;
-        let facts = DialogFacts { handoff: self.handoff_state.confirm.clone(), still: self.still() || crate::runtime::captures() };
+        let facts = DialogFacts { handoff: self.handoff_state.confirm.clone(), still: crate::runtime::captures() };
         view.update(cx, |dialog, _| dialog.facts = facts);
         Some(view.into_any_element())
     }

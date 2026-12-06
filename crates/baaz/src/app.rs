@@ -886,12 +886,7 @@ impl Harness {
         // pointed at exactly this path, so a second window keeping another
         // window's name shows up here rather than as a silent misroute.
         crate::baaz_log!("terminal service socket: {}", terminal_service.socket_path().display());
-        // Z7a, read once at boot: captures (`--screenshot`) and tests run the
-        // scripted browser page — a native view never appears in a gpui
-        // screenshot, and captures must be deterministic — while the app runs
-        // WKWebView. Never sniffed in render.
-        let browser_fake = args.screenshot.is_some();
-        let browser = cx.new(|cx| crate::browser::BrowserView::new(browser_fake, overlays.clone(), cx));
+        let browser = cx.new(|cx| crate::browser::BrowserView::new(overlays.clone(), cx));
         // The runtime's provider source, made concrete for this window.
         let providers = crate::providers::Registry::for_window(
             crate::runtime::lanes_for(crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some())),
@@ -1470,10 +1465,7 @@ impl Harness {
             return;
         }
         self.session_list.update(cx, |list, _| list.projects = projects::read());
-        let scripted = self.args.replay.is_some()
-            || self.args.offline
-            || !self.args.steps.is_empty()
-            || self.args.screenshot.is_some();
+        let scripted = crate::runtime::adopt_launch_project(self.args.scripted_project_boot());
         let mut dirty = false;
         // A scripted run adopts where it was launched, so a capture works in
         // the checkout it was started from. It is still subject to D39: a
@@ -1802,14 +1794,6 @@ impl Harness {
 
     // ---------------------------------------------------------------- render
 
-    /// Whether this window draws settled rather than entering: a
-    /// `--screenshot` run, or a deterministic capture
-    /// (`BAAZ_DETERMINISTIC=1`), which is always a static composition even
-    /// without a screenshot on the end.
-    pub(crate) fn still(&self) -> bool {
-        self.args.screenshot.is_some() || crate::runtime::captures()
-    }
-
     /// The sidebar's collapse toggle (⌘B): the rail is the column at zero
     /// width. One state for both modes.
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -2104,7 +2088,7 @@ impl Harness {
         if !crate::layout::Layout::get(cx).right_open || layout::right_kind(crate::layout::Layout::get(cx)) != layout::RightKind::Browser {
             return;
         }
-        if self.browser.read(cx).fake || cfg!(all(test, feature = "probe")) {
+        if crate::runtime::fake_browser() {
             return;
         }
         if self.existing_browser(cx).is_some() {
@@ -3211,7 +3195,7 @@ impl Harness {
         // capture, then the first frame that draws it.
         crate::log::trace_reset();
         crate::log::trace_mark("replay-open");
-        let at_rest = self.still();
+        let at_rest = crate::runtime::captures();
         // The capture's own root when it names one: the replayed row groups
         // where a live session of that root would.
         let workspace = sidebar::replay_workspace(&path)

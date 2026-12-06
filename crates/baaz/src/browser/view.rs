@@ -70,8 +70,6 @@ pub(crate) struct BrowserView {
     pub states: HashMap<TabId, Entity<WebviewState>>,
     /// Favicon URL → local file ([`favicons`]).
     pub favicons: favicons::Favicons,
-    /// Set at boot: scripted page (`--screenshot`, tests) vs a live browser.
-    pub fake: bool,
     /// An external file drag currently covers the window.
     pub drop_cover: bool,
     /// Sessions whose Screenshot intent still waits for bytes.
@@ -339,7 +337,7 @@ pub(crate) struct BrowserView {
 impl BrowserView {
     /// Empty: no tab and no webview exists until the Browser kind first
     /// shows. Tabs load lazily on first use (see `ensure_tabs_loaded`).
-    pub(crate) fn new(fake: bool, overlays: gpui::Entity<crate::overlays::Overlays>, cx: &mut gpui::Context<Self>) -> Self {
+    pub(crate) fn new(overlays: gpui::Entity<crate::overlays::Overlays>, cx: &mut gpui::Context<Self>) -> Self {
         let data = cx.new(super::data::BrowserData::new);
         // A `browser.db` landing (hits, history length, bookmarks) changes
         // what the Field, the ★ and the sidebar draw: redraw the view, never
@@ -348,7 +346,6 @@ impl BrowserView {
         Self {
             states: HashMap::new(),
             favicons: favicons::Favicons::default(),
-            fake,
             drop_cover: false,
             shot_pending: HashSet::new(),
             tabs: Tabs::default(),

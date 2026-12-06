@@ -131,7 +131,13 @@ mod right_tasks;
 mod right_track;
 mod right_views;
 use baaz_core::right_watch;
-use baaz_core::runtime;
+mod runtime {
+    pub(crate) use baaz_core::runtime::*;
+
+    pub(crate) fn fake_browser() -> bool {
+        cfg!(all(test, feature = "probe")) || browser_backend().in_memory()
+    }
+}
 use baaz_core::utility;
 use baaz_core::search;
 use baaz_core::sent;
@@ -423,6 +429,12 @@ impl Args {
             terminal_socket_dir: Some(crate::terminal::service::test_socket_dir()),
             ..Args::default()
         }
+    }
+}
+
+impl Args {
+    fn scripted_project_boot(&self) -> bool {
+        self.offline || self.replay.is_some() || !self.steps.is_empty()
     }
 }
 
@@ -996,7 +1008,11 @@ fn main() {
     // The runtime this process runs against (state dir, clock, provider
     // source, browser backend, capture hooks), decided once before anything
     // reads state.
-    crate::runtime::install(crate::runtime::Runtime::new(crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some())));
+    crate::runtime::install(crate::runtime::Runtime::new(
+        crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some()),
+        args.screenshot.is_some(),
+        args.scripted_project_boot(),
+    ));
     let archive = prepare_state(&crate::store::support_dir());
     // Every `baaz_log!` line also lands in `<state dir>/logs/baaz.log`: a
     // Finder launch has no stderr anyone reads (the 2026-10-31 hang left

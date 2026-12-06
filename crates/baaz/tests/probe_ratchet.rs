@@ -144,6 +144,32 @@ fn no_deterministic_check_lives_outside_the_runtime() {
     assert!(!runtime.contains("scripted_chrome()"), "no scripted-chrome check, even in the runtime");
 }
 
+fn screenshot_checks(rel: &str, text: &str) -> Vec<String> {
+    if rel == "main.rs" {
+        return Vec::new();
+    }
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| line.split_whitespace().collect::<String>().contains("args.screenshot"))
+        .map(|(n, line)| format!("{rel}:{}: {}", n + 1, line.trim()))
+        .collect()
+}
+
+#[test]
+fn raw_screenshot_args_stay_at_the_runtime_entry_point() {
+    let hits: Vec<_> = sources().iter().flat_map(|(rel, text)| screenshot_checks(rel, text)).collect();
+    assert!(hits.is_empty(), "only main may read the screenshot arg:\n{}", hits.join("\n"));
+}
+
+#[test]
+fn the_screenshot_ratchet_detects_a_planted_offender() {
+    let offender = "let still = self.args . screenshot.is_some();";
+    assert_eq!(screenshot_checks("app/window_sync.rs", offender),
+        [format!("app/window_sync.rs:1: {offender}")]);
+    assert!(screenshot_checks("main.rs", offender).is_empty());
+    assert!(screenshot_checks("browser/pages.rs", "state.screenshot()").is_empty());
+}
+
 #[test]
 fn the_probe_modules_compile_only_with_the_probe() {
     let src = crate_root().join("src");

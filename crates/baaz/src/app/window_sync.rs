@@ -413,7 +413,7 @@ impl Harness {
             return;
         }
         self.browser.update(cx, |browser, _| browser.browser_idle_warmed = true);
-        if !self.browser.read(cx).fake && !crate::runtime::captures() && self.args.screenshot.is_none() {
+        if !crate::runtime::fake_browser() {
             self.defer_browser_prewarm(cx);
         }
     }

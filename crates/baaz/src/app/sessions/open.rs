@@ -1195,7 +1195,7 @@ impl Harness {
         }
         view.update(cx, |view, _| {
             view.set_context(titles);
-            view.set_at_rest(self.still());
+            view.set_at_rest(crate::runtime::captures());
         });
         // The swap must repaint the centre even when every push above was
         // `set` without `notify`: a parked view reuses its retained subtree

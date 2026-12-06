@@ -330,8 +330,8 @@ impl Harness {
     /// plays (`browser/pages.rs` hands the queue to `FakeWebBackend` and
     /// drops it for a real engine). On a real engine — a live `--steps`
     /// run — the verb would do nothing and report success, so it fails.
-    fn scripted_page_only(&self, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        if self.browser.read(cx).fake || cfg!(all(test, feature = "probe")) {
+    fn scripted_page_only(&self) -> crate::steps::StepResult {
+        if crate::runtime::fake_browser() {
             Ok(())
         } else {
             Err("only a capture's scripted page plays this; a real engine is showing".into())
@@ -349,7 +349,7 @@ impl Harness {
         if query.is_empty() {
             return Err("no query given".into());
         }
-        self.scripted_page_only(cx)?;
+        self.scripted_page_only()?;
         self.browser.update(cx, |browser, _| browser.fake_scripts.push(chrome::FakePageScript::Find { query: query.to_owned(), active: 3, total: 12 }));
         if !self.rebuild_shown_browse_page(window, cx) {
             return Err("no tab is shown in Browse".into());
@@ -368,7 +368,7 @@ impl Harness {
     pub(crate) fn step_permission(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
         self.set_mode(crate::layout::Mode::Browse, window, cx);
         let kinds = chrome::parse_permission_kinds(rest).ok_or_else(|| format!("`{rest}` names an unknown permission"))?;
-        self.scripted_page_only(cx)?;
+        self.scripted_page_only()?;
         self.browser.update(cx, |browser, _| {
             browser.fake_scripts.push(chrome::FakePageScript::Permission {
                 id: 7,
@@ -395,7 +395,7 @@ impl Harness {
         if name.is_empty() {
             return Err("no file name given".into());
         }
-        self.scripted_page_only(cx)?;
+        self.scripted_page_only()?;
         let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_owned());
         let script = chrome::FakePageScript::Download(aui_webview::DownloadState {
             id: 3,
@@ -422,7 +422,7 @@ impl Harness {
         self.set_mode(crate::layout::Mode::Browse, window, cx);
         let reason = rest.trim();
         let reason = if reason.is_empty() { "the page crashed (-1)" } else { reason };
-        self.scripted_page_only(cx)?;
+        self.scripted_page_only()?;
         self.browser.update(cx, |browser, _| browser.fake_scripts.push(chrome::FakePageScript::Crashed(reason.to_owned())));
         if !self.rebuild_shown_browse_page(window, cx) {
             return Err("no tab is shown in Browse".into());
