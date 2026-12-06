@@ -5609,6 +5609,15 @@ mod tests {
 
     #[test]
     fn stop_cancels_a_submit_waiting_for_the_permission_layer() {
+        stop_while_a_submit_waits_for_the_permission_layer(false);
+    }
+
+    #[test]
+    fn stop_keeps_a_following_submit_waiting_for_the_permission_layer() {
+        stop_while_a_submit_waits_for_the_permission_layer(true);
+    }
+
+    fn stop_while_a_submit_waits_for_the_permission_layer(previous_turn_open: bool) {
         let adapter = Arc::new(ClaudeCodeAdapter::new("stand-in"));
         adapter.attach_session_for_tests("sess-1");
         adapter.hub.begin_child();
@@ -5619,6 +5628,16 @@ mod tests {
         );
         adapter.note_launch_mode(&launch);
         adapter.cover_launched_layer(&launch);
+        if previous_turn_open {
+            {
+                let mut fold = adapter.fold.lock().unwrap();
+                fold.set_live(true);
+                fold.note_submission("previous");
+            }
+            adapter.ingest_child_line(&serde_json::json!({"type":"assistant","session_id":"sess-1",
+                "message":{"id":"previous-turn","role":"assistant","content":[{"type":"text","text":"still working"}]}}).to_string());
+            assert!(adapter.fold.lock().unwrap().has_live_turn());
+        }
         let submit = {
             let adapter = adapter.clone();
             std::thread::spawn(move || adapter.dispatch(Command::SubmitInput {
@@ -5628,15 +5647,30 @@ mod tests {
             }))
         };
         assert!(child::testing::wait_until(|| lines.lock().unwrap().iter().any(|line| line.contains("effortLevel"))));
-        adapter.dispatch(Command::InterruptTurn {
+        let stop = || adapter.dispatch(Command::InterruptTurn {
             request_id: "stop".into(), session_id: "sess-1".into(), turn: None, retract: false,
-        }).expect("Stop");
+        });
+        if previous_turn_open {
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(stop);
+                assert!(child::testing::wait_until(|| adapter.sent_control_lines().iter().any(|line| line.contains(r#""interrupt""#))));
+                adapter.ingest_child_line(r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#);
+                worker.join().unwrap().expect("Stop the previous turn");
+            });
+        } else {
+            stop().expect("Stop the unsubmitted prompt");
+        }
         let wildcard: serde_json::Value = serde_json::from_str(&adapter.sent_control_lines()[0]).unwrap();
         adapter.ingest_child_line(&success_line(wildcard["request_id"].as_str().unwrap()));
         answer_mcp_status(&adapter, probe_servers("pending"));
         confirm_last_layer(&adapter);
         let ack = submit.join().unwrap();
-        assert!(!lines.lock().unwrap().iter().any(|line| line.contains("held prompt")), "the stopped prompt was written: {ack:?}");
+        let written = lines.lock().unwrap().iter().any(|line| line.contains("held prompt"));
+        if previous_turn_open {
+            assert!(written, "Stop suppressed the following prompt: {ack:?}");
+        } else {
+            assert!(!written, "the stopped prompt was written: {ack:?}");
+        }
     }
 
     /// A child launched Read-only carries its layer on `--settings`, which
