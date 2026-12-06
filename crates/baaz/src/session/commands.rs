@@ -1697,6 +1697,36 @@ pub(crate) fn quoted_prompt(quotes: &[super::QuoteDraft], text: &str) -> String 
 #[cfg(test)]
 mod tests {
     use crate::test_support::*;
+    #[gpui::test]
+    fn early_stop_then_submit_refusal_restores_one_complete_draft(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("stop-then-submit-refusal");
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (view, _events) = open_lane_view_as(vc, "s-stop-then-refusal", "claude-code");
+        vc.run_until_parked();
+        vc.update(|window, cx| view.update(cx, |view, cx| {
+            let runtime = view.runtime().clone();
+            runtime.update(cx, |rt, cx| {
+                rt.submit_on_provider("held prompt".into(), cx);
+                // Stop's acknowledgement lands before the submission's refusal.
+                rt.settle_early_stop(cx);
+            });
+            view.apply_restored_prompt(window, cx);
+            runtime.update(cx, |rt, cx| {
+                rt.restore_refused_draft(super::Draft {
+                    text: "held prompt".into(),
+                    files: vec![crate::attachments::pasted_text("paste", "folded text")],
+                    ..Default::default()
+                }, Vec::new(), cx);
+            });
+            view.apply_restored_prompt(window, cx);
+            assert_eq!(view.draft_text(cx), "held prompt");
+            assert_eq!(view.rt(cx).files[0].text, "folded text");
+        }));
+        crate::db::flush();
+        restore_state(state);
+    }
+
     /// F-193: one comment is the message; several keep their lines and the
     /// message names the files; a bare quote has nothing to say.
     #[test]
