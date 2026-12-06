@@ -3,22 +3,36 @@ use std::path::PathBuf;
 
 pub use provider_runtime::launch_env::*;
 
-/// `BAAZ_STATE_DIR` when it is set and not empty: the one reading of the
-/// variable, shared with the app's store (`baaz::store::state_dir_override`)
-/// so the two never disagree about where state lives.
+static INSTALLED_STATE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// `BAAZ_STATE_DIR` when it is set and non-empty.
 pub fn state_dir_override() -> Option<PathBuf> {
     std::env::var_os("BAAZ_STATE_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from)
 }
 
-/// Baaz's own state dir: `BAAZ_STATE_DIR` when set non-empty, else
-/// `~/Library/Application Support/baaz`. The Baaz-owned provider homes
-/// (`claude-home`, `codex-home`) live directly under this.
-pub fn state_dir() -> PathBuf {
-    if let Some(dir) = state_dir_override() {
-        return dir;
-    }
+/// The default state location, independent of the process's chosen directory.
+pub fn default_state_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     home.join("Library").join("Application Support").join("baaz")
+}
+
+/// Publish the app's resolved directory before any adapter reads its home.
+pub fn install_state_dir(path: PathBuf) {
+    let _ = INSTALLED_STATE_DIR.set(path);
+}
+
+/// Resolve the state location and report whether the caller's fallback was used.
+pub fn resolve_state_dir(fallback: impl FnOnce() -> PathBuf) -> (PathBuf, bool) {
+    match INSTALLED_STATE_DIR.get().cloned().or_else(state_dir_override) {
+        Some(path) => (path, false),
+        None => (fallback(), true),
+    }
+}
+
+/// Baaz's state directory. The app supplies its resolved location at startup.
+/// Standalone adapters honour `BAAZ_STATE_DIR` and otherwise use the default.
+pub fn state_dir() -> PathBuf {
+    resolve_state_dir(default_state_dir).0
 }
 
 /// The folder browser chats start in, under Baaz's state dir. Not

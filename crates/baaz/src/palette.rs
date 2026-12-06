@@ -689,18 +689,7 @@ impl Harness {
 
 /// A root with `~` for home, for the Projects section's context line.
 pub(crate) fn tilde_root(root: &str) -> String {
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = home.to_string_lossy().into_owned();
-        if let Some(rest) = root.strip_prefix(home.as_str()) {
-            if rest.is_empty() {
-                return "~".to_owned();
-            }
-            if rest.starts_with('/') {
-                return format!("~{rest}");
-            }
-        }
-    }
-    root.to_owned()
+    crate::layout::tilde_path(std::path::Path::new(root))
 }
 
 #[cfg(feature = "probe")]

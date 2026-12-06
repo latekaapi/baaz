@@ -86,10 +86,7 @@ pub fn found_words(found: &Found) -> String {
 
 /// `path` with the home directory written `~`.
 pub fn tilde(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && path.starts_with(&home) => format!("~{}", &path[home.len()..]),
-        _ => path.to_owned(),
-    }
+    crate::layout::tilde_path(std::path::Path::new(path))
 }
 
 // ------------------------------------------------------------ the rows
@@ -199,6 +196,13 @@ pub fn signed_in_words(status: &ProviderStatus) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sibling_of_home_keeps_its_full_path() {
+        let home = std::env::var("HOME").expect("HOME is set");
+        let sibling = format!("{home}-other/bin");
+        assert_eq!(tilde(&sibling), sibling);
+    }
 
     #[test]
     fn home_reads_as_a_tilde() {

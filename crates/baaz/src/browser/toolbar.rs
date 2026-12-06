@@ -120,10 +120,11 @@ pub(crate) fn classify_address_input_with(text: &str, engine: SearchEngine) -> N
     }
     let search = |query: &str| NavTarget::Search(engine.search_url(query));
     // A file by its path, as every browser takes it (F-219).
-    let home = std::env::var("HOME").unwrap_or_default();
-    let path = typed.strip_prefix("~/").map(|rest| format!("{home}/{rest}")).or_else(|| (typed.starts_with('/') && !typed.starts_with("//")).then(|| typed.to_owned()));
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).unwrap_or_else(|| "/".into());
+    let path = crate::layout::expand_tilde(typed, std::path::Path::new(&home))
+        .or_else(|| (typed.starts_with('/') && !typed.starts_with("//")).then(|| typed.into()));
     if let Some(path) = path {
-        return NavTarget::Url(crate::right::file_url(std::path::Path::new(&path)));
+        return NavTarget::Url(crate::right::file_url(&path));
     }
     if let Some((scheme, _)) = typed.split_once("://") {
         if NAV_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str()) {

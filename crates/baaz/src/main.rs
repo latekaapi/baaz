@@ -821,10 +821,9 @@ fn run_bench(args: Args) {
 
 /// `~` at the start of a path, the one expansion a shell would have done.
 fn shellexpand(path: &str) -> String {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => format!("{}/{rest}", home.to_string_lossy()),
-        _ => path.to_owned(),
-    }
+    std::env::var_os("HOME")
+        .and_then(|home| crate::layout::expand_tilde(path, std::path::Path::new(&home)))
+        .map_or_else(|| path.to_owned(), |path| path.to_string_lossy().into_owned())
 }
 
 /// Open the shell window: the one function that builds it, shared by the boot

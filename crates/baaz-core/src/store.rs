@@ -24,14 +24,7 @@
 
 use std::path::PathBuf;
 
-/// The state directory a run named with `BAAZ_STATE_DIR` — the one place
-/// that reads the variable, shared with the provider crate's resolver
-/// ([`provider::child_env::state_dir_override`]) so every caller agrees. An
-/// empty value is unset: `BAAZ_STATE_DIR=""` used to write relative to the
-/// working directory (docs/81 B D-9).
-pub fn state_dir_override() -> Option<PathBuf> {
-    provider::child_env::state_dir_override()
-}
+pub use provider::child_env::state_dir_override;
 
 /// `~/Library/Application Support/baaz`, honouring `BAAZ_STATE_DIR` so a
 /// test can point the whole store somewhere disposable: the run's
@@ -140,10 +133,7 @@ fn sweep_dead_capture_states_in(temp: &std::path::Path, alive: impl Fn(i32) -> b
 /// the directory the real app writes, which a scripted run with its own state
 /// dir still has to recognise as Baaz's own (the tier probe's throwaway
 /// workspace lives there and is never a project to adopt).
-pub fn default_support_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join("Library").join("Application Support").join("baaz")
-}
+pub use provider::child_env::default_state_dir as default_support_dir;
 
 /// What a store met that the person should hear about (docs/81 A F8, F9).
 #[derive(Debug, Clone, PartialEq, Eq)]

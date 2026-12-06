@@ -2122,7 +2122,7 @@ impl SkillsPage {
                     let Some(key) = &codex_key else { return };
                     key
                 } else { &name };
-                if let Err(why) = provider::skill_switches::set(&provider::child_env::state_dir(), &intent.provider, key, intent.on) {
+                if let Err(why) = provider::skill_switches::set(&crate::store::support_dir(), &intent.provider, key, intent.on) {
                     crate::baaz_log!("skills: the switch was not saved ({why})");
                 }
                 // The page's own re-list redraws it (no notify of its own).

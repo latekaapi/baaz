@@ -739,7 +739,7 @@ pub fn browser_download_dir(layout: &Layout) -> PathBuf {
 /// A path for the Settings row: `~/…` when under home, else the full
 /// path. Pure, so tests pin it without touching the home dir.
 pub fn tilde_path(path: &std::path::Path) -> String {
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) {
         let home = PathBuf::from(home);
         if path == home {
             return "~".to_owned();
@@ -749,6 +749,11 @@ pub fn tilde_path(path: &std::path::Path) -> String {
         }
     }
     path.display().to_string()
+}
+
+/// Expand a home-relative path, preserving the supplied home as its base.
+pub fn expand_tilde(path: &str, home: &std::path::Path) -> Option<PathBuf> {
+    path.strip_prefix("~/").map(|rest| home.join(rest.trim_start_matches('/')))
 }
 
 /// The default for the auto-title and auto-summary switches: ON. A missing

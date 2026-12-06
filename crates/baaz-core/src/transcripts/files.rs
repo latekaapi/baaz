@@ -18,10 +18,24 @@ pub struct Homes {
     pub codex: Vec<PathBuf>,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transcript_homes_use_the_process_test_state() {
+        let _lock = crate::store::test_env_lock();
+        let state = crate::store::support_dir();
+        let homes = Homes::for_app();
+        assert_eq!(homes.claude.first(), Some(&state.join("claude-home")));
+        assert_eq!(homes.codex.first(), Some(&provider_codex::home::home_dir(&state)));
+    }
+}
+
 impl Homes {
     /// The homes this run's children write to, then the owner's.
     pub fn for_app() -> Self {
-        let state = provider::child_env::state_dir();
+        let state = crate::store::support_dir();
         // The owner's homes as the import reads them (docs/72): the real
         // `HOME`, or the probe's fixture under `BAAZ_IMPORT_OWNER_HOME`.
         // An isolated run (a capture, a test state dir) never reads the

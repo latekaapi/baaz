@@ -65,8 +65,8 @@ impl PackSource {
         if text.starts_with('-') || text.chars().any(|c| c.is_control()) {
             return Err(format!("{text} is not a link or a folder."));
         }
-        if let Some(rest) = text.strip_prefix("~/") {
-            return Ok(PackSource::Folder(home.join(rest)));
+        if let Some(path) = crate::layout::expand_tilde(text, home) {
+            return Ok(PackSource::Folder(path));
         }
         if text.starts_with('/') {
             return Ok(PackSource::Folder(PathBuf::from(text)));

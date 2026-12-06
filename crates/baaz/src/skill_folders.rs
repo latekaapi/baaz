@@ -99,7 +99,7 @@ pub(crate) fn catalog(repo: &str) -> Vec<CatalogSkill> {
     cached_catalog(repo, || if FIXTURE.load(Ordering::Relaxed) { fixture() } else {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         let mut found = baaz_core::skill_catalog::scan(&home, (!repo.is_empty()).then(|| std::path::Path::new(repo)));
-        found.extend(baaz_core::skill_catalog::scan_codex_builtins(&crate::providers::codex_home(&provider::child_env::state_dir())));
+        found.extend(baaz_core::skill_catalog::scan_codex_builtins(&crate::providers::codex_home(&crate::store::support_dir())));
         found
     })
 }
@@ -126,7 +126,7 @@ fn cached_catalog(repo: &str, scan: impl FnOnce() -> Vec<CatalogSkill>) -> Vec<C
 pub(crate) fn switches() -> provider::skill_switches::SkillSwitches {
     #[cfg(test)]
     DISK_READS.with(|reads| reads.set(reads.get() + 1));
-    provider::skill_switches::load(&provider::child_env::state_dir())
+    provider::skill_switches::load(&crate::store::support_dir())
 }
 
 /// The `/` menu's skills on a `wire` session: `base` (the provider's own

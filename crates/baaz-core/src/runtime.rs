@@ -180,35 +180,23 @@ impl StateDir {
     /// `BAAZ_STATE_DIR` when named, a per-process temp dir under unit tests,
     /// a capture's throwaway store, else the real one.
     fn resolve(capture: bool) -> Self {
-        if let Some(path) = crate::store::state_dir_override() {
-            return Self { path, isolated: capture, throwaway: false };
-        }
-        // A test that forgot to point the store somewhere disposable must
-        // never write the person's real state: `cargo test` once rewrote
-        // their `projects.json`. Unit tests fall back to a per-process temp
-        // dir.
-        if cfg!(any(test, feature = "test-support")) {
-            let path = std::env::temp_dir().join(format!("baaz-test-state-{}", std::process::id()));
-            // Made as it is named: a missing dir canonicalizes to its raw
-            // `/var/…` spelling, and `projects::resolved` memoizes that for a
-            // while, so whichever test looked first decided whether this run's
-            // own workspace (`/private/var/…` once made) read as its own —
-            // `sidebar::a_session_another_client_made_is_not_listed` failed
-            // under a loaded workspace run.
-            let _ = std::fs::create_dir_all(&path);
-            #[cfg(any(test, feature = "test-support"))]
-            sweep_dead_test_dirs(&std::env::temp_dir());
-            return Self { path, isolated: capture, throwaway: false };
-        }
-        // The same rule for a capture (the visual probe): an entry that
-        // names no state dir of its own must never write the person's real
-        // store. Before this, `composer-*`, `lane-*` and `reopen-failed`
-        // captures left probe prompts in the owner's history and set
-        // `provider.json`.
-        if capture {
-            return Self { path: capture_state_dir(), isolated: true, throwaway: true };
-        }
-        Self { path: crate::store::default_support_dir(), isolated: false, throwaway: false }
+        let test = cfg!(any(test, feature = "test-support"));
+        let (path, fallback) = provider::child_env::resolve_state_dir(|| {
+            if test {
+                let path = std::env::temp_dir().join(format!("baaz-test-state-{}", std::process::id()));
+                // Create it before resolving paths so the temporary root is
+                // canonical even when the first reader runs in parallel.
+                let _ = std::fs::create_dir_all(&path);
+                #[cfg(any(test, feature = "test-support"))]
+                sweep_dead_test_dirs(&std::env::temp_dir());
+                path
+            } else if capture {
+                capture_state_dir()
+            } else {
+                crate::store::default_support_dir()
+            }
+        });
+        Self { path, isolated: capture, throwaway: fallback && capture && !test }
     }
 }
 
@@ -275,7 +263,10 @@ pub fn capture_state_dir() -> PathBuf {
 /// command line is parsed and before anything reads state; a second call is
 /// ignored (the first runtime stands).
 pub fn install(runtime: Runtime) {
-    let _ = INSTALLED.set(runtime);
+    let path = runtime.state_dir.path.clone();
+    if INSTALLED.set(runtime).is_ok() {
+        provider::child_env::install_state_dir(path);
+    }
 }
 
 /// Whether the environment asks for a capture: `BAAZ_DETERMINISTIC=1`, which
