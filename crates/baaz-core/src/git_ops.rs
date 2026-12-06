@@ -1480,6 +1480,29 @@ mod tests {
     }
 
     #[test]
+    fn user_push_observes_the_repository_pre_push_hook() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let repo = remote_repos();
+        git_in(&repo.work, &["commit", "--allow-empty", "-qm", "local change"]);
+        let hook = repo.work.join(".git/hooks/pre-push");
+        std::fs::write(&hook, "#!/bin/sh\necho 'fixture hook refused' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let reason = push(&repo.work, "main", true).expect_err("the repository declined the push");
+        assert!(reason.contains("fixture hook refused"), "{reason}");
+    }
+
+    #[test]
+    fn background_git_masks_configured_filter_commands() {
+        let repo = scratch_repo();
+        let root = repo.path();
+        git_in(root, &["config", "filter.Mixed.Case.clean", "cat"]);
+        git_in(root, &["config", "filter.Mixed.Case.required", "true"]);
+        std::fs::write(root.join(".gitattributes"), "*.filtered filter=Mixed.Case\n").unwrap();
+        std::fs::write(root.join("example.filtered"), "fixture\n").unwrap();
+        assert!(crate::checkpoints::write_tree(root).is_err(), "a required filter cannot be bypassed when snapshotting");
+    }
+
+    #[test]
     fn background_git_disables_repository_programs() {
         use std::os::unix::fs::PermissionsExt as _;
         let repo = scratch_repo();

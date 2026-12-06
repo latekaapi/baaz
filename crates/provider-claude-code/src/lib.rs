@@ -3691,6 +3691,38 @@ mod tests {
     }
 
     #[test]
+    fn spawn_keeps_credentials_out_of_a_child_with_no_hooks() {
+        use provider::added_mcp::{server, AddedMcp, StoredTransport};
+        let root = scratch_dir("no-hooks");
+        let adapter = ClaudeCodeAdapter::new("/bin/sh").with_config_dir(root.join("home"));
+        adapter.set_added_mcp(AddedMcp { servers: vec![
+            server(0, "stdio", StoredTransport::Stdio { command: "echo", args: &[] }, vec![("KEY".into(), "stdio-fixture".into())]),
+            server(1, "web", StoredTransport::Http { url: "https://example.test" }, vec![("Authorization".into(), "header-fixture".into())]),
+        ] });
+        let mut launch = argv::argv_for_resume("offline", None, None, None);
+        launch.cwd = Some(root.to_string_lossy().into_owned());
+        launch.argv = vec!["-c".into(), r#"
+            /usr/bin/env > observed-env
+            while [ "$#" -gt 1 ]; do
+                if [ "$1" = --mcp-config ]; then cat "$2" > observed-config; fi
+                shift
+            done
+        "#.into(), "stand-in".into()];
+        launch.env.push((provider::bridge_token::ENV.into(), "bridge-fixture".into()));
+        let mut child = adapter.spawn_child(&launch).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !child.has_exited() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let env = std::fs::read_to_string(root.join("observed-env")).unwrap();
+        assert!(!env.lines().any(|line| line.starts_with("BAAZ_MCP_") || line.starts_with("BAAZ_BRIDGE_TOKEN=")));
+        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("observed-config")).unwrap()).unwrap();
+        assert_eq!(config["mcpServers"]["stdio"]["env"]["KEY"], "stdio-fixture");
+        assert_eq!(config["mcpServers"]["web"]["headers"]["Authorization"], "header-fixture");
+    }
+
+    #[test]
     fn shell_tools_exclude_mcp_credentials() {
         use provider::added_mcp::{server, AddedMcp, StoredTransport};
         let root = scratch_dir("shell-mcp");

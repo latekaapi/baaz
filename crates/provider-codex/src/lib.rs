@@ -1681,6 +1681,24 @@ mod tests {
     }
 
     #[test]
+    fn shell_exclusions_survive_a_missing_owner_config() {
+        let root = std::env::temp_dir().join(format!("codex-retained-policy-{}", std::process::id()));
+        let owner = root.join("owner");
+        let adapter = CodexAdapter::new("stand-in").with_home(owner.clone());
+        adapter.set_state_dir(root.join("state"));
+        let config = crate::home::owner_home_dir(&owner).join("config.toml");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "[shell_environment_policy]\nexclude = ['PAYROLL_*']\n").unwrap();
+        adapter.prepare_home();
+        std::fs::remove_file(config).unwrap();
+        adapter.prepare_home();
+        let args = adapter.spawn_args_for("retained");
+        let policy = args.iter().find(|arg| arg.starts_with("shell_environment_policy.exclude=")).unwrap();
+        assert!(policy.contains("PAYROLL_*"), "{policy}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn shell_tools_exclude_mcp_credentials() {
         use provider::added_mcp::{server, AddedMcp, StoredTransport};
         let owner = std::env::temp_dir().join(format!("codex-shell-policy-{}", std::process::id()));
