@@ -127,8 +127,13 @@ fn the_stack_sits_above_the_composer_and_over_the_page() {
     let wanted = fn_body(&overlay, "wanted_corner");
     assert!(wanted.contains("corner_in_overlay"), "Browse hosts it in the corner window");
     assert!(wanted.contains("centre_page_rect"), "anchored on the sheet");
-    let sync = fn_body(&overlay, "sync_corner");
-    assert!(sync.contains("focus: false"), "the corner window never takes the keyboard");
+    let sync = fn_body(&overlay, "sync_page_overlays");
+    assert!(sync.contains("self.sync_float(FloatWindow::Corner, self.wanted_corner("), "the corner uses its own focus policy");
+    let focus = fn_body(&overlay, "takes_focus");
+    assert!(focus.contains("Self::Corner | Self::Page | Self::Cursor => false"), "the corner window never takes the keyboard");
+    let open = fn_body(&overlay, "sync_float");
+    assert!(open.contains("let focus = float.takes_focus()") && open.contains("focus,") && open.contains("if focus {"),
+        "window creation and keyboard focus both use the float's focus policy");
 }
 
 /// The toast's contract: newest only with `+N`, Undo as its one action,

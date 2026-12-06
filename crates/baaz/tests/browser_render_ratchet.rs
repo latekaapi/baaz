@@ -160,9 +160,17 @@ fn a_floats_native_chrome_comes_off_outside_any_update() {
         opens += text.matches("cx.open_window(").count();
         drops += text.matches("drop_native_chrome((*opened).into(),").count();
     }
-    assert_eq!(opens, 5, "the five floats (overlay, corner, page float, card, agent cursor) open here");
-    assert_eq!(drops, opens, "every float drops its native chrome once it has opened");
+    assert_eq!(opens, 1, "all floats open through a single path");
     let overlay = source("overlay.rs");
+    for float in ["Overlay", "Corner", "Page", "Card", "Cursor"] {
+        assert!(overlay.contains(&format!("self.sync_float(FloatWindow::{float},")), "{float} uses the guarded opening path");
+    }
+    assert_eq!(drops, opens, "every float drops its native chrome once it has opened");
+    let sync = body(&overlay, "fn sync_float(");
+    let open = sync.find("cx.open_window(").expect("the shared sync opens the window");
+    let chrome = sync.find("drop_native_chrome((*opened).into(),").expect("the shared sync drops native chrome");
+    let land = sync.find(".land(").expect("the shared sync lands the window");
+    assert!(open < chrome && chrome < land, "open, then drop native chrome, then land the float");
     for signature in ["fn drop_native_chrome(handle: AnyWindowHandle, kind: OverlayKind, cx: &mut gpui::AsyncApp)", "fn drop_native_chrome(_: AnyWindowHandle, _: OverlayKind, _: &mut gpui::AsyncApp)"] {
         assert!(overlay.contains(signature), "the chrome drop takes the open task's AsyncApp: {signature}");
     }

@@ -12,9 +12,8 @@
 //!   any effect cycle in which the root, the overlay stack, the Browse view,
 //!   the right pane, the connect screen or the layout changed, or the window
 //!   was (de)activated;
-//! * **the floats** ([`Harness::sync_floats`]) — the overlay, corner and
-//!   Page float windows over the native page — follow the settle, the Browse
-//!   view's own events (its pages, its occlusion), the window's bounds and
+//! * **the floats** ([`Harness::sync_floats`]) — the five windows over the
+//!   native page — follow the settle, the Browse view's own events (its pages, its occlusion), the window's bounds and
 //!   the browser chat's turn, one frame later: after the layout that moved
 //!   what they anchor to;
 //! * **the title** follows the session list's events, the switch path and
@@ -49,6 +48,8 @@ pub(crate) struct WindowSync {
     settle_queued: bool,
     /// A floats sync is queued for the frame after the next layout.
     floats_queued: bool,
+    /// The windows that float above the native page.
+    pub(crate) floats: crate::overlay::Floats,
     /// The browser chat's runtime, watched while it is the browser chat:
     /// its turn and its asks move the agent card.
     browser_chat_watch: Option<(gpui::EntityId, [Subscription; 2])>,
@@ -348,16 +349,12 @@ impl Harness {
 
     /// The windows Browse floats over the native page follow what is open
     /// and where: the overlay (menus, the Field, the hosted modal), the
-    /// corner (toasts) and the Page float (the agent
-    /// line, the notes panel). Each opens, moves, repaints or closes only
-    /// when what it shows moved; window changes are deferred past this
-    /// update.
+    /// corner (toasts), Page float (the agent line or notes panel), agent
+    /// card and cursor. Window changes are deferred past this update.
     pub(crate) fn sync_floats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The card shows the chat of the tab in front (one chat per tab).
         self.follow_shown_tab_chat(cx);
-        self.sync_overlay(window, cx);
-        self.sync_corner(window, cx);
-        self.sync_page_float(window, cx);
+        self.sync_page_overlays(window, cx);
     }
 
     /// The browser chat changed (one set, or none): watch its runtime, whose
@@ -540,7 +537,7 @@ mod tests {
         // Whatever the mode switch left pending for the next frame goes now.
         vc.update(|window, cx| window.simulate_next_frame(cx));
         vc.run_until_parked();
-        let open_kind = |cx: &App| baaz.read(cx).browser.read(cx).overlay.as_ref().map(|overlay| overlay.kind());
+        let open_kind = |cx: &App| baaz.read(cx).window_sync.floats.overlay_kind();
         assert_eq!(vc.update(|_, cx| open_kind(cx)), None, "nothing floats before the menu");
         vc.update(|_, cx| {
             let overlays = baaz.read(cx).overlays.clone();

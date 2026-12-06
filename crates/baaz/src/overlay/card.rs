@@ -4,11 +4,10 @@
 //! picker (R3 board 3a) opens over the card, inside the same window.
 
 use gpui::{
-    div, prelude::*, AnyWindowHandle, App, Bounds, Context, Pixels, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions,
+    div, prelude::*, App, Bounds, Context, Pixels, Window,
 };
 
-use super::{drop_native_chrome, Overlay, OverlayKind, OverlayView, SHADOW_PAD};
+use super::SHADOW_PAD;
 use crate::app::agent_window::{CardUi, COLUMN_W};
 use crate::app::Harness;
 use aui_tokens::ActiveAui;
@@ -25,7 +24,7 @@ const CARD_STEER: &str = "Steer, or ⌘↩ to queue";
 
 impl Harness {
     /// Where the card (or column) window goes now, in screen space.
-    fn wanted_card_float(&self, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    pub(super) fn wanted_card_float(&self, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
         if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse || self.browser.read(cx).agent_window.card_ui == CardUi::Closed || self.settings_open(cx) {
             return None;
         }
@@ -46,7 +45,7 @@ impl Harness {
                 // (owner 8 Nov: the line stays under the card).
                 // The line's own window, when it shows: the card sits 8 above it.
                 let line = self
-                    .page_float_top(cx)
+                    .page_float_top()
                     .map(|top| f32::from(page.bottom() + origin.y - top) - CARD_INSET + 8.0)
                     .filter(|gap| *gap > 0.0)
                     .unwrap_or(0.0);
@@ -59,8 +58,8 @@ impl Harness {
         }
     }
 
-    /// Open, move or close the card window, as the page float does.
-    pub(crate) fn sync_card_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Keep the card input and its placeholder ready for the float.
+    pub(super) fn prepare_card_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.browser.read(cx).agent_window.agent_card_input.is_none() {
             self.browser.update(cx, |browser, cx| browser.agent_window.agent_card_input = Some(cx.new(|cx| aui::composer::composer_state_rows(CARD_IDLE, 1, 4, window, cx))));
         }
@@ -72,70 +71,6 @@ impl Harness {
                 input.update(cx, |input, cx| input.set_placeholder(if busy { CARD_STEER } else { CARD_IDLE }, window, cx));
             }
         }
-        let wanted = self.wanted_card_float(window, cx);
-        let current = self.browser.read(cx).agent_window.card_float.as_ref().map(|o| o.bounds);
-        if wanted == current {
-            if let Some(handle) = self.browser.read(cx).agent_window.card_float.as_ref().and_then(|float| float.handle) {
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, _| window.refresh());
-                });
-            }
-            return;
-        }
-        let old = self.browser.update(cx, |browser, _| {
-            std::mem::replace(&mut browser.agent_window.card_float, wanted.map(|bounds| Overlay::opening(OverlayKind::AgentCard, bounds)))
-        });
-        if let Some(handle) = old.and_then(|old| old.handle) {
-            super::remove_window(handle, cx);
-        }
-        let Some(bounds) = wanted else {
-            return;
-        };
-        #[cfg(target_os = "macos")]
-        super::never_main_panels();
-        let baaz = cx.entity().downgrade();
-        let input = self.browser.read(cx).agent_window.agent_card_input.clone();
-        let docked = self.browser.read(cx).agent_window.card_ui == CardUi::Column;
-        cx.spawn(async move |this, cx| {
-            let opened = cx.update(|cx| {
-                let options = WindowOptions {
-                    titlebar: None,
-                    focus: true,
-                    show: true,
-                    kind: WindowKind::PopUp,
-                    is_movable: false,
-                    // The floating card loses the frame inset (see `r3_frame`);
-                    // the docked column, measured live, does not.
-                    window_bounds: Some(WindowBounds::Windowed(if docked { bounds } else { super::r3_frame(bounds) })),
-                    window_background: WindowBackgroundAppearance::Transparent,
-                    ..Default::default()
-                };
-                cx.open_window(options, move |window, cx| {
-                    cx.new(|cx| {
-                        let focus = cx.focus_handle();
-                        window.focus(&focus, cx);
-                        if let Some(input) = input {
-                            input.update(cx, |input, cx| input.focus(window, cx));
-                        }
-                        OverlayView { baaz, kind: OverlayKind::AgentCard, focus, seen_active: false }
-                    })
-                })
-            });
-            // The native chrome comes off between updates, never inside one.
-            if let Ok(opened) = &opened {
-                drop_native_chrome((*opened).into(), OverlayKind::AgentCard, cx);
-            }
-            let _ = this.update(cx, |this, cx| {
-                let opened = opened.ok().map(AnyWindowHandle::from);
-                let unwanted = this.browser.update(cx, |browser, _| super::land(&mut browser.agent_window.card_float, OverlayKind::AgentCard, bounds, opened, 0));
-                if let Some(unwanted) = unwanted {
-                    super::remove_window(unwanted, cx);
-                }
-                // What moved while it opened is the next sync's to catch.
-                this.queue_floats(cx);
-            });
-        })
-        .detach();
     }
 
     /// Give the open card's input the keyboard. A capture takes no focus.
@@ -143,7 +78,7 @@ impl Harness {
         if crate::runtime::captures() {
             return;
         }
-        let float = self.browser.read(cx).agent_window.card_float.as_ref().and_then(|float| float.handle);
+        let float = self.window_sync.floats.card.current.as_ref().and_then(|float| float.handle);
         let input = self.browser.read(cx).agent_window.agent_card_input.clone();
         if let (Some(handle), Some(input)) = (float, input) {
             cx.defer(move |cx| {

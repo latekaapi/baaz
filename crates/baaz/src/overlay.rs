@@ -3,15 +3,13 @@
 //! menus today, the Field (⌘L) next (owner decision 2026-10-11; the aui-cef
 //! spike 3e91eb3 proved a gpui `PopUp` orders above the CEF child window).
 //!
-//! One overlay at a time. What it shows is the overlay stack's
-//! ([`crate::overlay_stack`]): the entries hosted in the panel (Browse's
-//! menu, site information, the bookmark popover, a modal in Browse) and the
-//! footer popovers, plus the Field while the address is edited.
-//! [`Harness::sync_overlay`] runs from what moves it — the overlay stack, the
-//! Browse view, the layout, the window's bounds — never from a frame
-//! ([`Harness::sync_floats`], task 4.9): it opens the window when something
-//! wants one, moves it when the anchor moves, and closes it when nothing
-//! does. A `PopUp` does not follow its parent, so the main window's frame is
+//! One shared overlay hosts the panel entries from [`crate::overlay_stack`]
+//! (Browse's menu, site information, the bookmark popover and modals), the
+//! footer popovers, and the Field while the address is edited.
+//! [`Harness::sync_floats`] runs from what moves it — the overlay stack, the
+//! Browse view, the layout, the window's bounds — never from render. It
+//! opens the window when wanted, moves it with its anchor, and closes it
+//! when there is nothing to show. A `PopUp` does not follow its parent, so the main window's frame is
 //! part of the anchor.
 //!
 //! The panel takes the keyboard when it opens, so a click anywhere else (the
@@ -326,7 +324,7 @@ fn drop_native_chrome(_: AnyWindowHandle, _: OverlayKind, _: &mut gpui::AsyncApp
 /// its window once the open task has made it. One value for "wanted" and
 /// "open": a slot whose window is still opening has no handle yet, so there
 /// is no second "pending" record to keep in step with it.
-pub(crate) struct Overlay {
+struct Overlay {
     /// The window, once its open task landed; `None` while it opens.
     handle: Option<AnyWindowHandle>,
     kind: OverlayKind,
@@ -336,13 +334,6 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
-    /// What the slot is for.
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    pub(crate) fn kind(&self) -> OverlayKind {
-        self.kind
-    }
-
     /// A slot whose window is opening for `kind` at `bounds`.
     fn opening(kind: OverlayKind, bounds: Bounds<Pixels>) -> Self {
         Overlay { handle: None, kind, bounds, print: 0 }
@@ -358,27 +349,95 @@ impl Overlay {
     }
 }
 
-/// Settle `slot` after the open task for `(kind, bounds)` finished. A slot
-/// still waiting on exactly that window takes it; a window nobody waits for
-/// any more (closed, moved or replaced while it opened) comes back to be
-/// removed. A failed open empties the slot that waited on it.
-fn land(slot: &mut Option<Overlay>, kind: OverlayKind, bounds: Bounds<Pixels>, opened: Option<AnyWindowHandle>, print: u64) -> Option<AnyWindowHandle> {
-    let waiting = slot.as_ref().is_some_and(|open| open.handle.is_none() && open.kind == kind && open.bounds == bounds);
-    match opened {
-        Some(handle) if waiting => {
-            if let Some(open) = slot.as_mut() {
-                open.handle = Some(handle);
-                open.print = print;
-            }
-            None
+/// The five windows that can float above a native page at the same time.
+#[derive(Default)]
+pub(crate) struct Floats {
+    overlay: FloatSlot,
+    corner: FloatSlot,
+    page: FloatSlot,
+    card: FloatSlot,
+    cursor: FloatSlot,
+}
+
+#[derive(Default)]
+struct FloatSlot {
+    current: Option<Overlay>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FloatWindow {
+    Overlay,
+    Corner,
+    Page,
+    Card,
+    Cursor,
+}
+
+impl Floats {
+    fn slot_mut(&mut self, window: FloatWindow) -> &mut FloatSlot {
+        match window {
+            FloatWindow::Overlay => &mut self.overlay,
+            FloatWindow::Corner => &mut self.corner,
+            FloatWindow::Page => &mut self.page,
+            FloatWindow::Card => &mut self.card,
+            FloatWindow::Cursor => &mut self.cursor,
         }
-        Some(handle) => Some(handle),
-        None => {
-            if waiting {
-                *slot = None;
-            }
-            None
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn overlay_kind(&self) -> Option<OverlayKind> {
+        self.overlay.current.as_ref().map(|overlay| overlay.kind)
+    }
+}
+
+impl FloatWindow {
+    fn takes_focus(self) -> bool {
+        match self {
+            Self::Overlay | Self::Card => true,
+            Self::Corner | Self::Page | Self::Cursor => false,
         }
+    }
+
+    // The overlay and corner sample their content again after opening. Page
+    // and cursor use the fingerprint measured with their bounds. The card
+    // refreshes on every sync while open.
+    fn print(self, root: &Harness, measured: u64, cx: &App) -> Option<u64> {
+        match self {
+            Self::Overlay => Some(root.overlay_print(cx)),
+            Self::Corner => Some(root.corner_print(cx)),
+            Self::Page | Self::Cursor => Some(measured),
+            Self::Card => None,
+        }
+    }
+}
+
+impl FloatSlot {
+    fn placement(&self) -> Option<(OverlayKind, Bounds<Pixels>)> {
+        self.current.as_ref().map(|open| (open.kind, open.bounds))
+    }
+
+    fn replace(&mut self, wanted: Option<(OverlayKind, Bounds<Pixels>)>) -> Option<AnyWindowHandle> {
+        std::mem::replace(&mut self.current, wanted.map(|(kind, bounds)| Overlay::opening(kind, bounds)))
+            .and_then(|open| open.handle)
+    }
+
+    fn refresh(&mut self, print: Option<u64>) -> Option<AnyWindowHandle> {
+        let open = self.current.as_mut()?;
+        match print {
+            Some(print) => open.stale(print),
+            None => open.handle,
+        }
+    }
+
+    /// A slot still waiting for this window takes it. A window that was
+    /// closed, moved or replaced while opening goes back to be removed.
+    fn land(&mut self, placement: (OverlayKind, Bounds<Pixels>), opened: Option<AnyWindowHandle>, print: u64) -> Option<AnyWindowHandle> {
+        let waiting = self.placement() == Some(placement) && self.current.as_ref().is_some_and(|open| open.handle.is_none());
+        if !waiting {
+            return opened;
+        }
+        self.current = opened.map(|handle| Overlay { handle: Some(handle), kind: placement.0, bounds: placement.1, print });
+        None
     }
 }
 
@@ -583,113 +642,122 @@ impl Harness {
         Some((OverlayKind::BrowseMenu, panel.dilate(pad)))
     }
 
-    /// Open, move or close the overlay window to match what is wanted.
-    /// The window opens from a task and closes deferred, never inside this
-    /// update (the overlay's first draw reads Harness).
-    pub(crate) fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.wanted_overlay(window, cx);
-        let current = self.browser.read(cx).overlay.as_ref().map(|o| (o.kind, o.bounds));
+    /// Sync the five windows in anchor order. The card measures against
+    /// the line's placement, which can already be set while it opens.
+    pub(crate) fn sync_page_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_float(FloatWindow::Overlay, self.wanted_overlay(window, cx), 0, cx);
+        self.sync_float(FloatWindow::Corner, self.wanted_corner(window, cx).map(|bounds| (OverlayKind::Corner, bounds)), 0, cx);
+        let page = self.wanted_page_float(window, cx);
+        self.sync_float(FloatWindow::Page, page.map(|(bounds, _)| (OverlayKind::PageFloat, bounds)), page.map_or(0, |(_, print)| print), cx);
+        self.prepare_card_float(window, cx);
+        self.sync_float(FloatWindow::Card, self.wanted_card_float(window, cx).map(|bounds| (OverlayKind::AgentCard, bounds)), 0, cx);
+        let cursor = self.wanted_cursor_float(window, cx);
+        self.sync_float(FloatWindow::Cursor, cursor.map(|(bounds, _)| (OverlayKind::AgentCursor, bounds)), cursor.map_or(0, |(_, print)| print), cx);
+    }
+
+    /// Open, move, refresh or close a float. Its first draw reads Harness,
+    /// so window operations run after this update.
+    fn sync_float(
+        &mut self,
+        float: FloatWindow,
+        wanted: Option<(OverlayKind, Bounds<Pixels>)>,
+        measured_print: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.window_sync.floats.slot_mut(float).placement();
         if wanted == current {
-            // Nothing open, nothing wanted: no print to take (the palette's
-            // rows are not cheap).
-            if current.is_none() {
-                return;
-            }
-            // The content reads Harness state: repaint the panel only when what
-            // it shows changed (a blind refresh per main frame looped — the
-            // panel's render dirtied the main window again). Its own hover and
-            // typing repaint it through the entities it reads.
-            let print = self.overlay_print(cx);
-            let stale = self.browser.update(cx, |browser, _| browser.overlay.as_mut().and_then(|overlay| overlay.stale(print)));
-            if let Some(handle) = stale {
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, _| window.refresh());
-                });
+            if current.is_some() {
+                let print = float.print(self, measured_print, cx);
+                if let Some(handle) = self.window_sync.floats.slot_mut(float).refresh(print) {
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, _| window.refresh());
+                    });
+                }
             }
             return;
         }
-        // Baaz in the background: nothing opens, and an open float is not
-        // reopened at its new size (a card growing with its answer). A
-        // panel opened now would stand over the app in front — gpui opens
-        // every overlay at the pop-up level, and hides-on-deactivate only
-        // hides a window that was up when Baaz left the front (owner
-        // 2026-11-28: the agent card over Claude). Closing still runs; the
-        // rest catches up when the window is active again (`Harness::new`'s
-        // activation observer).
-        if wanted.is_some() && !overlay_app_active() {
+        // The keyboard-taking overlay waits until Baaz is active before it
+        // opens or moves. Closing still runs. The activation observer queues
+        // a sync when Baaz comes forward.
+        if float == FloatWindow::Overlay && wanted.is_some() && !overlay_app_active() {
             trace(format_args!("want {wanted:?} (had {current:?}): waits for Baaz to be active"));
             return;
         }
-        let old = self.browser.update(cx, |browser, _| std::mem::replace(&mut browser.overlay, wanted.map(|(kind, bounds)| Overlay::opening(kind, bounds))));
-        if let Some(handle) = old.and_then(|old| old.handle) {
+        if let Some(handle) = self.window_sync.floats.slot_mut(float).replace(wanted) {
             remove_window(handle, cx);
         }
-        trace(format_args!("want {wanted:?} (had {current:?})"));
-        let Some((kind, bounds)) = wanted else {
-            return;
-        };
+        trace(format_args!("{float:?} want {wanted:?} (had {current:?})"));
+        let Some((kind, bounds)) = wanted else { return };
         #[cfg(target_os = "macos")]
         never_main_panels();
-        // Opened from a task, at app level: never inside this update (the
-        // overlay's first draw reads Harness) and never inside render.
+
+        let browser = self.browser.read(cx);
+        let address = if kind == OverlayKind::Field { browser.browse_address.clone() } else { None };
+        let card_input = if kind == OverlayKind::AgentCard { browser.agent_window.agent_card_input.clone() } else { None };
+        let frame = match kind {
+            OverlayKind::Field | OverlayKind::PageFloat | OverlayKind::AgentCursor => r3_frame(bounds),
+            OverlayKind::AgentCard if browser.agent_window.card_ui != crate::app::agent_window::CardUi::Column => r3_frame(bounds),
+            _ => bounds,
+        };
+        let focus = float.takes_focus();
         let baaz = cx.entity().downgrade();
-        let address = if kind == OverlayKind::Field { self.browser.read(cx).browse_address.clone() } else { None };
         cx.spawn(async move |this, cx| {
             let opened = cx.update(|cx| {
                 let options = WindowOptions {
                     titlebar: None,
-                    focus: true,
+                    focus,
                     show: true,
                     kind: WindowKind::PopUp,
                     is_movable: false,
-                    window_bounds: Some(WindowBounds::Windowed(if kind == OverlayKind::Field { r3_frame(bounds) } else { bounds })),
+                    window_bounds: Some(WindowBounds::Windowed(frame)),
                     window_background: WindowBackgroundAppearance::Transparent,
                     ..Default::default()
                 };
                 cx.open_window(options, move |window, cx| {
                     cx.new(|cx| {
-                        let focus = cx.focus_handle();
-                        window.focus(&focus, cx);
-                        // The Field types into the shared address input, here.
-                        if let Some(input) = address {
-                            input.update(cx, |input, cx| input.focus(window, cx));
-                        }
-                        // Resigning key (a click outside, a switch away) closes it.
-                        cx.observe_window_activation(window, move |this: &mut OverlayView, window, cx| {
-                            if window.is_window_active() {
-                                this.seen_active = true;
-                            } else if this.seen_active
-                                && this.kind != OverlayKind::Modal
-                                && std::env::var("BAAZ_OVERLAY_STICKY").as_deref() != Ok("1")
-                            {
-                                // A modal stays through a switch away, as it
-                                // did in the main window; its scrim answers
-                                // clicks and Escape closes it.
-                                // `BAAZ_OVERLAY_STICKY=1` (captures of a background
-                                // launch, where the app never holds the keyboard)
-                                // keeps the panel up past a resign.
-                                let kind = this.kind;
-                                let _ = this.baaz.update(cx, |baaz, cx| baaz.close_overlay_content(kind, cx));
+                        let focus_handle = cx.focus_handle();
+                        if focus {
+                            window.focus(&focus_handle, cx);
+                            if let Some(input) = address {
+                                input.update(cx, |input, cx| input.focus(window, cx));
                             }
-                        })
-                        .detach();
-                        OverlayView { baaz, kind, focus, seen_active: window.is_window_active() }
+                            if let Some(input) = card_input {
+                                input.update(cx, |input, cx| input.focus(window, cx));
+                            }
+                        }
+                        if float == FloatWindow::Overlay {
+                            // Menus close when they resign key. Modals keep
+                            // their scrim, and captures can keep menus sticky.
+                            cx.observe_window_activation(window, move |view: &mut OverlayView, window, cx| {
+                                if window.is_window_active() {
+                                    view.seen_active = true;
+                                } else if view.seen_active
+                                    && view.kind != OverlayKind::Modal
+                                    && std::env::var("BAAZ_OVERLAY_STICKY").as_deref() != Ok("1")
+                                {
+                                    let kind = view.kind;
+                                    let _ = view.baaz.update(cx, |baaz, cx| baaz.close_overlay_content(kind, cx));
+                                }
+                            })
+                            .detach();
+                        }
+                        let seen_active = float == FloatWindow::Overlay && window.is_window_active();
+                        OverlayView { baaz, kind, focus: focus_handle, seen_active }
                     })
                 })
             });
-            // The native chrome comes off between updates, never inside one.
+            // AppKit can call back into GPUI here, so this runs between updates.
             if let Ok(opened) = &opened {
                 drop_native_chrome((*opened).into(), kind, cx);
             }
             trace(format_args!("opened {kind:?}: {}", if opened.is_ok() { "ok" } else { "failed" }));
             let _ = this.update(cx, |this, cx| {
-                // Still wanted? Keep it; otherwise it goes straight away.
-                let print = this.overlay_print(cx);
+                let print = float.print(this, measured_print, cx).unwrap_or_default();
                 let opened = opened.ok().map(AnyWindowHandle::from);
-                if let Some(unwanted) = this.browser.update(cx, |browser, _| land(&mut browser.overlay, kind, bounds, opened, print)) {
+                if let Some(unwanted) = this.window_sync.floats.slot_mut(float).land((kind, bounds), opened, print) {
                     remove_window(unwanted, cx);
                 }
-                // What moved while it opened is the next sync's to catch.
+                // A placement that moved during opening is picked up here.
                 this.queue_floats(cx);
             });
         })
@@ -710,66 +778,6 @@ impl Harness {
         let corner = window.bounds().origin + sheet.inset(gpui::px(scale::SP_4)).bottom_right();
         let size = gpui::size(gpui::px(aui::feedback::TOAST_MAX_W), gpui::px(aui::feedback::PILL_H));
         Some(Bounds::from_anchor_and_size(gpui::Anchor::BottomRight, corner, size).dilate(pad))
-    }
-
-    /// Open, move or close the corner window to match [`Self::wanted_corner`]
-    /// — the same deferred dance as [`Self::sync_overlay`], minus the
-    /// keyboard: the panel opens unfocused and nothing it does resigns it.
-    pub(crate) fn sync_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.wanted_corner(window, cx);
-        let current = self.browser.read(cx).corner.as_ref().map(|o| o.bounds);
-        if wanted == current {
-            let print = self.corner_print(cx);
-            let stale = self.browser.update(cx, |browser, _| browser.corner.as_mut().and_then(|corner| corner.stale(print)));
-            if let Some(handle) = stale {
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, _| window.refresh());
-                });
-            }
-            return;
-        }
-        let old = self.browser.update(cx, |browser, _| std::mem::replace(&mut browser.corner, wanted.map(|bounds| Overlay::opening(OverlayKind::Corner, bounds))));
-        if let Some(handle) = old.and_then(|old| old.handle) {
-            remove_window(handle, cx);
-        }
-        trace(format_args!("corner want {wanted:?} (had {current:?})"));
-        let Some(bounds) = wanted else {
-            return;
-        };
-        #[cfg(target_os = "macos")]
-        never_main_panels();
-        let baaz = cx.entity().downgrade();
-        cx.spawn(async move |this, cx| {
-            let opened = cx.update(|cx| {
-                let options = WindowOptions {
-                    titlebar: None,
-                    focus: false,
-                    show: true,
-                    kind: WindowKind::PopUp,
-                    is_movable: false,
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_background: WindowBackgroundAppearance::Transparent,
-                    ..Default::default()
-                };
-                cx.open_window(options, move |_, cx| {
-                    cx.new(|cx| OverlayView { baaz, kind: OverlayKind::Corner, focus: cx.focus_handle(), seen_active: false })
-                })
-            });
-            // The native chrome comes off between updates, never inside one.
-            if let Ok(opened) = &opened {
-                drop_native_chrome((*opened).into(), OverlayKind::Corner, cx);
-            }
-            trace(format_args!("opened Corner: {}", if opened.is_ok() { "ok" } else { "failed" }));
-            let _ = this.update(cx, |this, cx| {
-                let print = this.corner_print(cx);
-                let opened = opened.ok().map(AnyWindowHandle::from);
-                if let Some(unwanted) = this.browser.update(cx, |browser, _| land(&mut browser.corner, OverlayKind::Corner, bounds, opened, print)) {
-                    remove_window(unwanted, cx);
-                }
-                this.queue_floats(cx);
-            });
-        })
-        .detach();
     }
 
     /// What the Page screen floats over its native page (docs/43 §2.7),
@@ -907,60 +915,6 @@ impl Harness {
         Some((Bounds::new(window.bounds().origin + rect.origin, rect.size), hasher.finish()))
     }
 
-    /// The cursor float: over the native page, the size of the page, never
-    /// taking the pointer or the keyboard (the page under it keeps both).
-    fn sync_cursor_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.wanted_cursor_float(window, cx);
-        let current = self.browser.read(cx).cursor_float.as_ref().map(|o| o.bounds);
-        if wanted.map(|w| w.0) == current {
-            if let Some((_, print)) = wanted {
-                let stale = self.browser.update(cx, |browser, _| browser.cursor_float.as_mut().and_then(|float| float.stale(print)));
-                if let Some(handle) = stale {
-                    cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, _| window.refresh());
-                    });
-                }
-            }
-            return;
-        }
-        let old = self.browser.update(cx, |browser, _| std::mem::replace(&mut browser.cursor_float, wanted.map(|(bounds, _)| Overlay::opening(OverlayKind::AgentCursor, bounds))));
-        if let Some(handle) = old.and_then(|old| old.handle) {
-            remove_window(handle, cx);
-        }
-        let Some((bounds, print)) = wanted else {
-            return;
-        };
-        #[cfg(target_os = "macos")]
-        never_main_panels();
-        let baaz = cx.entity().downgrade();
-        cx.spawn(async move |this, cx| {
-            let opened = cx.update(|cx| {
-                let options = WindowOptions {
-                    titlebar: None,
-                    focus: false,
-                    show: true,
-                    kind: WindowKind::PopUp,
-                    is_movable: false,
-                    window_bounds: Some(WindowBounds::Windowed(r3_frame(bounds))),
-                    window_background: WindowBackgroundAppearance::Transparent,
-                    ..Default::default()
-                };
-                cx.open_window(options, move |_, cx| cx.new(|cx| OverlayView { baaz, kind: OverlayKind::AgentCursor, focus: cx.focus_handle(), seen_active: false }))
-            });
-            if let Ok(opened) = &opened {
-                drop_native_chrome((*opened).into(), OverlayKind::AgentCursor, cx);
-            }
-            let _ = this.update(cx, |this, cx| {
-                let opened = opened.ok().map(AnyWindowHandle::from);
-                if let Some(unwanted) = this.browser.update(cx, |browser, _| land(&mut browser.cursor_float, OverlayKind::AgentCursor, bounds, opened, print)) {
-                    remove_window(unwanted, cx);
-                }
-                this.queue_floats(cx);
-            });
-        })
-        .detach();
-    }
-
     /// What the line shows now: the driving bar for the session acting on
     /// the tab on screen (R2), and that session; nothing when no agent
     /// drives it. The line has no chat of its own: asks go to the card.
@@ -1005,8 +959,8 @@ impl Harness {
 
     /// The top of the line's float in screen space, without its shadow pad,
     /// while it shows (or is opening).
-    pub(crate) fn page_float_top(&self, cx: &gpui::App) -> Option<Pixels> {
-        let bounds = self.browser.read(cx).page_float.as_ref().map(|o| o.bounds)?;
+    pub(crate) fn page_float_top(&self) -> Option<Pixels> {
+        let (_, bounds) = self.window_sync.floats.page.placement()?;
         Some(bounds.top() + gpui::px(SHADOW_PAD))
     }
 
@@ -1052,70 +1006,6 @@ impl Harness {
             });
         }
         LineState::from_task(aui::browse::TaskFace::Reading, format!("{name} is {}", activity.label))
-    }
-
-    /// Open, move or close the Page float window (the corner's dance).
-    pub(crate) fn sync_page_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_line_float(window, cx);
-        // The card seats itself above the line's window, so it follows it.
-        self.sync_card_float(window, cx);
-        self.sync_cursor_float(window, cx);
-    }
-
-    /// The line's (and the right pane's page) float window.
-    fn sync_line_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.wanted_page_float(window, cx);
-        let current = self.browser.read(cx).page_float.as_ref().map(|o| o.bounds);
-        if wanted.map(|w| w.0) == current {
-            if let Some((_, print)) = wanted {
-                let stale = self.browser.update(cx, |browser, _| browser.page_float.as_mut().and_then(|float| float.stale(print)));
-                if let Some(handle) = stale {
-                    cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, _| window.refresh());
-                    });
-                }
-            }
-            return;
-        }
-        let old = self.browser.update(cx, |browser, _| std::mem::replace(&mut browser.page_float, wanted.map(|(bounds, _)| Overlay::opening(OverlayKind::PageFloat, bounds))));
-        if let Some(handle) = old.and_then(|old| old.handle) {
-            remove_window(handle, cx);
-        }
-        let Some((bounds, print)) = wanted else {
-            return;
-        };
-        #[cfg(target_os = "macos")]
-        never_main_panels();
-        let baaz = cx.entity().downgrade();
-        // The float never takes the keyboard: the driving bar answers with
-        // its buttons, and the notes panel's with clicks; the page keeps it.
-        cx.spawn(async move |this, cx| {
-            let opened = cx.update(|cx| {
-                let options = WindowOptions {
-                    titlebar: None,
-                    focus: false,
-                    show: true,
-                    kind: WindowKind::PopUp,
-                    is_movable: false,
-                    window_bounds: Some(WindowBounds::Windowed(r3_frame(bounds))),
-                    window_background: WindowBackgroundAppearance::Transparent,
-                    ..Default::default()
-                };
-                cx.open_window(options, move |_, cx| cx.new(|cx| OverlayView { baaz, kind: OverlayKind::PageFloat, focus: cx.focus_handle(), seen_active: false }))
-            });
-            // The native chrome comes off between updates, never inside one.
-            if let Ok(opened) = &opened {
-                drop_native_chrome((*opened).into(), OverlayKind::PageFloat, cx);
-            }
-            let _ = this.update(cx, |this, cx| {
-                let opened = opened.ok().map(AnyWindowHandle::from);
-                if let Some(unwanted) = this.browser.update(cx, |browser, _| land(&mut browser.page_float, OverlayKind::PageFloat, bounds, opened, print)) {
-                    remove_window(unwanted, cx);
-                }
-                this.queue_floats(cx);
-            });
-        })
-        .detach();
     }
 
     /// The Page float's content: the notes panel or the agent pill. Their

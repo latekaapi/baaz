@@ -49,8 +49,6 @@ pub(crate) struct AgentWindowState {
     pub(crate) agent_card_input: Option<gpui::Entity<gpui_kit::base::input::TextareaState>>,
     /// Whether that input's words are the running turn's ("Steer…").
     pub(crate) card_says_steer: std::cell::Cell<bool>,
-    /// The card's float window, while it is open or opening.
-    pub(crate) card_float: Option<crate::overlay::Overlay>,
     /// Browser chats handed off (R3 board 3b), by chat id: the target
     /// session's id, its label and the card row's detail line.
     pub(crate) browser_handoffs: std::collections::HashMap<String, (String, String, String)>,
@@ -79,7 +77,6 @@ impl Default for AgentWindowState {
             notice: None,
             agent_card_input: None,
             card_says_steer: std::cell::Cell::new(false),
-            card_float: None,
             browser_handoffs: std::collections::HashMap::new(),
             browser_chat_pages: std::collections::HashMap::new(),
             auto_accepted: std::collections::HashSet::new(),
@@ -341,7 +338,7 @@ impl Harness {
             }
         });
         // A card opening takes the keyboard as its window opens
-        // (`sync_card_float`); one already open takes it here.
+        // (`sync_page_overlays`); one already open takes it here.
         if open {
             self.focus_agent_card(cx);
         }
