@@ -264,3 +264,21 @@ fn quit_reaps_a_replacement_blocked_in_its_handshake() {
     assert!(worker.join().unwrap().is_err());
     assert!(killed, "quit left the handshaking replacement alive");
 }
+
+#[test]
+fn a_configured_lane_resolves_its_command_without_a_declared_binary() {
+    let dir = scratch("configured-command");
+    let agent = dir.join("test-agent");
+    std::fs::write(&agent, "").unwrap();
+    let id = baaz_core::providers::ProviderId::parse_known("acp").unwrap();
+    let name = id.descriptor().command_env.unwrap();
+    let saved = std::env::var_os(name);
+    std::env::set_var(name, format!("{} --test-argument", agent.display()));
+    let resolved = baaz_core::providers::resolve_program(id);
+    match saved {
+        Some(value) => std::env::set_var(name, value),
+        None => std::env::remove_var(name),
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(resolved, Some(agent));
+}

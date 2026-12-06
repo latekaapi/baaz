@@ -399,7 +399,9 @@ pub fn compacts_idle_itself(id: ProviderId) -> bool {
 /// `None` for a shared-child provider (no binary per lane) and when nothing
 /// on the search path exists.
 pub fn resolve_program(id: ProviderId) -> Option<PathBuf> {
-    binary_name(id)?;
+    if id.descriptor().command_env.is_none() && binary_name(id).is_none() {
+        return None;
+    }
     installed_cli(id).map(|resolved| resolved.path)
 }
 

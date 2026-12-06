@@ -1885,7 +1885,8 @@ impl Pty {
         // A Baaz process that was force-quit mid-probe left its child behind;
         // SIGKILL it before starting the next one.
         sweep_stale_probe();
-        let program = crate::providers::shared_program(crate::providers::ProviderId::Muse, muse).map_err(|error| error.to_string())?;
+        let shared = crate::providers::ProviderId::shared_child();
+        let program = crate::providers::shared_program(shared, muse).map_err(|error| error.to_string())?;
         let command = probe_command(&program);
         let pty = Self::spawn(command)?;
         let pid = pty.child.id();
@@ -2390,7 +2391,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
         let file = dir.join("muse");
         std::fs::write(&file, b"fake").expect("seed muse");
-        assert_eq!(crate::providers::shared_program(crate::providers::ProviderId::Muse, &file.to_string_lossy()).unwrap(), file);
+        assert_eq!(crate::providers::shared_program(crate::providers::ProviderId::shared_child(), &file.to_string_lossy()).unwrap(), file);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
