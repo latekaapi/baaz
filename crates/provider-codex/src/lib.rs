@@ -1718,6 +1718,8 @@ mod tests {
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("config.toml"), "[shell_environment_policy]\nexclude = ['OWNER_*']\n").unwrap();
         let adapter = CodexAdapter::new("codex-must-never-spawn").with_home(owner.clone());
+        adapter.set_state_dir(owner.join("state"));
+        adapter.prepare_home();
         adapter.set_terminal_relay(TerminalRelay { bridge: "/bridge".into(), socket: "/socket".into() });
         adapter.set_added_mcp(AddedMcp { servers: vec![
             server(3, "echo", StoredTransport::Stdio { command: "echo", args: &[] }, vec![("A".into(), "one".into()), ("B".into(), "two".into())]),

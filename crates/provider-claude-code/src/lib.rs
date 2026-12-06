@@ -3742,7 +3742,8 @@ mod tests {
         }
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", r#". "$1" && /usr/bin/env"#, "bash"]).arg(env_file)
-            .env_clear().envs(launch.env).env(provider::bridge_token::ENV, "bridge")
+            .env_clear().envs(launch.env).envs(launch.added_mcp.unwrap().1.child_env())
+            .env(provider::bridge_token::ENV, "bridge")
             .env("KEEP_ME", "yes").output().unwrap();
         assert!(out.status.success());
         let env = String::from_utf8(out.stdout).unwrap();
@@ -5997,10 +5998,10 @@ mod tests {
     /// carries the servers the person added as one more `--mcp-config`
     /// beside the bridge's, once; the file names each value only as a
     /// `${BAAZ_MCP_…}` reference (the fixture stdio server, no network, and
-    /// an HTTP endpoint), the values ride only in the child's environment,
+    /// an HTTP endpoint), each launch holds the server-specific values,
     /// and no file under the config dir nor any argv holds a value.
     #[test]
-    fn added_servers_ride_every_spawn_with_their_values_only_in_the_childs_env() {
+    fn added_servers_ride_every_spawn_with_values_scoped_to_each_server() {
         use provider::added_mcp::{server, AddedMcp, StoredTransport};
         let root = scratch_dir("added-mcp");
         let mcp_dir = root.join("support").join("mcp");
@@ -6046,12 +6047,12 @@ mod tests {
                 assert_eq!(file["mcpServers"]["echo"]["env"]["ECHO_TOKEN"], "${BAAZ_MCP_0_E0}");
                 assert_eq!(file["mcpServers"]["web"]["type"], "http");
                 assert_eq!(file["mcpServers"]["web"]["headers"]["Authorization"], "${BAAZ_MCP_1_H0}");
-                let vars: Vec<&(String, String)> = spawned.env.iter().filter(|(key, _)| key.starts_with("BAAZ_MCP_")).collect();
-                assert_eq!(
-                    vars,
-                    [&("BAAZ_MCP_0_E0".to_owned(), "claude-stdio-s3cret".to_owned()), &("BAAZ_MCP_1_H0".to_owned(), "Bearer claude-http-s3cret".to_owned())],
-                    "each value once, in the child's env"
-                );
+                assert!(!spawned.env.iter().any(|(key, _)| key.starts_with("BAAZ_MCP_")));
+                let (_, added) = spawned.added_mcp.as_ref().expect("private configuration");
+                assert_eq!(added.child_env(), [
+                    ("BAAZ_MCP_0_E0".to_owned(), "claude-stdio-s3cret".to_owned()),
+                    ("BAAZ_MCP_1_H0".to_owned(), "Bearer claude-http-s3cret".to_owned()),
+                ]);
             }
         }
         // An effort-swap relaunch of a launch that carries only the added

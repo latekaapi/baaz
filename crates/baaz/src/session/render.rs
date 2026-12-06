@@ -4120,7 +4120,7 @@ mod tests {
             );
         });
         let opened = OPENED_EXTERNALLY.with(|opened| opened.borrow().clone());
-        assert_eq!(opened, vec![root.join("src").join("main.rs")], "the ⌘-click opens in the default app");
+        assert_eq!(opened, vec![root.join("src/main.rs").canonicalize().unwrap()], "the ⌘-click opens in the default app");
         let _ = std::fs::remove_dir_all(&root);
     }
 

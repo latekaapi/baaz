@@ -8539,13 +8539,18 @@ mod tests {
         let baaz = boot_signed_in(vc, &state.2);
         vc.update(|_, cx| baaz.update(cx, |h, cx| {
             let (root, _) = h.right_project(cx).unwrap();
-            let outside = std::env::temp_dir().join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
-            std::fs::write(&outside, "fixture").unwrap();
-            let link = root.join("outside-link.txt");
-            std::os::unix::fs::symlink(&outside, &link).unwrap();
-            h.step_files_reveal("outside-link.txt", cx).unwrap();
-            std::fs::remove_file(link).unwrap();
-            std::fs::remove_file(outside).unwrap();
+            for extension in ["txt", "png", "html", "command"] {
+                let outside = std::env::temp_dir().join(format!("outside-{}.{extension}", uuid::Uuid::new_v4()));
+                std::fs::write(&outside, "fixture").unwrap();
+                let name = format!("outside-link.{extension}");
+                let link = root.join(&name);
+                std::os::unix::fs::symlink(&outside, &link).unwrap();
+                h.step_files_reveal(&name, cx).unwrap();
+                let revealed = crate::right::FINDER_REVEAL.with(|record| record.take());
+                assert_eq!(revealed, Some(outside.canonicalize().unwrap()));
+                std::fs::remove_file(link).unwrap();
+                std::fs::remove_file(outside).unwrap();
+            }
             assert!(h.overlays.read(cx).toasts.iter().any(|toast| toast.body.contains("Finder")));
         }));
         restore_state(state);
