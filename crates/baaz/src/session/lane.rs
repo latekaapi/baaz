@@ -5408,6 +5408,10 @@ mod tests {
     /// MEMORY.md itself and never gets it from Baaz.
     #[gpui::test]
     fn the_memory_index_rides_the_first_message_once_where_the_provider_needs_it(cx: &mut gpui::TestAppContext) {
+        // The session's mark lives under the state dir, which other tests
+        // repoint while they run: without the lock the second message read
+        // a fresh dir with no mark and the index rode again.
+        let state = hermetic_state("memory-index-once");
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         // Its own folder: a note saved under `/tmp/w3-lane` would ride the
         // first message of every concurrent lane test on a provider that
@@ -5456,6 +5460,7 @@ mod tests {
             assert!(!sent[1].contains("Release day"), "{provider}: once, never again");
         }
         let _ = std::fs::remove_dir_all(&dir);
+        restore_state(state);
     }
 
     /// docs/85 12.1: automatic compaction on a long, idle Claude Code
