@@ -1667,9 +1667,18 @@ impl RunningChild {
             start.waiting.push(tx);
             rx
         };
-        waiting.recv_timeout(deadlines::APP_SERVER).map(Some).map_err(|_| RequestError {
-            reason: "the submitted turn did not start".into(),
-        })
+        match waiting.recv_timeout(deadlines::INTERRUPT_WRITE) {
+            Ok(turn) => Ok(Some(turn)),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                // Codex cannot interrupt without a turn id. End this child so
+                // a blocked or unanswered start cannot run after Stop returns.
+                self.rpc.process().terminate(Duration::ZERO);
+                Err(RequestError { reason: "Codex did not name the turn in time to interrupt it".into() })
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                Err(RequestError { reason: "the submitted turn did not start".into() })
+            }
+        }
     }
 
     fn deliver(&self, key: String, method: &str, wire: Value) -> Result<Value, RequestError> {
