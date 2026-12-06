@@ -33,8 +33,9 @@ const INSTALL_DIRS: [&str; 5] = ["/opt/homebrew/bin/", "/usr/local/bin/", "/.loc
 
 /// Calls that start (or resolve, then start) the program their first
 /// argument names.
-const SPAWNERS: [&str; 11] = [
+const SPAWNERS: [&str; 12] = [
     "Command::new(",
+    "child_command(",
     "ClaudeCodeAdapter::new(",
     "CodexAdapter::new(",
     "AcpAdapter::new(",

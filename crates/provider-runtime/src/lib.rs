@@ -42,6 +42,7 @@ pub mod guard;
 pub mod ledger;
 mod lines;
 mod process;
+pub mod probe;
 pub mod pump;
 mod requests;
 pub mod session_spawn;

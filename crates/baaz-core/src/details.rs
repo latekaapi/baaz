@@ -124,18 +124,20 @@ pub fn tilde(path: &str) -> String {
 /// One run's output for the diagnostics: exit, timing, stdout, stderr.
 fn run_for_diagnostics(program: &Path, args: &[&str]) -> String {
     let began = std::time::Instant::now();
-    let mut command = std::process::Command::new(program);
-    command.args(args).env("PATH", provider::env_path::child_path_for(program));
-    provider::child_env::scrub_command(&mut command);
-    match command.output() {
+    let mut command = provider::child_env::child_command(program);
+    let timeout = provider::runtime::deadlines::VERSION;
+    let result = if args == ["--version"] {
+        provider::runtime::probe::version(command, timeout)
+    } else {
+        command.args(args);
+        provider::runtime::probe::run(&command, timeout)
+    };
+    match result {
         Ok(out) => format!(
             "$ {} {}  (exit {}, {} ms)\n{}{}",
-            program.display(),
-            args.join(" "),
-            out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into()),
-            began.elapsed().as_millis(),
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
+            program.display(), args.join(" "),
+            if out.timed_out { "timeout".into() } else { out.code.map(|code| code.to_string()).unwrap_or_else(|| "signal".into()) },
+            began.elapsed().as_millis(), out.stdout, out.stderr,
         ),
         Err(error) => format!("$ {} {}  (could not run: {error})\n", program.display(), args.join(" ")),
     }

@@ -25,7 +25,7 @@ use crate::providers::ProviderId;
 
 /// `--version` probes may take this long; the Codex app-server handshake
 /// gets [`CODEX_TIMEOUT`]. Both run off the UI thread.
-pub const VERSION_TIMEOUT: Duration = Duration::from_secs(8);
+pub use provider::runtime::deadlines::VERSION as VERSION_TIMEOUT;
 /// How long the short-lived `codex app-server` probe may take.
 pub const CODEX_TIMEOUT: Duration = Duration::from_secs(12);
 /// Window-focus re-probes run at most this often per provider.
@@ -679,73 +679,19 @@ pub fn binary_path(id: ProviderId) -> Option<PathBuf> {
 /// env is scrubbed (see [`provider::child_env`]). No Baaz home is set:
 /// probes read the owner's home, exactly what they verify.
 fn real_run(program: &str, args: &[String], timeout: Duration) -> RunOutcome {
-    let mut command = std::process::Command::new(program);
-    command
-        .args(args)
-        .env("PATH", provider::env_path::child_path_for(std::path::Path::new(program)))
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    provider::child_env::scrub_command(&mut command);
-    let mut child = match command.spawn()
-    {
-        Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return RunOutcome::NotFound;
-        }
-        Err(error) => {
-            return RunOutcome::Output {
-                code: None,
-                stdout: String::new(),
-                stderr: error.to_string(),
-                timed_out: false,
-            };
-        }
+    let mut command = provider::child_env::child_command(program);
+    let result = if args == ["--version"] {
+        provider::runtime::probe::version(command, timeout)
+    } else {
+        command.args(args);
+        provider::runtime::probe::run(&command, timeout)
     };
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(exit)) => {
-                // The child has exited, so draining its pipes cannot
-                // block: `--version` output is a line, not a stream.
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
-                if let Some(mut pipe) = child.stdout.take() {
-                    use std::io::Read as _;
-                    let _ = pipe.read_to_end(&mut stdout);
-                }
-                if let Some(mut pipe) = child.stderr.take() {
-                    use std::io::Read as _;
-                    let _ = pipe.read_to_end(&mut stderr);
-                }
-                return RunOutcome::Output {
-                    code: exit.code(),
-                    stdout: String::from_utf8_lossy(&stdout).into_owned(),
-                    stderr: String::from_utf8_lossy(&stderr).into_owned(),
-                    timed_out: false,
-                };
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return RunOutcome::Output {
-                        code: None,
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        timed_out: true,
-                    };
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => {
-                return RunOutcome::Output {
-                    code: None,
-                    stdout: String::new(),
-                    stderr: error.to_string(),
-                    timed_out: false,
-                };
-            }
-        }
+    match result {
+        Ok(output) => RunOutcome::Output {
+            code: output.code, stdout: output.stdout, stderr: output.stderr, timed_out: output.timed_out,
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RunOutcome::NotFound,
+        Err(error) => RunOutcome::Output { code: None, stdout: String::new(), stderr: error.to_string(), timed_out: false },
     }
 }
 

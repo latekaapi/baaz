@@ -2069,25 +2069,6 @@ fn auto_fallback_text(model: &str, row: Option<&frame::CatalogModel>) -> String 
     format!("Auto is not available for {name}; Claude Code will ask before acting.")
 }
 
-/// The human line behind a failed `--version`: the stream's first
-/// non-empty line, trimmed to 200 characters — never the whole stream, and
-/// never compared against the version floor.
-fn version_failure_line(stream: &[u8], status: &std::process::ExitStatus) -> String {
-    let line = String::from_utf8_lossy(stream)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("")
-        .chars()
-        .take(200)
-        .collect::<String>();
-    if line.is_empty() {
-        format!("exited with {status}")
-    } else {
-        line
-    }
-}
-
 impl ProviderAdapter for ClaudeCodeAdapter {
     fn id(&self) -> ProviderId {
         aui_protocol::Provider::Claude
@@ -2097,52 +2078,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
         if *self.connected.lock().expect("connected mutex") {
             return Err(ProviderError::Rejected { reason: "already connected".into() });
         }
-        // The version floor is enforced here, before any session exists:
-        // `claude --version` prints `2.1.276 (Claude Code)` and the shared
-        // parser tolerates that trailer. The child's `PATH` is the
-        // login-shell `PATH`, then the program's own directory (docs/90 4.9), so a
-        // Dock launch still runs a home install and its `env`-shebang
-        // neighbours; the inherited desktop-agent env is scrubbed (see
-        // [`provider::child_env`]). No Baaz home is set: a version check
-        // reads no store.
-        let mut version_command = std::process::Command::new(&self.program);
-        version_command
-            .arg("--version")
-            .env("PATH", provider::env_path::child_path_for(std::path::Path::new(&self.program)));
-        provider::child_env::scrub_command(&mut version_command);
-        let output = version_command
-            .output()
-            .map_err(|error| ProviderError::Unavailable {
-                reason: format!("could not ask claude its version: {error}"),
-            })?;
-        if !output.status.success() {
-            return Err(ProviderError::Unavailable {
-                reason: format!(
-                    "claude --version failed: {}",
-                    version_failure_line(&output.stderr, &output.status)
-                ),
-            });
-        }
-        let raw = String::from_utf8_lossy(&output.stdout);
-        let version = raw.trim().to_owned();
-        // Only stdout of a successful exit is ever compared against the
-        // floor: stderr of a failed spawn is a spawn failure, never a
-        // version.
-        if provider::parse_version(&version).is_none() {
-            return Err(ProviderError::Unavailable {
-                reason: format!(
-                    "could not read claude version from: {}",
-                    version_failure_line(&output.stdout, &output.status)
-                ),
-            });
-        }
-        if !claude_version_supported(&version) {
-            return Err(ProviderError::launch_refusal(
-                provider::RefusalHint::TooOld,
-                "Claude Code needs an update",
-                format!("claude {version} is below the floor {CLAUDE_VERSION_FLOOR}; refusing"),
-            ));
-        }
+        let version = provider::version::checked(&self.program, "claude", "Claude Code", "", CLAUDE_VERSION_FLOOR)?;
         *self.connected.lock().expect("connected mutex") = true;
         *self.version.lock().expect("version mutex") = Some(version.clone());
         Ok(Handshake {

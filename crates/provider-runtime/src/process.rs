@@ -409,7 +409,7 @@ pub fn command_env(command: &std::process::Command) -> Vec<(OsString, OsString)>
 /// `program` as spawned: a bare name is looked up on the child's `PATH`
 /// (what `Command::spawn` does when the command sets `PATH`), else handed
 /// to `posix_spawnp` as it is.
-fn resolve(program: &OsStr, env: &[(OsString, OsString)]) -> OsString {
+pub(crate) fn resolve(program: &OsStr, env: &[(OsString, OsString)]) -> OsString {
     if program.as_encoded_bytes().contains(&b'/') {
         return program.to_owned();
     }

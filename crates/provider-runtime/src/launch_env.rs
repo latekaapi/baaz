@@ -140,3 +140,12 @@ pub fn scrub_overrides_for(parent_had_entrypoint: bool) -> Vec<(String, String)>
         .collect()
 }
 
+
+/// Make a provider command with its login PATH and the per-child environment scrub.
+pub fn child_command(program: impl AsRef<std::path::Path>) -> std::process::Command {
+    let program = program.as_ref();
+    let mut command = std::process::Command::new(program);
+    command.env("PATH", crate::env_path::child_path_for(program));
+    scrub_command(&mut command);
+    command
+}
