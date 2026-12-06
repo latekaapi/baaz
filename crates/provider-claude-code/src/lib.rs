@@ -5606,15 +5606,20 @@ mod tests {
 
     #[test]
     fn stop_cancels_a_submit_waiting_for_the_permission_layer() {
-        stop_while_a_submit_waits_for_the_permission_layer(false);
+        stop_while_a_submit_waits_for_the_permission_layer(false, false);
     }
 
     #[test]
     fn stop_keeps_a_following_submit_waiting_for_the_permission_layer() {
-        stop_while_a_submit_waits_for_the_permission_layer(true);
+        stop_while_a_submit_waits_for_the_permission_layer(true, false);
     }
 
-    fn stop_while_a_submit_waits_for_the_permission_layer(previous_turn_open: bool) {
+    #[test]
+    fn stop_for_a_finished_turn_keeps_the_next_submit() {
+        stop_while_a_submit_waits_for_the_permission_layer(true, true);
+    }
+
+    fn stop_while_a_submit_waits_for_the_permission_layer(previous_turn_open: bool, finish_before_stop: bool) {
         let adapter = Arc::new(ClaudeCodeAdapter::new("stand-in"));
         adapter.attach_session_for_tests("sess-1");
         adapter.hub.begin_child();
@@ -5644,10 +5649,14 @@ mod tests {
             }))
         };
         assert!(child::testing::wait_until(|| lines.lock().unwrap().iter().any(|line| line.contains("effortLevel"))));
+        if finish_before_stop {
+            adapter.ingest_child_line(r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#);
+            assert!(!adapter.fold.lock().unwrap().turn_open());
+        }
         let stop = || adapter.dispatch(Command::InterruptTurn {
-            request_id: "stop".into(), session_id: "sess-1".into(), turn: None, retract: false,
+            request_id: "stop".into(), session_id: "sess-1".into(), turn: finish_before_stop.then(|| "previous".into()), retract: false,
         });
-        if previous_turn_open {
+        if previous_turn_open && !finish_before_stop {
             std::thread::scope(|scope| {
                 let worker = scope.spawn(stop);
                 assert!(child::testing::wait_until(|| adapter.sent_control_lines().iter().any(|line| line.contains(r#""interrupt""#))));
@@ -5667,6 +5676,7 @@ mod tests {
             assert!(written, "Stop suppressed the following prompt: {ack:?}");
         } else {
             assert!(!written, "the stopped prompt was written: {ack:?}");
+            assert!(matches!(ack, Err(ProviderError::Rejected { .. })), "a withdrawn prompt needs the refusal path: {ack:?}");
         }
     }
 
