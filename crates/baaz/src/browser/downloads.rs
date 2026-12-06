@@ -43,6 +43,24 @@ impl Harness {
 
 impl BrowserView {
 
+    /// Cancel the download `id` on its owning tab's page.
+    pub(crate) fn cancel_browse_download(&mut self, tab: TabId, id: u32, cx: &mut Context<Self>) {
+        if let Some(state) = self.states.get(&tab).cloned() {
+            state.update(cx, |state, _| state.cancel_download(id));
+        }
+        cx.notify();
+    }
+
+    /// Reveal a landed file in Finder (`open -R -- <path>`). A file that
+    /// moved or vanished toasts instead of revealing nothing.
+    pub(crate) fn reveal_browse_download(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !std::path::Path::new(path).exists() {
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Downloads", "File moved or deleted", cx));
+            return;
+        }
+        let _ = crate::system_open::open_detached([std::ffi::OsStr::new("-R"), std::ffi::OsStr::new("--"), path.as_ref()]);
+    }
+
     /// Give the system opener the folder selected in Browser settings.
     pub(crate) fn open_downloads_folder(
         layout: &crate::layout::Layout,
@@ -165,27 +183,5 @@ mod tests {
         vc.simulate_click(row.center(), gpui::Modifiers::default());
         assert_eq!(*opened.borrow(), Some(chosen));
         restore_state(state);
-    }
-}
-
-impl BrowserView {
-    /// Cancel the download `id` on its owning tab's page.
-    pub(crate) fn cancel_browse_download(&mut self, tab: TabId, id: u32, cx: &mut Context<Self>) {
-        if let Some(state) = self.states.get(&tab).cloned() {
-            state.update(cx, |state, _| state.cancel_download(id));
-        }
-        cx.notify();
-    }
-}
-
-impl BrowserView {
-    /// Reveal a landed file in Finder (`open -R -- <path>`). A file that
-    /// moved or vanished toasts instead of revealing nothing.
-    pub(crate) fn reveal_browse_download(&mut self, path: &str, cx: &mut Context<Self>) {
-        if !std::path::Path::new(path).exists() {
-            self.overlays.update(cx, |overlays, cx| overlays.toast("Downloads", "File moved or deleted", cx));
-            return;
-        }
-        let _ = crate::system_open::open_detached([std::ffi::OsStr::new("-R"), std::ffi::OsStr::new("--"), path.as_ref()]);
     }
 }
