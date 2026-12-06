@@ -1672,7 +1672,7 @@ impl RunningChild {
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                 // Codex cannot interrupt without a turn id. End this child so
                 // a blocked or unanswered start cannot run after Stop returns.
-                self.rpc.process().terminate(Duration::ZERO);
+                self.rpc.process().terminate_then_reap_later(provider::runtime::TERM_GRACE);
                 Err(RequestError { reason: "Codex did not name the turn in time to interrupt it".into() })
             }
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {

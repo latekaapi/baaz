@@ -26,7 +26,7 @@ use std::fs::File;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 /// How long [`ChildProcess::terminate`] gives the group to leave on
@@ -353,6 +353,32 @@ impl ChildProcess {
             exit.is_some()
         });
         exit
+    }
+
+    /// Signal the group within the caller's grace, then reap it in the
+    /// background. If another hang-up owns the group, it handles the signals
+    /// and reaping. The child owner can still call `terminate` to join it.
+    pub fn terminate_then_reap_later(self: &Arc<Self>, grace: Duration) {
+        let _one = match self.hanging_up.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.state().reaped {
+            return;
+        }
+        let pid = self.identity.pid;
+        signal_group(pid, libc::SIGTERM);
+        if !wait_until(grace, || !group_alive(pid)) {
+            signal_group(pid, libc::SIGKILL);
+        }
+
+        let process = self.clone();
+        if let Err(error) = std::thread::Builder::new().name("provider-reap".into())
+            .spawn(move || process.terminate(Duration::ZERO))
+        {
+            eprintln!("provider: could not start the child reaper: {error}");
+        }
     }
 
     /// Hang up: SIGTERM the whole group, SIGKILL whatever is left after
