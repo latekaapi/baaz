@@ -2466,15 +2466,22 @@ mod tests {
 
     #[gpui::test]
     fn closing_a_lane_reaps_on_the_background_executor(cx: &mut gpui::TestAppContext) {
-        reap_on_background(cx, false);
+        reap_on_background(cx, ShutdownPath::Close);
     }
 
     #[gpui::test]
     fn quit_reaps_on_existing_workers(cx: &mut gpui::TestAppContext) {
-        reap_on_background(cx, true);
+        reap_on_background(cx, ShutdownPath::Quit);
     }
 
-    fn reap_on_background(cx: &mut gpui::TestAppContext, quit: bool) {
+    #[gpui::test]
+    fn quit_reaps_on_existing_workers_after_a_lane_leaves_the_registry(cx: &mut gpui::TestAppContext) {
+        reap_on_background(cx, ShutdownPath::CloseThenQuit);
+    }
+
+    enum ShutdownPath { Close, Quit, CloseThenQuit }
+
+    fn reap_on_background(cx: &mut gpui::TestAppContext, path: ShutdownPath) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
         let (adapter, handle) = RecordingProvider::new();
@@ -2488,11 +2495,13 @@ mod tests {
                 // one OS thread and marks which executor it is polling.
                 done.send((std::thread::current().id() == scheduler_thread, executor.is_main_thread())).unwrap();
             }));
-            if quit {
-                crate::app::SessionRegistry::default().shutdown_all(Some(&view), cx);
-                assert!(!observed.is_empty(), "quit returned before the child was reaped");
-            } else {
+            if !matches!(path, ShutdownPath::Quit) {
                 view.read(cx).runtime().clone().update(cx, |rt, _| rt.shutdown_lane());
+            }
+            if !matches!(path, ShutdownPath::Close) {
+                let active = matches!(path, ShutdownPath::Quit).then_some(&view);
+                crate::app::SessionRegistry::default().shutdown_all(active, cx);
+                assert!(!observed.is_empty(), "quit returned before the child was reaped");
             }
         });
         vc.run_until_parked();
@@ -2507,6 +2516,9 @@ mod tests {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
         let (view, _tx) = open_lane_view(vc, "s-1");
+        // Finish the open's catalog and pending-request reads before
+        // holding the command lock on the deterministic scheduler.
+        vc.run_until_parked();
         let lane = vc.update(|_, cx| view.read(cx).rt(cx).test_provider());
         let in_flight = lane.lock().expect("lane provider");
         // Held on this very thread: a hang-up that waited would never return.

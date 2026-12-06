@@ -1943,6 +1943,12 @@ def result_for(method):
                 "nextCursor": None}
     if method == "thread/start":
         return {"thread": {"id": "thread-1", "sessionId": "sess-1"}}
+    if method == "thread/resume":
+        return {"thread": {"id": "thread-1", "sessionId": "sess-1", "turns": [
+            {"id": "stored-turn", "status": "completed", "items": [
+                {"type": "agentMessage", "id": "stored-message", "text": "already displayed"}]},
+            {"id": "active-turn", "status": "inProgress", "items": []}]},
+                "model": "gpt-test"}
     if method == "thread/fork":
         return {"thread": {"id": "fork-thread", "sessionId": "fork-sess", "cwd": "/w", "turns": []},
                 "model": "gpt-test"}
@@ -2033,10 +2039,24 @@ with open(log, "w") as handle:
             .dispatch(Command::ResumeSession { fork, request_id: "r-2".into(), session_id: "branch-req".into(), cursor: None, metadata_only: false, mode: None, workspace: None, env: Vec::new() })
             .expect("the branch forks on its own app-server");
         assert!(matches!(&ack, Ack::Session { session_id, .. } if session_id == "fork-sess"), "the fork's real session: {ack:?}");
-        // Only `thread/fork` answers the fork's session ("fork-sess"): the
-        // scripted `thread/resume` answers nothing a resume could land.
+        // Only `thread/fork` answers the fork's session ("fork-sess").
         source.shutdown();
         branch.shutdown();
+
+        let resumed_log = source_log.with_file_name("resumed-methods.log");
+        let resumed = adapter(&resumed_log);
+        let events = resumed.events();
+        let ack = resumed.dispatch(Command::ResumeSession {
+            fork: None, request_id: "reopen".into(), session_id: "sess-1".into(),
+            cursor: None, metadata_only: true, mode: None, workspace: None, env: Vec::new(),
+        }).expect("the cached transcript reopens");
+        assert!(matches!(ack, Ack::Session { session_id, .. } if session_id == "sess-1"));
+        assert!(!events.try_iter().any(|event| matches!(event, ProviderEvent::Deltas { deltas, .. }
+            if deltas.iter().any(|delta| matches!(delta, aui_protocol::Delta::TurnFinished { turn_id, .. } if turn_id == "stored-turn")))),
+            "metadata-only resume replayed the transcript");
+        assert!(resumed.dispatch(boundary("stored-turn")).is_ok(), "metadata-only resume lost a valid fork boundary");
+        assert!(resumed.dispatch(boundary("active-turn")).is_err(), "an in-progress turn is not a fork boundary");
+        resumed.shutdown();
     }
 
     /// A scripted `codex app-server` for the effort tests: a catalog whose
