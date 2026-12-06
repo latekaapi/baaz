@@ -15,7 +15,7 @@
 //! * diffs and their `+N/−N` stats ([`diff`]);
 //! * the todo status vocabulary ([`todo`]);
 //! * approval cards and choices ([`approval`]), and settling them when the
-//!   child is lost ([`TranscriptBuilder::abandon`]).
+//!   child is lost ([`TranscriptBuilder::abandon_approvals`]).
 //!
 //! The builder keeps one materialised transcript (an
 //! [`aui_protocol::Session`] built from exactly the deltas it emits), which is

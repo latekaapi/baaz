@@ -1167,6 +1167,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
                     plan.folded.push(index);
                 }
             }
+            block if compact_exit(block).is_some() => plan.folded.push(index),
             Block::Thinking { .. } | Block::Generic { .. } => {
                 plan.folded.push(index);
             }
@@ -2187,24 +2188,20 @@ fn generic_card(key: &str, id: ElementId, kind: &str, status: &str, text: &str, 
         .into_any_element()
 }
 
-/// A generic card's header, in words a person reads. The adapters close a
-/// turn their dead child left open with a card whose kind is an internal
-/// identifier (`codex-child-exited` / `claude-child-exited`, status
-/// `error`): it showed verbatim as "✕ codex-child-exited error" (QA
-/// 2026-10-30). Those read as the lost banner reads — "Codex stopped
-/// unexpectedly", the provider named from its descriptor (rule 14) — with
-/// no raw status beside them; every other card keeps its provider's own
-/// kind and status.
-pub(crate) fn generic_header<'a>(kind: &'a str, status: &'a str) -> (std::borrow::Cow<'a, str>, &'a str) {
-    use crate::providers::ProviderId;
-    let stopped = |id: ProviderId| std::borrow::Cow::Owned(format!("{} stopped unexpectedly", id.label()));
-    if kind == provider_codex::fold::CHILD_EXITED_CARD {
-        (stopped(ProviderId::Codex), "")
-    } else if kind == provider_claude_code::CHILD_EXITED_CARD {
-        (stopped(ProviderId::ClaudeCode), "")
-    } else {
-        (std::borrow::Cow::Borrowed(kind), status)
-    }
+/// Previously stored child-loss rows used these generic item kinds. Both
+/// representations keep the same collapsible preview and fold placement.
+const STORED_CHILD_EXITS: [(&str, &str); 2] = [
+    ("codex-child-exited", "Codex stopped unexpectedly"),
+    ("claude-child-exited", "Claude Code stopped unexpectedly"),
+];
+
+fn compact_exit(block: &Block) -> Option<(&str, &str)> {
+    let Block::Error { title, detail, retryable: false } = block else { return None };
+    STORED_CHILD_EXITS.iter().any(|(_, label)| title.as_str() == *label).then_some((title, detail))
+}
+
+fn generic_header<'a>(kind: &'a str, status: &'a str) -> (&'a str, &'a str) {
+    STORED_CHILD_EXITS.iter().find(|(stored, _)| kind == *stored).map_or((kind, status), |(_, label)| (*label, ""))
 }
 
 /// Whether the agent said anything after the block at `index`. Once true it
@@ -2268,7 +2265,11 @@ fn block(
             todo_list(id, items.clone()).open(folds.open(key, true)).on_toggle(fold_toggle(key, folds)).into_any_element()
         }
         Block::Error { title, detail, retryable } => {
-            error_block_card(id, turn_id, title, detail, *retryable, folds)
+            if let Some((label, text)) = compact_exit(block) {
+                generic_card(key, id, label, "", text, folds)
+            } else {
+                error_block_card(id, turn_id, title, detail, *retryable, folds)
+            }
         }
         Block::Goal { objective, status, percent_complete, current_work, next_work } => {
             goal_block_card(id, objective, status, *percent_complete, current_work.as_deref(), next_work.as_deref())
@@ -2284,7 +2285,7 @@ fn block(
         }
         Block::Generic { kind, status, text } => {
             let (kind, status) = generic_header(kind, status);
-            generic_card(key, id, &kind, status, text, folds)
+            generic_card(key, id, kind, status, text, folds)
         }
         Block::Marker { kind, text } => marker(id, kind, text, folds, cx),
         Block::Handoff { .. } => handoff_block_card(id, block, folds),
@@ -4437,20 +4438,29 @@ mod tests {
         assert_eq!(turn_mapped_rows(&turn, false, &empty_toggled(), true), 2);
     }
 
-    /// B12: generic cards start collapsed — the chevron has something to
-    /// open — and open when the person toggles them.
+    /// Stored and newly emitted child-loss cards share their preview and placement.
     #[test]
     fn a_dead_childs_card_reads_in_words_not_identifiers() {
         assert_eq!(
-            generic_header(provider_codex::fold::CHILD_EXITED_CARD, "error"),
-            ("Codex stopped unexpectedly".into(), ""),
+            generic_header("codex-child-exited", "error"),
+            ("Codex stopped unexpectedly", ""),
             "no codex-child-exited / error in the transcript"
         );
         assert_eq!(
-            generic_header(provider_claude_code::CHILD_EXITED_CARD, "error"),
-            ("Claude Code stopped unexpectedly".into(), "")
+            generic_header("claude-child-exited", "error"),
+            ("Claude Code stopped unexpectedly", "")
         );
-        assert_eq!(generic_header("webSearch", "completed"), ("webSearch".into(), "completed"), "other cards keep theirs");
+        for (kind, label) in STORED_CHILD_EXITS {
+            let card = Block::Error { title: label.into(), detail: "fixture exit".into(), retryable: false };
+            assert_eq!(compact_exit(&card), Some((generic_header(kind, "error").0, "fixture exit")));
+            let turn = Turn::Assistant {
+                id: "lost".into(), blocks: vec![read_call("log"), card], meta: TurnMeta::default(), timestamp: None,
+            };
+            let plan = fold_plan(&turn).expect("folded work");
+            assert_eq!(plan.folded, vec![0, 1], "the child-loss preview stays with the work");
+            assert!(plan.visible.is_empty());
+        }
+        assert_eq!(generic_header("webSearch", "completed"), ("webSearch", "completed"), "other cards keep theirs");
     }
 
     #[test]

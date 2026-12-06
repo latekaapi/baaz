@@ -79,7 +79,7 @@ pub struct TranscriptBuilder {
     /// Key → the turn its block sits in.
     homes: HashMap<String, String>,
     /// Approval ids whose cards are raised and not yet resolved, oldest
-    /// first: what [`TranscriptBuilder::abandon`] settles.
+    /// first: what [`TranscriptBuilder::abandon_approvals`] settles.
     open_approvals: Vec<String>,
     /// The log order the next added blocks take (see the module docs).
     order: Option<u64>,
@@ -566,28 +566,21 @@ impl TranscriptBuilder {
 
     // ----------------------------------------------------------- child loss
 
-    /// The child is gone (docs/71 §2): every open approval settles to
-    /// `state(id)` — nothing will ever answer it — and, when `turn_id`
-    /// names the turn it was running, that turn carries one error card of
-    /// `card_kind` naming `reason`. Closing the turn stays with the fold,
-    /// which knows its footer.
-    pub fn abandon(
-        &mut self,
-        turn_id: Option<&str>,
-        card_kind: &str,
-        reason: &str,
-        state: impl Fn(&str) -> ApprovalState,
-    ) {
+    /// Settle every approval a lost or retired child can no longer answer.
+    pub fn abandon_approvals(&mut self, state: impl Fn(&str) -> ApprovalState) {
         for id in self.open_approvals.clone() {
             self.approval_resolved(&id, state(&id));
         }
-        if let Some(turn_id) = turn_id {
-            self.add(
-                turn_id,
-                None,
-                Block::Generic { kind: card_kind.to_owned(), status: "error".into(), text: reason.to_owned() },
-            );
-        }
+    }
+
+    /// Name the lost child on its running turn. The fold closes the turn
+    /// afterwards with its own footer.
+    pub fn child_lost(&mut self, turn: &str, label: &str, reason: &str) {
+        self.add(turn, None, Block::Error {
+            title: format!("{label} stopped unexpectedly"),
+            detail: reason.to_owned(),
+            retryable: false,
+        });
     }
 }
 
@@ -683,12 +676,13 @@ mod tests {
         assert!(builder.approval_raised("t", card("b")));
         assert!(builder.approval_resolved("a", ApprovalState::Denied));
         assert!(!builder.approval_resolved("a", ApprovalState::Denied), "settled once");
-        builder.abandon(Some("t"), "child-exited", "gone", |_| ApprovalState::Cancelled { reason: None });
+        builder.abandon_approvals(|_| ApprovalState::Cancelled { reason: None });
+        builder.child_lost("t", "Agent", "gone");
         let session = replayed(&mut builder);
         let blocks = session.turn("t").unwrap().blocks();
         assert!(matches!(&blocks[0], Block::Approval { state: ApprovalState::Denied, .. }));
         assert!(matches!(&blocks[1], Block::Approval { state: ApprovalState::Cancelled { .. }, .. }));
-        assert!(matches!(&blocks[2], Block::Generic { kind, .. } if kind == "child-exited"));
+        assert!(matches!(&blocks[2], Block::Error { title, detail, retryable: false } if title == "Agent stopped unexpectedly" && detail == "gone"));
         assert!(builder.open_approvals().is_empty());
     }
 

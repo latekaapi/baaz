@@ -735,19 +735,12 @@ impl AcpFold {
     pub fn lost(&mut self, reason: &str) {
         self.history = false;
         self.ask = None;
-        let open: Vec<String> = self.builder.open_approvals().to_vec();
-        for approval in open {
-            self.abandoned(&approval, reason);
-        }
+        self.builder.abandon_approvals(|_| ApprovalState::Cancelled { reason: Some(reason.to_owned()) });
         self.asks.clear();
         let Some(turn) = self.open.as_ref().map(|open| open.turn.clone()) else { return };
         self.settle_tools(&turn, true);
         self.settle_streams();
-        self.builder.add(
-            &turn,
-            None,
-            Block::Error { title: "The agent stopped unexpectedly".into(), detail: reason.to_owned(), retryable: false },
-        );
+        self.builder.child_lost(&turn, "The agent", reason);
         let started = self.open.as_ref().map_or_else(Instant::now, |open| open.started);
         self.close_open(TurnMeta { duration_ms: wall_ms_since(started), ..TurnMeta::default() });
     }

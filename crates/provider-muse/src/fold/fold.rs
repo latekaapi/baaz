@@ -1104,7 +1104,7 @@ impl Folded {
     /// See [`MuseFold::cancel_pending_approvals`].
     fn cancel_pending_approvals(&mut self) -> Vec<Delta> {
         self.settle_open_questions(None);
-        self.builder.abandon(None, "", "", |_| ApprovalState::Cancelled { reason: Some(TURN_STOPPED.to_owned()) });
+        self.builder.abandon_approvals(|_| ApprovalState::Cancelled { reason: Some(TURN_STOPPED.to_owned()) });
         self.builder.take()
     }
 

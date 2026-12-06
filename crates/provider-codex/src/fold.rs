@@ -546,10 +546,6 @@ fn failure_card_words(failure: Option<&crate::frame::TurnFailure>) -> (transcrip
     (kind, failure.message.clone())
 }
 
-/// The card kind that closes a turn whose `codex app-server` died under it
-/// ([`CodexFold::abandon_live_turn`]): an error block naming the exit.
-pub const CHILD_EXITED_CARD: &str = "codex-child-exited";
-
 /// Why an approval card the dead child raised reads "Not run — …".
 const CODEX_STOPPED: &str = "Codex stopped";
 /// Why a card whose item Codex declined with no press from the person reads
@@ -973,7 +969,7 @@ impl CodexFold {
     /// The child died (docs/71 §2): settle every approval card it raised as
     /// cancelled ("Not run — Codex stopped"; `Denied` only where the person
     /// pressed decline) — nothing will ever answer them — and close the turn
-    /// it was running with a [`CHILD_EXITED_CARD`] naming `reason`, the way
+    /// it was running with an error card naming `reason`, the way
     /// an interrupted `turn/completed` would (but with no "Stopped" row: a
     /// lost child is not the person's Stop). Nothing open folds to nothing.
     pub fn abandon_live_turn(&mut self, reason: &str) -> Vec<Delta> {
@@ -984,9 +980,12 @@ impl CodexFold {
         self.flush_held();
         let settled = self.builder.open_approvals().to_vec();
         let pressed = &self.pressed;
-        self.builder.abandon(turn_id.as_deref(), CHILD_EXITED_CARD, reason, |id| {
+        self.builder.abandon_approvals(|id| {
             abandoned_state(pressed, id, CODEX_STOPPED)
         });
+        if let Some(turn) = turn_id.as_deref() {
+            self.builder.child_lost(turn, crate::registry::DESCRIPTOR.label, reason);
+        }
         self.pressed.retain(|id, _| !settled.contains(id));
         self.elicitation_sites.clear();
         if let Some(turn_id) = turn_id {
@@ -2570,7 +2569,8 @@ mod tests {
             Delta::BlockUpdated { block: Block::Approval { state: ApprovalState::Cancelled { reason: Some(reason) }, .. }, .. }
                 if reason == CODEX_STOPPED)), "{deltas:?}");
         assert!(deltas.iter().any(|delta| matches!(delta,
-            Delta::BlockAdded { block: Block::Generic { kind, .. }, .. } if kind == CHILD_EXITED_CARD)));
+            Delta::BlockAdded { block: Block::Error { title, detail, retryable: false }, .. }
+                if title == "Codex stopped unexpectedly" && detail == "the agent process exited")));
         assert!(matches!(deltas.last(), Some(Delta::TurnFinished { turn_id, .. }) if turn_id == "turn-1"));
         assert!(fold.abandon_live_turn("again").is_empty(), "nothing open twice");
         // A card the person declined before the child died stays Denied.

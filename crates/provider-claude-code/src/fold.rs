@@ -121,12 +121,6 @@ fn is_todo_tool(name: &str) -> bool {
     matches!(name, "TaskCreate" | "TaskUpdate" | "TodoWrite")
 }
 
-/// The [`Block::Generic`] kind carrying "the child's stream ended
-/// mid-turn": the turn it lands on is finished right after it, so the
-/// transcript says why the turn stopped and the session can send again
-/// (the next turn relaunches with `--resume`). Its text names the cause.
-pub const CHILD_EXITED_CARD: &str = "claude-child-exited";
-
 /// Whether `name` is a baaz terminal tool call on this lane, and its tool
 /// short of the `mcp__baaz__` prefix when it is.
 fn terminal_tool_name(name: &str) -> Option<String> {
@@ -1807,15 +1801,18 @@ impl ClaudeFold {
     /// Settle every question and carded approval nobody can answer any more: denied
     /// where the person denied it, else "Not run — `why`" (never a refusal
     /// the person did not make) — and, with `card_turn`, close the story
-    /// with a [`CHILD_EXITED_CARD`] naming `reason` there. The answerable
+    /// with an error card naming `reason` there. The answerable
     /// queues empty: a late decision must find nothing to answer.
     fn abandon_asks(&mut self, why: &str, card_turn: Option<&str>, reason: &str) {
         self.settle_asks(|_| true);
         let settled = self.builder.open_approvals().to_vec();
         let denied = &self.denied;
-        self.builder.abandon(card_turn, CHILD_EXITED_CARD, reason, |id| {
+        self.builder.abandon_approvals(|id| {
             approval::abandoned(denied.contains(id), why)
         });
+        if let Some(turn) = card_turn {
+            self.builder.child_lost(turn, crate::registry::DESCRIPTOR.label, reason);
+        }
         for request_id in settled {
             self.approval_started.remove(&request_id);
             self.tool_approvals.retain(|_, held| held != &request_id);
@@ -1858,7 +1855,7 @@ impl ClaudeFold {
     /// approval card settles cancelled ("Not run — Claude Code stopped";
     /// denied only when the person denied it) and leaves the answerable queue —
     /// nothing is left to answer it — and the newest open turn carries one
-    /// [`CHILD_EXITED_CARD`] error block naming `reason`, then every open
+    /// error block naming `reason`, then every open
     /// turn finishes. Nothing open means nothing to say: an idle child
     /// that exits needs no card. LIVE-STREAM ONLY: the pump calls this
     /// once, at end of stream.

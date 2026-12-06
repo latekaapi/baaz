@@ -134,6 +134,26 @@ impl Recorder {
         self.abandon.push(format!("{line}:{hash:016x}"));
     }
 
+    /// These historical child-loss hashes predate typed errors. Encode the
+    /// exact replacement back into the snapshot's schema, preserving the
+    /// detail byte for byte. A changed title, retry flag or other block
+    /// remains different, and emitting the old wire kind is an error.
+    pub fn child_exit(&mut self, line: usize, session: &str, mut deltas: Vec<Delta>, title: &str, old_kind: &str) {
+        use aui_protocol::Block;
+        for delta in &mut deltas {
+            if let Delta::BlockAdded { block, .. } = delta {
+                match block {
+                    Block::Error { title: actual, detail, retryable: false } if actual == title => {
+                        *block = Block::Generic { kind: old_kind.into(), status: "error".into(), text: std::mem::take(detail) };
+                    }
+                    Block::Generic { kind, .. } if kind == old_kind => panic!("child loss still emits {old_kind}"),
+                    _ => {}
+                }
+            }
+        }
+        self.abandon(line, vec![(session.to_owned(), deltas)]);
+    }
+
     /// Compare against (or with `UPDATE_GOLDEN` set, write) the golden at
     /// `path`. Returns a description of the first difference, if any.
     pub fn check(&self, path: &Path) -> Option<String> {

@@ -51,7 +51,6 @@ pub use controls::{
     CONTROL_CONFIRM_TIMEOUT, CONTROL_EFFORT_REJECTED_CARD, CONTROL_MODEL_REJECTED_CARD,
     CONTROL_MODE_FALLBACK_CARD, CONTROL_MODE_REJECTED_CARD, MCP_LAYER_HOLD, MCP_WILDCARD_DENY,
 };
-pub use fold::CHILD_EXITED_CARD;
 
 /// One claimed answer: the request is already out of its queue, so this
 /// value is the only right to answer it. Exactly one claimant can hold
@@ -5659,7 +5658,7 @@ mod tests {
 
     /// The 2026-10-15 shape, offline: a turn is mid-tool with an approval
     /// carded when the child's stream ends. The turn must not hang — it
-    /// carries one `CHILD_EXITED_CARD`, the approval card settles and
+    /// carries one child-loss error card, the approval card settles and
     /// leaves the answerable queue, the turn finishes, and the lane hears
     /// the connection is lost — in that order.
     #[test]
@@ -5689,8 +5688,8 @@ mod tests {
             })
             .collect();
         let card = deltas.iter().position(|delta| {
-            matches!(delta, Delta::BlockAdded { block: Block::Generic { kind, status, text }, .. }
-                if kind == CHILD_EXITED_CARD && status == "error" && text == crate::child::CHILD_EXITED_REASON)
+            matches!(delta, Delta::BlockAdded { block: Block::Error { title, detail, retryable: false }, .. }
+                if title == "Claude Code stopped unexpectedly" && detail == crate::child::CHILD_EXITED_REASON)
         });
         let finished = deltas.iter().position(|delta| matches!(delta, Delta::TurnFinished { .. }));
         let (card, finished) = (card.expect("the exit is carded"), finished.expect("the turn finishes"));
@@ -5905,7 +5904,7 @@ mod tests {
             "settled Interrupted: {events:?}"
         );
         assert!(!events.iter().any(|event| matches!(event, ProviderEvent::ConnectionLost { .. })), "not a loss: {events:?}");
-        let carded = events.iter().any(|event| matches!(event, ProviderEvent::Deltas { deltas, .. } if deltas.iter().any(|d| matches!(d, Delta::BlockAdded { block: aui_protocol::Block::Generic { kind, .. }, .. } if kind == crate::CHILD_EXITED_CARD))));
+        let carded = events.iter().any(|event| matches!(event, ProviderEvent::Deltas { deltas, .. } if deltas.iter().any(|d| matches!(d, Delta::BlockAdded { block: aui_protocol::Block::Error { .. }, .. }))));
         assert!(!carded, "no child-exited card for the person's own stop");
         assert!(
             adapter.revive_launch("704fd676-d199-410c-a1d2-03bf3efd46d9").is_some(),

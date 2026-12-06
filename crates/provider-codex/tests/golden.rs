@@ -86,7 +86,7 @@ fn record(path: &Path) -> Recorder {
         }
         recorder.step(number + 1);
         let mut lost = fold.clone();
-        recorder.abandon(number + 1, vec![(SESSION.to_owned(), lost.abandon_live_turn("golden: the agent process exited"))]);
+        recorder.child_exit(number + 1, SESSION, lost.abandon_live_turn("golden: the agent process exited"), "Codex stopped unexpectedly", "codex-child-exited");
     }
     recorder
 }
