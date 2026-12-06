@@ -1284,13 +1284,14 @@ impl RunningChild {
         fold: Arc<Mutex<CodexFold>>,
         events: Sender<ProviderEvent>,
     ) -> std::io::Result<Self> {
-        Self::spawn_session(program, extra_args, env, fold, events, provider::StderrTail::new())
+        Self::start(None, program, extra_args, env, fold, events, provider::StderrTail::new())
     }
 
     /// [`Self::spawn_with_env`] draining the child's stderr into `stderr`,
     /// the adapter's one ring: a child that dies on its first breath still
     /// leaves its words for the failure view (docs/71 §3).
-    pub fn spawn_session(
+    pub(crate) fn start(
+        owner: Option<&provider::runtime::ChildOwner>,
         program: &str,
         extra_args: &[String],
         env: &[(String, String)],
@@ -1310,7 +1311,7 @@ impl RunningChild {
         for (key, value) in env {
             command.env(key, value);
         }
-        let (rpc, stdout) = RpcChild::spawn(&command, "provider-codex", stderr.clone(), Some("codex"),
+        let (rpc, stdout) = RpcChild::spawn_for(owner, &command, "provider-codex", stderr.clone(), Some("codex"),
             |requests, key, error| { requests.complete(&key.to_owned(), Err(format!("the session child is unreachable: {error}"))); })?;
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (pump_stdin, pump_shared, pump_requests) = (rpc.writer().clone(), shared.clone(), rpc.requests().clone());

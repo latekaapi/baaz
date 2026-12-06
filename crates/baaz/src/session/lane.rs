@@ -288,7 +288,6 @@ impl SessionRuntime {
     pub(crate) fn shutdown_lane(&mut self) {
         if let Some(lane) = self.lane_provider() { lane.shutdown(); }
     }
-
 }
 
 /// What joins a provider turn's id to the number of a later part a
@@ -2337,8 +2336,7 @@ mod tests {
 
     /// docs/81 A F12: hanging a lane up never waits on the UI thread for a
     /// command in flight. The lane's mutex is held (a revive on a hung
-    /// child, say); the hang-up returns at once and lands when the command
-    /// lets go.
+    /// child, say); the hang-up reaches the child while its command lock is held.
     #[gpui::test]
     fn a_hang_up_never_waits_on_a_command_in_flight(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));

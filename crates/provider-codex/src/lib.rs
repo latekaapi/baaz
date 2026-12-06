@@ -84,6 +84,7 @@ pub struct CodexAdapter {
     rx: Receiver<ProviderEvent>,
     fold: Arc<Mutex<CodexFold>>,
     child: Mutex<Option<Arc<RunningChild>>>,
+    owner: provider::runtime::ChildOwner,
     session_id: Mutex<Option<String>>,
     thread_id: Mutex<Option<String>>,
     model: Mutex<Option<String>>,
@@ -206,6 +207,7 @@ impl CodexAdapter {
             rx,
             fold: Arc::new(Mutex::new(CodexFold::new())),
             child: Mutex::new(None),
+            owner: Default::default(),
             session_id: Mutex::new(None),
             thread_id: Mutex::new(None),
             model: Mutex::new(None),
@@ -869,7 +871,8 @@ impl CodexAdapter {
     /// stderr into the adapter's ring, and shake hands: `initialize`, then
     /// the `initialized` notification.
     fn spawn_handshaken(&self, extra: &[String], env: &[(String, String)]) -> Result<RunningChild, ProviderError> {
-        let running = RunningChild::spawn_session(
+        let running = RunningChild::start(
+            Some(&self.owner),
             &self.program,
             extra,
             env,
@@ -1653,6 +1656,7 @@ impl ProviderAdapter for CodexAdapter {
     }
 
     fn shutdown(&self) {
+        self.owner.shutdown();
         // Poison-tolerant: the child is hung up even when a panic left the
         // lock poisoned (docs/81 B PM-3).
         let mut child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

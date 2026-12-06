@@ -2636,6 +2636,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
     }
 
     fn shutdown(&self) {
+        self.hub.owner.shutdown();
         // Poison-tolerant: the child is hung up even when a panic left the
         // lock poisoned (docs/81 B PM-3).
         let mut child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

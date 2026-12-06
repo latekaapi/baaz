@@ -166,7 +166,7 @@ impl RunningChild {
         let generation = Arc::new(std::sync::OnceLock::new());
         let writer_generation = generation.clone();
         let failed = Arc::downgrade(hub);
-        let (rpc, stdout) = RpcChild::spawn(&command, "provider-claude-code", hub.stderr.clone(), Some("claude"),
+        let (rpc, stdout) = RpcChild::spawn_for(Some(&hub.owner), &command, "provider-claude-code", hub.stderr.clone(), Some("claude"),
             move |_, key, error| {
                 if let (Some(hub), Some(&epoch)) = (failed.upgrade(), writer_generation.get()) {
                     hub.hub_write_failed(epoch, key, error);

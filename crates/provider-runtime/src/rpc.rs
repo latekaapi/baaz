@@ -4,7 +4,7 @@ use std::hash::Hash;
 use std::io;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use crate::pump::{spawn_pump, Flow, PumpEnd};
@@ -38,6 +38,32 @@ impl ChildState {
     }
 }
 
+#[derive(Default)]
+struct Owned {
+    closed: bool,
+    generation: Option<(Weak<ChildProcess>, Weak<ChildState>)>,
+}
+
+/// Tracks the process from spawn through handshake, even before it becomes
+/// the session's active transport. Closing the owner also forbids a later spawn.
+#[derive(Default)]
+pub struct ChildOwner(Mutex<Owned>);
+
+impl ChildOwner {
+    /// Retire and reap the current generation without waiting for its protocol.
+    pub fn shutdown(&self) {
+        let generation = {
+            let mut owner = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            owner.closed = true;
+            owner.generation.take()
+        };
+        if let Some((process, state)) = generation {
+            if let Some(state) = state.upgrade() { state.retired.store(true, Ordering::Release); }
+            if let Some(process) = process.upgrade() { process.terminate(TERM_GRACE); }
+        }
+    }
+}
+
 impl<K: Eq + Hash + Clone + ToString + Send + 'static, R: Send + 'static> RpcChild<K, R> {
     /// Start the process, drain its stderr, and install its sole stdin writer.
     /// The returned stdout goes to the adapter's protocol pump.
@@ -45,12 +71,31 @@ impl<K: Eq + Hash + Clone + ToString + Send + 'static, R: Send + 'static> RpcChi
         command: &Command, name: &str, stderr: StderrTail, echo: Option<&'static str>,
         failed: impl Fn(&RequestMap<K, R>, &str, &str) + Send + 'static,
     ) -> io::Result<(Self, File)> {
+        Self::spawn_for(None, command, name, stderr, echo, failed)
+    }
+
+    /// Spawn for a session owner that can cancel a child still handshaking.
+    pub fn spawn_for(
+        owner: Option<&ChildOwner>, command: &Command, name: &str, stderr: StderrTail, echo: Option<&'static str>,
+        failed: impl Fn(&RequestMap<K, R>, &str, &str) + Send + 'static,
+    ) -> io::Result<(Self, File)> {
+        // Registration and closing share this short lock. No handshake, wire
+        // read, or protocol callback runs under it.
+        let mut owner = owner.map(|o| o.0.lock().unwrap_or_else(|p| p.into_inner()));
+        if owner.as_ref().is_some_and(|owner| owner.closed) {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the provider connection has shut down"));
+        }
         let Spawned { process, stdin, stdout, stderr: pipe } = ChildProcess::spawn(command)?;
         stderr.drain(pipe, &format!("{name}-stderr"), echo)?;
         let requests = Arc::new(RequestMap::new());
         let pending = requests.clone();
         let writer = StdinWriter::spawn(stdin, &format!("{name}-stdin"), move |key, error| failed(&pending, key, error))?;
-        Ok((Self { process: Arc::new(process), writer, requests, stderr, state: Arc::default(), next: AtomicU64::new(1) }, stdout))
+        let process = Arc::new(process);
+        let state = Arc::new(ChildState::default());
+        if let Some(owner) = owner.as_mut() {
+            owner.generation = Some((Arc::downgrade(&process), Arc::downgrade(&state)));
+        }
+        Ok((Self { process, writer, requests, stderr, state, next: AtomicU64::new(1) }, stdout))
     }
 
     /// Route one stream and close every waiter before reporting its end.

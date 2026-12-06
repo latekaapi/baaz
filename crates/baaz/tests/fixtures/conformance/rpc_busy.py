@@ -72,6 +72,15 @@ with (state / "methods").open("w", buffering=1) as log:
                       "thread/start":{"thread":{"id":"thread-1","sessionId":"s-1"}},
                       "turn/start":{"turn":{"id":"t-1"}}}.get(method, {})
         response = {"jsonrpc":"2.0","id":frame["id"],"result":result}
+        if mode == "rpc-revive":
+            if method == "turn/start":
+                (state / "lost").touch()
+                os._exit(1)
+            if method == "initialize" and (state / "lost").exists():
+                (state / "reviving").touch()
+                while not (state / "release").exists():
+                    time.sleep(0.01)
+                os._exit(1)
         if method == "turn/start" and mode == "rpc-busy":
             held = response
             (state / "blocked").touch()

@@ -285,11 +285,11 @@ impl SessionRegistry {
         }
     }
 
-    /// Shut every live runtime's lane down (quit), drawn or not, waiting
-    /// for each child to hang up.
+    /// Hang up every live runtime in parallel and wait to one quit deadline.
     pub(crate) fn shutdown_all(&self, active: Option<&Entity<SessionView>>, cx: &mut App) {
         let lanes: Vec<_> = self.runtimes(active, cx).into_iter()
             .filter_map(|runtime| runtime.read(cx).lane_provider()).collect();
+        let deadline = std::time::Instant::now() + provider::runtime::deadlines::QUIT;
         let (done, finished) = crossbeam_channel::unbounded();
         for lane in lanes {
             let done = done.clone();
@@ -302,9 +302,7 @@ impl SessionRegistry {
             }
         }
         drop(done);
-        let deadline = std::time::Instant::now() + provider::runtime::deadlines::QUIT;
         while finished.recv_deadline(deadline).is_ok() {}
-
     }
 
     /// How many subscriptions are live (a runtime's and a view's each).

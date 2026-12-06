@@ -221,6 +221,7 @@ impl McpLayer {
 /// [`Arc`] by the adapter and cloned into each child pump — locks are held
 /// one at a time, never nested, so the pump and a dispatch never deadlock.
 pub struct ControlHub {
+    pub(crate) owner: provider::runtime::ChildOwner,
     /// The shared fold: outcomes queue here for confirmation.
     pub(crate) fold: Arc<Mutex<ClaudeFold>>,
     /// Where confirmations and refusal banners go.
@@ -290,6 +291,7 @@ impl ControlHub {
         session_id: Arc<Mutex<Option<String>>>,
     ) -> Self {
         Self {
+            owner: Default::default(),
             fold,
             tx,
             pending: Mutex::new(HashMap::new()),

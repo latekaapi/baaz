@@ -230,3 +230,37 @@ fn stderr_on_loss_returns_while_a_command_is_in_flight() {
     worker.join().unwrap();
     assert!(excerpt.expect("stderr waited for submit").is_empty());
 }
+
+#[test]
+fn stop_hangs_up_claude_when_the_pipe_stays_full() {
+    let setup = BusyLane::open(Agent::ClaudeCode, "rpc-quit");
+    let submit = setup.start_blocked(Agent::ClaudeCode);
+    let stop = setup.stop();
+    let lane = setup.lane.clone();
+    let worker = thread::spawn(move || lane.send(stop));
+    let killed = wait_for(&setup.dir.join("state/terminated"), SECOND);
+    std::fs::write(setup.dir.join("state/release"), "").unwrap();
+    worker.join().unwrap().expect("Stop settles");
+    let _ = submit.join().unwrap();
+    assert!(killed, "the nonreading child outlived Stop");
+}
+
+#[test]
+fn quit_reaps_a_replacement_blocked_in_its_handshake() {
+    let setup = BusyLane::open(Agent::Codex, "rpc-revive");
+    let events = setup.lane.lock().unwrap().events();
+    assert!(setup.lane.send(setup.submit("exit".into())).is_err());
+    let deadline = Instant::now() + WAIT;
+    while !matches!(events.recv_deadline(deadline).expect("child loss"), provider::ProviderEvent::ConnectionLost { .. }) {}
+    let lane = setup.lane.clone();
+    let command = Command::FollowSession { session_id: setup.session.clone(), after: None };
+    let worker = thread::spawn(move || lane.send(command));
+    assert!(wait_for(&setup.dir.join("state/reviving"), WAIT), "the new process reached initialize");
+    let lane = setup.lane.clone();
+    let quit = thread::spawn(move || lane.shutdown());
+    let killed = wait_for(&setup.dir.join("state/terminated"), SECOND);
+    std::fs::write(setup.dir.join("state/release"), "").unwrap();
+    quit.join().unwrap();
+    assert!(worker.join().unwrap().is_err());
+    assert!(killed, "quit left the handshaking replacement alive");
+}

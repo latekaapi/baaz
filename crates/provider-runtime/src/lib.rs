@@ -46,7 +46,7 @@ pub mod probe;
 pub mod pump;
 mod requests;
 mod rpc;
-pub use rpc::{ChildState, Interrupt, InterruptHandle, RpcChild, exit_sentence};
+pub use rpc::{ChildOwner, ChildState, Interrupt, InterruptHandle, RpcChild, exit_sentence};
 pub mod session_spawn;
 pub mod stderr_tail;
 mod stdin;
