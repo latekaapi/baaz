@@ -13,7 +13,7 @@
 //! seam returns nothing under `cfg(test)`); git runs only in temp repos.
 
 use std::collections::HashMap;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -118,7 +118,7 @@ impl GitTree {
 /// One command started in the background, so several run at once.
 pub struct Job {
     child: std::process::Child,
-    output: std::sync::mpsc::Receiver<(Vec<u8>, bool)>,
+    output: std::sync::mpsc::Receiver<GitOutput>,
 }
 
 /// docs/90 1.7 (F-092): a job never leaves a zombie. A read that returns
@@ -154,6 +154,17 @@ pub fn spawn_with_env(
     merge_stderr: bool,
     env: &[(&str, &std::ffi::OsStr)],
 ) -> Option<Job> {
+    spawn_with_input(program, root, args, stdin.map(str::as_bytes), merge_stderr, env)
+}
+
+fn spawn_with_input(
+    program: &str,
+    root: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    merge_stderr: bool,
+    env: &[(&str, &std::ffi::OsStr)],
+) -> Option<Job> {
     let mut command = if program == "git" {
         provider::env_path::background_git(root, args).ok()?
     } else {
@@ -168,7 +179,7 @@ pub fn spawn_with_env(
     spawn_command(command, root, stdin, merge_stderr)
 }
 
-fn spawn_command(mut command: std::process::Command, root: &Path, stdin: Option<&str>, merge_stderr: bool) -> Option<Job> {
+fn spawn_command(mut command: std::process::Command, root: &Path, stdin: Option<&[u8]>, merge_stderr: bool) -> Option<Job> {
     command
         .current_dir(root)
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -185,36 +196,38 @@ fn spawn_command(mut command: std::process::Command, root: &Path, stdin: Option<
     // pipe while this thread is still blocked writing, and neither side
     // would ever move. The pipe closes when the writer is done.
     if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        let text = text.to_owned();
+        let bytes = text.to_owned();
         std::thread::spawn(move || {
-            let _ = pipe.write_all(text.as_bytes());
+            let _ = pipe.write_all(&bytes);
         });
     }
-    let mut stdout = child.stdout.take()?;
+    let stdout = child.stdout.take()?;
     let stderr = child.stderr.take();
     let (tx, output) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        use std::io::Read as _;
-        let err_thread = stderr.map(|mut err| {
-            std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                let _ = (&mut err).take(OUTPUT_CAP as u64).read_to_end(&mut bytes);
-                bytes
-            })
-        });
-        let mut bytes = Vec::new();
-        let _ = (&mut stdout).take(OUTPUT_CAP as u64 + 1).read_to_end(&mut bytes);
-        let truncated = bytes.len() > OUTPUT_CAP;
-        bytes.truncate(OUTPUT_CAP);
-        if truncated {
-            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
-        }
-        if let Some(err) = err_thread.and_then(|t| t.join().ok()) {
-            bytes.extend_from_slice(&err);
-        }
-        let _ = tx.send((bytes, truncated));
+        let err = stderr.map(|pipe| std::thread::spawn(move || read_output(pipe).0));
+        let (stdout, truncated) = read_output(stdout);
+        let stderr = err.and_then(|thread| thread.join().ok()).unwrap_or_default();
+        let _ = tx.send(GitOutput { stdout, stderr, truncated });
     });
     Some(Job { child, output })
+}
+
+struct GitOutput {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    truncated: bool,
+}
+
+fn read_output(mut pipe: impl std::io::Read) -> (Vec<u8>, bool) {
+    let mut bytes = Vec::new();
+    let read = (&mut pipe).take(OUTPUT_CAP as u64 + 1).read_to_end(&mut bytes);
+    let overflow = bytes.len() > OUTPUT_CAP;
+    bytes.truncate(OUTPUT_CAP);
+    if overflow {
+        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+    }
+    (bytes, overflow || read.is_err())
 }
 
 /// How a finished job ended.
@@ -225,16 +238,71 @@ pub struct Finished {
 
 impl Job {
     /// Wait until `deadline`; a job still running then is killed.
-    pub fn finish(mut self, deadline: Instant) -> Option<Finished> {
-        let wait = deadline.saturating_duration_since(Instant::now());
-        let Ok((bytes, _)) = self.output.recv_timeout(wait) else {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-            return None;
-        };
-        let ok = self.child.wait().ok()?.success();
-        Some(Finished { ok, text: String::from_utf8_lossy(&bytes).into_owned() })
+    pub fn finish(self, deadline: Instant) -> Option<Finished> {
+        let (ok, mut output) = self.finish_output(deadline)?;
+        output.stdout.extend(output.stderr);
+        Some(Finished { ok, text: String::from_utf8_lossy(&output.stdout).into_owned() })
     }
+
+    fn finish_output(mut self, deadline: Instant) -> Option<(bool, GitOutput)> {
+        let output = self.output.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+        loop {
+            if let Some(status) = self.child.try_wait().ok()? {
+                return Some((status.success(), output));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        }
+    }
+}
+
+/// Run a background Git command, returning stdout or a bounded error.
+pub fn run_git(root: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    run_git_bytes(root, args, timeout, None, &[])
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Run Git with binary stdin, keeping stdout and stderr separate. Refuse
+/// partial output so callers cannot replay a truncated patch or path list.
+pub(crate) fn run_git_bytes(
+    root: &Path,
+    args: &[&str],
+    timeout: Duration,
+    input: Option<&[u8]>,
+    env: &[(&str, &std::ffi::OsStr)],
+) -> Result<Vec<u8>, String> {
+    let deadline = Instant::now() + timeout;
+    finish_git(spawn_with_input("git", root, args, input, true, env), deadline)
+}
+
+fn finish_git(job: Option<Job>, deadline: Instant) -> Result<Vec<u8>, String> {
+    let job = job.ok_or_else(|| "git could not start".to_owned())?;
+    let (ok, output) = job.finish_output(deadline).ok_or_else(|| "git timed out".to_owned())?;
+    if !ok {
+        return Err(git_reason(&String::from_utf8_lossy(&output.stderr)));
+    }
+    if output.truncated {
+        return Err("git output exceeded the read limit".into());
+    }
+    Ok(output.stdout)
+}
+
+/// Run an explicit user action with their Git hooks enabled.
+pub(crate) fn run_user_git(root: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let deadline = Instant::now() + timeout;
+    finish_git(GitHooks::User.spawn(root, args, None), deadline)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Merge three files without changing any of them, preserving binary paths.
+pub(crate) fn merge_file(now: &Path, base: &Path, other: &Path) -> Option<Vec<u8>> {
+    let mut command = provider::env_path::tool("git");
+    command.args(["merge-file", "-p", "--"]).args([now, base, other]).env("GIT_OPTIONAL_LOCKS", "0");
+    let deadline = Instant::now() + WRITE_TIMEOUT;
+    finish_git(spawn_command(command, now.parent()?, None, true), deadline).ok()
 }
 
 fn git_read(root: &Path, args: &[&str]) -> Option<Job> {
@@ -532,16 +600,20 @@ enum GitHooks {
 
 impl GitHooks {
     fn run(self, root: &Path, args: &[&str], stdin: Option<&str>, deadline: Instant) -> Option<Finished> {
+        self.spawn(root, args, stdin)?.finish(deadline)
+    }
+
+    fn spawn(self, root: &Path, args: &[&str], stdin: Option<&str>) -> Option<Job> {
         let mut command = match self {
             Self::User => {
                 let mut command = provider::env_path::git_for_user_action();
                 command.args(args);
                 command
             }
-            Self::Disabled => provider::env_path::background_git(root, args).ok()?,
+            Self::Disabled => return spawn("git", root, args, stdin, true),
         };
         command.env("GIT_OPTIONAL_LOCKS", "0");
-        spawn_command(command, root, stdin, true)?.finish(deadline)
+        spawn_command(command, root, stdin.map(str::as_bytes), true)
     }
 }
 
@@ -1120,6 +1192,16 @@ mod tests {
     /// A megabyte of input to a command that answers as it reads (as
     /// `check-ignore --stdin` does) finishes: the input is written while
     /// the output is drained, so neither side waits on a full pipe.
+    #[test]
+    fn job_deadline_applies_after_the_output_pipe_closes() {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "exec 1>&-; exec /bin/sleep 1"]);
+        let cwd = std::env::temp_dir();
+        let job = spawn_command(command, &cwd, None, false).expect("start fixture");
+        assert!(job.finish(Instant::now() + Duration::from_millis(100)).is_none(),
+            "closed stdout must not turn a bounded wait into a blocking wait");
+    }
+
     #[test]
     fn a_megabyte_of_stdin_to_an_echoing_command_finishes() {
         let dir = std::env::temp_dir();

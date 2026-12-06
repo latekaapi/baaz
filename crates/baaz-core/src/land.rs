@@ -35,12 +35,11 @@
 //! * After a clean land the branch is deleted (`-D`: it is never merged as
 //!   such), unless paths were skipped; the saved ref stays.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use crate::checks::Check;
+use crate::git_ops::{self, WRITE_TIMEOUT};
 
 /// One branch to land.
 #[derive(Clone, Debug)]
@@ -77,27 +76,8 @@ pub enum Step {
     Refused { task_id: String, why: String },
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = provider::env_path::background_git(dir, args).map_err(|e| e.to_string())?.output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
-}
-
-/// `git <args>` with `input` on its stdin (bytes: a binary patch).
-fn git_fed(dir: &Path, args: &[&str], input: &[u8]) -> Result<(), String> {
-    git_fed_env(dir, args, input, &[])
-}
-
-fn git_fed_env(dir: &Path, args: &[&str], input: &[u8], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
-    let mut child = provider::env_path::background_git(dir, args).map_err(|e| e.to_string())?.envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(input).map_err(|e| e.to_string())?;
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()) }
+fn land_git(root: &Path, args: &[&str]) -> Result<String, String> {
+    git_ops::run_git(root, args, WRITE_TIMEOUT).map(|text| text.trim().to_owned())
 }
 
 fn nul_list(text: &str) -> Vec<String> {
@@ -107,11 +87,8 @@ fn nul_list(text: &str) -> Vec<String> {
 /// The paths the lead folder holds uncommitted work in: tracked changes,
 /// staged or not, and untracked files (not ignored ones).
 pub fn dirty_paths(root: &Path) -> Result<Vec<String>, String> {
-    let out = provider::env_path::background_git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]).map_err(|e| e.to_string())?.output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).split('\0').filter(|e| e.len() > 3).map(|e| e[3..].to_owned()).collect())
+    let out = git_ops::run_git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], WRITE_TIMEOUT)?;
+    Ok(out.split('\0').filter(|e| e.len() > 3).map(|e| e[3..].to_owned()).collect())
 }
 
 /// A replayed change: the tree it made, and the commit it was made on.
@@ -123,15 +100,15 @@ struct Landed {
 impl Landed {
     /// What the replay just left in the index.
     fn read(root: &Path) -> Result<Self, String> {
-        Ok(Self { tree: git(root, &["write-tree"])?, head: git(root, &["rev-parse", "HEAD"])? })
+        Ok(Self { tree: land_git(root, &["write-tree"])?, head: land_git(root, &["rev-parse", "HEAD"])? })
     }
 
     /// The `paths` a person (or the check) has changed on disk since.
     fn edited_since(&self, root: &Path, paths: &[String]) -> Result<Vec<String>, String> {
         let mut args = vec!["diff", "--name-only", "--no-renames", "-z", self.tree.as_str(), "--"];
         args.extend(paths.iter().map(String::as_str));
-        let mut edited = nul_list(&git(root, &args)?);
-        let gone = paths.iter().filter(|path| !edited.contains(path) && blob(root, &self.tree, path).is_none());
+        let mut edited = nul_list(&land_git(root, &args)?);
+        let gone = paths.iter().filter(|path| !edited.contains(path) && land_git(root, &["cat-file", "-e", &format!("{}:{path}", self.tree)]).is_err());
         let back = gone.filter(|path| root.join(path).symlink_metadata().is_ok()).cloned().collect::<Vec<_>>();
         edited.extend(back);
         Ok(edited)
@@ -142,7 +119,7 @@ impl Landed {
     fn commit(&self, root: &Path, paths: &[String], message: &str) -> Result<(), String> {
         let mut since = vec!["diff", "--name-only", "--no-renames", "-z", self.head.as_str(), "HEAD", "--"];
         since.extend(paths.iter().map(String::as_str));
-        let committed = nul_list(&git(root, &since)?);
+        let committed = nul_list(&land_git(root, &since)?);
         if !committed.is_empty() {
             return Err(format!("{} changed on the branch while the check ran", committed.join(", ")));
         }
@@ -152,16 +129,16 @@ impl Landed {
         done?;
         let mut args = vec!["reset", "-q", "HEAD", "--"];
         args.extend(paths.iter().map(String::as_str));
-        let _ = git(root, &args);
+        let _ = land_git(root, &args);
         Ok(())
     }
 
     fn commit_on(&self, root: &Path, index: &Path, paths: &[String], message: &str) -> Result<(), String> {
-        let run = |args: &[&str], input: &[u8]| git_fed_env(root, args, input, &[("GIT_INDEX_FILE", index.as_os_str())]);
+        let run = |args: &[&str], input: &[u8]| git_ops::run_git_bytes(root, args, WRITE_TIMEOUT, Some(input), &[("GIT_INDEX_FILE", index.as_os_str())]).map(|_| ());
         run(&["read-tree", "HEAD"], b"")?;
         let mut entries = String::new();
         for path in paths {
-            let entry = git(root, &["ls-tree", "-z", self.tree.as_str(), "--", path])?;
+            let entry = land_git(root, &["ls-tree", "-z", self.tree.as_str(), "--", path])?;
             match entry.trim_end_matches('\0') {
                 "" => entries.push_str(&format!("0 {}\t{path}\0", "0".repeat(self.tree.len()))),
                 entry => entries.push_str(&format!("{entry}\0")),
@@ -174,8 +151,7 @@ impl Landed {
 
 /// `path` as `commit` (or a tree) has it.
 fn blob(root: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
-    let out = provider::env_path::tool("git").current_dir(root).args(["cat-file", "blob", &format!("{commit}:{path}")]).output().ok()?;
-    out.status.success().then_some(out.stdout)
+    git_ops::run_git_bytes(root, &["cat-file", "blob", &format!("{commit}:{path}")], WRITE_TIMEOUT, None, &[]).ok()
 }
 
 /// `now`, with what `landed` did to `before` taken out and everything since
@@ -185,10 +161,10 @@ fn without_change(now: &Path, landed: &[u8], before: &[u8]) -> Option<Vec<u8>> {
     std::fs::create_dir_all(&dir).ok()?;
     let (base, other) = (dir.join("landed"), dir.join("before"));
     let merged = (std::fs::write(&base, landed).is_ok() && std::fs::write(&other, before).is_ok())
-        .then(|| provider::env_path::tool("git").args(["merge-file", "-p"]).args([now, &base, &other]).output().ok())
+        .then(|| git_ops::merge_file(now, &base, &other))
         .flatten();
     let _ = std::fs::remove_dir_all(&dir);
-    merged.filter(|out| out.status.success()).map(|out| out.stdout)
+    merged
 }
 
 /// Put `paths` back as `HEAD` has them (index and files), removing the ones
@@ -203,7 +179,7 @@ fn put_back(root: &Path, paths: &[String], existed: &[bool], landed: Option<&Lan
     };
     let mut args = vec!["reset", "-q", "HEAD", "--"];
     args.extend(paths.iter().map(String::as_str));
-    let _ = git(root, &args);
+    let _ = land_git(root, &args);
     let mut kept = Vec::new();
     for (path, existed) in paths.iter().zip(existed) {
         let file = root.join(path);
@@ -216,9 +192,9 @@ fn put_back(root: &Path, paths: &[String], existed: &[bool], landed: Option<&Lan
             }
             continue;
         }
-        let in_head = git(root, &["cat-file", "-e", &format!("HEAD:{path}")]).is_ok();
+        let in_head = land_git(root, &["cat-file", "-e", &format!("HEAD:{path}")]).is_ok();
         if in_head {
-            let _ = git(root, &["checkout", "-q", "HEAD", "--", path]);
+            let _ = land_git(root, &["checkout", "-q", "HEAD", "--", path]);
         } else if !existed {
             let _ = std::fs::remove_file(file);
         }
@@ -229,12 +205,12 @@ fn put_back(root: &Path, paths: &[String], existed: &[bool], landed: Option<&Lan
 /// An item's change: its branch tip, its base and the paths `base..tip`
 /// touches, or why it cannot be read.
 fn change_of(root: &Path, item: &Item) -> Result<(String, String, Vec<String>), String> {
-    let tip = git(root, &["rev-parse", "--verify", &format!("{}^{{commit}}", item.branch)]).map_err(|_| format!("its branch {} is gone", item.branch))?;
+    let tip = land_git(root, &["rev-parse", "--verify", &format!("{}^{{commit}}", item.branch)]).map_err(|_| format!("its branch {} is gone", item.branch))?;
     let base = match item.base.clone().filter(|b| !b.is_empty()) {
         Some(base) => base,
-        None => git(root, &["merge-base", "HEAD", &tip]).map_err(|why| format!("its branch shares no history with this folder: {why}"))?,
+        None => land_git(root, &["merge-base", "HEAD", &tip]).map_err(|why| format!("its branch shares no history with this folder: {why}"))?,
     };
-    let paths = git(root, &["diff", "--name-only", "--no-renames", "-z", &base, &tip]).map(|s| nul_list(&s)).unwrap_or_default();
+    let paths = nul_list(&land_git(root, &["diff", "--name-only", "--no-renames", "-z", &base, &tip])?);
     if paths.is_empty() {
         return Err("its branch changes nothing since it started".into());
     }
@@ -256,7 +232,7 @@ pub fn land(state_dir: &Path, root: &Path, items: &[Item], check: &Check, deadli
 /// overlapping paths refuses the whole run before anything moves.
 pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[String], check: &Check, deadline: Duration) -> Vec<Step> {
     let mut out = Vec::new();
-    let root: PathBuf = git(root, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).unwrap_or_else(|_| root.to_path_buf());
+    let root: PathBuf = land_git(root, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).unwrap_or_else(|_| root.to_path_buf());
     let root = root.as_path();
     if !skip.is_empty() {
         let first = items.first().map(|i| i.task_id.clone()).unwrap_or_default();
@@ -317,20 +293,16 @@ pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[Stri
             diff.extend(["--", ":/"]);
             diff.extend(excluded.iter().map(String::as_str));
         }
-        let patch = match provider::env_path::background_git(root, &diff).and_then(|mut cmd| cmd.output()) {
-            Ok(o) if o.status.success() => o.stdout,
-            Ok(o) => {
-                out.push(refused(format!("git could not read its change: {}", String::from_utf8_lossy(&o.stderr).trim())));
-                return out;
-            }
+        let patch = match git_ops::run_git_bytes(root, &diff, WRITE_TIMEOUT, None, &[]) {
+            Ok(bytes) => bytes,
             Err(why) => {
                 out.push(refused(format!("git could not read its change: {why}")));
                 return out;
             }
         };
         let existed: Vec<bool> = paths.iter().map(|p| root.join(p).symlink_metadata().is_ok()).collect();
-        if let Err(why) = git_fed(root, &["apply", "--3way", "--index", "--whitespace=nowarn", "-"], &patch) {
-            let files: Vec<String> = git(root, &["diff", "--name-only", "-z", "--diff-filter=U"]).map(|s| nul_list(&s)).unwrap_or_default();
+        if let Err(why) = git_ops::run_git_bytes(root, &["apply", "--3way", "--index", "--whitespace=nowarn", "-"], WRITE_TIMEOUT, Some(&patch), &[]) {
+            let files: Vec<String> = land_git(root, &["diff", "--name-only", "-z", "--diff-filter=U"]).map(|s| nul_list(&s)).unwrap_or_default();
             put_back(root, &paths, &existed, None);
             if files.is_empty() {
                 out.push(refused(format!("git refused to apply its change: {why}")));
@@ -375,7 +347,7 @@ pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[Stri
             return out;
         }
         if skipped.is_empty() {
-            let _ = git(root, &["branch", "-D", &item.branch]);
+            let _ = land_git(root, &["branch", "-D", &item.branch]);
             out.push(Step::Landed { task_id: item.task_id.clone(), branch: item.branch.clone(), saved });
         } else {
             out.push(Step::LandedWithout { task_id: item.task_id.clone(), branch: item.branch.clone(), saved, skipped });
@@ -391,21 +363,21 @@ mod tests {
     fn repo() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("baaz-land-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(&dir).unwrap();
-        git(&dir, &["init", "-q", "-b", "main"]).unwrap();
-        git(&dir, &["config", "user.email", "t@example.invalid"]).unwrap();
-        git(&dir, &["config", "user.name", "T"]).unwrap();
+        land_git(&dir, &["init", "-q", "-b", "main"]).unwrap();
+        land_git(&dir, &["config", "user.email", "t@example.invalid"]).unwrap();
+        land_git(&dir, &["config", "user.name", "T"]).unwrap();
         std::fs::write(dir.join("a.txt"), "one\n").unwrap();
-        git(&dir, &["add", "-A"]).unwrap();
-        git(&dir, &["commit", "-qm", "init"]).unwrap();
+        land_git(&dir, &["add", "-A"]).unwrap();
+        land_git(&dir, &["commit", "-qm", "init"]).unwrap();
         dir
     }
 
     fn branch(dir: &Path, name: &str, file: &str, text: &str) {
-        git(dir, &["checkout", "-q", "-b", name, "main"]).unwrap();
+        land_git(dir, &["checkout", "-q", "-b", name, "main"]).unwrap();
         std::fs::write(dir.join(file), text).unwrap();
-        git(dir, &["add", "-A"]).unwrap();
-        git(dir, &["commit", "-qm", name]).unwrap();
-        git(dir, &["checkout", "-q", "main"]).unwrap();
+        land_git(dir, &["add", "-A"]).unwrap();
+        land_git(dir, &["commit", "-qm", name]).unwrap();
+        land_git(dir, &["checkout", "-q", "main"]).unwrap();
     }
 
     fn item(id: &str, branch: &str) -> Item {
@@ -424,23 +396,23 @@ mod tests {
         let steps = land(&state, &dir, &[item("t1", "baaz/t1"), item("t2", "baaz/t2")], &Check::Command("test -f a.txt".into()), Duration::from_secs(30));
         assert!(matches!(steps.as_slice(), [Step::Landed { .. }, Step::Landed { .. }]), "{steps:?}");
         assert!(dir.join("b.txt").exists() && dir.join("c.txt").exists());
-        assert!(git(&dir, &["rev-parse", "--verify", "baaz/t1"]).is_err(), "a landed branch is deleted");
+        assert!(land_git(&dir, &["rev-parse", "--verify", "baaz/t1"]).is_err(), "a landed branch is deleted");
 
         branch(&dir, "baaz/t3", "a.txt", "three\n");
         branch(&dir, "baaz/t4", "a.txt", "four\n");
-        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let head = land_git(&dir, &["rev-parse", "HEAD"]).unwrap();
         let steps = land(&state, &dir, &[item("t3", "baaz/t3"), item("t4", "baaz/t4")], &Check::Parse, Duration::from_secs(30));
         assert!(matches!(&steps[0], Step::Landed { .. }));
         assert_eq!(steps[1], Step::Conflict { task_id: "t4".into(), files: vec!["a.txt".into()] });
-        assert!(git(&dir, &["status", "--porcelain", "--untracked-files=no"]).unwrap().is_empty(), "the conflict was aborted, never resolved");
-        assert_ne!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), head);
-        assert!(git(&dir, &["rev-parse", "--verify", "baaz/t4"]).is_ok(), "an unlanded branch stays");
+        assert!(land_git(&dir, &["status", "--porcelain", "--untracked-files=no"]).unwrap().is_empty(), "the conflict was aborted, never resolved");
+        assert_ne!(land_git(&dir, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert!(land_git(&dir, &["rev-parse", "--verify", "baaz/t4"]).is_ok(), "an unlanded branch stays");
 
         branch(&dir, "baaz/t5", "d.txt", "d\n");
-        let before = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let before = land_git(&dir, &["rev-parse", "HEAD"]).unwrap();
         let steps = land(&state, &dir, &[item("t5", "baaz/t5")], &Check::Command("false".into()), Duration::from_secs(30));
         assert!(matches!(&steps[0], Step::CheckFailed { .. }));
-        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "a failing check commits nothing");
+        assert_eq!(land_git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "a failing check commits nothing");
         assert!(!dir.join("d.txt").exists());
 
         // docs/90 5.1: uncommitted work refuses a land only when the land
@@ -462,7 +434,7 @@ mod tests {
         let state = dir.join(".git").join("baaz-state");
         let lines = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
         std::fs::write(dir.join("a.txt"), lines("1", "9")).unwrap();
-        git(&dir, &["commit", "-qam", "lines"]).unwrap();
+        land_git(&dir, &["commit", "-qam", "lines"]).unwrap();
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
         let run = |id: &str, check: &str| {
             let name = format!("baaz/{id}");
@@ -472,41 +444,41 @@ mod tests {
         let edit = "perl -pi -e 's/^9$/mine/' a.txt; echo 'a new file' > new.txt";
 
         branch(&dir, "baaz/f1", "a.txt", &lines("worker", "9"));
-        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let head = land_git(&dir, &["rev-parse", "HEAD"]).unwrap();
         let steps = run("f1", &format!("{edit}; false"));
         assert!(matches!(&steps[..], [Step::CheckFailed { kept, .. }] if kept.is_empty()), "{steps:?}");
         assert_eq!(read("a.txt"), lines("1", "mine"), "theirs stays, the worker's is out");
-        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert_eq!(land_git(&dir, &["rev-parse", "HEAD"]).unwrap(), head);
         assert_eq!(status(&dir), vec![" M a.txt".to_owned(), "?? new.txt".to_owned()]);
 
-        git(&dir, &["checkout", "-q", "--", "a.txt"]).unwrap();
+        land_git(&dir, &["checkout", "-q", "--", "a.txt"]).unwrap();
         let steps = run("f1", edit);
         assert!(matches!(&steps[..], [Step::Landed { .. }]), "{steps:?}");
-        assert_eq!(git(&dir, &["show", "HEAD:a.txt"]).unwrap(), lines("worker", "9").trim(), "only the worker's change is committed");
+        assert_eq!(land_git(&dir, &["show", "HEAD:a.txt"]).unwrap(), lines("worker", "9").trim(), "only the worker's change is committed");
         assert_eq!(read("a.txt"), lines("worker", "mine"));
         assert_eq!(status(&dir), vec![" M a.txt".to_owned(), "?? new.txt".to_owned()], "theirs is uncommitted");
 
         // The same line: left alone, and said.
-        git(&dir, &["checkout", "-q", "--", "a.txt"]).unwrap();
+        land_git(&dir, &["checkout", "-q", "--", "a.txt"]).unwrap();
         branch(&dir, "baaz/f2", "a.txt", &lines("again", "9"));
         let steps = run("f2", "perl -pi -e 's/^again$/again, mine/' a.txt; false");
         assert!(matches!(&steps[..], [Step::CheckFailed { kept, .. }] if kept == &["a.txt".to_owned()]), "{steps:?}");
         assert_eq!(read("a.txt"), lines("again, mine", "9"));
 
         // A file the worker added, and one it deleted, edited meanwhile.
-        git(&dir, &["checkout", "-q", "--", "a.txt"]).unwrap();
+        land_git(&dir, &["checkout", "-q", "--", "a.txt"]).unwrap();
         branch(&dir, "baaz/f3", "added.txt", "worker\n");
         let steps = run("f3", "echo mine >> added.txt; false");
         assert!(matches!(&steps[..], [Step::CheckFailed { kept, .. }] if kept == &["added.txt".to_owned()]), "{steps:?}");
         assert_eq!(read("added.txt"), "worker\nmine\n");
         std::fs::remove_file(dir.join("added.txt")).unwrap();
-        git(&dir, &["checkout", "-q", "-b", "baaz/f4", "main"]).unwrap();
-        git(&dir, &["rm", "-q", "a.txt"]).unwrap();
-        git(&dir, &["commit", "-qm", "f4"]).unwrap();
-        git(&dir, &["checkout", "-q", "main"]).unwrap();
+        land_git(&dir, &["checkout", "-q", "-b", "baaz/f4", "main"]).unwrap();
+        land_git(&dir, &["rm", "-q", "a.txt"]).unwrap();
+        land_git(&dir, &["commit", "-qm", "f4"]).unwrap();
+        land_git(&dir, &["checkout", "-q", "main"]).unwrap();
         let steps = run("f4", "echo mine > a.txt");
         assert!(matches!(&steps[..], [Step::Landed { .. }]), "{steps:?}");
-        assert!(git(&dir, &["cat-file", "-e", "HEAD:a.txt"]).is_err(), "the deletion landed");
+        assert!(land_git(&dir, &["cat-file", "-e", "HEAD:a.txt"]).is_err(), "the deletion landed");
         assert_eq!(read("a.txt"), "mine\n");
 
         // The branch itself moved: nothing of the person's commit is undone.
@@ -514,7 +486,7 @@ mod tests {
         branch(&dir, "baaz/f5", "b.txt", "worker\n");
         let steps = run("f5", "echo mine > b.txt; git add b.txt; git commit -qm mine b.txt");
         assert!(matches!(&steps[..], [Step::Refused { why, .. }] if why.contains("b.txt")), "{steps:?}");
-        assert_eq!(git(&dir, &["show", "HEAD:b.txt"]).unwrap(), "mine");
+        assert_eq!(land_git(&dir, &["show", "HEAD:b.txt"]).unwrap(), "mine");
         assert_eq!(read("b.txt"), "mine\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -536,38 +508,38 @@ mod tests {
         std::fs::write(dir.join("u.txt"), "untracked\n").unwrap();
         let lead = crate::worktrees::lead_state(&dir).unwrap();
         assert_ne!(lead.commit, lead.head, "the dirty lead has a snapshot");
-        let before = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let before = land_git(&dir, &["rev-parse", "HEAD"]).unwrap();
 
         let wt = dir.with_extension("wt1");
-        git(&dir, &["worktree", "add", "-q", "-b", "baaz/w1", wt.to_str().unwrap(), &lead.commit]).unwrap();
+        land_git(&dir, &["worktree", "add", "-q", "-b", "baaz/w1", wt.to_str().unwrap(), &lead.commit]).unwrap();
         assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "lead edit\n", "the worker sees the lead's edit");
         assert!(wt.join("u.txt").is_file(), "and its untracked file");
         std::fs::write(wt.join("c.txt"), "worker\n").unwrap();
-        git(&wt, &["add", "-A"]).unwrap();
-        git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qm", "worker"]).unwrap();
-        git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
+        land_git(&wt, &["add", "-A"]).unwrap();
+        land_git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qm", "worker"]).unwrap();
+        land_git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
 
         let w1 = Item { task_id: "w1".into(), branch: "baaz/w1".into(), base: Some(lead.commit.clone()), worktree: None, accepted: false };
         let steps = land(&state, &dir, &[w1], &Check::Parse, Duration::from_secs(30));
         assert!(matches!(&steps[0], Step::Landed { .. }), "{steps:?}");
-        assert_eq!(git(&dir, &["rev-parse", "HEAD~1"]).unwrap(), before, "one commit");
-        assert_eq!(git(&dir, &["show", "--name-only", "--format=", "HEAD"]).unwrap(), "c.txt", "only the worker's change landed");
+        assert_eq!(land_git(&dir, &["rev-parse", "HEAD~1"]).unwrap(), before, "one commit");
+        assert_eq!(land_git(&dir, &["show", "--name-only", "--format=", "HEAD"]).unwrap(), "c.txt", "only the worker's change landed");
         assert_eq!(status(&dir), vec![" M a.txt".to_owned(), "?? u.txt".to_owned()], "the lead's edit is still uncommitted, its file still untracked");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "lead edit\n");
-        assert!(git(&dir, &["rev-parse", "--verify", "baaz/w1"]).is_err(), "the landed branch is deleted");
+        assert!(land_git(&dir, &["rev-parse", "--verify", "baaz/w1"]).is_err(), "the landed branch is deleted");
 
         // A worker that edits the lead's dirty file: refused, by name.
         let lead = crate::worktrees::lead_state(&dir).unwrap();
         let wt = dir.with_extension("wt2");
-        git(&dir, &["worktree", "add", "-q", "-b", "baaz/w2", wt.to_str().unwrap(), &lead.commit]).unwrap();
+        land_git(&dir, &["worktree", "add", "-q", "-b", "baaz/w2", wt.to_str().unwrap(), &lead.commit]).unwrap();
         std::fs::write(wt.join("a.txt"), "worker edit\n").unwrap();
-        git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qam", "worker"]).unwrap();
-        git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
-        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        land_git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qam", "worker"]).unwrap();
+        land_git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
+        let head = land_git(&dir, &["rev-parse", "HEAD"]).unwrap();
         let w2 = Item { task_id: "w2".into(), branch: "baaz/w2".into(), base: Some(lead.commit), worktree: None, accepted: false };
         let steps = land(&state, &dir, &[w2], &Check::Parse, Duration::from_secs(30));
         assert!(matches!(&steps[0], Step::Overlap { paths, .. } if paths == &["a.txt".to_owned()]), "{steps:?}");
-        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), head, "nothing committed");
+        assert_eq!(land_git(&dir, &["rev-parse", "HEAD"]).unwrap(), head, "nothing committed");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "lead edit\n", "the lead's edit untouched");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -582,38 +554,38 @@ mod tests {
         let dir = repo();
         let state = dir.join(".git").join("baaz-state");
         std::fs::write(dir.join("style.css"), "base\n").unwrap();
-        git(&dir, &["add", "-A"]).unwrap();
-        git(&dir, &["commit", "-qm", "style"]).unwrap();
+        land_git(&dir, &["add", "-A"]).unwrap();
+        land_git(&dir, &["commit", "-qm", "style"]).unwrap();
         std::fs::write(dir.join("style.css"), "base\nperson's perf work\n").unwrap();
         let lead = crate::worktrees::lead_state(&dir).unwrap();
-        let before = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let before = land_git(&dir, &["rev-parse", "HEAD"]).unwrap();
 
         let wt = dir.with_extension("wt-skip");
-        git(&dir, &["worktree", "add", "-q", "-b", "baaz/s1", wt.to_str().unwrap(), &lead.commit]).unwrap();
+        land_git(&dir, &["worktree", "add", "-q", "-b", "baaz/s1", wt.to_str().unwrap(), &lead.commit]).unwrap();
         std::fs::write(wt.join("style.css"), "base\nperson's perf work\nworker's notes style\n").unwrap();
         std::fs::write(wt.join("notes.ts"), "notes\n").unwrap();
-        git(&wt, &["add", "-A"]).unwrap();
-        git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qm", "worker"]).unwrap();
-        git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
+        land_git(&wt, &["add", "-A"]).unwrap();
+        land_git(&wt, &["-c", "user.name=W", "-c", "user.email=w@example.invalid", "commit", "-qm", "worker"]).unwrap();
+        land_git(&dir, &["worktree", "remove", "--force", wt.to_str().unwrap()]).unwrap();
         let s1 = || Item { task_id: "s1".into(), branch: "baaz/s1".into(), base: Some(lead.commit.clone()), worktree: None, accepted: false };
         let person = std::fs::read(dir.join("style.css")).unwrap();
 
         let steps = land(&state, &dir, &[s1()], &Check::Parse, Duration::from_secs(30));
         assert_eq!(steps, vec![Step::Overlap { task_id: "s1".into(), paths: vec!["style.css".into()] }]);
-        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "nothing moved");
+        assert_eq!(land_git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "nothing moved");
 
         let steps = land_skipping(&state, &dir, &[s1()], &["notes.ts".into()], &Check::Parse, Duration::from_secs(30));
         assert!(matches!(&steps[..], [Step::Refused { why, .. }] if why.contains("notes.ts")), "a path that was not refused: {steps:?}");
-        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "nothing moved");
+        assert_eq!(land_git(&dir, &["rev-parse", "HEAD"]).unwrap(), before, "nothing moved");
 
         let steps = land_skipping(&state, &dir, &[s1()], &["style.css".into()], &Check::Parse, Duration::from_secs(30));
         assert_eq!(steps, vec![Step::LandedWithout { task_id: "s1".into(), branch: "baaz/s1".into(), saved: None, skipped: vec!["style.css".into()] }]);
-        assert_eq!(git(&dir, &["rev-parse", "HEAD~1"]).unwrap(), before, "one commit");
-        assert_eq!(git(&dir, &["show", "--name-only", "--format=", "HEAD"]).unwrap(), "notes.ts", "the rest landed");
-        assert!(git(&dir, &["log", "-1", "--format=%b"]).unwrap().contains("style.css"), "the skipped file is named in the commit body");
+        assert_eq!(land_git(&dir, &["rev-parse", "HEAD~1"]).unwrap(), before, "one commit");
+        assert_eq!(land_git(&dir, &["show", "--name-only", "--format=", "HEAD"]).unwrap(), "notes.ts", "the rest landed");
+        assert!(land_git(&dir, &["log", "-1", "--format=%b"]).unwrap().contains("style.css"), "the skipped file is named in the commit body");
         assert_eq!(std::fs::read(dir.join("style.css")).unwrap(), person, "the person's file byte-identical");
         assert_eq!(status(&dir), vec![" M style.css".to_owned()], "and still only theirs, uncommitted");
-        assert!(git(&dir, &["rev-parse", "--verify", "baaz/s1"]).is_ok(), "the branch keeps the skipped change");
+        assert!(land_git(&dir, &["rev-parse", "--verify", "baaz/s1"]).is_ok(), "the branch keeps the skipped change");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

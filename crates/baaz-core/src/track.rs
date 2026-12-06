@@ -12,7 +12,7 @@
 //! thread.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use crate::git_ops::{run_git, run_user_git, WRITE_TIMEOUT};
 
 /// The generated `.gitignore`'s rules, named (review P2-12): dependencies,
 /// secrets, macOS litter and build output.
@@ -73,19 +73,6 @@ pub fn size_words(bytes: u64) -> String {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    run(provider::env_path::tool("git"), dir, args)
-}
-
-fn run(mut command: std::process::Command, dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = command.current_dir(dir).args(args).stdin(Stdio::null()).output().map_err(|e| format!("git did not run: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(crate::git_ops::git_reason(&String::from_utf8_lossy(&out.stderr)))
-    }
-}
-
 /// A throwaway directory under the system temp folder, removed on drop.
 struct Scratch(PathBuf);
 
@@ -113,8 +100,8 @@ pub fn plan(root: &Path) -> Result<TrackPlan, String> {
     let git_dir = scratch.0.join("probe.git");
     let rules = scratch.0.join("rules");
     std::fs::write(&rules, GITIGNORE_RULES.join("\n") + "\n").map_err(|e| e.to_string())?;
-    git(&scratch.0, &["init", "--bare", "--quiet", &git_dir.to_string_lossy()])?;
-    let listed = git(
+    run_git(&scratch.0, &["init", "--bare", "--quiet", &git_dir.to_string_lossy()], WRITE_TIMEOUT)?;
+    let listed = run_git(
         root,
         &[
             &format!("--git-dir={}", git_dir.display()),
@@ -125,6 +112,7 @@ pub fn plan(root: &Path) -> Result<TrackPlan, String> {
             &format!("--exclude-from={}", rules.display()),
             "-z",
         ],
+        WRITE_TIMEOUT,
     )?;
     let mut paths: Vec<&str> = listed.split('\0').filter(|p| !p.is_empty()).collect();
     paths.sort_unstable();
@@ -170,7 +158,7 @@ pub fn apply(root: &Path, plan: &TrackPlan) -> Result<(), String> {
     if root.join(".git").exists() {
         return Err("this folder already has a git repository".into());
     }
-    let git = |args: &[&str]| run(provider::env_path::git_for_user_action(), root, args);
+    let git = |args: &[&str]| run_user_git(root, args, WRITE_TIMEOUT);
     git(&["init", "--quiet"])?;
     let ignore = root.join(".gitignore");
     let existing = std::fs::read_to_string(&ignore).ok();
@@ -236,19 +224,19 @@ mod tests {
         assert_eq!(plan.largest()[0].0, "index.html");
 
         apply(&dir, &plan).expect("the repository is made");
-        let committed = git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"]).unwrap();
+        let committed = run_git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"], WRITE_TIMEOUT).unwrap();
         let committed: Vec<&str> = committed.lines().collect();
         assert_eq!(committed, [".gitignore", "index.html", "src/app.ts"], "the first commit is the plan and the .gitignore");
         let ignore = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
         for rule in GITIGNORE_RULES {
             assert!(ignore.lines().any(|l| l == *rule), "{rule} is named");
         }
-        assert!(git(&dir, &["remote"]).unwrap().trim().is_empty(), "nothing to push to");
-        let status = git(&dir, &["status", "--porcelain"]).unwrap();
+        assert!(run_git(&dir, &["remote"], WRITE_TIMEOUT).unwrap().trim().is_empty(), "nothing to push to");
+        let status = run_git(&dir, &["status", "--porcelain"], WRITE_TIMEOUT).unwrap();
         assert!(status.trim().is_empty(), "the left-out file is not listed as new: {status:?}");
         // Changes then lists a new edit.
         std::fs::write(dir.join("index.html"), "<h1>hello</h1>").unwrap();
-        let status = git(&dir, &["status", "--porcelain"]).unwrap();
+        let status = run_git(&dir, &["status", "--porcelain"], WRITE_TIMEOUT).unwrap();
         assert_eq!(status.trim(), "M index.html");
         assert!(apply(&dir, &plan).is_err(), "a second run refuses an existing repository");
         let _ = std::fs::remove_dir_all(&dir);

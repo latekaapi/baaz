@@ -287,16 +287,8 @@ fn fetched(to: &Path) -> u64 {
 
 /// The commit a folder stands on; empty when it is no repository.
 fn head_of(dir: &Path) -> String {
-    provider::env_path::tool("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "HEAD"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    crate::git_ops::run_git(dir, &["rev-parse", "HEAD"], crate::git_ops::READ_TIMEOUT)
+        .map(|out| out.trim().to_owned())
         .unwrap_or_default()
 }
 

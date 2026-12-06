@@ -2189,7 +2189,7 @@ pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path
 
 /// `git <args>` in the lead's folder: trimmed output, `None` on failure.
 fn lead_git(lead: &std::path::Path, args: &[&str]) -> Option<String> {
-    provider::env_path::background_git(lead, args).ok()?.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    baaz_core::git_ops::run_git(lead, args, baaz_core::git_ops::READ_TIMEOUT).ok().map(|text| text.trim().to_owned())
 }
 
 /// The verdict on `task` (blocking): the task with its new status and
@@ -2311,11 +2311,7 @@ pub(crate) fn run_task_check(dir: &std::path::Path, command: &str, lead: Option<
 /// failure. Blocking.
 fn task_git(task: &Task, args: &[&str]) -> Option<String> {
     let folder = task.worktree.clone().unwrap_or_default();
-    provider::env_path::background_git(std::path::Path::new(&folder), args).ok()?
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    lead_git(std::path::Path::new(&folder), args)
 }
 
 /// The commits a writer made since its worktree was cut. Blocking.

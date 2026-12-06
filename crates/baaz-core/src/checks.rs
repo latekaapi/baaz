@@ -199,13 +199,9 @@ pub fn environment_cause(outcome: &Outcome) -> Option<String> {
 /// repository's common git folder, so the project folder and every
 /// worktree of it agree; the folder itself outside git.
 pub fn project_key(folder: &Path) -> std::path::PathBuf {
-    provider::env_path::tool("git")
-        .current_dir(folder)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .output()
+    crate::git_ops::run_git(folder, &["rev-parse", "--path-format=absolute", "--git-common-dir"], crate::git_ops::READ_TIMEOUT)
         .ok()
-        .filter(|out| out.status.success())
-        .map(|out| std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+        .map(|out| std::path::PathBuf::from(out.trim()))
         .and_then(|dir| dir.canonicalize().ok())
         .unwrap_or_else(|| folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf()))
 }

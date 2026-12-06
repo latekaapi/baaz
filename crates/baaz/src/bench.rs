@@ -541,12 +541,9 @@ fn peak_rss_bytes() -> u64 {
 
 /// The git short hash of this checkout, for the JSON row.
 fn git_hash() -> String {
-    provider::env_path::tool("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    std::env::current_dir().ok()
+        .and_then(|root| crate::git_ops::run_git(&root, &["rev-parse", "--short", "HEAD"], crate::git_ops::READ_TIMEOUT).ok())
+        .map(|out| out.trim().to_owned())
         .filter(|hash| !hash.is_empty())
         .unwrap_or_else(|| "unknown".to_owned())
 }

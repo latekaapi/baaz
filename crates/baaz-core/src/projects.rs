@@ -716,21 +716,9 @@ impl Projects {
 /// Blocking; call it on the background executor. `None` on any failure, and
 /// it never logs: a folder that is not a checkout is ordinary, not a warning.
 pub fn branch_of(root: &Path) -> Option<String> {
-    let output = provider::env_path::tool("git")
-        .arg("-C")
-        .arg(root)
-        .args(["symbolic-ref", "--short", "-q", "HEAD"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let branch = String::from_utf8(output.stdout).ok()?;
-    let branch = branch.trim();
-    if branch.is_empty() {
-        return None;
-    }
-    Some(branch.to_owned())
+    let output = crate::git_ops::run_git_bytes(root, &["symbolic-ref", "--short", "-q", "HEAD"], crate::git_ops::READ_TIMEOUT, None, &[]).ok()?;
+    let branch = std::str::from_utf8(&output).ok()?.trim();
+    (!branch.is_empty()).then(|| branch.to_owned())
 }
 
 /// A view's reasoning effort as the store spells it: MSP's own camelCase
