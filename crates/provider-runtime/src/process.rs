@@ -281,8 +281,16 @@ impl ChildProcess {
         let input_pipe = input.map(|bytes| -> std::io::Result<_> {
             use std::io::Write as _;
             let (reader, writer) = pipe()?;
-            // Keep the source clear of stdio even in a parent with a closed standard fd.
-            let reader = if reader.as_raw_fd() < 3 { reader.try_clone()? } else { reader };
+            // Darwin leaves CLOEXEC set for a dup2 file action onto the same fd.
+            // Keep this source clear of all four child destinations.
+            let reader = if reader.as_raw_fd() <= 3 {
+                // SAFETY: the pipe reader is open; on success fcntl returns a new owned fd.
+                let fd = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 4) };
+                if fd < 0 { return Err(std::io::Error::last_os_error()); }
+                unsafe { OwnedFd::from_raw_fd(fd) }
+            } else {
+                reader
+            };
             // The payload may exceed the pipe buffer. Dropping the read end
             // on spawn failure or child exit also releases a blocked writer.
             std::thread::Builder::new().name("provider-private-input".into()).spawn(move || {
