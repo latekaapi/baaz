@@ -918,11 +918,14 @@ impl TranscriptLink {
     pub(crate) fn resolve(root: &Path, path: &Path) -> Self {
         let Ok(target) = path.canonicalize() else { return Self::Missing(path.to_owned()) };
         let Ok(metadata) = target.metadata() else { return Self::Missing(path.to_owned()) };
-        let project = root.canonicalize().ok();
-        let relative = project.as_ref().and_then(|base| target.strip_prefix(base).ok());
-        let from_project = path.starts_with(root) || project.as_ref().is_some_and(|base| path.starts_with(base));
-        if from_project && relative.is_none() {
-            return Self::Finder(target);
+        let Ok(project) = root.canonicalize() else { return Self::Finder(target) };
+        let relative = target.strip_prefix(&project).ok();
+        if relative.is_none() {
+            // An absolute link can enter the project under another spelling
+            // and leave again through a file or directory symlink.
+            let from_project = path.starts_with(root) || path.ancestors().skip(1)
+                .any(|dir| dir.canonicalize().is_ok_and(|dir| dir.starts_with(&project)));
+            if from_project { return Self::Finder(target); }
         }
         if metadata.is_file() && is_image_path(&target.to_string_lossy()) {
             return Self::Image(target);
