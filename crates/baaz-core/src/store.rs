@@ -236,6 +236,8 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 /// failure is reported ([`StoreProblem::WriteFailed`]) as well as returned,
 /// so the caller can leave its generation where it was.
 pub fn write_authored(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(test)]
+    WRITES_HERE.with(|count| count.set(count.get() + 1));
     if path.exists() {
         let backup = backup_path(path);
         let _ = std::fs::remove_file(&backup);
@@ -250,6 +252,13 @@ pub fn write_authored(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
         report(StoreProblem::WriteFailed { name: file_name(path), error: error.to_string() });
     }
     result
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many authored writes ran on this thread: a test's proof that a
+    /// store wrote somewhere else.
+    static WRITES_HERE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// Parse a JSON file in the store, or the type's default.
@@ -318,8 +327,9 @@ where
 /// * `save_soon` waits the store's delay first, so a burst (Files
 ///   navigation, tab titles) coalesces into one write.
 /// * [`Self::write_now`] writes on the caller's thread, ordered against the
-///   writer; [`Self::flush`] blocks until everything queued is on disk (the
-///   quit and window-close durability point).
+///   writer; [`Self::flush`] blocks until everything queued is on disk, and
+///   [`flush_all`] does it for every store (the quit and window-close
+///   durability point). [`Self::read`] sees a queued snapshot before the file.
 /// * Writes go through [`write_authored`] (`.bak` first, a failure
 ///   reported). Reads use [`read_json`] and recover damaged files from a backup.
 pub struct JsonStore<T> {
@@ -377,7 +387,7 @@ fn pretty<T: serde::Serialize>(value: &T) -> Option<Vec<u8>> {
 
 impl<T> JsonStore<T>
 where
-    T: serde::Serialize + serde::de::DeserializeOwned + Default + Send + 'static,
+    T: serde::Serialize + serde::de::DeserializeOwned + Default + Clone + Send + 'static,
 {
     /// A store for `name` under the state directory.
     pub const fn new(name: &'static str) -> Self {
@@ -404,9 +414,21 @@ where
         support_dir().join(self.name)
     }
 
-    /// The stored value, or the default ([`read_json`]). Blocking.
+    /// The stored value, or the default ([`read_json`]). A snapshot still
+    /// queued for this file is newer than the file and is what comes back;
+    /// one being written is waited for. Blocking.
     pub fn read(&self) -> T {
-        read_json(&self.path())
+        let path = self.path();
+        {
+            let mut queue = self.lock();
+            while queue.writing {
+                queue = self.changed.wait(queue).unwrap_or_else(|p| p.into_inner());
+            }
+            if let Some(pending) = queue.pending.iter().find(|pending| pending.path == path) {
+                return pending.value.clone();
+            }
+        }
+        read_json(&path)
     }
 
     /// Queue `value` for the writer thread, written as soon as it gets to it.
@@ -485,6 +507,7 @@ where
     }
 
     fn start_writer(&'static self) {
+        WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(self);
         let spawned = std::thread::Builder::new()
             .name(format!("store:{}", self.name))
             .spawn(move || self.run_writer());
@@ -526,6 +549,33 @@ where
             }
             self.changed.notify_all();
         }
+    }
+}
+
+/// A store [`flush_all`] can reach: every [`JsonStore`] whose writer has
+/// started.
+trait Flush: Sync {
+    fn flush(&self);
+}
+
+impl<T> Flush for JsonStore<T>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + Default + Clone + Send + 'static,
+{
+    fn flush(&self) {
+        JsonStore::flush(self);
+    }
+}
+
+/// The stores with a running writer, in the order they started.
+static WRITERS: std::sync::Mutex<Vec<&'static dyn Flush>> = std::sync::Mutex::new(Vec::new());
+
+/// Block until every store's queued snapshot is on disk: the quit's and the
+/// window close's durability point for the JSON files.
+pub fn flush_all() {
+    let writers = WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    for store in writers {
+        store.flush();
     }
 }
 
@@ -604,11 +654,13 @@ mod tests {
         let (_guard, old, dir) = in_temp_state("delay");
         ORDERED.save_soon(vec![7]);
         assert!(!ORDERED.path().exists(), "nothing is written before the delay");
+        // The file itself: a read would answer from the queue.
+        let on_disk = || read_json::<Vec<u32>>(&ORDERED.path());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while ORDERED.read() != vec![7] && std::time::Instant::now() < deadline {
+        while on_disk() != vec![7] && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        assert_eq!(ORDERED.read(), vec![7]);
+        assert_eq!(on_disk(), vec![7]);
         restore(old, dir);
     }
 
@@ -627,6 +679,33 @@ mod tests {
         std::env::set_var("BAAZ_STATE_DIR", &dir);
         assert_eq!(ORDERED.read(), vec![10], "the first directory's save still landed");
         let _ = std::fs::remove_dir_all(&other);
+        restore(old, dir);
+    }
+
+    /// The preference stores (layout, projects, the last provider) write on
+    /// their writer thread, never the caller's: a settings toggle, a divider
+    /// drag's end or a project rename returns without an fsync. A read right
+    /// after sees the newest value, and the quit's flush lands every file.
+    #[test]
+    fn preference_writes_leave_the_calling_thread() {
+        let (_guard, old, dir) = in_temp_state("off-thread");
+        let before = WRITES_HERE.with(std::cell::Cell::get);
+        let mut layout = crate::layout::Layout::default();
+        layout.summary_line = !layout.summary_line;
+        crate::layout::write(&layout);
+        let mut projects = crate::projects::Projects::default();
+        projects.current = Some("a-project".to_owned());
+        crate::projects::write(&projects);
+        crate::providers::write_last_provider(crate::providers::ProviderId::Codex);
+        assert_eq!(WRITES_HERE.with(std::cell::Cell::get), before, "no store wrote on the calling thread");
+        assert_eq!(crate::layout::read().summary_line, layout.summary_line, "a read sees the queued layout");
+        assert_eq!(crate::projects::read(), projects, "and the queued projects");
+        assert_eq!(crate::providers::read_last_provider(), Some(crate::providers::ProviderId::Codex));
+        flush_all();
+        for name in ["layout.json", "projects.json", "provider.json"] {
+            assert!(dir.join(name).exists(), "{name} is on disk after the flush");
+        }
+        assert_eq!(read_json::<crate::projects::Projects>(&dir.join("projects.json")), projects);
         restore(old, dir);
     }
 

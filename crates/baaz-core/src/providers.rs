@@ -1030,11 +1030,11 @@ pub fn read_last_provider() -> Option<ProviderId> {
     ProviderId::parse_known(&stored.provider)
 }
 
-/// Remember the backend new sessions start on. Best-effort: a store that
-/// cannot be written leaves the in-memory pick, which still names every
-/// session this run starts.
+/// Remember the backend new sessions start on, written off the caller's
+/// thread. Best-effort: a store that cannot be written leaves the in-memory
+/// pick, which still names every session this run starts.
 pub fn write_last_provider(id: ProviderId) {
-    let _ = LAST_PROVIDER.write_now(&LastProvider { provider: id.as_str().to_owned() });
+    LAST_PROVIDER.save(LastProvider { provider: id.as_str().to_owned() });
 }
 
 // ------------------------------------------------- external approvals
@@ -1520,10 +1520,14 @@ mod tests {
         // Nothing chosen yet: no pick, so the boot falls back to the
         // command line rather than inventing one.
         assert_eq!(read_last_provider(), None);
+        // Each pick lands before the next, so the file's backup is the one
+        // before (a quick pair would coalesce into one write).
         write_last_provider(ProviderId::Codex);
         assert_eq!(read_last_provider(), Some(ProviderId::Codex));
+        LAST_PROVIDER.flush();
         write_last_provider(ProviderId::Muse);
         assert_eq!(read_last_provider(), Some(ProviderId::Muse));
+        LAST_PROVIDER.flush();
         // A file this build cannot parse is set aside and the last good
         // copy read instead (the store rule, docs/81 A F8): the pick before.
         std::fs::write(dir.join("provider.json"), b"not json").expect("seed bad json");

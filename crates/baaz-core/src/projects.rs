@@ -251,12 +251,14 @@ pub fn read() -> Projects {
     STORE.read()
 }
 
-/// Write the store, atomically.
+/// Queue the store for its writer thread, which writes it atomically off
+/// the caller's thread; [`read`] sees the queued value at once, and
+/// [`crate::store::flush_all`] lands it at quit.
 ///
 /// A failed write is reported ([`crate::store::write_authored`]); the file
 /// on disk stays the previous one.
 pub fn write(projects: &Projects) {
-    let _ = STORE.write_now(projects);
+    STORE.save(projects.clone());
 }
 
 /// Now, as the store spells it: RFC3339 UTC to the second.
@@ -921,6 +923,7 @@ mod tests {
         projects.current = Some(id.clone());
         projects.find(&id).expect("added");
         write(&projects);
+        STORE.flush();
         // The file names its fields the design's camelCase.
         let text = std::fs::read_to_string(STORE.path()).expect("projects.json");
         assert!(text.contains("\"addedAt\""), "addedAt must be camelCase: {text}");
@@ -1319,6 +1322,7 @@ mod tests {
         let (guard, old) = with_state_dir(&dir);
         let (base, projects) = availability_store("availability-quiet-store");
         write(&projects);
+        STORE.flush();
         let before = std::fs::read(STORE.path()).expect("projects.json");
         // Every read in the listing path, twice over for the cache.
         let _ = projects.sorted_available();
@@ -1326,6 +1330,7 @@ mod tests {
         let _ = projects.resolve_available(None, Some("gone"));
         let _ = projects.most_recent_available();
         let _ = projects.effective_current();
+        STORE.flush();
         assert_eq!(std::fs::read(STORE.path()).expect("projects.json"), before);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&base);

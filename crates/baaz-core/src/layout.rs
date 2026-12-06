@@ -1057,7 +1057,9 @@ pub fn read() -> Layout {
     STORE.read()
 }
 
-/// Write the store, atomically.
+/// Queue the store for its writer thread, which writes it atomically off
+/// the caller's thread; [`read`] sees the queued value at once, and
+/// [`crate::store::flush_all`] lands it at quit.
 ///
 /// A failed write is reported ([`crate::store::write_authored`]). A deterministic
 /// capture writes nothing at all: like [`read`], the owner's file must
@@ -1065,7 +1067,7 @@ pub fn read() -> Layout {
 /// (and `Layout::update` through it) calls this: the one way a preference
 /// reaches disk.
 pub fn write(layout: &Layout) {
-    let _ = STORE.write_now(layout);
+    STORE.save(layout.clone());
 }
 
 

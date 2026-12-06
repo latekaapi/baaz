@@ -498,6 +498,8 @@ pub fn set_menus(cx: &mut App) {
                                         this.flush_stores();
                                         this.browser.update(cx, |browser, cx| browser.flush_at_quit(cx));
                                         crate::layout::Layout::save(cx);
+                                        // The JSON stores write off the UI thread: land them.
+                                        baaz_core::store::flush_all();
                                     })
                                 })
                                 .unwrap_or(())
@@ -7432,6 +7434,8 @@ mod tests {
         vc.update(|_, cx| page.update(cx, |page, cx| page.default_provider_intent(ConnectIntent::ToggleDefaultMenu, cx)));
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("general", cx)));
         assert!(!menu_open(vc), "leaving the page closes the menu");
+        // The pick is written off the UI thread; the quit's flush lands it.
+        crate::store::flush_all();
         let stored = std::fs::read_to_string(state.2.join("provider.json")).expect("provider.json written");
         assert!(stored.contains("\"codex\""), "{stored}");
         assert_eq!(crate::providers::read_last_provider(), Some(crate::providers::ProviderId::Codex));
