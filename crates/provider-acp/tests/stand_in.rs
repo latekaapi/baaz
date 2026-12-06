@@ -426,6 +426,44 @@ fn protocol_fixture(name: &str) -> String {
 }
 
 #[test]
+fn contract_auth_refusal_names_the_command_at_initialize_and_session_new() {
+    use provider::registry::{ConfiguredAgent, ConfiguredAgentAuth, ProviderFactory};
+
+    for (fixture, initialize) in [("auth-initialize.jsonl", true), ("auth-open.jsonl", false)] {
+        let (dir, program) = stand_in("auth", &[&protocol_fixture(fixture), &self::fixture("answer.jsonl")]);
+        let state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
+        let mut spawn = provider::SessionSpawn::new(ConnectInfo::new("baaz", "0.0.0-test"), dir.clone());
+        spawn.program = Some(program);
+        spawn.configured_agent = Some(ConfiguredAgent {
+            id: "test-agent".into(), command: "my-agent".into(), args: Vec::new(), env: Vec::new(), state: state.clone(),
+        });
+        let opened = provider_acp::registry::AcpFactory.open(&spawn);
+        let error = if initialize {
+            match opened {
+                Err(error) => error,
+                Ok(_) => panic!("initialize asks the user to sign in"),
+            }
+        } else {
+            let mut provider = opened.expect("initialize succeeds");
+            let error = provider.send(open_command(&dir, "sign-in-test")).expect_err("session/new asks the user to sign in");
+            provider.shutdown();
+            error
+        };
+        assert_eq!(error.hint(), provider::RefusalHint::SignedOut, "{error:?}");
+        assert!(error.to_string().contains("`my-agent`"), "{error:?}");
+        assert_eq!(state.lock().unwrap().auth, ConfiguredAgentAuth::SignInNeeded { command: "my-agent".into() });
+        let mut checked = provider_acp::registry::AcpFactory.open(&spawn).expect("check again creates a fresh child");
+        checked.send(open_command(&dir, "check-again")).expect("success verifies sign-in");
+        assert_eq!(state.lock().unwrap().auth, ConfiguredAgentAuth::Ready);
+        checked.shutdown();
+        let frames = logged_frames(&dir);
+        assert_eq!(frames.iter().filter(|frame| frame["method"] == "initialize").count(), 2);
+        assert!(!frames.iter().any(|frame| matches!(frame["method"].as_str(), Some("authenticate" | "logout"))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn contract_no_stdio_opens_without_the_bridge_and_the_tool_capability_is_hidden() {
     let (dir, program) = stand_in("no-stdio", &[&protocol_fixture("no-stdio.jsonl")]);
     let adapter = AcpAdapter::new(&program.to_string_lossy(), &[]);

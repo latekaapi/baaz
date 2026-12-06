@@ -512,9 +512,26 @@ pub struct McpServer {
     pub socket: PathBuf,
 }
 
+/// Sign-in state observed while connecting to a configured agent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ConfiguredAgentAuth {
+    /// The agent has yet to answer a session request.
+    #[default]
+    Unknown,
+    /// The agent asked the person to sign in using its own program.
+    SignInNeeded {
+        /// The command the person configured, without its arguments or environment.
+        command: String,
+    },
+    /// The agent accepted a session request.
+    Ready,
+}
+
 /// Runtime facts for one configured agent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfiguredAgentState {
+    /// The sign-in state this configuration last reported.
+    pub auth: ConfiguredAgentAuth,
     /// Whether the last opened session received the built-in MCP bridge.
     /// Unknown until the agent opens a session.
     pub bridge_given: Option<bool>,
@@ -525,6 +542,8 @@ pub struct ConfiguredAgentState {
 pub struct ConfiguredAgent {
     /// Stable id of the agent's configuration.
     pub id: String,
+    /// The command name as entered by the person, before resolving it.
+    pub command: String,
     /// The arguments to pass to the resolved program.
     pub args: Vec<String>,
     /// The extra environment pairs to give the agent.

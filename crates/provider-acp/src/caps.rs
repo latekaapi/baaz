@@ -34,14 +34,14 @@ pub(crate) fn capabilities_with_bridge(handshake: Option<&AgentHandshake>, relay
         // `session/new` on every agent; `session/load` only where the
         // handshake offers it — the adapter refuses a resume otherwise.
         (Capability::SessionLifecycle, CapabilityState::Native),
-        (Capability::ForkSession, unavailable("ACP v1 has no session fork")),
-        (Capability::CompactSession, unavailable("ACP v1 has no compaction request")),
+        (Capability::ForkSession, unavailable("this agent does not offer session forks")),
+        (Capability::CompactSession, unavailable("this agent does not offer on-demand compaction")),
         // Agents name their own modes and configuration options. The
         // adapter has no mapping from Baaz's controls to those options.
-        (Capability::SessionConfig, unavailable("an ACP agent names its own modes; Baaz's approval modes do not map onto them")),
-        (Capability::SessionShell, unavailable("ACP v1 has no shell outside a turn")),
+        (Capability::SessionConfig, unavailable("the agent supplies its own mode choices")),
+        (Capability::SessionShell, unavailable("this agent has no shell outside a turn")),
         (Capability::SubmitTurn, CapabilityState::Native),
-        (Capability::SteerTurn, unavailable("an ACP agent takes one prompt at a time; there is no steer")),
+        (Capability::SteerTurn, unavailable("the agent takes one prompt at a time")),
         // `session/cancel`, ended `cancelled` (`fixtures/acp/cancel.jsonl`).
         (Capability::TurnControl, CapabilityState::Native),
         (Capability::ModelCatalog, unavailable("the adapter does not offer a model catalog")),

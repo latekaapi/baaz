@@ -40,11 +40,10 @@ pub(crate) const WRITE_FILE: &str = "fs/write_text_file";
 pub(crate) const REQUEST_REFUSED: i64 = -32001;
 
 /// JSON-RPC's "method not found": what this client answers an agent request
-/// it does not serve (the file-system and terminal methods it never
-/// advertised), never silence.
+/// it does not serve, including client-hosted terminal methods.
 pub const METHOD_NOT_FOUND: i64 = -32601;
-/// ACP's "authentication required": a `session/new` the agent refuses
-/// until it is signed in.
+/// ACP's "authentication required": the agent needs a sign-in before it
+/// can answer the request.
 pub const AUTH_REQUIRED: i64 = -32000;
 
 /// One line from the agent, by JSON-RPC shape.

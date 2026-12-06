@@ -36,6 +36,7 @@ pub mod replay;
 pub mod wire;
 
 use std::sync::{Arc, Mutex};
+use provider::registry::{ConfiguredAgentAuth, ConfiguredAgentState};
 use provider::runtime::deadlines;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -84,7 +85,8 @@ pub struct AcpAdapter {
     program: String,
     args: Vec<String>,
     configured_agent: Option<String>,
-    configured_state: Arc<Mutex<provider::registry::ConfiguredAgentState>>,
+    configured_command: Option<String>,
+    configured_state: Arc<Mutex<ConfiguredAgentState>>,
     configured_env: Vec<(String, String)>,
     tx: Sender<ProviderEvent>,
     rx: Receiver<ProviderEvent>,
@@ -111,6 +113,7 @@ impl AcpAdapter {
             program: program.to_owned(),
             args: args.to_vec(),
             configured_agent: None,
+            configured_command: None,
             configured_state: Default::default(),
             configured_env: Vec::new(),
             tx,
@@ -135,7 +138,8 @@ impl AcpAdapter {
         self
     }
 
-    pub(crate) fn with_configured_state(mut self, state: Arc<Mutex<provider::registry::ConfiguredAgentState>>) -> Self {
+    pub(crate) fn with_configured_state(mut self, command: String, state: Arc<Mutex<ConfiguredAgentState>>) -> Self {
+        self.configured_command = Some(command);
         self.configured_state = state;
         self
     }
@@ -182,8 +186,21 @@ impl AcpAdapter {
             .collect()
     }
 
-    fn note_bridge(&self, servers: &[wire::StdioServer]) {
-        self.configured_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).bridge_given = Some(!servers.is_empty());
+    fn note_opened(&self, servers: &[wire::StdioServer]) {
+        let mut state = self.configured_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.auth = ConfiguredAgentAuth::Ready;
+        state.bridge_given = Some(!servers.is_empty());
+    }
+
+    fn sign_in_required(&self) -> ProviderError {
+        let command = self.configured_command.as_ref().unwrap_or(&self.program);
+        self.configured_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).auth =
+            ConfiguredAgentAuth::SignInNeeded { command: command.clone() };
+        ProviderError::launch_refusal(
+            RefusalHint::SignedOut,
+            "Sign-in needed",
+            format!("Sign in using the agent's command `{command}`, then check again."),
+        )
     }
 
     /// The child's last stderr line, for a failure's reason.
@@ -204,6 +221,10 @@ impl AcpAdapter {
             wire::initialize_params(&client.client_name, &client.client_version),
             INITIALIZE_TIMEOUT,
         );
+        if matches!(&answer, Err(error) if error.code == Some(wire::AUTH_REQUIRED)) {
+            running.shutdown();
+            return Err(self.sign_in_required());
+        }
         let handshake = answer
             .map_err(|error| error.message)
             .and_then(|result| AgentHandshake::decode(&result))
@@ -217,7 +238,7 @@ impl AcpAdapter {
             return Err(ProviderError::launch_refusal(
                 RefusalHint::None,
                 "The agent speaks another protocol version",
-                format!("the agent answered ACP version {}; Baaz speaks version {}", handshake.protocol_version, wire::PROTOCOL_VERSION),
+                format!("the agent answered protocol version {}; Baaz speaks version {}", handshake.protocol_version, wire::PROTOCOL_VERSION),
             ));
         }
         *self.handshake.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handshake.clone());
@@ -258,23 +279,21 @@ impl AcpAdapter {
                 let servers = self.servers(&place.session);
                 let params = wire::session_load_params(&wire_id, &place.cwd, &servers);
                 let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
-                let mut shared = lock(&self.shared);
-                shared.muted = false;
-                let result = loaded.map_err(|error| ProviderError::Unavailable { reason: format!("the agent could not re-open the session: {error}") })?;
-                shared.modes = wire::session_modes(&result);
-                self.note_bridge(&servers);
+                lock(&self.shared).muted = false;
+                let result = loaded.map_err(|error| self.open_failure(&error))?;
+                lock(&self.shared).modes = wire::session_modes(&result);
+                self.note_opened(&servers);
             } else {
                 let servers = self.servers(&place.session);
                 let params = wire::session_new_params(&place.cwd, &servers);
                 lock(&self.shared).opening = Some(child::Opening::Rewire);
                 let opened = self.with_child(|running| running.request(wire::SESSION_NEW, params, SESSION_TIMEOUT));
                 lock(&self.shared).opening = None;
-                let fresh = opened?
-                    .ok()
-                    .and_then(|result| result.get("sessionId").and_then(Value::as_str).map(str::to_owned))
+                let result = opened?.map_err(|error| self.open_failure(&error))?;
+                let fresh = result.get("sessionId").and_then(Value::as_str).filter(|id| !id.is_empty())
                     .ok_or_else(|| ProviderError::Unavailable { reason: "the restarted agent opened no session".into() })?;
-                lock(&self.shared).wire = Some(fresh);
-                self.note_bridge(&servers);
+                lock(&self.shared).wire = Some(fresh.to_owned());
+                self.note_opened(&servers);
                 let _ = self.tx.send(ProviderEvent::Notice {
                     session_id: place.session.clone(),
                     text: "The agent restarted without the earlier turns: it cannot re-open a stored conversation.".into(),
@@ -343,7 +362,7 @@ impl AcpAdapter {
             }
         }
         *self.place.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Place { session: session.clone(), cwd: cwd.clone() });
-        self.note_bridge(&servers);
+        self.note_opened(&servers);
         Ok(Ack::Session { session_id: session, title: None })
     }
 
@@ -351,13 +370,11 @@ impl AcpAdapter {
     /// or its own words.
     fn open_failure(&self, error: &RpcError) -> ProviderError {
         if error.code == Some(wire::AUTH_REQUIRED) {
-            let methods = self.handshake().map(|handshake| handshake.auth_methods.join(", ")).unwrap_or_default();
-            let how = if methods.is_empty() { String::new() } else { format!(" ({methods})") };
-            return ProviderError::launch_refusal(
-                RefusalHint::SignedOut,
-                "Sign in to the agent first",
-                format!("the agent wants a sign-in before it opens a session{how}: {}", error.message),
-            );
+            // Check again must start a fresh child: credentials may have
+            // changed since the agent read them on startup.
+            let child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+            drop(child);
+            return self.sign_in_required();
         }
         ProviderError::Unavailable { reason: format!("the agent would not open a session: {error}{}", self.last_words()) }
     }
@@ -381,7 +398,7 @@ impl AcpAdapter {
                     .and_then(|(_, wire)| URL_SAFE_NO_PAD.decode(wire).ok())
                     .and_then(|wire| String::from_utf8(wire).ok())
                     .filter(|wire| !wire.is_empty())
-                    .ok_or_else(|| ProviderError::Rejected { reason: "invalid ACP session id".into() })?
+                    .ok_or_else(|| ProviderError::Rejected { reason: "invalid session id".into() })?
             }
             Some(_) => return Err(ProviderError::Rejected { reason: "this session belongs to another agent".into() }),
             None => session_id.to_owned(),
@@ -409,8 +426,8 @@ impl AcpAdapter {
         shared.fold.end_history();
         child::emit_deltas(&mut shared, &self.tx);
         drop(shared);
-        loaded.map_err(|error| ProviderError::Unavailable { reason: format!("the agent could not re-open the session: {error}") })?;
-        self.note_bridge(&servers);
+        loaded.map_err(|error| self.open_failure(&error))?;
+        self.note_opened(&servers);
         Ok(Ack::Session { session_id: session_id.to_owned(), title: None })
     }
 
@@ -447,7 +464,7 @@ impl AcpAdapter {
             let mut shared = lock(&self.shared);
             if let Some(turn) = shared.fold.running_turn() {
                 return Err(ProviderError::Rejected {
-                    reason: format!("turn {turn} is still running: an ACP agent takes one prompt at a time"),
+                    reason: format!("turn {turn} is still running: the agent takes one prompt at a time"),
                 });
             }
             let wire_id = shared.wire.as_deref().unwrap_or(session_id);
@@ -636,12 +653,15 @@ impl ProviderAdapter for AcpAdapter {
                 Ok(Ack::Accepted)
             }
             Command::ListSessions { .. } => Err(ProviderError::Rejected {
-                reason: "ACP v1 lists no sessions; Baaz keeps its own record of them".into(),
+                reason: "Baaz keeps the list of this agent’s sessions".into(),
             }),
-            Command::ReclaimQueued { .. } => Err(ProviderError::Rejected { reason: "an ACP agent queues nothing".into() }),
+            Command::BeginLogin { .. } | Command::CancelLogin | Command::LogOut => {
+                Err(ProviderError::unsupported(command.capability(), "sign in or out using the configured agent's own command"))
+            }
+            Command::ReclaimQueued { .. } => Err(ProviderError::Rejected { reason: "the agent does not queue prompts".into() }),
             Command::PageTranscript { .. } | Command::ReadStoredOutput { .. } => Err(ProviderError::unsupported(
                 "page-transcript",
-                "an ACP agent's history comes back whole with session/load; follow the live session instead",
+                "the agent provides the full history when reopening a session",
             )),
             // Refused by the gate before they arrive (their capability is
             // Unavailable in every table): answered typed all the same.
@@ -658,12 +678,9 @@ impl ProviderAdapter for AcpAdapter {
             | Command::DismissQuestion { .. }
             | Command::ClarifyQuestion { .. }
             | Command::ReadAccount
-            | Command::ReadUsage
-            | Command::BeginLogin { .. }
-            | Command::CancelLogin
-            | Command::LogOut => {
+            | Command::ReadUsage => {
                 let capability = command.capability();
-                Err(ProviderError::unsupported(capability, "ACP v1 carries no such request"))
+                Err(ProviderError::unsupported(capability, "the agent does not offer this operation"))
             }
         }
     }

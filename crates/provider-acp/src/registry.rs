@@ -70,7 +70,7 @@ impl ProviderFactory for AcpFactory {
         let program = spawn.program.as_ref().ok_or_else(|| ProviderError::Unavailable { reason: "The agent's command could not be found.".into() })?;
         let adapter = AcpAdapter::new(&program.to_string_lossy(), &configured.args)
             .configured(configured.id.clone(), configured.env.clone())
-            .with_configured_state(configured.state.clone());
+            .with_configured_state(configured.command.clone(), configured.state.clone());
         if let Some(relay) = spawn.mcp_servers.first() {
             adapter.set_terminal_relay(relay.clone());
         }

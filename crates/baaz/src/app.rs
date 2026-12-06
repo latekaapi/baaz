@@ -4418,8 +4418,8 @@ impl Harness {
     /// from the failure's kind, the failure's own words only when they add
     /// to it ([`crate::provider_status::failure_detail`]), the child's last
     /// stderr lines in a mono well, then
-    /// Retry, the action the kind implies (Install / Sign in / Update, each
-    /// the D5 flow of that name) and Providers…, over a disabled composer
+    /// a retry or sign-in check, an applicable setup action, and
+    /// Providers…, over a disabled composer
     /// naming the provider. This is deliberately not a session view, so no
     /// transcript — and no billing hold — from anywhere else can render
     /// here.
@@ -4431,7 +4431,8 @@ impl Harness {
     ) -> AnyElement {
         let p = cx.aui().colors;
         let id = failure.provider;
-        let label = id.label();
+        let own_sign_in = id == ProviderId::Acp && failure.kind == crate::provider_status::FailureKind::SignedOut;
+        let label = if id == ProviderId::Acp { "the agent" } else { id.label() };
         // The click handlers re-run the failed open, run the kind's own
         // D5 flow, or open Settings on the Providers section. Each wrapper
         // carries the role and the human label: `button` has no aria
@@ -4447,7 +4448,11 @@ impl Harness {
         } else {
             (format!("Couldn't start {label}"), format!("Retry starting {label}"))
         };
-        let sentence = failure.kind.sentence(label);
+        let (retry_word, retry_label, sentence) = if own_sign_in {
+            ("Check again", "Check the agent's sign-in again".into(), "The agent needs you to sign in.".into())
+        } else {
+            ("Retry", retry_label, failure.kind.sentence(label))
+        };
         // The raw failure only when it adds to the sentence and the well
         // (owner 2026-10-30: never the same fact twice).
         let detail = failure.kind.detail(&failure.message, &sentence, &failure.stderr_excerpt);
@@ -4456,9 +4461,9 @@ impl Harness {
                 .id("reopen-failed-retry")
                 .role(gpui::Role::Button)
                 .aria_label(retry_label)
-                .child(button("reopen-retry", "Retry").primary().on_click(retry)),
+                .child(button("reopen-retry", retry_word).primary().on_click(retry)),
         );
-        if let Some(action) = failure.kind.action() {
+        if let Some(action) = failure.kind.action().filter(|_| !own_sign_in) {
             let run = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.run_failure_action(id, action, window, cx);
             });

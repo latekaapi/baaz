@@ -574,6 +574,22 @@ impl Registry {
         self.open_with(ProviderId::Acp, AcpSelection::Agent(agent_id))
     }
 
+    /// Re-check external sign-in for the selected agent. Opening a session
+    /// verifies agents that only report a refusal after initialization.
+    /// This blocks, and the caller supplies a folder the agent may use.
+    pub fn check_acp_agent_again(&self, agent_id: &str, workspace: &Path) -> Result<(), ProviderError> {
+        let mut lane = self.open_acp_agent(agent_id)?;
+        let result = lane.send(provider::Command::OpenSession {
+            request_id: provider::new_request_id(), workspace: Some(workspace.to_string_lossy().into_owned()),
+            model: None, model_provider: None, mode: None, env: Vec::new(),
+        });
+        lane.shutdown();
+        match result? {
+            provider::Ack::Session { .. } => Ok(()),
+            _ => Err(ProviderError::Unavailable { reason: "the agent did not open a session".into() }),
+        }
+    }
+
     /// Open the lane owning a saved session. ACP never substitutes another agent.
     pub fn open_existing(&self, id: ProviderId, session_id: &str) -> Result<Provider, ProviderError> {
         self.open_with(id, AcpSelection::ExistingSession(session_id))
@@ -620,7 +636,9 @@ impl Registry {
                 return Err(ProviderError::Unavailable { reason: "Tests require a stand-in agent".into() });
             }
             let state = catalog.map(|catalog| catalog.state_for(&agent)).unwrap_or_default();
-            let configured = provider::registry::ConfiguredAgent { id: agent.id().to_owned(), args: agent.args, env: agent.env, state };
+            let configured = provider::registry::ConfiguredAgent {
+                id: agent.id().to_owned(), command: agent.program, args: agent.args, env: agent.env, state,
+            };
             (Some(program), Some(configured))
         } else {
             (resolve_program(id), None)
