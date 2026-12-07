@@ -2290,20 +2290,18 @@ fn origin_row(id: &str, origin: &baaz_core::origin::Origin, body: &str, folds: &
     if let (Some(sender), Some(handoff)) = (origin.session().map(str::to_owned), &folds.handoff) {
         let open_sender = handoff.open.clone();
         let label = match origin {
-            baaz_core::origin::Origin::Lead { .. } => "Open your lead".to_owned(),
-            _ => "Open the session that sent this".to_owned(),
+            baaz_core::origin::Origin::Lead { .. } => "Open your lead",
+            _ => "Open the session that sent this",
         };
-        aui::data::record_ax_label(&label);
         words = words.child(
-            gpui_kit::base::Link::new(SharedString::from(format!("{id}:origin-sender")))
-                .tab_stop(false)
-                .flex_none()
-                .underline()
-                .cursor_pointer()
-                .hover(|style| style.text_color(p.ink))
-                .accessibility_label(label.clone())
-                .on_activate(move |_, window, cx| open_sender(sender.clone(), window, cx))
-                .child(label),
+            aui::data::link(
+                SharedString::from(format!("{id}:origin-sender")),
+                label,
+                aui::data::LinkStyle::Muted,
+                &p,
+                move |_, window, cx| open_sender(sender.clone(), window, cx),
+            )
+            .flex_none(),
         );
     }
     aui::transcript::quiet_row(SharedString::from(key.clone()), open)
