@@ -263,8 +263,10 @@ mod tests {
     /// redirected memory folder of a throwaway repo (never the owner's).
     #[test]
     fn save_edit_and_forget_land_in_the_projects_shared_folder() {
-        let repo = std::env::temp_dir().join(format!("baaz-memory-tools-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&repo);
+        // code_find opens a database under the process state directory.
+        // Keep other tests from redirecting that directory while this test runs.
+        let sandbox = crate::provider_status::TestSandbox::hold();
+        let repo = sandbox.state_dir().join("project");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         let root = repo.to_string_lossy().into_owned();
         let saved = handle("memory_save", &json!({"title": "Release day", "description": "When releases go out", "type": "project", "body": "Releases go out on Thursdays."}), &root, "s", None, None).unwrap();
