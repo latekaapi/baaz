@@ -535,14 +535,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// docs/90 12.8: the rules stand where, and as, Codex was seen to read
-    /// them. Both sides of this come from the 4.3 probe, not from the code
-    /// above: codex-cli 0.172 run on a home whose `rules/baaz.rules` was the
-    /// recorded file refused the installs. That a newer Codex still reads
-    /// that folder rests on running the probe again; no test can tell.
+    /// The fixture records the rules Codex read from its private home.
+    /// This test checks that Baaz still writes those rules in that location.
     #[test]
     fn the_rules_are_where_and_as_the_probed_codex_read_them() {
-        let probed = include_str!("../../../docs/90-evidence/4.3/baaz.rules");
+        let probed = include_str!("../../../fixtures/codex/baaz.rules");
         let root = temp_root("guard-rules-probed");
         let owner = root.join("owner-home");
         seed_owner(&owner);

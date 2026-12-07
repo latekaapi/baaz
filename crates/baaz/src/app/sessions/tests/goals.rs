@@ -891,14 +891,13 @@ fn muse_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext
     vc.run_until_parked();
 }
 
-/// The 3.8 probe's goal turn (docs/90-evidence/3.8/frames.ndjson, step A:
-/// what Muse sent after `goal/set` woke its turn), as frames of `session`:
-/// everything up to its end, and the end itself.
+/// Replay the recorded turn that Muse woke after `goal/set`, with frame
+/// session IDs rewritten for this test. Return the completion separately.
 fn muse_goal_turn_frames(session: &str) -> (Vec<serde_json::Value>, serde_json::Value) {
     const PROBE_SESSION: &str = "01a22e51-eb6d-7593-971e-9d2024cf2064";
     const GOAL_TURN: &str = "01a22e51-ee4d-7632-852e-d61cd9e732b8";
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/90-evidence/3.8/frames.ndjson");
-    let text = std::fs::read_to_string(path).expect("the 3.8 probe frames");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/msp/muse-goal-turn.ndjson");
+    let text = std::fs::read_to_string(path).expect("the recorded Muse goal frames");
     let frames: Vec<serde_json::Value> = text
         .lines()
         .filter(|line| line.starts_with('{') && line.contains(GOAL_TURN))
