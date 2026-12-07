@@ -1099,6 +1099,10 @@ fn main() {
     let (screenshot, delay) = (args.screenshot.clone(), args.delay);
     // A `shell:` step raises a real approval over a live wire, which does not
     // land inside a fixed delay.
+    // A run with a wire waits longer for its script (a provider connects,
+    // a relaunch resumes its session) than an offline or replay run.
+    #[cfg(feature = "probe")]
+    let live_steps = !args.offline && args.replay.is_none();
     #[cfg(feature = "probe")]
     let waits = shot::CaptureWaits {
         steps: !args.steps.is_empty(),
@@ -1201,6 +1205,16 @@ fn main() {
             crate::store::remove_capture_state();
             // Pages that would not close: everything is saved, and returning
             // into Chromium's own teardown crashes.
+            // A scripted run whose script never became runnable fails
+            // (`shot::fail_unready_steps`): everything above is cleaned up,
+            // and the status says so.
+            #[cfg(feature = "probe")]
+            if crate::steps::fail_exit_requested() {
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                let _ = std::io::Write::flush(&mut std::io::stderr());
+                // SAFETY: ends the process, running nothing more.
+                unsafe { libc::_exit(1) };
+            }
             #[cfg(feature = "cef")]
             if !closed {
                 // SAFETY: ends the process, running nothing more.
@@ -1213,6 +1227,13 @@ fn main() {
         if let Some(path) = screenshot {
             shot::capture_and_quit(handle, path, delay, waits, capture, cx);
             return;
+        }
+        // A live scripted run (no capture) fails with a line when its
+        // script never becomes runnable, rather than waiting until killed.
+        #[cfg(feature = "probe")]
+        if waits.steps {
+            let ceiling = if live_steps { shot::LIVE_STEPS_READY_CEILING } else { shot::STEPS_READY_CEILING };
+            shot::fail_unready_steps(handle, capture.clone(), ceiling, cx);
         }
         #[cfg(not(feature = "probe"))]
         let _ = (handle, capture);

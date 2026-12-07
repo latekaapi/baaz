@@ -293,6 +293,21 @@ static STEPS_RAN: AtomicU64 = AtomicU64::new(0);
 /// one-line-per-failure report before exit.
 static FAILED_STEP_NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// Set when a live (non-capture) scripted run gives up on a script that
+/// never became runnable ([`crate::shot::fail_unready_steps`]): the quit
+/// path then ends the process with status 1 instead of 0.
+static FAIL_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ask the quit path to exit with status 1 (see [`FAIL_EXIT`]).
+pub(crate) fn request_fail_exit() {
+    FAIL_EXIT.store(true, Ordering::Relaxed);
+}
+
+/// Whether the quit path must exit with status 1 (see [`FAIL_EXIT`]).
+pub(crate) fn fail_exit_requested() -> bool {
+    FAIL_EXIT.load(Ordering::Relaxed)
+}
+
 /// Failures so far; the scripted-run exit fails when this is non-zero.
 pub(crate) fn step_failures() -> u64 {
     STEP_FAILURES.load(Ordering::Relaxed)

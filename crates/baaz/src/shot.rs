@@ -25,7 +25,7 @@ const APPROVAL_CEILING: Duration = Duration::from_secs(15);
 /// line, and the start ceiling below guards a real race — drain to task
 /// start, normally a poll or two — rather than masking a boot that never
 /// became ready.
-const STEPS_READY_CEILING: Duration = Duration::from_secs(30);
+pub const STEPS_READY_CEILING: Duration = Duration::from_secs(30);
 /// How long a capture waits for the `--steps` task to even
 /// begin, once the app is ready to run it. It is spawned from the same frame
 /// that opens the window, so this is normally a poll or two; the ceiling
@@ -47,6 +47,70 @@ const STEPS_CEILING: Duration = Duration::from_secs(600);
 const TURN_CEILING: Duration = Duration::from_secs(120);
 /// How often any of the above looks.
 const POLL: Duration = Duration::from_millis(100);
+
+/// How long a live run's `--steps` script (one with no `--screenshot`) may
+/// wait to become runnable before the run fails. Longer than
+/// [`STEPS_READY_CEILING`]: a live boot connects a provider and a relaunch
+/// resumes its last session (about 12 s) before a session verb can run.
+pub const LIVE_STEPS_READY_CEILING: Duration = Duration::from_secs(120);
+
+/// Why a scripted list is not runnable yet, in the words the failure line
+/// uses: the connect screen covers the shell, no session is open for the
+/// session verbs, or the open session's lane has not come up.
+pub(crate) fn steps_unready_reason(connect_open: bool, session_open: bool) -> &'static str {
+    if connect_open {
+        "the connect screen is up"
+    } else if !session_open {
+        "no session is open"
+    } else {
+        "the session's provider is not ready"
+    }
+}
+
+/// A live `--steps` run (no `--screenshot`) whose script never becomes
+/// runnable fails, loudly: a fresh state stops on the connect screen, and
+/// `--no-connect` over an existing state opens no session, and either way
+/// a mixed window/session script used to wait with no line until it was
+/// killed — "exit 0 is not evidence", and no exit at all was worse. After
+/// `ceiling` with the script still undrained this prints why, one
+/// `steps: failed step` line per step and the summary a capture prints,
+/// then quits through the normal quit path with exit status 1
+/// ([`crate::steps::fail_exit_requested`]).
+pub fn fail_unready_steps(handle: WindowHandle<Root>, capture: CaptureToken, ceiling: Duration, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let deadline = std::time::Instant::now() + ceiling;
+        while !capture.steps_ready() && std::time::Instant::now() < deadline {
+            cx.background_executor().timer(POLL).await;
+        }
+        if capture.steps_ready() {
+            return;
+        }
+        let (reason, leftover) = cx
+            .update(|cx| {
+                handle
+                    .update(cx, |root, _window, cx| {
+                        root.view().clone().downcast::<crate::app::Harness>().ok().map(|baaz| {
+                            let harness = baaz.read(cx);
+                            let reason = steps_unready_reason(harness.connect_open(cx), harness.active.is_some());
+                            (reason, harness.args.steps.clone())
+                        })
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or(("the window is gone", Vec::new()));
+        eprintln!("baaz: steps: never became ready in {ceiling:?} ({reason}); quitting");
+        crate::steps::record_unrun_steps(&leftover);
+        for name in crate::steps::step_failure_names() {
+            println!("steps: failed step `{name}`");
+        }
+        println!("steps: ran={} failed={}", crate::steps::steps_ran(), crate::steps::step_failures());
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        crate::steps::request_fail_exit();
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}
 
 /// Sleep `delay` as a loop of [`POLL`] timers so the foreground executor
 /// keeps draining background completions while the deadline runs down.
@@ -426,6 +490,17 @@ pub fn capture_and_quit(
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+
+    /// A live script that never becomes runnable names why in its failure
+    /// line: the connect screen first, then a missing session, then the
+    /// session's provider.
+    #[test]
+    fn an_unready_script_says_why() {
+        assert_eq!(steps_unready_reason(true, true), "the connect screen is up");
+        assert_eq!(steps_unready_reason(false, false), "no session is open");
+        assert_eq!(steps_unready_reason(false, true), "the session's provider is not ready");
+        assert!(LIVE_STEPS_READY_CEILING > STEPS_READY_CEILING, "a live boot gets longer than an offline one");
+    }
     use super::*;
 
     /// Pins the actual bug: the steps wait used to share `APPROVAL_CEILING`
