@@ -1350,7 +1350,13 @@ fn y2b2_new_session_reopens_the_switched_draft(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let state = hermetic_state("y2b2-new");
     let vc = cx.add_empty_window();
-    let baaz = boot_harness(vc, &state.2);
+    // The switch aims one start. The next New Session uses the window's
+    // default, which must match the switched draft's provider to reuse it.
+    let baaz = harness_with(vc, crate::Args {
+        provider: ProviderId::ClaudeCode.as_str().into(),
+        provider_explicit: true,
+        ..crate::Args::test(&state.2)
+    });
     let (factory, shared) = y2b2_factory();
     vc.update(|_, cx| {
         baaz.update(cx, |harness, _| {
@@ -1362,7 +1368,11 @@ fn y2b2_new_session_reopens_the_switched_draft(cx: &mut gpui::TestAppContext) {
     y2b2_set_draft(vc, &baaz, "hello unsent");
     y2b2_switch(vc, &baaz, ProviderId::ClaudeCode);
     y2b2_drain_until_opens(vc, &shared, 2);
-    let switched = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the replacement"));
+    let switched = vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("the replacement");
+        assert!(view.read(cx).rt(cx).is_opening_lane(), "the switched child is still answering");
+        view
+    });
     vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| harness.new_session(window, cx));
     });
