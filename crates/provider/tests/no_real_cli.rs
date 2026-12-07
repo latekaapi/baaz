@@ -14,7 +14,8 @@
 //! a literal naming the real one.
 //!
 //! Scanned: every file under `crates/*/tests/`, and every `#[cfg(test)]`
-//! module in `crates/*/src/`. A test marked `#[ignore]` is exempt — `cargo
+//! module in `crates/*/src/`, including external test modules. A test
+//! marked `#[ignore]` is exempt — `cargo
 //! test` never runs it — and so is a test file whose every test is: the live
 //! matrices (`live_modes.rs`, gated on `BAAZ_LIVE_MODES=1` too) and the
 //! Codex schema drift gate's live half run real CLIs on purpose, by hand.
@@ -150,7 +151,9 @@ fn test_modules(text: &str) -> String {
     while let Some(at) = text[from..].find("#[cfg(test)]") {
         let start = from + at;
         let after = &text[start..];
-        let gated_mod = after["#[cfg(test)]".len()..].trim_start().starts_with("mod ");
+        let declaration = after["#[cfg(test)]".len()..].trim_start();
+        let gated_mod = declaration.starts_with("mod ")
+            && declaration.find(['{', ';']).is_some_and(|at| declaration.as_bytes()[at] == b'{');
         match block_end(text, start).filter(|_| gated_mod) {
             Some(end) => {
                 out.push_str(&text[start..end]);
@@ -218,8 +221,14 @@ fn offences() -> Vec<String> {
         let mut tests = Vec::new();
         rust_files(&root.join("tests"), &mut tests);
         let mut sources = Vec::new();
-        rust_files(&root.join("src"), &mut sources);
-        let scanned = tests.into_iter().map(|path| (path, true)).chain(sources.into_iter().map(|path| (path, false)));
+        let src = root.join("src");
+        rust_files(&src, &mut sources);
+        let scanned = tests.into_iter().map(|path| (path, true)).chain(sources.into_iter().map(|path| {
+            let relative = path.strip_prefix(&src).expect("under src");
+            let whole = relative.ends_with("tests.rs")
+                || relative.components().any(|part| part.as_os_str() == "tests");
+            (path, whole)
+        }));
         for (path, whole) in scanned {
             // This file names the CLIs as what it looks for.
             if path.ends_with("provider/tests/no_real_cli.rs") {
@@ -289,7 +298,7 @@ fn the_scan_catches_planted_spawns_and_spares_stand_ins() {
     "#;
     let found = reaches_a_real_cli(&without_ignored_tests(&without_comments(spared)));
     assert!(found.is_empty(), "a stand-in, a comment or an ignored live test was flagged: {found:?}");
-    let module = "fn shipped() { Command::new(\"codex\"); }\n#[cfg(test)]\nmod tests {\n    fn t() { Command::new(\"claude\"); }\n}\n";
+    let module = "fn shipped() { Command::new(\"codex\"); }\n#[cfg(test)]\nmod tests {\n    fn t() { Command::new(\"claude\"); }\n}\n#[cfg(test)]\nmod external;\nfn shipped_too() { Command::new(\"codex\"); }\n";
     let found = reaches_a_real_cli(&test_modules(module));
     assert_eq!(found.len(), 1, "only the test module is scanned in src: {found:?}");
     let live = "fn helper() { resolve_muse_program(); }\n#[test]\n#[ignore = \"live\"]\nfn live() { helper(); }\n";

@@ -186,7 +186,12 @@ fn strip_test_modules(text: &str) -> String {
             let rest = &text[j..];
             let rest = rest.strip_prefix("pub(crate) ").or_else(|| rest.strip_prefix("pub ")).unwrap_or(rest);
             if rest.starts_with("mod ") {
-                if let Some(open) = text[j..].find('{').map(|at| j + at) {
+                if let Some(delimiter) = text[j..].find(['{', ';']) {
+                    let open = j + delimiter;
+                    if bytes[open] == b';' {
+                        i = open + 1;
+                        continue;
+                    }
                     if let Some(end) = matching_brace(bytes, open) {
                         i = end + 1;
                         continue;
@@ -358,6 +363,8 @@ fn a(p: ProviderId) {
 mod tests {
     fn t() { let s = \"{\"; assert!(p == ProviderId::Muse); }
 }
+#[cfg(test)]
+mod external;
 fn after() { if p == ProviderId::Muse {} }
 ";
     let hits = muse_comparisons(&strip_test_modules(sample));

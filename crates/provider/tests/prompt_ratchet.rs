@@ -3,7 +3,7 @@
 //! fields that set one; only `provider-claude-code/src/argv.rs`
 //! (`with_appended_note`) and `provider-codex/src/child.rs` (`with_note`)
 //! may name them in code. Comments and a file's trailing test module are
-//! skipped: they are not what ships.
+//! skipped, along with external unit-test modules.
 
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,10 @@ fn offenders(crates: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for file in files {
         let rel = file.strip_prefix(crates).unwrap_or(&file).to_string_lossy().replace('\\', "/");
-        if ALLOWED.contains(&rel.as_str()) || rel.ends_with("tests/prompt_ratchet.rs") {
+        let source_test = rel.split_once("/src/").is_some_and(|(_, path)| {
+            path == "tests.rs" || path.ends_with("/tests.rs") || path.split('/').any(|part| part == "tests")
+        });
+        if ALLOWED.contains(&rel.as_str()) || rel.ends_with("tests/prompt_ratchet.rs") || source_test {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&file) else { continue };

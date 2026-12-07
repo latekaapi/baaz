@@ -228,6 +228,9 @@ fn adapter_code() -> Vec<(String, usize, String)> {
         rust_files(&root.join(krate).join("src"), &mut files);
         for path in files {
             let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            if path.ends_with("tests.rs") {
+                continue;
+            }
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
             for (n, line) in code(&without_tests(&text)) {
                 out.push((rel.clone(), n, line));

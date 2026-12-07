@@ -34,16 +34,15 @@ pub fn source(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
 }
 
-/// Every file of the `browser` module (task 4.5 split `browser/mod.rs` by
-/// seam): `mod.rs` first, then the rest by name, so a pin follows a
-/// function into whichever file holds it now.
+/// The browser's source files, omitting external unit tests. Read `mod.rs`
+/// first, then the rest by name, so a pin follows the function it checks.
 pub fn browser_source() -> String {
     let dir = manifest().join("src").join("browser");
     let mut names: Vec<_> = std::fs::read_dir(&dir)
         .expect("src/browser reads")
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".rs") && name != "mod.rs")
+        .filter(|name| name.ends_with(".rs") && name != "mod.rs" && name != "tests.rs")
         .chain(core_browser_files())
         .collect();
     names.sort();

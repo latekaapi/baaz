@@ -35,7 +35,7 @@ fn app_sources() -> Vec<(String, String)> {
                 if path.file_name().is_some_and(|name| name != "tests") {
                     walk(&path, out);
                 }
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
+            } else if path.extension().is_some_and(|ext| ext == "rs") && !path.ends_with("tests.rs") {
                 out.push(path);
             }
         }
@@ -65,8 +65,7 @@ fn strip_comments(text: &str) -> String {
         .join("\n")
 }
 
-/// The text before an inline `mod tests` block: test helpers may do
-/// anything.
+/// The text before the unit-test module declaration.
 fn strip_tests(text: &str) -> String {
     match text.find("#[cfg(test)]\nmod tests") {
         Some(at) => text[..at].to_owned(),
