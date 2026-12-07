@@ -60,6 +60,11 @@ impl Catalog {
         Self { path, agents: Default::default(), states: Default::default() }
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_test_agent(path: PathBuf, agent: Agent) -> Self {
+        Self { path, agents: Arc::new(RwLock::new(vec![agent])), states: Default::default() }
+    }
+
     /// Load after state preparation and before the first provider list is drawn.
     pub(crate) fn load(&self) -> Result<(), String> {
         if !self.path.exists() {
@@ -139,21 +144,24 @@ impl Catalog {
     }
 
     #[cfg(feature = "probe")]
-    pub(crate) fn seed_screen_fixture(&self, sign_in: bool, multiple: bool) {
+    pub(crate) fn seed_screen_fixture(&self, screen: &str) {
+        use provider::registry::ConfiguredAgentAuth;
         let first = Agent::new("Example Agent".into(), "example-agent".into(), vec!["--stdio".into()], Vec::new());
+        let (version, auth) = match screen {
+            "ready" | "multiple" => (Some("1.2.0".into()), ConfiguredAgentAuth::Ready),
+            "signin" => (Some("1.2.0".into()), ConfiguredAgentAuth::SignInNeeded { command: first.program.clone() }),
+            "unknown" => (None, ConfiguredAgentAuth::Unknown),
+            _ => return,
+        };
         let mut agents = vec![first.clone()];
-        if multiple {
+        if screen == "multiple" {
             agents.push(Agent::new("Review Agent".into(), "review-agent".into(), Vec::new(), Vec::new()));
         }
         *self.agents.write().unwrap_or_else(|error| error.into_inner()) = agents;
         let state = self.state_for(&first);
         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
-        state.version = Some("1.2.0".into());
-        state.auth = if sign_in {
-            provider::registry::ConfiguredAgentAuth::SignInNeeded { command: first.program }
-        } else {
-            provider::registry::ConfiguredAgentAuth::Ready
-        };
+        state.version = version;
+        state.auth = auth;
     }
 
     pub(crate) fn is_empty(&self) -> bool {

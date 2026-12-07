@@ -150,11 +150,8 @@ impl Runtime {
     pub fn with_scripted_acp(mut self, requested: bool) -> Self {
         self.scripted_acp = requested && self.captures && self.provider_factory.lanes == Lanes::Scripted;
         if self.scripted_acp {
-            match std::env::var("BAAZ_ACP_SCREEN_FIXTURE").as_deref() {
-                Ok("ready") => self.acp_agents.seed_screen_fixture(false, false),
-                Ok("signin") => self.acp_agents.seed_screen_fixture(true, false),
-                Ok("multiple") => self.acp_agents.seed_screen_fixture(false, true),
-                _ => {}
+            if let Ok(screen) = std::env::var("BAAZ_ACP_SCREEN_FIXTURE") {
+                self.acp_agents.seed_screen_fixture(&screen);
             }
         }
         self

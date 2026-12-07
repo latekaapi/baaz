@@ -1227,7 +1227,7 @@ ENTRIES.update({
     "settings-acp-card": _acp_screen("ready", "settings:providers"),
     "settings-acp-signin": _acp_screen("signin", "settings:providers"),
     "composer-provider-acp": _acp_screen("multiple", "new;provider;end"),
-    "connect-acp-only": _acp_screen("ready", login="connect"),
+    "connect-acp-only": _acp_screen("unknown", login="connect"),
     # Add agent → Save and Remove through the sheet's own verbs (typing
     # into its fields, its primary button, the card's Remove pressed once
     # to arm it and again to remove): the new agent's card; the armed

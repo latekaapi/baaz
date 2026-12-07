@@ -37,7 +37,7 @@ use std::io::BufRead as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use aui::screens::{ConnectRowData, DeviceCode, ProviderActionDef, ProviderHeadline as AuiHeadline, StatusLine};
+use aui::screens::{ActionStyle, ConnectRowData, DeviceCode, ProviderActionDef, ProviderHeadline as AuiHeadline, StatusLine};
 use aui_icons::Provider as AuiProvider;
 
 use crate::providers::ProviderId;
@@ -224,13 +224,23 @@ fn connect_agent() -> Option<(baaz_core::acp_agents::Agent, provider::registry::
 }
 
 fn agent_connect_row(agent: &baaz_core::acp_agents::Agent, state: &provider::registry::ConfiguredAgentState) -> ConnectRowData {
-    let connected = !state.command_missing && state.auth == provider::registry::ConfiguredAgentAuth::Ready;
+    use provider::registry::ConfiguredAgentAuth;
+    let connected = !state.command_missing && state.auth == ConfiguredAgentAuth::Ready;
+    let action = if state.command_missing || connected {
+        None
+    } else {
+        let label = match state.auth {
+            ConfiguredAgentAuth::SignInNeeded { .. } => "Check again",
+            _ => "Check",
+        };
+        Some(ProviderActionDef::new(ProviderAction::Recheck, label, ActionStyle::Secondary))
+    };
     let status = crate::settings_agents::status_text(state);
     ConnectRowData {
         id: agent.id().to_owned().into(),
         provider: aui_provider(ProviderId::Acp),
         status: if connected { StatusLine::ok(status) } else { StatusLine::warn(status) },
-        action: None,
+        action,
         connected,
         version: state.version.clone().map(Into::into),
         device: None,
@@ -239,22 +249,29 @@ fn agent_connect_row(agent: &baaz_core::acp_agents::Agent, state: &provider::reg
 
 #[cfg(test)]
 #[test]
-fn only_a_ready_acp_agent_is_connected() {
+fn acp_connect_only_counts_a_ready_agent_as_connected() {
     use provider::registry::{ConfiguredAgentAuth, ConfiguredAgentState};
     let agent = baaz_core::acp_agents::Agent::new("Test Agent".into(), "test-agent".into(), Vec::new(), Vec::new());
     let mut state = ConfiguredAgentState::default();
     let row = agent_connect_row(&agent, &state);
     assert_eq!(row.id.as_ref(), agent.id(), "an unverified agent still has a configured row");
     assert!(!row.connected);
+    assert_eq!(row.action.as_ref().map(|action| action.label.as_ref()), Some("Check"));
+    state.command_missing = true;
+    assert!(agent_connect_row(&agent, &state).action.is_none());
+    state.command_missing = false;
     state.auth = ConfiguredAgentAuth::SignInNeeded { command: agent.program.clone() };
-    assert!(!agent_connect_row(&agent, &state).connected);
+    let row = agent_connect_row(&agent, &state);
+    assert!(!row.connected);
+    assert_eq!(row.status.text.as_ref(), "Sign-in needed: run test-agent to sign in, then check again");
+    assert_eq!(row.action.as_ref().map(|action| action.label.as_ref()), Some("Check again"));
     state.auth = ConfiguredAgentAuth::Ready;
     assert!(agent_connect_row(&agent, &state).connected);
     state.command_missing = true;
     assert!(!agent_connect_row(&agent, &state).connected);
 }
 
-/// The connect rows, in the one provider order ([`ProviderId::all`]). Codex's row follows its
+/// The built-in Connect rows, in provider order. Codex's row follows its
 /// sign-in while one runs (`codex`): a spinner and Cancel while waiting,
 /// the one-time code under the row when it waits on one, the failure reason
 /// when it failed. The version beside a name steps aside on a too-old row,
@@ -298,7 +315,6 @@ pub fn build_rows(statuses: &[ProviderStatus], codex: &CodexLogin) -> Vec<Connec
                 device,
             }
         })
-        .chain(connect_agent().map(|(agent, state)| agent_connect_row(&agent, &state)))
         .collect()
 }
 
@@ -775,6 +791,11 @@ pub(crate) enum ConnectEvent {
     Folder(crate::onboarding::FolderIntent),
 }
 
+enum AgentCheck {
+    Running { id: SharedString, _task: gpui::Task<()> },
+    Failed { id: SharedString, error: String },
+}
+
 /// The first-run Connect your providers screen (task 4.4): a region entity
 /// that owns whether it stands and its footer menu, and renders itself from
 /// the shared [`ProviderStatusModel`] — rows, the footer's picker, the
@@ -792,6 +813,8 @@ pub(crate) struct ConnectScreen {
     /// The window's provider facts, observed: a probe that lands redraws
     /// the rows without the root.
     model: Entity<ProviderStatusModel>,
+    agent_registry: crate::providers::Registry,
+    agent_check: Option<AgentCheck>,
     /// What the root told the screen (see [`ConnectFacts`]).
     pub(crate) facts: ConnectFacts,
     /// Whether this standing is the first run's: then Continue and Skip
@@ -816,6 +839,10 @@ impl ConnectScreen {
             open: false,
             overlays,
             model,
+            agent_registry: crate::providers::Registry::for_window(
+                crate::runtime::lanes_for(crate::runtime::Lanes::Spawn), Default::default(),
+            ),
+            agent_check: None,
             facts: ConnectFacts::default(),
             first_run: false,
             step: ConnectStep::Providers,
@@ -846,6 +873,9 @@ impl ConnectScreen {
     /// providers…"): Continue closes it again. The root re-reads the
     /// statuses and redraws.
     pub(crate) fn show(&mut self) {
+        if matches!(self.agent_check, Some(AgentCheck::Failed { .. })) {
+            self.agent_check = None;
+        }
         self.open = true;
         self.first_run = false;
         self.step = ConnectStep::Providers;
@@ -887,16 +917,75 @@ impl ConnectScreen {
         true
     }
 
-    /// One connect-screen intent: the footer menu is the screen's own, a
-    /// Codex assist link is the model's, everything else is the root's.
+    fn agent_row(
+        &self,
+        agent: &baaz_core::acp_agents::Agent,
+        state: &provider::registry::ConfiguredAgentState,
+    ) -> ConnectRowData {
+        let mut row = agent_connect_row(agent, state);
+        match &self.agent_check {
+            Some(AgentCheck::Running { id, .. }) if id == &row.id => {
+                row.status = StatusLine::busy("Checking…");
+                row.connected = false;
+                row.action = None;
+            }
+            Some(AgentCheck::Failed { id, error }) if id == &row.id && !row.connected => {
+                row.status = StatusLine::bad(error.clone());
+                if let Some(action) = &mut row.action {
+                    action.label = "Check again".into();
+                }
+            }
+            _ => {}
+        }
+        row
+    }
+
+    fn rows(&self, cx: &App) -> (Vec<ConnectRowData>, Option<String>) {
+        let model = self.model.read(cx);
+        let mut rows = build_rows(&model.statuses, &model.codex_login);
+        let agent_name = self.agent_registry.acp_catalog().and_then(|catalog| catalog.default_agent()).map(|(agent, state)| {
+            rows.push(self.agent_row(&agent, &state));
+            agent.name
+        });
+        (rows, agent_name)
+    }
+
+    fn check_agent(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        if matches!(self.agent_check, Some(AgentCheck::Running { .. })) {
+            return;
+        }
+        let registry = self.agent_registry.clone();
+        let check_id = id.clone();
+        let check = cx.background_spawn(async move {
+            registry.check_acp_agent_again(&check_id, &std::env::temp_dir())
+        });
+        let task_id = id.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let error = check.await.err().filter(|error| error.hint() != provider::RefusalHint::SignedOut);
+            let _ = this.update(cx, |this, cx| {
+                this.agent_check = error.map(|error| AgentCheck::Failed { id: task_id, error: error.to_string() });
+                crate::provider_status::recheck_provider(ProviderId::Acp);
+                cx.notify();
+            });
+        });
+        self.agent_check = Some(AgentCheck::Running { id, _task: task });
+        cx.notify();
+    }
+
+    /// The screen owns the footer menu and the agent check. The model
+    /// handles Codex assist links and the root handles the other actions.
     fn intent(&mut self, intent: ConnectIntent, cx: &mut Context<Self>) {
         match intent {
             ConnectIntent::Continue | ConnectIntent::Skip => cx.emit(ConnectEvent::Finish),
-            // The root redraws for the two that reach it.
             ConnectIntent::Provider(ProviderIntent { id, action }) => {
                 self.set_menu(false, cx);
-                // An id no registered provider answers to does nothing.
-                if let Ok(id) = ProviderId::resolve(&id) {
+                let agent_check = action == ProviderAction::Recheck
+                    && self.agent_registry.acp_catalog().and_then(|catalog| catalog.default_agent()).is_some_and(|(agent, state)| {
+                        agent.id() == id.as_ref() && self.agent_row(&agent, &state).action.is_some()
+                    });
+                if agent_check {
+                    self.check_agent(id, cx);
+                } else if let Ok(id) = ProviderId::resolve(&id) {
                     cx.emit(ConnectEvent::ProviderAction { id, action });
                 }
             }
@@ -966,7 +1055,7 @@ impl Render for ConnectScreen {
             );
         }
         let model = self.model.read(cx);
-        let rows = build_rows(&model.statuses, &model.codex_login);
+        let (rows, agent_name) = self.rows(cx);
         // With no pick, the first in the one order stands (as at boot).
         let current = self.facts.new_provider.unwrap_or_else(ProviderId::first);
         let picker = default_picker_for(&model.statuses, current, self.menu_open(cx));
@@ -983,8 +1072,8 @@ impl Render for ConnectScreen {
             .on_intent(move |intent, _window, cx| {
                 let _ = weak.update(cx, |this, cx| this.intent(intent, cx));
             });
-        if let Some((agent, _)) = connect_agent() {
-            crate::providers::with_agent_name(agent.name, || gpui::RenderOnce::render(screen, window, cx).into_any_element())
+        if let Some(name) = agent_name {
+            crate::providers::with_agent_name(name, || gpui::RenderOnce::render(screen, window, cx).into_any_element())
         } else {
             screen.into_any_element()
         }
@@ -1174,8 +1263,7 @@ impl Harness {
         if screen.step != ConnectStep::Providers {
             return Err("the connect screen is past its providers".to_owned());
         }
-        let statuses = self.provider_model.read(cx).statuses.clone();
-        if !build_rows(&statuses, &CodexLogin::Idle).iter().any(|row| row.connected) {
+        if !screen.rows(cx).0.iter().any(|row| row.connected) {
             return Err("Continue is shut: no provider is Connected".to_owned());
         }
         self.finish_connect(cx);
@@ -1804,6 +1892,72 @@ mod tests {
             signed_out_banner_text(ProviderId::Codex),
             "Codex is signed out. Sign in to send."
         );
+    }
+
+    #[gpui::test]
+    fn acp_connect_check_uses_the_agent_id_and_enables_continue(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        let held = hermetic_scripted(None);
+        let dir = &held.4;
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../provider-acp/tests/fixtures");
+        let plan = fixture.join("files.jsonl");
+        let program = dir.join("agent");
+        let state = dir.join("agent-state");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::copy(fixture.join("acp_agent.py"), &program).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agent = baaz_core::acp_agents::Agent::new(
+            "Test Agent".into(), program.to_string_lossy().into_owned(), vec![
+                "--state".into(), state.to_string_lossy().into_owned(),
+                "--plan".into(), format!("{}#die", plan.display()),
+                "--plan".into(), plan.to_string_lossy().into_owned(),
+            ], Vec::new(),
+        );
+        let id: SharedString = agent.id().to_owned().into();
+        let registry = crate::providers::Registry::for_window(crate::runtime::Lanes::Spawn, Default::default())
+            .with_test_acp_agent(dir, agent);
+        let vc = cx.add_empty_window();
+        let screen = vc.update(|_, cx| {
+            let overlays = cx.new(|_| crate::overlays::Overlays::default());
+            let model = cx.new(|_| ProviderStatusModel::new(overlays.clone(), None));
+            cx.new(|cx| {
+                let mut screen = ConnectScreen::new(model, overlays, cx);
+                screen.agent_registry = registry.clone();
+                screen
+            })
+        });
+        let rows = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| screen.read(cx).rows(cx).0);
+        let check = |vc: &mut gpui::VisualTestContext, id| {
+            vc.update(|_, cx| screen.update(cx, |screen, cx| {
+                screen.intent(ConnectIntent::Provider(ProviderIntent { id, action: ProviderAction::Recheck }), cx);
+            }));
+        };
+        let before = rows(vc);
+        check(vc, "unknown-agent".into());
+        vc.run_until_parked();
+        let ignored = rows(vc);
+        check(vc, id.clone());
+        let busy = rows(vc);
+        vc.run_until_parked();
+        let failed = rows(vc);
+        check(vc, id.clone());
+        vc.run_until_parked();
+        let ready = rows(vc);
+        restore_scripted(held);
+
+        assert!(before.iter().all(|row| !row.connected));
+        assert_eq!(before, ignored, "an unknown agent ID must not run the check");
+        let row = busy.last().unwrap();
+        assert_eq!(row.id, id);
+        assert_eq!(row.status, StatusLine::busy("Checking…"));
+        assert!(row.action.is_none());
+        assert!(failed.iter().all(|row| !row.connected));
+        let row = failed.last().unwrap();
+        assert!(row.status.text.contains("the agent did not shake hands"), "{}", row.status.text);
+        assert_eq!(row.action.as_ref().map(|action| action.label.as_ref()), Some("Check again"));
+        assert_eq!(ready.iter().filter(|row| row.connected).map(|row| &row.id).collect::<Vec<_>>(), [&id],
+            "the verified ACP row alone must enable Continue");
     }
 
     /// The mixed script behind the connect captures: Muse Connected, Claude

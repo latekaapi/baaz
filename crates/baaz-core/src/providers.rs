@@ -440,6 +440,8 @@ pub struct Registry {
     /// opens lanes.
     providers: ProviderRegistry,
     opens: Opens,
+    #[cfg(feature = "test-support")]
+    test_acp_catalog: Option<crate::acp_agents::Catalog>,
     /// This window's terminal socket: what each lane's relay bridge is
     /// pointed at.
     socket: PathBuf,
@@ -494,10 +496,28 @@ impl Registry {
         Self {
             providers,
             opens,
+            #[cfg(feature = "test-support")]
+            test_acp_catalog: None,
             socket,
             #[cfg(any(test, feature = "test-support"))]
             muse,
         }
+    }
+
+    /// The catalog used to select and track configured ACP agents.
+    pub fn acp_catalog(&self) -> Option<&crate::acp_agents::Catalog> {
+        #[cfg(feature = "test-support")]
+        if let Some(catalog) = &self.test_acp_catalog {
+            return Some(catalog);
+        }
+        crate::runtime::acp_agents()
+    }
+
+    /// Supply an isolated catalog for a test that opens a stand-in through the factory.
+    #[cfg(feature = "test-support")]
+    pub fn with_test_acp_agent(mut self, state_dir: &Path, agent: crate::acp_agents::Agent) -> Self {
+        self.test_acp_catalog = Some(crate::acp_agents::Catalog::with_test_agent(crate::db::path_in(state_dir), agent));
+        self
     }
 
     /// Transcript roots owned by this app, as declared by the adapters.
@@ -585,7 +605,18 @@ impl Registry {
         });
         lane.shutdown();
         match result? {
-            provider::Ack::Session { .. } => Ok(()),
+            provider::Ack::Session { .. } => {
+                // The stand-in opens a session without the ACP adapter that records live auth.
+                if crate::runtime::acp_scripted() {
+                    if let Some(catalog) = self.acp_catalog() {
+                        if let Some(agent) = catalog.select(Some(agent_id)) {
+                            catalog.state_for(&agent).lock().unwrap_or_else(|error| error.into_inner()).auth =
+                                provider::registry::ConfiguredAgentAuth::Ready;
+                        }
+                    }
+                }
+                Ok(())
+            }
             _ => Err(ProviderError::Unavailable { reason: "the agent did not open a session".into() }),
         }
     }
@@ -630,7 +661,7 @@ impl Registry {
     fn open_through_factory(&self, id: ProviderId, acp: AcpSelection<'_>) -> Result<Provider, ProviderError> {
         let state_dir = crate::store::support_dir();
         let (program, configured_agent) = if id == ProviderId::Acp {
-            let catalog = crate::runtime::acp_agents();
+            let catalog = self.acp_catalog();
             let agent = select_acp(catalog, &state_dir, acp)?;
             let program = catalog.map_or_else(|| agent.resolve(), |catalog| catalog.resolve(&agent))
                 .map_err(|reason| ProviderError::launch_refusal(
