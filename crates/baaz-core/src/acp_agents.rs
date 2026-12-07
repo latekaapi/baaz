@@ -468,7 +468,7 @@ mod tests {
     fn a_seeded_acp_screen_agent_survives_a_noop_edit() {
         let state = State::new();
         let catalog = state.reopen();
-        catalog.seed_screen_fixture(false, false).unwrap();
+        catalog.seed_screen_fixture("ready").unwrap();
         let id = catalog.list().first().expect("the capture has an agent").id().to_owned();
         catalog.edit(|_| {}).wait().unwrap().unwrap();
         assert!(catalog.select(Some(&id)).is_some(), "an edit reloads the capture's persisted agent");
