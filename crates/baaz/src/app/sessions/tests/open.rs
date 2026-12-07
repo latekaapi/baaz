@@ -25,6 +25,25 @@ fn a_live_draft_reopens_and_a_dead_name_is_pruned() {
     );
 }
 
+#[gpui::test]
+fn a_configured_acp_draft_only_serves_the_same_agent(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("acp-draft-agent");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let draft_id = "acp-second.c2Vzc2lvbg";
+    let draft = crate::test_support::lane_view(vc, "acp", draft_id);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.active = Some(draft);
+            assert!(harness.draft_serves(draft_id, ProviderId::Acp, Some("second"), false, cx));
+            assert!(!harness.draft_serves(draft_id, ProviderId::Acp, Some("first"), false, cx));
+            assert!(!harness.draft_serves(draft_id, ProviderId::Acp, None, false, cx));
+        });
+    });
+    restore_state(state);
+}
+
 #[test]
 fn drafts_are_per_project() {
     // Two projects' drafts never answer for each other, and a first

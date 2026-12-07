@@ -207,26 +207,28 @@ impl Harness {
         // In its own worktree or in the project root: a pick
         // made for this start, else the project's default.
         let worktree = self.take_worktree_plan(current.as_deref(), switch, cx);
+        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
+            crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
+            return;
+        };
+        let allow_reuse = agent.is_none();
+        let agent = agent.or_else(|| {
+            if wanted != ProviderId::Acp {
+                return None;
+            }
+            crate::runtime::acp_agents()?.default_agent().map(|(agent, _)| agent.id().to_owned())
+        });
         // A live draft in the target project is the session: reopen its view
         // without touching the wire.
         if let Some(id) = current.clone() {
             match draft_decision(&self.open_state.drafts, &id, |candidate| self.is_live_draft(candidate, cx)) {
                 DraftDecision::Reuse(draft_id) => {
-                    // A draft serves only the lane it was created on: a muse
-                    // draft under a provider pick (or the reverse) is stale,
-                    // dropped below, and started fresh on the pick. So is a
-                    // draft in the project root when a worktree is wanted,
-                    // and the reverse.
-                    let wanted = self.new_provider_id(cx);
-                    // A parcel waiting for this new session
-                    // rides only this reused draft: key it before the view
-                    // lands, so `activate` hands it over here — and only
-                    // here.
-                    self.browser.update(cx, |browser, _| browser.key_pending_parcels(&draft_id));
-                    if agent.is_none() && wanted.is_some_and(|wanted| self.draft_serves(&draft_id, wanted, worktree.in_worktree(), cx))
-                        && self.open_draft(&draft_id, window, cx)
-                    {
-                        return;
+                    if allow_reuse && self.draft_serves(&draft_id, wanted, agent.as_deref(), worktree.in_worktree(), cx) {
+                        // Key the parcel only after finding the lane that will receive it.
+                        self.browser.update(cx, |browser, _| browser.key_pending_parcels(&draft_id));
+                        if self.open_draft(&draft_id, window, cx) {
+                            return;
+                        }
                     }
                     // Named but viewless, or riding the wrong lane: the MRU
                     // never evicts a draft, so a missing view is unreachable
@@ -240,12 +242,6 @@ impl Harness {
                 DraftDecision::Start { stale: None } => {}
             }
         }
-        // The switcher's pick is not muse: the session opens on the provider
-        // lane, and `session/start` to muse never fires for it.
-        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
-            crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
-            return;
-        };
         // Every provider opens on its lane; Muse too, live — its lane rides
         // the shared child, which the open waits for while it starts. Only
         // a window on the scripted stand-in keeps Muse's local draft.
@@ -358,11 +354,12 @@ impl Harness {
 
     /// Whether the draft's view already rides `wanted`'s lane, in a
     /// worktree exactly when `worktree` asks for one: a muse draft serves a
-    /// muse pick, and a provider draft serves its own provider's pick.
+    /// muse pick, and a provider draft serves its own provider's pick. ACP
+    /// drafts also match the configured agent that owns them.
     /// Anything else (or a view that is gone) is stale — the start below
     /// drops the name and opens fresh on the pick rather than reopening the
     /// wrong lane or the wrong folder.
-    fn draft_serves(&self, draft_id: &str, wanted: ProviderId, worktree: bool, cx: &gpui::App) -> bool {
+    pub(super) fn draft_serves(&self, draft_id: &str, wanted: ProviderId, wanted_agent: Option<&str>, worktree: bool, cx: &gpui::App) -> bool {
         let Some(view) = self.find_view(draft_id, cx) else { return false };
         // A local Muse draft stood in while Muse was not running; once it
         // runs, the draft cannot send, so a new session starts a real one.
@@ -370,7 +367,10 @@ impl Harness {
             return false;
         }
         let rt = view.read(cx).rt(cx);
-        rt.provider_kind() == wanted && (is_local_draft(draft_id) || Self::in_worktree(rt.workspace_path()) == worktree)
+        let same_agent = wanted != ProviderId::Acp
+            || wanted_agent.is_some_and(|wanted| crate::providers::configured_acp_agent_id(draft_id) == Some(wanted));
+        rt.provider_kind() == wanted && same_agent
+            && (is_local_draft(draft_id) || Self::in_worktree(rt.workspace_path()) == worktree)
     }
 
     /// Reopen a live draft's view: the active one when it is already open,
