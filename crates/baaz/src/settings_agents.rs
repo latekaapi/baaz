@@ -71,7 +71,7 @@ pub(crate) fn status_text(state: &ConfiguredAgentState) -> String {
     match &state.auth {
         ConfiguredAgentAuth::Unknown => "Configured".into(),
         ConfiguredAgentAuth::Ready => "Connected".into(),
-        ConfiguredAgentAuth::SignInNeeded { command } => format!("Sign-in needed. Sign in using `{command}`, then check again."),
+        ConfiguredAgentAuth::SignInNeeded { command } => format!("Sign-in needed: run {command} to sign in, then check again"),
     }
 }
 
@@ -244,7 +244,11 @@ impl SettingsPage {
                 let checking = self.agents.busy.as_deref() == Some(id.as_str());
                 let error = self.agents.error.as_ref().filter(|(key, _)| key == &id).map(|(_, message)| message.clone());
                 let status = if checking { "Checking…".into() } else { error.unwrap_or_else(|| status_text(&state)) };
-                let status = state.version.map_or_else(|| status.clone(), |version| format!("{status} · {version}"));
+                // The version follows a short status; a sign-in line is an
+                // instruction and ends on its own words.
+                let signing_in = matches!(state.auth, ConfiguredAgentAuth::SignInNeeded { .. });
+                let status = state.version.clone().filter(|_| !signing_in)
+                    .map_or_else(|| status.clone(), |version| format!("{status} · {version}"));
                 let check = cx.listener({
                     let id = id.clone();
                     move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.agent_intent(AgentIntent::Check(id.clone()), None, cx)

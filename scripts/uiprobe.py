@@ -1222,9 +1222,9 @@ def _acp_screen(screen, steps=None, login="signed-in"):
 
 
 ENTRIES.update({
-    "settings-acp-add": _acp_screen("empty", "settings:providers;agent-add;end"),
-    "settings-acp-card": _acp_screen("ready", "settings:providers;end"),
-    "settings-acp-signin": _acp_screen("signin", "settings:providers;end"),
+    "settings-acp-add": _acp_screen("empty", "settings:providers;agent-add"),
+    "settings-acp-card": _acp_screen("ready", "settings:providers"),
+    "settings-acp-signin": _acp_screen("signin", "settings:providers"),
     "composer-provider-acp": _acp_screen("multiple", "new;provider;end"),
     "connect-acp-only": _acp_screen("ready", login="connect"),
 })
