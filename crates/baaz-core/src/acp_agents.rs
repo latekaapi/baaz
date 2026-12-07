@@ -1,6 +1,6 @@
 //! The configured ACP agents in the state database, in the person's order.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -8,7 +8,9 @@ use provider::registry::ConfiguredAgentState;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+use crate::mcp_servers::{secret_store, SecretStore};
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Agent {
     id: String,
     pub name: String,
@@ -64,8 +66,13 @@ impl Catalog {
             return Ok(());
         }
         let agents = self.agents.clone();
+        let secrets = secret_store();
         crate::db::read(self.path.clone(), move |db| {
-            let saved = read(&db.conn)?;
+            let rows = read(&db.conn)?;
+            let saved = rows.iter().map(|row| row.agent(secrets)).collect::<Vec<_>>();
+            if rows.iter().any(|row| matches!(row.env, SavedEnv::Legacy(_))) {
+                persist(&mut db.conn, &rows, &saved, &saved, secrets)?;
+            }
             *agents.write().unwrap_or_else(|error| error.into_inner()) = saved;
             Ok::<_, String>(())
         }).unwrap_or_else(|| Err("Could not open the agent configuration database.".into()))
@@ -151,11 +158,14 @@ impl Catalog {
     ) -> crate::db::Reply<Result<(), String>> {
         let agents = self.agents.clone();
         let states = self.states.clone();
+        let secrets = secret_store();
         crate::db::queued_call(self.path.clone(), move |db| {
-            let mut saved = read(&db.conn)?;
+            let rows = read(&db.conn)?;
+            let original = rows.iter().map(|row| row.agent(secrets)).collect::<Vec<_>>();
+            let mut saved = original.clone();
             change(&mut saved);
             validate(&mut saved)?;
-            write(&mut db.conn, &saved).map_err(|error| error.to_string())?;
+            persist(&mut db.conn, &rows, &original, &saved, secrets)?;
             let mut agents = agents.write().unwrap_or_else(|error| error.into_inner());
             states.lock().unwrap_or_else(|error| error.into_inner())
                 .retain(|id, (old, _)| saved.iter().any(|agent| &agent.id == id && agent.same_command(old)));
@@ -166,8 +176,8 @@ impl Catalog {
 }
 
 fn validate(agents: &mut [Agent]) -> Result<(), String> {
-    let mut names = std::collections::HashSet::new();
-    let mut ids = std::collections::HashSet::new();
+    let mut names = HashSet::new();
+    let mut ids = HashSet::new();
     for agent in agents {
         agent.name = agent.name.trim().to_owned();
         if agent.name.is_empty() {
@@ -182,7 +192,7 @@ fn validate(agents: &mut [Agent]) -> Result<(), String> {
         if agent.program.trim().is_empty() {
             return Err(format!("Give {} a command.", agent.name));
         }
-        let mut keys = std::collections::HashSet::new();
+        let mut keys = HashSet::new();
         for (name, value) in &agent.env {
             if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') || !keys.insert(name) {
                 return Err(format!("{} has an invalid or repeated environment variable name.", agent.name));
@@ -192,7 +202,107 @@ fn validate(agents: &mut [Agent]) -> Result<(), String> {
     Ok(())
 }
 
-fn read(conn: &crate::db::Connection) -> Result<Vec<Agent>, String> {
+#[derive(Serialize, Deserialize)]
+struct SavedAgent {
+    id: String,
+    name: String,
+    program: String,
+    args: Vec<String>,
+    env: SavedEnv,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedEnv {
+    References { names: Vec<String>, revision: String },
+    Legacy(Vec<(String, String)>),
+}
+
+impl SavedAgent {
+    fn with_env(agent: &Agent, env: SavedEnv) -> Self {
+        Self { id: agent.id.clone(), name: agent.name.clone(), program: agent.program.clone(), args: agent.args.clone(), env }
+    }
+
+    fn agent(&self, secrets: &dyn SecretStore) -> Agent {
+        let env = match &self.env {
+            SavedEnv::Legacy(env) => env.clone(),
+            SavedEnv::References { names, revision } => names.iter().map(|name| {
+                let account = env_account(&self.id, revision, name);
+                let value = secrets.get(&account).and_then(|value| serde_json::from_str(&value).ok()).unwrap_or_default();
+                (name.clone(), value)
+            }).collect(),
+        };
+        Agent { id: self.id.clone(), name: self.name.clone(), program: self.program.clone(), args: self.args.clone(), env }
+    }
+
+    fn accounts(&self) -> impl Iterator<Item = String> + '_ {
+        let refs = match &self.env {
+            SavedEnv::References { names, revision } => Some((names, revision)),
+            SavedEnv::Legacy(_) => None,
+        };
+        refs.into_iter().flat_map(|(names, revision)| names.iter().map(|name| env_account(&self.id, revision, name)))
+    }
+}
+
+fn env_account(agent: &str, revision: &str, name: &str) -> String {
+    format!("acp/{agent}/{revision}/env/{name}")
+}
+
+/// Give changed values new accounts before publishing their references in
+/// SQLite. Until the transaction commits, the previous row's values are
+/// still usable. The DB writer serializes migration and catalog edits.
+fn persist(
+    conn: &mut crate::db::Connection,
+    rows: &[SavedAgent],
+    original: &[Agent],
+    agents: &[Agent],
+    secrets: &dyn SecretStore,
+) -> Result<(), String> {
+    let previous: HashMap<_, _> = original.iter().zip(rows).map(|(agent, row)| (agent.id(), (agent, row))).collect();
+    let mut staged = Vec::new();
+    let result = (|| {
+        let mut updated = Vec::with_capacity(agents.len());
+        for agent in agents {
+            if let Some((old, row)) = previous.get(agent.id()) {
+                if old.env == agent.env && matches!(row.env, SavedEnv::References { .. }) {
+                    updated.push(SavedAgent::with_env(agent, row.env.clone()));
+                    continue;
+                }
+            }
+            let revision = uuid::Uuid::new_v4().to_string();
+            let mut names = Vec::with_capacity(agent.env.len());
+            for (name, value) in &agent.env {
+                let account = env_account(agent.id(), &revision, name);
+                // Encode line breaks and trailing newlines for the shared Keychain store.
+                let encoded = serde_json::to_string(value).map_err(|error| error.to_string())?;
+                let stored = secrets.set(&account, &encoded);
+                staged.push(account);
+                stored?;
+                names.push(name.clone());
+            }
+            updated.push(SavedAgent::with_env(agent, SavedEnv::References { names, revision }));
+        }
+        write(conn, &updated).map_err(|error| error.to_string())?;
+        Ok::<_, String>(updated)
+    })();
+    match result {
+        Ok(updated) => {
+            let retained: HashSet<_> = updated.iter().flat_map(SavedAgent::accounts).collect();
+            for account in rows.iter().flat_map(SavedAgent::accounts).filter(|account| !retained.contains(account)) {
+                let _ = secrets.delete(&account);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            for account in staged {
+                let _ = secrets.delete(&account);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn read(conn: &crate::db::Connection) -> Result<Vec<SavedAgent>, String> {
     let mut stmt = conn.prepare("SELECT config FROM acp_agent ORDER BY position").map_err(|error| error.to_string())?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|error| error.to_string())?;
     rows.map(|row| {
@@ -201,7 +311,7 @@ fn read(conn: &crate::db::Connection) -> Result<Vec<Agent>, String> {
     }).collect()
 }
 
-fn write(conn: &mut crate::db::Connection, agents: &[Agent]) -> rusqlite::Result<()> {
+fn write(conn: &mut crate::db::Connection, agents: &[SavedAgent]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     crate::db::exec(&tx, "DELETE FROM acp_agent", [])?;
     for (position, agent) in agents.iter().enumerate() {
@@ -251,6 +361,45 @@ mod tests {
         catalog.edit(move |agents| agents.push(agent)).wait().unwrap().unwrap();
         assert!(state.reopen().list() == [expected]);
         assert!(state.reopen().list()[0].resolve().unwrap_err().contains("/missing/test-agent"));
+    }
+
+    fn saved_config(state: &State) -> String {
+        crate::db::read(crate::db::path_in(&state.0), |db| {
+            db.conn.query_row("SELECT config FROM acp_agent", [], |row| row.get(0)).unwrap()
+        }).unwrap()
+    }
+
+    #[test]
+    fn acp_environment_values_are_saved_outside_the_database() {
+        let state = State::new();
+        let catalog = state.reopen();
+        let expected = agent("First");
+        let first = expected.clone();
+        catalog.edit(move |agents| agents.push(first)).wait().unwrap().unwrap();
+        let config = saved_config(&state);
+        assert!(config.contains("LANG"));
+        assert!(!config.contains("en_US.UTF-8"), "the database exposed an environment value");
+        assert!(state.reopen().list() == [expected]);
+    }
+
+    #[test]
+    fn acp_environment_values_migrate_on_first_load() {
+        let state = State::new();
+        let mut expected = agent("Legacy");
+        expected.env.push(("MULTILINE".into(), "first line\nsecond line\n".into()));
+        let config = serde_json::to_string(&SavedAgent::with_env(&expected, SavedEnv::Legacy(expected.env.clone()))).unwrap();
+        let id = expected.id().to_owned();
+        crate::db::call(crate::db::path_in(&state.0), move |db| {
+            crate::db::exec(&db.conn, "INSERT INTO acp_agent(id, position, config) VALUES (?1, 0, ?2)",
+                rusqlite::params![id, config]).unwrap()
+        }).unwrap();
+        assert!(state.reopen().list() == [expected.clone()]);
+        let migrated = saved_config(&state);
+        assert!(migrated.contains("LANG"));
+        assert!(!migrated.contains("en_US.UTF-8"), "the legacy environment value survived load");
+        assert!(!migrated.contains("second line"));
+        assert!(state.reopen().list() == [expected]);
+        assert_eq!(saved_config(&state), migrated, "a second load keeps the references");
     }
 
     #[test]
