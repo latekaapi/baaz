@@ -22,7 +22,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{Context, Window};
 
-use super::{RuntimeEvent, SessionHost, SessionRuntime, SessionView};
+use super::{Banner, BannerAction, RuntimeEvent, SessionHost, SessionRuntime, SessionView};
 use gpui::AppContext as _;
 use crate::providers::{ExternalApproval, ProviderId};
 use crate::wire::{ProviderCall as _, SharedProvider, WireCall as _};
@@ -489,7 +489,7 @@ impl SessionRuntime {
             return;
         }
         self.rename_opening(&session_id, cx);
-        for batch in &mut self.annotation_draft {
+        for batch in &mut self.attachments.annotation_draft {
             if let Some(path) = &mut batch.screenshot {
                 if let Some((_, to)) = pictures.iter().find(|(from, _)| from == std::path::Path::new(path)) {
                     *path = to.to_string_lossy().into_owned();
@@ -709,7 +709,7 @@ impl SessionRuntime {
                     return;
                 }
                 let effort = effort.as_deref().and_then(crate::projects::parse_effort);
-                self.set_initial_effort(self.held_effort.unwrap_or(effort), cx);
+                self.set_initial_effort(self.picks.held_effort.unwrap_or(effort), cx);
             }
             // The provider's own skills (docs/82 5.5): the `/` menu lists
             // these on this session, never another provider's.
@@ -717,7 +717,7 @@ impl SessionRuntime {
                 if session_id != self.session_id {
                     return;
                 }
-                self.provider_skills = skills
+                self.picks.provider_skills = skills
                     .into_iter()
                     .map(|skill| crate::skills::Skill {
                         id: skill.name.clone(),
@@ -892,7 +892,7 @@ impl SessionRuntime {
             // The provider's own words for the banner.
             provider::ProviderEvent::Notice { session_id, text } => {
                 if session_id == self.session_id {
-                    self.set_banner(&text, None, cx);
+                    self.set_banner(Some(Banner::plain(text)), cx);
                 }
             }
             provider::ProviderEvent::ControlNotice { session_id, kind, text } => {
@@ -906,11 +906,11 @@ impl SessionRuntime {
                         }
                     }
                     provider::ControlNoticeKind::ModelRejected => {
-                        self.set_banner(&text, None, cx);
+                        self.set_banner(Some(Banner::plain(text)), cx);
                         self.resync_model_after_rejection(cx);
                     }
                     provider::ControlNoticeKind::ModeRejected | provider::ControlNoticeKind::EffortRejected => {
-                        self.set_banner(&text, None, cx);
+                        self.set_banner(Some(Banner::plain(text)), cx);
                     }
                 }
             }
@@ -930,11 +930,8 @@ impl SessionRuntime {
             provider::ProviderEvent::ConnectionRestored => {
                 // Only the lost banner stands down: it is the one that
                 // carries Retry now.
-                if self.banner_action == Some(super::BannerAction::RetryNow) {
-                    self.banner = None;
-                    self.banner_action = None;
-                    self.child_failure = None;
-                    cx.emit(RuntimeEvent::Changed);
+                if self.banner_action() == Some(&super::BannerAction::RetryNow) {
+                    self.set_banner(None, cx);
                 }
             }
             provider::ProviderEvent::ConnectionLost { reason } => self.lose_child(&reason, None, cx),
@@ -983,7 +980,7 @@ impl SessionRuntime {
         // docs/90 5.10 (F-126): a child that died because its folder is
         // gone did not crash: the missing-folder banner says so, and holds
         // sends, instead of "stopped unexpectedly … Retry now".
-        if self.folder_newly_gone() || self.banner_action == Some(super::BannerAction::Locate) {
+        if self.folder_newly_gone() || self.banner_action() == Some(&super::BannerAction::Locate) {
             self.note_folder_gone(cx);
             return;
         }
@@ -996,19 +993,19 @@ impl SessionRuntime {
                     .map(|provider| provider.stderr_excerpt())
                     .unwrap_or_default()
             });
-            self.set_banner(&lost_banner(self.provider_kind()), Some(super::BannerAction::RetryNow), cx);
-            self.child_failure = Some(super::ChildFailure {
+            let failure = super::ChildFailure {
                 kind: crate::provider_status::FailureKind::classify(self.provider_kind(), None),
                 message: reason.to_owned(),
                 stderr_excerpt: stderr_excerpt.clone(),
-            });
+            };
+            self.set_banner(Some(Banner::child_failure(lost_banner(self.provider_kind()), failure)), cx);
             cx.emit(super::SessionEvent::ChildFailed { message: reason.to_owned(), stderr_excerpt });
             // A handoff destination that never acknowledged its pack fails
             // its run here, as a closed one did before revival.
             cx.emit(super::SessionEvent::Closed);
             return;
         }
-        self.set_banner(&lost_banner(self.provider_kind()), Some(super::BannerAction::RetryNow), cx);
+        self.set_banner(Some(Banner::new(lost_banner(self.provider_kind()), Some(super::BannerAction::RetryNow))), cx);
     }
 
     /// "Retry now" (the lost banner's, or the failure view's Retry): ask
@@ -1022,12 +1019,11 @@ impl SessionRuntime {
             cx,
             |this, result, cx| match result {
                 Ok(_) => {
-                    if this.banner_action == Some(super::BannerAction::RetryNow) {
-                        this.banner = None;
-                        this.banner_action = None;
+                    if this.banner_action() == Some(&super::BannerAction::RetryNow) {
+                        this.set_banner(None, cx);
+                    } else {
+                        cx.emit(RuntimeEvent::Changed);
                     }
-                    this.child_failure = None;
-                    cx.emit(RuntimeEvent::Changed);
                 }
                 Err(error) => {
                     this.revive_failed(&error, cx);
@@ -1053,16 +1049,11 @@ impl SessionRuntime {
 
     /// The lost lane's turn finished: it is healthy again, so a later
     /// death starts the count afresh.
-    pub(super) fn note_turn_finished_live(&mut self) {
+    pub(super) fn note_turn_finished_live(&mut self, cx: &mut Context<Self>) {
         self.lost_at = None;
-        self.child_failure = None;
-    }
-
-    /// The grown lost banner's failure, when the lane died twice.
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    pub(crate) fn child_failure(&self) -> Option<&super::ChildFailure> {
-        self.child_failure.as_ref()
+        if self.child_failure().is_some() {
+            self.set_banner(Some(Banner::new(lost_banner(self.provider_kind()), Some(BannerAction::RetryNow))), cx);
+        }
     }
 
     #[cfg(feature = "probe")]
@@ -1182,7 +1173,7 @@ impl SessionRuntime {
                 } else {
                     "This session did not start — open a new one."
                 };
-                self.set_banner(reason, None, cx);
+                self.set_banner(Some(Banner::plain(reason)), cx);
             }
             return;
         };
@@ -1266,7 +1257,7 @@ impl SessionRuntime {
             // not have been offered, so say only that it is not available.
             provider::ProviderError::Unsupported { reason, .. } => {
                 crate::baaz_log!("{} does not offer that: {reason}", self.provider_kind().label());
-                self.set_banner(&crate::providers::not_available(self.provider_kind()), None, cx);
+                self.set_banner(Some(Banner::plain(crate::providers::not_available(self.provider_kind()))), cx);
             }
             // A typed refusal says how loudly: a dialog for what concerns
             // the connection, a banner titled by the provider otherwise.
@@ -1274,7 +1265,7 @@ impl SessionRuntime {
                 provider::Severity::Dialog => {
                     cx.emit(super::SessionEvent::Dialog { title: refusal.title.clone(), detail: refusal.reason.clone() });
                 }
-                provider::Severity::Banner => self.set_banner(&refusal_banner(refusal), None, cx),
+                provider::Severity::Banner => self.set_banner(Some(Banner::plain(refusal_banner(refusal))), cx),
             },
             // A command the provider turned down at run time. Its words are
             // the adapter's, written for logs: the banner names the provider
@@ -1283,11 +1274,11 @@ impl SessionRuntime {
             provider::ProviderError::Rejected { reason } => {
                 crate::baaz_log!("{} rejected a command: {reason}", self.provider_kind().label());
                 let text = format!("{} couldn't do that.", self.provider_kind().label());
-                self.set_banner(&text, None, cx);
+                self.set_banner(Some(Banner::plain(text)), cx);
             }
             other => {
                 let text = other.to_string();
-                self.set_banner(&text, None, cx);
+                self.set_banner(Some(Banner::plain(text)), cx);
             }
         }
     }
@@ -1407,9 +1398,9 @@ impl SessionRuntime {
                     let report = self.provider_kind().descriptor().model_menu.session_model_report;
                     let model = meta.model.trim();
                     if !model.is_empty() && !model.starts_with('<')
-                        && report.is_none_or(|report| report(model, self.pending_model.as_deref()))
+                        && report.is_none_or(|report| report(model, self.picks.pending_model.as_deref()))
                     {
-                        self.history_model = Some(meta.model.clone());
+                        self.picks.history_model = Some(meta.model.clone());
                     }
                     // Only the running turn's finish stands the lane down: a
                     // late finish for an earlier turn must not clear a turn
@@ -1426,7 +1417,7 @@ impl SessionRuntime {
                         // provider that settles only failures (Claude Code,
                         // Codex) stands the row's "Failed" down here — its
                         // failure, when it was one, follows this finish.
-                        self.note_turn_finished_live();
+                        self.note_turn_finished_live(cx);
                         if !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
                             cx.emit(super::SessionEvent::ProviderTurnOutcome {
                                 session_id: self.session_id.clone(),
@@ -1893,7 +1884,7 @@ impl SessionRuntime {
     /// database.
     fn bind_sent_turn(&mut self, bubble: &str, turn: &str) {
         let mut bound = false;
-        for item in self.sent_items.iter_mut().filter(|item| item.turn_id == bubble) {
+        for item in self.attachments.sent_items.iter_mut().filter(|item| item.turn_id == bubble) {
             item.turn_id = turn.to_owned();
             bound = true;
         }
@@ -1980,8 +1971,8 @@ impl SessionRuntime {
                 let active = models.iter().find(|row| row.active).map(|row| row.id.clone());
                 this.apply_model_catalog(models, &provider, cx);
                 if let Some(active) = active {
-                    this.pending_model = Some(active.clone());
-                    for row in &mut this.models {
+                    this.picks.pending_model = Some(active.clone());
+                    for row in &mut this.picks.models {
                         row.is_active = row.model_id == active;
                     }
                 }
@@ -2456,11 +2447,11 @@ mod tests {
         vc.update(|_, cx| {
             let view = view.read(cx);
             assert_eq!(
-                view.rt(cx).banner.as_deref(),
+                view.rt(cx).banner_text(),
                 Some(lost_banner(ProviderId::Codex).as_str()),
                 "the lost connection shows the quiet lost banner"
             );
-            assert_eq!(view.rt(cx).banner_action, Some(super::super::BannerAction::RetryNow));
+            assert_eq!(view.rt(cx).banner_action(), Some(&super::super::BannerAction::RetryNow));
             assert!(view.rt(cx).external_questions.is_empty(), "the dead child's question is gone");
         });
     }
@@ -2480,16 +2471,16 @@ mod tests {
             assert!(rt.child_failure().is_some());
 
             assert!(rt.attach_pasted_text("one file too many", cx));
-            assert!(rt.banner.as_deref().unwrap().contains("the paste was not attached"));
-            let paste_action = rt.banner_action.clone();
+            assert!(rt.banner_text().unwrap().contains("the paste was not attached"));
+            let paste_action = rt.banner_action().cloned();
             let paste_failure = rt.child_failure().is_some();
 
             rt.note_folder_gone(cx);
-            assert_eq!(rt.banner_action, Some(super::super::BannerAction::Locate));
+            assert_eq!(rt.banner_action(), Some(&super::super::BannerAction::Locate));
             rt.attach_paths(vec![std::path::PathBuf::from("extra.txt")], cx);
-            assert!(rt.banner.as_deref().unwrap().contains("the rest were not attached"));
+            assert!(rt.banner_text().unwrap().contains("the rest were not attached"));
             assert_eq!(
-                (paste_action, paste_failure, rt.banner_action.clone()),
+                (paste_action, paste_failure, rt.banner_action().cloned()),
                 (None, false, None),
                 "the paste and drop limits must have no stale banner controls"
             );
@@ -2512,10 +2503,10 @@ mod tests {
             rt.run_banner_action(cx);
             std::fs::remove_dir_all(&workspace).unwrap();
             assert!(
-                rt.banner.as_deref().is_some_and(|message| message.starts_with("Could not add the note to AGENTS.md")),
+                rt.banner_text().is_some_and(|message| message.starts_with("Could not add the note to AGENTS.md")),
                 "a failed append must be visible after the button is pressed"
             );
-            assert_eq!(rt.banner_action, None);
+            assert_eq!(rt.banner_action(), None);
         }));
     }
 
@@ -2538,7 +2529,7 @@ mod tests {
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
             rt.lost_at = Some(crate::clock::now_instant());
             rt.note_child_lost("child exited", None, cx);
-            assert!(rt.child_failure.as_ref().unwrap().stderr_excerpt.is_empty());
+            assert!(rt.child_failure().unwrap().stderr_excerpt.is_empty());
         }));
         let took = start.elapsed();
         let _ = release.send(());
@@ -2710,12 +2701,12 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             assert!(view.read(cx).rt(cx).external_approvals.get("ap-revived").is_some(), "the revived ask surfaces");
-            assert_eq!(view.read(cx).rt(cx).banner_action, Some(super::super::BannerAction::RetryNow));
+            assert_eq!(view.read(cx).rt(cx).banner_action(), Some(&super::super::BannerAction::RetryNow));
         });
         // The revive restored the connection: the lost banner stands down.
         tx.unbounded_send(provider::ProviderEvent::ConnectionRestored).expect("the lane channel is open");
         vc.run_until_parked();
-        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner.is_none(), "restored takes the banner down"));
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_none(), "restored takes the banner down"));
         tx.unbounded_send(provider::ProviderEvent::ConnectionLost { reason: "child exited again".into() })
             .expect("the lane channel is open");
         vc.run_until_parked();
@@ -2748,7 +2739,7 @@ mod tests {
         vc.run_until_parked();
         assert!(!failed.get(), "a finished turn in between restarts the count");
         vc.update(|_, cx| {
-            assert_eq!(view.read(cx).rt(cx).banner_action, Some(super::super::BannerAction::RetryNow), "the quiet banner again");
+            assert_eq!(view.read(cx).rt(cx).banner_action(), Some(&super::super::BannerAction::RetryNow), "the quiet banner again");
         });
     }
 
@@ -2793,7 +2784,7 @@ mod tests {
             let view = view.read(cx);
             assert!(!view.rt(cx).busy(), "no turn reads as running after the loss");
             assert!(view.rt(cx).external_approvals.get("ap-1").is_none(), "the dead child's ask is gone");
-            assert_eq!(view.rt(cx).banner.as_deref(), Some(lost_banner(ProviderId::ClaudeCode).as_str()));
+            assert_eq!(view.rt(cx).banner_text(), Some(lost_banner(ProviderId::ClaudeCode).as_str()));
         });
         tx.unbounded_send(provider::ProviderEvent::ApprovalRequested {
             session_id: "s-1".to_owned(),
@@ -3501,7 +3492,7 @@ mod tests {
         let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).images.push(test_image());
+                view.runtime().as_mut(cx).attachments.images.push(test_image());
                 view.runtime().clone().update(cx, |rt, cx| rt.send_text("hello there".to_owned(), cx));
             });
         });
@@ -3553,7 +3544,7 @@ mod tests {
                     // what the provider itself listed.
                     let workspace = view.rt(cx).workspace.clone();
                     view.overlays.update(cx, |overlays, cx| overlays.set_skills(workspace, vec![skill()], cx));
-                    view.runtime().as_mut(cx).provider_skills = vec![skill()];
+                    view.runtime().as_mut(cx).picks.provider_skills = vec![skill()];
                     // Enter on the row.
                     view.set_draft("/walkth".to_owned(), window, cx);
                     view.on_draft_changed(cx);
@@ -3581,7 +3572,7 @@ mod tests {
         let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).provider_skills = vec![skill()];
+                view.runtime().as_mut(cx).picks.provider_skills = vec![skill()];
                 view.runtime().clone().update(cx, |rt, cx| rt.send_text("/usr/bin is where it lives".to_owned(), cx));
             });
         });
@@ -3617,7 +3608,7 @@ mod tests {
             // docs/90 11.8 (F-122): a typed `/name` steered into the turn is
             // the mention Codex runs, as a sent one is (4.11).
             vc.update(|_, cx| view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).provider_skills = vec![crate::skills::Skill { id: "walkthrough".into(), name: "walkthrough".into(), description: Some("Walk through an app".into()), ..Default::default() }];
+                view.runtime().as_mut(cx).picks.provider_skills = vec![crate::skills::Skill { id: "walkthrough".into(), name: "walkthrough".into(), description: Some("Walk through an app".into()), ..Default::default() }];
                 view.runtime().clone().update(cx, |rt, cx| rt.send_text("/walkthrough the app".to_owned(), cx));
             }));
             vc.run_until_parked();
@@ -3753,10 +3744,10 @@ mod tests {
         // F-193: a comment on lines goes with a steer too, and needs no words.
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| {
             let location = crate::session::QuoteLocation { path: "calc.py".into(), first: 2, last: 2, side: crate::session::QuoteSide::File };
-            rt.quotes = vec![crate::session::QuoteDraft { id: "q".into(), text: "return b / a".into(), source: None, code: Some(("python".into(), 1)), span: None, location: Some(location), note: Some("Swap them.".into()) }];
+            rt.attachments.quotes = vec![crate::session::QuoteDraft { id: "q".into(), text: "return b / a".into(), source: None, code: Some(("python".into(), 1)), span: None, location: Some(location), note: Some("Swap them.".into()) }];
             assert!(rt.carries_a_message());
             rt.steer_text(String::new(), cx);
-            assert!(rt.quotes.is_empty(), "the quote left with it");
+            assert!(rt.attachments.quotes.is_empty(), "the quote left with it");
         })));
         vc.run_until_parked();
         match handle.commands_of("steer-input").last() {
@@ -3862,7 +3853,7 @@ mod tests {
         vc.update(|_, cx| {
             let view = view.read(cx);
             assert!(!view.rt(cx).busy(), "the turn ended");
-            assert!(view.rt(cx).banner.is_none(), "no refusal banner: {:?}", view.rt(cx).banner);
+            assert!(view.rt(cx).banner_text().is_none(), "no refusal banner: {:?}", view.rt(cx).banner_text());
         });
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("next".to_owned(), cx))));
         vc.run_until_parked();
@@ -4085,7 +4076,7 @@ mod tests {
         vc.update(|window, cx| view.update(cx, |v, cx| v.choose(1, window, cx))).unwrap();
         vc.run_until_parked();
         vc.update(|_, cx| {
-            assert_eq!(view.read(cx).rt(cx).banner.as_deref(), Some("That choice is no longer offered for this command."));
+            assert_eq!(view.read(cx).rt(cx).banner_text(), Some("That choice is no longer offered for this command."));
         });
         vc.update(|window, cx| view.update(cx, |v, cx| v.choose(2, window, cx))).unwrap();
         vc.run_until_parked();
@@ -4103,7 +4094,7 @@ mod tests {
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
             rt.read_only = true;
             rt.set_model("test-model", cx);
-            assert_eq!(rt.pending_model.as_deref(), Some("test-model"));
+            assert_eq!(rt.picks.pending_model.as_deref(), Some("test-model"));
             // Keep the recording adapter attached to detect any queued send.
             rt.answer_external("ap-1", true, cx);
         }));
@@ -4506,7 +4497,7 @@ mod tests {
             let sent = handle.question_commands();
             assert_eq!(sent.len(), 1, "one answer leaves the lane, drew {sent:?}");
             assert!(matches!(sent[0], provider::Command::AnswerQuestion { .. }), "drew {sent:?}");
-            assert!(view.rt(cx).banner.is_none(), "an attempted lane does not banner, drew {:?}", view.rt(cx).banner);
+            assert!(view.rt(cx).banner_text().is_none(), "an attempted lane does not banner, drew {:?}", view.rt(cx).banner_text());
         });
     }
 
@@ -4523,7 +4514,7 @@ mod tests {
             vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.run_user_shell("echo hi".to_owned(), cx))));
             vc.run_until_parked();
             assert!(handle.commands_of("run-shell").is_empty(), "{provider}: nothing leaves the lane");
-            let banner = vc.update(|_, cx| view.read(cx).rt(cx).banner.clone());
+            let banner = vc.update(|_, cx| view.read(cx).rt(cx).banner_text().map(str::to_owned));
             assert_eq!(banner, Some(format!("Not available in {label}.")), "{provider}");
         }
     }
@@ -4541,7 +4532,7 @@ mod tests {
                 view.runtime().clone().update(cx, |rt, cx| rt.report_provider_error(&error, cx));
             })
         });
-        let banner = vc.update(|_, cx| view.read(cx).rt(cx).banner.clone()).unwrap_or_default();
+        let banner = vc.update(|_, cx| view.read(cx).rt(cx).banner_text().map(str::to_owned)).unwrap_or_default();
         assert_eq!(banner, "Codex couldn't do that.");
         assert!(!banner.contains("provider refused the command"));
     }
@@ -4626,14 +4617,14 @@ mod tests {
         // so the seam refuses before any adapter code runs.
         let (view, _tx) = open_lane_view(vc, "s-1");
         vc.run_until_parked();
-        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner.is_none(), "the ListPending pull stays quiet"));
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_none(), "the ListPending pull stays quiet"));
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.run_user_shell("echo hi".to_owned(), cx))));
         vc.run_until_parked();
         vc.update(|_, cx| {
             assert!(
-                view.read(cx).rt(cx).banner.as_deref().is_some_and(|banner| banner == "Not available in Codex."),
+                view.read(cx).rt(cx).banner_text().is_some_and(|banner| banner == "Not available in Codex."),
                 "the refusal names the provider in plain words, drew {:?}",
-                view.read(cx).rt(cx).banner
+                view.read(cx).rt(cx).banner_text()
             );
         });
     }
@@ -4666,7 +4657,7 @@ mod tests {
         let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
         vc.update(|_, cx| {
             let view = view.read(cx);
-            let ids: Vec<&str> = view.rt(cx).models.iter().map(|m| m.model_id.as_str()).collect();
+            let ids: Vec<&str> = view.rt(cx).picks.models.iter().map(|m| m.model_id.as_str()).collect();
             assert_eq!(ids, ["gx-1", "gx-2"], "the menu lists what the child returned");
             assert_eq!(view.rt(cx).model().as_ref(), "GX One", "the chip reads the active row's human name");
             assert!(!view.rt(cx).model().as_ref().contains("codex"), "never the provider id");
@@ -4689,7 +4680,7 @@ mod tests {
         vc.update(|_, cx| {
             assert_eq!(view.read(cx).rt(cx).model().as_ref(), "GX Two", "the chip follows the pick");
             assert!(
-                view.read(cx).rt(cx).pending_model.as_deref() == Some("gx-2"),
+                view.read(cx).rt(cx).picks.pending_model.as_deref() == Some("gx-2"),
                 "recorded in pending_model until confirmed"
             );
         });
@@ -4733,7 +4724,7 @@ mod tests {
             let view = view.read(cx);
             assert_eq!(view.rt(cx).model().as_ref(), "Default (recommended)");
             let selected = view.menu_selected(cx).expect("open");
-            assert_eq!(view.rt(cx).models.get(selected).map(|m| m.model_id.as_str()), Some("default"));
+            assert_eq!(view.rt(cx).picks.models.get(selected).map(|m| m.model_id.as_str()), Some("default"));
         });
     }
 
@@ -4862,7 +4853,7 @@ mod tests {
             assert_eq!((rt.mode_label(), rt.banner_text()), ("Ask", None), "the words are no longer true; the mode stays");
         });
         // An error is still answered by the next send.
-        on(vc, &|rt, cx| rt.plain_banner("boom".to_owned(), cx));
+        on(vc, &|rt, cx| rt.set_banner(Some(Banner::plain("boom")), cx));
         on(vc, &|rt, cx| rt.submit_on_provider("again".to_owned(), cx));
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None));
     }
@@ -4949,16 +4940,16 @@ mod tests {
         vc.run_until_parked();
         // The background `ListModels` pull stays quiet: the reason row
         // explains the catalog, never a banner.
-        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner.is_none(), "the catalog pull stays quiet"));
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_none(), "the catalog pull stays quiet"));
         vc.update(|_, cx| view.update(cx, |view, cx| view.pick_model("gx-9", cx)));
         vc.run_until_parked();
         vc.update(|_, cx| {
             let view = view.read(cx);
-            assert!(view.rt(cx).pending_model.is_none(), "the unlanded pick is dropped");
+            assert!(view.rt(cx).picks.pending_model.is_none(), "the unlanded pick is dropped");
             assert!(
-                view.rt(cx).banner.as_deref().is_some_and(|banner| banner == "Not available in Codex."),
+                view.rt(cx).banner_text().is_some_and(|banner| banner == "Not available in Codex."),
                 "the refusal names the provider in plain words, drew {:?}",
-                view.rt(cx).banner
+                view.rt(cx).banner_text()
             );
         });
     }
@@ -5089,7 +5080,7 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             assert_eq!(
-                view.read(cx).rt(cx).pending_model.as_deref(),
+                view.read(cx).rt(cx).picks.pending_model.as_deref(),
                 Some("opus-x"),
                 "the optimistic pick records"
             );
@@ -5109,20 +5100,20 @@ mod tests {
             let view = view.read(cx);
             assert!(view.rt(cx).session().expect("session").turns.is_empty());
             assert!(
-                view.rt(cx).banner.as_deref().is_some_and(|banner| banner.contains("Model 'opus-x' not found")),
+                view.rt(cx).banner_text().is_some_and(|banner| banner.contains("Model 'opus-x' not found")),
                 "the CLI reason reaches the banner, drew {:?}",
-                view.rt(cx).banner
+                view.rt(cx).banner_text()
             );
             assert_eq!(
-                view.rt(cx).pending_model.as_deref(),
+                view.rt(cx).picks.pending_model.as_deref(),
                 Some("sonnet"),
                 "the chip resyncs to the model in effect, drew {:?}",
-                view.rt(cx).pending_model
+                view.rt(cx).picks.pending_model
             );
             assert!(
-                view.rt(cx).models.iter().filter(|row| row.is_active).all(|row| row.model_id == "sonnet"),
+                view.rt(cx).picks.models.iter().filter(|row| row.is_active).all(|row| row.model_id == "sonnet"),
                 "one checked row, the effective model: {:?}",
-                view.rt(cx).models.iter().map(|row| (&row.model_id, row.is_active)).collect::<Vec<_>>()
+                view.rt(cx).picks.models.iter().map(|row| (&row.model_id, row.is_active)).collect::<Vec<_>>()
             );
         });
     }
@@ -5153,12 +5144,12 @@ mod tests {
             let view = view.read(cx);
             assert!(view.rt(cx).session().expect("session").turns.is_empty());
             assert!(
-                view.rt(cx).banner.as_deref().is_some_and(|banner| banner.contains("unsupported effort: high")),
+                view.rt(cx).banner_text().is_some_and(|banner| banner.contains("unsupported effort: high")),
                 "the CLI reason reaches the banner, drew {:?}",
-                view.rt(cx).banner
+                view.rt(cx).banner_text()
             );
             assert_eq!(
-                view.rt(cx).effort,
+                view.rt(cx).picks.effort,
                 Some(aui_protocol::ReasoningEffort::High),
                 "the chip keeps the pick for the next submit to retry"
             );
@@ -5385,7 +5376,7 @@ mod tests {
         let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).pending_model = Some("opus".to_owned());
+                view.runtime().as_mut(cx).picks.pending_model = Some("opus".to_owned());
             });
         });
         vc.update(|_, _| {
@@ -5416,9 +5407,9 @@ mod tests {
             let view = view.read(cx);
             assert_eq!(view.rt(cx).model().as_ref(), "Opus", "the chip still reads the pick");
             assert!(
-                view.rt(cx).history_model.is_none(),
+                view.rt(cx).picks.history_model.is_none(),
                 "history keeps nothing of the sub-call, drew {:?}",
-                view.rt(cx).history_model
+                view.rt(cx).picks.history_model
             );
         });
     }
@@ -5438,7 +5429,7 @@ mod tests {
         let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).pending_model = Some("opus".to_owned());
+                view.runtime().as_mut(cx).picks.pending_model = Some("opus".to_owned());
             });
         });
         vc.update(|_, _| {
@@ -5468,10 +5459,10 @@ mod tests {
         vc.update(|_, cx| {
             let view = view.read(cx);
             assert_eq!(
-                view.rt(cx).history_model.as_deref(),
+                view.rt(cx).picks.history_model.as_deref(),
                 Some("claude-sonnet-4-5-20250822"),
                 "a fallback report updates history, drew {:?}",
-                view.rt(cx).history_model
+                view.rt(cx).picks.history_model
             );
             assert_eq!(
                 view.rt(cx).model().as_ref(),
@@ -5494,7 +5485,7 @@ mod tests {
         let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).pending_model = Some("haiku".to_owned());
+                view.runtime().as_mut(cx).picks.pending_model = Some("haiku".to_owned());
             });
         });
         vc.update(|_, _| {
@@ -5524,10 +5515,10 @@ mod tests {
         vc.update(|_, cx| {
             let view = view.read(cx);
             assert_eq!(
-                view.rt(cx).history_model.as_deref(),
+                view.rt(cx).picks.history_model.as_deref(),
                 Some("claude-haiku-4-5-20251001"),
                 "a Haiku pick's Haiku report is its own, drew {:?}",
-                view.rt(cx).history_model
+                view.rt(cx).picks.history_model
             );
             assert_eq!(view.rt(cx).model().as_ref(), "Haiku", "the chip reads the Haiku pick");
         });
@@ -5611,9 +5602,9 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             assert!(
-                view.read(cx).rt(cx).banner.as_deref().is_some_and(|banner| !banner.is_empty()),
+                view.read(cx).rt(cx).banner_text().is_some_and(|banner| !banner.is_empty()),
                 "the refusal's reason reaches the banner, drew {:?}",
-                view.read(cx).rt(cx).banner
+                view.read(cx).rt(cx).banner_text()
             );
         });
     }
@@ -5871,7 +5862,7 @@ mod tests {
         billing::report(id, Some(BillingMode::Subscription));
         let long = provider::facts::ContextReading::measured(412_000, Some(1_000_000));
         let rt = vc.update(|_, cx| view.read(cx).runtime().clone());
-        vc.update(|_, cx| rt.update(cx, |rt, _| rt.fake_context = Some(long.clone())));
+        vc.update(|_, cx| rt.update(cx, |rt, _| rt.probe.fake_context = Some(long.clone())));
         let compacts = || handle.received().into_iter().filter_map(|command| match command {
             provider::Command::CompactSession { focus, .. } => Some(focus),
             _ => None,
@@ -6185,7 +6176,7 @@ mod tests {
             .expect("lane open");
         vc.run_until_parked();
         vc.update(|_, cx| {
-            assert_eq!(crate::overlays::effort_label(view.read(cx).rt(cx).effort), "High");
+            assert_eq!(crate::overlays::effort_label(view.read(cx).rt(cx).picks.effort), "High");
         });
     }
 
@@ -6244,9 +6235,9 @@ mod tests {
             let view = view.read(cx);
             assert!(!view.rt(cx).plan_mode(), "the refused switch stands the pill back down");
             assert!(
-                view.rt(cx).banner.as_deref().is_some_and(|banner| banner == "Not available in Muse."),
+                view.rt(cx).banner_text().is_some_and(|banner| banner == "Not available in Muse."),
                 "the refusal names the provider in plain words, drew {:?}",
-                view.rt(cx).banner
+                view.rt(cx).banner_text()
             );
         });
     }
@@ -6567,7 +6558,7 @@ mod tests {
                 let provider = view.read(cx).rt(cx).provider_id.clone();
                 view.read(cx).runtime().clone().update(cx, |rt, cx| rt.apply_model_catalog(rows.clone(), &provider, cx));
                 let rt = view.read(cx).rt(cx);
-                let checked = rt.model_menu_checked().map(|row| rt.models[row].model_id.clone());
+                let checked = rt.model_menu_checked().map(|row| rt.picks.models[row].model_id.clone());
                 (before, rt.model().to_string(), checked, rt.model_id())
             })
         };
@@ -6607,7 +6598,7 @@ mod tests {
         };
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).models = vec![row("gx-1", false), row("gx-2", true)];
+                view.runtime().as_mut(cx).picks.models = vec![row("gx-1", false), row("gx-2", true)];
             });
         });
         vc.update(|_, cx| {
@@ -6619,7 +6610,7 @@ mod tests {
         });
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).history_model = Some("gx-1".to_owned());
+                view.runtime().as_mut(cx).picks.history_model = Some("gx-1".to_owned());
             });
         });
         vc.update(|_, cx| {
@@ -6878,8 +6869,8 @@ mod tests {
         crate::db::run_ordered(move || { let _ = held.recv(); });
         let sent = vc.update(|window, cx| view.update(cx, |view, cx| {
             view.runtime().update(cx, |rt, _| {
-                rt.images.push(test_image());
-                rt.files = vec![crate::attachments::pasted_text("file-1", &paste)];
+                rt.attachments.images.push(test_image());
+                rt.attachments.files = vec![crate::attachments::pasted_text("file-1", &paste)];
             });
             view.set_draft("look at this".into(), window, cx);
             view.send(window, cx);
@@ -6913,7 +6904,7 @@ mod tests {
         std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
         std::fs::write(folder, "the folder cannot be created").unwrap();
         vc.update(|window, cx| view.update(cx, |view, cx| {
-            view.runtime().update(cx, |rt, _| rt.images.push(test_image()));
+            view.runtime().update(cx, |rt, _| rt.attachments.images.push(test_image()));
             view.set_draft("photo".into(), window, cx);
             view.send(window, cx);
         }));
@@ -6932,7 +6923,7 @@ mod tests {
         let (adapter, _handle) = RecordingProvider::new();
         let (view, _tx) = open_recording_view(vc, "forget-photo", "codex", adapter);
         vc.update(|window, cx| view.update(cx, |view, cx| {
-            view.runtime().update(cx, |rt, _| rt.images.push(test_image()));
+            view.runtime().update(cx, |rt, _| rt.attachments.images.push(test_image()));
             view.set_draft("photo".into(), window, cx);
             view.send(window, cx);
         }));
@@ -6989,7 +6980,7 @@ mod tests {
         rt.update(cx, |rt, cx| {
             let provider = Arc::new(provider::ProviderConnection::new(provider::Provider::new(adapter)));
             rt.attach_provider(new.into(), provider, rx, &pictures, cx);
-            let path = rt.annotation_draft.first().unwrap().screenshot.as_ref().unwrap();
+            let path = rt.attachments.annotation_draft.first().unwrap().screenshot.as_ref().unwrap();
             assert_eq!(std::fs::read(path).ok().as_deref(), Some(b"screenshot".as_slice()));
         });
         restore_state(state);
@@ -7047,9 +7038,9 @@ mod tests {
         let annotations = crate::sent::SentAnnotations { address: "example.test/article".into(), ..Default::default() };
         vc.update(|window, cx| view.update(cx, |view, cx| {
             view.runtime().update(cx, |rt, cx| {
-                rt.images.push(test_image());
-                rt.files = files.clone();
-                rt.quotes.push(quote.clone());
+                rt.attachments.images.push(test_image());
+                rt.attachments.files = files.clone();
+                rt.attachments.quotes.push(quote.clone());
                 rt.set_annotation_draft(annotations.clone(), cx);
             });
             view.set_draft("please review".into(), window, cx);
@@ -7061,14 +7052,14 @@ mod tests {
             let _ = view.render_composer_band(window, cx);
             assert_eq!(view.draft_text(cx), "please review");
             let rt = view.rt(cx);
-            assert!(rt.sent_items.is_empty(), "a refused send has no sent attachment record");
+            assert!(rt.attachments.sent_items.is_empty(), "a refused send has no sent attachment record");
             assert!(crate::sent::load("codex", "s-refused").is_empty(), "the refused send is absent after a reload");
             assert_eq!(std::fs::read_dir(crate::sent::folder("s-refused")).unwrap().count(), 0, "refused pictures and pastes were released");
-            assert_eq!(rt.images.len(), 1, "the refused picture is back in the composer");
-            assert_eq!(rt.images[0].base64_data, test_image().base64_data);
-            assert_eq!(rt.files, files);
-            assert_eq!(rt.quotes, [quote]);
-            assert_eq!(rt.annotation_draft.as_slice(), &[annotations]);
+            assert_eq!(rt.attachments.images.len(), 1, "the refused picture is back in the composer");
+            assert_eq!(rt.attachments.images[0].base64_data, test_image().base64_data);
+            assert_eq!(rt.attachments.files, files);
+            assert_eq!(rt.attachments.quotes, [quote]);
+            assert_eq!(rt.attachments.annotation_draft.as_slice(), &[annotations]);
             handle.inner.state.lock().unwrap().submit_error = None;
             view.runtime().update(cx, |rt, cx| rt.run_banner_action(cx));
         }));
@@ -7093,21 +7084,21 @@ mod tests {
         let (adapter, handle) = RecordingProvider::failing_submit();
         let (view, _tx) = open_recording_view(vc, "s-comment", "codex", adapter);
         vc.update(|window, cx| view.update(cx, |v, cx| {
-            v.runtime().as_mut(cx).quotes.push(crate::session::QuoteDraft {
+            v.runtime().as_mut(cx).attachments.quotes.push(crate::session::QuoteDraft {
                 id: "quote-1".into(), text: "a line".into(), source: None, code: None, span: None,
                 location: None, note: Some("  keep this comment  ".into()),
             });
             v.send(window, cx);
             v.set_draft("another thought".into(), window, cx);
-            v.runtime().as_mut(cx).files.push(crate::attachments::pasted_text("file-1", "another attachment"));
+            v.runtime().as_mut(cx).attachments.files.push(crate::attachments::pasted_text("file-1", "another attachment"));
         }));
         vc.run_until_parked();
         assert_eq!(handle.commands_of("submit-input").len(), 1);
         vc.update(|window, cx| view.update(cx, |v, cx| {
             let _ = v.render_composer_band(window, cx);
             assert_eq!(v.draft_text(cx), "another thought");
-            assert_eq!(v.rt(cx).files[0].text, "another attachment");
-            assert_eq!(v.rt(cx).quotes.first().and_then(|q| q.note.as_deref()), Some("  keep this comment  "));
+            assert_eq!(v.rt(cx).attachments.files[0].text, "another attachment");
+            assert_eq!(v.rt(cx).attachments.quotes.first().and_then(|q| q.note.as_deref()), Some("  keep this comment  "));
         }));
         baaz_core::db::flush();
         restore_state(state);
@@ -7158,7 +7149,7 @@ mod tests {
         assert!(user_turns(&view, vc).is_empty(), "the refused submit folds no bubble");
         vc.update(|_, cx| {
             assert!(!view.read(cx).rt(cx).busy(), "the refused submit idles the view");
-            assert!(view.read(cx).rt(cx).banner.is_some(), "the refusal banners its reason");
+            assert!(view.read(cx).rt(cx).banner_text().is_some(), "the refusal banners its reason");
         });
     }
 
@@ -7189,13 +7180,13 @@ mod tests {
         let (adapter, handle) = RecordingProvider::new();
         let (view, _tx) = open_recording_view(vc, "s-paste-no-db", "codex", adapter);
         vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, cx| {
-            rt.files.push(crate::attachments::pasted_text("paste", "a folded paste"));
+            rt.attachments.files.push(crate::attachments::pasted_text("paste", "a folded paste"));
             rt.send_text("see below".into(), cx);
         }));
         vc.run_until_parked();
         assert_eq!(submitted_texts(&handle).len(), 1);
         vc.update(|_, cx| {
-            let item = &view.read(cx).rt(cx).sent_items[0];
+            let item = &view.read(cx).rt(cx).attachments.sent_items[0];
             let path = item.attachments[0].path.as_ref().expect("the sent paste keeps its path");
             assert_eq!(std::fs::read_to_string(path).unwrap(), "a folded paste");
         });
@@ -7246,7 +7237,7 @@ mod tests {
         let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
         let release = vc.update(|_, cx| runtime.update(cx, |rt, cx| {
             let release = hold_memory_baseline(rt, cx);
-            rt.files.push(crate::attachments::pasted_text("paste", "a folded paste"));
+            rt.attachments.files.push(crate::attachments::pasted_text("paste", "a folded paste"));
             rt.send_text("held prompt".into(), cx);
             rt.interrupt(cx);
             release
@@ -7258,8 +7249,8 @@ mod tests {
         vc.update(|_, cx| {
             let rt = runtime.read(cx);
             assert_eq!(rt.pending_prompt.as_deref(), Some("held prompt"));
-            assert_eq!(rt.files[0].text, "a folded paste");
-            assert!(rt.sent_items.is_empty());
+            assert_eq!(rt.attachments.files[0].text, "a folded paste");
+            assert!(rt.attachments.sent_items.is_empty());
         });
         crate::db::flush();
         restore_state(state);
@@ -7531,7 +7522,7 @@ mod tests {
             vc.update(|_, cx| {
                 view.update(cx, |view, cx| {
                     view.runtime().clone().update(cx, |rt, cx| {
-                        rt.files.push(crate::attachments::AttachedFile {
+                        rt.attachments.files.push(crate::attachments::AttachedFile {
                             id: name.to_owned(),
                             name: name.to_owned(),
                             size_bytes: 1,
@@ -7566,7 +7557,7 @@ mod tests {
             items.iter().map(|item| (item.turn_id.clone(), item.attachments[0].name.clone())).collect()
         };
         let want = vec![("u-1".to_owned(), "one.txt".to_owned()), ("u-2".to_owned(), "two.txt".to_owned())];
-        vc.update(|_, cx| assert_eq!(keyed(&view.read(cx).rt(cx).sent_items), want, "in memory"));
+        vc.update(|_, cx| assert_eq!(keyed(&view.read(cx).rt(cx).attachments.sent_items), want, "in memory"));
         crate::db::flush();
         assert_eq!(keyed(&crate::sent::load("codex", session)), want, "and in baaz.db");
         let turns: Vec<std::rc::Rc<aui_protocol::Turn>> = vc.update(|_, cx| {
@@ -8436,7 +8427,7 @@ mod tests {
             vc.update(|_, cx| {
                 let view = view.read(cx);
                 assert_eq!(view.draft_text(cx), "", "{provider_id}: the sent words leave the composer");
-                assert!(view.rt(cx).banner.is_none(), "{provider_id}: no refusal banner, drew {:?}", view.rt(cx).banner);
+                assert!(view.rt(cx).banner_text().is_none(), "{provider_id}: no refusal banner, drew {:?}", view.rt(cx).banner_text());
                 assert!(!view.card_has_keys(cx), "{provider_id}: a settled card holds no keys");
             });
             drop(sandbox);
@@ -8544,7 +8535,7 @@ mod tests {
             let view = view.read(cx);
             assert!(view.rt(cx).external_approvals.get("ap-1").is_none(), "the parked tap is gone");
             assert!(!view.card_has_keys(cx), "the dropped card holds no keys");
-            assert!(view.rt(cx).banner.is_none(), "no refusal banner, drew {:?}", view.rt(cx).banner);
+            assert!(view.rt(cx).banner_text().is_none(), "no refusal banner, drew {:?}", view.rt(cx).banner_text());
         });
         vc.simulate_input("after");
         vc.simulate_keystrokes("enter");
@@ -8653,8 +8644,8 @@ mod tests {
         let goal_words = "Keep going until the queue is empty.";
         vc.update(|_, cx| {
             view.read(cx).runtime().clone().update(cx, |rt, cx| {
-                rt.files = vec![baaz_core::attachments::pasted_text("p-1", goal_words)];
-                rt.quotes = vec![crate::session::QuoteDraft { id: "q".into(), text: goal_words.into(), source: None, code: None, span: None, location: None, note: None }];
+                rt.attachments.files = vec![baaz_core::attachments::pasted_text("p-1", goal_words)];
+                rt.attachments.quotes = vec![crate::session::QuoteDraft { id: "q".into(), text: goal_words.into(), source: None, code: None, span: None, location: None, note: None }];
                 rt.send_text("What does this say?".to_owned(), cx);
             })
         });
@@ -8687,7 +8678,7 @@ mod tests {
         let brief = "Build habit packs for Tally\nEach pack is a list of habits";
         vc.update(|_, cx| {
             view.read(cx).runtime().clone().update(cx, |rt, cx| {
-                rt.files = vec![baaz_core::attachments::pasted_text("p-1", brief)];
+                rt.attachments.files = vec![baaz_core::attachments::pasted_text("p-1", brief)];
                 rt.send_text(String::new(), cx);
             })
         });

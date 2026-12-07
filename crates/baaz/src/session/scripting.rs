@@ -53,7 +53,7 @@ impl SessionRuntime {
         // Only a send handed to the provider folds its optimistic bubble;
         // every hold in `submit` returns before that, restoring the words.
         if self.pending_optimistic.len() <= before {
-            return Err(self.banner.clone().unwrap_or_else(|| "the send was held back".into()));
+            return Err(self.banner_text().map(str::to_owned).unwrap_or_else(|| "the send was held back".into()));
         }
         match lane {
             Some(reason) => Err(reason),
@@ -183,7 +183,7 @@ impl SessionRuntime {
         if self.billing_hold.is_some() {
             Ok(())
         } else {
-            Err(format!("send-held: not held by billing ({})", self.banner.clone().unwrap_or_else(|| "it left".into())))
+            Err(format!("send-held: not held by billing ({})", self.banner_text().map(str::to_owned).unwrap_or_else(|| "it left".into())))
         }
     }
 }
@@ -195,8 +195,8 @@ impl SessionView {
     pub(crate) fn step_send_anyway(&mut self, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
         let held = self.runtime.read(cx).pending_prompt.is_some()
             || !self.draft_is_empty(cx)
-            || !self.runtime.read(cx).images.is_empty()
-            || !self.runtime.read(cx).files.is_empty();
+            || !self.runtime.read(cx).attachments.images.is_empty()
+            || !self.runtime.read(cx).attachments.files.is_empty();
         if !held {
             return Err("nothing held back to send".into());
         }
@@ -257,8 +257,8 @@ impl SessionRuntime {
             return Err(crate::providers::gate(self.provider_kind(), provider::Capability::SessionConfig)
                 .unwrap_or_else(|| "model switching is not available on this provider".into()));
         }
-        if !self.models.is_empty() && !self.models.iter().any(|row| row.model_id == model) {
-            let known: Vec<&str> = self.models.iter().map(|row| row.model_id.as_str()).collect();
+        if !self.picks.models.is_empty() && !self.picks.models.iter().any(|row| row.model_id == model) {
+            let known: Vec<&str> = self.picks.models.iter().map(|row| row.model_id.as_str()).collect();
             return Err(format!("the session does not offer model `{model}`; it offers {}", known.join(", ")));
         }
         self.set_model(model, cx);
@@ -297,16 +297,16 @@ impl SessionRuntime {
         if !std::path::Path::new(path).exists() {
             return Err(format!("no file at `{path}`"));
         }
-        let (images, files, failed) = (self.images.len(), self.files.len(), self.failed_chips.len());
+        let (images, files, failed) = (self.attachments.images.len(), self.attachments.files.len(), self.attachments.failed_chips.len());
         self.attach_paths(vec![path.into()], cx);
-        if self.images.len() > images || self.files.len() > files {
+        if self.attachments.images.len() > images || self.attachments.files.len() > files {
             return Ok(());
         }
-        if self.failed_chips.len() > failed {
-            let reason = self.failed_chips.last().map(|(_, _, reason)| reason.to_string()).unwrap_or_default();
+        if self.attachments.failed_chips.len() > failed {
+            let reason = self.attachments.failed_chips.last().map(|(_, _, reason)| reason.to_string()).unwrap_or_default();
             return Err(format!("`{path}` could not be attached: {reason}"));
         }
-        Err(self.banner.clone().unwrap_or_else(|| format!("`{path}` was not attached")))
+        Err(self.banner_text().map(str::to_owned).unwrap_or_else(|| format!("`{path}` was not attached")))
     }
 
     /// `shell:<command>`: run `command` out of turn (`session/userShell`).
@@ -420,13 +420,13 @@ impl SessionRuntime {
             default_reasoning_effort: Some("medium".to_owned()),
             effort_notes: Vec::new(),
         };
-        self.models = vec![
+        self.picks.models = vec![
             row("muse-wonder-1.0", "Muse Wonder 1.0", true, false),
             row("muse-spark-1.3", "Muse Spark 1.3", false, false),
             row("muse-spark-1.2", "Muse Spark 1.2", false, true),
         ];
-        self.models_error = None;
-        self.models_fixture = true;
+        self.picks.models_error = None;
+        self.probe.models_fixture = true;
         cx.emit(RuntimeEvent::MenusStale);
         Ok(())
     }
@@ -455,8 +455,8 @@ impl SessionRuntime {
             effort_notes: Vec::new(),
             unavailable_modes: Vec::new(),
         };
-        self.history_model = Some("gpt-6.2-sol".to_owned());
-        self.models_fixture = true;
+        self.picks.history_model = Some("gpt-6.2-sol".to_owned());
+        self.probe.models_fixture = true;
         self.apply_model_catalog(vec![row("gpt-6.1-sol", "GPT-6.1-Sol", true), row("gpt-6.1-astra", "GPT-6.1-Astra", false)], "openai", cx);
         if self.unlisted_model_note().is_none() {
             return Err("the fixture catalog folded without a note".into());
@@ -487,10 +487,10 @@ impl SessionRuntime {
     /// not parse fails and changes nothing.
     pub(crate) fn step_context(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
         if rest.trim().is_empty() {
-            self.fake_context = None;
+            self.probe.fake_context = None;
         } else {
             let reading = parse_context(rest.trim()).ok_or_else(|| format!("`{rest}` is not <used>/<window>/<level>"))?;
-            self.fake_context = Some(reading);
+            self.probe.fake_context = Some(reading);
         }
         cx.emit(RuntimeEvent::Changed);
         Ok(())

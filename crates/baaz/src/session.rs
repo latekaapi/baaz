@@ -217,6 +217,8 @@ const SKILL_ROWS: usize = 8;
 mod acp_tests;
 mod approvals;
 mod auto_compact;
+mod banner;
+use banner::Banner;
 mod checkpoints;
 mod clocks;
 mod commands;
@@ -249,6 +251,10 @@ pub struct ForkOrigin {
 }
 mod composer;
 mod events;
+mod outgoing_attachments;
+mod picks;
+#[cfg(feature = "probe")]
+mod probe_state;
 pub(crate) mod goals;
 pub(crate) mod find;
 mod handoff;
@@ -1836,49 +1842,7 @@ impl SessionRuntime {
     /// known at all does it fall back to the provider id, exactly as it
     /// always did.
     pub(crate) fn model_id(&self) -> String {
-        if let Some(pending) = self.pending_model.as_deref() {
-            return pending.to_owned();
-        }
-        if let Some(id) = self.store.side().model.as_ref().map(|m| m.id.clone()) {
-            return id;
-        }
-        if let Some(id) = self.session().map(|s| s.model.clone()).filter(|m| !m.is_empty()) {
-            return id;
-        }
-        if self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel) {
-            // A reopened muse session's fold names no model, but its
-            // `model/list` catalog still flags the effective row — and the
-            // session's own past still outranks the catalog's default.
-            if let Some(id) =
-                self.models.iter().find(|m| m.is_active).map(|m| m.model_id.clone())
-            {
-                return id;
-            }
-            if let Some(model) = self.history_model.clone() {
-                return model;
-            }
-            if let Some(id) =
-                self.models.iter().find(|m| m.is_default).map(|m| m.model_id.clone())
-            {
-                return id;
-            }
-            return self.provider_id.clone();
-        }
-        if let Some(id) = self.models.iter().find(|m| m.is_active).map(|m| m.model_id.clone()) {
-            return id;
-        }
-        // The session's own past wins over any generic default: a
-        // reopened session names the model its history ran on.
-        if let Some(model) = self.history_model.clone() {
-            return model;
-        }
-        self.catalog_default_id().unwrap_or_default()
-    }
-
-    /// The catalog's default row (V1): a fresh session whose catalog names
-    /// no active row yet still chips a model.
-    fn catalog_default_id(&self) -> Option<String> {
-        self.models.iter().find(|m| m.is_default).map(|m| m.model_id.clone())
+        self.picks.model_id(&self.store, self.provider_kind(), &self.provider_id)
     }
 
     /// The model the chip names and the menu checks: [`Self::model_id`],
@@ -1888,26 +1852,7 @@ impl SessionRuntime {
     /// Display only: nothing is sent from this.
     pub(super) fn chip_model_id(&self) -> String {
         let id = self.model_id();
-        let unnamed = id.is_empty()
-            || (self.pending_model.is_none()
-                && self.history_model.is_none()
-                && self.store.side().model.is_none()
-                && self.session().is_none_or(|session| session.model.is_empty())
-                && !self.models.iter().any(|m| m.is_active)
-                && self.catalog_default_id().as_deref() == Some(id.as_str()));
-        let Some(configured_model) = self.provider_kind().descriptor().model_menu.configured_model else {
-            return id;
-        };
-        if !unnamed {
-            return id;
-        }
-        self.configured_model
-            .get_or_init(|| {
-                let workspace = (!self.workspace.is_empty()).then(|| std::path::Path::new(self.workspace.as_str()));
-                configured_model(workspace)
-            })
-            .clone()
-            .unwrap_or(id)
+        self.picks.chip_model(id, &self.store, self.provider_kind(), &self.workspace)
     }
 
     /// The model picker's note when this session runs a model its catalog
@@ -1917,7 +1862,7 @@ impl SessionRuntime {
     /// from the menu until Codex was updated). The menu then lists that
     /// model as a checked row of Baaz's own (`apply_model_catalog`), and
     /// the note says why it stands apart and what fixes it. The catalog's
-    /// own ids are [`Self::catalog_efforts`]'s keys. Claude Code's catalog
+    /// own ids are [`picks::Picks::catalog_efforts`]'s keys. Claude Code's catalog
     /// lists aliases a resolved full id never equals, and muse's flags the
     /// session's own row, so neither gets a note.
     pub(crate) fn unlisted_model_note(&self) -> Option<String> {
@@ -1931,11 +1876,11 @@ impl SessionRuntime {
             };
             return Some(format!("{label} isn't available on this account, so the menu leaves it out."));
         }
-        if !self.provider_kind().descriptor().model_menu.warns_about_unlisted || self.catalog_efforts.is_empty() {
+        if !self.provider_kind().descriptor().model_menu.warns_about_unlisted || self.picks.catalog_efforts.is_empty() {
             return None;
         }
         let id = self.model_id();
-        if id.is_empty() || self.catalog_efforts.contains_key(&id) {
+        if id.is_empty() || self.picks.catalog_efforts.contains_key(&id) {
             return None;
         }
         let provider = self.provider_kind().label();
@@ -1973,9 +1918,9 @@ impl SessionRuntime {
     /// model, which the menu adds as a row, is left out.
     pub(crate) fn listed_models(&self) -> Vec<(String, String, bool)> {
         let only_catalog = self.provider_kind().descriptor().model_menu.warns_about_unlisted;
-        self.models
+        self.picks.models
             .iter()
-            .filter(|m| !only_catalog || self.catalog_efforts.contains_key(&m.model_id))
+            .filter(|m| !only_catalog || self.picks.catalog_efforts.contains_key(&m.model_id))
             .map(|m| (m.model_id.clone(), m.display_label.clone(), m.is_default))
             .collect()
     }
@@ -1989,7 +1934,7 @@ impl SessionRuntime {
         if !self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel) {
             return Vec::new();
         }
-        self.models.iter().map(|m| m.model_id.clone()).collect()
+        self.picks.models.iter().map(|m| m.model_id.clone()).collect()
     }
 
     /// Seed this view's cached muse `model/list` catalog in tests: one row
@@ -1998,7 +1943,7 @@ impl SessionRuntime {
     #[cfg(feature = "probe")]
     #[cfg(test)]
     pub(crate) fn seed_test_catalog(&mut self, ids: &[&str]) {
-        self.models = ids
+        self.picks.models = ids
             .iter()
             .map(|id| ModelCatalogEntry {
                 context_limit: None,
@@ -2020,11 +1965,11 @@ impl SessionRuntime {
         let id = self.model_id();
         // Nothing names a model yet while Muse (or this draft's session on
         // it) is still starting: say so, never the bare lane name "Muse".
-        if self.shared_child_starting || (matches!(self.start, StartState::Starting(_)) && id == self.provider_id) {
+        if self.picks.shared_child_starting || (matches!(self.start, StartState::Starting(_)) && id == self.provider_id) {
             return format!("Starting {}\u{2026}", self.provider_kind().label());
         }
         if let Some(label) =
-            self.models.iter().find(|m| m.model_id == id).map(|m| m.display_label.clone())
+            self.picks.models.iter().find(|m| m.model_id == id).map(|m| m.display_label.clone())
         {
             return label;
         }
@@ -2048,8 +1993,8 @@ impl SessionRuntime {
     /// `ProviderTrait::SharedChild`) is still starting under this live,
     /// local draft.
     pub(crate) fn set_shared_child_starting(&mut self, starting: bool, cx: &mut Context<Self>) {
-        if self.shared_child_starting != starting {
-            self.shared_child_starting = starting;
+        if self.picks.shared_child_starting != starting {
+            self.picks.shared_child_starting = starting;
             cx.emit(RuntimeEvent::MenusStale);
         }
     }
@@ -2089,7 +2034,7 @@ impl SessionRuntime {
     /// each turn's end (each request's on Codex).
     pub fn context(&self) -> Option<ContextMeterState> {
         let side = self.store.side();
-        let reading = self.fake_context.clone().or_else(|| side.context.clone());
+        let reading = self.context_reading();
         if self.provider_kind().has(provider::ProviderTrait::LiveContextMeter) {
             let cumulative = side.totals.clone();
             let (used, window, pressure) = match reading {
@@ -2152,9 +2097,16 @@ impl SessionRuntime {
         (input.max(cached) > 0).then(|| ((cached as f64 / input.max(cached) as f64) * 100.0).round() as u32)
     }
 
+    fn context_reading(&self) -> Option<&provider::facts::ContextReading> {
+        #[cfg(feature = "probe")]
+        if let Some(reading) = &self.probe.fake_context {
+            return Some(reading);
+        }
+        self.store.side().context.as_ref()
+    }
+
     /// The approval mode chip's label: the provider's own word for the
-    /// mode in force (docs/82 5.5), the protocol's for one it does not
-    /// declare.
+    /// mode in force, or the protocol's when the provider declares none.
     pub fn mode_label(&self) -> &'static str {
         let mode = self.mode();
         self.provider_kind().descriptor().mode(mode).map_or_else(|| mode.label(), |declared| declared.label)
@@ -2202,7 +2154,7 @@ impl SessionRuntime {
     pub(crate) fn load_stored_turns(&mut self, mut turns: Vec<aui_protocol::Turn>, cx: &mut Context<Self>) {
         // A branch's own first row stands above them: the provenance a
         // provider wrote into its transcript would be a second divider.
-        if self.handoff_divider.is_some() {
+        if self.handoff_divider().is_some() {
             turns.retain(|turn| !matches!(turn.blocks(), [Block::Marker { kind: aui_protocol::MarkerKind::ForkedFrom, .. }]));
         }
         let mut session = self.store.session().cloned().unwrap_or_else(|| {
@@ -2218,7 +2170,7 @@ impl SessionRuntime {
                 self.completed_turns.insert(id.clone(), ());
                 let report = self.provider_kind().descriptor().model_menu.session_model_report;
                 if !meta.model.is_empty() && report.is_none_or(|report| report(&meta.model, None)) {
-                    self.history_model = Some(meta.model.clone());
+                    self.picks.history_model = Some(meta.model.clone());
                 }
             }
         }
@@ -2670,7 +2622,7 @@ impl SessionRuntime {
     /// Whether the transcript is still being read back from the provider
     /// (its end is not the session's end yet).
     pub(crate) fn history_loading(&self) -> bool {
-        self.loading_history
+        self.backfill.is_loading()
     }
 }
 
@@ -2838,12 +2790,8 @@ impl SessionView {
     /// retargeted at another project, never cloned.
     pub(crate) fn take_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Draft {
         self.apply_restored_prompt(window, cx);
-        let draft = Draft {
-            text: self.composer.read(cx).value().to_string(),
-            quotes: self.runtime.update(cx, |rt, _| std::mem::take(&mut rt.quotes)),
-            images: self.runtime.update(cx, |rt, _| std::mem::take(&mut rt.images)),
-            files: self.runtime.update(cx, |rt, _| std::mem::take(&mut rt.files)),
-        };
+        let text = self.composer.read(cx).value().to_string();
+        let draft = self.runtime.update(cx, |rt, _| rt.attachments.take(text));
         self.composer.update(cx, |state, cx| state.set_value(String::new(), window, cx));
         self.on_draft_changed(cx);
         draft
@@ -2852,16 +2800,8 @@ impl SessionView {
     /// Receive a moved-in draft. The images and files land first so the
     /// composer's own write sees the state the next send will read.
     pub(crate) fn put_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
-        self.runtime.update(cx, |rt, _| {
-            rt.quotes = draft.quotes;
-            for quote in &mut rt.quotes {
-                rt.quote_seq += 1;
-                quote.id = format!("quote-{}", rt.quote_seq);
-            }
-        });
-        self.runtime.as_mut(cx).images = draft.images;
-        self.runtime.as_mut(cx).files = draft.files;
-        self.set_draft(draft.text, window, cx);
+        let text = self.runtime.update(cx, |rt, _| rt.attachments.put(draft));
+        self.set_draft(text, window, cx);
         self.on_draft_changed(cx);
     }
 }
@@ -2870,7 +2810,7 @@ impl SessionRuntime {
     /// The approval mode and effort this unsent draft stands on — what a
     /// provider switch carries into the draft that replaces it.
     pub(crate) fn draft_settings(&self) -> (PermissionMode, Option<ReasoningEffort>) {
-        (self.mode(), self.effort)
+        (self.mode(), self.picks.effort)
     }
 
     /// Take a replaced draft's mode and effort (see [`Self::draft_settings`]):
@@ -2910,7 +2850,7 @@ impl SessionView {
         let rt = self.runtime.read(cx);
         let held = rt.held.iter().map(|held| held.text.clone());
         let text = held.chain([self.words_in_hand(cx)]).filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
-        let draft = Draft { text, quotes: rt.quotes.clone(), images: Vec::new(), files: rt.files.clone() };
+        let draft = Draft { text, quotes: rt.attachments.quotes.clone(), images: Vec::new(), files: rt.attachments.files.clone() };
         let empty = draft.text.trim().is_empty() && draft.quotes.is_empty() && draft.files.is_empty();
         (!empty).then(|| serde_json::to_string(&draft).ok()).flatten()
     }
@@ -2919,7 +2859,7 @@ impl SessionView {
     /// attached. What decides a retargeted draft may land here without
     /// clobbering anything.
     pub(crate) fn draft_content_empty(&self, cx: &gpui::App) -> bool {
-        self.runtime.read(cx).quotes.is_empty() && self.runtime.read(cx).images.is_empty() && self.runtime.read(cx).files.is_empty() && self.words_in_hand(cx).trim().is_empty()
+        self.runtime.read(cx).attachments.movable_draft_is_empty() && self.words_in_hand(cx).trim().is_empty()
     }
 
     /// Tell the application the draft is not what it was.
@@ -2993,13 +2933,13 @@ impl SessionView {
     ) {
         let text = text.trim_end().to_string();
         let note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-        if text.is_empty() || self.runtime.read(cx).quotes.iter().any(|q| q.text == text && q.location == location && q.note == note) {
+        if text.is_empty() || self.runtime.read(cx).attachments.quotes.iter().any(|q| q.text == text && q.location == location && q.note == note) {
             self.focus_composer(window, cx);
             return;
         }
         self.runtime.update(cx, |rt, _| {
-            rt.quote_seq += 1;
-            rt.quotes.push(QuoteDraft { id: format!("quote-{}", rt.quote_seq), text, source, code, span, location, note });
+            let id = rt.attachments.next_id("quote");
+            rt.attachments.quotes.push(QuoteDraft { id, text, source, code, span, location, note });
         });
         self.draft_changed(cx);
         let draft = self.draft_text(cx);
@@ -3066,13 +3006,6 @@ impl SessionRuntime {
             || !self.external_approvals.pending().is_empty()
             || !self.external_questions.is_empty()
             || self.newest_pending_question().is_some()
-    }
-
-    /// The banner's text, for tests that check what a failure said.
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    pub(crate) fn banner_text(&self) -> Option<&str> {
-        self.banner.as_deref()
     }
 
     /// The sends waiting on the start, in order (tests read what an ask
@@ -3276,7 +3209,7 @@ impl SessionRuntime {
                 self.restore_prompt(queue.sends.join("\n\n"), cx);
             }
         }
-        self.plain_banner(format!("This session did not start: {message}"), cx);
+        self.set_banner(Some(Banner::plain(format!("This session did not start: {message}"))), cx);
     }
 
     /// Lock the composer while a provider switch replaces this view (Y2b).
@@ -3292,7 +3225,7 @@ impl SessionRuntime {
 
     /// Show the switch's pick on the chip while this view is still drawn.
     pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, cx: &mut Context<Self>) {
-        self.switching_to = provider;
+        self.picks.switching_to = provider;
         cx.emit(RuntimeEvent::Changed);
     }
 
@@ -3314,12 +3247,12 @@ impl SessionRuntime {
     /// Whether the draft is moving (a switch's replacement opening): the
     /// new-session row's controls wait.
     pub(crate) fn is_moving(&self) -> bool {
-        self.switching_to.is_some()
+        self.picks.switching_to.is_some()
     }
 
     /// The provider mark the composer chip draws (Y2b display override).
     pub(crate) fn display_provider(&self) -> ProviderId {
-        self.switching_to.unwrap_or_else(|| self.provider_kind())
+        self.picks.switching_to.unwrap_or_else(|| self.provider_kind())
     }
 }
 
@@ -4204,8 +4137,8 @@ mod tests {
         // past names a catalog row — the chip reads the row's label.
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).models = vec![row("muse-everyday", "Muse Everyday")];
-                view.runtime().as_mut(cx).history_model = Some("muse-everyday".to_owned());
+                view.runtime().as_mut(cx).picks.models = vec![row("muse-everyday", "Muse Everyday")];
+                view.runtime().as_mut(cx).picks.history_model = Some("muse-everyday".to_owned());
             });
         });
         vc.update(|_, cx| {
@@ -4218,7 +4151,7 @@ mod tests {
         // A model the catalog omits chips humanised — never the provider.
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).history_model = Some("muse-quantum-2".to_owned());
+                view.runtime().as_mut(cx).picks.history_model = Some("muse-quantum-2".to_owned());
             });
         });
         vc.update(|_, cx| {
@@ -4229,8 +4162,8 @@ mod tests {
         // Nothing known yet: the chip still never wears the wire id.
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).models = Vec::new();
-                view.runtime().as_mut(cx).history_model = None;
+                view.runtime().as_mut(cx).picks.models = Vec::new();
+                view.runtime().as_mut(cx).picks.history_model = None;
             });
         });
         vc.update(|_, cx| {
@@ -4317,9 +4250,9 @@ mod tests {
         // The catalog's active row is stale: the chip names row 1.
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).models =
+                view.runtime().as_mut(cx).picks.models =
                     vec![row("muse-first", "Muse First", true), row("muse-second", "Muse Second", false)];
-                view.runtime().as_mut(cx).pending_model = Some("muse-second".to_owned());
+                view.runtime().as_mut(cx).picks.pending_model = Some("muse-second".to_owned());
             });
         });
         vc.update(|_, cx| {
@@ -4340,7 +4273,7 @@ mod tests {
         // A chip no row matches: nothing is checked, never the first row.
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).pending_model = Some("muse-ghost".to_owned());
+                view.runtime().as_mut(cx).picks.pending_model = Some("muse-ghost".to_owned());
             });
         });
         vc.update(|_, cx| {

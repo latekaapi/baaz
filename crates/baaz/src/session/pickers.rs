@@ -311,7 +311,7 @@ impl SessionView {
     /// no catalog, then closes), or a model and its level in one press.
     fn on_model_pick(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         if id.as_ref() == MODEL_UNAVAILABLE_ROW {
-            if let Some(reason) = self.runtime.read(cx).models_error.clone() {
+            if let Some(reason) = self.runtime.read(cx).picks.models_error.clone() {
                 self.toast("Models unavailable", reason, cx);
             }
             self.close_menu(cx);

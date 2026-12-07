@@ -23,7 +23,7 @@
 use baaz_core::goals::{Detected, Goal, GoalState};
 use gpui::Context;
 
-use super::{RuntimeEvent, SessionEvent, SessionRuntime};
+use super::{Banner, RuntimeEvent, SessionEvent, SessionRuntime};
 
 /// The marker row's text after a stop: the prefix, then the condition. The
 /// row rides the `SessionStarted` marker kind, which nothing else in Baaz
@@ -134,10 +134,9 @@ impl SessionRuntime {
                     self.pause_goal(Some("Paused by you.".into()), cx)
                 }
                 Typed::Resume if self.goal.as_ref().is_some_and(GoalState::resumable) => self.resume_goal(cx),
-                Typed::Pause | Typed::Resume => self.plain_banner(
-                    if matches!(typed, Typed::Pause) { "No running goal to pause." } else { "No paused goal to resume." }.to_owned(),
-                    cx,
-                ),
+                Typed::Pause | Typed::Resume => self.set_banner(Some(Banner::plain(
+                    if matches!(typed, Typed::Pause) { "No running goal to pause." } else { "No paused goal to resume." },
+                )), cx),
             }
             return;
         }

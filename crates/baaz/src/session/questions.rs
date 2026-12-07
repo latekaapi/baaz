@@ -215,7 +215,7 @@ impl SessionRuntime {
         }
         let reason =
             self.questions_gate().unwrap_or_else(|| "Questions are not available on this provider.".into());
-        self.plain_banner(reason, cx);
+        self.set_banner(Some(Banner::plain(reason)), cx);
         false
     }
 }
@@ -474,7 +474,7 @@ impl SessionRuntime {
             provider::RefusalHint::InvalidChoice => {
                 self.answers.remove(input_id);
                 let agent = self.provider_kind().label();
-                self.set_banner(&format!("{agent} refused that answer; pick again."), None, cx);
+                self.set_banner(Some(Banner::plain(format!("{agent} refused that answer; pick again."))), cx);
             }
             _ => {
                 // The answers never arrived: the cards ask again.

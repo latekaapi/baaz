@@ -99,10 +99,7 @@ pub struct SessionRuntime {
     /// state, and the key its prompt history is written under. Never
     /// reassigned.
     pub(super) workspace: String,
-    /// The spans sent quotes were taken from, by (source turn, words): what
-    /// a click on the sent quote flashes. This session's quotes only — a
-    /// reopened session scrolls back without the flash.
-    pub(super) sent_quote_spans: HashMap<(String, String), (String, aui::transcript::MessageSelection)>,
+    pub(super) attachments: outgoing_attachments::Attachments,
     /// Last elapsed second the turn ticker painted, so the 1 Hz clock
     /// notifies only when the displayed number changes (P2).
     pub(super) last_tick_secs: Option<u64>,
@@ -143,12 +140,6 @@ pub struct SessionRuntime {
     /// that comes back without their words
     /// ([`SessionRuntime::restore_stopped_turns`]). Emptied as they are used.
     pub(crate) stopped_turns: Vec<aui_protocol::Turn>,
-    /// docs/90 10.4: what each `!` line Baaz ran since the last message
-    /// printed, for the next message to carry
-    /// ([`Self::take_shell_notes`]). Rule 10: per session, held by this
-    /// runtime only — dropped with it (delete, archive), never copied to a
-    /// fork or a hand-off.
-    pub(super) shell_notes: Vec<String>,
     /// docs/90 11.8, 12.1: Baaz's own cards (a terminal command, a push)
     /// and what the person allowed for the session ([`super::own_ask`]).
     pub(super) own_asks: super::own_ask::OwnAsks,
@@ -158,51 +149,27 @@ pub struct SessionRuntime {
     /// while the model is still composing its next tool call never reads
     /// as finished. Cleared when the turn moves on or ends.
     pub(super) reply_done: Option<String>,
-    /// `fixture-models` filled the model menu: no catalog request may
-    /// replace it (captures only).
-    pub(super) models_fixture: bool,
+    #[cfg(feature = "probe")]
+    pub(super) probe: probe_state::Probe,
     /// Sends made during the reminder tail that the provider queued, by
     /// request id → their optimistic bubble: the bubble stands for the
     /// queued words (no queue-strip row) until the turn starts and its
     /// echo replaces it.
     pub(super) tail_queued: HashMap<String, String>,
-    /// The skills the session's own provider offers as `/name`
-    /// ([`provider::ProviderEvent::SkillsListed`]): the `/` menu's Skills
-    /// section on a provider whose skills the app does not manage (docs/82
-    /// 5.5).
-    pub(super) provider_skills: Vec<crate::skills::Skill>,
-    /// History is still being paged in behind the live stream.
-    pub(super) loading_history: bool,
-    /// A `view/page` chain is in flight. Separate from `loading_history`,
-    /// which the open path raises before the resume ack so the first frame
-    /// shows the loading row: guarding the chain on the display flag made
-    /// `backfill` skip every cache-miss open.
-    pub(super) backfill_running: bool,
-    /// A stale-sidecar page failure was already retried once in this backfill
-    /// chain: the second failure reports instead.
-    pub(super) backfill_stale_retried: bool,
-    /// The lane backfill's page in flight is its first: the tail-pin cue
-    /// follows it.
-    pub(super) backfill_first: bool,
+    pub(super) picks: picks::Picks,
+    pub(super) backfill: events::Backfill,
     /// The lease is gone — the session is open in another window (or the
     /// child that held it exited) — so nothing is sent until a later resume
     /// succeeds. `Some` is the banner text, re-shown on
     /// every refused send so a dismissal cannot strand a silent refusal.
     pub(super) lease_notice: Option<String>,
-    /// The inline banner over the composer: one recoverable command error.
-    pub(super) banner: Option<String>,
-    /// The banner's action, when the error is one the person can do something
-    /// about: the label and what pressing it does.
-    pub(super) banner_action: Option<BannerAction>,
+    pub(super) banner_slot: super::banner::BannerSlot,
     /// docs/90 5.10 (F-126): what this session saw of its folder, for the
     /// look before each send ([`Self::folder_newly_gone`]): whether it was
     /// ever there (a folder never seen is not "gone"), and whether Baaz
     /// re-homed the session after its worktree landed ([`Self::show_landed`]),
     /// so its own folder being gone is known and holds nothing.
     pub(super) folder_seen: FolderSeen,
-    /// The mode notice the banner shows and its words, while one does
-    /// ([`Self::mode_notice`]): a later mode pick takes it down.
-    pub(super) mode_notice: Option<(ModeNotice, String)>,
     /// The turn checkpoints of this session's folder (docs/82 6.3): which
     /// turns started and ended, the last snapshot, one job at a time.
     pub(super) checkpoints: crate::checkpoints::Recorder,
@@ -216,21 +183,8 @@ pub struct SessionRuntime {
     /// second death inside [`LOST_TWICE_WINDOW`] turns the banner into the
     /// failure view. A finished turn clears it.
     pub(super) lost_at: Option<std::time::Instant>,
-    /// The lane's child died twice within [`LOST_TWICE_WINDOW`] (docs/71
-    /// §2): the lost banner grows in place into the typed failure — the
-    /// kind's sentence, the child's last stderr lines, Retry and the kind's
-    /// action — under the transcript, which stays (owner 2026-10-30: the
-    /// old full-centre view hid the conversation and the composer). A
-    /// restored connection or a finished turn takes it down.
-    pub(super) child_failure: Option<ChildFailure>,
     /// The billing hold over the composer: a send the rule kept back.
     pub(super) billing_hold: Option<BillingHold>,
-    /// A live draft on a shared-child provider (`ProviderTrait::SharedChild`,
-    /// today Muse) opened while that child is still starting (it starts on
-    /// demand, docs/50 P1): the chip and the model menu say so instead of
-    /// reading the provider's name over an empty menu. Set by the
-    /// application, which owns the connection.
-    pub(super) shared_child_starting: bool,
     /// Answers gathered so far for a multi-question request, keyed by
     /// `userInputId` then `questionId`. MSP settles the whole prompt at once, so
     /// the app holds the earlier answers until the last question is answered.
@@ -277,47 +231,6 @@ pub struct SessionRuntime {
     pub(super) pending_prompt: Option<RestoredPrompt>,
     /// The composer currently listening for retries. An evicted view leaves the draft here.
     pub(super) retry_view: Option<gpui::WeakEntity<SessionView>>,
-    /// The model catalog, fetched when the picker opens. A snapshot: MSP has no
-    /// catalog subscription.
-    pub(super) models: Vec<ModelCatalogEntry>,
-    /// Why the catalog is missing, when it is: the typed reason the picker
-    /// shows instead of a silently empty menu. `None` means the last fetch
-    /// succeeded (or none ran yet).
-    pub(super) models_error: Option<String>,
-    /// The model the person picked on the provider lane (Claude Code /
-    /// Codex): what the chip reads until the server echoes. The muse lane
-    /// never sets this — its chip moves only on `session/modelChanged` —
-    /// and no lane ever changes provider, which has no setter by design.
-    pub(super) pending_model: Option<String>,
-    /// A muse mode pick's two wire steps (approval mode and permission
-    /// profile) are on the wire. Picks never interleave: one runs at a
-    /// time, and the latest pick made meanwhile waits in
-    /// [`SessionRuntime::mode_pick_queued`].
-    pub(super) mode_pick_in_flight: bool,
-    /// The newest muse mode pick made while another was on the wire —
-    /// latest wins, an earlier waiting pick is dropped.
-    pub(super) mode_pick_queued: Option<PermissionMode>,
-    /// The model the provider's own settings name before a pick, cached
-    /// so the composer can read it without revisiting those files.
-    pub(super) configured_model: std::cell::OnceCell<Option<String>>,
-    /// The last model a finished turn reported on the provider lane, in
-    /// arrival order: replayed history's footers land here first, so a
-    /// reopened session's chip names the session's model instead of the
-    /// provider. A later pick (see [`SessionRuntime::pending_model`]) or a
-    /// live catalog row still wins; the muse lane never sets this.
-    pub(super) history_model: Option<String>,
-    /// The provider's advertised reasoning levels, keyed by catalog model
-    /// id. Empty rows distinguish a catalog model from an off-catalog pick.
-    pub(super) catalog_efforts: HashMap<String, Vec<String>>,
-    /// The approval modes each catalog model cannot run in, folded from
-    /// the neutral catalog's `unavailable_modes` (Claude Code: Auto on a
-    /// row without `supportsAutoMode`). Model id → its limits; a model
-    /// with none has no entry. The mode picker reads it for the chip's
-    /// model, so a refused switch is explained before it is tried.
-    pub(super) mode_limits: HashMap<String, Vec<PermissionMode>>,
-    /// The session's reasoning effort. `None` is "Default", which omits the
-    /// field; client-side, because nothing on the wire reflects it back.
-    pub(super) effort: Option<ReasoningEffort>,
     /// Plan mode, a client-side overlay (spec §3.1).
     pub(super) plan: bool,
     /// The approval mode plan mode displaced, restored on Accept or Reject.
@@ -327,29 +240,6 @@ pub struct SessionRuntime {
     pub(super) plan_turns: HashSet<String>,
     /// Monotonic id source for the client-authored plan turns.
     pub(super) plan_seq: u64,
-    /// Images waiting to go out with the next turn.
-    pub(super) images: Vec<images::Image>,
-    /// Monotonic id source for image chips.
-    pub(super) image_seq: u64,
-    /// Files waiting to go out with the next turn, as extracted text.
-    pub(super) files: Vec<attachments::AttachedFile>,
-    /// Monotonic id source for file chips.
-    pub(super) file_seq: u64,
-    /// Attachments that could not be read (D4): a failed chip each, the
-    /// reason as its meta, until ✕ removes it. `(chip id, name, reason)`.
-    pub(super) failed_chips: Vec<(String, String, String)>,
-    /// Quotations waiting to go out with the next turn (D4): the words and
-    /// the turn they were quoted from.
-    pub(super) quotes: Vec<QuoteDraft>,
-    /// The next quote block's number (ids stay unique per view).
-    pub(super) quote_seq: u64,
-    /// A Browse annotation batch waiting to go out with the next turn.
-    pub(super) annotation_draft: Vec<crate::sent::SentAnnotations>,
-    /// What each sent turn carried (D4, `crate::sent`), in send order.
-    pub(super) sent_items: Vec<crate::sent::SentItem>,
-    /// The turn count when created files were last recorded: the next
-    /// settle scans from there (`None`: never, so it sweeps everything).
-    pub(super) created_files_through: Option<usize>,
     /// Where the composer is in this workspace's prompt history.
     pub(super) history: history::Cursor,
     /// Queued turns whose unqueue is in flight, with the intent and the text
@@ -360,16 +250,10 @@ pub struct SessionRuntime {
     /// keeps the result, so the card renders fetched lines without the fold
     /// ever changing.
     pub(super) full_outputs: HashMap<String, full_output::Fetch>,
-    /// A synthetic `session/contextUsage`, for a scripted capture of a pressure
-    /// state the echo provider cannot reach.
-    pub(super) fake_context: Option<provider::facts::ContextReading>,
     /// Automatic compaction's state and its one timer (docs/85 12.1).
     pub(super) auto_compact: super::auto_compact::AutoCompact,
     /// Held only while a turn runs, so the elapsed time advances.
     pub(super) ticker: Option<Task<()>>,
-    /// `BAAZ_TRACE` send trace: the turn count when the traced send left, so
-    /// `first-reply-painted` waits for its user turn and a reply after it.
-    pub(super) send_trace_turns: Option<usize>,
     /// The handoff card's render state on this (source) session: the run's
     /// card, refreshed on every transition. `None` when no handoff ever
     /// started here (see [`crate::handoff`]).
@@ -385,45 +269,11 @@ pub struct SessionRuntime {
     /// made meanwhile wait for the start instead of reaching a session the
     /// server does not know yet.
     pub(super) start: StartState,
-    /// The switch's pick, for the composer chip while this view is still
-    /// drawn: the lane itself never changes, only the displayed mark.
-    pub(super) switching_to: Option<ProviderId>,
-    /// The model this session's thread was started on, when this process
-    /// started it fresh on a provider whose thread takes its model at its
-    /// start ([`provider::ProviderTrait::ModelAtThreadStart`]): the outer
-    /// `None` for every other session (reopened, forked, other providers),
-    /// the inner `None` when the open named no model and the CLI chose.
-    /// A pick of another model before the first turn restarts the session
-    /// on it ([`SessionRuntime::set_model`]).
-    pub(super) fresh_thread_model: Option<Option<String>>,
-    /// What this session read at its start ([`baaz_core::providers::launch_mark`]),
-    /// when this process started it fresh.
-    pub(super) launch_mark: Option<u64>,
     /// The new-session row's facts (docs/82 6.6): set by the window when
     /// this session activates as an unsent draft, `None` otherwise. The
     /// row hides on its own once a turn starts.
     pub(super) new_row: Option<crate::session::pickers::NewRow>,
-    /// This session started as a handoff's destination: where it came from.
-    /// Drawn as the quiet marker at the top of the transcript.
-    pub(super) handoff_origin: Option<crate::handoff::HandoffOrigin>,
-    /// The handoff prefix: the source transcript's turns at activation,
-    /// view-side so provider deltas never touch them. Read-only history the
-    /// destination renders above its own turns (`docs/22-handoff.md` §8).
-    pub(super) handoff_prefix: Rc<Vec<Rc<Turn>>>,
-    /// The effort a branch took from its source, or a reopened session kept,
-    /// until its first turn goes ([`Self::hold_effort`]): the level the CLI
-    /// reports for the thread before that is nobody's pick.
-    pub(super) held_effort: Option<Option<aui_protocol::ReasoningEffort>>,
-    /// The one divider between the prefix and this session's own turns.
-    /// View-side like the prefix: it replaces the old fold-written origin
-    /// marker, so exactly one divider stands per handoff, never two.
-    pub(super) handoff_divider: Option<Rc<Turn>>,
-    /// The pack's full model-visible text and its short summary bubble text:
-    /// what identifies the destination's first user turn so the view can
-    /// hide it (the divider stands for it). The pack stays in the provider
-    /// history untouched.
-    pub(super) handoff_pack_full: Option<String>,
-    pub(super) handoff_pack_display: Option<String>,
+    pub(super) handoff_destination: Option<handoff::HandoffDestination>,
     /// The bubble texts submits that carried `display_text` showed, by the
     /// user turn and by the echoed text, read from the session's turns in
     /// `baaz.db` on first use. `None` until a provider submit records one
@@ -496,7 +346,7 @@ pub enum RuntimeEvent {
 impl SessionRuntime {
     /// The quotes waiting in the composer (window tests).
     pub(crate) fn waiting_quotes(&self) -> &[QuoteDraft] {
-        &self.quotes
+        &self.attachments.quotes
     }
 }
 
@@ -540,7 +390,7 @@ impl SessionRuntime {
     /// What the session sent with its turns, as this runtime holds it.
     #[cfg(test)]
     pub(crate) fn sent_items(&self) -> &[crate::sent::SentItem] {
-        &self.sent_items
+        &self.attachments.sent_items
     }
 
     /// The provider key its sends and attachments are recorded under.
@@ -574,7 +424,7 @@ impl SessionRuntime {
             external_questions: lane::ExternalQuestions::default(),
             memory_watch: lane::MemoryWatch::default(),
             workspace,
-            sent_quote_spans: HashMap::new(),
+            attachments: Default::default(),
             last_tick_secs: None,
             running: None,
             completed_turns: RecentTurns::default(),
@@ -585,28 +435,21 @@ impl SessionRuntime {
             held: Vec::new(),
             unread_steers: Vec::new(),
             stopped_turns: Vec::new(),
-            shell_notes: Vec::new(),
             own_asks: Default::default(),
             reply_done: None,
-            models_fixture: false,
+            #[cfg(feature = "probe")]
+            probe: Default::default(),
             tail_queued: HashMap::new(),
-            provider_skills: Vec::new(),
-            loading_history: false,
-            backfill_running: false,
-            backfill_stale_retried: false,
-            backfill_first: false,
+            picks: Default::default(),
+            backfill: events::Backfill::default(),
             lease_notice: None,
-            banner: None,
-            mode_notice: None,
+            banner_slot: Default::default(),
             shared_folder_warned: false,
             checkpoints,
             undo: super::undo::UndoBook::default(),
             lost_at: None,
-            child_failure: None,
-            banner_action: None,
             folder_seen: FolderSeen::default(),
             billing_hold: None,
-            shared_child_starting: false,
             answers: HashMap::new(),
             parked_card_drafts: None,
             escalations: HashMap::new(),
@@ -626,51 +469,21 @@ impl SessionRuntime {
             countdown: None,
             pending_prompt: None,
             retry_view: None,
-            models: Vec::new(),
-            models_error: None,
-            pending_model: None,
-            mode_pick_in_flight: false,
-            mode_pick_queued: None,
-            configured_model: std::cell::OnceCell::new(),
-            history_model: None,
-            catalog_efforts: HashMap::new(),
-            mode_limits: HashMap::new(),
-            effort: None,
             plan: false,
             plan_previous_mode: None,
             plan_turns: HashSet::new(),
             plan_seq: 0,
-            images: Vec::new(),
-            image_seq: 0,
-            files: Vec::new(),
-            file_seq: 0,
-            failed_chips: Vec::new(),
-            quotes: Vec::new(),
-            quote_seq: 0,
-            annotation_draft: Vec::new(),
-            sent_items: Vec::new(),
-            created_files_through: None,
             history: history::Cursor::new(Vec::new()),
             unqueueing: HashMap::new(),
             full_outputs: HashMap::new(),
-            fake_context: None,
             auto_compact: Default::default(),
             ticker: None,
-            send_trace_turns: None,
             handoff_card: None,
             handed_off_to: None,
             input_locked: false,
             start: StartState::Started,
-            switching_to: None,
-            fresh_thread_model: None,
-            launch_mark: None,
             new_row: None,
-            handoff_origin: None,
-            handoff_prefix: Rc::new(Vec::new()),
-            held_effort: None,
-            handoff_divider: None,
-            handoff_pack_full: None,
-            handoff_pack_display: None,
+            handoff_destination: None,
             display_overrides: Default::default(),
             restore: Default::default(),
             pending_displays: Vec::new(),
@@ -688,7 +501,7 @@ impl SessionRuntime {
         self.restore.retired.clear();
         self.restore.goals.get_or_insert_with(Vec::new);
         let generation = self.restore.generation;
-        let previous = self.sent_items.iter().map(|item| item.turn_id.clone()).collect();
+        let previous = self.attachments.sent_items.iter().map(|item| item.turn_id.clone()).collect();
         let (provider, session) = (self.provider_id.clone(), self.session_id.clone());
         let read = crate::db::queued_read(crate::db::path(), move |db| {
             let sent = crate::db::attachments::load(&db.conn, &provider, &session).unwrap_or_default();
@@ -711,9 +524,9 @@ impl SessionRuntime {
     ) {
         sent.retain(|item| !self.restore.retired.contains(&item.turn_id));
         self.restore.retired.clear();
-        sent.extend(self.sent_items.iter().filter(|item| !previous.contains(&item.turn_id)).cloned());
-        if sent != self.sent_items {
-            self.sent_items = sent;
+        sent.extend(self.attachments.sent_items.iter().filter(|item| !previous.contains(&item.turn_id)).cloned());
+        if sent != self.attachments.sent_items {
+            self.attachments.sent_items = sent;
             cx.emit(RuntimeEvent::SentItemsChanged);
         }
         if self.goal.is_none() {

@@ -134,7 +134,7 @@ impl SessionRuntime {
     /// on its own after the backoff unless the banner moved meanwhile — "not
     /// now" deserves one unattended attempt before a person's attention.
     pub(super) fn offer_retry(&mut self, message: &str, action: BannerAction, auto: bool, cx: &mut Context<Self>) {
-        self.set_banner(message, Some(action.clone()), cx);
+        self.set_banner(Some(Banner::new(message, Some(action.clone()))), cx);
         if !auto {
             return;
         }
@@ -143,13 +143,13 @@ impl SessionRuntime {
             let _ = this.update(cx, |this, cx| {
                 // Only if nothing else has happened to the banner since: a
                 // person who dismissed it, or a newer error, wins.
-                if this.banner_action.as_ref() == Some(&action) {
+                if this.banner_action() == Some(&action) {
                     if matches!(&action, BannerAction::RetryTurn { text, .. } if baaz_core::origin::parse(text).is_none()) {
                         if this.retry_view.as_ref().and_then(gpui::WeakEntity::upgrade).is_some() {
                             cx.emit(RuntimeEvent::RetryDraft { automatic: true });
                         } else if let BannerAction::RetryTurn { text, chips } = &action {
                             let unchanged = matches!(&this.pending_prompt, Some(RestoredPrompt::Refused(words)) if words == text)
-                                && *chips == draft_chip_ids(&this.images, &this.files, &this.quotes);
+                                && *chips == draft_chip_ids(&this.attachments.images, &this.attachments.files, &this.attachments.quotes);
                             if unchanged && !this.is_input_locked() && !this.attachments_pending() {
                                 this.pending_prompt.take();
                                 this.dismiss_banner(cx);
@@ -167,14 +167,16 @@ impl SessionRuntime {
 
     /// Press the banner's action.
     pub fn run_banner_action(&mut self, cx: &mut Context<Self>) {
-        if let Some(BannerAction::RetryTurn { text, .. }) = &self.banner_action {
+        if let Some(BannerAction::RetryTurn { text, .. }) = self.banner_action() {
             if baaz_core::origin::parse(text).is_none() {
                 cx.emit(RuntimeEvent::RetryDraft { automatic: false });
                 return;
             }
         }
-        let action = self.banner_action.take();
-        self.banner = None;
+        let action = self.banner_action().cloned();
+        if !matches!(&action, Some(BannerAction::Locate)) {
+            self.set_banner(None, cx);
+        }
         match action {
             Some(BannerAction::RetryTurn { text, .. }) => self.submit(text, cx),
             Some(BannerAction::RetryShell(command)) => self.run_user_shell(command, cx),
@@ -183,17 +185,13 @@ impl SessionRuntime {
             // The banner stays until the folder is found: the picker may be
             // cancelled, and sends stay held meanwhile.
             Some(BannerAction::Locate) => {
-                self.set_banner(crate::session::FOLDER_MISSING_TEXT, Some(BannerAction::Locate), cx);
+                self.set_banner(Some(Banner::new(crate::session::FOLDER_MISSING_TEXT, Some(BannerAction::Locate))), cx);
                 cx.emit(SessionEvent::LocateFolder);
             }
-            Some(BannerAction::SharedFolder { worktree: true }) => {
-                cx.emit(RuntimeEvent::Changed);
-                cx.emit(SessionEvent::RunInWorktree);
-            }
+            Some(BannerAction::SharedFolder { worktree: true }) => cx.emit(SessionEvent::RunInWorktree),
             Some(BannerAction::AddToAgentsMd { note, repo }) => {
-                match Self::add_note_to_agents_md(&note, &repo) {
-                    Ok(()) => cx.emit(RuntimeEvent::Changed),
-                    Err(error) => self.set_banner(&format!("Could not add the note to AGENTS.md. {error}"), None, cx),
+                if let Err(error) = Self::add_note_to_agents_md(&note, &repo) {
+                    self.set_banner(Some(Banner::plain(format!("Could not add the note to AGENTS.md. {error}"))), cx);
                 }
             }
             Some(BannerAction::RevealDownload(path)) => {
@@ -203,12 +201,10 @@ impl SessionRuntime {
                     #[cfg(not(test))]
                     let _ = crate::system_open::open_detached([std::ffi::OsStr::new("-R"), std::ffi::OsStr::new("--"), path.as_os_str()]);
                 } else {
-                    self.set_banner("That download was moved or deleted.", None, cx);
-                    return;
+                    self.set_banner(Some(Banner::plain("That download was moved or deleted.")), cx);
                 }
-                cx.emit(RuntimeEvent::Changed);
             }
-            Some(BannerAction::SharedFolder { worktree: false }) | Some(BannerAction::Landed) | None => cx.emit(RuntimeEvent::Changed),
+            Some(BannerAction::SharedFolder { worktree: false }) | Some(BannerAction::Landed) | None => {}
         }
     }
 
@@ -216,7 +212,7 @@ impl SessionRuntime {
     #[cfg(test)]
     /// The banner's action, for the window's tests.
     pub(crate) fn banner_action_for_test(&self) -> Option<BannerAction> {
-        self.banner_action.clone()
+        self.banner_action().cloned()
     }
 
     #[cfg(feature = "probe")]
@@ -228,15 +224,13 @@ impl SessionRuntime {
 
     /// Whether the shared-folder warning is the banner up now.
     pub(crate) fn shows_shared_folder(&self) -> bool {
-        matches!(self.banner_action, Some(BannerAction::SharedFolder { .. }))
+        matches!(self.banner_action(), Some(BannerAction::SharedFolder { .. }))
     }
 
     /// Take the banner down without running its action (a banner's
     /// secondary Dismiss).
     pub fn dismiss_banner(&mut self, cx: &mut Context<Self>) {
-        self.banner_action = None;
-        self.banner = None;
-        cx.emit(RuntimeEvent::Changed);
+        self.set_banner(None, cx);
     }
 
     /// The shared-folder warning (docs/82 6.2), once per session: `false`
@@ -244,11 +238,11 @@ impl SessionRuntime {
     /// worktree". It is a fact, not an error: a banner already up (an
     /// error the person has not read) is left alone.
     pub(crate) fn warn_shared_folder(&mut self, worktree: bool, cx: &mut Context<Self>) -> bool {
-        if self.shared_folder_warned || self.banner.is_some() {
+        if self.shared_folder_warned || self.banner_text().is_some() {
             return false;
         }
         self.shared_folder_warned = true;
-        self.set_banner(crate::session::SHARED_FOLDER_TEXT, Some(BannerAction::SharedFolder { worktree }), cx);
+        self.set_banner(Some(Banner::new(crate::session::SHARED_FOLDER_TEXT, Some(BannerAction::SharedFolder { worktree }))), cx);
         true
     }
 
@@ -256,8 +250,8 @@ impl SessionRuntime {
     /// Locate…, holding sends ([`Self::folder_hold`]). A banner already up
     /// is replaced: nothing sent from here would work.
     pub(crate) fn show_folder_missing(&mut self, cx: &mut Context<Self>) {
-        if self.banner_action != Some(BannerAction::Locate) {
-            self.set_banner(crate::session::FOLDER_MISSING_TEXT, Some(BannerAction::Locate), cx);
+        if self.banner_action() != Some(&BannerAction::Locate) {
+            self.set_banner(Some(Banner::new(crate::session::FOLDER_MISSING_TEXT, Some(BannerAction::Locate))), cx);
         }
     }
 
@@ -265,7 +259,7 @@ impl SessionRuntime {
     /// landing; it now belongs to the project folder. Said once, quietly.
     pub(crate) fn show_landed(&mut self, cx: &mut Context<Self>) {
         self.folder_seen.landed = true;
-        self.set_banner(crate::session::LANDED_TEXT, Some(BannerAction::Landed), cx);
+        self.set_banner(Some(Banner::new(crate::session::LANDED_TEXT, Some(BannerAction::Landed))), cx);
     }
 
     /// docs/90 5.10 (F-126): the session's folder, there at an earlier
@@ -279,7 +273,7 @@ impl SessionRuntime {
             self.folder_seen.present = true;
             return false;
         }
-        self.folder_seen.present && !self.folder_seen.landed && self.banner_action != Some(BannerAction::Locate)
+        self.folder_seen.present && !self.folder_seen.landed && self.banner_action() != Some(&BannerAction::Locate)
     }
 
     /// The window looked and the folder is there (at each open and after each
@@ -303,7 +297,7 @@ impl SessionRuntime {
     /// docs/90 5.8: the folder is back (found again, or located): the
     /// missing-folder banner goes. `false` when it was not up.
     pub(crate) fn clear_folder_missing(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.banner_action != Some(BannerAction::Locate) {
+        if self.banner_action() != Some(&BannerAction::Locate) {
             return false;
         }
         self.dismiss_banner(cx);
@@ -314,7 +308,7 @@ impl SessionRuntime {
     /// The banner's words and action and the words handed back to the
     /// composer, for the window's tests (docs/90 5.8).
     pub(crate) fn banner_for_test(&self) -> (Option<String>, Option<BannerAction>, Option<String>) {
-        (self.banner.clone(), self.banner_action.clone(), self.pending_prompt.as_deref().map(str::to_owned))
+        (self.banner_text().map(str::to_owned), self.banner_action().cloned(), self.pending_prompt.as_deref().map(str::to_owned))
     }
 
     /// docs/90 5.8: whether a send is held because the session's folder is
@@ -326,7 +320,7 @@ impl SessionRuntime {
         if self.folder_newly_gone() {
             self.note_folder_gone(cx);
         }
-        if self.banner_action != Some(BannerAction::Locate) {
+        if self.banner_action() != Some(&BannerAction::Locate) {
             return Some(text);
         }
         self.restore_prompt(text, cx);
@@ -334,13 +328,6 @@ impl SessionRuntime {
         None
     }
 
-    /// Put `message` on the session's banner, with no action.
-    pub(crate) fn show_banner(&mut self, message: &str, cx: &mut Context<Self>) {
-        self.set_banner(message, None, cx);
-    }
-
-    /// One place that writes the banner, so its message and its action can never
-    /// disagree.
     /// docs/85 12.5: the suggestion's yes — the note, under its title, at
     /// the end of the repo's `AGENTS.md` (made when missing). A normal
     /// visible edit; Baaz never commits it (rule 21).
@@ -366,41 +353,23 @@ impl SessionRuntime {
     /// missing folder) stays: the agent still hears of it
     /// ([`crate::download_notes`]).
     pub(crate) fn show_download(&mut self, download: &aui_webview::DownloadState, cx: &mut Context<Self>) {
-        if matches!(self.banner_action, Some(BannerAction::RetryNow) | Some(BannerAction::Locate)) {
+        if matches!(self.banner_action(), Some(BannerAction::RetryNow) | Some(BannerAction::Locate)) {
             return;
         }
         let action = (download.state == aui_webview::DownloadStatus::Complete).then(|| BannerAction::RevealDownload(std::path::PathBuf::from(&download.path)));
-        self.set_banner(&crate::download_notes::row_text(download), action, cx);
+        self.set_banner(Some(Banner::new(crate::download_notes::row_text(download), action)), cx);
     }
 
     pub(crate) fn suggest_agents_md(&mut self, title: &str, note: std::path::PathBuf, repo: std::path::PathBuf, cx: &mut Context<Self>) {
         let message = format!("\u{201C}{title}\u{201D} has helped five sessions. Add it to AGENTS.md?");
-        self.set_banner(&message, Some(BannerAction::AddToAgentsMd { note, repo }), cx);
-    }
-
-    pub(super) fn set_banner(&mut self, message: &str, action: Option<BannerAction>, cx: &mut Context<Self>) {
-        // Another banner replaces a grown lost one: its failure goes too.
-        if action != Some(BannerAction::RetryNow) {
-            self.child_failure = None;
-        }
-        self.banner = Some(message.to_owned());
-        self.banner_action = action;
-        self.mode_notice = None;
-        cx.emit(RuntimeEvent::Changed);
+        self.set_banner(Some(Banner::new(message, Some(BannerAction::AddToAgentsMd { note, repo }))), cx);
     }
 
     /// Say something about the mode in the banner (docs/90 11.5): a fact the
     /// person did not do wrong, so it wears the quiet banner, and a later
     /// mode pick takes it down, since the person answered it.
     pub(super) fn show_mode_notice(&mut self, notice: ModeNotice, message: &str, cx: &mut Context<Self>) {
-        self.set_banner(message, None, cx);
-        self.mode_notice = Some((notice, message.to_owned()));
-    }
-
-    /// The mode notice the banner shows now; `None` when it shows something
-    /// else, or nothing.
-    pub(super) fn mode_notice(&self) -> Option<ModeNotice> {
-        self.mode_notice.as_ref().filter(|(_, text)| self.banner.as_ref() == Some(text)).map(|(notice, _)| *notice)
+        self.set_banner(Some(Banner::mode(message, notice)), cx);
     }
 
     /// Take down the mode notice, if that is what shows.
@@ -408,33 +377,30 @@ impl SessionRuntime {
         if self.mode_notice().is_some() {
             self.dismiss_banner(cx);
         }
-        self.mode_notice = None;
     }
 
     /// A send answers the banner, except a mode notice that still holds: why
     /// a model left Auto stays until the person dismisses it or picks again
     /// (F-026: it went with the next message, seconds after the pick), and
     /// "from the next turn" while the turn it speaks of runs on.
-    pub(super) fn clear_banner_on_send(&mut self) {
+    pub(super) fn clear_banner_on_send(&mut self, cx: &mut Context<Self>) {
         let holds = match self.mode_notice() {
             Some(ModeNotice::LeftAuto) => true,
             Some(ModeNotice::NextTurn) => self.turn_running(),
             None => false,
         };
-        if !holds {
-            self.banner = None;
-            self.banner_action = None;
+        if !holds && self.banner_text().is_some() {
+            self.set_banner(None, cx);
         }
     }
 
     /// A session opened on a disabled provider: readable, but no child
     /// starts — the quiet banner with the way back instead.
     pub fn show_disabled_notice(&mut self, provider: ProviderId, cx: &mut Context<Self>) {
-        self.set_banner(
-            &crate::settings_providers::disabled_banner(provider),
+        self.set_banner(Some(Banner::new(
+            crate::settings_providers::disabled_banner(provider),
             Some(BannerAction::OpenProviders),
-            cx,
-        );
+        )), cx);
     }
 }
 
@@ -502,11 +468,11 @@ impl SessionRuntime {
                     crate::baaz_log!("provider approval {approval_id}: lost the race ({error}); the card follows the provider");
                 }
                 provider::RefusalHint::InvalidChoice => {
-                    this.set_banner("That choice is no longer offered for this command.", None, cx);
+                    this.set_banner(Some(Banner::plain("That choice is no longer offered for this command.")), cx);
                 }
                 provider::RefusalHint::ItemGone => {
                     let agent = this.provider_kind().label();
-                    this.set_banner(&format!("{agent} no longer knows about that approval."), None, cx);
+                    this.set_banner(Some(Banner::plain(format!("{agent} no longer knows about that approval."))), cx);
                 }
                 _ => this.report_provider_error(&error, cx),
             }

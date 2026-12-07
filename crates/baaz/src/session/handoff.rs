@@ -11,6 +11,28 @@
 use super::*;
 use crate::handoff::{self, HandoffRefusal};
 
+/// The source history drawn above this session and the texts identifying
+/// its hidden pack. A branch can supply a divider without carrying a prefix.
+#[derive(Default)]
+pub(super) struct HandoffDestination {
+    origin: Option<crate::handoff::HandoffOrigin>,
+    prefix: Vec<Rc<Turn>>,
+    divider: Option<Rc<Turn>>,
+    pack_full: Option<String>,
+    pack_display: Option<String>,
+}
+
+impl HandoffDestination {
+    fn set_pack(&mut self, full: Option<String>, display: Option<String>) {
+        if full.is_some() {
+            self.pack_full = full;
+        }
+        if display.is_some() {
+            self.pack_display = display;
+        }
+    }
+}
+
 impl SessionRuntime {
     /// The workspace root this session runs in: what the pack carries and
     /// what the destination opens in.
@@ -90,9 +112,7 @@ impl SessionRuntime {
         self.handed_off_to = Some((to, destination));
         // docs/90 7.3: held messages do not follow a hand-off.
         self.drop_held();
-        self.banner = self.handoff_readonly_notice();
-        self.banner_action = None;
-        cx.emit(RuntimeEvent::Changed);
+        self.set_banner(self.handoff_readonly_notice().map(Banner::plain), cx);
     }
 
     /// Remember the pack's texts when it submits, so the view can hide the
@@ -101,8 +121,7 @@ impl SessionRuntime {
     #[cfg(feature = "probe")]
     #[cfg(test)]
     pub(crate) fn note_handoff_pack(&mut self, pack: String, display: String, cx: &mut Context<Self>) {
-        self.handoff_pack_full = Some(pack);
-        self.handoff_pack_display = Some(display);
+        self.handoff_destination.get_or_insert_default().set_pack(Some(pack), Some(display));
         cx.emit(RuntimeEvent::CardsChanged);
     }
 
@@ -111,7 +130,30 @@ impl SessionRuntime {
     /// acknowledgement never redraws the transcript to add it — the user
     /// perceives only the divider joining turns that were already there.
     pub(crate) fn has_handoff_prefix(&self) -> bool {
-        !self.handoff_prefix.is_empty()
+        !self.handoff_prefix().is_empty()
+    }
+
+    pub(super) fn handoff_prefix(&self) -> &[Rc<Turn>] {
+        self.handoff_destination.as_ref().map_or(&[], |destination| destination.prefix.as_slice())
+    }
+
+    pub(super) fn handoff_divider(&self) -> Option<&Turn> {
+        self.handoff_destination.as_ref()?.divider.as_deref()
+    }
+
+    pub(super) fn handoff_back_origin(&self) -> Option<&crate::handoff::HandoffOrigin> {
+        let destination = self.handoff_destination.as_ref()?;
+        destination.origin.as_ref().filter(|_| destination.prefix.is_empty())
+    }
+
+    pub(super) fn handoff_pack_texts(&self) -> (Option<&str>, Option<&str>) {
+        self.handoff_destination.as_ref().map_or((None, None), |destination| {
+            (destination.pack_full.as_deref(), destination.pack_display.as_deref())
+        })
+    }
+
+    pub(super) fn set_branch_divider(&mut self, divider: Turn) {
+        self.handoff_destination.get_or_insert_default().divider = Some(Rc::new(divider));
     }
 
     /// The pack turn's terminal on this destination: when the first user
@@ -137,10 +179,7 @@ impl SessionRuntime {
 
     /// Whether the pack's user turn exists and an assistant turn follows it.
     fn pack_turn_has_reply(&self) -> bool {
-        let (full, display) = match (&self.handoff_pack_full, &self.handoff_pack_display) {
-            (Some(full), display) => (full.as_str(), display.as_ref().map(String::as_str)),
-            _ => return false,
-        };
+        let (Some(full), display) = self.handoff_pack_texts() else { return false };
         let Some(session) = self.store.session() else { return false };
         let mut turns = session.turns.iter();
         for turn in turns.by_ref() {
@@ -156,10 +195,8 @@ impl SessionRuntime {
     }
 
     pub(crate) fn pack_turn_failed_reason(&self) -> Option<String> {
-        let (full, display) = match (&self.handoff_pack_full, &self.handoff_pack_display) {
-            (Some(full), display) => (full.as_str(), display.as_ref().map(String::as_str)),
-            _ => return None,
-        };
+        let (full, display) = self.handoff_pack_texts();
+        let full = full?;
         let session = self.store.session()?;
         let mut turns = session.turns.iter();
         for turn in turns.by_ref() {
@@ -204,15 +241,11 @@ impl SessionRuntime {
             to,
             divider_text,
         );
-        self.handoff_origin = Some(origin);
-        self.handoff_prefix = Rc::new(prefix.into_iter().map(Rc::new).collect());
-        self.handoff_divider = Some(Rc::new(divider));
-        if pack_full.is_some() {
-            self.handoff_pack_full = pack_full;
-        }
-        if pack_display.is_some() {
-            self.handoff_pack_display = pack_display;
-        }
+        let destination = self.handoff_destination.get_or_insert_default();
+        destination.origin = Some(origin);
+        destination.prefix = prefix.into_iter().map(Rc::new).collect();
+        destination.divider = Some(Rc::new(divider));
+        destination.set_pack(pack_full, pack_display);
         cx.emit(RuntimeEvent::EntriesAppended);
         cx.emit(RuntimeEvent::CardsChanged);
     }
@@ -248,7 +281,7 @@ impl SessionRuntime {
     /// `display_text`. No attachments ride a pack — it is text by
     /// construction (see [`crate::handoff`]).
     fn submit_pack_on_provider(&mut self, pack: String, display: String, cx: &mut Context<Self>) {
-        self.banner = None;
+        self.set_banner(None, cx);
         self.submitting = true;
         let request_id = provider::new_request_id();
         self.remember_command(&request_id, &display);
@@ -261,7 +294,7 @@ impl SessionRuntime {
             session_id: self.session_id.clone(),
             parts: vec![provider::SubmissionPart::Text(pack)],
             display_text: Some(display),
-            effort: crate::projects::effort_string(self.effort),
+            effort: crate::projects::effort_string(self.picks.effort),
         };
         let session_id = self.session_id.clone();
         self.provider_send(command, cx, move |this, result, cx| {

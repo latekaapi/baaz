@@ -7,6 +7,51 @@
 
 use super::*;
 
+/// Time between opening a session and receiving the last page of its history.
+#[derive(Default)]
+pub(super) enum Backfill {
+    #[default]
+    Idle,
+    // Paint the loading row before the resume ack starts paging.
+    Loading,
+    Paging { first: bool, stale_retried: bool },
+}
+
+impl Backfill {
+    fn mark_loading(&mut self) {
+        if matches!(self, Self::Idle) {
+            *self = Self::Loading;
+        }
+    }
+
+    pub(super) fn is_loading(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    fn start(&mut self) -> bool {
+        if matches!(self, Self::Paging { .. }) {
+            return false;
+        }
+        *self = Self::Paging { first: true, stale_retried: false };
+        true
+    }
+
+    fn retry_stale(&mut self) -> bool {
+        let Self::Paging { stale_retried, .. } = self else { return false };
+        !std::mem::replace(stale_retried, true)
+    }
+
+    /// Whether this was the first page, or no paging is in flight.
+    fn page_landed(&mut self, last: bool) -> Option<bool> {
+        let Self::Paging { first, .. } = self else { return None };
+        let first = std::mem::take(first);
+        if last {
+            *self = Self::Idle;
+        }
+        Some(first)
+    }
+}
+
 impl SessionRuntime {
     // ---------------------------------------------------------------- events
 
@@ -23,8 +68,7 @@ impl SessionRuntime {
     /// the overlap of one turn is harmless.
     pub(super) fn record_created_files(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.store.session() else { return };
-        let from = self.created_files_through.map_or(0, |through| through.saturating_sub(1).min(session.turns.len()));
-        self.created_files_through = Some(session.turns.len());
+        let from = self.attachments.created_file_start(session.turns.len());
         let turns = &session.turns[from..];
         let mut records = Vec::new();
         let mut workspace: Option<String> = None;
@@ -104,12 +148,9 @@ impl SessionRuntime {
 
     /// Put this submission back ahead of any chips added while awaiting its ack.
     pub(super) fn restore_refused_draft(&mut self, draft: Draft, annotations: Vec<crate::sent::SentAnnotations>, cx: &mut Context<Self>) {
-        self.images.splice(..0, draft.images);
-        self.files.splice(..0, draft.files);
-        self.quotes.splice(..0, draft.quotes);
-        self.annotation_draft.splice(..0, annotations);
-        if baaz_core::origin::parse(&draft.text).is_none() {
-            let text = self.pending_prompt.take().map(|prompt| prompt.with_draft(&draft.text)).unwrap_or(draft.text);
+        let text = self.attachments.restore(draft, annotations);
+        if baaz_core::origin::parse(&text).is_none() {
+            let text = self.pending_prompt.take().map(|prompt| prompt.with_draft(&text)).unwrap_or(text);
             self.pending_prompt = Some(RestoredPrompt::Refused(text));
         }
         cx.emit(SessionEvent::DraftChanged);
@@ -123,7 +164,7 @@ impl SessionRuntime {
     /// only for proven-new sessions and for backfills that complete with
     /// zero turns.
     pub fn mark_history_loading(&mut self, cx: &mut Context<Self>) {
-        self.loading_history = true;
+        self.backfill.mark_loading();
         cx.emit(RuntimeEvent::Changed);
     }
 }
@@ -137,17 +178,14 @@ impl SessionRuntime {
     /// page cues the tail pin ([`SessionEvent::HistoryReady`]); a stale
     /// history is retried once, as the provider asks.
     pub fn backfill_lane(&mut self, cx: &mut Context<Self>) {
-        if self.backfill_running {
+        if !self.backfill.start() {
             return;
         }
-        self.loading_history = true;
-        self.backfill_running = true;
-        self.backfill_stale_retried = false;
         cx.emit(RuntimeEvent::Changed);
-        self.backfill_lane_page(None, FIRST_PAGE_LIMIT, true, cx);
+        self.backfill_lane_page(None, FIRST_PAGE_LIMIT, cx);
     }
 
-    fn backfill_lane_page(&mut self, cursor: Option<String>, limit: u32, first: bool, cx: &mut Context<Self>) {
+    fn backfill_lane_page(&mut self, cursor: Option<String>, limit: u32, cx: &mut Context<Self>) {
         crate::log::trace_mark("page-request");
         let command = ProviderCommand::PageTranscript {
             session_id: self.session_id.clone(),
@@ -155,7 +193,6 @@ impl SessionRuntime {
             limit,
             backward: false,
         };
-        self.backfill_first = first;
         self.provider_send(command, cx, move |this, result, cx| {
             // The page itself lands on the lane, its deltas first and then
             // `TranscriptPaged` (see `lane_page_landed`): the ack only
@@ -163,10 +200,9 @@ impl SessionRuntime {
             let next = match result {
                 Ok(_) => return,
                 Err(error) => {
-                    if error.hint() == provider::RefusalHint::StaleHistory && !this.backfill_stale_retried {
+                    if error.hint() == provider::RefusalHint::StaleHistory && this.backfill.retry_stale() {
                         crate::baaz_log!("backfill page hit a stale history; retrying once");
-                        this.backfill_stale_retried = true;
-                        this.backfill_lane_page(cursor, limit, first, cx);
+                        this.backfill_lane_page(cursor, limit, cx);
                         return;
                     }
                     if error.hint() == provider::RefusalHint::StaleHistory {
@@ -187,19 +223,15 @@ impl SessionRuntime {
     /// tail pin after the first, then page on from `next`, or stand the
     /// loading row down at the end.
     pub(super) fn lane_page_landed(&mut self, next: Option<String>, cx: &mut Context<Self>) {
-        if !self.backfill_running {
-            return;
-        }
+        let Some(first) = self.backfill.page_landed(next.is_none()) else { return };
         cx.emit(RuntimeEvent::EntriesAppended);
-        if std::mem::take(&mut self.backfill_first) {
+        if first {
             crate::log::trace_mark("HistoryReady");
             cx.emit(SessionEvent::HistoryReady);
         }
         match next {
-            Some(next) => self.backfill_lane_page(Some(next), PAGE_LIMIT, false, cx),
+            Some(next) => self.backfill_lane_page(Some(next), PAGE_LIMIT, cx),
             None => {
-                self.loading_history = false;
-                self.backfill_running = false;
                 let turns = self.session().map_or(0, |session| session.turns.len());
                 crate::baaz_log!("history paged in: session={} turns={turns}", self.session_id);
             }
@@ -445,7 +477,7 @@ for line in sys.stdin:
         wait_for_wire(&stub, vc, "turn/steer");
         assert_eq!(stub.steer_texts(), vec!["the queued words".to_owned()]);
         assert_eq!(pending_prompt_of(&view, vc), None, "no duplicate in the composer");
-        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner, None));
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None));
     }
 
     /// The tick hazard: an unqueue without the command echo still steers,
@@ -485,7 +517,7 @@ for line in sys.stdin:
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(restored.as_deref(), Some("the queued words"));
-        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner.is_some(), "the person sees why"));
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_some(), "the person sees why"));
     }
 
     /// The turn ended mid-reclaim: the steer has nowhere to go, so the words
@@ -499,7 +531,7 @@ for line in sys.stdin:
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.steer_text("the queued words".to_owned(), cx))));
         assert_eq!(pending_prompt_of(&view, vc).as_deref(), Some("the queued words"));
         vc.update(|_, cx| {
-            let banner = view.read(cx).rt(cx).banner.clone().unwrap_or_default();
+            let banner = view.read(cx).rt(cx).banner_text().map(str::to_owned).unwrap_or_default();
             assert!(banner.contains("ended"), "the banner says why, got: {banner}");
         });
     }
@@ -575,7 +607,7 @@ for line in sys.stdin:
         );
         assert_eq!(pending_prompt_of(&view, vc), None);
         vc.update(|_, cx| {
-            assert_eq!(view.read(cx).rt(cx).banner, None);
+            assert_eq!(view.read(cx).rt(cx).banner_text(), None);
             assert_eq!(view.read(cx).rt(cx).store.side().queued.len(), 0, "the row leaves the strip");
         });
         std::thread::sleep(Duration::from_millis(300));
@@ -612,7 +644,7 @@ for line in sys.stdin:
         wait_for_wire(&stub, vc, "turn/start");
         let start = stub.saw("turn/start").expect("the press sent a turn");
         assert!(start.to_string().contains("bill me"), "the held-back words are the turn: {start}");
-        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).banner.clone()), None, "the notice leaves with the send");
+        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).banner_text().map(str::to_owned)), None, "the notice leaves with the send");
         assert!(vc.update(|_, cx| view.read(cx).rt(cx).billing_hold.is_none()), "and so does the question");
         let id = vc.update(|_, cx| view.read(cx).rt(cx).provider_kind());
         assert_eq!(baaz_core::billing::check(id), None, "per-token is the expected mode now: the next send is not held");

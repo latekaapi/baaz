@@ -38,7 +38,7 @@ impl SessionRuntime {
     pub(crate) fn auto_compact_inputs(&self) -> Inputs {
         let id = self.provider_kind();
         let side = self.store.side();
-        let context = self.fake_context.as_ref().or(side.context.as_ref()).map(|reading| reading.used_tokens);
+        let context = self.context_reading().map(|reading| reading.used_tokens);
         Inputs {
             context_tokens: context,
             turn_running: self.busy(),

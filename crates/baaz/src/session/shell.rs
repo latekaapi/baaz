@@ -30,15 +30,14 @@ impl SessionRuntime {
         {
             let reason = crate::providers::gate(self.provider_kind(), provider::Capability::SessionShell)
                 .unwrap_or_else(|| "Shell commands are not available on this provider.".into());
-            self.plain_banner(reason, cx);
+            self.set_banner(Some(Banner::plain(reason)), cx);
             return;
         }
         if let Some(notice) = self.lease_notice.clone() {
-            self.plain_banner(notice, cx);
+            self.set_banner(Some(Banner::plain(notice)), cx);
             return;
         }
-        self.banner = None;
-        self.banner_action = None;
+        self.set_banner(None, cx);
         let command_id = provider::new_request_id();
         self.remember_command(&command_id, &format!("!{command_text}"));
         let command = ProviderCommand::RunShell {
@@ -66,16 +65,15 @@ impl SessionRuntime {
     /// lands after it.
     pub(crate) fn run_local_shell(&mut self, command_text: String, cx: &mut Context<Self>) {
         if let Some(notice) = self.lease_notice.clone() {
-            self.plain_banner(notice, cx);
+            self.set_banner(Some(Banner::plain(notice)), cx);
             return;
         }
         let folder = std::path::PathBuf::from(self.workspace_path());
         if !folder.is_dir() {
-            self.plain_banner("This session's folder is not there, so the command has nowhere to run.".to_owned(), cx);
+            self.set_banner(Some(Banner::plain("This session's folder is not there, so the command has nowhere to run.")), cx);
             return;
         }
-        self.banner = None;
-        self.banner_action = None;
+        self.set_banner(None, cx);
         let card_id = format!("{LOCAL_SHELL_PREFIX}{}", provider::new_request_id());
         let landed = self.append_client_block(&card_id, local_shell_card(&card_id, &command_text, None, None));
         self.announce_landed(&landed, cx);
@@ -99,21 +97,21 @@ impl SessionRuntime {
     pub(crate) fn local_shell_done(&mut self, card_id: &str, command: &str, run: &baaz_core::shell_line::ShellRun, elapsed_ms: u64, cx: &mut Context<Self>) {
         let landed = self.replace_client_block(card_id, local_shell_card(card_id, command, Some(run), Some(elapsed_ms)));
         self.announce_landed(&landed, cx);
-        self.shell_notes.push(baaz_core::shell_line::note(command, run));
+        self.attachments.shell_notes.push(baaz_core::shell_line::note(command, run));
         cx.emit(RuntimeEvent::Changed);
     }
 
     /// The shell lines run since the last message, for the one about to
     /// leave (docs/90 10.4): taken, so each goes once.
     pub(crate) fn take_shell_notes(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.shell_notes)
+        std::mem::take(&mut self.attachments.shell_notes)
     }
 
     /// A message that never left gives its shell lines back, ahead of any
     /// run since.
     pub(crate) fn put_back_shell_notes(&mut self, mut notes: Vec<String>) {
-        notes.append(&mut self.shell_notes);
-        self.shell_notes = notes;
+        notes.append(&mut self.attachments.shell_notes);
+        self.attachments.shell_notes = notes;
     }
 
     // ------------------------------------------------------------------ fork
@@ -136,7 +134,7 @@ impl SessionRuntime {
                 provider::Capability::ForkSession,
             )
             .unwrap_or_else(|| "Forking is not available on this provider.".into());
-            self.plain_banner(reason, cx);
+            self.set_banner(Some(Banner::plain(reason)), cx);
             return;
         }
         let through_turn =
@@ -179,10 +177,10 @@ impl SessionRuntime {
                 cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: None, origin });
             }
             Ok(_) => {
-                this.set_banner("The fork answered without a session.", None, cx);
+                this.set_banner(Some(Banner::plain("The fork answered without a session.")), cx);
             }
             Err(error) if error.hint() == provider::RefusalHint::BadBoundary => {
-                this.set_banner("That turn is still running, so there is nothing to fork from yet.", None, cx);
+                this.set_banner(Some(Banner::plain("That turn is still running, so there is nothing to fork from yet.")), cx);
             }
             Err(error) => this.report_provider_error(&error, cx),
         });
@@ -211,7 +209,7 @@ impl SessionRuntime {
     pub(crate) fn branch_from(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
         // Rule 13: a fork that copies the whole session is not a branch.
         if !self.provider_kind().has(provider::ProviderTrait::ForkAtTurn) {
-            self.plain_banner(format!("{} cannot branch from a message yet.", self.provider_kind().label()), cx);
+            self.set_banner(Some(Banner::plain(format!("{} cannot branch from a message yet.", self.provider_kind().label()))), cx);
             return false;
         }
         let answer = self.session().and_then(|session| {
@@ -223,7 +221,7 @@ impl SessionRuntime {
         });
         let running = self.running.as_ref().map(|r| r.turn_id.clone());
         let Some(through) = answer.filter(|id| Some(id) != running.as_ref()) else {
-            self.plain_banner("This message has no finished answer yet, so there is nothing to branch from.".to_owned(), cx);
+            self.set_banner(Some(Banner::plain("This message has no finished answer yet, so there is nothing to branch from.")), cx);
             return false;
         };
         if self.provider_kind().has(provider::ProviderTrait::ForkIntoFolder) {
@@ -277,7 +275,7 @@ impl SessionRuntime {
                 cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: workspace.clone(), origin: origin.clone() });
                 cx.emit(RuntimeEvent::Changed);
             }
-            Ok(_) => this.set_banner("The branch answered without a session.", None, cx),
+            Ok(_) => this.set_banner(Some(Banner::plain("The branch answered without a session.")), cx),
             Err(error) => this.report_provider_error(&error, cx),
         });
     }
@@ -362,13 +360,13 @@ impl SessionRuntime {
         let provider = self.provider_kind();
         let model = Some(self.model_id())
             .filter(|model| !model.is_empty() && *model != self.provider_id && !crate::app::sessions::names_the_default(provider, model));
-        crate::session::ForkOrigin { prepared: None, source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.effort }
+        crate::session::ForkOrigin { prepared: None, source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.picks.effort }
     }
 
     /// docs/90 10.8 (F-156): a branch that just opened stands on its
     /// source's model and effort, whatever its CLI resumed the fork on. The
     /// effort holds against the adapter's report of the fork's own level
-    /// until the branch's first turn ([`Self::held_effort`]).
+    /// until the branch's first turn ([`Self::hold_effort`]).
     pub(crate) fn carry_branch_picks(&mut self, origin: &crate::session::ForkOrigin, cx: &mut Context<Self>) {
         self.hold_effort(origin.effort, cx);
         if let Some(model) = origin.model.as_ref().filter(|model| **model != self.model_id()) {
@@ -379,7 +377,7 @@ impl SessionRuntime {
     /// The branch's first row, as [`Self::show_branch_origin`] put it up.
     #[cfg(test)]
     pub(crate) fn branch_origin_row(&self) -> Option<aui_protocol::Block> {
-        self.handoff_divider.as_ref().and_then(|turn| turn.blocks().first().cloned())
+        self.handoff_divider().and_then(|turn| turn.blocks().first().cloned())
     }
 
     /// docs/90 10.5: the branch's first row — "Branched from <source> at
@@ -403,7 +401,7 @@ impl SessionRuntime {
         });
         // Read after the copies above: the writer runs them first.
         self.load_stored(cx);
-        if self.handoff_divider.is_some() {
+        if self.handoff_divider().is_some() {
             return;
         }
         let text = if origin.turn_label.is_empty() {
@@ -411,12 +409,12 @@ impl SessionRuntime {
         } else {
             format!("Forked from {} at {}", origin.source, origin.turn_label)
         };
-        self.handoff_divider = Some(std::rc::Rc::new(aui_protocol::Turn::Assistant {
+        self.set_branch_divider(aui_protocol::Turn::Assistant {
             id: BRANCH_ORIGIN_ID.to_owned(),
             blocks: vec![aui_protocol::Block::Marker { kind: aui_protocol::MarkerKind::ForkedFrom, text }],
             meta: aui_protocol::TurnMeta::default(),
             timestamp: None,
-        }));
+        });
         cx.emit(RuntimeEvent::EntriesAppended);
     }
 
@@ -438,7 +436,7 @@ impl SessionRuntime {
         match self.nth_completed_turn(n) {
             Some(last_turn_id) => self.fork(Some(last_turn_id), cx),
             None => {
-                self.set_banner(&format!("There is no completed turn #{n} to fork from yet."), None, cx);
+                self.set_banner(Some(Banner::plain(format!("There is no completed turn #{n} to fork from yet."))), cx);
             }
         }
     }

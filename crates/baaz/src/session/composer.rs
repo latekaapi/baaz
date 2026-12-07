@@ -7,8 +7,7 @@
 //! their own files.
 
 use super::*;
-use provider::registry::{EffortFallback, ModelMenu};
-use crate::overlays::{EffortOption, EffortOptions, effort_detail, effort_label};
+use crate::overlays::EffortOptions;
 
 impl SessionView {
     // ------------------------------------------------------------ the menus
@@ -99,13 +98,13 @@ impl SessionView {
                 self.runtime.update(cx, |rt, cx| rt.load_models(cx));
                 // The check follows the chip, not the catalog's active
                 // flag: `model_menu_checked` names the row, or no row.
-                self.runtime.read(cx).model_menu_checked().unwrap_or(self.runtime.read(cx).models.len())
+                self.runtime.read(cx).model_menu_checked().unwrap_or(self.runtime.read(cx).picks.models.len())
             }
             MenuKind::Effort => match self.runtime.read(cx).effort_options() {
                 EffortOptions::Unavailable(_) => 0,
                 listed => {
                     listed.options().and_then(|options| {
-                        options.iter().position(|option| option.effort == self.runtime.read(cx).effort)
+                        options.iter().position(|option| option.effort == self.runtime.read(cx).picks.effort)
                     })
                     .unwrap_or(0)
                 }
@@ -167,8 +166,8 @@ impl SessionView {
     pub fn menu_rows(&self, cx: &gpui::App) -> usize {
         let menu = self.own_menu(cx);
         match menu.map(|m| m.kind) {
-            Some(MenuKind::Model) if self.runtime.read(cx).models.is_empty() && self.runtime.read(cx).models_error.is_some() => 1,
-            Some(MenuKind::Model) => self.runtime.read(cx).models.len(),
+            Some(MenuKind::Model) if self.runtime.read(cx).picks.models.is_empty() && self.runtime.read(cx).picks.models_error.is_some() => 1,
+            Some(MenuKind::Model) => self.runtime.read(cx).picks.models.len(),
             Some(MenuKind::Effort) => match self.runtime.read(cx).effort_options().options() {
                 Some(options) => options.len(),
                 // The reason row, like the model picker's: zero rows is a
@@ -215,9 +214,9 @@ impl SessionView {
         match kind {
             MenuKind::Model => {
                 let selected = self.menu_selected(cx).unwrap_or(selected);
-                if let Some(model) = self.runtime.read(cx).models.get(selected).map(|m| m.model_id.clone()) {
+                if let Some(model) = self.runtime.read(cx).picks.models.get(selected).map(|m| m.model_id.clone()) {
                     self.pick_model(&model, cx);
-                } else if let Some(reason) = self.runtime.read(cx).models_error.clone() {
+                } else if let Some(reason) = self.runtime.read(cx).picks.models_error.clone() {
                     // The reason row: restates why there is no catalog,
                     // then closes. Every row acts on click; none goes dead.
                     self.toast("Models unavailable", reason, cx);
@@ -324,125 +323,11 @@ impl SessionRuntime {
         if id.is_empty() {
             return None;
         }
-        self.models.iter().position(|m| m.model_id == id)
+        self.picks.models.iter().position(|m| m.model_id == id)
     }
 
-    /// The effort options for the selected model, with the provider's
-    /// fallback policy when a model has no catalog entry.
     pub(super) fn effort_options(&self) -> EffortOptions {
-        let provider = self.provider_kind();
-        let menu = provider.descriptor().model_menu;
-        let policy = menu.effort;
-        let detailed = matches!(policy, EffortFallback::All(_));
-        let intersection = matches!(policy, EffortFallback::Intersection(_));
-        let current = if detailed {
-            Some(self.model_id())
-        } else {
-            self.models.iter().find(|row| row.is_active).map(|row| row.model_id.clone())
-                .or_else(|| self.pending_model.clone())
-        };
-        let model = current.as_deref().unwrap_or("this model");
-        let row = detailed.then(|| self.models.iter().find(|row| row.model_id == model)).flatten();
-        let levels = if detailed {
-            row.and_then(ModelCatalogEntry::effort_tiers)
-        } else {
-            current.as_deref().and_then(|model| self.catalog_efforts.get(model))
-                .map(|levels| levels.iter().map(String::as_str).collect())
-        };
-        let resolved = current.as_deref().filter(|_| intersection && levels.is_none())
-            .and_then(|id| Self::matching_effort_levels(menu, id, &self.catalog_efforts));
-        let (levels, note, matched) = match (levels, resolved.as_deref()) {
-            (Some(levels), _) => (levels, None, true),
-            (None, Some(levels)) => (levels.iter().map(String::as_str).collect(), None, true),
-            (None, None) => {
-                let catalog = &self.catalog_efforts;
-                let label = provider.label();
-                let off_catalog = || format!("Not in {label}'s model list — {label} validates the level");
-                match policy {
-                    EffortFallback::All(levels) => (levels.to_vec(), None, false),
-                    EffortFallback::Union { order, before_catalog } => {
-                        if current.is_none() {
-                            return EffortOptions::Unavailable(
-                                "No model is selected, so there is no catalog row to read reasoning levels from.".to_owned(),
-                            );
-                        }
-                        let levels = if catalog.is_empty() {
-                            before_catalog.to_vec()
-                        } else {
-                            order.iter().copied().filter(|level| {
-                                catalog.values().any(|row| row.iter().any(|id| id.as_str() == *level))
-                            }).collect()
-                        };
-                        (levels, Some(off_catalog()), false)
-                    }
-                    EffortFallback::Intersection(order) if !catalog.is_empty() => {
-                        let values = catalog.values().map(Vec::as_slice).collect::<Vec<_>>();
-                        (Self::intersect_effort_levels(order, &values), Some(off_catalog()), false)
-                    }
-                    EffortFallback::Intersection(_) => {
-                        (Vec::new(), Some("Levels load when the session starts".to_owned()), false)
-                    }
-                }
-            }
-        };
-        let has_levels = !levels.is_empty();
-        let row = row.filter(|_| matched);
-        let default = row.and_then(|row| row.default_reasoning_effort.as_deref())
-            .and_then(crate::projects::parse_effort)
-            .map_or_else(|| effort_detail(None).to_owned(), |level| {
-                format!("The model's default: {}.", effort_label(Some(level)))
-            });
-        let mut options = vec![EffortOption { effort: None, detail: default }];
-        for id in levels {
-            let Some(effort) = crate::projects::parse_effort(id) else { continue };
-            if intersection && options.iter().any(|option| option.effort == Some(effort)) {
-                continue;
-            }
-            let detail = row.and_then(|row| row.effort_description(id))
-                .unwrap_or_else(|| effort_detail(Some(effort))).to_owned();
-            options.push(EffortOption { effort: Some(effort), detail });
-        }
-        let no_levels = if intersection { !has_levels } else { options.len() == 1 };
-        if matched && no_levels {
-            let suffix = match policy {
-                EffortFallback::All(_) => "accepts no reasoning levels.",
-                EffortFallback::Union { .. } => "advertises no reasoning levels in its catalog row.",
-                EffortFallback::Intersection(_) => "offers no reasoning levels, so there is no effort to set.",
-            };
-            return EffortOptions::Unavailable(format!("{model} {suffix}"));
-        }
-        match note {
-            Some(note) => EffortOptions::AvailableWithNote { options, note },
-            None => EffortOptions::Available(options),
-        }
-    }
-
-    pub(super) fn matching_effort_levels(
-        menu: ModelMenu,
-        model: &str,
-        efforts: &HashMap<String, Vec<String>>,
-    ) -> Option<Vec<String>> {
-        match menu.matching_rows(model, efforts).as_slice() {
-            [] => None,
-            [row] => Some(row.to_vec()),
-            rows => {
-                let EffortFallback::Intersection(order) = menu.effort else { return None };
-                Some(Self::intersect_effort_levels(order, rows).into_iter().map(str::to_owned).collect())
-            }
-        }
-    }
-
-    fn intersect_effort_levels(
-        order: &'static [&'static str],
-        rows: &[&[String]],
-    ) -> Vec<&'static str> {
-        let mut rows = rows.iter().filter(|row| !row.is_empty()).peekable();
-        if rows.peek().is_none() {
-            return Vec::new();
-        }
-        order.iter().copied().filter(|level| {
-            rows.clone().all(|row| row.iter().any(|id| id.as_str() == *level))
-        }).collect()
+        self.picks.effort_options(self.provider_kind(), || self.model_id())
     }
 }
 
@@ -460,11 +345,11 @@ impl SessionRuntime {
     /// Sets the effort without closing the menu: the slider reports each
     /// stop as it is dragged, and the chip's label follows live (D4).
     pub(super) fn set_effort(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
-        if let Some(carried) = &mut self.held_effort {
+        if let Some(carried) = &mut self.picks.held_effort {
             *carried = effort;
         }
-        if self.effort != effort {
-            self.effort = effort;
+        if self.picks.effort != effort {
+            self.picks.effort = effort;
             cx.emit(SessionEvent::EffortSelected { effort: crate::projects::effort_string(effort) });
             cx.emit(RuntimeEvent::Changed);
         }
@@ -474,8 +359,8 @@ impl SessionRuntime {
     /// worker, a `session_new`), set before its first send. Not the
     /// person's pick: it becomes no default (no `EffortSelected`).
     pub(crate) fn set_effort_for_agent(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
-        if self.effort != effort {
-            self.effort = effort;
+        if self.picks.effort != effort {
+            self.picks.effort = effort;
             cx.emit(RuntimeEvent::Changed);
         }
     }
@@ -501,7 +386,7 @@ impl SessionView {
         if levels.is_empty() {
             return;
         }
-        let at = self.runtime.read(cx).effort.and_then(|e| levels.iter().position(|l| *l == e));
+        let at = self.runtime.read(cx).picks.effort.and_then(|e| levels.iter().position(|l| *l == e));
         let next = match (at, delta.signum()) {
             (None, 1) => Some(0),
             (None, _) => None,
@@ -526,7 +411,7 @@ impl SessionRuntime {
     /// before the first turn, reporting nothing back — it already is what
     /// the project says.
     pub(crate) fn set_initial_effort(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
-        self.effort = effort;
+        self.picks.effort = effort;
         cx.emit(RuntimeEvent::Changed);
     }
 
@@ -534,7 +419,7 @@ impl SessionRuntime {
     /// its last time here (F-227): it stands against the provider's report
     /// of the thread's own level until the first turn says it.
     pub(crate) fn hold_effort(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
-        self.held_effort = Some(effort);
+        self.picks.held_effort = Some(effort);
         self.set_initial_effort(effort, cx);
     }
 }
@@ -595,14 +480,14 @@ impl SessionRuntime {
         // speaks for it, so a remembered Haiku never stands in Auto.
         let supplied;
         let offline = self.provider_kind().descriptor().model_menu.offline_catalog;
-        let limits = if let Some(catalog) = offline.filter(|_| self.mode_limits.is_empty()) {
+        let limits = if let Some(catalog) = offline.filter(|_| self.picks.mode_limits.is_empty()) {
             supplied = catalog(None).into_iter()
                 .filter(|row| !row.unavailable_modes.is_empty())
                 .map(|row| (row.id, row.unavailable_modes))
                 .collect();
             &supplied
         } else {
-            &self.mode_limits
+            &self.picks.mode_limits
         };
         if model.is_empty() || !self.resolve_mode_limits(&model, limits).contains(&mode) {
             return None;
@@ -612,7 +497,7 @@ impl SessionRuntime {
 
     /// A model's display name, from the catalog or the provider's fallback.
     pub(super) fn model_label_for(&self, model: &str) -> String {
-        self.models.iter().find(|row| row.model_id == model).map_or_else(
+        self.picks.models.iter().find(|row| row.model_id == model).map_or_else(
             || self.provider_kind().descriptor().model_menu.label_for(model),
             |row| row.display_label.clone(),
         )
@@ -809,7 +694,7 @@ impl SessionView {
                 if self.runtime.read(cx).has_turns() {
                     self.toggle_picker(MenuKind::Provider, cx);
                 } else {
-                    self.runtime.update(cx, |rt, cx| rt.set_banner("Nothing to continue yet — send a turn first.", None, cx));
+                    self.runtime.update(cx, |rt, cx| rt.set_banner(Some(Banner::plain("Nothing to continue yet — send a turn first.")), cx));
                 }
             }
             Command::Logout => cx.emit(SessionEvent::Logout),
@@ -832,7 +717,7 @@ impl SessionView {
                 } else {
                     match argument.parse::<usize>() {
                         Ok(n) => self.runtime.update(cx, |rt, cx| rt.fork_nth(n, cx)),
-                        Err(_) => self.runtime.update(cx, |rt, cx| rt.set_banner("`/fork` takes a turn number, e.g. `/fork 2`.", None, cx)),
+                        Err(_) => self.runtime.update(cx, |rt, cx| rt.set_banner(Some(Banner::plain("`/fork` takes a turn number, e.g. `/fork 2`.")), cx)),
                     }
                 }
             }
@@ -903,7 +788,7 @@ impl SessionRuntime {
             "Model: {}\nApproval mode: {}\nReasoning effort: {}{plan}\nContext: {context}\nSession tokens: {prompt} prompt · {output} output · {total} total{cost}{cache}\nQueued: {queued}\nSession: {}\nWorkspace: {}\nBranch: {branch}",
             self.model(),
             self.mode_label(),
-            crate::overlays::effort_label(self.effort),
+            crate::overlays::effort_label(self.picks.effort),
             self.session_id,
             self.workspace,
         )
@@ -978,9 +863,8 @@ impl SessionRuntime {
 
     /// An image offered to a provider that takes none (docs/82 0.7): it
     /// never becomes a chip that would be refused at send.
-    pub(super) fn refuse_images(&mut self) {
-        self.banner = Some(format!("Images are not available in {}.", self.provider_kind().label()));
-        self.banner_action = None;
+    pub(super) fn images_refused(&self) -> Banner {
+        Banner::plain(format!("Images are not available in {}.", self.provider_kind().label()))
     }
 }
 
@@ -1048,26 +932,23 @@ impl SessionView {
 impl SessionRuntime {
     /// The attached files' names, for the window's tests.
     pub(crate) fn attached_names_for_test(&self) -> Vec<String> {
-        self.files.iter().map(|file| file.name.clone()).collect()
+        self.attachments.files.iter().map(|file| file.name.clone()).collect()
     }
 }
 
 impl SessionRuntime {
     /// A long paste as a file chip ([`SessionView::paste_long_text`]).
-    /// `false` when the turn already carries the most files it can, with
-    /// the banner saying so — the paste then goes nowhere rather than into
-    /// the field behind the person's back.
+    /// A full turn still consumes the paste and says why in the banner,
+    /// keeping the pasted text out of the input field.
     pub(super) fn attach_pasted_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if self.files.len() >= attachments::MAX_FILES {
-            self.banner = Some(format!("at most {} files per turn; the paste was not attached", attachments::MAX_FILES));
-            self.banner_action = None;
-            self.child_failure = None;
-            self.mode_notice = None;
-            cx.emit(RuntimeEvent::Changed);
+        if self.attachments.files.len() >= attachments::MAX_FILES {
+            self.set_banner(Some(Banner::plain(format!(
+                "at most {} files per turn; the paste was not attached", attachments::MAX_FILES,
+            ))), cx);
             return true;
         }
-        self.file_seq += 1;
-        self.files.push(attachments::pasted_text(format!("file-{}", self.file_seq), text));
+        let id = self.attachments.next_id("file");
+        self.attachments.files.push(attachments::pasted_text(id, text));
         cx.emit(SessionEvent::DraftChanged);
         cx.emit(RuntimeEvent::Changed);
         true
@@ -1078,21 +959,21 @@ impl SessionRuntime {
     /// to text by `attachments` (MSP has no file part to carry the bytes).
     pub fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         cx.emit(SessionEvent::DraftChanged);
+        let mut warning = None;
         for path in paths {
             let ext =
                 path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
             if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
                 if !self.offers(provider::Capability::ImageInput) {
-                    self.refuse_images();
+                    warning = Some(self.images_refused());
                     continue;
                 }
-                self.image_seq += 1;
-                let id = format!("img-{}", self.image_seq);
+                let id = self.attachments.next_id("img");
                 // The chip goes up now; the read, the decode and the
                 // thumbnail happen on the background executor and replace it
                 // when they land (finding `performance-14`). A ten-megabyte
                 // photo used to stall the frame it was dropped on.
-                self.images.push(images::placeholder(id.clone(), images::display_name(&path)));
+                self.attachments.images.push(images::placeholder(id.clone(), images::display_name(&path)));
                 let work_id = id.clone();
                 self.wire_call(
                     cx,
@@ -1101,44 +982,42 @@ impl SessionRuntime {
                 );
                 continue;
             }
-            if self.files.len() >= attachments::MAX_FILES {
-                self.banner = Some(format!(
+            if self.attachments.files.len() >= attachments::MAX_FILES {
+                warning = Some(Banner::plain(format!(
                     "at most {} files per turn; the rest were not attached",
                     attachments::MAX_FILES
-                ));
-                self.banner_action = None;
-                self.child_failure = None;
-                self.mode_notice = None;
+                )));
                 continue;
             }
-            self.file_seq += 1;
-            let id = format!("file-{}", self.file_seq);
+            let id = self.attachments.next_id("file");
             match attachments::from_path(id.clone(), &path) {
-                Ok(file) => self.files.push(file),
+                Ok(file) => self.attachments.files.push(file),
                 // D4: a file that cannot be read stays as a failed chip, the
                 // reason as its meta, until ✕ removes it — no retry.
                 Err(reason) => {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    self.failed_chips.push((id, name, short_reason(&reason)));
+                    self.attachments.failed_chips.push((id, name, short_reason(&reason)));
                 }
             }
         }
-        cx.emit(RuntimeEvent::Changed);
+        if warning.is_some() {
+            self.set_banner(warning, cx);
+        } else {
+            cx.emit(RuntimeEvent::Changed);
+        }
     }
 
     pub(super) fn attach_bytes(&mut self, name: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if !self.offers(provider::Capability::ImageInput) {
-            self.refuse_images();
-            cx.emit(RuntimeEvent::Changed);
+            self.set_banner(Some(self.images_refused()), cx);
             return;
         }
-        self.image_seq += 1;
-        let id = format!("img-{}", self.image_seq);
+        let id = self.attachments.next_id("img");
         let chip_name = if name.is_empty() { "pasted image".to_owned() } else { name.to_owned() };
         // Same split as a dropped file (finding `performance-14`): the
         // clipboard already handed over the bytes, but the decode and the
         // thumbnail are the expensive half and they do not belong on a frame.
-        self.images.push(images::placeholder(id.clone(), chip_name));
+        self.attachments.images.push(images::placeholder(id.clone(), chip_name));
         let (work_id, name) = (id.clone(), name.to_owned());
         self.wire_call(
             cx,
@@ -1154,13 +1033,13 @@ impl SessionRuntime {
     /// A chip the person removed while the decode ran is simply gone, and the
     /// result is dropped with it — removing a chip means removing it.
     pub(super) fn resolve_image(&mut self, id: &str, decoded: Result<images::Image, String>, cx: &mut Context<Self>) {
-        let Some(slot) = self.images.iter().position(|image| image.id == id) else { return };
+        let Some(slot) = self.attachments.images.iter().position(|image| image.id == id) else { return };
         match decoded {
-            Ok(image) => self.images[slot] = image,
+            Ok(image) => self.attachments.images[slot] = image,
             Err(reason) => {
                 // D4: the chip stays, failed, with the reason as its meta.
-                let failed = self.images.remove(slot);
-                self.failed_chips.push((failed.id, failed.name, short_reason(&reason)));
+                let failed = self.attachments.images.remove(slot);
+                self.attachments.failed_chips.push((failed.id, failed.name, short_reason(&reason)));
             }
         }
         cx.emit(RuntimeEvent::Changed);
@@ -1169,10 +1048,7 @@ impl SessionRuntime {
     /// A chip's ✕: whatever the chip stands for (an image, a file, a quote,
     /// a failed read) leaves the outgoing turn.
     pub(super) fn remove_chip(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.images.retain(|image| image.id != id);
-        self.files.retain(|file| file.id != id);
-        self.quotes.retain(|quote| quote.id != id);
-        self.failed_chips.retain(|(chip, _, _)| chip != id);
+        self.attachments.remove_chip(id);
         cx.emit(SessionEvent::DraftChanged);
         cx.emit(RuntimeEvent::Changed);
     }
@@ -1180,7 +1056,7 @@ impl SessionRuntime {
     /// D4: a Browse annotation batch is waiting in the draft; it goes out
     /// with the next turn and draws as that turn.
     pub(crate) fn set_annotation_draft(&mut self, batch: crate::sent::SentAnnotations, cx: &mut Context<Self>) {
-        self.annotation_draft.push(batch);
+        self.attachments.annotation_draft.push(batch);
         cx.emit(RuntimeEvent::Changed);
     }
 
@@ -1198,8 +1074,8 @@ impl SessionRuntime {
         let mut attachments = Vec::new();
         let mut writes: Vec<(std::path::PathBuf, SentBytes)> = Vec::new();
         let mut created = Vec::new();
-        let batches = std::mem::take(&mut self.annotation_draft);
-        for image in &self.images {
+        let batches = std::mem::take(&mut self.attachments.annotation_draft);
+        for image in &self.attachments.images {
             // A batch's own screenshot is its strip, not a tile.
             if batches.iter().any(|a| a.screenshot.is_some()) && image.name == crate::browser::ANNOTATION_SHOT_NAME {
                 continue;
@@ -1217,7 +1093,7 @@ impl SessionRuntime {
             });
             writes.push((path, SentBytes::Base64(image.base64_data.clone())));
         }
-        for file in &self.files {
+        for file in &self.attachments.files {
             // A folded paste (docs/90 7.4) has no file behind it: its words
             // are kept in the session's sent folder so the sent chip opens
             // them in the pane (a small `.txt` reads there as text), and the
@@ -1240,19 +1116,19 @@ impl SessionRuntime {
                 quote_of: None,
             });
         }
-        for quote in std::mem::take(&mut self.quotes) {
+        for quote in std::mem::take(&mut self.attachments.quotes) {
             if let (Some(source), Some(span)) = (&quote.source, &quote.span) {
-                self.sent_quote_spans.insert((source.clone(), quote.text.clone()), span.clone());
+                self.attachments.sent_quote_spans.insert((source.clone(), quote.text.clone()), span.clone());
             }
             attachments.push(quote_attachment(quote));
         }
-        self.failed_chips.clear();
+        self.attachments.failed_chips.clear();
         if attachments.is_empty() && batches.is_empty() {
             return created;
         }
         let mut batches = batches.into_iter();
         let item = crate::sent::SentItem { text: text.to_owned(), attachments, annotations: batches.next(), additional_annotations: batches.collect(), turn_id: turn_id.to_owned() };
-        self.sent_items.push(item.clone());
+        self.attachments.sent_items.push(item.clone());
         if writes.is_empty() {
             crate::sent::append(&self.provider_id, &self.session_id, item);
         } else {
@@ -1277,7 +1153,7 @@ impl SessionRuntime {
             });
             self.wire_call(cx, move || reply.wait().unwrap_or(all_paths), |rt, failed, cx| {
                 if !failed.is_empty() {
-                    clear_missing_paths(&mut rt.sent_items, &failed);
+                    clear_missing_paths(&mut rt.attachments.sent_items, &failed);
                     cx.emit(RuntimeEvent::SentItemsChanged);
                 }
             });
@@ -1288,7 +1164,7 @@ impl SessionRuntime {
     /// Whether an attachment is still being read and decoded, which is what
     /// keeps the send button down until it lands (finding `performance-14`).
     pub fn attachments_pending(&self) -> bool {
-        self.images.iter().any(|image| image.pending)
+        self.attachments.pending()
     }
 }
 

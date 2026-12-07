@@ -19,17 +19,17 @@ impl SessionView {
     /// prefixes the model-visible input.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.runtime.read(cx).is_input_locked() {
-            // The `as_mut` borrows notify the runtime, which this view observes.
-            self.runtime.as_mut(cx).banner = Some("Switching provider — sends resume when the new session opens.".to_owned());
-            self.runtime.as_mut(cx).banner_action = None;
+            self.runtime.update(cx, |rt, cx| rt.set_banner(Some(Banner::plain(
+                "Switching provider — sends resume when the new session opens.",
+            )), cx));
             return;
         }
         // No session stands behind the view (its start failed): the words
         // stay in the composer and the banner says why — the failure's own
         // reason while it still stands — rather than leaving for nowhere.
         if matches!(self.runtime.read(cx).start, StartState::Failed) {
-            if self.runtime.read(cx).banner.is_none() {
-                self.runtime.update(cx, |rt, cx| rt.set_banner("This session did not start — open a new one.", None, cx));
+            if self.runtime.read(cx).banner_text().is_none() {
+                self.runtime.update(cx, |rt, cx| rt.set_banner(Some(Banner::plain("This session did not start — open a new one.")), cx));
             }
             return;
         }
@@ -74,11 +74,11 @@ impl SessionView {
         self.apply_restored_prompt(window, cx);
         let words = self.draft_text(cx);
         let rt = self.rt(cx);
-        let Some(BannerAction::RetryTurn { text, chips }) = &rt.banner_action else { return };
+        let Some(BannerAction::RetryTurn { text, chips }) = rt.banner_action() else { return };
         if rt.is_input_locked() || rt.attachments_pending() || (words.trim().is_empty() && !rt.carries_a_message()) {
             return;
         }
-        if automatic && (&words != text || draft_chip_ids(&rt.images, &rt.files, &rt.quotes) != *chips) {
+        if automatic && (&words != text || draft_chip_ids(&rt.attachments.images, &rt.attachments.files, &rt.attachments.quotes) != *chips) {
             return;
         }
         self.runtime.update(cx, |rt, cx| rt.dismiss_banner(cx));
@@ -163,16 +163,15 @@ impl SessionRuntime {
         // stood as a stop square forever (QA 2026-10-30). The words go back.
         if matches!(self.start, StartState::Failed) {
             self.restore_prompt(text, cx);
-            if self.banner.is_none() {
-                self.set_banner("This session did not start — open a new one.", None, cx);
+            if self.banner_text().is_none() {
+                self.set_banner(Some(Banner::plain("This session did not start — open a new one.")), cx);
             }
             return;
         }
         // A retired source session takes no sends: the work moved to the
         // destination. The draft goes back in the composer untouched.
         if let Some(notice) = self.handoff_readonly_notice() {
-            self.banner = Some(notice);
-            self.banner_action = None;
+            self.set_banner(Some(Banner::plain(notice)), cx);
             self.restore_prompt(text, cx);
             return;
         }
@@ -180,16 +179,14 @@ impl SessionRuntime {
         // transcript the pack already captured. It resumes if the move
         // fails; the draft is kept either way.
         if self.handoff_quiescing() {
-            self.banner = Some("Continuing in another provider — sends resume if it fails.".to_owned());
-            self.banner_action = None;
+            self.set_banner(Some(Banner::plain("Continuing in another provider — sends resume if it fails.")), cx);
             self.restore_prompt(text, cx);
             return;
         }
         // Another window holds the session: the turn would never stream
         // back. The draft goes back and the notice is re-shown.
         if let Some(notice) = self.lease_notice.clone() {
-            self.banner = Some(notice);
-            self.banner_action = None;
+            self.set_banner(Some(Banner::plain(notice)), cx);
             self.restore_prompt(text, cx);
             return;
         }
@@ -208,8 +205,8 @@ impl SessionRuntime {
         // Images moved onto a provider that takes none (a switched draft):
         // the send is held with everything in place, never refused after it
         // left (docs/82 0.7).
-        if !self.images.is_empty() && !self.offers(provider::Capability::ImageInput) {
-            self.refuse_images();
+        if !self.attachments.images.is_empty() && !self.offers(provider::Capability::ImageInput) {
+            self.set_banner(Some(self.images_refused()), cx);
             self.restore_prompt(text, cx);
             return;
         }
@@ -270,17 +267,18 @@ impl SessionRuntime {
     fn mention_text(&self, text: &str) -> String {
         let wire = self.provider_kind().as_str();
         crate::skill_folders::wire_text(wire, text, || {
-            crate::skill_folders::menu_rows(wire, &self.workspace, self.provider_skills.clone())
+            crate::skill_folders::menu_rows(wire, &self.workspace, self.picks.provider_skills.clone())
         })
     }
 
     pub(super) fn submit_on_provider(&mut self, text: String, cx: &mut Context<Self>) {
-        self.clear_banner_on_send();
+        self.clear_banner_on_send(cx);
         self.fold_settled_workers(cx);
         self.submitting = true;
         crate::log::send_reset();
+        #[cfg(feature = "probe")]
         if crate::log::trace_enabled() {
-            self.send_trace_turns = Some(self.session().map_or(0, |session| session.turns.len()));
+            self.probe.send_trace_turns = Some(self.session().map_or(0, |session| session.turns.len()));
         }
         self.append_history(text.clone(), cx);
         // docs/90 11.9 (F-148): a message that is only a long paste says the
@@ -289,10 +287,10 @@ impl SessionRuntime {
         // comment on lines (F-193) says the comment, which then goes as its
         // words rather than as the quote's note.
         let original_text = text.clone();
-        let quotes = self.quotes.clone();
-        let annotations = self.annotation_draft.clone();
-        let typed = if text.trim().is_empty() && self.files.is_empty() { comment_words(&mut self.quotes).unwrap_or(text) } else { text };
-        let text = baaz_core::attachments::said(&typed, &self.files);
+        let quotes = self.attachments.quotes.clone();
+        let annotations = self.attachments.annotation_draft.clone();
+        let typed = if text.trim().is_empty() && self.attachments.files.is_empty() { comment_words(&mut self.attachments.quotes).unwrap_or(text) } else { text };
+        let text = baaz_core::attachments::said(&typed, &self.attachments.files);
         let request_id = provider::new_request_id();
         // The wire never gives the prompt back, so the fold remembers it
         // before the command leaves: `retry_turn` resubmits it from here.
@@ -301,7 +299,7 @@ impl SessionRuntime {
         // muse lane; the display text stays the person's words.
         // docs/90 4.11: the bubble keeps what the person typed.
         let typed = self.mention_text(&typed);
-        let quoted = quoted_prompt(&self.quotes, &typed);
+        let quoted = quoted_prompt(&self.attachments.quotes, &typed);
         // Only a plan skill is reached through the prompt; a native plan
         // mode is the provider's own state, and the words go as typed.
         let skill_plan = self.asks_for_a_plan();
@@ -343,20 +341,20 @@ impl SessionRuntime {
             .collect();
         self.remember_display_text(echoed, text.clone());
         // From its first turn on, the CLI's word on the effort stands.
-        self.held_effort = None;
+        self.picks.held_effort = None;
         let optimistic_id = format!("optimistic-{request_id}");
         let command = ProviderCommand::SubmitInput {
             request_id,
             session_id: self.session_id.clone(),
             parts,
             display_text: Some(text.clone()),
-            effort: crate::projects::effort_string(self.effort),
+            effort: crate::projects::effort_string(self.picks.effort),
         };
         let created = self.record_sent(&text, &optimistic_id, cx);
         let draft = Draft {
             text: original_text, quotes,
-            images: std::mem::take(&mut self.images),
-            files: std::mem::take(&mut self.files),
+            images: std::mem::take(&mut self.attachments.images),
+            files: std::mem::take(&mut self.attachments.files),
         };
         // The first frame after send already shows the turn (X1): fold an
         // optimistic user bubble carrying what the person typed, before
@@ -398,8 +396,8 @@ impl SessionRuntime {
                     }
                     this.submitting = false;
                     this.remove_optimistic_turn(&optimistic_id, cx);
-                    if let Some(index) = this.sent_items.iter().position(|item| item.turn_id == optimistic_id) {
-                        this.sent_items.remove(index);
+                    if let Some(index) = this.attachments.sent_items.iter().position(|item| item.turn_id == optimistic_id) {
+                        this.attachments.sent_items.remove(index);
                         if this.restore.goals.is_some() {
                             this.restore.retired.insert(optimistic_id.clone());
                         }
@@ -506,20 +504,20 @@ impl SessionRuntime {
     /// not: it waits for what the person wants to say about it.
     pub(crate) fn carries_a_message(&self) -> bool {
         let commented = |quote: &super::QuoteDraft| quote.note.as_deref().is_some_and(|note| !note.trim().is_empty());
-        !self.images.is_empty() || !self.files.is_empty() || self.quotes.iter().any(commented)
+        !self.attachments.images.is_empty() || !self.attachments.files.is_empty() || self.attachments.quotes.iter().any(commented)
     }
 
     fn provider_parts(&self, text: String) -> Vec<provider::SubmissionPart> {
         let mut parts = Vec::new();
         parts.extend(
-            self.files
+            self.attachments.files
                 .iter()
                 .map(|file| provider::SubmissionPart::Text(baaz_core::attachments::framed(file))),
         );
         if !text.trim().is_empty() {
             parts.push(provider::SubmissionPart::Text(text));
         }
-        parts.extend(self.images.iter().map(|image| provider::SubmissionPart::Image {
+        parts.extend(self.attachments.images.iter().map(|image| provider::SubmissionPart::Image {
             base64_data: image.base64_data.clone(),
             media_type: image.media_type.clone(),
             size: Some((image.width, image.height)),
@@ -542,7 +540,7 @@ impl SessionRuntime {
         // tail) is not a turn to steer: the send queues behind the tail as
         // before (`submit_on_provider`'s tail path).
         if self.running.is_some() && !self.saving_memories() {
-            let words_only = !self.carries_a_message() && self.quotes.is_empty();
+            let words_only = !self.carries_a_message() && self.attachments.quotes.is_empty();
             match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
                 provider::CapabilityState::Native if !self.asks_for_a_plan() => return self.steer_text(text, cx),
                 provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } if words_only => {
@@ -664,8 +662,7 @@ impl SessionRuntime {
             .allows_attempt()
         {
             let reason = self.steer_gate().unwrap_or_else(|| "Steering is not available on this provider.".into());
-            self.banner = Some(reason);
-            self.banner_action = None;
+            self.set_banner(Some(Banner::plain(reason)), cx);
             self.restore_prompt(text, cx);
             return;
         }
@@ -673,11 +670,9 @@ impl SessionRuntime {
             // The turn ended while the reclaim was in flight: the steer has
             // nowhere to go, so the words go back where they came from — with
             // the reason, so a message that reappears does not read as sent.
-            self.banner = Some(
-                "The turn ended before the message could be steered — kept it in the composer."
-                    .to_owned(),
-            );
-            self.banner_action = None;
+            self.set_banner(Some(Banner::plain(
+                "The turn ended before the message could be steered — kept it in the composer.",
+            )), cx);
             self.restore_prompt(text, cx);
             return;
         };
@@ -686,7 +681,7 @@ impl SessionRuntime {
         // F-193: what the person quoted goes with the words that answer it.
         // A steered message has no strip of its own, so its bubble reads the
         // quotes as the agent does: the place, the lines, the comment.
-        let quotes = std::mem::take(&mut self.quotes);
+        let quotes = std::mem::take(&mut self.attachments.quotes);
         let shown = quoted_prompt(&quotes, &text);
         let wire = quoted_prompt(&quotes, &self.mention_text(&text));
         self.remember_command(&command_id, &shown);
@@ -701,12 +696,12 @@ impl SessionRuntime {
             session_id: self.session_id.clone(),
             expected_turn: turn_id.clone(),
             parts: self.provider_parts(wire.clone()),
-            effort: crate::projects::effort_string(self.effort),
+            effort: crate::projects::effort_string(self.picks.effort),
         };
         let draft = Draft {
             text, quotes,
-            images: std::mem::take(&mut self.images),
-            files: std::mem::take(&mut self.files),
+            images: std::mem::take(&mut self.attachments.images),
+            files: std::mem::take(&mut self.attachments.files),
         };
         self.unread_steers.retain(|steer| steer.turn_id == turn_id);
         let steer = super::runtime::UnreadSteer { command_id: steer_id.clone(), turn_id, shown, wire };
@@ -779,7 +774,7 @@ impl SessionRuntime {
             .allows_attempt()
         {
             let reason = self.turn_gate().unwrap_or_else(|| "Stopping is not available on this provider.".into());
-            self.plain_banner(reason, cx);
+            self.set_banner(Some(Banner::plain(reason)), cx);
             return;
         }
         // The provider lane stops with `retract` only while nothing from
@@ -879,25 +874,25 @@ impl SessionRuntime {
     /// provider keeps no note, and its picks switch as always.
     pub(crate) fn note_fresh_thread(&mut self, model: Option<String>) {
         if self.provider_kind().has(provider::ProviderTrait::ModelAtThreadStart) {
-            self.fresh_thread_model = Some(model.filter(|model| !model.is_empty()));
+            self.picks.fresh_thread_model = Some(model.filter(|model| !model.is_empty()));
         }
     }
 
     /// Note what this fresh session reads as it opens.
     pub(crate) fn note_launch(&mut self) {
-        self.launch_mark = Some(baaz_core::providers::launch_mark(self.provider_kind()));
+        self.picks.launch_mark = Some(baaz_core::providers::launch_mark(self.provider_kind()));
     }
 
     /// Whether what this fresh session read at its start has changed since
     /// (an MCP server added, a skill switched off): a draft then starts
     /// again before it is used (docs/90 F-363).
     pub(crate) fn launch_is_stale(&self) -> bool {
-        self.launch_mark.is_some_and(|mark| mark != baaz_core::providers::launch_mark(self.provider_kind()))
+        self.picks.launch_mark.is_some_and(|mark| mark != baaz_core::providers::launch_mark(self.provider_kind()))
     }
 
     /// The model this session stands on, for a draft that starts again.
     pub(crate) fn standing_model(&self) -> Option<String> {
-        self.models.iter().find(|m| m.is_active).map(|m| m.model_id.clone()).or_else(|| self.pending_model.clone())
+        self.picks.models.iter().find(|m| m.is_active).map(|m| m.model_id.clone()).or_else(|| self.picks.pending_model.clone())
     }
 
     /// Whether a pick of `model_id` restarts this session instead of
@@ -907,13 +902,13 @@ impl SessionRuntime {
     /// such a thread would cost every later request the new model's
     /// instructions (docs/85-evidence/s17); a restart costs a new child.
     pub(crate) fn restarts_on_model(&self, model_id: &str) -> bool {
-        let Some(started_on) = &self.fresh_thread_model else { return false };
+        let Some(started_on) = &self.picks.fresh_thread_model else { return false };
         let queued = matches!(&self.start, StartState::Starting(queue) if !queue.sends.is_empty());
         started_on.as_deref() != Some(model_id)
             && !self.read_only
             && !self.has_turns()
             && !queued
-            && self.switching_to.is_none()
+            && self.picks.switching_to.is_none()
             && !self.input_locked
             && self.handed_off_to.is_none()
     }
@@ -942,8 +937,8 @@ impl SessionRuntime {
             self.leave_auto_on(true, cx);
             return;
         }
-        let previous = self.pending_model.clone();
-        let had_row = self.models.iter().any(|row| row.model_id == model_id);
+        let previous = self.picks.pending_model.clone();
+        let had_row = self.picks.models.iter().any(|row| row.model_id == model_id);
         self.apply_model_selected(model_id, cx);
         if self.read_only {
             self.leave_auto_on(true, cx);
@@ -962,14 +957,14 @@ impl SessionRuntime {
                 // stops claiming a model the child never took, and banner
                 // the reason — never silence. A row the failed pick itself
                 // added leaves with it.
-                if this.pending_model.as_deref() == Some(picked.as_str()) {
-                    this.pending_model = previous;
+                if this.picks.pending_model.as_deref() == Some(picked.as_str()) {
+                    this.picks.pending_model = previous;
                     if !had_row {
-                        this.models.retain(|row| row.model_id != picked);
+                        this.picks.models.retain(|row| row.model_id != picked);
                     }
-                    for row in &mut this.models {
+                    for row in &mut this.picks.models {
                         row.is_active =
-                            this.pending_model.as_deref().is_some_and(|pending| pending == row.model_id);
+                            this.picks.pending_model.as_deref().is_some_and(|pending| pending == row.model_id);
                     }
                 }
                 this.report_provider_error(&error, cx);
@@ -1041,26 +1036,19 @@ impl SessionRuntime {
         });
     }
 
-    /// Fold a neutral model catalog into the picker: human labels shown,
-    /// wire ids kept, the current model marked. An empty answer is a
-    /// failure with its reason, never an empty menu: the picker renders
-    /// the reason row instead of nothing. A session model the catalog omits
-    /// still lists as a checked row, so the menu never hides what the
-    /// session runs (hidden rows arrive pre-filtered: the adapter lists one
-    /// only when it is the session's model). The per-model effort levels
-    /// fold into the effort maps beside the menu, so the effort picker
-    /// follows the selected model with no second fetch.
     /// docs/90 9.7: drop the rows of models the account was refused
     /// ([`super::refused_models`]) from a catalog already shown.
     pub(crate) fn drop_refused_models(&mut self, cx: &mut Context<Self>) {
         let refused = super::refused_models(self.provider_kind());
-        let before = self.models.len();
-        self.models.retain(|row| !refused.contains(&row.model_id));
-        if self.models.len() != before {
+        let before = self.picks.models.len();
+        self.picks.models.retain(|row| !refused.contains(&row.model_id));
+        if self.picks.models.len() != before {
             cx.emit(RuntimeEvent::MenusStale);
         }
     }
 
+    /// Update the model picker and reconcile the session's selected mode.
+    /// An empty answer keeps the picker open with the provider's failure.
     pub(super) fn apply_model_catalog(
         &mut self,
         rows: Vec<provider::ModelSummary>,
@@ -1071,67 +1059,9 @@ impl SessionRuntime {
             self.models_unavailable(Some("the model catalog answered with no usable model".to_owned()), true, cx);
             return;
         }
+        let provider = self.provider_kind();
         let current = self.model_id();
-        use provider::registry::EffortFallback;
-        let policy = self.provider_kind().descriptor().model_menu.effort;
-        let detailed_rows = matches!(policy, EffortFallback::All(_));
-        let replace_efforts = match policy {
-            EffortFallback::All(_) => false,
-            EffortFallback::Union { .. } => true,
-            // Offline aliases have no effort data.
-            EffortFallback::Intersection(_) => rows.iter().any(|row| !row.efforts.is_empty()),
-        };
-        if replace_efforts {
-            self.catalog_efforts = rows.iter().map(|row| (row.id.clone(), row.efforts.clone())).collect();
-        }
-        self.mode_limits = rows
-            .iter()
-            .filter(|row| !row.unavailable_modes.is_empty())
-            .map(|row| (row.id.clone(), row.unavailable_modes.clone()))
-            .collect();
-        let shared_catalog = self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel);
-        // docs/90 9.7 (F-101): a model the account was refused stays out.
-        let refused = super::refused_models(self.provider_kind());
-        self.models = rows
-            .into_iter()
-            .filter(|row| !refused.contains(&row.id))
-            .map(|row| ModelCatalogEntry {
-                efforts: if detailed_rows { row.efforts } else { Vec::new() },
-                default_reasoning_effort: row.default_effort,
-                effort_notes: row.effort_notes,
-                context_limit: None,
-                description: row.description,
-                display_label: if shared_catalog { SessionRuntime::muse_row_label(&row.id, &row.label) } else { row.label },
-                is_active: row.active,
-                is_default: row.is_default,
-                model_id: row.id,
-                provider_id: provider_id.to_owned(),
-            })
-            .collect();
-        // The session's model names no catalog row (Codex serves models its
-        // list omits; Claude Code reports resolved full ids): list it as a
-        // checked row rather than hiding what the session runs. A refold
-        // never duplicates the pick path's row.
-        // A provider id is never a model: it is what `model_id` falls back
-        // to when nothing names one yet (a fresh Muse session before its
-        // first turn), so it earns no row.
-        if !current.is_empty()
-            && current != self.provider_id
-            && !self.models.iter().any(|row| row.model_id == current)
-        {
-            let label = self.provider_kind().descriptor().model_menu.label_for(&current);
-            self.models.push(ModelCatalogEntry {
-                context_limit: None,
-                description: None,
-                display_label: label,
-                is_active: true,
-                is_default: false,
-                model_id: current,
-                provider_id: provider_id.to_owned(),
-                ..Default::default()
-            });
-        }
-        self.models_error = None;
+        self.picks.apply_catalog(rows, provider, provider_id, &self.provider_id, current);
         cx.emit(RuntimeEvent::MenusStale);
         self.leave_auto_if_unsupported(cx);
     }
@@ -1146,7 +1076,7 @@ impl SessionView {
     /// sat past its end, at index 3, which the child's five-row catalog
     /// names Sonnet while the chip read Default (recommended).
     pub(super) fn sync_model_menu_check(&mut self, cx: &mut Context<Self>) {
-        let checked = self.runtime.read(cx).model_menu_checked().unwrap_or(self.runtime.read(cx).models.len());
+        let checked = self.runtime.read(cx).model_menu_checked().unwrap_or(self.runtime.read(cx).picks.models.len());
         if let Some(picker) = self.model_picker(cx) {
             picker.update(cx, |picker, cx| picker.select(checked, cx));
         }
@@ -1160,9 +1090,9 @@ impl SessionRuntime {
     /// omits — the menu gains a checked row for it, so the pick stays
     /// visible instead of unmarking every row.
     pub(super) fn apply_model_selected(&mut self, model_id: &str, cx: &mut Context<Self>) {
-        if !self.models.iter().any(|row| row.model_id == model_id) {
+        if !self.picks.models.iter().any(|row| row.model_id == model_id) {
             let label = self.provider_kind().descriptor().model_menu.label_for(model_id);
-            self.models.push(ModelCatalogEntry {
+            self.picks.models.push(ModelCatalogEntry {
                 context_limit: None,
                 description: None,
                 display_label: label,
@@ -1173,10 +1103,10 @@ impl SessionRuntime {
                 ..Default::default()
             });
         }
-        for row in &mut self.models {
+        for row in &mut self.picks.models {
             row.is_active = row.model_id == model_id;
         }
-        self.pending_model = Some(model_id.to_owned());
+        self.picks.pending_model = Some(model_id.to_owned());
         cx.emit(RuntimeEvent::MenusStale);
     }
 
@@ -1205,25 +1135,25 @@ impl SessionRuntime {
         // interleaving could land the mode of one and the profile of the
         // other. The latest pick made meanwhile waits and goes when this one
         // settles; one superseded while waiting never goes out.
-        if self.mode_pick_in_flight {
-            self.mode_pick_queued = Some(mode);
+        if self.picks.mode_pick_in_flight {
+            self.picks.mode_pick_queued = Some(mode);
             cx.emit(RuntimeEvent::MenusStale);
             return;
         }
         // Only a send that will answer holds the slot (a view with no lane
         // banners at once and never calls back).
-        self.mode_pick_in_flight = self.lane_attached();
+        self.picks.mode_pick_in_flight = self.lane_attached();
         let command = ProviderCommand::SelectApprovalMode {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
             mode,
         };
         self.provider_send(command, cx, move |this, result, cx| {
-            this.mode_pick_in_flight = false;
+            this.picks.mode_pick_in_flight = false;
             match result {
                 // The running turn keeps its mode: the chip already reads
                 // the pick, so say when it starts to count (F-114).
-                Ok(provider::Ack::FromNextTurn) if this.turn_running() && this.mode_pick_queued.is_none() => {
+                Ok(provider::Ack::FromNextTurn) if this.turn_running() && this.picks.mode_pick_queued.is_none() => {
                     let text = format!("{} applies from the next turn.", mode.label());
                     this.show_mode_notice(ModeNotice::NextTurn, &text, cx);
                 }
@@ -1236,7 +1166,7 @@ impl SessionRuntime {
                     this.report_provider_error(&error, cx);
                 }
             }
-            if let Some(next) = this.mode_pick_queued.take() {
+            if let Some(next) = this.picks.mode_pick_queued.take() {
                 this.set_mode(next, cx);
             }
         });
@@ -1264,7 +1194,7 @@ impl SessionRuntime {
                 provider::Capability::CompactSession,
             )
             .unwrap_or_else(|| "Compacting is not available on this provider.".into());
-            self.plain_banner(reason, cx);
+            self.set_banner(Some(Banner::plain(reason)), cx);
             return;
         }
         let command = ProviderCommand::CompactSession {
@@ -1294,7 +1224,8 @@ impl SessionRuntime {
     /// quiet apart from that row: it never banners (see
     /// `request_provider_models`).
     pub(super) fn load_models(&mut self, cx: &mut Context<Self>) {
-        if self.models_fixture {
+        #[cfg(feature = "probe")]
+        if self.probe.models_fixture {
             return;
         }
         // A provider whose one catalog is shared across its sessions lists
@@ -1333,19 +1264,10 @@ impl SessionRuntime {
     /// frame.
     pub(crate) fn models_unavailable(&mut self, why: Option<String>, clear_rows: bool, cx: &mut Context<Self>) {
         if clear_rows {
-            self.models = Vec::new();
+            self.picks.models = Vec::new();
         }
-        self.models_error = why;
+        self.picks.models_error = why;
         cx.emit(RuntimeEvent::MenusStale);
-    }
-
-    /// A plain banner (no action) saying `message`. Unlike
-    /// [`Self::set_banner`] it leaves a grown lost banner's failure and the
-    /// mode-fallback mark as they were.
-    pub(crate) fn plain_banner(&mut self, message: String, cx: &mut Context<Self>) {
-        self.banner = Some(message);
-        self.banner_action = None;
-        cx.emit(RuntimeEvent::Changed);
     }
 
     /// The lease is gone: banner the view and refuse sends
@@ -1354,7 +1276,7 @@ impl SessionRuntime {
     /// except a successful resume.
     pub(crate) fn set_lease_lost(&mut self, message: &str, cx: &mut Context<Self>) {
         self.lease_notice = Some(message.to_owned());
-        self.plain_banner(message.to_owned(), cx);
+        self.set_banner(Some(Banner::plain(message.to_owned())), cx);
     }
 
     /// A later resume succeeded: the lease is back, sends flow again, and the
@@ -1362,11 +1284,11 @@ impl SessionRuntime {
     /// only the lease notice itself is cleared.
     pub(crate) fn note_resumed(&mut self, cx: &mut Context<Self>) {
         let Some(notice) = self.lease_notice.take() else { return };
-        if self.banner.as_deref() == Some(notice.as_str()) {
-            self.banner = None;
-            self.banner_action = None;
+        if self.banner_text() == Some(notice.as_str()) {
+            self.set_banner(None, cx);
+        } else {
+            cx.emit(RuntimeEvent::Changed);
         }
-        cx.emit(RuntimeEvent::Changed);
     }
 }
 
@@ -1726,7 +1648,7 @@ mod tests {
             });
             view.apply_restored_prompt(window, cx);
             assert_eq!(view.draft_text(cx), "held prompt");
-            assert_eq!(view.rt(cx).files[0].text, "folded text");
+            assert_eq!(view.rt(cx).attachments.files[0].text, "folded text");
         }));
         crate::db::flush();
         restore_state(state);
@@ -1948,7 +1870,7 @@ mod tests {
         ]
     }
 
-    /// P3, codex: the catalog folds into `self.models` from the real
+    /// P3, codex: the catalog folds into `self.picks.models` from the real
     /// fixture, human labels shown, wire ids kept, the current one marked.
     #[gpui::test]
     fn codex_catalog_from_the_fixture_folds_with_display_names(cx: &mut gpui::TestAppContext) {
@@ -1960,25 +1882,25 @@ mod tests {
         vc.update(|_, cx| {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.apply_model_catalog(rows, "openai", cx)));
             view.update(cx, |view, cx| {
-                assert!(view.rt(cx).models_error.is_none());
+                assert!(view.rt(cx).picks.models_error.is_none());
                 let ids: Vec<&str> =
-                    view.rt(cx).models.iter().map(|m| m.model_id.as_str()).collect();
+                    view.rt(cx).picks.models.iter().map(|m| m.model_id.as_str()).collect();
                 assert_eq!(ids, ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]);
                 let labels: Vec<&str> =
-                    view.rt(cx).models.iter().map(|m| m.display_label.as_str()).collect();
+                    view.rt(cx).picks.models.iter().map(|m| m.display_label.as_str()).collect();
                 assert_eq!(labels, ["GPT-5.6-Sol", "GPT-5.6-Terra", "GPT-5.6-Luna", "GPT-5.5"]);
                 assert!(
-                    view.rt(cx).models.iter().all(|m| m.display_label != m.model_id),
+                    view.rt(cx).picks.models.iter().all(|m| m.display_label != m.model_id),
                     "no raw slug where a display name exists"
                 );
                 let active: Vec<&str> = view
-                    .rt(cx).models
+                    .rt(cx).picks.models
                     .iter()
                     .filter(|m| m.is_active)
                     .map(|m| m.model_id.as_str())
                     .collect();
                 assert_eq!(active, ["gpt-5.6-sol"], "the current one is marked");
-                let sol = view.rt(cx).models.iter().find(|m| m.model_id == "gpt-5.6-sol").expect("sol");
+                let sol = view.rt(cx).picks.models.iter().find(|m| m.model_id == "gpt-5.6-sol").expect("sol");
                 assert!(sol.is_default, "the default flag folds");
                 assert!(
                     sol.description.as_deref().is_some_and(|detail| !detail.is_empty()),
@@ -2011,22 +1933,22 @@ mod tests {
             // because the session names no supplied alias.
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.load_models(cx)));
             view.update(cx, |view, cx| {
-                assert_eq!(view.rt(cx).models.len(), 3);
-                assert!(view.rt(cx).models_error.is_none());
-                assert!(view.rt(cx).models.iter().all(|m| !m.is_active));
+                assert_eq!(view.rt(cx).picks.models.len(), 3);
+                assert!(view.rt(cx).picks.models_error.is_none());
+                assert!(view.rt(cx).picks.models.iter().all(|m| !m.is_active));
             });
             // The read-only session records the pick under its wire id
             // and shows its human name on the chip.
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_model("opus", cx)));
             view.update(cx, |view, cx| {
                 assert_eq!(view.rt(cx).model().as_ref(), "Opus");
-                assert_eq!(view.rt(cx).pending_model.as_deref(), Some("opus"));
+                assert_eq!(view.rt(cx).picks.pending_model.as_deref(), Some("opus"));
                 // Reopening the chip marks the pick.
                 view.runtime().clone().update(cx, |rt, cx| rt.load_models(cx));
             });
             view.update(cx, |view, cx| {
                 let active: Vec<&str> = view
-                    .rt(cx).models
+                    .rt(cx).picks.models
                     .iter()
                     .filter(|m| m.is_active)
                     .map(|m| m.model_id.as_str())
@@ -2055,7 +1977,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 assert_eq!(view.rt(cx).model().as_ref(), "GPT-5.6-Terra");
                 let active: Vec<&str> = view
-                    .rt(cx).models
+                    .rt(cx).picks.models
                     .iter()
                     .filter(|m| m.is_active)
                     .map(|m| m.model_id.as_str())
@@ -2063,7 +1985,7 @@ mod tests {
                 assert_eq!(active, ["gpt-5.6-terra"]);
                 assert_eq!(view.rt(cx).provider_kind(), ProviderId::Codex, "the lane never moves");
                 assert_eq!(view.rt(cx).session_id, "s-turns");
-                assert_eq!(view.rt(cx).pending_model.as_deref(), Some("gpt-5.6-terra"));
+                assert_eq!(view.rt(cx).picks.pending_model.as_deref(), Some("gpt-5.6-terra"));
             });
         });
     }
@@ -2129,7 +2051,7 @@ mod tests {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_model("gpt-6-astra", cx)));
             view.update(cx, |view, cx| {
                 let current: Vec<&str> = view
-                    .rt(cx).models
+                    .rt(cx).picks.models
                     .iter()
                     .filter(|m| m.is_active)
                     .map(|m| m.model_id.as_str())
@@ -2226,11 +2148,11 @@ mod tests {
                     assert_eq!(view.rt(cx).mode_unavailable(mode), None, "{mode:?} stays available");
                 }
                 assert_eq!(
-                    view.rt(cx).resolve_mode_limits("claude-haiku-4-5-20251001", &view.rt(cx).mode_limits),
+                    view.rt(cx).resolve_mode_limits("claude-haiku-4-5-20251001", &view.rt(cx).picks.mode_limits),
                     vec![PermissionMode::OnRequest],
                     "the resolved id finds Haiku's row"
                 );
-                assert!(view.rt(cx).resolve_mode_limits("claude-sonnet-5", &view.rt(cx).mode_limits).is_empty());
+                assert!(view.rt(cx).resolve_mode_limits("claude-sonnet-5", &view.rt(cx).picks.mode_limits).is_empty());
             });
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_model("sonnet", cx)));
             view.update(cx, |view, cx| {
@@ -2254,19 +2176,19 @@ mod tests {
             });
             view.update(cx, |view, cx| {
                 let ids: Vec<&str> =
-                    view.rt(cx).models.iter().map(|m| m.model_id.as_str()).collect();
+                    view.rt(cx).picks.models.iter().map(|m| m.model_id.as_str()).collect();
                 assert_eq!(
                     ids,
                     ["default", "opus[1m]", "claude-fable-5-1[1m]", "sonnet", "haiku"]
                 );
                 let labels: Vec<&str> =
-                    view.rt(cx).models.iter().map(|m| m.display_label.as_str()).collect();
+                    view.rt(cx).picks.models.iter().map(|m| m.display_label.as_str()).collect();
                 assert_eq!(
                     labels,
                     ["Default (recommended)", "Opus (1M context)", "Fable", "Sonnet", "Haiku"]
                 );
                 let fable = view
-                    .rt(cx).models
+                    .rt(cx).picks.models
                     .iter()
                     .find(|m| m.model_id == "claude-fable-5-1[1m]")
                     .expect("fable folds");
@@ -2327,15 +2249,15 @@ mod tests {
         .collect();
         for _ in 0..16 {
             assert_eq!(
-                SessionRuntime::matching_effort_levels(menu, "claude-opus-5[1m]", &efforts),
+                crate::session::picks::Picks::matching_effort_levels(menu, "claude-opus-5[1m]", &efforts),
                 Some(levels(&["low", "medium", "high"])),
                 "the shared levels of both opus rows, whatever the map order"
             );
         }
         let one: std::collections::HashMap<String, Vec<String>> =
             [("opus[1m]".to_string(), levels(&["low", "high"]))].into_iter().collect();
-        assert_eq!(SessionRuntime::matching_effort_levels(menu, "claude-opus-5[1m]", &one), Some(levels(&["low", "high"])));
-        assert_eq!(SessionRuntime::matching_effort_levels(menu, "claude-haiku-4-5", &efforts), None, "no haiku row: no match");
+        assert_eq!(crate::session::picks::Picks::matching_effort_levels(menu, "claude-opus-5[1m]", &one), Some(levels(&["low", "high"])));
+        assert_eq!(crate::session::picks::Picks::matching_effort_levels(menu, "claude-haiku-4-5", &efforts), None, "no haiku row: no match");
     }
 
     /// H3, claude-code: the session runs `claude-opus-5[1m]` — the
@@ -2452,7 +2374,7 @@ mod tests {
             assert_eq!(rows, 1, "Default alone");
             view.update(cx, |view, cx| view.confirm_menu(window, cx));
             view.update(cx, |view, cx| {
-                assert_eq!(effort_label(view.rt(cx).effort), "Default", "the chip stays on Default");
+                assert_eq!(effort_label(view.rt(cx).picks.effort), "Default", "the chip stays on Default");
             });
         });
     }
@@ -2479,8 +2401,8 @@ mod tests {
                 view.pick_effort(Some(aui_protocol::ReasoningEffort::High), cx)
             });
             view.update(cx, |view, cx| {
-                assert_eq!(view.rt(cx).effort, Some(aui_protocol::ReasoningEffort::High));
-                assert_eq!(effort_label(view.rt(cx).effort), "High", "the chip follows the pick");
+                assert_eq!(view.rt(cx).picks.effort, Some(aui_protocol::ReasoningEffort::High));
+                assert_eq!(effort_label(view.rt(cx).picks.effort), "High", "the chip follows the pick");
             });
             // The open menu highlights the picked row.
             view.update(cx, |view, cx| view.toggle_picker(MenuKind::Effort, cx));
@@ -2490,7 +2412,7 @@ mod tests {
                 let EffortOptions::Available(options) = view.rt(cx).effort_options() else {
                     panic!("the picked row lists while turns are in");
                 };
-                let position = options.iter().position(|o| o.effort == view.rt(cx).effort);
+                let position = options.iter().position(|o| o.effort == view.rt(cx).picks.effort);
                 assert_eq!(selected, position, "the highlight sits on the pick");
             });
         });
@@ -2535,7 +2457,7 @@ mod tests {
         let view = lane_view(vc, "muse", "s-muse-tiers");
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).models = vec![
+                view.runtime().as_mut(cx).picks.models = vec![
                     ModelCatalogEntry {
                         display_label: "Tiered".into(),
                         is_active: true,
@@ -2578,9 +2500,9 @@ mod tests {
             // Opening the chip cannot list: no live lane, so a reason.
             view.update(cx, |view, cx| view.toggle_picker(MenuKind::Model, cx));
             view.update(cx, |view, cx| {
-                assert!(view.rt(cx).models.is_empty());
+                assert!(view.rt(cx).picks.models.is_empty());
                 assert!(
-                    view.rt(cx).models_error.as_ref().is_some_and(|reason| !reason.is_empty()),
+                    view.rt(cx).picks.models_error.as_ref().is_some_and(|reason| !reason.is_empty()),
                     "the chip says why"
                 );
             });
@@ -2765,7 +2687,7 @@ mod tests {
         let reason = unknown.expect_err("an unknown effort level is a failure");
         assert!(reason.contains("sideways"), "the failure names the spelling: {reason}");
         vc.update(|_, cx| {
-            assert_eq!(view.read(cx).rt(cx).effort, Some(aui_protocol::ReasoningEffort::High), "the unknown spelling changed nothing");
+            assert_eq!(view.read(cx).rt(cx).picks.effort, Some(aui_protocol::ReasoningEffort::High), "the unknown spelling changed nothing");
         });
         drop(sub);
     }

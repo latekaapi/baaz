@@ -142,7 +142,7 @@ fn no_view_forks_on_the_lane_it_rides() {
 /// these files compares a provider against Muse by name. What Muse does
 /// differently is a registry property on [`ProviderId`]; constructing the
 /// value (`ProviderId::Muse.as_str()`, a fixture row) is not a fork.
-const OPEN_ROW_PATHS: [&str; 13] = [
+const OPEN_ROW_PATHS: [&str; 14] = [
     "app/sessions/list.rs",
     "app/sessions/open.rs",
     "app/sessions/provider_open.rs",
@@ -157,6 +157,7 @@ const OPEN_ROW_PATHS: [&str; 13] = [
     "right_changes.rs",
     "session/lane.rs",
     "session/commands.rs",
+    "session/picks.rs",
 ];
 
 /// `text` with every `#[cfg(test)]`-gated `mod … { … }` removed. Braces

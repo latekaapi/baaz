@@ -324,11 +324,12 @@ impl SessionView {
             aui_motion::request_frame(window);
         }
         self.sync_render_cache(cx);
-        if let Some(sent_at) = self.runtime.read(cx).send_trace_turns {
+        #[cfg(feature = "probe")]
+        if let Some(sent_at) = self.runtime.read(cx).probe.send_trace_turns {
             let replied = self.cached_turns.len() >= sent_at + 2
                 && matches!(self.cached_turns.last().map(|turn| &**turn), Some(aui_protocol::Turn::Assistant { .. }));
             if replied {
-                self.runtime.update(cx, |rt, _| rt.send_trace_turns = None);
+                self.runtime.update(cx, |rt, _| rt.probe.send_trace_turns = None);
                 crate::log::send_reply_painted();
             }
         }
@@ -381,7 +382,7 @@ impl SessionView {
     /// A sent quote was pressed (docs/43 §0): scroll back to its source
     /// turn, then flash the span it was taken from, once the scroll lands.
     pub(super) fn scroll_to_quote(&mut self, turn: &str, words: &str, cx: &mut Context<Self>) {
-        self.quote_flash_pending = self.runtime.read(cx).sent_quote_spans.get(&(turn.to_string(), words.trim_end().to_string())).cloned();
+        self.quote_flash_pending = self.runtime.read(cx).attachments.sent_quote_spans.get(&(turn.to_string(), words.trim_end().to_string())).cloned();
         self.scroll_to_turn(turn, cx);
         if self.quote_scroll.is_none() {
             self.start_quote_flash();
@@ -434,8 +435,8 @@ impl SessionView {
         // and its one divider, minus the hidden pack bubble and the pack's
         // hidden acknowledgement.
         let expected = live_len
-            + self.runtime.read(cx).handoff_prefix.len()
-            + usize::from(self.runtime.read(cx).handoff_divider.is_some())
+            + self.runtime.read(cx).handoff_prefix().len()
+            + usize::from(self.runtime.read(cx).handoff_divider().is_some())
             - usize::from(self.handoff_pack_hidden.is_some())
             - usize::from(self.handoff_pack_reply_hidden.is_some());
         // B12: a settle flips the last turn from live rows to the fold
@@ -455,7 +456,7 @@ impl SessionView {
     /// itself is immediate, so this is what a fresh session shows on its
     /// first frames.
     pub(super) fn empty_or_loading(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.runtime.read(cx).loading_history {
+        if self.runtime.read(cx).backfill.is_loading() {
             super::note_centre_loading_paint();
             return Self::loading_row();
         }
@@ -674,9 +675,7 @@ impl SessionView {
             // with the carried turns on screen the back-link has nothing to
             // add, so a snapshot divider stands alone.
             handoff_back: self
-                .rt(cx).handoff_origin
-                .as_ref()
-                .filter(|_| self.runtime.read(cx).handoff_prefix.is_empty())
+                .rt(cx).handoff_back_origin()
                 .map(|origin| {
                     let source = origin.source_session.clone();
                     let open = cx.listener(|_: &mut Self, id: &String, _, cx| {
@@ -878,7 +877,7 @@ impl SessionView {
             self.list_len = count;
             self.synced_counts.truncate(same);
             self.synced_counts.extend_from_slice(&counts[same..]);
-            if old == 0 || self.runtime.read(cx).loading_history {
+            if old == 0 || self.runtime.read(cx).backfill.is_loading() {
                 if gesture {
                     // The count still moves (a splice never resets), but the
                     // re-hint waits: new rows ride no hint for a few frames
@@ -1024,7 +1023,7 @@ impl SessionView {
         // in-draw notify).
         let was_at_end = self.at_end_before;
         self.at_end_before = self.at_transcript_end();
-        if self.at_end_before && !was_at_end && !self.runtime.read(cx).loading_history {
+        if self.at_end_before && !was_at_end && !self.runtime.read(cx).backfill.is_loading() {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = view.update(cx, |_, cx| cx.emit(SessionEvent::SeenToEnd));
@@ -1305,11 +1304,8 @@ impl SessionView {
             let empty: &[Turn] = &[];
             let own: &[Turn] =
                 self.runtime.read(cx).store.session().map(|s| s.turns.as_slice()).unwrap_or(empty);
-            let hidden = crate::handoff_snapshot::first_pack_user_id(
-                own,
-                self.runtime.read(cx).handoff_pack_full.as_deref(),
-                self.runtime.read(cx).handoff_pack_display.as_deref(),
-            );
+            let (pack_full, pack_display) = self.rt(cx).handoff_pack_texts();
+            let hidden = crate::handoff_snapshot::first_pack_user_id(own, pack_full, pack_display);
             self.handoff_pack_hidden = hidden.clone();
             let hidden_reply =
                 hidden.as_deref().and_then(|id| crate::handoff_snapshot::pack_acknowledgement_id(own, id));
@@ -1317,10 +1313,10 @@ impl SessionView {
             // `true` marks a fold turn (the dirty set speaks for it); the
             // view-side prefix and divider always compare.
             let visible: Vec<(&Turn, bool)> = self
-                .rt(cx).handoff_prefix
+                .rt(cx).handoff_prefix()
                 .iter()
                 .map(|rc| (rc as &Turn, false))
-                .chain(self.runtime.read(cx).handoff_divider.iter().map(|rc| (rc as &Turn, false)))
+                .chain(self.runtime.read(cx).handoff_divider().map(|turn| (turn, false)))
                 .chain(
                     own.iter()
                         .filter(|turn| {
@@ -1346,9 +1342,9 @@ impl SessionView {
             self.cached_turns = Rc::new(turns);
             // D4: what each user turn was sent with, paired by text.
             let mut pairs = HashMap::new();
-            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).sent_items, 0, &mut self.sent_cursors, &mut pairs);
+            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).attachments.sent_items, 0, &mut self.sent_cursors, &mut pairs);
             self.sent_pairs = Rc::new(pairs);
-            self.sent_cursor_items = self.runtime.read(cx).sent_items.len();
+            self.sent_cursor_items = self.runtime.read(cx).attachments.sent_items.len();
             // Q1b: first-seen wall times for tool calls, on the frame's
             // own clock — the live run rows tick from these, never from
             // summed durations.
@@ -1438,9 +1434,9 @@ impl SessionView {
         const SUFFIX_LIMIT: usize = 64;
         // A handoff view interleaves view-side turns and hides two of the
         // fold's: the full refresh owns that mapping.
-        if !self.runtime.read(cx).handoff_prefix.is_empty()
-            || self.runtime.read(cx).handoff_divider.is_some()
-            || self.runtime.read(cx).handoff_pack_full.is_some()
+        if !self.runtime.read(cx).handoff_prefix().is_empty()
+            || self.runtime.read(cx).handoff_divider().is_some()
+            || self.runtime.read(cx).handoff_pack_texts().0.is_some()
             || self.handoff_pack_hidden.is_some()
             || self.handoff_pack_reply_hidden.is_some()
         {
@@ -1500,17 +1496,17 @@ impl SessionView {
         }
         // D4 pairs: re-paired from `from` only, unless what was sent moved
         // (a new item can pair an older turn), which re-pairs everything.
-        if self.sent_cursor_items == self.runtime.read(cx).sent_items.len() && self.sent_cursors.len() > from {
+        if self.sent_cursor_items == self.runtime.read(cx).attachments.sent_items.len() && self.sent_cursors.len() > from {
             let pairs = Rc::make_mut(&mut self.sent_pairs);
             for turn in &tail_old {
                 pairs.remove(turn.id());
             }
-            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).sent_items, from, &mut self.sent_cursors, pairs);
+            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).attachments.sent_items, from, &mut self.sent_cursors, pairs);
         } else {
             let mut pairs = HashMap::new();
-            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).sent_items, 0, &mut self.sent_cursors, &mut pairs);
+            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).attachments.sent_items, 0, &mut self.sent_cursors, &mut pairs);
             self.sent_pairs = Rc::new(pairs);
-            self.sent_cursor_items = self.runtime.read(cx).sent_items.len();
+            self.sent_cursor_items = self.runtime.read(cx).attachments.sent_items.len();
         }
         let now_ms = self.frame_clock_ms(from);
         transcript::note_tool_starts(&self.cached_turns[from..], &mut self.tool_first_seen, now_ms);
@@ -2117,7 +2113,7 @@ impl SessionView {
                     .into_any_element(),
             );
         }
-        let row = if self.runtime.read(cx).loading_history {
+        let row = if self.runtime.read(cx).backfill.is_loading() {
             status_row("status", "Loading history\u{2026}").lead(StatusLead::Spinner).shimmer(true)
         } else if self.runtime.read(cx).start_pending() {
             // docs/90 7.8: the first message shows at Enter; this says it
@@ -2152,7 +2148,7 @@ impl SessionView {
     /// fold (`Thinking…`, `Waiting for approval…`, `Finishing up…`,
     /// `Working…`), the turn's elapsed time and what is queued.
     pub(super) fn inline_progress(&self, cx: &gpui::App) -> Option<InlineProgress> {
-        if self.runtime.read(cx).loading_history || !self.runtime.read(cx).working() || self.runtime.read(cx).retry_countdown().is_some() {
+        if self.runtime.read(cx).backfill.is_loading() || !self.runtime.read(cx).working() || self.runtime.read(cx).retry_countdown().is_some() {
             return None;
         }
         // "Starting…" stands by the composer until the session is up.
@@ -2324,18 +2320,19 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// Its action is the error's own way out where there is one — "Retry" for a
     /// wire that said "not now" — and a plain dismiss otherwise.
     pub(super) fn render_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let message = self.runtime.read(cx).banner.clone()?;
-        if self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::RetryNow) {
-            if let Some(failure) = self.runtime.read(cx).child_failure.clone() {
-                return Some(self.render_child_failure(&failure, cx));
-            }
+        let rt = self.runtime.read(cx);
+        let message = rt.banner_text()?.to_owned();
+        if let Some(failure) = rt.child_failure().cloned() {
+            return Some(self.render_child_failure(&failure, cx));
         }
-        if let Some(crate::session::BannerAction::SharedFolder { worktree }) = self.runtime.read(cx).banner_action {
-            return Some(self.render_shared_folder(&message, worktree, cx));
+        let action = rt.banner_action();
+        let mode = rt.mode_notice().is_some();
+        if let Some(crate::session::BannerAction::SharedFolder { worktree }) = action {
+            return Some(self.render_shared_folder(&message, *worktree, cx));
         }
         // docs/85 12.5: the one-line AGENTS.md suggestion — a question, not
         // an error: the quiet banner, its yes and its "Not now".
-        if matches!(self.runtime.read(cx).banner_action, Some(crate::session::BannerAction::AddToAgentsMd { .. })) {
+        if matches!(action, Some(crate::session::BannerAction::AddToAgentsMd { .. })) {
             let press = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.run_banner_action(cx)));
             let dismiss = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.dismiss_banner(cx)));
             let row = banner("session-banner-agents-md", BannerKind::Info, vec![BannerRun::Text(message.clone().into())])
@@ -2347,7 +2344,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         }
         // docs/90 8.9: a download in the session's Page landed — a fact,
         // the quiet banner with Show in Finder and Dismiss.
-        if matches!(self.runtime.read(cx).banner_action, Some(crate::session::BannerAction::RevealDownload(_))) {
+        if matches!(action, Some(crate::session::BannerAction::RevealDownload(_))) {
             let press = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.run_banner_action(cx)));
             let dismiss = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.dismiss_banner(cx)));
             let row = banner("session-banner-download", BannerKind::Info, vec![BannerRun::Text(message.clone().into())])
@@ -2358,7 +2355,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             let row = div().id("session-banner-download-row").role(gpui::Role::Status).aria_label(message.clone()).child(row);
             return Some(div().w_full().px(px(TRANSCRIPT_PAD_X)).pb(px(scale::SP_3)).child(centred(row)).into_any_element());
         }
-        let label = match self.runtime.read(cx).banner_action {
+        let label = match action {
             Some(crate::session::BannerAction::OpenProviders) => "Enable",
             Some(crate::session::BannerAction::RetryNow) => "Retry now",
             Some(crate::session::BannerAction::Locate) => "Locate…",
@@ -2368,12 +2365,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         };
         // A lost child is not an error the person made: the quiet banner
         // (docs/71 §2), with its way back.
-        let lost = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::RetryNow);
+        let lost = action == Some(&crate::session::BannerAction::RetryNow);
         // docs/90 5.8: a missing folder wears the same quiet banner.
-        let missing = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::Locate);
-        let landed = self.runtime.read(cx).banner_action == Some(crate::session::BannerAction::Landed);
+        let missing = action == Some(&crate::session::BannerAction::Locate);
+        let landed = action == Some(&crate::session::BannerAction::Landed);
         // docs/90 11.5: what happened to the mode is a fact too.
-        let mode = self.runtime.read(cx).mode_notice().is_some();
         let kind = if lost || missing || landed || mode { BannerKind::Info } else { BannerKind::Error };
         let press = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.run_banner_action(cx)));
         let row = banner("session-banner", kind, vec![BannerRun::Text(message.clone().into())])
@@ -2750,7 +2746,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let base = if rt.provider_kind().has(provider::ProviderTrait::ManagedSkills) {
             self.overlays.read(cx).skills_for(&rt.workspace).to_vec()
         } else {
-            rt.provider_skills.clone()
+            rt.picks.provider_skills.clone()
         };
         crate::skill_folders::menu_rows(rt.provider_kind().as_str(), &rt.workspace, base)
     }
@@ -2924,13 +2920,13 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .docked(true)
             .raised(true)
             .mode(self.runtime.read(cx).mode_label())
-            .effort(crate::overlays::effort_label(self.runtime.read(cx).effort))
+            .effort(crate::overlays::effort_label(self.runtime.read(cx).picks.effort))
             .context_open(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter))
             .plan(self.runtime.read(cx).plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))
             .chips(
-                self.runtime.read(cx).images
+                self.runtime.read(cx).attachments.images
                     .iter()
                     .map(|image| ComposerChip {
                         id: image.id.clone().into(),
@@ -2941,7 +2937,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                         detail: None,
                         state: if image.pending { ComposerChipState::Uploading } else { ComposerChipState::Ready },
                     })
-                    .chain(self.runtime.read(cx).files.iter().map(|file| ComposerChip {
+                    .chain(self.runtime.read(cx).attachments.files.iter().map(|file| ComposerChip {
                         id: file.id.clone().into(),
                         kind: ComposerChipKind::File,
                         label: file.name.clone().into(),
@@ -2950,7 +2946,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                         detail: Some(file.detail().into()),
                         state: ComposerChipState::Ready,
                     }))
-                    .chain(self.runtime.read(cx).failed_chips.iter().map(|(id, name, reason)| ComposerChip {
+                    .chain(self.runtime.read(cx).attachments.failed_chips.iter().map(|(id, name, reason)| ComposerChip {
                         id: id.clone().into(),
                         kind: ComposerChipKind::File,
                         label: name.clone().into(),
@@ -2962,7 +2958,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                     .collect(),
             )
             .quotes(
-                self.runtime.read(cx).quotes
+                self.runtime.read(cx).attachments.quotes
                     .iter()
                     .map(|quote| aui::composer::ComposerQuote {
                         id: quote.id.clone().into(),
@@ -3013,7 +3009,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// composer's own chip: a row opens no submenu (owner 2026-11-27).
     pub(crate) fn model_menu_rows(&self, cx: &gpui::App) -> Vec<PickerRow> {
         let mut rows: Vec<PickerRow> = self
-            .rt(cx).models
+            .rt(cx).picks.models
             .iter()
             .map(|m| {
                 let mut row = PickerRow::new(
@@ -3039,7 +3035,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // reason in its detail line, the way an `Unavailable`
         // capability explains itself. Never an empty menu.
         if rows.is_empty() {
-            if let Some(reason) = self.runtime.read(cx).models_error.clone() {
+            if let Some(reason) = self.runtime.read(cx).picks.models_error.clone() {
                 rows.push(PickerRow::new(
                     MODEL_UNAVAILABLE_ROW.to_owned(),
                     "Models unavailable".to_owned(),
@@ -3111,7 +3107,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 // line: the two joined cut the note off.
                 let default_detail = listed.note().map_or(base, str::to_owned);
                 let default_row = PickerRow::new(crate::overlays::effort_row_id(None), crate::overlays::effort_label(None), default_detail);
-                let current = self.runtime.read(cx).effort.and_then(|e| self.runtime.read(cx).effort_levels().iter().position(|l| *l == e));
+                let current = self.runtime.read(cx).picks.effort.and_then(|e| self.runtime.read(cx).effort_levels().iter().position(|l| *l == e));
                 let change = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
                     if let Some(effort) = this.runtime.read(cx).effort_levels().into_iter().find(|e| crate::overlays::effort_row_id(Some(*e)) == id.as_ref()) {
                         this.runtime.update(cx, |rt, cx| rt.set_effort(Some(effort), cx));
@@ -3528,7 +3524,7 @@ mod tests {
                     Some(Turn::User { id, text, .. }) => (id.clone(), text.clone()),
                     _ => panic!("the capture has a user turn"),
                 };
-                view.runtime().as_mut(cx).sent_items.push(crate::sent::SentItem { turn_id, text, annotations: Some(Default::default()), ..Default::default() });
+                view.runtime().as_mut(cx).attachments.sent_items.push(crate::sent::SentItem { turn_id, text, annotations: Some(Default::default()), ..Default::default() });
                 view.refresh_render_full(None, crate::layout::Layout::get(cx).fold_finished_turns, cx);
                 for n in 0..5 {
                     for event in renamed_turn(&mut folder, &last_turn, 900 + n) {
@@ -3811,7 +3807,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 std::rc::Rc::make_mut(&mut view.span_held).insert(owner.clone(), (source.clone(), span.clone()));
                 view.step_quote(window, cx).expect("a held span quotes");
-                let quote = view.rt(cx).quotes.first().cloned().expect("a quote");
+                let quote = view.rt(cx).attachments.quotes.first().cloned().expect("a quote");
                 assert_eq!(quote.text, "ok 12 passed\n``` not a fence", "the output's own text, ANSI stripped, fence kept intact");
                 assert_eq!(quote.source.as_deref(), Some("t-1"), "the source is the turn");
                 assert_eq!(quote.code, Some(("shell".to_string(), 2)), "a shell code quote of two lines");
@@ -3846,7 +3842,7 @@ mod tests {
                     ..Default::default()
                 };
                 view.runtime().clone().update(cx, |rt, cx| rt.apply_model_catalog(vec![row("spark", false), row("spark-contributor", true)], "meta", cx));
-                let ids: Vec<&str> = view.rt(cx).models.iter().map(|m| m.model_id.as_str()).collect();
+                let ids: Vec<&str> = view.rt(cx).picks.models.iter().map(|m| m.model_id.as_str()).collect();
                 assert_eq!(ids, ["spark", "spark-contributor"], "no row for the provider id");
                 assert_eq!(view.rt(cx).model_id(), "spark-contributor", "the chip reads the default model");
             })
@@ -3925,12 +3921,12 @@ mod tests {
         // Quoting keeps the span with the draft …
         vc.update(|window, cx| {
             view.update(cx, |view, cx| view.add_quote_with_span("the words".into(), Some("t-1".into()), None, Some(("t-1".into(), span.clone())), window, cx));
-            assert_eq!(view.read(cx).rt(cx).quotes[0].span.as_ref().map(|(_, s)| s), Some(&span));
+            assert_eq!(view.read(cx).rt(cx).attachments.quotes[0].span.as_ref().map(|(_, s)| s), Some(&span));
         });
         // … and a sent one is remembered by its source and words.
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.runtime().as_mut(cx).sent_quote_spans.insert(("t-1".into(), "the words".into()), ("t-1".into(), span.clone()));
+                view.runtime().as_mut(cx).attachments.sent_quote_spans.insert(("t-1".into(), "the words".into()), ("t-1".into(), span.clone()));
             })
         });
         vc.update(|_, cx| {
@@ -3972,7 +3968,7 @@ mod tests {
                 view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/lib.rs")), None, window, cx);
                 view.add_quote("a\nb\nc".into(), None, Some(("rust".into(), 3)), Some(at("src/main.rs")), None, window, cx);
             });
-            let quotes = view.read(cx).rt(cx).quotes.clone();
+            let quotes = view.read(cx).rt(cx).attachments.quotes.clone();
             assert_eq!(quotes.len(), 2, "the same lines from the same file add nothing");
             assert_eq!(quotes[0].location, Some(at("src/lib.rs")));
             assert_eq!(quotes[0].code, Some(("rust".into(), 3)));
@@ -4008,7 +4004,7 @@ mod tests {
                     view.add_quote(q.text, None, Some((q.lang, q.lines)), q.location, None, window, cx);
                 }
             });
-            let quotes = view.read(cx).rt(cx).quotes.clone();
+            let quotes = view.read(cx).rt(cx).attachments.quotes.clone();
             assert_eq!(quotes.len(), 2);
             assert_eq!((quotes[0].location.clone(), quotes[0].code.clone()), (None, Some(("text".into(), 2))));
             assert_eq!(quotes[1].location, line.location);
