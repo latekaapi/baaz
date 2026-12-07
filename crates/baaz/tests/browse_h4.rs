@@ -4,7 +4,7 @@
 //! so it pins the wiring in source text. The pure decisions — address
 //! states, Enter-to-URL-or-search, omnibox ranking, pick-up rows,
 //! back/forward stacks, the omnibox covering rule — are pinned by unit
-//! tests in `browser/toolbar.rs` and `browser/mod.rs`; this file pins the
+//! tests in `browser/toolbar.rs` and `browser/tests.rs`; this file pins the
 //! hand-over the gate cannot run: carrying a session tab moves the same
 //! tab (no reload, the same `WebviewState` entity renders in the centre),
 //! ⌘T in Browse opens a blank tab with the field focused, the five probe
@@ -91,7 +91,7 @@ fn omnibox_covering_is_pinned_in_source() {
     assert!(browser.contains("omnibox_open: bool"), "visibility carries the omnibox input");
     assert!(browser.contains("omnibox_open: self.browse_omnibox_open(cx)"), "the cover report feeds the input");
     assert!(
-        browser.contains("fn open_omnibox_obscures_pane_and_centre()"),
+        source("browser/tests.rs").contains("fn open_omnibox_obscures_pane_and_centre()"),
         "a unit test pins the omnibox covering both halves"
     );
 }
