@@ -475,6 +475,7 @@ pub(crate) mod sessions;
 mod list;
 pub(crate) use list::Leave;
 mod mode_context;
+mod region_wiring;
 mod row_menu;
 mod sidebar_host;
 mod titles;

@@ -70,10 +70,15 @@ fn agent_open_updates_the_saved_pane_state() {
     assert!(right.contains("show_browser_for_agent"), "the agent has its own open path");
     let app = source("app.rs");
     assert!(
-        app.contains("set_browser_open_hook"),
-        "the harness wires the service to the browser registry"
+        app.contains("this.terminal_service.attach(cx)"),
+        "the window attaches the terminal service"
     );
-    assert!(app.contains("open_browser_for_agent"), "the hook opens the pane deferred");
+    let boot = source("app/terminal_boot.rs");
+    assert!(
+        boot.contains("set_browser_open_hook"),
+        "the terminal attachment wires the service to the browser registry"
+    );
+    assert!(boot.contains("open_browser_for_agent"), "the hook opens the pane deferred");
     // F-028: the hook's path builds the session's page for its tools
     // whether or not the session is on screen.
     let open = right.split("fn open_browser_for_agent").nth(1).expect("the agent open path").split("\n    }\n").next().unwrap_or_default();
