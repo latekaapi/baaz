@@ -434,7 +434,7 @@ impl SessionView {
                 if let Err(error) = result {
                     this.toast("Could not change mode", error.to_string(), cx);
                 }
-                this.runtime.update(cx, |_, cx| cx.emit(RuntimeEvent::Changed));
+                this.runtime.update(cx, |_, cx| cx.emit(RuntimeEvent::MenusStale));
             });
         }).detach();
     }

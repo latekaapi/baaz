@@ -282,17 +282,18 @@ impl AcpAdapter {
                 lock(&self.shared).muted = true;
                 let servers = self.servers(&place.session);
                 let params = wire::session_load_params(&wire_id, &place.cwd, &servers);
-                let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
+                let loaded = self.with_child(|running| running.open_request(
+                    &self.shared, child::Opening::Load, wire::SESSION_LOAD, params, SESSION_TIMEOUT,
+                ));
                 lock(&self.shared).muted = false;
-                let result = loaded.map_err(|error| self.open_failure(&error))?;
-                lock(&self.shared).modes = wire::session_modes(&result);
+                loaded?.map_err(|error| self.open_failure(&error))?;
                 self.note_opened(&servers);
             } else {
                 let servers = self.servers(&place.session);
                 let params = wire::session_new_params(&place.cwd, &servers);
-                lock(&self.shared).opening = Some(child::Opening::Rewire);
-                let opened = self.with_child(|running| running.request(wire::SESSION_NEW, params, SESSION_TIMEOUT));
-                lock(&self.shared).opening = None;
+                let opened = self.with_child(|running| running.open_request(
+                    &self.shared, child::Opening::Rewire, wire::SESSION_NEW, params, SESSION_TIMEOUT,
+                ));
                 let result = opened?.map_err(|error| self.open_failure(&error))?;
                 let fresh = result.get("sessionId").and_then(Value::as_str).filter(|id| !id.is_empty())
                     .ok_or_else(|| ProviderError::Unavailable { reason: "the restarted agent opened no session".into() })?;
@@ -342,11 +343,10 @@ impl AcpAdapter {
         // The pump adopts the session as its answer passes
         // ([`child::Opening`]): the agent may speak for it first.
         let workspace = workspace.and_then(files::Workspace::new);
-        lock(&self.shared).opening = Some(child::Opening::Fresh {
-            cwd: cwd.clone(), agent_id: self.configured_agent.clone(), workspace: workspace.clone(),
-        });
-        let opened = self.with_child(|running| running.request(wire::SESSION_NEW, params, SESSION_TIMEOUT));
-        lock(&self.shared).opening = None;
+        let opening = child::Opening::Fresh { cwd: cwd.clone(), agent_id: self.configured_agent.clone(), workspace };
+        let opened = self.with_child(|running| running.open_request(
+            &self.shared, opening, wire::SESSION_NEW, params, SESSION_TIMEOUT,
+        ));
         let result = opened?.map_err(|error| self.open_failure(&error))?;
         let wire_id = result
             .get("sessionId")
@@ -354,17 +354,6 @@ impl AcpAdapter {
             .filter(|id| !id.is_empty())
             .ok_or_else(|| ProviderError::Unavailable { reason: "the agent opened a session with no id".into() })?;
         let session = app_session_id(self.configured_agent.as_deref(), wire_id);
-        {
-            let mut shared = lock(&self.shared);
-            if shared.wire.as_deref() != Some(wire_id) {
-                shared.fold = AcpFold::new(&session, &cwd);
-                shared.wire = Some(wire_id.to_owned());
-                shared.workspace = workspace;
-                shared.modes = wire::session_modes(&result);
-                shared.prompts.clear();
-                shared.parked.clear();
-            }
-        }
         *self.place.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Place { session: session.clone(), cwd: cwd.clone() });
         self.note_opened(&servers);
         Ok(Ack::Session { session_id: session, title: None })
@@ -424,9 +413,10 @@ impl AcpAdapter {
         *self.place.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Place { session: session_id.to_owned(), cwd: cwd.clone() });
         let servers = self.servers(session_id);
         let params = wire::session_load_params(&wire_id, &cwd, &servers);
-        let loaded = self.with_child(|running| running.request(wire::SESSION_LOAD, params, SESSION_TIMEOUT))?;
+        let loaded = self.with_child(|running| running.open_request(
+            &self.shared, child::Opening::Load, wire::SESSION_LOAD, params, SESSION_TIMEOUT,
+        ))?;
         let mut shared = lock(&self.shared);
-        shared.modes = loaded.as_ref().ok().and_then(wire::session_modes);
         shared.fold.end_history();
         child::emit_deltas(&mut shared, &self.tx);
         drop(shared);

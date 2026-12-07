@@ -82,6 +82,11 @@ pub enum ProviderEvent {
         /// Whether plan mode is on.
         on: bool,
     },
+    /// The agent's own mode catalog or current selection changed.
+    SessionModesChanged {
+        /// The owning session.
+        session_id: String,
+    },
     /// The skills the session's own provider offers as `/name` commands: what the `/` menu lists for a provider whose skills
     /// the app does not manage itself. Sent when the session starts (Claude
     /// Code's `init` names them); a provider that never sends it has none

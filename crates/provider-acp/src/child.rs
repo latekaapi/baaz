@@ -94,13 +94,12 @@ pub struct Shared {
     /// A revive's `session/load` is replaying what the transcript already
     /// shows: its updates are not folded again.
     pub muted: bool,
-    /// A `session/new` is in flight: its answer names the session, and the
-    /// agent may speak for it (its commands) before the open returns, so
-    /// the pump adopts the id the moment the answer passes.
-    pub(crate) opening: Option<Opening>,
+    /// An open in flight, keyed by its request id. Apply its reply before
+    /// the pump handles any subsequent updates for the session.
+    pub(crate) opening: Option<(u64, Opening)>,
 }
 
-/// What a `session/new` in flight is for.
+/// What an open request in flight is for.
 pub(crate) enum Opening {
     /// A fresh session in this folder: a fresh fold.
     Fresh {
@@ -113,6 +112,8 @@ pub(crate) enum Opening {
     /// A revived child's stand-in for a session it could not re-open: the
     /// transcript stays, only the agent's id moves.
     Rewire,
+    /// Re-open a stored session and take its advertised modes.
+    Load,
 }
 
 impl Shared {
@@ -121,23 +122,30 @@ impl Shared {
         Self { fold: AcpFold::new("", ""), wire: None, workspace: None, modes: None, prompts: HashMap::new(), parked: Vec::new(), muted: false, opening: None }
     }
 
-    /// A `session/new` answer passed: the session it names is the one the
-    /// pump folds from here on.
-    fn adopt(&mut self, result: &Value) {
-        let Some(id) = result.get("sessionId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return };
-        match self.opening.take() {
-            Some(Opening::Fresh { cwd, agent_id, workspace }) => {
+    /// Apply the matching open reply before processing further frames.
+    fn adopt(&mut self, opening: Opening, result: &Value, events: &Sender<ProviderEvent>) {
+        if matches!(opening, Opening::Load) {
+            self.muted = false;
+        } else {
+            let Some(id) = result.get("sessionId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return };
+            if let Opening::Fresh { cwd, agent_id, workspace } = opening {
                 let session = crate::app_session_id(agent_id.as_deref(), id);
                 self.fold = AcpFold::new(&session, &cwd);
                 self.workspace = workspace;
                 self.prompts.clear();
                 self.parked.clear();
             }
-            Some(Opening::Rewire) => {}
-            None => return,
+            self.wire = Some(id.to_owned());
         }
-        self.modes = wire::session_modes(result);
-        self.wire = Some(id.to_owned());
+        let modes = wire::session_modes(result);
+        if self.modes != modes {
+            self.modes = modes;
+            self.emit_modes_changed(events);
+        }
+    }
+
+    fn emit_modes_changed(&self, events: &Sender<ProviderEvent>) {
+        let _ = events.send(ProviderEvent::SessionModesChanged { session_id: self.fold.session_id().to_owned() });
     }
 }
 
@@ -297,11 +305,38 @@ impl RunningChild {
 
     /// Call `method` and wait up to `timeout` for its result.
     pub fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
+        self.request_with_opening(method, params, timeout, None)
+    }
+
+    pub(crate) fn open_request(
+        &self, shared: &Mutex<Shared>, opening: Opening, method: &str, params: Value, timeout: Duration,
+    ) -> Result<Value, RpcError> {
+        self.request_with_opening(method, params, timeout, Some((shared, opening)))
+    }
+
+    fn request_with_opening(
+        &self, method: &str, params: Value, timeout: Duration, opening: Option<(&Mutex<Shared>, Opening)>,
+    ) -> Result<Value, RpcError> {
         let id = self.rpc.next_id();
         let unreachable = |reason: String| RpcError { code: None, message: format!("the agent is unreachable: {reason}") };
         let frame = wire::request(id, method, params);
-        let waiter = self.rpc.request(id, frame.to_string(), timeout).map_err(unreachable)?;
-        match self.rpc.requests().wait(waiter) {
+        let shared = opening.as_ref().map(|(shared, _)| *shared);
+        let waiter = if let Some((shared, opening)) = opening {
+            let mut held = lock(shared);
+            let waiter = self.rpc.request(id, frame.to_string(), timeout).map_err(unreachable)?;
+            held.opening = Some((id, opening));
+            waiter
+        } else {
+            self.rpc.request(id, frame.to_string(), timeout).map_err(unreachable)?
+        };
+        let answer = self.rpc.requests().wait(waiter);
+        if let Some(shared) = shared {
+            let mut held = lock(shared);
+            if held.opening.as_ref().is_some_and(|(pending, _)| *pending == id) {
+                held.opening = None;
+            }
+        }
+        match answer {
             Ok(answer) => answer,
             Err(_) => Err(RpcError { code: None, message: format!("{method} timed out") }),
         }
@@ -353,8 +388,15 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
                 held.prompts.remove(&id);
                 return;
             }
-            if held.opening.is_some() {
-                held.adopt(&result);
+            if held.opening.as_ref().is_some_and(|(pending, _)| *pending == id) {
+                // The waiter can wake now, but it cannot read Shared until
+                // the session and modes have been installed under this lock.
+                if let Some((_, opening)) = held.opening.take() {
+                    if requests.complete(&id, Ok(result.clone())) {
+                        held.adopt(opening, &result, events);
+                    }
+                }
+                return;
             }
             drop(held);
             requests.complete(&id, Ok(result));
@@ -422,7 +464,10 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
                 let mode_id = update["currentModeId"].as_str();
                 match held.modes.as_mut() {
                     Some(modes) if modes.available.iter().any(|mode| Some(mode.id.as_str()) == mode_id) => {
-                        modes.current = mode_id.map(str::to_owned);
+                        if modes.current.as_deref() != mode_id {
+                            modes.current = mode_id.map(str::to_owned);
+                            held.emit_modes_changed(events);
+                        }
                     }
                     _ => eprintln!("[acp] ignored a mode update for an unadvertised mode"),
                 }
@@ -460,6 +505,41 @@ fn offer(shared: &mut Shared, mut parked: Parked, params: &Value, events: &Sende
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_pump_installs_loaded_modes_before_processing_the_next_update() {
+        let mut state = Shared::new();
+        state.wire = Some("session".into());
+        state.fold = AcpFold::new("app-session", "/repo");
+        state.muted = true;
+        state.opening = Some((12, Opening::Load));
+        let shared = Mutex::new(state);
+        let requests = Requests::new();
+        let _waiter = requests.insert(12, Duration::from_secs(1)).unwrap();
+        let (events, seen) = crossbeam_channel::unbounded();
+        let mode_reply = json!({"modes": {
+            "currentModeId": "review",
+            "availableModes": [{"id": "review", "name": "Review"}, {"id": "apply", "name": "Apply"}]
+        }});
+        let handle = |frame| step(frame, &shared, &requests, &events, &|_| {});
+        let current = || lock(&shared).modes.as_ref().and_then(|modes| modes.current.clone());
+        handle(Frame::Response { id: json!(99), result: mode_reply.clone() });
+        assert_eq!(current(), None, "another id cannot install the modes");
+        handle(Frame::Response { id: json!(12), result: mode_reply });
+        assert_eq!(current().as_deref(), Some("review"), "the command waiter has not run yet");
+        assert!(matches!(seen.try_recv(), Ok(ProviderEvent::SessionModesChanged { session_id }) if session_id == "app-session"));
+        let update = Frame::Notification {
+            method: wire::SESSION_UPDATE.into(),
+            params: json!({"sessionId": "session", "update": {
+                "sessionUpdate": "current_mode_update", "currentModeId": "apply"
+            }}),
+        };
+        handle(update.clone());
+        assert_eq!(current().as_deref(), Some("apply"));
+        assert!(matches!(seen.try_recv(), Ok(ProviderEvent::SessionModesChanged { session_id }) if session_id == "app-session"));
+        handle(update);
+        assert!(seen.try_recv().is_err(), "an unchanged mode does not wake the menu");
+    }
 
     fn request(title: &str, raw_input: Value) -> Value {
         json!({"sessionId": "s", "toolCall": {"toolCallId": "t-1", "title": title, "kind": "other", "rawInput": raw_input},

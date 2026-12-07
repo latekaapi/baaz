@@ -671,6 +671,11 @@ impl SessionRuntime {
                     self.leave_auto_if_unsupported(cx);
                 }
             }
+            provider::ProviderEvent::SessionModesChanged { session_id } => {
+                if session_id == self.session_id {
+                    cx.emit(RuntimeEvent::MenusStale);
+                }
+            }
             // The catalog the attach-time ask missed has landed (Claude
             // Code's `initialize` answer): fold it, so the effort menu
             // lists the model's levels instead of only Default.

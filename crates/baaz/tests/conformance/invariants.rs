@@ -600,6 +600,7 @@ impl<'a> Checker<'a> {
             }
             ProviderEvent::ApprovalModeChanged { session_id, .. }
             | ProviderEvent::PlanModeChanged { session_id, .. }
+            | ProviderEvent::SessionModesChanged { session_id }
             | ProviderEvent::SkillsListed { session_id, .. }
             | ProviderEvent::EffortInForce { session_id, .. }
             | ProviderEvent::GoalStatus { session_id, .. }

@@ -158,6 +158,7 @@ impl Lane<'_> {
             | ProviderEvent::GoalProgress { .. }
             | ProviderEvent::ModelCatalogChanged { .. }
             | ProviderEvent::PlanModeChanged { .. }
+            | ProviderEvent::SessionModesChanged { .. }
             | ProviderEvent::SkillsListed { .. } => {}
         }
     }
