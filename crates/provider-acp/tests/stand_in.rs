@@ -385,6 +385,39 @@ fn contract_file_requests_wait_for_permission_and_cannot_follow_a_symlink() {
 }
 
 #[test]
+fn contract_stop_refuses_new_requests_until_the_turn_settles() {
+    let mut rig = open("files-after-stop", &[&protocol_fixture("files-after-stop.jsonl")]);
+    std::fs::write(rig.dir.join("target.txt"), "original").unwrap();
+    std::fs::write(rig.dir.join("source.txt"), "first\nsecond\nthird\n").unwrap();
+    let turn = rig.submit("Watch the build.");
+    rig.provider.send(Command::InterruptTurn {
+        request_id: provider::new_request_id(), session_id: rig.session.clone(), turn: None, retract: false,
+    }).expect("Stop is taken");
+    rig.until(settled(&turn));
+    assert_eq!(outcome(&rig.seen, &turn), Some(TurnOutcome::Interrupted));
+    assert!(!rig.seen.iter().any(|event| matches!(event, ProviderEvent::ApprovalRequested { .. })),
+        "requests received after Stop must never be offered");
+    assert_eq!(std::fs::read_to_string(rig.dir.join("target.txt")).unwrap(), "original");
+
+    let turn = rig.submit("Read the source file.");
+    rig.until(|seen| seen.iter().any(|event| matches!(event, ProviderEvent::ApprovalRequested { .. })));
+    let approval = rig.seen.iter().find_map(|event| match event {
+        ProviderEvent::ApprovalRequested { approval_id, .. } => Some(approval_id.clone()),
+        _ => None,
+    }).unwrap();
+    rig.decide(&approval, "allow-once").unwrap();
+    rig.until(settled(&turn));
+    let frames = logged_frames(&rig.dir);
+    let answer = |id| frames.iter().find(|frame| frame["id"] == id).expect("the agent received an answer");
+    for id in [71, 72] {
+        assert_eq!(answer(id)["error"]["code"], 1);
+        assert_eq!(answer(id)["error"]["message"], "the turn was stopped");
+    }
+    assert_eq!(answer(75)["result"]["outcome"]["outcome"], "cancelled");
+    assert_eq!(frames.iter().rfind(|frame| frame["id"] == 71).unwrap()["result"]["content"], "second\n");
+}
+
+#[test]
 fn contract_only_advertised_session_modes_go_over_the_wire() {
     let rig = open("modes", &[&protocol_fixture("modes.jsonl")]);
     let modes = rig.provider.session_modes().expect("advertised modes");

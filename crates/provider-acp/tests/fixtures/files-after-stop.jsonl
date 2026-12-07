@@ -1,0 +1,14 @@
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "baaz", "version": "0.1.0"}}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "promptCapabilities": {"image": false, "audio": false, "embeddedContext": false}, "mcpCapabilities": {"http": false, "sse": false}}, "agentInfo": {"name": "stand-in-agent", "title": "Stand-in Agent", "version": "0.4.2"}, "authMethods": []}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/workspace", "mcpServers": []}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "sess-cancel"}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "sess-cancel", "prompt": [{"type": "text", "text": "Watch the build and tell me when it settles."}]}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "sess-cancel"}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 72, "method": "fs/write_text_file", "params": {"sessionId": "sess-cancel", "path": "$cwd/target.txt", "content": "approved\n"}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 71, "method": "fs/read_text_file", "params": {"sessionId": "sess-cancel", "path": "$cwd/source.txt", "line": 2, "limit": 1}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 75, "method": "session/request_permission", "params": {"sessionId": "sess-cancel", "toolCall": {"toolCallId": "late-tool", "title": "Run a tool", "kind": "execute", "status": "pending"}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "cancelled"}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {"sessionId": "sess-cancel"}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 71, "method": "fs/read_text_file", "params": {"sessionId": "sess-cancel", "path": "$cwd/source.txt", "line": 2, "limit": 1}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 71, "result": null}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "end_turn"}}}

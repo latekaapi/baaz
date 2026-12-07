@@ -408,6 +408,7 @@ impl AcpAdapter {
             shared.modes = None;
             shared.wire = Some(wire_id.clone());
             shared.prompts.clear();
+            shared.stopping = false;
             shared.parked.clear();
         }
         *self.place.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Place { session: session_id.to_owned(), cwd: cwd.clone() });
@@ -489,6 +490,7 @@ impl AcpAdapter {
             let wire_id = shared.wire.as_deref().unwrap_or(session_id);
             running.send(&wire::cancel_notification(wire_id))
                 .map_err(|error| ProviderError::Unavailable { reason: error.to_string() })?;
+            shared.stopping = true;
             for ask in std::mem::take(&mut shared.parked) {
                 shared.fold.abandoned(&ask.approval, "The turn was stopped before it was answered.");
                 let _ = running.send(&ask.cancelled());

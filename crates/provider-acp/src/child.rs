@@ -89,6 +89,8 @@ pub struct Shared {
     pub(crate) modes: Option<provider::SessionModes>,
     /// Prompts in flight, by request id: each one's answer ends its turn.
     pub prompts: HashMap<u64, String>,
+    /// Stop was sent for the live prompt, whose reply has yet to land.
+    pub(crate) stopping: bool,
     /// Permission requests waiting on the person, oldest first.
     pub parked: Vec<Parked>,
     /// A revive's `session/load` is replaying what the transcript already
@@ -119,7 +121,7 @@ pub(crate) enum Opening {
 impl Shared {
     /// Nothing open yet.
     pub fn new() -> Self {
-        Self { fold: AcpFold::new("", ""), wire: None, workspace: None, modes: None, prompts: HashMap::new(), parked: Vec::new(), muted: false, opening: None }
+        Self { fold: AcpFold::new("", ""), wire: None, workspace: None, modes: None, prompts: HashMap::new(), stopping: false, parked: Vec::new(), muted: false, opening: None }
     }
 
     /// Apply the matching open reply before processing further frames.
@@ -133,6 +135,7 @@ impl Shared {
                 self.fold = AcpFold::new(&session, &cwd);
                 self.workspace = workspace;
                 self.prompts.clear();
+                self.stopping = false;
                 self.parked.clear();
             }
             self.wire = Some(id.to_owned());
@@ -197,6 +200,7 @@ pub fn baaz_tool_answer(params: &Value) -> Option<String> {
 /// is answered cancelled (the agent stopped waiting), the fold settles the
 /// turn, and its deltas go out before its `TurnSettled`.
 pub fn end_turn(shared: &mut Shared, ending: &Ending, events: &Sender<ProviderEvent>, write: &impl Fn(Value)) {
+    shared.stopping = false;
     for parked in shared.parked.drain(..) {
         write(parked.cancelled());
     }
@@ -279,6 +283,7 @@ impl RunningChild {
                 let mut shared = lock(&shared);
                 shared.parked.clear();
                 shared.prompts.clear();
+                shared.stopping = false;
                 shared.muted = false;
                 shared.modes = None;
                 shared.fold.lost(&reason);
@@ -351,6 +356,7 @@ impl RunningChild {
 
     pub(crate) fn prompt_locked(&self, shared: &mut Shared, turn: &str, params: Value) -> std::io::Result<()> {
         let id = self.rpc.next_id();
+        shared.stopping = false;
         shared.prompts.insert(id, turn.to_owned());
         let written = self.rpc.notify(wire::request(id, wire::SESSION_PROMPT, params).to_string());
         if written.is_err() {
@@ -418,6 +424,10 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
             match method.as_str() {
                 wire::REQUEST_PERMISSION | wire::READ_FILE | wire::WRITE_FILE if !ours => {
                     refuse(&id, &method, wire::RESOURCE_NOT_FOUND, "the request does not name the open session", write);
+                }
+                wire::REQUEST_PERMISSION if held.stopping => write(wire::permission_cancelled(&id)),
+                wire::READ_FILE | wire::WRITE_FILE if held.stopping => {
+                    refuse(&id, &method, wire::FILE_REFUSED, "the turn was stopped", write);
                 }
                 wire::REQUEST_PERMISSION => {
                     if let Some(option) = baaz_tool_answer(&params) {
