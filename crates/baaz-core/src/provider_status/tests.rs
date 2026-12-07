@@ -442,6 +442,29 @@ fn a_queued_probe_keeps_its_in_flight_slot() {
 }
 
 #[test]
+fn a_panicking_provider_probe_releases_its_slot_and_queued_rerun() {
+    let _env = sandbox();
+    reset_live();
+    let id = ProviderId::ClaudeCode;
+    {
+        let mut live = live_service();
+        live.in_flight.insert(id);
+        live.rerun.insert(id);
+    }
+    let probes = claude_probe(|| panic!("test probe panicked"));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| probe_and_publish(id, probes)));
+    let (reserved, queued) = {
+        let mut live = live_service();
+        (live.in_flight.remove(&id), live.rerun.remove(&id))
+    };
+    assert!(result.is_err(), "the probe did panic");
+    assert_eq!((reserved, queued), (false, false), "the panic releases both flags");
+    refresh_with(vec![id], claude_probe(|| {}));
+    wait_for_probes();
+    assert!(matches!(live_service().service.status(id).installed, Installed::Yes { .. }));
+}
+
+#[test]
 fn refreshes_during_a_probe_coalesce_into_one_rerun() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 

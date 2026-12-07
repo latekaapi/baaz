@@ -1865,10 +1865,27 @@ fn refresh_with(ids: Vec<ProviderId>, probes: Probes) {
     }
 }
 
+/// Releases the reservation if the probe exits before the normal publish path.
+struct ProbeReservation {
+    id: ProviderId,
+    active: bool,
+}
+
+impl Drop for ProbeReservation {
+    fn drop(&mut self) {
+        if self.active {
+            let mut live = live_service();
+            live.rerun.remove(&self.id);
+            live.in_flight.remove(&self.id);
+        }
+    }
+}
+
 /// Probe one provider from what the live service holds, publish only that
 /// provider back, write the cache from the live service, wake the window,
 /// and run the re-run a refresh asked for meanwhile.
 fn probe_and_publish(id: ProviderId, probes: Probes) {
+    let mut reservation = ProbeReservation { id, active: true };
     loop {
         let held = live_service().service.status(id);
         let mut scratch = Service::scratch(probes.clone());
@@ -1893,6 +1910,7 @@ fn probe_and_publish(id: ProviderId, probes: Probes) {
             live.service.put(probed);
             live.service.mark_probed(id, Instant::now());
             let again = live.finish_probe(id);
+            reservation.active = again;
             publish(&mut live);
             let statuses: HashMap<ProviderId, ProviderStatus> =
                 ProviderId::all().into_iter().map(|each| (each, live.service.status(each))).collect();
