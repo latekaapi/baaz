@@ -499,8 +499,15 @@ impl AcpAdapter {
     }
 
     fn decide(&self, session_id: &str, approval: &str, choice: &str) -> Result<Ack, ProviderError> {
+        self.decide_with_file(session_id, approval, choice, files::Request::perform)
+    }
+
+    fn decide_with_file(
+        &self, session_id: &str, approval: &str, choice: &str,
+        perform: impl FnOnce(files::Request) -> std::io::Result<serde_json::Value>,
+    ) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
-        let (parked, allow, turn) = {
+        let answer = {
             let mut shared = lock(&self.shared);
             let Some(at) = shared.parked.iter().position(|parked| parked.approval == approval) else {
                 return Err(ProviderError::unknown_approval(approval, "it may have resolved"));
@@ -515,32 +522,30 @@ impl AcpAdapter {
                 }));
             };
             let parked = shared.parked.remove(at);
-            // Record the decision before the answer goes out.
             shared.fold.decided(approval, kind);
-            if parked.file.is_some() && !kind.allows() {
-                shared.fold.file_finished(approval, false);
-            }
-            child::emit_deltas(&mut shared, &self.tx);
-            (parked, kind.allows(), shared.fold.running_turn().map(str::to_owned))
-        };
-        let answer = match parked.file {
-            None => wire::permission_selected(&parked.rpc, choice),
-            Some(_) if !allow => wire::request_failed(&parked.rpc, wire::FILE_REFUSED, "the person denied file access"),
-            Some(file) => {
-                let result = file.perform();
-                let mut shared = lock(&self.shared);
-                if turn.as_deref() == shared.fold.running_turn() {
+            let answer = match parked.file {
+                None => wire::permission_selected(&parked.rpc, choice),
+                Some(_) if !kind.allows() => {
+                    shared.fold.file_finished(approval, false);
+                    wire::request_failed(&parked.rpc, wire::FILE_REFUSED, "the person denied file access")
+                }
+                Some(file) => {
+                    // Stop drains parked requests under this lock. Hold it
+                    // through the operation so Stop cannot win the gap between
+                    // taking the approval and starting the filesystem access.
+                    let result = perform(file);
                     shared.fold.file_finished(approval, result.is_ok());
-                    child::emit_deltas(&mut shared, &self.tx);
+                    match result {
+                        Ok(result) => serde_json::json!({"jsonrpc": "2.0", "id": parked.rpc, "result": result}),
+                        Err(error) => {
+                            let code = if error.kind() == std::io::ErrorKind::NotFound { wire::RESOURCE_NOT_FOUND } else { wire::FILE_REFUSED };
+                            wire::request_failed(&parked.rpc, code, &error.to_string())
+                        }
+                    }
                 }
-                match result {
-                    Ok(result) => serde_json::json!({"jsonrpc": "2.0", "id": parked.rpc, "result": result}),
-                    Err(error) => {
-                    let code = if error.kind() == std::io::ErrorKind::NotFound { wire::RESOURCE_NOT_FOUND } else { wire::FILE_REFUSED };
-                    wire::request_failed(&parked.rpc, code, &error.to_string())
-                }
-                }
-            }
+            };
+            child::emit_deltas(&mut shared, &self.tx);
+            answer
         };
         self.with_child(|running| running.send(&answer))?
             .map_err(|error| ProviderError::Unavailable { reason: format!("the agent is unreachable: {error}") })?;
@@ -708,6 +713,35 @@ impl Drop for AcpAdapter {
 #[cfg(test)]
 mod bridge_tests {
     use super::*;
+
+    #[test]
+    fn an_approved_file_write_starts_under_the_same_lock_as_stop() {
+        let adapter = AcpAdapter::new("unused-stand-in", &[]);
+        let workspace = std::env::temp_dir();
+        let cwd = workspace.to_string_lossy().into_owned();
+        *adapter.place.lock().unwrap() = Some(Place { session: "session".into(), cwd: cwd.clone() });
+        {
+            let mut shared = lock(&adapter.shared);
+            shared.fold = AcpFold::new("session", &cwd);
+            shared.fold.submitted("turn", "edit", None);
+            let workspace = files::Workspace::new(&cwd).unwrap();
+            let file = files::Request::parse(Some(&workspace), true, &serde_json::json!({
+                "path": std::path::Path::new(&cwd).join("baaz-test-unused"), "content": "replacement",
+            })).unwrap();
+            let (headline, _) = shared.fold.permission("approval", &file.approval("approval")).unwrap();
+            shared.parked.push(child::Parked {
+                approval: "approval".into(), rpc: serde_json::json!(4), headline, file: Some(file),
+            });
+        }
+        let mut started = false;
+        let _ = adapter.decide_with_file("session", "approval", "allow-once", |_| {
+            started = true;
+            assert!(matches!(adapter.shared.try_lock(), Err(std::sync::TryLockError::WouldBlock)),
+                "Stop must wait until the filesystem operation begins");
+            Ok(serde_json::json!({}))
+        });
+        assert!(started, "the write reached its start");
+    }
 
     /// On supported sessions, both open paths carry the bridge's token.
     #[test]
