@@ -224,7 +224,7 @@ fn connect_agent() -> Option<(baaz_core::acp_agents::Agent, provider::registry::
 }
 
 fn agent_connect_row(agent: &baaz_core::acp_agents::Agent, state: &provider::registry::ConfiguredAgentState) -> ConnectRowData {
-    let connected = !state.command_missing && !matches!(state.auth, provider::registry::ConfiguredAgentAuth::SignInNeeded { .. });
+    let connected = !state.command_missing && state.auth == provider::registry::ConfiguredAgentAuth::Ready;
     let status = crate::settings_agents::status_text(state);
     ConnectRowData {
         id: agent.id().to_owned().into(),
@@ -235,6 +235,23 @@ fn agent_connect_row(agent: &baaz_core::acp_agents::Agent, state: &provider::reg
         version: state.version.clone().map(Into::into),
         device: None,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_ready_acp_agent_is_connected() {
+    use provider::registry::{ConfiguredAgentAuth, ConfiguredAgentState};
+    let agent = baaz_core::acp_agents::Agent::new("Test Agent".into(), "test-agent".into(), Vec::new(), Vec::new());
+    let mut state = ConfiguredAgentState::default();
+    let row = agent_connect_row(&agent, &state);
+    assert_eq!(row.id.as_ref(), agent.id(), "an unverified agent still has a configured row");
+    assert!(!row.connected);
+    state.auth = ConfiguredAgentAuth::SignInNeeded { command: agent.program.clone() };
+    assert!(!agent_connect_row(&agent, &state).connected);
+    state.auth = ConfiguredAgentAuth::Ready;
+    assert!(agent_connect_row(&agent, &state).connected);
+    state.command_missing = true;
+    assert!(!agent_connect_row(&agent, &state).connected);
 }
 
 /// The connect rows, in the one provider order ([`ProviderId::all`]). Codex's row follows its
@@ -1462,7 +1479,7 @@ mod tests {
         use provider::registry::{ConfiguredAgentAuth, ConfiguredAgentState};
 
         let agent = baaz_core::acp_agents::Agent::new("Example Agent".into(), "example-agent".into(), Vec::new(), Vec::new());
-        let mut state = ConfiguredAgentState::default();
+        let mut state = ConfiguredAgentState { auth: ConfiguredAgentAuth::Ready, ..Default::default() };
         let row = agent_connect_row(&agent, &state);
         assert!(row.connected);
         assert_eq!(row.id.as_ref(), agent.id());
