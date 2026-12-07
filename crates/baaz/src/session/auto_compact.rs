@@ -159,6 +159,8 @@ impl SessionRuntime {
                 Err(_) => auto_compact::TopicCheck::TimedOut,
             }
         });
+        #[cfg(feature = "probe")]
+        let submit_reply = self.probe.submit_reply.take();
         cx.spawn(async move |this, cx| {
             let answer = check.await;
             let _ = this.update(cx, |this, cx| {
@@ -167,6 +169,10 @@ impl SessionRuntime {
                 if auto_compact::topic_switch(context, || answer) {
                     this.auto_compact.sent = true;
                     this.compact_with(Some(auto_compact::focus_line(Some(&finished))), cx);
+                }
+                #[cfg(feature = "probe")]
+                {
+                    this.probe.submit_reply = submit_reply;
                 }
                 this.submit_on_provider(text, cx);
             });

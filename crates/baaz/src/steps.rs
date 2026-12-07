@@ -22,10 +22,9 @@
 //! # Cost
 //!
 //! **The whole surface is scripting only**: no verb here has any other entry
-//! point, so this module is the one place that documents them. Only `send:`
-//! and `steer:` reach `turn/start` and bill a real turn (like `--send`);
-//! every other step — including `shell:`, which the **server** runs, and which
-//! is how an approval is raised for nothing — is free.
+//! point, so this module is the one place that documents them. Verbs
+//! marked **costs a turn** can bill a real turn, like `--send`. Other
+//! steps, including `shell:` to raise an approval, are free.
 //!
 //! # `--steps <a;b;c>`
 //!
@@ -42,7 +41,8 @@
 //! | `steer-mid-turn` | a running turn the person steers: work, the steer, more work and a permission card below it (docs/90 1.4); no turn sent, free |
 //! | `memory-rows` | a settled turn with the session/memory tools' three outcome rows |
 //! | `send-held:<text>` | a send the billing rule must hold; fails when it left |
-//! | `submit` | the composer's Enter: what it holds goes, with its pictures, files and quotes (`send` sends only words) — **costs a turn** on a live lane; fails when the composer is empty or the send was held back (the banner's reason is the failure) |
+//! | `submit` | the composer's Enter: what it holds goes, with its pictures, files and quotes (`send` sends only words) — **costs a turn** on a live lane; fails when the composer is empty, the send is held back, or the provider does not acknowledge admission within 10 seconds |
+//! | `submit-refused` | capture aid: press Enter with the full draft and wait for the scripted provider's explicit refusal; fails if the draft is empty, held back, or admitted, or the lane is live |
 //! | `send-anyway` | the billing hold's "Send anyway": sends what the hold kept back — **costs a turn** |
 //! | `billing-last:<provider>:<mode>` | the last send on that provider's account was in `mode` (`subscription`, `perToken`) |
 //! | `model` | open the model picker |
@@ -364,6 +364,15 @@ fn is_known_step(step: &str) -> bool {
 /// is not there, a refusal. A verb that does nothing must say so: a script
 /// that silently does nothing used to report success.
 pub(crate) type StepResult = Result<(), String>;
+
+/// A verb that needs acknowledgement from an asynchronous UI action.
+pub(crate) type StepCompletion = futures::channel::oneshot::Receiver<StepResult>;
+
+#[derive(Debug)]
+pub(crate) enum StepOutcome {
+    Complete,
+    Pending(StepCompletion),
+}
 
 /// Count one failed step and name it for the summary. The runner calls
 /// this for a verb's `Err`, an unknown step and a step with nowhere to
@@ -1144,7 +1153,8 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "send-held", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_send_held(rest, cx)) },
     SessionVerb { verb: "send", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_send(rest, cx)) },
     // The composer's Enter: its words, pictures, files and quotes go.
-    SessionVerb { verb: "submit", run: |v, _, window, cx| v.step_submit(window, cx) },
+    SessionVerb { verb: "submit", run: |v, _, window, cx| v.step_submit(false, window, cx) },
+    SessionVerb { verb: "submit-refused", run: |v, _, window, cx| v.step_submit(true, window, cx) },
     // The billing hold's "Send anyway", as a verb: sends what the hold
     // kept back — **costs a turn** when there is anything to send.
     SessionVerb { verb: "send-anyway", run: |v, _, window, cx| v.step_send_anyway(window, cx) },
@@ -1248,18 +1258,26 @@ pub(crate) fn window_step(this: &mut Harness, step: &str, window: &mut Window, c
     Some(result)
 }
 
-/// One `--steps` item, run where it belongs: the window's verbs first,
-/// then the open session's. A session verb with no session to run on, or
-/// while a switch is still landing, fails rather than vanishing.
-pub(crate) fn run_one_step(this: &mut Harness, step: &str, window: &mut Window, cx: &mut Context<Harness>) -> StepResult {
+/// Run one `--steps` item, trying window verbs before the open session.
+/// A pending outcome must be resolved before the next step runs.
+pub(crate) fn run_one_step(this: &mut Harness, step: &str, window: &mut Window, cx: &mut Context<Harness>) -> Result<StepOutcome, String> {
     if let Some(result) = window_step(this, step, window, cx) {
-        return result;
+        result?;
+    } else {
+        if this.pending_switch_dest(cx).is_some() {
+            return Err("a session switch is still landing".into());
+        }
+        let view = this.active.clone().ok_or("no open session")?;
+        view.update(cx, |view, cx| session_step(view, step, window, cx))?;
     }
-    if this.pending_switch_dest(cx).is_some() {
-        return Err("a session switch is still landing".into());
+
+    match split(step).0 {
+        "submit" | "submit-refused" => {
+            let completion = this.active.as_ref().and_then(|view| view.update(cx, |view, cx| view.take_submit_completion(cx)));
+            completion.map(StepOutcome::Pending).ok_or_else(|| "the submit did not start".into())
+        }
+        _ => Ok(StepOutcome::Complete),
     }
-    let view = this.active.clone().ok_or("no open session")?;
-    view.update(cx, |view, cx| session_step(view, step, window, cx))
 }
 
 /// `stall:<ms>`: hold the UI thread, so a live run can watch the stall
@@ -1462,6 +1480,18 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                 capture.set_steps_running(false);
                 capture.set_steps_done(true);
                 return;
+            };
+            let result = match result {
+                Ok(StepOutcome::Pending(completion)) => {
+                    use futures::future::{select, Either};
+                    let timer = cx.background_executor().timer(std::time::Duration::from_secs(10));
+                    match select(completion, timer).await {
+                        Either::Left((outcome, _)) => outcome.unwrap_or_else(|_| Err("the operation ended without reporting its outcome".into())),
+                        Either::Right(_) => Err("the operation timed out after 10 seconds".into()),
+                    }
+                }
+                Ok(StepOutcome::Complete) => Ok(()),
+                Err(reason) => Err(reason),
             };
             // The first step that did not do what it says ends the script:
             // everything after it would run against a screen the script

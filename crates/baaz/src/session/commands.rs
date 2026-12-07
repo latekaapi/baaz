@@ -377,7 +377,20 @@ impl SessionRuntime {
         // saving memories): the provider queues it behind the tail, and its
         // bubble stands from now on, so nothing looks lost.
         let tail = self.saving_memories();
+        #[cfg(feature = "probe")]
+        let submit_reply = self.probe.submit_reply.take();
         self.provider_send(command, cx, move |this, result, cx| {
+            #[cfg(feature = "probe")]
+            if let Some((reply, expect_refusal)) = submit_reply {
+                let outcome = match &result {
+                    Ok(provider::Ack::TurnAccepted { .. }) if !expect_refusal => Ok(()),
+                    Ok(provider::Ack::TurnAccepted { .. }) => Err("the provider accepted a send it was expected to refuse".into()),
+                    Err(provider::ProviderError::Refused(_)) if expect_refusal => Ok(()),
+                    Err(error) => Err(error.to_string()),
+                    Ok(_) => Err("the provider did not admit a turn".into()),
+                };
+                let _ = reply.send(outcome);
+            }
             crate::log::send_mark("ack");
             let ack = match result {
                 Ok(ack) => ack,

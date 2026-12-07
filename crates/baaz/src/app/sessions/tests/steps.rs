@@ -184,8 +184,12 @@ fn a_scripted_lane_refuses_a_send_and_the_words_come_back(cx: &mut gpui::TestApp
     step(vc, "refuse-send").expect("the scripted lanes refuse");
     step(vc, "draft:please review").expect("the draft");
     let view = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the session"));
-    step(vc, "submit").expect("the composer's Enter sends");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.args.steps = vec!["submit".into(), "settings:providers".into()];
+        crate::steps::run_steps(h, cx);
+    }));
     vc.run_until_parked();
+    let following_step_ran = vc.update(|_, cx| baaz.read(cx).settings_page.read(cx).state.open);
     vc.update(|window, cx| {
         view.update(cx, |view, cx| {
             let _ = view.render_composer_band(window, cx);
@@ -193,15 +197,43 @@ fn a_scripted_lane_refuses_a_send_and_the_words_come_back(cx: &mut gpui::TestApp
             assert!(!view.rt(cx).has_turns(), "no turn was taken");
         })
     });
+    let finish = |vc: &mut gpui::VisualTestContext, verb| {
+        let crate::steps::StepOutcome::Pending(mut completion) = step(vc, verb).expect("Enter starts a send") else {
+            panic!("the step needs a provider reply");
+        };
+        vc.run_until_parked();
+        assert_eq!(completion.try_recv().unwrap(), Some(Ok(())));
+    };
+    finish(vc, "submit-refused");
     step(vc, "refuse-send:off").expect("the lanes take sends again");
-    step(vc, "submit").expect("the composer's Enter sends");
-    vc.run_until_parked();
+    finish(vc, "submit");
     assert!(vc.update(|_, cx| view.read(cx).draft_text(cx).is_empty()), "the send went");
     match old {
         Some(value) => std::env::set_var("BAAZ_DETERMINISTIC", value),
         None => std::env::remove_var("BAAZ_DETERMINISTIC"),
     }
     cleanup(&root, state);
+    assert!(!following_step_ran, "a provider refusal must stop the script");
+}
+
+#[gpui::test]
+fn submit_reports_a_billing_hold_despite_clearing_the_composer(cx: &mut gpui::TestAppContext) {
+    use super::checkpoints::{cleanup, folder, session_with};
+    use baaz_core::billing::{self, BillingMode};
+    let state = hermetic_state("submit-held");
+    let root = folder(&state.2, false);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    let step = |vc: &mut gpui::VisualTestContext, step: &str| {
+        vc.update(|window, cx| baaz.update(cx, |h, cx| crate::steps::run_one_step(h, step, window, cx)))
+    };
+    let provider = vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).provider_kind());
+    billing::fixture_last_send(provider, BillingMode::Subscription);
+    billing::report(provider, Some(BillingMode::PerToken));
+    step(vc, "draft:please review").expect("the draft");
+    let result = step(vc, "submit");
+    billing::reset();
+    cleanup(&root, state);
+    assert!(result.unwrap_err().contains("billing changed"));
 }
 
 /// `delete-confirm` presses the Delete confirm's own button; with no

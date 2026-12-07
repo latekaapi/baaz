@@ -1527,7 +1527,7 @@ ENTRIES.update({
     "composer-refused-send":   _populated("refuse-send;new;setprovider:claude-code;wait:500;right:files;"
                                           "files-select:src/lib.rs;wait:800;select-lines:src/lib.rs:5-8;quote-lines;"
                                           "image:fixtures/claude-code/synthetic-browser-shot.png;"
-                                          "draft:Please review these lines;submit;wait:1200",
+                                          "draft:Please review these lines;submit-refused;wait:1200",
                                           workspace=_REPO_ACME),
     "composer-quote-lines":    _populated("right-width:440;right:changes;changes-open:crates/baaz/src/right.rs;wait:800;"
                                           "select-lines:crates/baaz/src/right.rs:old:2823-2824;quote-lines", replay=True),

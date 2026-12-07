@@ -603,25 +603,42 @@ impl SessionView {
         Ok(())
     }
 
-    /// `submit`: the composer's Enter — what it holds goes, with its
-    /// pictures, files and quotes, as a person's send does (`send:<text>`
-    /// sends only words). Fails when the composer holds nothing to send,
-    /// and when the send was held back (the words still in the composer,
-    /// no turn handed over): the banner's reason is the failure. A
-    /// provider that refuses later puts the draft back; that send left,
-    /// so the step passes and the composer shows what came back.
-    pub(crate) fn step_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
-        let text = self.composer.read(cx).value().to_string();
-        if text.trim().is_empty() && !self.runtime.read(cx).carries_a_message() {
+    /// Press Enter and track its own provider acknowledgement. Holds
+    /// return before dispatch, even when Enter temporarily clears the draft.
+    pub(crate) fn step_submit(&mut self, expect_refusal: bool, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
+        self.apply_restored_prompt(window, cx);
+        let rt = self.runtime.read(cx);
+        if expect_refusal {
+            let id = rt.session_id.rsplit('.').next().unwrap_or_default();
+            if !(crate::runtime::lanes_scripted() && (id == "s-scripted" || id.starts_with("s-scripted-"))) {
+                return Err("submit-refused requires a scripted provider lane".into());
+            }
+        }
+        if self.composer.read(cx).value().trim().is_empty() && !rt.carries_a_message() {
             return Err("the composer holds nothing to send".into());
         }
-        let before = self.runtime.read(cx).pending_optimistic.len();
-        self.send(window, cx);
-        let left = self.composer.read(cx).value() != text || self.runtime.read(cx).pending_optimistic.len() > before;
-        if !left {
-            return Err(self.runtime.read(cx).banner_text().map(str::to_owned).unwrap_or_else(|| "the send was held back".into()));
+        if let Some(reason) = rt.step_lane_refusal() {
+            return Err(reason);
         }
-        Ok(())
+
+        let (reply, completion) = futures::channel::oneshot::channel();
+        self.runtime.update(cx, |rt, _| {
+            rt.probe.submit_reply = Some((reply, expect_refusal));
+        });
+        self.send(window, cx);
+        self.runtime.update(cx, |rt, _| {
+            if rt.probe.submit_reply.take().is_some() {
+                let reason = rt.billing_hold.as_ref().map(|hold| hold.text.as_str())
+                    .or_else(|| rt.banner_text()).unwrap_or("the send was held back");
+                return Err(reason.to_owned());
+            }
+            rt.probe.submit_completion = Some(completion);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn take_submit_completion(&mut self, cx: &mut Context<Self>) -> Option<crate::steps::StepCompletion> {
+        self.runtime.update(cx, |rt, _| rt.probe.submit_completion.take())
     }
 
     /// `seteffort:<level>`: the effort picker's menu row as a verb —

@@ -1,5 +1,8 @@
 #[derive(Default)]
 pub(super) struct Probe {
+    /// The scripted Enter's reply, moved into its own provider call.
+    pub(super) submit_reply: Option<(futures::channel::oneshot::Sender<crate::steps::StepResult>, bool)>,
+    pub(super) submit_completion: Option<crate::steps::StepCompletion>,
     /// `fixture-models` filled the model menu: no catalog request may
     /// replace it (captures only).
     pub(super) models_fixture: bool,
