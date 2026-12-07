@@ -219,11 +219,16 @@ impl Harness {
                     this.apply_reattach(followed, refused, cx);
                     cx.notify();
                 }
-                HubEvent::ReconnectStarted => this.shared_connection_changed(cx),
-                HubEvent::Fact(event) => this.on_hub_event(event.as_ref().clone(), cx),
-                HubEvent::Attention => {}
+                HubEvent::ReconnectStarted => {
+                    this.shared_connection_changed(cx);
+                    this.check_attention(cx);
+                }
+                HubEvent::Fact(event) => {
+                    this.on_hub_event(event.as_ref().clone(), cx);
+                    this.check_attention(cx);
+                }
+                HubEvent::Attention => this.check_attention(cx),
             }
-            this.check_attention(cx);
         }).detach();
     }
 
