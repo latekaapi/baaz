@@ -31,6 +31,7 @@ pub mod terminal;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::time::Instant;
 
 use aui_protocol::PermissionMode;
@@ -47,7 +48,7 @@ pub use caps::{capabilities, claude_version_supported, CLAUDE_VERSION_FLOOR};
 
 use argv::SessionLaunch;
 use child::RunningChild;
-use controls::{ControlHub, PendingControl, PendingControlKind};
+use controls::{ControlHub, PendingControl, PendingControlKind, ReadOnlyLayer};
 use fold::{ClaudeFold, UnknownControlRequest};
 use frame::ApprovalRequest;
 
@@ -91,50 +92,6 @@ pub struct ClaudeCodeAdapter {
     rx: Receiver<ProviderEvent>,
     fold: Arc<Mutex<ClaudeFold>>,
     child: Mutex<Option<Arc<RunningChild>>>,
-    /// The held session id, shared with the [`ControlHub`] so a refusal
-    /// banner scopes to the right session even when the pump confirms it.
-    session_id: Arc<Mutex<Option<String>>>,
-    /// The session's recorded model, shared with the [`ControlHub`]: the
-    /// optimistic pick from here on, rolled back when the child refuses.
-    model: Arc<Mutex<Option<String>>>,
-    /// The effort level in effect on the running child, when one was set:
-    /// raised with `apply_flag_settings{effortLevel}` (verified live
-    /// 2026-09-28 — the next turn's session jsonl carries the level), or
-    /// the `--effort` launch flag when the child spawned with one. `None`
-    /// is Default: no override in effect. Clearing back to Default rides
-    /// the same channel — `apply_flag_settings{effortLevel: null}` (probed
-    /// live 25 Nov 2026, docs/85-evidence/10.3: `get_settings` drops the
-    /// key, same pid) — unless the level came from the launch's `--effort`
-    /// flag ([`Self::launch_effort`]), which no settings layer reaches: that
-    /// one keeps the `--resume` relaunch ([`Self::resume_launch_for_effort`]).
-    /// Shared with the [`ControlHub`], which rolls it back when the child
-    /// refuses.
-    effort: Arc<Mutex<Option<String>>>,
-    /// The running child's `--effort` launch flag (`None`: it launched
-    /// without one). `--effort` is not a settings layer (`get_settings`
-    /// never reports it, probed 25 Nov 2026), so a level that came from it
-    /// clears only by relaunching.
-    launch_effort: Mutex<Option<String>>,
-    /// Whether the running child may switch into `bypassPermissions` over
-    /// the control channel: only a child launched in it may (probed live
-    /// 2026-10-16 — any other answers "the session was not launched with
-    /// --dangerously-skip-permissions").
-    bypass_capable: Mutex<bool>,
-    /// A mode pick the running child cannot take live — Full access on a
-    /// child not launched in it, or any way out of Read-only on a child
-    /// launched in it (its `--settings` deny layer cannot be shed live):
-    /// the next `SubmitInput` relaunches with `--resume` and the mode flag
-    /// first, the way a cleared effort does. A later live pick clears it.
-    mode_relaunch_due: Mutex<Option<PermissionMode>>,
-    /// The approval mode Baaz last asked for — a launch's mode flag or a
-    /// pick — whether or not the child has reported it yet. A relaunch
-    /// built before any report keeps this mode (and so Read-only keeps its
-    /// deny layer) instead of falling back to the CLI's default.
-    requested_mode: Mutex<Option<PermissionMode>>,
-    /// Where the running child's Read-only deny layer
-    /// ([`argv::read_only_settings`]) came from, which decides how a pick
-    /// away from Read-only sheds it.
-    read_only_layer: Mutex<ReadOnlyLayer>,
     /// The confirmation hub: pending host control requests, matched by
     /// `request_id` when the child's answers arrive on the pump. The pump
     /// holds the same [`Arc`], so confirmation runs on arrival — never on
@@ -200,31 +157,6 @@ pub struct ClaudeCodeAdapter {
 /// always stops, whether or not this CLI honours the request (docs/82 0.8).
 pub use provider::runtime::deadlines::TURN_SETTLE as INTERRUPT_GRACE;
 
-/// The running child's mode layer: where its Read-only deny layer came
-/// from, and which mode's Baaz-tool allows were applied live (docs/90 2.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReadOnlyLayer {
-    /// Nothing applied live (Ask's layer: the `--settings` allows alone).
-    Off,
-    /// Read-only rode `--settings` at launch: only a relaunch sheds it.
-    Launched,
-    /// That mode's layer applied live with `apply_flag_settings`
-    /// ([`argv::mode_settings`]): the next apply replaces it.
-    Live(PermissionMode),
-}
-
-impl ReadOnlyLayer {
-    /// The live layer this state holds, as `apply_flag_settings` sent it
-    /// (MCP denies aside); Off holds Ask's.
-    fn applied(self) -> Option<serde_json::Value> {
-        match self {
-            ReadOnlyLayer::Off => Some(argv::mode_settings(PermissionMode::PromptUnmatched, &[])),
-            ReadOnlyLayer::Launched => None,
-            ReadOnlyLayer::Live(mode) => Some(argv::mode_settings(mode, &[])),
-        }
-    }
-}
-
 /// Where the terminal relay lives: the bridge to spawn and the socket to
 /// point it at, plus where its per-session MCP config files land.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,30 +187,13 @@ impl ClaudeCodeAdapter {
             fold.set_live(true);
             fold
         }));
-        let model = Arc::new(Mutex::new(None));
-        let effort = Arc::new(Mutex::new(None));
-        let session_id = Arc::new(Mutex::new(None));
-        let hub = Arc::new(ControlHub::new(
-            Arc::clone(&fold),
-            tx.clone(),
-            Arc::clone(&model),
-            Arc::clone(&effort),
-            Arc::clone(&session_id),
-        ));
+        let hub = Arc::new(ControlHub::new(Arc::clone(&fold), tx.clone()));
         Self {
             program: program.into(),
             tx,
             rx,
             fold,
             child: Mutex::new(None),
-            session_id,
-            model,
-            effort,
-            launch_effort: Mutex::new(None),
-            bypass_capable: Mutex::new(false),
-            read_only_layer: Mutex::new(ReadOnlyLayer::Off),
-            mode_relaunch_due: Mutex::new(None),
-            requested_mode: Mutex::new(None),
             hub,
             control_seq: Mutex::new(1),
             #[cfg(test)]
@@ -575,55 +490,38 @@ impl ClaudeCodeAdapter {
     /// lands.
     fn send_initialize(&self) {
         let request_id = self.next_control_id();
-        let pending = PendingControl {
-            kind: PendingControlKind::Initialize,
-            request_id: request_id.clone(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        };
+        let pending = PendingControl::new(PendingControlKind::Initialize, request_id.clone());
         let _ = self.send_control(&initialize_control_request(&request_id), pending);
         // The plan's limits before the first turn (docs/85 16.1): the
         // `rate_limit_event` only comes with a turn.
         let usage_id = self.next_control_id();
-        let line = serde_json::json!({
-            "type": "control_request",
-            "request_id": usage_id,
-            "request": {"subtype": "get_usage", "skip_behaviors": true},
-        })
-        .to_string();
-        let _ = self.send_control(&line, PendingControl::bare(PendingControlKind::GetUsage, usage_id));
+        let line = controls::control_request(&usage_id, serde_json::json!({"subtype": "get_usage", "skip_behaviors": true}));
+        let _ = self.send_control(&line, PendingControl::new(PendingControlKind::GetUsage, usage_id));
         // The owner's MCP servers, for the Read-only layer's MCP denies.
         self.hub.query_mcp_status();
     }
 
-    /// The `set_model` line for the live child, switching its model from
-    /// the next turn with no relaunch. Best-effort: a delivery failure
-    /// un-records the pick at the dispatch site, and a delivered line the
-    /// child refuses rolls the pick back when the answer arrives.
-    fn send_set_model(
-        &self,
-        model: &str,
-        previous_model: Option<String>,
-        previous_fold_model: Option<String>,
-    ) -> Result<(), ProviderError> {
-        let request_id = self.next_control_id();
-        let pending = PendingControl {
-            kind: PendingControlKind::SetModel,
-            request_id: request_id.clone(),
-            wanted_model: Some(model.to_owned()),
-            previous_model,
-            previous_fold_model,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
+    fn select_model(&self, session_id: &str, model: String) -> Result<Ack, ProviderError> {
+        self.check_session(session_id)?;
+        let previous = self.hub.settings().model.replace(model.clone());
+        let previous_fold = {
+            let mut fold = self.fold.lock().expect("fold mutex");
+            let previous = fold.model().map(str::to_owned);
+            fold.set_model(&model);
+            previous
         };
-        self.send_control(&set_model_control_request(&request_id, model), pending)
+        let id = self.next_control_id();
+        let pending = PendingControl::new(PendingControlKind::SetModel {
+            wanted: model.clone(),
+            previous: previous.clone(),
+            previous_fold: previous_fold.clone(),
+        }, id.clone());
+        if let Err(error) = self.send_control(&set_model_control_request(&id, &model), pending) {
+            self.hub.restore_model(None, previous, previous_fold.as_deref());
+            return Err(error);
+        }
+        // Auto is re-checked when the child confirms the switch.
+        Ok(Ack::Accepted)
     }
 
     /// A switch onto a model the catalog says has no auto mode, made while
@@ -647,7 +545,7 @@ impl ClaudeCodeAdapter {
     /// on the pick itself, before the child confirms) stands: nothing more
     /// is sent and no second banner shows.
     fn leave_auto_if_unsupported(&self, model: &str) {
-        let requested = *self.requested_mode.lock().expect("requested mode mutex");
+        let requested = self.hub.settings().requested_mode;
         if requested.is_some_and(|mode| mode != PermissionMode::OnRequest) {
             return;
         }
@@ -660,15 +558,15 @@ impl ClaudeCodeAdapter {
         }
         let text = auto_fallback_text(model, row.as_ref());
         let converted = {
-            let mut due = self.mode_relaunch_due.lock().expect("mode relaunch mutex");
-            let auto_due = *due == Some(PermissionMode::OnRequest);
+            let mut settings = self.hub.settings();
+            let auto_due = settings.mode_relaunch_due == Some(PermissionMode::OnRequest);
             if auto_due {
-                *due = Some(PermissionMode::PromptUnmatched);
+                settings.mode_relaunch_due = Some(PermissionMode::PromptUnmatched);
             }
             auto_due
         };
         if converted {
-            let session_id = self.session_id.lock().expect("session mutex").clone();
+            let session_id = self.hub.settings().session_id.clone();
             let moved = self.fold.lock().expect("fold mutex").note_permission_mode(PermissionMode::PromptUnmatched);
             if let (Some(session_id), true) = (session_id, moved) {
                 let _ = self.tx.send(ProviderEvent::ApprovalModeChanged {
@@ -695,7 +593,7 @@ impl ClaudeCodeAdapter {
         if launch.permission_mode != Some(PermissionMode::OnRequest) {
             return (launch, None);
         }
-        let Some(model) = launch.model.clone().or_else(|| self.model.lock().expect("model mutex").clone()) else {
+        let Some(model) = launch.model.clone().or_else(|| self.hub.settings().model.clone()) else {
             return (launch, None);
         };
         let text = {
@@ -704,49 +602,49 @@ impl ClaudeCodeAdapter {
             argv::model_lacks_auto(&model, row).then(|| auto_fallback_text(&model, row))
         };
         let Some(text) = text else { return (launch, None) };
-        *self.requested_mode.lock().expect("requested mode mutex") = Some(PermissionMode::PromptUnmatched);
+        self.hub.settings().requested_mode = Some(PermissionMode::PromptUnmatched);
         (argv::with_permission_mode(launch, Some(PermissionMode::PromptUnmatched)), Some(text))
     }
 
-    /// The `apply_flag_settings` line raising the live child's effort from
-    /// the next turn, with no relaunch. Best-effort: a delivery failure
-    /// leaves the recorded level untouched at the dispatch site, and a
-    /// delivered line the child refuses rolls the level back — and records
-    /// a resume relaunch carrying it — when the answer arrives.
-    fn send_apply_effort(&self, level: &str, previous_effort: Option<String>) -> Result<(), ProviderError> {
-        let request_id = self.next_control_id();
-        let pending = PendingControl {
-            kind: PendingControlKind::ApplyEffort,
-            request_id: request_id.clone(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: Some(level.to_owned()),
-            previous_effort,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        };
-        self.send_control(&apply_effort_control_request(&request_id, level), pending)
+    /// Set or clear a live effort override with one control request.
+    fn send_effort(&self, wanted: Option<&str>, previous: Option<String>) -> Result<(), ProviderError> {
+        let id = self.next_control_id();
+        let line = controls::effort_control_request(&id, wanted);
+        let pending = PendingControl::new(PendingControlKind::ApplyEffort {
+            wanted: wanted.map(str::to_owned),
+            previous,
+        }, id);
+        self.send_control(&line, pending)
     }
 
-    /// The `apply_flag_settings{effortLevel: null}` line taking a live-raised
-    /// effort back to Default from the next turn, with no relaunch (docs/85
-    /// 10.3). A refusal rolls the record back and owes a resume relaunch
-    /// without `--effort`, like a refused raise.
-    fn send_reset_effort(&self, previous_effort: Option<String>) -> Result<(), ProviderError> {
-        let request_id = self.next_control_id();
-        let pending = PendingControl {
-            kind: PendingControlKind::ApplyEffort,
-            request_id: request_id.clone(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
+    fn select_approval_mode(&self, session_id: String, mode: PermissionMode) -> Result<Ack, ProviderError> {
+        self.check_session(&session_id)?;
+        let (layer, relaunch) = {
+            let mut settings = self.hub.settings();
+            settings.requested_mode = Some(mode);
+            let layer = settings.read_only_layer;
+            let relaunch = mode == PermissionMode::AllowAll && !settings.bypass_capable
+                || layer == ReadOnlyLayer::Launched && mode != PermissionMode::DenyUnmatched;
+            if relaunch {
+                settings.mode_relaunch_due = Some(mode);
+            }
+            (layer, relaunch)
         };
-        self.send_control(&reset_effort_control_request(&request_id), pending)
+        if relaunch {
+            if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
+                let _ = self.tx.send(ProviderEvent::ApprovalModeChanged { session_id, mode });
+            }
+            return Ok(Ack::FromNextTurn);
+        }
+        let wanted = ReadOnlyLayer::Live(mode);
+        if layer != ReadOnlyLayer::Launched && layer.applied() != wanted.applied() {
+            self.send_mode_layer(mode)?;
+            self.hub.settings().read_only_layer =
+                if mode == PermissionMode::PromptUnmatched { ReadOnlyLayer::Off } else { wanted };
+        }
+        self.hub.settings().mode_relaunch_due = None;
+        self.send_set_permission_mode(mode)?;
+        Ok(Ack::Accepted)
     }
 
     /// The `set_permission_mode` line for the live child. The chip does not
@@ -754,17 +652,7 @@ impl ClaudeCodeAdapter {
     /// and a refusal banners its reason.
     fn send_set_permission_mode(&self, mode: PermissionMode) -> Result<(), ProviderError> {
         let request_id = self.next_control_id();
-        let pending = PendingControl {
-            kind: PendingControlKind::SetPermissionMode(mode),
-            request_id: request_id.clone(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        };
+        let pending = PendingControl::new(PendingControlKind::SetPermissionMode(mode), request_id.clone());
         self.send_control(&set_permission_mode_control_request(&request_id, mode), pending)
     }
 
@@ -772,17 +660,7 @@ impl ClaudeCodeAdapter {
     /// (back to `back`, the mode the session was in).
     fn send_set_plan_mode(&self, on: bool, back: PermissionMode) -> Result<(), ProviderError> {
         let request_id = self.next_control_id();
-        let pending = PendingControl {
-            kind: PendingControlKind::SetPlanMode(on),
-            request_id: request_id.clone(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        };
+        let pending = PendingControl::new(PendingControlKind::SetPlanMode(on), request_id.clone());
         self.send_control(&set_plan_mode_control_request(&request_id, on, back), pending)
     }
 
@@ -826,25 +704,9 @@ impl ClaudeCodeAdapter {
     /// may later switch into it live. A launch with no mode flag announces
     /// nothing — the child's report is the first word.
     fn note_launch_mode(&self, launch: &SessionLaunch) {
-        let bypass = launch.permission_mode == Some(PermissionMode::AllowAll);
-        *self.bypass_capable.lock().expect("bypass mutex") = bypass;
-        if let Some(mode) = launch.permission_mode {
-            *self.requested_mode.lock().expect("requested mode mutex") = Some(mode);
-        }
-        // A fresh child holds only the layer its argv gave it: one applied
-        // live died with the child it was applied to.
         let launched = argv::carries_read_only_settings(launch);
-        *self.read_only_layer.lock().expect("read-only mutex") =
-            if launched { ReadOnlyLayer::Launched } else { ReadOnlyLayer::Off };
-        // The `--settings` layer carries no MCP denies: a child that may
-        // serve the owner's own servers gets them live at once (see
-        // `cover_launched_layer`), refined by the `mcp_status` answer.
         let owner_mcp = !launch.argv.iter().any(|arg| arg == "--strict-mcp-config");
-        self.hub.note_launched_layer(launched, owner_mcp);
-        // A child launched in Full access already owes no relaunch into it.
-        if bypass {
-            *self.mode_relaunch_due.lock().expect("mode relaunch mutex") = None;
-        }
+        self.hub.note_launched_mode(launch.permission_mode, launched, owner_mcp);
         let moved = {
             let mut fold = self.fold.lock().expect("fold mutex");
             fold.set_session_id(&launch.session_id);
@@ -873,16 +735,16 @@ impl ClaudeCodeAdapter {
     /// moves to Ask.
     fn cover_launched_layer(&self, launch: &SessionLaunch) {
         let (layer_on, owner_mcp) = {
-            let mcp = self.hub.mcp.lock().expect("mcp mutex");
-            (mcp.layer_on, mcp.owner_mcp)
+            let settings = self.hub.settings();
+            (settings.mcp.layer_on, settings.mcp.owner_mcp)
         };
         if layer_on && owner_mcp {
             let _ = self.send_mode_layer(PermissionMode::DenyUnmatched);
         }
         let Some(mode) = launch.permission_mode.filter(|mode| *mode != PermissionMode::DenyUnmatched) else { return };
-        let held = *self.read_only_layer.lock().expect("read-only mutex");
+        let held = self.hub.settings().read_only_layer;
         if held.applied() != ReadOnlyLayer::Live(mode).applied() && self.send_mode_layer(mode).is_ok() {
-            *self.read_only_layer.lock().expect("read-only mutex") = ReadOnlyLayer::Live(mode);
+            self.hub.settings().read_only_layer = ReadOnlyLayer::Live(mode);
         }
     }
 
@@ -890,9 +752,10 @@ impl ClaudeCodeAdapter {
     /// with the recorded model and effort plus `--permission-mode
     /// bypassPermissions`. The take is the claim. Pure — no spawn.
     fn take_mode_relaunch(&self, session_id: &str) -> Option<SessionLaunch> {
-        let mode = self.mode_relaunch_due.lock().expect("mode relaunch mutex").take()?;
-        let model = self.model.lock().expect("model mutex").clone();
-        let effort = self.effort.lock().expect("effort mutex").clone();
+        let (mode, model, effort) = {
+            let mut settings = self.hub.settings();
+            (settings.mode_relaunch_due.take()?, settings.model.clone(), settings.effort.clone())
+        };
         Some(argv::with_permission_mode(
             self.apply_use_own_mcp(argv::argv_for_resume(
                 session_id,
@@ -917,8 +780,10 @@ impl ClaudeCodeAdapter {
         if !lost && !exited {
             return None;
         }
-        let model = self.model.lock().expect("model mutex").clone();
-        let effort = self.effort.lock().expect("effort mutex").clone();
+        let (model, effort) = {
+            let settings = self.hub.settings();
+            (settings.model.clone(), settings.effort.clone())
+        };
         Some(self.apply_use_own_mcp(argv::argv_for_resume(
             session_id,
             model.as_deref(),
@@ -1162,7 +1027,7 @@ impl ClaudeCodeAdapter {
         };
         let (deltas, model) = self.fold_stored_text(&kept);
         if let Some(model) = model {
-            *self.model.lock().expect("model mutex") = Some(model.clone());
+            self.hub.settings().model = Some(model.clone());
             self.fold.lock().expect("fold mutex").set_model(&model);
         }
         if !deltas.is_empty() {
@@ -1196,6 +1061,24 @@ impl ClaudeCodeAdapter {
         }
     }
 
+    fn initialize_child(&self, launch: &SessionLaunch, fallback: Option<String>) {
+        // The child's report must land after the launch's mode.
+        self.note_launch_mode(launch);
+        self.cover_launched_layer(launch);
+        self.send_initialize();
+        self.hub.settings().session_id = Some(launch.session_id.clone());
+        if let Some(text) = fallback {
+            self.hub.emit_control_notice(ControlNoticeKind::LeftAuto, text);
+        }
+        let mut settings = self.hub.settings();
+        // Remember the requested spelling, including aliases the child never reports.
+        if let Some(model) = &launch.model {
+            settings.model = Some(model.clone());
+        }
+        settings.effort = launch.effort.clone();
+        settings.launch_effort = launch.effort.clone();
+    }
+
     fn spawn_launch(&self, launch: &SessionLaunch) -> Result<Ack, ProviderError> {
         let (launch, fallback) = self.launch_off_unsupported_auto(launch.clone());
         let launch = &launch;
@@ -1217,29 +1100,7 @@ impl ClaudeCodeAdapter {
         *child = Some(Arc::new(running));
         // Publish the child before sending its first control frame.
         drop(child);
-        // Before `initialize` goes out: its answer reports the mode the
-        // child really took, and must land after the launched one.
-        self.note_launch_mode(launch);
-        self.cover_launched_layer(launch);
-        // The catalog arrives on the child's answer to this: without it
-        // `ListModels` has nothing to serve but the offline fallback.
-        self.send_initialize();
-        *self.session_id.lock().expect("session mutex") = Some(launch.session_id.clone());
-        // Said once the session is named, so the notice reaches its view.
-        if let Some(text) = fallback {
-            self.hub.emit_control_notice(ControlNoticeKind::LeftAuto, text);
-        }
-        // The launch's `--model`, when one was requested: the fold learns
-        // the rest from the `init` frame, but an alias never appears there
-        // under its own spelling, so the request is remembered as stated.
-        if let Some(model) = &launch.model {
-            *self.model.lock().expect("model mutex") = Some(model.clone());
-        }
-        // The launch's `--effort`, whatever it was — including none: the
-        // next `SubmitInput` compares against this; a level from the flag
-        // clears back to Default only by relaunching without it.
-        *self.effort.lock().expect("effort mutex") = launch.effort.clone();
-        *self.launch_effort.lock().expect("launch effort mutex") = launch.effort.clone();
+        self.initialize_child(launch, fallback);
         // Remember the session's own workspace cwd for stored-history
         // lookup. Only a stated cwd counts: resume/fork launches carry
         // none, and an unknown cwd stays unknown (honest unavailable)
@@ -1270,7 +1131,7 @@ impl ClaudeCodeAdapter {
             let Some(sequence) = fold.request_stop(turn) else { return Ok(Ack::Accepted) };
             let epoch = self.hub.child_epoch.load(std::sync::atomic::Ordering::SeqCst);
             let queued = self.queue_control(&interrupt_control_request(&request_id),
-                PendingControl::bare(PendingControlKind::Interrupt, request_id.clone()),
+                PendingControl::new(PendingControlKind::Interrupt, request_id.clone()),
                 provider::runtime::deadlines::INTERRUPT_WRITE);
             (epoch, sequence, queued)
         };
@@ -1331,7 +1192,7 @@ impl ClaudeCodeAdapter {
     }
 
     fn check_session(&self, session_id: &str) -> Result<(), ProviderError> {
-        match self.session_id.lock().expect("session mutex").as_deref() {
+        match self.hub.settings().session_id.as_deref() {
             Some(held) if held == session_id => Ok(()),
             Some(held) => Err(ProviderError::Rejected {
                 reason: format!("this adapter holds session {held}, not {session_id}"),
@@ -1346,7 +1207,7 @@ impl ClaudeCodeAdapter {
     /// spawns — the program name in tests does not exist on purpose.
     #[cfg(test)]
     fn attach_session_for_tests(&self, session_id: &str) {
-        *self.session_id.lock().expect("session mutex") = Some(session_id.to_owned());
+        self.hub.settings().session_id = Some(session_id.to_owned());
     }
 
     /// Answer one pending `can_use_tool` — or unknown-subtype — request
@@ -1487,16 +1348,40 @@ impl ClaudeCodeAdapter {
         effort: Option<&str>,
     ) -> Option<SessionLaunch> {
         let wanted = effort.filter(|effort| !effort.is_empty()).map(str::to_owned);
-        if *self.effort.lock().expect("effort mutex") == wanted {
-            return None;
-        }
-        let model = self.model.lock().expect("model mutex").clone();
+        let model = {
+            let settings = self.hub.settings();
+            if settings.effort == wanted {
+                return None;
+            }
+            settings.model.clone()
+        };
         Some(self.apply_use_own_mcp(argv::argv_for_resume(
             session_id,
             model.as_deref(),
             None,
             wanted.as_deref(),
         )))
+    }
+
+    fn apply_turn_effort(&self, session_id: &str, effort: Option<String>) -> Result<(), ProviderError> {
+        let wanted = effort.filter(|effort| !effort.is_empty());
+        let (recorded, launched) = {
+            let settings = self.hub.settings();
+            (settings.effort.clone(), settings.launch_effort.is_some())
+        };
+        if wanted == recorded {
+            return Ok(());
+        }
+        self.check_session(session_id)?;
+        if wanted.is_none() && launched {
+            if let Some(launch) = self.resume_launch_for_effort(session_id, None) {
+                self.relaunch(&launch)?;
+            }
+        } else {
+            self.send_effort(wanted.as_deref(), recorded)?;
+            self.hub.settings().effort = wanted;
+        }
+        Ok(())
     }
 
     /// Every relaunch is the same session: one built without a mode flag
@@ -1512,7 +1397,7 @@ impl ClaudeCodeAdapter {
             Some(_) => launch,
             None => {
                 let reported = self.fold.lock().expect("fold mutex").permission_mode();
-                let mode = reported.or(*self.requested_mode.lock().expect("requested mode mutex"));
+                let mode = reported.or(self.hub.settings().requested_mode);
                 argv::with_permission_mode(launch, mode)
             }
         }
@@ -1529,19 +1414,19 @@ impl ClaudeCodeAdapter {
         if !read_only {
             return;
         }
-        let mut layer = self.read_only_layer.lock().expect("read-only mutex");
-        let held = *layer;
+        let mut settings = self.hub.settings();
+        let held = settings.read_only_layer;
         if matches!(held, ReadOnlyLayer::Launched | ReadOnlyLayer::Live(PermissionMode::DenyUnmatched)) {
-            drop(layer);
+            drop(settings);
             // The owner's MCP servers may have connected (or changed) since
             // the last answer: ask again before the turn goes out.
             self.hub.query_mcp_status();
             return;
         }
-        *layer = ReadOnlyLayer::Live(PermissionMode::DenyUnmatched);
-        drop(layer);
+        settings.read_only_layer = ReadOnlyLayer::Live(PermissionMode::DenyUnmatched);
+        drop(settings);
         if self.send_mode_layer(PermissionMode::DenyUnmatched).is_err() {
-            *self.read_only_layer.lock().expect("read-only mutex") = held;
+            self.hub.settings().read_only_layer = held;
         }
     }
 
@@ -1603,21 +1488,7 @@ impl ClaudeCodeAdapter {
             ProviderError::Unavailable { reason: format!("could not respawn claude: {error}") }
         })?;
         *self.child.lock().expect("child mutex") = Some(Arc::new(running));
-        // A relaunched child restates the whole session, catalog included
-        // — and its mode, which must land after the launched one.
-        self.note_launch_mode(&launch);
-        self.cover_launched_layer(&launch);
-        self.send_initialize();
-        *self.session_id.lock().expect("session mutex") = Some(launch.session_id.clone());
-        // Said once the session is named, so the notice reaches its view.
-        if let Some(text) = fallback {
-            self.hub.emit_control_notice(ControlNoticeKind::LeftAuto, text);
-        }
-        if let Some(model) = &launch.model {
-            *self.model.lock().expect("model mutex") = Some(model.clone());
-        }
-        *self.effort.lock().expect("effort mutex") = launch.effort.clone();
-        *self.launch_effort.lock().expect("launch effort mutex") = launch.effort.clone();
+        self.initialize_child(&launch, fallback);
         if let Some(cwd) = &launch.cwd {
             *self.workspace.lock().expect("workspace mutex") = Some(PathBuf::from(cwd));
         }
@@ -1817,7 +1688,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 }
                 if let Ok((deltas, model)) = self.stored_history(&session_id) {
                     if let Some(model) = model {
-                        *self.model.lock().expect("model mutex") = Some(model.clone());
+                        self.hub.settings().model = Some(model.clone());
                         self.fold.lock().expect("fold mutex").set_model(&model);
                     }
                     if !deltas.is_empty() {
@@ -1897,91 +1768,8 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 self.write_session_line(&line)?;
                 Ok(Ack::Accepted)
             }
-            Command::SelectModel { session_id, model, .. } => {
-                self.check_session(&session_id)?;
-                // Mid-session switch, no relaunch: `set_model` reaches the
-                // live child on the control channel and the next turn runs
-                // on the new model (probed live 2026-09-28: haiku → sonnet
-                // answered success and the assistant message reported
-                // `claude-sonnet-5`). The recorded pick is the session's
-                // effective model from here on — the chip, the next
-                // footers, and the next resume's `--model`. Applies to a
-                // session with turns in it exactly as to a fresh one:
-                // nothing here counts turns. The pick is optimistic: the
-                // child's answer confirms it, and a refusal — or a silence
-                // past the timeout — rolls it back and banners the reason
-                // (see [`ControlHub`]). A delivery failure un-records the
-                // pick at once, so the chip never claims a model the child
-                // never took.
-                let previous_model = self.model.lock().expect("model mutex").clone();
-                let previous_fold =
-                    self.fold.lock().expect("fold mutex").model().map(str::to_owned);
-                *self.model.lock().expect("model mutex") = Some(model.clone());
-                self.fold.lock().expect("fold mutex").set_model(&model);
-                if let Err(error) =
-                    self.send_set_model(&model, previous_model.clone(), previous_fold.clone())
-                {
-                    *self.model.lock().expect("model mutex") = previous_model;
-                    let mut fold = self.fold.lock().expect("fold mutex");
-                    match previous_fold {
-                        Some(previous) => fold.set_model(&previous),
-                        None => fold.clear_model(),
-                    }
-                    return Err(error);
-                }
-                // Auto is re-checked when the child confirms the switch
-                // (see `leave_auto_if_unsupported`), not here.
-                Ok(Ack::Accepted)
-            }
-            Command::SelectApprovalMode { session_id, mode, .. } => {
-                self.check_session(&session_id)?;
-                *self.requested_mode.lock().expect("requested mode mutex") = Some(mode);
-                // Full access is the one mode a child cannot switch into
-                // live unless it was launched in it: the pick is admitted
-                // now, shown now, and lands as a `--resume` relaunch before
-                // the next turn — the next turn is the first one it could
-                // govern anyway.
-                if mode == PermissionMode::AllowAll
-                    && !*self.bypass_capable.lock().expect("bypass mutex")
-                {
-                    *self.mode_relaunch_due.lock().expect("mode relaunch mutex") = Some(mode);
-                    if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
-                        let _ = self.tx.send(ProviderEvent::ApprovalModeChanged { session_id, mode });
-                    }
-                    return Ok(Ack::FromNextTurn);
-                }
-                // Every mode has its live layer (`argv::mode_settings`):
-                // Read-only's deny layer, Auto's and Full access's
-                // Baaz-tool allows (docs/90 2.3). It is re-sent, allow and
-                // deny together, on every live pick that changes it, before
-                // the switch — so Auto → Ask takes the act tools' allows
-                // back off. A Read-only layer that rode `--settings` sheds
-                // only by relaunch, admitted and shown now like Full access
-                // above.
-                let into_read_only = mode == PermissionMode::DenyUnmatched;
-                let layer = *self.read_only_layer.lock().expect("read-only mutex");
-                match layer {
-                    ReadOnlyLayer::Launched if !into_read_only => {
-                        *self.mode_relaunch_due.lock().expect("mode relaunch mutex") = Some(mode);
-                        if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
-                            let _ = self.tx.send(ProviderEvent::ApprovalModeChanged { session_id, mode });
-                        }
-                        return Ok(Ack::FromNextTurn);
-                    }
-                    ReadOnlyLayer::Launched => {}
-                    held if held.applied() != ReadOnlyLayer::Live(mode).applied() => {
-                        self.send_mode_layer(mode)?;
-                        *self.read_only_layer.lock().expect("read-only mutex") =
-                            if mode == PermissionMode::PromptUnmatched { ReadOnlyLayer::Off } else { ReadOnlyLayer::Live(mode) };
-                    }
-                    _ => {}
-                }
-                // Every other pick rides the control channel, and replaces
-                // a pick still waiting on its relaunch.
-                *self.mode_relaunch_due.lock().expect("mode relaunch mutex") = None;
-                self.send_set_permission_mode(mode)?;
-                Ok(Ack::Accepted)
-            }
+            Command::SelectModel { session_id, model, .. } => self.select_model(&session_id, model),
+            Command::SelectApprovalMode { session_id, mode, .. } => self.select_approval_mode(session_id, mode),
             // Its own `plan` permission mode, live over the control
             // channel (docs/82 5.5). Off returns to the mode the chip
             // reads: plan folds to no neutral mode, so the fold still holds
@@ -2006,26 +1794,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                  runs inside turns",
             )),
             Command::SubmitInput { request_id, session_id, parts, effort, display_text, .. } => {
-                // Effort rides the control channel: when the pick differs
-                // from the level in effect, `apply_flag_settings` raises it
-                // from the next turn with no relaunch (probed live
-                // 2026-09-28 — the next turn's session jsonl carried
-                // `"effort":"high"`). Same level — or none anywhere — skips
-                // the send and the turn goes straight in. Clearing back to
-                // Default rides it too (`effortLevel: null`, probed live
-                // 25 Nov 2026), except for a level the child was launched
-                // with (`--effort`), which keeps the `--resume` relaunch
-                // path (the relaunched child spawns without it). A rejected
-                // level never sticks silently: the answer rolls the recorded
-                // level back to where the child actually is, banners the
-                // CLI's reason, and records a `--resume` relaunch carrying
-                // the level — performed above, before the next turn — so
-                // the effort lands after all.
-                // A refused `apply_flag_settings` records a resume relaunch
-                // carrying the level (the pump owns no spawn): perform it
-                // here, before the turn goes out, so the turn runs at the
-                // picked level after all. A relaunch that cannot spawn
-                // fails this submit loudly — never silently.
+                // A refused settings change can owe a relaunch. Settle it before the turn.
                 if let Some(launch) = self.hub.take_effort_relaunch() {
                     self.check_session(&session_id)?;
                     self.relaunch(&launch)?;
@@ -2042,30 +1811,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     self.check_session(&session_id)?;
                     self.relaunch(&launch)?;
                 }
-                let wanted = effort.filter(|effort| !effort.is_empty());
-                let recorded = self.effort.lock().expect("effort mutex").clone();
-                if wanted != recorded {
-                    match wanted.clone() {
-                        Some(level) => {
-                            self.check_session(&session_id)?;
-                            self.send_apply_effort(&level, recorded)?;
-                            *self.effort.lock().expect("effort mutex") = Some(level);
-                        }
-                        None if self.launch_effort.lock().expect("launch effort mutex").is_none() => {
-                            self.check_session(&session_id)?;
-                            self.send_reset_effort(recorded)?;
-                            *self.effort.lock().expect("effort mutex") = None;
-                        }
-                        None => {
-                            if let Some(launch) =
-                                self.resume_launch_for_effort(&session_id, None)
-                            {
-                                self.check_session(&session_id)?;
-                                self.relaunch(&launch)?;
-                            }
-                        }
-                    }
-                }
+                self.apply_turn_effort(&session_id, effort)?;
                 // Read-only with the owner's own MCP servers: the turn waits
                 // for the child to confirm the layer's MCP denies (this
                 // dispatch's `mcp_status` answer and the apply carrying
@@ -2134,8 +1880,9 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 let active = session
                     .as_deref()
                     .and_then(|session| {
-                        (Some(session) == self.session_id.lock().expect("session mutex").as_deref())
-                            .then(|| self.model.lock().expect("model mutex").clone())
+                        let settings = self.hub.settings();
+                        (Some(session) == settings.session_id.as_deref())
+                            .then(|| settings.model.clone())
                             .flatten()
                     })
                     .unwrap_or_default();
@@ -2448,7 +2195,7 @@ mod tests {
         assert_eq!(ack, Ack::Accepted);
         assert_eq!(adapter.fold.lock().expect("fold mutex").model(), Some("sonnet"));
         assert_eq!(
-            adapter.model.lock().expect("model mutex").as_deref(),
+            adapter.hub.settings().model.as_deref(),
             Some("sonnet"),
             "the recorded model rides the next resume's --model"
         );
@@ -2472,17 +2219,7 @@ mod tests {
     fn the_initialize_answer_announces_the_catalog() {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("s-1");
-        adapter.hub.track(PendingControl {
-            kind: PendingControlKind::Initialize,
-            request_id: "req_init_1".into(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        });
+        adapter.hub.track(PendingControl::new(PendingControlKind::Initialize, "req_init_1".into()));
         let events = adapter.events();
         let path = format!("{}/../../fixtures/claude-code/permission.jsonl", env!("CARGO_MANIFEST_DIR"));
         for line in std::fs::read_to_string(path).expect("fixture reads").lines().filter(|l| !l.trim().is_empty()) {
@@ -2510,17 +2247,7 @@ mod tests {
         {
             // The fixture's catalog answer echoes `req_init_1`: track the
             // initialize request it replies to, or the id match refuses it.
-            adapter.hub.track(PendingControl {
-                kind: PendingControlKind::Initialize,
-                request_id: "req_init_1".into(),
-                wanted_model: None,
-                previous_model: None,
-                previous_fold_model: None,
-                wanted_effort: None,
-                previous_effort: None,
-                wanted_mcp: None,
-                sent_at: Instant::now(),
-            });
+            adapter.hub.track(PendingControl::new(PendingControlKind::Initialize, "req_init_1".into()));
             for line in text.lines() {
                 if line.trim().is_empty() {
                     continue;
@@ -2669,8 +2396,8 @@ mod tests {
         );
         // Clearing back to Default while a level is in effect: `--resume
         // <id>` without `--effort`, carrying the recorded `--model` along.
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
-        *adapter.effort.lock().expect("effort mutex") = Some("high".into());
+        adapter.hub.settings().model = Some("sonnet".into());
+        adapter.hub.settings().effort = Some("high".into());
         let launch = adapter
             .resume_launch_for_effort("sess-9", None)
             .expect("clearing the effort relaunches");
@@ -2686,7 +2413,7 @@ mod tests {
         assert_eq!(launch.session_id, "sess-9");
         // Once the child flies Default, staying there is a no-op: the turn
         // must not pay a relaunch every send.
-        *adapter.effort.lock().expect("effort mutex") = None;
+        adapter.hub.settings().effort = None;
         assert!(
             adapter.resume_launch_for_effort("sess-9", None).is_none(),
             "default needs no swap"
@@ -2701,7 +2428,7 @@ mod tests {
     fn clearing_a_live_raised_effort_sends_null_and_never_relaunches() {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-9");
-        *adapter.effort.lock().expect("effort mutex") = Some("high".into());
+        adapter.hub.settings().effort = Some("high".into());
         let _ = adapter.dispatch(Command::SubmitInput {
             request_id: "t-1".into(),
             session_id: "sess-9".into(),
@@ -2716,7 +2443,7 @@ mod tests {
             .find(|line| line["request"]["subtype"] == "apply_flag_settings")
             .unwrap_or_else(|| panic!("a reset line: {lines:?}"));
         assert_eq!(reset["request"]["settings"], serde_json::json!({"effortLevel": null}));
-        assert_eq!(adapter.effort.lock().expect("effort mutex").clone(), None, "Default from the next turn");
+        assert_eq!(adapter.hub.settings().effort.clone(), None, "Default from the next turn");
         assert!(adapter.hub.take_effort_relaunch().is_none(), "no relaunch owed");
         // A refused reset owes a flagless relaunch, bannered as Default.
         adapter.ingest_child_line(&error_line(&pending_id(&adapter), "nope"));
@@ -2725,8 +2452,8 @@ mod tests {
         let cards = control_notices(&drain_events(&adapter));
         assert!(cards.iter().any(|card| card.1.contains("\"Default\"")), "{cards:?}");
         // From the launch flag: only a relaunch clears it.
-        *adapter.launch_effort.lock().expect("launch effort mutex") = Some("high".into());
-        *adapter.effort.lock().expect("effort mutex") = Some("high".into());
+        adapter.hub.settings().launch_effort = Some("high".into());
+        adapter.hub.settings().effort = Some("high".into());
         assert!(adapter.resume_launch_for_effort("sess-9", None).is_some());
     }
 
@@ -3967,17 +3694,7 @@ mod tests {
     /// Answer one tracked `initialize` with [`catalog_line`]'s two rows:
     /// Sonnet runs in auto, Haiku (no `supportsAutoMode`) does not.
     fn fold_catalog(adapter: &ClaudeCodeAdapter) {
-        adapter.hub.track(PendingControl {
-            kind: PendingControlKind::Initialize,
-            request_id: "init-1".into(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        });
+        adapter.hub.track(PendingControl::new(PendingControlKind::Initialize, "init-1".into()));
         adapter.ingest_child_line(&catalog_line("init-1", "success", None));
     }
 
@@ -4095,7 +3812,7 @@ mod tests {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
         fold_catalog(&adapter);
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
+        adapter.hub.settings().model = Some("sonnet".into());
         adapter.fold.lock().expect("fold mutex").note_permission_mode(PermissionMode::OnRequest);
         adapter
             .dispatch(Command::SelectModel {
@@ -4122,8 +3839,8 @@ mod tests {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
         fold_catalog(&adapter);
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
-        *adapter.read_only_layer.lock().expect("read-only mutex") = ReadOnlyLayer::Launched;
+        adapter.hub.settings().model = Some("sonnet".into());
+        adapter.hub.settings().read_only_layer = ReadOnlyLayer::Launched;
         adapter.fold.lock().expect("fold mutex").note_permission_mode(PermissionMode::DenyUnmatched);
         adapter
             .dispatch(Command::SelectApprovalMode {
@@ -4132,7 +3849,7 @@ mod tests {
                 mode: PermissionMode::OnRequest,
             })
             .expect("admitted");
-        assert_eq!(*adapter.mode_relaunch_due.lock().expect("mode relaunch mutex"), Some(PermissionMode::OnRequest));
+        assert_eq!(adapter.hub.settings().mode_relaunch_due, Some(PermissionMode::OnRequest));
         adapter
             .dispatch(Command::SelectModel {
                 request_id: "r-1".into(),
@@ -4146,7 +3863,7 @@ mod tests {
         let _ = drain_events(&adapter);
         let _ = adapter.dispatch(Command::ListModels { session: None });
         assert_eq!(
-            *adapter.mode_relaunch_due.lock().expect("mode relaunch mutex"),
+            adapter.hub.settings().mode_relaunch_due,
             Some(PermissionMode::PromptUnmatched),
             "the relaunch goes into Ask"
         );
@@ -4179,7 +3896,7 @@ mod tests {
             .expect("a pick lands");
         adapter.ingest_child_line(&success_line(&pending_id(&adapter)));
         assert_eq!(
-            adapter.model.lock().expect("model mutex").as_deref(),
+            adapter.hub.settings().model.as_deref(),
             Some("opus"),
             "success keeps the pick"
         );
@@ -4201,7 +3918,7 @@ mod tests {
     fn set_model_error_rolls_back_and_banners() {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
+        adapter.hub.settings().model = Some("sonnet".into());
         adapter.fold.lock().expect("fold mutex").set_model("sonnet");
         adapter
             .dispatch(Command::SelectModel {
@@ -4212,13 +3929,13 @@ mod tests {
             })
             .expect("a pick lands");
         assert_eq!(
-            adapter.model.lock().expect("model mutex").as_deref(),
+            adapter.hub.settings().model.as_deref(),
             Some("opus"),
             "optimistic until answered"
         );
         adapter.ingest_child_line(&error_line(&pending_id(&adapter), "Model 'opus' not found"));
         assert_eq!(
-            adapter.model.lock().expect("model mutex").as_deref(),
+            adapter.hub.settings().model.as_deref(),
             Some("sonnet"),
             "the refusal restores the recorded model"
         );
@@ -4241,7 +3958,7 @@ mod tests {
         use std::time::Duration;
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
+        adapter.hub.settings().model = Some("sonnet".into());
         adapter.fold.lock().expect("fold mutex").set_model("sonnet");
         adapter
             .dispatch(Command::SelectModel {
@@ -4258,7 +3975,7 @@ mod tests {
         }
         let _ = adapter.dispatch(Command::ListModels { session: None });
         assert_eq!(
-            adapter.model.lock().expect("model mutex").as_deref(),
+            adapter.hub.settings().model.as_deref(),
             Some("sonnet"),
             "the silence restores the recorded model"
         );
@@ -4274,7 +3991,7 @@ mod tests {
         use std::time::Duration;
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
+        adapter.hub.settings().model = Some("sonnet".into());
         adapter
             .dispatch(Command::SelectModel {
                 request_id: "r-1".into(),
@@ -4302,7 +4019,7 @@ mod tests {
             request.sent_at -= CONTROL_CONFIRM_TIMEOUT + Duration::from_secs(1);
         }
         let _ = adapter.dispatch(Command::ListModels { session: None });
-        assert_eq!(adapter.model.lock().expect("model mutex").as_deref(), Some("opus"), "the new pick stands");
+        assert_eq!(adapter.hub.settings().model.as_deref(), Some("opus"), "the new pick stands");
         assert!(control_notices(&drain_events(&adapter)).is_empty(), "no stale banner");
     }
 
@@ -4397,7 +4114,7 @@ mod tests {
     fn apply_effort_error_falls_back_to_relaunch() {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-9");
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
+        adapter.hub.settings().model = Some("sonnet".into());
         // No child runs, so the submit itself cannot go out — but the
         // effort arm runs first, and its tracked request is what the
         // scripted answer settles.
@@ -4409,13 +4126,13 @@ mod tests {
             effort: Some("high".into()),
         });
         assert_eq!(
-            adapter.effort.lock().expect("effort mutex").as_deref(),
+            adapter.hub.settings().effort.as_deref(),
             Some("high"),
             "optimistic until answered"
         );
         adapter.ingest_child_line(&error_line(&pending_id(&adapter), "unsupported effort: high"));
         assert_eq!(
-            adapter.effort.lock().expect("effort mutex").clone(),
+            adapter.hub.settings().effort.clone(),
             None,
             "the refusal restores the level in effect"
         );
@@ -4444,17 +4161,7 @@ mod tests {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
         // A confirmed catalog to defend: one tracked initialize, answered.
-        adapter.hub.track(PendingControl {
-            kind: PendingControlKind::Initialize,
-            request_id: "init-1".into(),
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        });
+        adapter.hub.track(PendingControl::new(PendingControlKind::Initialize, "init-1".into()));
         adapter.ingest_child_line(&catalog_line("init-1", "success", None));
         assert_eq!(adapter.fold.lock().expect("fold mutex").catalog_models().len(), 2);
         adapter
@@ -4470,7 +4177,7 @@ mod tests {
         adapter.ingest_child_line(&catalog_line("foreign-9", "success", None));
         adapter.ingest_child_line(&error_line("foreign-10", "Model 'opus' not found"));
         assert_eq!(
-            adapter.model.lock().expect("model mutex").as_deref(),
+            adapter.hub.settings().model.as_deref(),
             Some("opus"),
             "the pick stands"
         );
@@ -4496,17 +4203,7 @@ mod tests {
     fn initialize_reply_matches_by_id() {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         let track_init = |adapter: &ClaudeCodeAdapter, id: &str| {
-            adapter.hub.track(PendingControl {
-                kind: PendingControlKind::Initialize,
-                request_id: id.into(),
-                wanted_model: None,
-                previous_model: None,
-                previous_fold_model: None,
-                wanted_effort: None,
-                previous_effort: None,
-                wanted_mcp: None,
-                sent_at: Instant::now(),
-            });
+            adapter.hub.track(PendingControl::new(PendingControlKind::Initialize, id.into()));
         };
         track_init(&adapter, "init-1");
         // A foreign success with rows: not ours, not kept.
@@ -4723,7 +4420,7 @@ mod tests {
     fn full_access_from_a_non_bypass_child_relaunches_on_the_next_turn() {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
+        adapter.hub.settings().model = Some("sonnet".into());
         adapter
             .dispatch(Command::SelectApprovalMode {
                 request_id: "r-1".into(),
@@ -5132,8 +4829,8 @@ mod tests {
             }),
             "the failed write refuses the refresh: {cards:?}"
         );
-        assert!(adapter.hub.mcp.lock().expect("mcp").in_flight.is_none());
-        assert!(adapter.hub.mcp.lock().expect("mcp").confirmed.as_deref() == Some(&[][..]), "still only the launch layer");
+        assert!(adapter.hub.settings().mcp.in_flight.is_none());
+        assert!(adapter.hub.settings().mcp.confirmed.as_deref() == Some(&[][..]), "still only the launch layer");
         assert!(adapter.hub.take_effort_relaunch().is_some(), "a relaunch carrying the layer is owed");
 
         // A pipe that broke stays broken; the relaunched child's writer
@@ -5143,7 +4840,7 @@ mod tests {
         answer_mcp_status(&adapter, probe_servers("pending"));
         assert_eq!(applies(), 2, "an identical answer resends what never landed");
         confirm_last_layer(&adapter);
-        let held = adapter.hub.mcp.lock().expect("mcp").confirmed.clone();
+        let held = adapter.hub.settings().mcp.confirmed.clone();
         assert_eq!(held, Some(vec!["mcp__later".to_owned(), "mcp__probe__poke".to_owned()]));
         adapter.hub.query_mcp_status();
         answer_mcp_status(&adapter, probe_servers("pending"));
@@ -5189,7 +4886,7 @@ mod tests {
             .filter(|line| line["request"]["subtype"] == "apply_flag_settings")
             .count();
         assert_eq!(sent_layers, 1, "only the refresh while on; none after the clear");
-        assert!(!adapter.hub.mcp.lock().expect("mcp").layer_on);
+        assert!(!adapter.hub.settings().mcp.layer_on);
     }
 
     /// The first Read-only turn with the owner's own MCP servers waits for
@@ -5368,13 +5065,13 @@ mod tests {
         let relaunch = adapter.with_session_mode(argv::argv_for_resume("sess-1", None, None, Some("high")));
         assert!(argv::carries_read_only_settings(&relaunch), "{:?}", relaunch.argv);
         adapter.note_launch_mode(&relaunch);
-        assert_eq!(*adapter.read_only_layer.lock().expect("read-only mutex"), ReadOnlyLayer::Launched);
+        assert_eq!(adapter.hub.settings().read_only_layer, ReadOnlyLayer::Launched);
         // Another mode's relaunch drops it, and the child holds none.
         adapter.fold.lock().expect("fold mutex").note_permission_mode(PermissionMode::PromptUnmatched);
         let relaunch = adapter.with_session_mode(argv::argv_for_resume("sess-1", None, None, None));
         assert!(!argv::carries_read_only_settings(&relaunch));
         adapter.note_launch_mode(&relaunch);
-        assert_eq!(*adapter.read_only_layer.lock().expect("read-only mutex"), ReadOnlyLayer::Off);
+        assert_eq!(adapter.hub.settings().read_only_layer, ReadOnlyLayer::Off);
     }
 
     /// A refused layer never leaves Read-only quietly unenforced: the
@@ -5547,8 +5244,8 @@ mod tests {
     fn a_lost_child_revives_with_resume_on_the_next_turn() {
         let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
         adapter.attach_session_for_tests("sess-1");
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
-        *adapter.effort.lock().expect("effort mutex") = Some("high".into());
+        adapter.hub.settings().model = Some("sonnet".into());
+        adapter.hub.settings().effort = Some("high".into());
         assert!(adapter.revive_launch("sess-1").is_none(), "never spawned, never lost");
         let epoch = adapter.hub.begin_child();
         adapter.hub.ingest_end_of_stream(epoch, "gone");
@@ -5970,10 +5667,10 @@ mod tests {
         // No `--model` on the launch: the recorded pick (a remembered
         // model sent with `set_model`) decides — the mode relaunch above
         // went out `--model haiku --permission-mode auto` live.
-        *adapter.model.lock().expect("model mutex") = Some("haiku".into());
+        adapter.hub.settings().model = Some("haiku".into());
         let (asked, _) = adapter.launch_off_unsupported_auto(auto(None));
         assert_eq!(mode_of(&asked), "manual");
-        assert_eq!(*adapter.requested_mode.lock().expect("requested mode mutex"), Some(PermissionMode::PromptUnmatched));
+        assert_eq!(adapter.hub.settings().requested_mode, Some(PermissionMode::PromptUnmatched));
         let (relaunch, notice) = adapter
             .relaunch_launch(&argv::with_permission_mode(
                 argv::argv_for_resume("sess-1", Some("haiku"), None, None),
@@ -5984,7 +5681,7 @@ mod tests {
         assert!(notice.is_some());
         // Once the catalog is folded, its rows speak: Sonnet's says Auto.
         fold_catalog(&adapter);
-        *adapter.model.lock().expect("model mutex") = Some("sonnet".into());
+        adapter.hub.settings().model = Some("sonnet".into());
         let (kept, _) = adapter.launch_off_unsupported_auto(auto(None));
         assert_eq!(mode_of(&kept), "auto");
     }

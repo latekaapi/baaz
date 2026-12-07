@@ -364,12 +364,10 @@ mod tests {
         let hub = Arc::new(ControlHub::new(
             Arc::new(Mutex::new(crate::fold::ClaudeFold::new())),
             tx,
-            Arc::new(Mutex::new(None)),
-            Arc::new(Mutex::new(None)),
-            Arc::new(Mutex::new(Some("sess-1".to_owned()))),
         ));
+        hub.settings().session_id = Some("sess-1".to_owned());
         let epoch = hub.begin_child();
-        hub.note_launched_layer(true, false);
+        hub.note_launched_mode(Some(aui_protocol::PermissionMode::DenyUnmatched), true, false);
         let stdin = ScriptedStdin::new(None);
         let (lines, open) = (Arc::clone(&stdin.lines), Arc::clone(&stdin.open));
         open.store(false, Ordering::SeqCst);

@@ -11,8 +11,7 @@
 //! only on an id match.
 //!
 //! The hub owns exactly the state the pump thread needs to confirm on
-//! arrival (the fold, the event sender, the pending map, the recorded
-//! model/effort/session): the live pump and the tests share
+//! arrival (the fold, the event sender, the pending requests, the live settings): the live pump and the tests share
 //! [`ControlHub::ingest_line`], so the two paths cannot drift apart. The
 //! hub never spawns — a due effort relaunch is recorded here and performed
 //! by the adapter's `SubmitInput` arm, which already owns the spawn.
@@ -30,118 +29,64 @@ use crate::argv::{self, argv_for_resume, SessionLaunch};
 use provider::runtime::StdinWriter;
 use crate::fold::{step_line, ClaudeFold};
 
-/// `interrupt`, the host→child control request that stops the running
-/// turn (the CLI's documented stream-json control protocol; the child
-/// answers `control_response` success and ends the turn with a `result`).
-/// Written from the protocol, not yet confirmed live on this machine.
-pub fn interrupt_control_request(request_id: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "interrupt"},
-    })
-    .to_string()
+pub(crate) fn control_request(id: &str, request: serde_json::Value) -> String {
+    serde_json::json!({"type": "control_request", "request_id": id, "request": request}).to_string()
 }
 
-/// The host→child control lines the adapter addresses, each answering
-/// `{"subtype":"success"}` with its `request_id` (every shape probed live
-/// 2026-09-28 against the installed CLI).
-///
-/// `initialize` restates the model catalog (`response.response.models[]`,
-/// recorded in `fixtures/claude-code/permission.jsonl`); the fold keeps it
-/// for `ListModels`.
-pub fn initialize_control_request(request_id: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "initialize"},
-    })
-    .to_string()
+/// Stop the current turn with the stream-json interrupt request.
+pub fn interrupt_control_request(id: &str) -> String {
+    control_request(id, serde_json::json!({"subtype": "interrupt"}))
 }
 
-/// `set_model` switches the live child's model from the next turn, with no
-/// relaunch: spawned on `haiku`, switched to `sonnet`, the next turn's
-/// assistant message reported `claude-sonnet-5`.
-pub fn set_model_control_request(request_id: &str, model: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "set_model", "model": model},
-    })
-    .to_string()
+/// The reply restates the model catalog for `ListModels`.
+pub fn initialize_control_request(id: &str) -> String {
+    control_request(id, serde_json::json!({"subtype": "initialize"}))
 }
 
-/// `apply_flag_settings{effortLevel}` raises the live child's effort from
-/// the next turn, with no relaunch: set to `high` on `sonnet`, the next
-/// turn's session jsonl carried `"effort":"high"`. The reset is
-/// [`reset_effort_control_request`].
-pub fn apply_effort_control_request(request_id: &str, level: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": level}},
-    })
-    .to_string()
+/// Pick the live child's model from the next turn.
+pub fn set_model_control_request(id: &str, model: &str) -> String {
+    control_request(id, serde_json::json!({"subtype": "set_model", "model": model}))
 }
 
-/// `apply_flag_settings{effortLevel: null}`: back to Default on the live
-/// child. Probed live 25 Nov 2026 (claude 2.1.276, docs/85-evidence/10.3):
-/// after it `get_settings` no longer names `effortLevel`, the pid is the
-/// same, and the next turn runs.
-pub fn reset_effort_control_request(request_id: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": null}},
-    })
-    .to_string()
+fn flag_settings_request(id: &str, settings: serde_json::Value) -> String {
+    control_request(id, serde_json::json!({"subtype": "apply_flag_settings", "settings": settings}))
 }
 
-/// `set_permission_mode` into the CLI's own `plan` mode, or — `on` false —
-/// back to `back` (docs/82 5.5). `plan` is one of the modes `claude --help`
-/// (2.1.276) lists for `--permission-mode`; the live switch into it is the
-/// same request the other modes take.
-pub fn set_plan_mode_control_request(request_id: &str, on: bool, back: PermissionMode) -> String {
-    let mode = if on { PLAN_PERMISSION_MODE } else { argv::claude_permission_mode(back) };
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "set_permission_mode", "mode": mode},
-    })
-    .to_string()
+pub(crate) fn effort_control_request(id: &str, level: Option<&str>) -> String {
+    flag_settings_request(id, serde_json::json!({"effortLevel": level}))
+}
+
+/// Set the live child's effort override from the next turn.
+pub fn apply_effort_control_request(id: &str, level: &str) -> String {
+    effort_control_request(id, Some(level))
+}
+
+/// JSON null clears an effort set through the control channel.
+pub fn reset_effort_control_request(id: &str) -> String {
+    effort_control_request(id, None)
 }
 
 /// The CLI's spelling of its plan permission mode.
 pub const PLAN_PERMISSION_MODE: &str = "plan";
 
-/// `set_permission_mode` switches the live child's approval mode with no
-/// relaunch: answered `{"mode": …}` and followed by a `system/status`
-/// frame carrying `permissionMode` (probed live 2026-10-16, every mode but
-/// `bypassPermissions` from a child not launched in it).
-pub fn set_permission_mode_control_request(request_id: &str, mode: PermissionMode) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "set_permission_mode", "mode": argv::claude_permission_mode(mode)},
-    })
-    .to_string()
+/// Enter plan mode or return to the session's previous mode.
+pub fn set_plan_mode_control_request(id: &str, on: bool, back: PermissionMode) -> String {
+    let mode = if on { PLAN_PERMISSION_MODE } else { argv::claude_permission_mode(back) };
+    permission_mode_request(id, mode)
 }
 
-/// `apply_flag_settings` carrying `wanted`'s live layer onto the child
-/// ([`argv::mode_settings`], docs/90 2.3): Read-only's deny layer with its
-/// allows, or another mode's Baaz-tool allows, replacing what the last
-/// apply set (probed 2026-10-16: the rules show in `list_permission_rules`
-/// from the answer on, and are gone after the next apply, while the
-/// owner's own rules stand throughout). `mcp_denies` ride a Read-only
-/// layer ([`argv::read_only_settings_with`]).
-pub fn apply_mode_control_request(request_id: &str, wanted: PermissionMode, mcp_denies: &[String]) -> String {
-    let settings = argv::mode_settings(wanted, mcp_denies);
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "apply_flag_settings", "settings": settings},
-    })
-    .to_string()
+/// Ask the live child to switch to another permission mode.
+pub fn set_permission_mode_control_request(id: &str, mode: PermissionMode) -> String {
+    permission_mode_request(id, argv::claude_permission_mode(mode))
+}
+
+fn permission_mode_request(id: &str, mode: &str) -> String {
+    control_request(id, serde_json::json!({"subtype": "set_permission_mode", "mode": mode}))
+}
+
+/// Replace the live mode layer with the requested rules and MCP denies.
+pub fn apply_mode_control_request(id: &str, wanted: PermissionMode, mcp_denies: &[String]) -> String {
+    flag_settings_request(id, serde_json::json!(argv::mode_settings(wanted, mcp_denies)))
 }
 
 /// Tests: the line [`ControlHub::ingest_line`] panics on.
@@ -176,94 +121,34 @@ pub const MCP_WILDCARD_DENY: &str = "mcp__*";
 /// restore on refusal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PendingControlKind {
-    /// The spawn handshake: success restates the catalog, error keeps the
-    /// fallback and is logged.
     Initialize,
-    /// A live model switch: error restores the previous model.
-    SetModel,
-    /// A live effort raise: error restores the previous level and records
-    /// a resume relaunch carrying the wanted one. (A bogus `effortLevel`
-    /// probed 2026-09-28 still answered `success`, so a refusal here means
-    /// a genuine rejection or the timeout — never a spelling the CLI
-    /// would have taken.)
-    ApplyEffort,
-    /// A live approval-mode switch (`set_permission_mode`, probed live
-    /// 2026-10-16): success is followed by a `status` frame naming the
-    /// mode, which is what moves the chip; error restores nothing (nothing
-    /// moved) and banners the CLI's reason.
+    SetModel { wanted: String, previous: Option<String>, previous_fold: Option<String> },
+    ApplyEffort { wanted: Option<String>, previous: Option<String> },
     SetPermissionMode(PermissionMode),
-    /// Plan mode on or off (`set_permission_mode` with `plan`, or back to
-    /// the session's mode): success needs nothing — the `status` frame
-    /// reports the move; error cards the CLI's reason.
     SetPlanMode(bool),
-    /// The Read-only deny layer going on (the mode is Read-only) or off
-    /// (the mode being left for) over `apply_flag_settings`: error
-    /// banners and records a resume relaunch, whose argv carries the layer
-    /// exactly when the mode the child then reports is Read-only — a
-    /// refused layer never leaves Read-only quietly unenforced.
-    ApplyReadOnly(PermissionMode),
-    /// Stop's `interrupt` request: success needs nothing (the child ends
-    /// the turn with a `result`), and an error or silence is covered by
-    /// Stop's own fallback, which ends the child.
+    ApplyReadOnly { mode: PermissionMode, denies: Option<Vec<String>> },
     Interrupt,
-    /// An `mcp_status` query (probed 2026-10-17): success reports the
-    /// owner's MCP servers and their tools' annotations, from which the
-    /// Read-only layer's MCP denies are refreshed; error or silence is
-    /// logged and changes nothing — the next dispatch asks again.
     McpStatus,
-    /// A `get_usage` query after the handshake (unofficial; probed live
-    /// 26 Nov 2026): success fills the account meter before the first
-    /// turn's `rate_limit_event`; error or silence is logged and changes
-    /// nothing (docs/85 16.1).
     GetUsage,
 }
 
-/// One host→child control request awaiting its `control_response`.
+/// A host→child request awaiting its answer. Silence past the control deadline is a refusal.
 #[derive(Clone, Debug)]
 pub(crate) struct PendingControl {
-    /// Which request this is: what may move on success, what restores on
-    /// refusal.
     pub kind: PendingControlKind,
-    /// The host-minted `request_id` the child's answer echoes.
     pub request_id: String,
-    /// The model the `set_model` wanted, when this is one.
-    pub wanted_model: Option<String>,
-    /// The recorded model before the optimistic switch, when this is one.
-    pub previous_model: Option<String>,
-    /// The fold's model before the optimistic switch, when this is one.
-    pub previous_fold_model: Option<String>,
-    /// The effort level the `apply_flag_settings` wanted, when this is one.
-    pub wanted_effort: Option<String>,
-    /// The recorded effort before the optimistic raise, when this is one.
-    pub previous_effort: Option<String>,
-    /// The MCP denies a Read-only layer going on carries, when this is
-    /// one: its success is what confirms them on the child.
-    pub wanted_mcp: Option<Vec<String>>,
-    /// When the line went out: silence past
-    /// [`CONTROL_CONFIRM_TIMEOUT`] refuses, loudly.
     pub sent_at: Instant,
 }
 
 impl PendingControl {
-    /// A request that records no model or effort to restore.
-    pub(crate) fn bare(kind: PendingControlKind, request_id: String) -> Self {
-        Self {
-            kind,
-            request_id,
-            wanted_model: None,
-            previous_model: None,
-            previous_fold_model: None,
-            wanted_effort: None,
-            previous_effort: None,
-            wanted_mcp: None,
-            sent_at: Instant::now(),
-        }
+    pub(crate) fn new(kind: PendingControlKind, request_id: String) -> Self {
+        Self { kind, request_id, sent_at: Instant::now() }
     }
 }
 
 /// Where the Read-only deny layer stands on the owner's own MCP tools.
 ///
-/// Changed only under its own lock, and every layer line is queued (never
+/// Changed only under the live settings lock, and every layer line is queued (never
 /// waited on) under that same lock — so the pump's refresh and a mode
 /// pick's apply or clear are one step each, in one order on the wire: a
 /// refresh can never land between a clear and the state saying "off".
@@ -307,10 +192,69 @@ impl McpLayer {
     }
 }
 
+/// The running child's mode layer: where its Read-only deny layer came
+/// from, and which mode's Baaz-tool allows were applied live (docs/90 2.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ReadOnlyLayer {
+    /// Nothing applied live (Ask's layer: the `--settings` allows alone).
+    #[default]
+    Off,
+    /// Read-only rode `--settings` at launch: only a relaunch sheds it.
+    Launched,
+    /// That mode's layer applied live with `apply_flag_settings`
+    /// ([`argv::mode_settings`]): the next apply replaces it.
+    Live(PermissionMode),
+}
+
+impl ReadOnlyLayer {
+    /// The live layer this state holds, as `apply_flag_settings` sent it
+    /// (MCP denies aside); Off holds Ask's.
+    pub(crate) fn applied(self) -> Option<serde_json::Value> {
+        match self {
+            ReadOnlyLayer::Off => Some(argv::mode_settings(PermissionMode::PromptUnmatched, &[])),
+            ReadOnlyLayer::Launched => None,
+            ReadOnlyLayer::Live(mode) => Some(argv::mode_settings(mode, &[])),
+        }
+    }
+}
+
+/// Requested, launched and confirmed settings for the session's child.
+#[derive(Default)]
+pub(crate) struct LiveSettings {
+    /// Held session id, used to scope control notices.
+    pub(crate) session_id: Option<String>,
+    /// The optimistic model pick. A refusal restores the previous pick.
+    pub(crate) model: Option<String>,
+    /// The last confirmed model, awaiting an Auto eligibility check.
+    confirmed_model: Option<String>,
+    /// Effective effort and the launch flag that a live reset cannot clear.
+    pub(crate) effort: Option<String>,
+    pub(crate) launch_effort: Option<String>,
+    /// Only a child launched in Full access can switch to it live.
+    pub(crate) bypass_capable: bool,
+    /// Last requested mode, used before the child reports a mode.
+    pub(crate) requested_mode: Option<PermissionMode>,
+    /// Full access and leaving a launch's Read-only layer may owe a relaunch.
+    pub(crate) mode_relaunch_due: Option<PermissionMode>,
+    pub(crate) read_only_layer: ReadOnlyLayer,
+    /// A refused effort or live layer may require a relaunch on submit.
+    effort_relaunch_due: Option<SessionLaunch>,
+    pub(crate) mcp: McpLayer,
+}
+
+impl LiveSettings {
+    fn schedule_relaunch(&mut self, effort: Option<&str>) -> bool {
+        let Some(session) = self.session_id.as_deref() else { return false };
+        // The adapter fills in the current mode when it performs the relaunch.
+        self.effort_relaunch_due = Some(argv_for_resume(session, self.model.as_deref(), None, effort));
+        true
+    }
+}
+
 /// The shared confirmation state: everything the pump thread needs to
 /// confirm a `control_response` the moment it arrives. Held behind one
-/// [`Arc`] by the adapter and cloned into each child pump — locks are held
-/// one at a time, never nested, so the pump and a dispatch never deadlock.
+/// [`Arc`] by the adapter and cloned into each child pump. Release the
+/// settings guard before taking the fold or waiting for a control write.
 pub struct ControlHub {
     pub(crate) owner: provider::runtime::ChildOwner,
     /// The shared fold: outcomes queue here for confirmation.
@@ -319,22 +263,7 @@ pub struct ControlHub {
     pub(crate) tx: Sender<ProviderEvent>,
     /// Host control requests awaiting their answer, by `request_id`.
     pub(crate) pending: Mutex<HashMap<String, PendingControl>>,
-    /// The session's recorded model (see the adapter's `model`).
-    pub(crate) model: Arc<Mutex<Option<String>>>,
-    /// The effort level in effect (see the adapter's `effort`).
-    pub(crate) effort: Arc<Mutex<Option<String>>>,
-    /// The held session id, for scoping refusal banners.
-    pub(crate) session_id: Arc<Mutex<Option<String>>>,
-    /// A relaunch the next `SubmitInput` must perform: recorded when an
-    /// `apply_flag_settings` refusal (effort, or the Read-only layer)
-    /// arrives (the pump owns no spawn), consumed by the adapter arm that
-    /// already owns the spawn.
-    pub(crate) effort_relaunch_due: Mutex<Option<SessionLaunch>>,
-    /// The model of the last `set_model` the child confirmed and no newer
-    /// pick superseded: the adapter re-checks the approval mode against it
-    /// on its next dispatch (the pump cannot write to the child), so a
-    /// refused switch never moves the mode.
-    pub(crate) confirmed_model: Mutex<Option<String>>,
+    settings: Mutex<LiveSettings>,
     /// Which child's stream is the session's: each spawn takes the next
     /// epoch, and a deliberate hang-up (relaunch, close, quit) moves past
     /// its own. Only the current child's end of stream may close turns
@@ -359,9 +288,7 @@ pub struct ControlHub {
     pub(crate) mcp_sent: Mutex<Vec<String>>,
     /// The `baaz-mcp-…` request id sequence.
     mcp_seq: AtomicU64,
-    /// The Read-only layer's MCP state (see [`McpLayer`]).
-    pub(crate) mcp: Mutex<McpLayer>,
-    /// Signalled whenever [`Self::mcp`] may have settled (an answer, a
+    /// Signalled whenever the MCP layer may have settled (an answer, a
     /// refusal, a failed write, a lost child): what a held Read-only turn
     /// waits on.
     mcp_settled: Condvar,
@@ -371,36 +298,26 @@ pub struct ControlHub {
 }
 
 impl ControlHub {
-    /// Share confirmation state: the fold, the event sender and the
-    /// recorded model/effort/session stay the adapter's — this hub holds
-    /// the same [`Arc`]s, never copies.
-    pub(crate) fn new(
-        fold: Arc<Mutex<ClaudeFold>>,
-        tx: Sender<ProviderEvent>,
-        model: Arc<Mutex<Option<String>>>,
-        effort: Arc<Mutex<Option<String>>>,
-        session_id: Arc<Mutex<Option<String>>>,
-    ) -> Self {
+    pub(crate) fn new(fold: Arc<Mutex<ClaudeFold>>, tx: Sender<ProviderEvent>) -> Self {
         Self {
             owner: Default::default(),
             fold,
             tx,
             pending: Mutex::new(HashMap::new()),
-            model,
-            effort,
-            session_id,
-            effort_relaunch_due: Mutex::new(None),
-            confirmed_model: Mutex::new(None),
+            settings: Mutex::new(LiveSettings::default()),
             child_epoch: AtomicU64::new(0),
             child_lost: AtomicBool::new(false),
             stdin: Mutex::new(None),
             #[cfg(test)]
             mcp_sent: Mutex::new(Vec::new()),
             mcp_seq: AtomicU64::new(0),
-            mcp: Mutex::new(McpLayer::default()),
             mcp_settled: Condvar::new(),
             stderr: provider::StderrTail::new(),
         }
+    }
+
+    pub(crate) fn settings(&self) -> std::sync::MutexGuard<'_, LiveSettings> {
+        self.settings.lock().expect("live settings mutex")
     }
 
     /// A child is starting: its stream becomes the session's. Returns the
@@ -413,7 +330,8 @@ impl ControlHub {
         // one carries no MCP denies; its servers are its own, so the last
         // child's answer no longer counts either.
         {
-            let mut mcp = self.mcp.lock().expect("mcp mutex");
+            let mut settings = self.settings();
+            let mcp = &mut settings.mcp;
             mcp.layer_on = false;
             mcp.known = None;
             mcp.in_flight = None;
@@ -456,20 +374,12 @@ impl ControlHub {
         &self,
         request: serde_json::Value,
         kind: PendingControlKind,
-        wanted_mcp: Option<Vec<String>>,
     ) -> (String, bool) {
         let request_id = format!("baaz-mcp-{}", self.mcp_seq.fetch_add(1, Ordering::SeqCst));
-        let line = serde_json::json!({
-            "type": "control_request",
-            "request_id": request_id,
-            "request": request,
-        })
-        .to_string();
+        let line = control_request(&request_id, request);
         #[cfg(test)]
         self.mcp_sent.lock().expect("mcp sent mutex").push(line.clone());
-        let mut pending = PendingControl::bare(kind, request_id.clone());
-        pending.wanted_mcp = wanted_mcp;
-        self.track(pending);
+        self.track(PendingControl::new(kind, request_id.clone()));
         let queued = match self.current_writer() {
             Some(writer) => writer.enqueue(line, Some(request_id.clone())).is_ok(),
             None => true,
@@ -492,23 +402,27 @@ impl ControlHub {
         if in_flight {
             return;
         }
-        self.send_hub_control(serde_json::json!({"subtype": "mcp_status"}), PendingControlKind::McpStatus, None);
+        self.send_hub_control(serde_json::json!({"subtype": "mcp_status"}), PendingControlKind::McpStatus);
         self.mcp_settled.notify_all();
     }
 
-    /// A child was launched: `launched` says its argv carried the
-    /// Read-only layer on `--settings`, `owner_mcp` that it may serve the
-    /// owner's own MCP servers. A `--settings` layer carries no MCP
-    /// denies, which is all a child that serves no owner servers needs —
-    /// so only that one counts as confirmed; one that does gets the live
-    /// layer from the adapter at once ([`Self::send_read_only_layer`]).
-    pub(crate) fn note_launched_layer(&self, launched: bool, owner_mcp: bool) {
-        let mut mcp = self.mcp.lock().expect("mcp mutex");
+    pub(crate) fn note_launched_mode(&self, mode: Option<PermissionMode>, launched: bool, owner_mcp: bool) {
+        let mut settings = self.settings();
+        settings.bypass_capable = mode == Some(PermissionMode::AllowAll);
+        if mode.is_some() {
+            settings.requested_mode = mode;
+        }
+        if settings.bypass_capable {
+            settings.mode_relaunch_due = None;
+        }
+        settings.read_only_layer = if launched { ReadOnlyLayer::Launched } else { ReadOnlyLayer::Off };
+        let mcp = &mut settings.mcp;
         mcp.layer_on = launched;
         mcp.owner_mcp = owner_mcp;
         mcp.in_flight = None;
+        // A launch layer carries no MCP denies. It covers only a child with no owner servers.
         mcp.confirmed = (launched && !owner_mcp).then(Vec::new);
-        drop(mcp);
+        drop(settings);
         self.mcp_settled.notify_all();
     }
 
@@ -516,7 +430,7 @@ impl ControlHub {
     /// Read-only layer (carrying [`McpLayer::target`]), or another mode's
     /// Baaz-tool allows, which takes a Read-only layer off, as ONE step
     /// against the pump: the layer state moves and
-    /// the line is queued under the [`McpLayer`] lock, so an `mcp_status`
+    /// the line is queued under the live settings lock, so an `mcp_status`
     /// answer folding meanwhile either lands before (and is carried) or
     /// after (and sees the new state) — never between the write and the
     /// state change. Returns the line (for the adapter's record) and,
@@ -528,17 +442,17 @@ impl ControlHub {
         wanted: PermissionMode,
     ) -> (String, Option<provider::runtime::PendingWrite>) {
         let on = wanted == PermissionMode::DenyUnmatched;
-        let mut mcp = self.mcp.lock().expect("mcp mutex");
+        let mut settings = self.settings();
+        let mcp = &mut settings.mcp;
         let denies = if on { mcp.target() } else { Vec::new() };
         let line = crate::apply_mode_control_request(&request_id, wanted, &denies);
-        let mut pending = PendingControl::bare(PendingControlKind::ApplyReadOnly(wanted), request_id.clone());
-        pending.wanted_mcp = on.then(|| denies.clone());
-        self.track(pending);
+        let kind = PendingControlKind::ApplyReadOnly { mode: wanted, denies: on.then(|| denies.clone()) };
+        self.track(PendingControl::new(kind, request_id.clone()));
         let reply = self.current_writer().map(|writer| writer.enqueue_with_deadline(line.clone(), CONTROL_CONFIRM_TIMEOUT));
         mcp.layer_on = on;
         mcp.confirmed = None;
         mcp.in_flight = on.then_some((request_id, denies));
-        drop(mcp);
+        drop(settings);
         self.mcp_settled.notify_all();
         (line, reply)
     }
@@ -548,12 +462,13 @@ impl ControlHub {
     /// it was going on, the layer when it was coming off.
     pub(crate) fn read_only_layer_unsent(&self, request_id: &str, on: bool) {
         self.untrack(request_id);
-        let mut mcp = self.mcp.lock().expect("mcp mutex");
+        let mut settings = self.settings();
+        let mcp = &mut settings.mcp;
         if mcp.in_flight.as_ref().is_some_and(|(id, _)| id == request_id) {
             mcp.in_flight = None;
         }
         mcp.layer_on = !on;
-        drop(mcp);
+        drop(settings);
         self.mcp_settled.notify_all();
     }
 
@@ -561,7 +476,7 @@ impl ControlHub {
     /// while the Read-only layer is on and they differ from what the child
     /// holds or is about to, apply the layer again carrying them
     /// (`apply_flag_settings` replaces the layer's `permissions`, so the
-    /// base rules ride along). Decided and queued under the [`McpLayer`]
+    /// base rules ride along). Decided and queued under the live settings
     /// lock (see [`Self::send_read_only_layer`]); the denies count as held
     /// only once the child answers `success`, so a write that fails — or a
     /// refusal — leaves the next identical answer free to send again. A
@@ -570,7 +485,8 @@ impl ControlHub {
     fn refresh_mcp_denies(&self, servers: &[crate::argv::McpServerStatus]) {
         let denies = crate::argv::read_only_mcp_denies(servers);
         let unsent = {
-            let mut mcp = self.mcp.lock().expect("mcp mutex");
+            let mut settings = self.settings();
+            let mcp = &mut settings.mcp;
             mcp.known = Some(denies.clone());
             if !mcp.layer_on || mcp.outstanding() == Some(&denies) {
                 None
@@ -580,8 +496,7 @@ impl ControlHub {
                         "subtype": "apply_flag_settings",
                         "settings": crate::argv::read_only_settings_with(&denies),
                     }),
-                    PendingControlKind::ApplyReadOnly(PermissionMode::DenyUnmatched),
-                    Some(denies.clone()),
+                    PendingControlKind::ApplyReadOnly { mode: PermissionMode::DenyUnmatched, denies: Some(denies.clone()) },
                 );
                 if queued {
                     mcp.in_flight = Some((request_id, denies));
@@ -593,7 +508,7 @@ impl ControlHub {
         };
         if let Some(request_id) = unsent {
             self.refuse(
-                PendingControl::bare(PendingControlKind::ApplyReadOnly(PermissionMode::DenyUnmatched), request_id),
+                PendingControl::new(PendingControlKind::ApplyReadOnly { mode: PermissionMode::DenyUnmatched, denies: None }, request_id),
                 "the child's stdin writer has stopped",
             );
         }
@@ -625,8 +540,9 @@ impl ControlHub {
     pub(crate) fn await_mcp_layer(&self, timeout: Duration) -> Result<(), String> {
         let deadline = Instant::now() + timeout;
         let attached = self.current_writer().is_some();
-        let mut mcp = self.mcp.lock().expect("mcp mutex");
+        let mut settings = self.settings();
         loop {
+            let mcp = &settings.mcp;
             if !mcp.layer_on || !mcp.owner_mcp || !attached {
                 return Ok(());
             }
@@ -653,7 +569,7 @@ impl ControlHub {
                     )),
                 };
             }
-            mcp = self.mcp_settled.wait_timeout(mcp, deadline - now).expect("mcp mutex").0;
+            settings = self.mcp_settled.wait_timeout(settings, deadline - now).expect("live settings mutex").0;
         }
     }
 
@@ -663,15 +579,10 @@ impl ControlHub {
     pub(crate) fn recover_from_panic(&self) {
         self.fold.clear_poison();
         self.pending.clear_poison();
-        self.model.clear_poison();
-        self.effort.clear_poison();
-        self.session_id.clear_poison();
-        self.effort_relaunch_due.clear_poison();
-        self.confirmed_model.clear_poison();
+        self.settings.clear_poison();
         self.stdin.clear_poison();
         #[cfg(test)]
         self.mcp_sent.clear_poison();
-        self.mcp.clear_poison();
     }
 
     /// The child of `epoch` is being hung up on purpose: its end of stream
@@ -697,20 +608,20 @@ impl ControlHub {
     /// pick it legitimately holds and bannering a stale failure.
     pub(crate) fn forget_pending(&self) {
         self.pending.lock().expect("pending mutex").clear();
-        self.mcp.lock().expect("mcp mutex").in_flight = None;
+        self.settings().mcp.in_flight = None;
         self.mcp_settled.notify_all();
     }
 
     /// Take a due effort relaunch, when a refusal recorded one. The take
     /// is the claim: at most one `SubmitInput` performs it.
     pub(crate) fn take_effort_relaunch(&self) -> Option<SessionLaunch> {
-        self.effort_relaunch_due.lock().expect("relaunch mutex").take()
+        self.settings().effort_relaunch_due.take()
     }
 
     /// Take the model of a confirmed `set_model`, when one landed since the
     /// last take. The take is the claim.
     pub(crate) fn take_confirmed_model(&self) -> Option<String> {
-        self.confirmed_model.lock().expect("confirmed model mutex").take()
+        self.settings().confirmed_model.take()
     }
 
     /// Fold one raw child stdout line and confirm whatever it settles: the
@@ -823,17 +734,14 @@ impl ControlHub {
                     // this answer: tell it the catalog is here. Unnamed yet
                     // (the answer beat the open's return), the attach-time
                     // ask comes after and already finds it.
-                    if let Some(session_id) = self.session_id.lock().expect("session mutex").clone() {
+                    if let Some(session_id) = self.settings().session_id.clone() {
                         let _ = self.tx.send(ProviderEvent::ModelCatalogChanged { session_id });
                     }
                 }
-                PendingControlKind::SetModel => {
-                    // Owned read first (see `refuse`): only the pick still
-                    // on record counts — a superseded one answers for
-                    // nothing.
-                    let current = self.model.lock().expect("model mutex").clone();
-                    if current.is_some() && current == pending.wanted_model {
-                        *self.confirmed_model.lock().expect("confirmed model mutex") = current;
+                PendingControlKind::SetModel { wanted, .. } => {
+                    let mut settings = self.settings();
+                    if settings.model.as_deref() == Some(wanted.as_str()) {
+                        settings.confirmed_model = Some(wanted);
                     }
                 }
                 PendingControlKind::McpStatus => {
@@ -846,13 +754,14 @@ impl ControlHub {
                         self.fold.lock().expect("fold mutex").observe_polled_usage(info);
                     }
                 }
-                PendingControlKind::ApplyReadOnly(PermissionMode::DenyUnmatched) => {
+                PendingControlKind::ApplyReadOnly { mode: PermissionMode::DenyUnmatched, denies } => {
                     // The child holds these denies now — the only moment
                     // they count as held.
-                    let mut mcp = self.mcp.lock().expect("mcp mutex");
+                    let mut settings = self.settings();
+                    let mcp = &mut settings.mcp;
                     if mcp.in_flight.as_ref().is_some_and(|(id, _)| *id == pending.request_id) {
                         mcp.in_flight = None;
-                        mcp.confirmed = pending.wanted_mcp.clone();
+                        mcp.confirmed = denies;
                     }
                 }
                 _ => {}
@@ -891,6 +800,23 @@ impl ControlHub {
         }
     }
 
+    /// A refused or undelivered switch restores only the pick still on record.
+    pub(crate) fn restore_model(&self, wanted: Option<&str>, previous: Option<String>, previous_fold: Option<&str>) -> bool {
+        {
+            let mut settings = self.settings();
+            if wanted.is_some_and(|wanted| settings.model.as_deref() != Some(wanted)) {
+                return false;
+            }
+            settings.model = previous;
+        }
+        let mut fold = self.fold.lock().expect("fold mutex");
+        match previous_fold {
+            Some(model) => fold.set_model(model),
+            None => fold.clear_model(),
+        }
+        true
+    }
+
     /// Refuse one tracked request: roll back what its optimistic send
     /// recorded, and surface the reason. A request superseded by a newer
     /// pick (the recorded value already moved on) drops silently — the
@@ -921,32 +847,12 @@ impl ControlHub {
                     pending.request_id, reason
                 );
             }
-            PendingControlKind::SetModel => {
-                let wanted = pending.wanted_model.clone().unwrap_or_default();
-                // Owned reads first: a `match`/`if` scrutinee would hold
-                // the guard through the body, deadlocking the re-lock
-                // below (`std` mutexes are not reentrant).
-                let current = self.model.lock().expect("model mutex").clone();
-                if current.as_deref() != pending.wanted_model.as_deref() {
-                    // A newer pick already moved the record: it owns the
-                    // state now, so this stale refusal restores nothing.
-                    return;
+            PendingControlKind::SetModel { wanted, previous, previous_fold } => {
+                let actual = previous.clone().unwrap_or_else(|| "(no model recorded)".into());
+                if self.restore_model(Some(&wanted), previous, previous_fold.as_deref()) {
+                    self.emit_control_notice(ControlNoticeKind::ModelRejected,
+                        format!("Claude Code rejected the model change to \"{wanted}\" ({reason}); still on \"{actual}\"."));
                 }
-                *self.model.lock().expect("model mutex") = pending.previous_model.clone();
-                {
-                    let mut fold = self.fold.lock().expect("fold mutex");
-                    match pending.previous_fold_model.as_deref() {
-                        Some(previous) => fold.set_model(previous),
-                        None => fold.clear_model(),
-                    }
-                }
-                let actual = pending.previous_model.clone().unwrap_or_else(|| "(no model recorded)".into());
-                self.emit_control_notice(
-                    ControlNoticeKind::ModelRejected,
-                    format!(
-                        "Claude Code rejected the model change to \"{wanted}\" ({reason}); still on \"{actual}\"."
-                    ),
-                );
             }
             PendingControlKind::SetPermissionMode(wanted) => {
                 self.emit_control_notice(
@@ -966,84 +872,40 @@ impl ControlHub {
                     ),
                 );
             }
-            PendingControlKind::ApplyReadOnly(wanted) => {
-                // No answer will confirm it: the next `mcp_status` answer
-                // may send the same denies again.
-                {
-                    let mut mcp = self.mcp.lock().expect("mcp mutex");
-                    if mcp.in_flight.as_ref().is_some_and(|(id, _)| *id == pending.request_id) {
-                        mcp.in_flight = None;
+            PendingControlKind::ApplyReadOnly { mode, .. } => {
+                let relaunch = {
+                    let mut settings = self.settings();
+                    if settings.mcp.in_flight.as_ref().is_some_and(|(id, _)| *id == pending.request_id) {
+                        settings.mcp.in_flight = None;
                     }
-                }
-                let session_id = self.session_id.lock().expect("session mutex").clone();
-                let what = if wanted == PermissionMode::DenyUnmatched { "add the Read-only rules" } else { "change the rules for Baaz's tools" };
-                match session_id {
-                    Some(session_id) => {
-                        let model = self.model.lock().expect("model mutex").clone();
-                        let effort = self.effort.lock().expect("effort mutex").clone();
-                        // No mode on the launch: the adapter's relaunch
-                        // fills in the mode the child last reported, and
-                        // the deny layer follows that mode.
-                        let launch = argv_for_resume(&session_id, model.as_deref(), None, effort.as_deref());
-                        *self.effort_relaunch_due.lock().expect("relaunch mutex") = Some(launch);
-                        self.emit_control_notice(
-                            ControlNoticeKind::ModeRejected,
-                            format!(
-                                "Claude Code refused to {what} ({reason}); falling back to a resume relaunch."
-                            ),
-                        );
-                    }
-                    None => {
-                        self.emit_control_notice(
-                            ControlNoticeKind::ModeRejected,
-                            format!("Claude Code refused to {what} ({reason})."),
-                        );
-                    }
-                }
+                    let effort = settings.effort.clone();
+                    settings.schedule_relaunch(effort.as_deref())
+                };
+                let what = if mode == PermissionMode::DenyUnmatched { "add the Read-only rules" } else { "change the rules for Baaz's tools" };
+                let mut text = format!("Claude Code refused to {what} ({reason})");
+                text.push_str(if relaunch { "; falling back to a resume relaunch." } else { "." });
+                self.emit_control_notice(ControlNoticeKind::ModeRejected, text);
             }
-            PendingControlKind::ApplyEffort => {
-                // A refused reset wants Default: its relaunch carries no
-                // `--effort` (an empty level is dropped by the builder).
-                let wanted = pending.wanted_effort.clone().unwrap_or_default();
-                let shown = if wanted.is_empty() { "Default" } else { wanted.as_str() };
-                // Owned reads first (see above): the session guard must be
-                // released before `emit_control_notice` locks it again.
-                if *self.effort.lock().expect("effort mutex") != pending.wanted_effort {
-                    // A newer level already moved the record: it owns the
-                    // state now, so this stale refusal restores nothing.
-                    return;
-                }
-                *self.effort.lock().expect("effort mutex") = pending.previous_effort.clone();
-                let session_id = self.session_id.lock().expect("session mutex").clone();
-                match session_id {
-                    Some(session_id) => {
-                        let model = self.model.lock().expect("model mutex").clone();
-                        let launch =
-                            argv_for_resume(&session_id, model.as_deref(), None, Some(&wanted));
-                        *self.effort_relaunch_due.lock().expect("relaunch mutex") = Some(launch);
-                        self.emit_control_notice(
-                            ControlNoticeKind::EffortRejected,
-                            format!(
-                                "Claude Code rejected the effort change to \"{shown}\" ({reason}); falling back to a resume relaunch."
-                            ),
-                        );
+            PendingControlKind::ApplyEffort { wanted, previous } => {
+                let relaunch = {
+                    let mut settings = self.settings();
+                    if settings.effort != wanted {
+                        return;
                     }
-                    None => {
-                        self.emit_control_notice(
-                            ControlNoticeKind::EffortRejected,
-                            format!(
-                                "Claude Code rejected the effort change to \"{shown}\" ({reason}); no session is held, so the level stays off."
-                            ),
-                        );
-                    }
-                }
+                    settings.effort = previous;
+                    settings.schedule_relaunch(wanted.as_deref())
+                };
+                let shown = wanted.as_deref().filter(|level| !level.is_empty()).unwrap_or("Default");
+                let mut text = format!("Claude Code rejected the effort change to \"{shown}\" ({reason})");
+                text.push_str(if relaunch { "; falling back to a resume relaunch." } else { "; no session is held, so the level stays off." });
+                self.emit_control_notice(ControlNoticeKind::EffortRejected, text);
             }
         }
     }
 
     /// Send a control notice on the owning session's event stream.
     pub(crate) fn emit_control_notice(&self, kind: ControlNoticeKind, text: String) {
-        if let Some(session_id) = self.session_id.lock().expect("session mutex").clone() {
+        if let Some(session_id) = self.settings().session_id.clone() {
             let _ = self.tx.send(ProviderEvent::ControlNotice { session_id, kind, text });
         }
     }
