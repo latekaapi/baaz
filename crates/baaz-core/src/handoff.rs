@@ -463,6 +463,8 @@ pub struct HandoffConfirmState {
     pub source_session: String,
     /// The lane starting fresh.
     pub to: ProviderId,
+    /// The configured agent chosen for the destination.
+    pub agent: Option<String>,
     /// The model label the destination starts with (empty until known).
     pub to_model: String,
     /// What the pack carries over.
@@ -575,7 +577,28 @@ impl HandoffRun {
         approval_pending: bool,
         turn_running_uninterruptible: bool,
     ) -> Result<Self, HandoffRefusal> {
-        if is_same_provider(from, to) {
+        Self::request_to_agent(source_session, epoch, from, to, from_model, to_model,
+            question_pending, approval_pending, turn_running_uninterruptible, None)
+    }
+
+    /// Open a handoff, including between distinct configured agents on a shared provider.
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_to_agent(
+        source_session: String,
+        epoch: u64,
+        from: ProviderId,
+        to: ProviderId,
+        from_model: String,
+        to_model: String,
+        question_pending: bool,
+        approval_pending: bool,
+        turn_running_uninterruptible: bool,
+        agent: Option<&str>,
+    ) -> Result<Self, HandoffRefusal> {
+        let another_agent = to == ProviderId::Acp && agent.is_some_and(|id| {
+            crate::providers::configured_acp_agent_id(&source_session) != Some(id)
+        });
+        if is_same_provider(from, to) && !another_agent {
             return Err(HandoffRefusal::SameProvider);
         }
         if question_pending {
@@ -964,6 +987,16 @@ mod tests {
         )
         .expect_err("question pending refuses");
         assert_eq!(err, HandoffRefusal::QuestionPending);
+    }
+
+    #[test]
+    fn configured_agents_can_continue_in_another_agent_using_the_same_protocol() {
+        let start = |agent| HandoffRun::request_to_agent(
+            "acp-first.dGhyZWFk".into(), 1, ProviderId::Acp, ProviderId::Acp,
+            String::new(), String::new(), false, false, false, Some(agent),
+        );
+        assert!(start("second").is_ok());
+        assert_eq!(start("first").unwrap_err(), HandoffRefusal::SameProvider);
     }
 
     #[test]

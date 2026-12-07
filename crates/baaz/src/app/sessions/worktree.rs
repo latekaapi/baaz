@@ -128,6 +128,7 @@ impl Harness {
         project: Option<String>,
         root: String,
         switch: Option<u64>,
+        agent: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let epoch = switch.is_none().then(|| self.open_state.begin_open());
@@ -167,7 +168,7 @@ impl Harness {
                     // docs/90 5.8 (F-113): say which commit it starts from.
                     this.overlays.update(cx, |overlays, cx| overlays.toast("New worktree", worktrees::base_line(&base), cx));
                     this.run_worktree_setup(worktree, cx);
-                    this.open_new_on_provider(wanted, project, folder, switch, window, cx);
+                    this.open_new_with_agent(wanted, project, folder, switch, agent, window, cx);
                 }
                 Err(error) => {
                     crate::baaz_log!("worktree: not made ({error})");
@@ -178,7 +179,7 @@ impl Harness {
                     if switch.is_some() {
                         this.abandon_switch(cx);
                     } else {
-                        this.open_new_on_provider(wanted, project, root, None, window, cx);
+                        this.open_new_with_agent(wanted, project, root, None, agent, window, cx);
                     }
                 }
             }

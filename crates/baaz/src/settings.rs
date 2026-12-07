@@ -206,7 +206,7 @@ pub(crate) fn is_provider_subpage(section: &str) -> bool {
 /// without a window.
 pub(crate) fn provider_subpage_id(section: &str) -> Option<ProviderId> {
     let wire = section.strip_prefix("providers/")?;
-    ProviderId::parse_known(wire)
+    ProviderId::parse_known(wire).filter(|provider| *provider != ProviderId::Acp)
 }
 
 /// Normalize a `settings:<target>` payload to a page id. Handles `""`
@@ -224,6 +224,9 @@ pub(crate) fn normalize_settings_target(raw: &str, last_visited: &str) -> String
         return "general".to_owned();
     }
     let lower = target.to_lowercase();
+    if lower == "providers/acp" {
+        return "providers".into();
+    }
     if SETTINGS_SECTIONS.iter().any(|(id, _)| *id == lower) {
         return lower;
     }
@@ -741,6 +744,7 @@ pub(crate) struct SettingsPage {
     /// Settings › MCP's servers added in Baaz, their Add / Edit sheet and
     /// an armed Remove (docs/90 4.6; read on open and after each change).
     pub(crate) mcp_added: crate::settings_mcp::McpAdded,
+    pub(crate) agents: crate::settings_agents::AgentsSettings,
     /// The provider cards whose Details are open (closed by default).
     pub(crate) details_open: HashSet<ProviderId>,
     /// The window's overlay stack: the page's two menus (Browser ›
@@ -798,6 +802,7 @@ impl SettingsPage {
             details_open: HashSet::new(),
             mcp: Vec::new(),
             mcp_added: Default::default(),
+            agents: Default::default(),
             overlays,
             facts: SettingsFacts::default(),
             model,
@@ -820,6 +825,7 @@ impl SettingsPage {
         self.refresh_shortcuts();
         self.recording = None;
         self.state.open(target, active);
+        self.agents.dismiss();
         if self.state.section == "mcp" {
             self.mcp = crate::settings_providers::read_mcp_listings();
             self.mcp_added.reload();
@@ -883,6 +889,7 @@ impl SettingsPage {
     /// › MCP's sheet unsaved (docs/90 4.6); then the page redraws.
     fn shut(&mut self, cx: &mut Context<Self>) {
         self.recording = None;
+        self.agents.dismiss();
         self.mcp_added.sheet = None;
         cx.notify();
     }
@@ -891,7 +898,7 @@ impl SettingsPage {
     /// layer but [`SettingsEscape::Close`] is the page's own; closing is
     /// the root's ([`Harness::settings_escape`]).
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> SettingsEscape {
-        let step = if self.mcp_sheet_open() {
+        let step = if self.mcp_sheet_open() || self.agents.sheet.is_some() {
             SettingsEscape::CloseSheet
         } else {
             settings_escape(
@@ -901,7 +908,10 @@ impl SettingsPage {
             )
         };
         match step {
-            SettingsEscape::CloseSheet => self.mcp_added.sheet = None,
+            SettingsEscape::CloseSheet => {
+                self.mcp_added.sheet = None;
+                self.agents.dismiss();
+            }
             SettingsEscape::CancelRecording => self.recording = None,
             SettingsEscape::ClearSearch => self.state.shortcut_search.clear(),
             SettingsEscape::UpToProviders => {
@@ -1287,7 +1297,7 @@ impl SettingsPage {
             // Provider sub-pages nest under Providers, indented, only
             // while Providers is selected.
             if *id == "providers" && selected == "providers" {
-                for provider in ProviderId::all() {
+                for provider in ProviderId::all().into_iter().filter(|provider| *provider != ProviderId::Acp) {
                     let sub = format!("providers/{}", provider.as_str());
                     let sub_active = self.state.section == sub;
                     let open_sub = cx.listener(move |_: &mut Self, _: &gpui::ClickEvent, _, cx| {
@@ -1385,7 +1395,7 @@ impl SettingsPage {
         // it matches Cancel first, which disarms through `settings_escape`.
         let capture = self.recording.clone();
         let page = cx.entity().downgrade();
-        let sheet = self.render_mcp_sheet(window, cx);
+        let sheet = self.render_mcp_sheet(window, cx).or_else(|| self.render_agent_sheet(window, cx));
         h_flex()
             .id("settings-surface")
             .relative()
@@ -2365,11 +2375,11 @@ impl SettingsPage {
     /// sub-page) plus the footer action row. The chevron is decorative —
     /// the text beside it carries the click and the label — but always
     /// rendered, so every row reads as a drill-in (§1.3).
-    fn settings_providers_overview(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn settings_providers_overview(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
         let statuses = crate::provider_status::live_statuses();
         let mut rows = Vec::new();
-        for status in &statuses {
+        for status in statuses.iter().filter(|status| status.provider != ProviderId::Acp) {
             let wire = status.provider.as_str().to_owned();
             let open = cx.listener({
                 let wire = wire.clone();
@@ -2400,9 +2410,9 @@ impl SettingsPage {
             rows.push(settings_row(name).description(status.headline_text().to_string()).control(control).into_any_element());
         }
         let setup = cx.listener(|_: &mut Self, _: &(), _, cx| cx.emit(SettingsEvent::OpenConnect));
-        let _ = window;
         settings_sections_stack()
             .child(self.settings_group("Providers", rows, cx))
+            .child(self.settings_agent_cards(cx))
             .child(self.settings_default_provider_group(&statuses, cx))
             .child(
                 h_flex()
@@ -2442,7 +2452,7 @@ impl SettingsPage {
         let row: AnyElement = match crate::connect::default_picker_for(statuses, current, self.default_menu_open(cx)) {
             Some(picker) => {
                 let weak = cx.entity().downgrade();
-                let control = aui::screens::default_provider_picker(
+                let render = || aui::screens::default_provider_picker(
                     "settings-default-provider",
                     picker,
                     move |intent, _window, cx| {
@@ -2450,6 +2460,11 @@ impl SettingsPage {
                     },
                     cx,
                 );
+                let control = if let Some((agent, _)) = crate::runtime::acp_agents().and_then(|catalog| catalog.default_agent()) {
+                    crate::providers::with_agent_name(agent.name, render)
+                } else {
+                    render()
+                };
                 h_flex()
                     .id("settings-default-provider-row")
                     .w_full()

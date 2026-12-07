@@ -29,7 +29,7 @@ pub enum ProviderOpenRetry {
     /// `draft` is what the failed draft's composer held (its sends that
     /// waited on the open included): Retry puts it back in the new draft,
     /// so a child that dies on its first breath loses no words.
-    OpenNew { project: Option<String>, workspace: String, draft: String },
+    OpenNew { project: Option<String>, workspace: String, draft: String, agent: Option<String> },
 }
 
 /// A provider that could not start, typed (docs/71 §3): a failed open —

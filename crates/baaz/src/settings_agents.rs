@@ -1,0 +1,295 @@
+//! The configured agents on Settings › Providers and their shared form.
+
+use aui::data::{button, card, settings_row, ButtonSize};
+use aui::util::{h_flex, v_flex};
+use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
+use baaz_core::acp_agents::Agent;
+use baaz_core::mcp_servers::{split_command_line, KEEP};
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Focusable as _, Task, Window};
+use gpui_kit::base::input::TextareaState;
+use provider::registry::{ConfiguredAgentAuth, ConfiguredAgentState};
+
+use crate::dialogs::{form_body, AGENT_FORM};
+use crate::providers::{ProviderId, ProviderMark as _};
+use crate::settings::SettingsPage;
+use crate::settings_mcp::{form_field, quote_word, text_state};
+
+#[derive(Default)]
+pub(crate) struct AgentsSettings {
+    pub(crate) sheet: Option<AgentSheet>,
+    remove_armed: Option<String>,
+    pending: Option<Task<()>>,
+    busy: Option<String>,
+    error: Option<(String, String)>,
+}
+
+impl AgentsSettings {
+    pub(crate) fn dismiss(&mut self) {
+        if self.pending.is_none() {
+            self.sheet = None;
+        }
+        self.remove_armed = None;
+    }
+}
+
+pub(crate) struct AgentSheet {
+    editing: Option<Agent>,
+    name: Entity<TextareaState>,
+    command: Entity<TextareaState>,
+    env: Entity<TextareaState>,
+    error: Option<String>,
+}
+
+fn environment(text: &str, original: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+    text.lines().filter(|line| !line.trim().is_empty()).map(|line| {
+        let (key, value) = line.split_once('=').ok_or("Use NAME=value for each environment variable.")?;
+        let key = key.trim();
+        let value = if value == KEEP {
+            original.iter().find(|(old, _)| old == key).map(|(_, value)| value.as_str()).unwrap_or(value)
+        } else {
+            value
+        };
+        Ok((key.to_owned(), value.to_owned()))
+    }).collect()
+}
+
+pub(crate) fn status_text(state: &ConfiguredAgentState) -> String {
+    if state.command_missing {
+        return "Command not found".into();
+    }
+    match &state.auth {
+        ConfiguredAgentAuth::Unknown => "Configured".into(),
+        ConfiguredAgentAuth::Ready => "Connected".into(),
+        ConfiguredAgentAuth::SignInNeeded { command } => format!("Sign-in needed. Sign in using `{command}`, then check again."),
+    }
+}
+
+impl SettingsPage {
+    fn open_agent_sheet(&mut self, editing: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agents.pending.is_some() {
+            return;
+        }
+        let (name, command, env) = editing.as_ref().map_or_else(
+            || (String::new(), String::new(), String::new()),
+            |agent| {
+                let command = std::iter::once(&agent.program).chain(&agent.args).map(|word| quote_word(word)).collect::<Vec<_>>().join(" ");
+                let env = agent.env.iter().map(|(key, _)| format!("{key}={KEEP}")).collect::<Vec<_>>().join("\n");
+                (agent.name.clone(), command, env)
+            },
+        );
+        self.agents.dismiss();
+        let sheet = AgentSheet {
+            editing,
+            name: text_state("Agent name", 1, &name, window, cx),
+            command: text_state("agent --stdio", 1, &command, window, cx),
+            env: text_state("NAME=value", 2, &env, window, cx),
+            error: None,
+        };
+        window.focus(&sheet.name.focus_handle(cx), cx);
+        self.agents.sheet = Some(sheet);
+        cx.notify();
+    }
+
+    fn save_agent(&mut self, cx: &mut Context<Self>) {
+        if self.agents.pending.is_some() {
+            return;
+        }
+        let Some(sheet) = self.agents.sheet.as_mut() else { return };
+        let Some(catalog) = crate::runtime::acp_agents() else { return };
+        let name = sheet.name.read(cx).value().to_string();
+        let mut agent = sheet.editing.clone().unwrap_or_else(|| Agent::new(String::new(), String::new(), Vec::new(), Vec::new()));
+        let parsed = split_command_line(&sheet.command.read(cx).value()).and_then(|(program, args)| {
+            Ok((program, args, environment(&sheet.env.read(cx).value(), &agent.env)?))
+        });
+        let (program, args, env) = match parsed {
+            Ok(parts) => parts,
+            Err(error) => {
+                sheet.error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let editing = sheet.editing.is_some();
+        agent.name = name;
+        agent.program = program;
+        agent.args = args;
+        agent.env = env;
+        let checking = agent.clone();
+        let save = catalog.edit(move |agents| {
+            if editing {
+                if let Some(saved) = agents.iter_mut().find(|saved| saved.id() == agent.id()) {
+                    *saved = agent;
+                }
+            } else {
+                agents.push(agent);
+            }
+        });
+        let saved = cx.background_spawn(async move {
+            let result = save.wait().unwrap_or_else(|| Err("Could not open the agent configuration database.".into()));
+            if result.is_ok() && !crate::runtime::lanes_scripted() {
+                let _ = catalog.resolve(&checking);
+            }
+            result
+        });
+        self.agents.pending = Some(cx.spawn(async move |this, cx| {
+            let result = saved.await;
+            let _ = this.update(cx, |this, cx| {
+                this.agents.pending = None;
+                match result {
+                    Ok(()) => {
+                        this.agents.sheet = None;
+                        this.agents.error = None;
+                    }
+                    Err(error) => {
+                        if let Some(sheet) = this.agents.sheet.as_mut() {
+                            sheet.error = Some(error);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn remove_agent(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.agents.pending.is_some() {
+            return;
+        }
+        if self.agents.remove_armed.as_deref() != Some(id.as_str()) {
+            self.agents.remove_armed = Some(id);
+            cx.notify();
+            return;
+        }
+        let Some(catalog) = crate::runtime::acp_agents() else { return };
+        self.agents.remove_armed = None;
+        let remove = catalog.edit({
+            let id = id.clone();
+            move |agents| agents.retain(|agent| agent.id() != id)
+        });
+        let removed = cx.background_spawn(async move {
+            remove.wait().unwrap_or_else(|| Err("Could not open the agent configuration database.".into()))
+        });
+        self.agents.pending = Some(cx.spawn(async move |this, cx| {
+            let error = removed.await.err();
+            let _ = this.update(cx, |this, cx| {
+                this.agents.pending = None;
+                if error.is_none() && catalog.list().is_empty() && this.facts.new_provider == Some(ProviderId::Acp) {
+                    cx.emit(crate::settings::SettingsEvent::SetDefaultProvider(crate::settings_providers::live_default_new_provider()));
+                }
+                this.agents.error = error.map(|message| (id, message));
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn check_agent(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.agents.pending.is_some() {
+            return;
+        }
+        self.agents.busy = Some(id.clone());
+        self.agents.error = None;
+        let workspace = std::env::temp_dir();
+        let lanes = crate::runtime::lanes_for(crate::runtime::Lanes::Spawn);
+        let check = cx.background_spawn({
+            let id = id.clone();
+            async move {
+                let registry = crate::providers::Registry::for_window(lanes, Default::default());
+                registry.check_acp_agent_again(&id, &workspace)
+            }
+        });
+        self.agents.pending = Some(cx.spawn(async move |this, cx| {
+            let error = check.await.err().filter(|error| error.hint() != provider::RefusalHint::SignedOut);
+            let _ = this.update(cx, |this, cx| {
+                this.agents.pending = None;
+                this.agents.busy = None;
+                this.agents.error = error.map(|error| (id, error.to_string()));
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn settings_agent_cards(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut column = v_flex().w_full().gap(px(scale::SP_3));
+        if let Some(catalog) = crate::runtime::acp_agents() {
+            for (agent, state) in catalog.statuses() {
+                let name = agent.name.clone();
+                let id = agent.id().to_owned();
+                let checking = self.agents.busy.as_deref() == Some(id.as_str());
+                let error = self.agents.error.as_ref().filter(|(key, _)| key == &id).map(|(_, message)| message.clone());
+                let status = if checking { "Checking…".into() } else { error.unwrap_or_else(|| status_text(&state)) };
+                let status = state.version.map_or_else(|| status.clone(), |version| format!("{status} · {version}"));
+                let check = cx.listener({
+                    let id = id.clone();
+                    move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.check_agent(id.clone(), cx)
+                });
+                let edit = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| this.open_agent_sheet(Some(agent.clone()), window, cx));
+                let remove = cx.listener({
+                    let id = id.clone();
+                    move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.remove_agent(id.clone(), cx)
+                });
+                let armed = self.agents.remove_armed.as_deref() == Some(id.as_str());
+                let remove_label = if armed { "Confirm remove" } else { "Remove" };
+                let busy = self.agents.pending.is_some();
+                let remove_button = button(gpui::SharedString::from(format!("remove-agent-{id}")), remove_label)
+                    .size(ButtonSize::Sm).disabled(busy).accessibility_label(format!("{remove_label} {name}")).on_click(remove);
+                let controls = h_flex().flex_none().gap(px(scale::SP_2))
+                    .child(button(gpui::SharedString::from(format!("check-agent-{id}")), "Check again").size(ButtonSize::Sm).ghost()
+                        .disabled(busy).accessibility_label(format!("Check {name} again")).on_click(check))
+                    .child(button(gpui::SharedString::from(format!("edit-agent-{id}")), "Edit").size(ButtonSize::Sm).ghost()
+                        .disabled(busy).accessibility_label(format!("Edit {name}")).on_click(edit))
+                    .child(if armed { remove_button.danger() } else { remove_button.ghost() });
+                column = column.child(card().label(name.clone()).section(
+                    h_flex().w_full().items_center().gap(px(scale::SP_3))
+                        .child(aui_icons::provider_mark(ProviderId::Acp.icon()))
+                        .child(settings_row(name).description(status).control(controls)),
+                ));
+            }
+        }
+        let add = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.open_agent_sheet(None, window, cx));
+        column.child(h_flex().child(
+            button("settings-add-agent", "Add agent").accessibility_label("Add agent")
+                .disabled(self.agents.pending.is_some()).on_click(add),
+        )).into_any_element()
+    }
+
+    pub(crate) fn render_agent_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let sheet = self.agents.sheet.as_ref()?;
+        let editing = sheet.editing.is_some();
+        let title = if editing { "Edit agent" } else { "Add agent" };
+        let (name, command, env) = (sheet.name.clone(), sheet.command.clone(), sheet.env.clone());
+        let error = sheet.error.clone();
+        let mut body = form_body(title, cx)
+            .child(form_field("agent-name", "Name", None, &name, window, cx))
+            .child(form_field("agent-command", "Command", Some("The program and its arguments."), &command, window, cx))
+            .child(form_field("agent-env", "Environment (optional)", Some("NAME=value, one per line."), &env, window, cx));
+        if let Some(error) = error {
+            body = body.child(div().ui(TextRole::Body, cx).text_color(cx.aui().colors.warning).child(error));
+        }
+        let saving = self.agents.pending.is_some();
+        let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            this.agents.dismiss();
+            cx.notify();
+        });
+        let save = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.save_agent(cx));
+        let primary = if editing { "Save agent" } else { "Add agent" };
+        Some(AGENT_FORM.show(title, body, [
+            button("agent-cancel", "Cancel").disabled(saving).accessibility_label("Cancel agent configuration").on_click(cancel),
+            button("agent-save", primary).primary().disabled(saving).accessibility_label(primary).on_click(save),
+        ], cx))
+    }
+}
+
+#[cfg(feature = "probe")]
+impl crate::app::Harness {
+    pub(crate) fn step_agent_add(&mut self, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let page = self.settings_page.clone();
+        if !page.read(cx).state.open || page.read(cx).state.section != "providers" {
+            return Err("Open Settings › Providers first.".into());
+        }
+        page.update(cx, |page, cx| page.open_agent_sheet(None, window, cx));
+        Ok(())
+    }
+}

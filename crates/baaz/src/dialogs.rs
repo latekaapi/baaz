@@ -45,6 +45,7 @@ pub(crate) struct FormDialog {
 }
 
 pub(crate) const SKILLS_FORM: FormDialog = FormDialog { card: "skills-dialog-card", scrim: "skills-dialog-scrim" };
+pub(crate) const AGENT_FORM: FormDialog = FormDialog { card: "settings-agent-sheet", scrim: "settings-agent-sheet-scrim" };
 pub(crate) const MCP_FORM: FormDialog = FormDialog { card: "settings-mcp-sheet", scrim: "settings-mcp-sheet-scrim" };
 
 /// The form panel supplies the inset on all sides, so its header takes just
@@ -249,11 +250,11 @@ impl DialogView {
     /// honest fresh-start note — over the same modal layer every other
     /// dialog uses. Cancel closes it (the frozen facts leave with it);
     /// Continue starts the run.
-    fn render_handoff(&self, state: crate::handoff::HandoffConfirmState, cx: &mut Context<Self>) -> AnyElement {
+    fn render_handoff(&self, state: crate::handoff::HandoffConfirmState, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let action = self.dialog.action;
         let target = self.dialog.archive_target.clone();
         let model = if state.to_model.trim().is_empty() { "provider default".to_owned() } else { state.to_model };
-        let card = handoff_confirm(
+        let build = |cx: &mut Context<Self>| handoff_confirm(
             "handoff-confirm",
             crate::handoff::wire_provider(state.to),
             model,
@@ -264,16 +265,25 @@ impl DialogView {
         .on_primary(emitter(cx, move || DialogEvent::Primary { action, target: target.clone() }))
         .on_secondary(emitter(cx, move || DialogEvent::Secondary { action }))
         .on_dismiss(emitter(cx, || gpui::DismissEvent));
-        let card = if crate::runtime::captures() { card.at_rest() } else { card };
-        self.layer(card.into_any_element(), cx)
+        let build = |cx: &mut Context<Self>| {
+            let card = build(cx);
+            if crate::runtime::captures() { card.at_rest() } else { card }
+        };
+        let name = state.agent.as_deref().and_then(|id| crate::runtime::acp_agents()?.select(Some(id))).map(|agent| agent.name);
+        let card = if let Some(name) = name {
+            crate::providers::with_agent_name(name, || build(cx).render(window, cx).into_any_element())
+        } else {
+            build(cx).into_any_element()
+        };
+        self.layer(card, cx)
     }
 }
 
 impl Render for DialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.dialog.action == DialogAction::HandoffConfirm {
             if let Some(state) = self.facts.handoff.clone() {
-                return self.render_handoff(state, cx);
+                return self.render_handoff(state, window, cx);
             }
         }
         let modal = &self.dialog;

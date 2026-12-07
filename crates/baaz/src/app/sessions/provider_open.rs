@@ -97,8 +97,11 @@ fn provider_open_work(
     epoch: u64,
     cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<ProviderOpen, crate::app::OpenFailed> {
-    let provider = factory.open(provider_id)?;
-    let OpenExtras { model_provider, mode, model } = extras;
+    let OpenExtras { model_provider, mode, model, agent } = extras;
+    let provider = match agent {
+        Some(agent) => factory.open_acp_agent(&agent)?,
+        None => factory.open(provider_id)?,
+    };
     let fresh_thread_model = provider_id.has(provider::ProviderTrait::ModelAtThreadStart).then(|| model.clone());
     #[cfg(not(all(test, feature = "probe")))]
     let (provider, events) = conn::gate(provider);
@@ -165,6 +168,7 @@ fn provider_open_work(
 /// requests route to, and the approval mode it starts in — `None` when
 /// the host's default posture should stand.
 pub(crate) struct OpenExtras {
+    agent: Option<String>,
     model_provider: Option<String>,
     pub(crate) mode: Option<aui_protocol::PermissionMode>,
     /// The model the thread starts on: set by the caller through
@@ -267,7 +271,7 @@ impl Harness {
         workspace: Option<&str>,
         project: Option<&str>, cx: &gpui::App) -> OpenExtras {
         if !provider_id.has(provider::ProviderTrait::RoutesModelVendor) {
-            return OpenExtras { model_provider: None, mode: Some(mode), model: None };
+            return OpenExtras { model_provider: None, mode: Some(mode), model: None, agent: None };
         }
         // Baaz's own name for the provider is no route of its: named one it
         // does not know, Muse reports no model for the session (F-180).
@@ -277,7 +281,7 @@ impl Harness {
             let list = self.session_list.read(cx);
             list.projects.picks(list.projects.resolve(workspace, project)).mode_for(provider_id.as_str())
         });
-        OpenExtras { model_provider, mode, model: None }
+        OpenExtras { model_provider, mode, model: None, agent: None }
     }
 
     /// The mode a new `provider_id` session opens in: the flag, else that
@@ -357,7 +361,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_on_provider_in(provider_id, project, workspace, None, window, cx);
+        self.open_on_provider_in(provider_id, project, workspace, (None, None), window, cx);
     }
 
     /// [`Self::open_on_provider`] in `mode` when one is given — a hand-off
@@ -368,7 +372,7 @@ impl Harness {
         provider_id: ProviderId,
         project: Option<String>,
         workspace: String,
-        mode: Option<aui_protocol::PermissionMode>,
+        (mode, agent): (Option<aui_protocol::PermissionMode>, Option<String>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -384,7 +388,7 @@ impl Harness {
         // provider lane offline). A disabled provider opens over the
         // stand-in too, plus the quiet banner — readable, resumable, and
         // sending nothing anywhere.
-        let factory = self.lane_factory(provider_id);
+        let factory = if agent.is_some() { self.providers.clone() } else { self.lane_factory(provider_id) };
         let inline = factory.lands_inline();
         let workspace_bg = workspace.clone();
         let mode = mode.unwrap_or_else(|| self.provider_open_mode(provider_id, Some(&workspace), project.as_deref(), cx));
@@ -402,13 +406,14 @@ impl Harness {
         // What Retry re-runs when this fresh open fails: cloned up front,
         // because `work` below moves the originals into the background.
         let retry_new =
-            ProviderOpenRetry::OpenNew { project: project.clone(), workspace: workspace.clone(), draft: String::new() };
+            ProviderOpenRetry::OpenNew { project: project.clone(), workspace: workspace.clone(), draft: String::new(), agent: agent.clone() };
         // The thread id replaces this request id on the view once the lane
         // lands (Codex mints one server-side): carried into the finish below
         // so the relay keeps routing the bridge's `--session <request_id>`
         // calls at the lane's browser and tabs.
         let alias_from = request_id.clone();
         let mut extras = self.open_extras(provider_id, mode, Some(&workspace), project.as_deref(), cx);
+        extras.agent = agent;
         extras.model = thread_start_model(provider_id, self.start_model(provider_id, project.as_deref(), cx));
         let cancelled = std::sync::Arc::clone(&self.open_state.provider_opens_cancelled);
         let work = move || {
@@ -805,6 +810,25 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_new_with_agent(provider_id, project, workspace, switch, None, window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_new_with_agent(
+        &mut self,
+        provider_id: ProviderId,
+        project: Option<String>,
+        workspace: String,
+        switch: Option<u64>,
+        agent: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if agent.is_some() || provider_id == ProviderId::Acp {
+            let agent = agent.or_else(|| crate::runtime::acp_agents()?.default_agent().map(|(agent, _)| agent.id().to_owned()));
+            self.open_on_provider_in(provider_id, project, workspace, (None, agent), window, cx);
+            return;
+        }
         // A provider switch of an unsent draft draws its replacement on
         // the click too: `activate` closes the replaced draft in the same
         // update (Y2b) — its typed text moves across, its child is hung up
@@ -1136,7 +1160,7 @@ impl Harness {
             kind,
             message: reason,
             stderr_excerpt: failed.stderr,
-            retry: ProviderOpenRetry::OpenNew { project, workspace, draft },
+            retry: ProviderOpenRetry::OpenNew { project, workspace, draft, agent: None },
         });
         cx.notify();
     }
@@ -1226,7 +1250,7 @@ impl Harness {
             self.set_dialog(
                 cx,
                 Dialog {
-                    title: format!("Couldn't start {}", provider.label()),
+                    title: format!("Couldn't start {}", if provider == ProviderId::Acp { "the agent" } else { provider.label() }),
                     detail: reason,
                     kind: DialogKind::Error,
                     primary: "Dismiss",
@@ -1262,15 +1286,15 @@ impl Harness {
             ProviderOpenRetry::Reopen(record) => self.reopen_provider(*record, window, cx),
             // A failed draft's words come back in the new draft, which
             // opens on the click like any New session (the draft path).
-            ProviderOpenRetry::OpenNew { project, workspace, draft } if !draft.is_empty() => {
+            ProviderOpenRetry::OpenNew { project, workspace, draft, agent: None } if !draft.is_empty() => {
                 self.open_state.provider_open_error = None;
                 self.open_new_on_provider(failure.provider, project, workspace, None, window, cx);
                 if let Some(view) = self.active.clone().filter(|view| view.read(cx).rt(cx).is_starting()) {
                     view.update(cx, |view, cx| view.set_draft(draft, window, cx));
                 }
             }
-            ProviderOpenRetry::OpenNew { project, workspace, .. } => {
-                self.open_on_provider(failure.provider, project, workspace, window, cx)
+            ProviderOpenRetry::OpenNew { project, workspace, agent, .. } => {
+                self.open_on_provider_in(failure.provider, project, workspace, (None, agent), window, cx)
             }
         }
     }

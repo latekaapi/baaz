@@ -109,11 +109,12 @@ impl SessionView {
                     .unwrap_or(0)
                 }
             },
-            MenuKind::Mode => self.runtime.read(cx).modes().iter().position(|m| *m == self.runtime.read(cx).mode()).unwrap_or(0),
-            MenuKind::Provider => SessionRuntime::provider_rows(self.runtime.read(cx).provider_kind(), self.runtime.read(cx).has_turns())
-                .iter()
-                .position(|row| row.id == self.runtime.read(cx).provider_kind().as_str())
-                .unwrap_or(0),
+            MenuKind::Mode => self.runtime.read(cx).mode_menu_selection(),
+            MenuKind::Provider => {
+                let rt = self.runtime.read(cx);
+                let rows = self.provider_choices(cx);
+                rows.iter().position(|row| row.id == rt.provider_choice_id()).unwrap_or(rows.len())
+            }
             _ => 0,
         };
         if kind == MenuKind::Model {
@@ -174,10 +175,8 @@ impl SessionView {
                 // failure, not an empty state.
                 None => 1,
             },
-            Some(MenuKind::Mode) => self.runtime.read(cx).modes().len(),
-            Some(MenuKind::Provider) => {
-                SessionRuntime::provider_rows(self.runtime.read(cx).provider_kind(), self.runtime.read(cx).has_turns()).len()
-            }
+            Some(MenuKind::Mode) => self.runtime.read(cx).agent_modes().map_or_else(|| self.runtime.read(cx).modes().len(), |modes| modes.available.len()),
+            Some(MenuKind::Provider) => self.provider_choices(cx).len(),
             Some(MenuKind::Command) => {
                 let filter = menu.map(|m| m.filter.clone()).unwrap_or_default();
                 let (commands, skill_rows) = self.command_rows(&filter, cx);
@@ -240,16 +239,16 @@ impl SessionView {
                 }
             }
             MenuKind::Mode => {
-                if let Some(mode) = self.runtime.read(cx).modes().get(selected).copied() {
+                if let Some(modes) = self.runtime.read(cx).agent_modes() {
+                    if let Some(mode) = modes.available.get(selected) {
+                        self.pick_agent_mode(mode.id.clone(), cx);
+                    }
+                } else if let Some(mode) = self.runtime.read(cx).modes().get(selected).copied() {
                     self.pick_mode(mode, cx);
                 }
             }
             MenuKind::Provider => {
-                let rows = SessionRuntime::provider_rows_for(
-                    self.runtime.read(cx).provider_kind(),
-                    self.runtime.read(cx).has_turns(),
-                    &crate::settings_providers::live_visible_provider_ids(),
-                );
+                let rows = self.provider_choices(cx);
                 if let Some(row) = rows.get(selected) {
                     self.pick_provider(&row.id.clone(), cx);
                 }
@@ -425,6 +424,21 @@ impl SessionRuntime {
 }
 
 impl SessionView {
+    pub(super) fn pick_agent_mode(&mut self, mode: String, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        let Some(lane) = self.runtime.read(cx).lane_provider() else { return };
+        let task = cx.background_spawn(async move { lane.set_session_mode(&mode) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.toast("Could not change mode", error.to_string(), cx);
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub(super) fn pick_mode(&mut self, mode: PermissionMode, cx: &mut Context<Self>) {
         // The picker has no disabled row: an unavailable mode restates its
         // reason and closes, rather than sending a switch the provider
@@ -527,6 +541,15 @@ impl SessionView {
     /// keeps its lane and the plain pick starts a new session on the
     /// other backend instead.
     pub(super) fn pick_provider(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(agent_id) = id.strip_prefix("acp:") {
+            if self.runtime.read(cx).provider_choice_id() != id
+                && crate::runtime::acp_agents().and_then(|catalog| catalog.select(Some(agent_id))).is_some()
+            {
+                cx.emit(SessionEvent::PickAgent { agent: agent_id.to_owned() });
+            }
+            self.close_menu(cx);
+            return;
+        }
         if let Some(rest) = id.strip_prefix("handoff:") {
             // A row naming no registered provider does nothing.
             let Some(picked) = ProviderId::parse_known(rest) else {
@@ -568,6 +591,25 @@ impl SessionView {
             cx.emit(SessionEvent::SwitchProvider { provider: picked });
         }
         self.close_menu(cx);
+    }
+
+    pub(super) fn provider_choices(&self, cx: &gpui::App) -> Vec<ProviderRow> {
+        let rt = self.runtime.read(cx);
+        let mut rows = SessionRuntime::provider_rows_for(
+            rt.provider_kind(),
+            rt.has_turns(),
+            &crate::settings_providers::live_visible_provider_ids(),
+        );
+        if let Some(catalog) = crate::runtime::acp_agents() {
+            let agents = catalog.list();
+            if !agents.is_empty() {
+                rows.retain(|row| row.id != ProviderId::Acp.as_str());
+                rows.extend(agents.into_iter().map(|agent| ProviderRow {
+                    id: format!("acp:{}", agent.id()), label: agent.name, detail: String::new(),
+                }));
+            }
+        }
+        rows
     }
 
     /// Open the provider menu (never a toggle): the row menu's Continue
@@ -617,6 +659,7 @@ impl SessionRuntime {
     /// "Continue in…" (docs/82 8.5). Row ids are plain wire ids, what
     /// [`SessionView::pick_provider`] parses back (it still reads a
     /// `handoff:<wire>` id from a scripted verb).
+    #[cfg(all(test, feature = "probe"))]
     pub(super) fn provider_rows(current: ProviderId, has_turns: bool) -> Vec<ProviderRow> {
         Self::provider_rows_for(current, has_turns, &ProviderId::all())
     }

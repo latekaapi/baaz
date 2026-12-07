@@ -141,7 +141,7 @@ impl Harness {
                 self.open_state.forget_draft(&old);
             }
         }
-        self.new_session_open(project, window, cx, None);
+        self.new_session_open(project, window, cx, None, None);
     }
 
     /// The `SwitchProvider` task's start: runs only while `epoch` is still
@@ -149,14 +149,14 @@ impl Harness {
     /// that cancelled this one, moved the epoch on — so the task starts
     /// nothing (and consumes nobody's claim), and the open, if it already
     /// left, lands stale and is discarded.
-    pub(super) fn new_session_for_switch(&mut self, epoch: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn new_session_for_switch(&mut self, epoch: u64, agent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open_state.switch_is_current(epoch) {
             return;
         }
         if self.open_state.take_claim_for(epoch) {
             // A folder pick moves the draft into its project (docs/82 6.6).
             let project = self.open_state.folder_pick.take().or_else(|| self.current_project_id());
-            self.new_session_open(project, window, cx, Some(epoch));
+            self.new_session_open(project, window, cx, Some(epoch), agent);
         }
     }
 
@@ -166,8 +166,9 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
         switch: Option<u64>,
+        agent: Option<String>,
     ) {
-        self.new_session_open_on(project, window, cx, switch);
+        self.new_session_open_on(project, window, cx, switch, agent);
         // docs/90 9.4: a provider aimed for this start (a draft's switch,
         // Skills' "write one") served it; the next start opens on the
         // person's default again.
@@ -180,6 +181,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
         switch: Option<u64>,
+        agent: Option<String>,
     ) {
         if let Some(id) = project.as_deref().filter(|id| self.session_list.read(cx).projects.find_available(id).is_some()) {
             self.session_list.update(cx, |list, _| list.projects.touch(id));
@@ -221,7 +223,7 @@ impl Harness {
                     // lands, so `activate` hands it over here — and only
                     // here.
                     self.browser.update(cx, |browser, _| browser.key_pending_parcels(&draft_id));
-                    if wanted.is_some_and(|wanted| self.draft_serves(&draft_id, wanted, worktree.in_worktree(), cx))
+                    if agent.is_none() && wanted.is_some_and(|wanted| self.draft_serves(&draft_id, wanted, worktree.in_worktree(), cx))
                         && self.open_draft(&draft_id, window, cx)
                     {
                         return;
@@ -240,7 +242,7 @@ impl Harness {
         }
         // The switcher's pick is not muse: the session opens on the provider
         // lane, and `session/start` to muse never fires for it.
-        let Some(wanted) = self.new_provider_id(cx) else {
+        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
             crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
             return;
         };
@@ -260,13 +262,13 @@ impl Harness {
             // in it once it exists (never for an unfiled session).
             let workspace = match (worktree, root) {
                 (worktree::WorktreePlan::New, Some(root)) => {
-                    self.open_in_new_worktree(wanted, current.clone(), root, switch, cx);
+                    self.open_in_new_worktree(wanted, current.clone(), root, switch, agent, cx);
                     return;
                 }
                 (worktree::WorktreePlan::Reuse(folder), _) => folder,
                 (_, root) => root.unwrap_or_else(|| self.unfiled_workspace()),
             };
-            self.open_new_on_provider(wanted, current.clone(), workspace, switch, window, cx);
+            self.open_new_with_agent(wanted, current.clone(), workspace, switch, agent, window, cx);
             return;
         }
         // The scripted stand-in (`--no-connect` / `--replay`): no child to

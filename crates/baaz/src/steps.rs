@@ -197,6 +197,7 @@
 //! | `settings:<section>` | open the Settings page, optionally at that section (`settings` alone reopens the last-visited section, General on first open; `settings:providers/codex` opens a provider sub-page). Idempotent: open, never toggle |
 //! | `stall:<ms>[,busy]` | block the UI thread for `ms` (at most 10 s; `,busy` spins on CPU instead of sleeping): the stall watchdog's live check — it should write a `stall:` line, a `logs/stall-*.txt` sample past 2 s and `stall ended:` to `<state dir>/logs/baaz.log`; a bad number fails the step, free |
 //! | `settings-set:<key>=<value>` | the scripted twin of the Settings → Browser rows (`search-engine=<google\|duckduckgo\|bing\|kagi>`) and of Settings → Appearance (`summary-line=<on\|off>`, `theme=<system\|light\|dark>`, `density=<comfortable\|compact>`, `text-size=<default\|large>`); unknown keys or values fail the step, free |
+//! | `agent-add` | open the Add agent sheet on Settings › Providers |
 //! | `mcp:<added\|add\|edit>` | on an open Settings › MCP (docs/90 4.6): `added` keeps two sample servers in the capture's own state (values in memory, never the Keychain); `add` opens the Add sheet filled as a person would; `edit` opens it on the first added server; fails when the page is not on MCP or nothing is added, free |
 //! | `sidebar-hover:<session_id>` | capture aid: stand the sidebar's pointer state on that session's row (its trailing slot shows the age and the `⋯`), as the row's own hover report would; an id with no row fails the step, free |
 //! | `row-menu:<session_id>` | open that session row's menu under its `⋯` (idempotent: open, never toggle); an id with no row fails the step, free |
@@ -520,6 +521,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "settings", run: |this, rest, _, cx| this.step_settings(rest, cx) },
     WindowVerb { verb: "settings-set", run: |this, rest, _, cx| this.step_settings_set(rest, cx) },
     // docs/90 4.6: Settings › MCP's added servers and their sheet.
+    WindowVerb { verb: "agent-add", run: |this, _, window, cx| this.step_agent_add(window, cx) },
     WindowVerb { verb: "mcp", run: |this, rest, window, cx| this.step_mcp(rest, window, cx) },
     WindowVerb { verb: "stall", run: |_, rest, _, _| step_stall(rest) },
     WindowVerb { verb: "pin", run: |this, rest, _, cx| this.step_pin(rest, cx) },
@@ -703,7 +705,7 @@ impl Harness {
                 "  caused by: unknown field `sample_key` at line 3, column 1".into(),
                 "the sample process exited with status 1".into(),
             ],
-            retry: crate::app::ProviderOpenRetry::OpenNew { project: None, workspace: self.workspace(cx), draft: String::new() },
+            retry: crate::app::ProviderOpenRetry::OpenNew { project: None, workspace: self.workspace(cx), draft: String::new(), agent: None },
         });
         cx.notify();
         Ok(())

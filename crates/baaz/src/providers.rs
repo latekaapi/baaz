@@ -48,6 +48,20 @@ pub fn name_marks() {
     });
 }
 
+/// Render a library component that reads its mark's label during render.
+pub(crate) fn with_agent_name<T>(name: String, render: impl FnOnce() -> T) -> T {
+    let mark = ProviderId::Acp.icon();
+    struct Restore(aui_icons::Provider, gpui::SharedString);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            aui::composer::name_provider(self.0, self.1.clone());
+        }
+    }
+    let _restore = Restore(mark, aui::composer::provider_display_name(mark));
+    aui::composer::name_provider(mark, name);
+    render()
+}
+
 /// The registered provider wearing a library mark; `None` for a mark no
 /// registered provider wears (Baaz only draws its own).
 pub fn provider_from_icon(provider: aui_icons::Provider) -> Option<ProviderId> {

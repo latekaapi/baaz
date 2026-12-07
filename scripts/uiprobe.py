@@ -1206,6 +1206,29 @@ ENTRIES.update({
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-acp-approval-state-")}},
 })
 
+def _acp_screen(screen, steps=None, login="signed-in"):
+    shot = ["--no-connect", "--login", login, "--acp-fixture-agent"]
+    if screen == "multiple":
+        shot += ["--provider", "muse"]
+    if steps is not None:
+        shot += ["--steps", steps]
+    env = {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-agent-screen-"),
+           "BAAZ_ACP_SCREEN_FIXTURE": screen}
+    if login == "connect":
+        env["BAAZ_PROVIDER_STATUS_SCRIPT"] = json.dumps([
+            {**row, "installed": "No", "auth": "Unknown"} for row in json.loads(CONNECT_MIXED)
+        ])
+    return {"shot": shot, "env": env}
+
+
+ENTRIES.update({
+    "settings-acp-add": _acp_screen("empty", "settings:providers;agent-add;end"),
+    "settings-acp-card": _acp_screen("ready", "settings:providers;end"),
+    "settings-acp-signin": _acp_screen("signin", "settings:providers;end"),
+    "composer-provider-acp": _acp_screen("multiple", "new;provider;end"),
+    "connect-acp-only": _acp_screen("ready", login="connect"),
+})
+
 ENTRIES.update({
     "jump-pill":               _jump_entry("--tier", "subscription"),
     # docs/85 11.6: the Muse-only "plan unknown" banner is gone; the banner

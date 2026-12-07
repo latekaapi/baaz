@@ -17,6 +17,17 @@ impl Harness {
     /// uninterruptible turn, never reaches the dialog — the refusal lands
     /// on the transcript as a Refused card instead.
     pub(crate) fn show_handoff_confirm(&mut self, source: String, to: ProviderId, cx: &mut Context<Self>) {
+        self.show_handoff_confirm_for(source, to, None, cx);
+    }
+
+    pub(super) fn show_agent_handoff_confirm(&mut self, source: String, id: String, cx: &mut Context<Self>) {
+        let Some(agent) = crate::runtime::acp_agents().and_then(|catalog| catalog.select(Some(&id))) else { return };
+        self.show_handoff_confirm_for(source, ProviderId::Acp, Some(agent), cx);
+    }
+
+    fn show_handoff_confirm_for(
+        &mut self, source: String, to: ProviderId, agent: Option<baaz_core::acp_agents::Agent>, cx: &mut Context<Self>,
+    ) {
         let Some(view) = self.find_view(&source, cx) else { return };
         // The preview the dialog draws, frozen before it opens: `None`
         // when the session holds no turns to carry.
@@ -56,6 +67,7 @@ impl Harness {
         self.handoff_state.confirm = Some(crate::handoff::HandoffConfirmState {
             source_session: source,
             to,
+            agent: agent.as_ref().map(|agent| agent.id().to_owned()),
             to_model: String::new(),
             carried,
             lost: crate::handoff::lost_items(),
@@ -64,7 +76,7 @@ impl Harness {
         self.set_dialog(
             cx,
             Dialog {
-                title: format!("Continue in {}?", to.label()),
+                title: format!("Continue in {}?", agent.as_ref().map_or(to.label(), |agent| &agent.name)),
                 detail: String::new(),
                 kind: DialogKind::Warning,
                 primary: "Continue",
@@ -84,7 +96,7 @@ impl Harness {
         };
         let (source, to) = (confirm.source_session.clone(), confirm.to);
         self.close_dialog(cx);
-        self.start_handoff(source, to, window, cx);
+        self.start_handoff_for(source, to, confirm.agent, window, cx);
     }
 
     /// Run the machine from Requested to Prepared, then open the
@@ -96,6 +108,17 @@ impl Harness {
         &mut self,
         source: String,
         to: ProviderId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_handoff_for(source, to, None, window, cx);
+    }
+
+    fn start_handoff_for(
+        &mut self,
+        source: String,
+        to: ProviderId,
+        agent: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -155,7 +178,7 @@ impl Harness {
             Some(crate::handoff::HandoffRefusal::TurnUninterruptible) => (false, false, true),
             Some(crate::handoff::HandoffRefusal::SameProvider) | None => (false, false, false),
         };
-        let mut run = match crate::handoff::HandoffRun::request(
+        let mut run = match crate::handoff::HandoffRun::request_to_agent(
             source.clone(),
             epoch,
             facts.from,
@@ -165,6 +188,7 @@ impl Harness {
             question,
             approval,
             uninterruptible,
+            agent.as_deref(),
         ) {
             Ok(run) => run,
             Err(refusal) => {
@@ -258,7 +282,7 @@ impl Harness {
         self.ensure_provider_started(to, cx);
         let workspace = facts.workspace.clone();
         let project = self.session_list.read(cx).projects.resolve_available(Some(&workspace), None).map(|p| p.id.clone());
-        self.open_on_provider_in(to, project, workspace, Some(facts.mode), window, cx);
+        self.open_on_provider_in(to, project, workspace, (Some(facts.mode), agent), window, cx);
     }
 
     /// Carry the source's pane state onto a handoff destination that holds

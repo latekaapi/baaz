@@ -309,6 +309,14 @@ impl Harness {
             // locked, chip already on the pick) until the replacement
             // activates in the same update — no empty-state frame between.
             SessionEvent::SwitchProvider { provider } => self.on_switch_provider(runtime, provider, cx),
+            SessionEvent::PickAgent { agent } => {
+                if runtime.read(cx).has_turns() {
+                    self.show_agent_handoff_confirm(runtime.read(cx).session_id.clone(), agent.clone(), cx);
+                } else {
+                    let (mode, effort) = runtime.read(cx).draft_settings();
+                    self.replace_unsent_draft(runtime, ProviderId::Acp, (mode, effort, None), Some(agent.clone()), cx);
+                }
+            }
             // A model picked before the first turn on a provider whose
             // thread takes its model at its start: the same retire-and-
             // replace, on the same provider, opening on the pick.
@@ -804,7 +812,7 @@ impl Harness {
     /// activates in the same update — no empty-state frame between.
     pub(super) fn on_switch_provider(&mut self, runtime: Entity<SessionRuntime>, provider: &ProviderId, cx: &mut Context<Self>) {
         let (mode, effort) = runtime.read(cx).draft_settings();
-        self.replace_unsent_draft(runtime, *provider, (mode, effort, None), cx);
+        self.replace_unsent_draft(runtime, *provider, (mode, effort, None), None, cx);
     }
 
     /// Restart an unsent session on `model` instead of switching its thread
@@ -819,7 +827,7 @@ impl Harness {
         let (provider, old) = (runtime.read(cx).provider_kind(), runtime.read(cx).session_id.clone());
         crate::baaz_log!("restart on model provider={} session={old} model={model}", provider.as_str());
         let (mode, effort) = runtime.read(cx).draft_settings();
-        self.replace_unsent_draft(runtime, provider, (mode, effort, Some(model.to_owned())), cx);
+        self.replace_unsent_draft(runtime, provider, (mode, effort, Some(model.to_owned())), None, cx);
     }
 
     /// Start the open unsent draft again when the person changed, since it
@@ -835,7 +843,7 @@ impl Harness {
         crate::baaz_log!("draft {old}: its MCP servers or skills changed; starting it again");
         let (mode, effort) = runtime.read(cx).draft_settings();
         let model = runtime.read(cx).standing_model();
-        self.replace_unsent_draft(runtime, provider, (mode, effort, model), cx);
+        self.replace_unsent_draft(runtime, provider, (mode, effort, model), crate::providers::configured_acp_agent_id(&old).map(str::to_owned), cx);
         // The project's name for the draft would hand the old one back.
         self.open_state.forget_draft(&old);
     }
@@ -848,6 +856,7 @@ impl Harness {
         runtime: Entity<SessionRuntime>,
         provider: ProviderId,
         carry: baaz_core::lifecycle::SwitchCarry,
+        agent: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let old = runtime.read(cx).session_id.clone();
@@ -872,7 +881,7 @@ impl Harness {
         // lane instead of failing on the closed draft — and the
         // claim is what lets the start through the one-session
         // guard (see [`OpenState::begin_switch`]).
-        let same_provider = carry.2.is_some();
+        let same_provider = carry.2.is_some() || agent.is_some();
         let epoch = self.open_state.begin_switch(old.clone(), carry);
         // On the same provider the project's draft name would hand the
         // replaced view straight back (`draft_serves` matches its lane):
@@ -893,7 +902,7 @@ impl Harness {
         }
         self.tasks.push(cx.spawn(async move |this, cx| {
             let _ = this.update_in(cx, |this, window, cx| {
-                this.new_session_for_switch(epoch, window, cx)
+                this.new_session_for_switch(epoch, agent, window, cx)
             });
         }));
     }

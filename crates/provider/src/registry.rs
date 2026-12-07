@@ -532,6 +532,10 @@ pub enum ConfiguredAgentAuth {
 pub struct ConfiguredAgentState {
     /// The sign-in state this configuration last reported.
     pub auth: ConfiguredAgentAuth,
+    /// The agent version reported by its latest successful handshake.
+    pub version: Option<String>,
+    /// The configured executable could not be resolved.
+    pub command_missing: bool,
     /// Whether the last opened session received the built-in MCP bridge.
     /// Unknown until the agent opens a session.
     pub bridge_given: Option<bool>,

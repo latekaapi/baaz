@@ -218,6 +218,25 @@ pub fn row_connected(status: &ProviderStatus) -> bool {
     headline_for(status) == AuiHeadline::Connected && too_old(status).is_none()
 }
 
+/// The configured agent represented on Connect and in its default picker.
+fn connect_agent() -> Option<(baaz_core::acp_agents::Agent, provider::registry::ConfiguredAgentState)> {
+    crate::runtime::acp_agents()?.default_agent()
+}
+
+fn agent_connect_row(agent: &baaz_core::acp_agents::Agent, state: &provider::registry::ConfiguredAgentState) -> ConnectRowData {
+    let connected = !state.command_missing && !matches!(state.auth, provider::registry::ConfiguredAgentAuth::SignInNeeded { .. });
+    let status = crate::settings_agents::status_text(state);
+    ConnectRowData {
+        id: agent.id().to_owned().into(),
+        provider: aui_provider(ProviderId::Acp),
+        status: if connected { StatusLine::ok(status) } else { StatusLine::warn(status) },
+        action: None,
+        connected,
+        version: state.version.clone().map(Into::into),
+        device: None,
+    }
+}
+
 /// The connect rows, in the one provider order ([`ProviderId::all`]). Codex's row follows its
 /// sign-in while one runs (`codex`): a spinner and Cancel while waiting,
 /// the one-time code under the row when it waits on one, the failure reason
@@ -227,6 +246,7 @@ pub fn build_rows(statuses: &[ProviderStatus], codex: &CodexLogin) -> Vec<Connec
     let by_id: HashMap<ProviderId, &ProviderStatus> = statuses.iter().map(|s| (s.provider, s)).collect();
     ProviderId::all()
         .into_iter()
+        .filter(|id| *id != ProviderId::Acp)
         .map(|id| {
             let status = by_id
                 .get(&id)
@@ -261,6 +281,7 @@ pub fn build_rows(statuses: &[ProviderStatus], codex: &CodexLogin) -> Vec<Connec
                 device,
             }
         })
+        .chain(connect_agent().map(|(agent, state)| agent_connect_row(&agent, &state)))
         .collect()
 }
 
@@ -327,7 +348,11 @@ pub fn default_picker_for(
 pub fn connected_choices(statuses: &[ProviderStatus]) -> Vec<ProviderId> {
     ProviderId::all()
         .into_iter()
-        .filter(|id| statuses.iter().any(|s| s.provider == *id && s.enabled && row_connected(s)))
+        .filter(|id| if *id == ProviderId::Acp {
+            connect_agent().is_some_and(|(agent, state)| agent_connect_row(&agent, &state).connected)
+        } else {
+            statuses.iter().any(|s| s.provider == *id && s.enabled && row_connected(s))
+        })
         .collect()
 }
 
@@ -934,14 +959,18 @@ impl Render for ConnectScreen {
         let assist = if codex.is_empty() { self.facts.import_assist.clone() } else { codex };
         let weak = cx.entity().downgrade();
         let mark = crate::mascot::connect_mascot(window, cx);
-        connect_providers("connect", rows)
+        let screen = connect_providers("connect", rows)
             .mark(mark)
             .default_picker(picker)
             .assist(assist)
             .on_intent(move |intent, _window, cx| {
                 let _ = weak.update(cx, |this, cx| this.intent(intent, cx));
-            })
-            .into_any_element()
+            });
+        if let Some((agent, _)) = connect_agent() {
+            crate::providers::with_agent_name(agent.name, || gpui::RenderOnce::render(screen, window, cx).into_any_element())
+        } else {
+            screen.into_any_element()
+        }
     }
 }
 
@@ -1426,6 +1455,23 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert!(rows.iter().all(|row| row.status == StatusLine::busy("Checking…")));
         assert_eq!(decide_launch(false), LaunchDecision::Shell);
+    }
+
+    #[test]
+    fn configured_agent_can_be_the_only_connected_row() {
+        use provider::registry::{ConfiguredAgentAuth, ConfiguredAgentState};
+
+        let agent = baaz_core::acp_agents::Agent::new("Example Agent".into(), "example-agent".into(), Vec::new(), Vec::new());
+        let mut state = ConfiguredAgentState::default();
+        let row = agent_connect_row(&agent, &state);
+        assert!(row.connected);
+        assert_eq!(row.id.as_ref(), agent.id());
+
+        state.auth = ConfiguredAgentAuth::SignInNeeded { command: agent.program.clone() };
+        assert!(!agent_connect_row(&agent, &state).connected);
+        state.auth = ConfiguredAgentAuth::Ready;
+        state.command_missing = true;
+        assert!(!agent_connect_row(&agent, &state).connected);
     }
 
     #[test]

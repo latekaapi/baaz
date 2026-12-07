@@ -3298,7 +3298,7 @@ impl Harness {
                 .aria_label(retry_label)
                 .child(button("reopen-retry", retry_word).primary().on_click(retry)),
         );
-        if let Some(action) = failure.kind.action().filter(|_| !own_sign_in) {
+        if let Some(action) = failure.kind.action().filter(|_| id != ProviderId::Acp) {
             let run = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.run_failure_action(id, action, window, cx);
             });

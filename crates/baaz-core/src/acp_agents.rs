@@ -26,6 +26,10 @@ impl Agent {
         &self.id
     }
 
+    fn same_command(&self, other: &Self) -> bool {
+        self.program == other.program && self.args == other.args && self.env == other.env
+    }
+
     /// Resolve at open as an executable may be installed or removed after editing.
     pub fn resolve(&self) -> Result<PathBuf, String> {
         let dirs: Vec<_> = std::env::split_paths(provider::env_path::login_path()).collect();
@@ -72,7 +76,7 @@ impl Catalog {
         self.agents.read().unwrap_or_else(|error| error.into_inner()).clone()
     }
 
-    pub(crate) fn select(&self, id: Option<&str>) -> Option<Agent> {
+    pub fn select(&self, id: Option<&str>) -> Option<Agent> {
         let agents = self.agents.read().unwrap_or_else(|error| error.into_inner());
         match id {
             Some(id) => agents.iter().find(|agent| agent.id() == id),
@@ -82,15 +86,32 @@ impl Catalog {
 
     pub(crate) fn state_for(&self, agent: &Agent) -> AgentState {
         let agents = self.agents.read().unwrap_or_else(|error| error.into_inner());
-        if !agents.iter().any(|current| current == agent) {
+        if !agents.iter().any(|current| current.id == agent.id && current.same_command(agent)) {
             return AgentState::default();
         }
         let mut states = self.states.lock().unwrap_or_else(|error| error.into_inner());
         let entry = states.entry(agent.id.clone()).or_insert_with(|| (agent.clone(), AgentState::default()));
-        if entry.0 != *agent {
+        if !entry.0.same_command(agent) {
             *entry = (agent.clone(), AgentState::default());
         }
         entry.1.clone()
+    }
+
+    /// Resolve an executable and retain the availability for its card.
+    pub fn resolve(&self, agent: &Agent) -> Result<PathBuf, String> {
+        let result = agent.resolve();
+        self.state_for(agent).lock().unwrap_or_else(|error| error.into_inner()).command_missing = result.is_err();
+        result
+    }
+
+    /// The agent used when a new session chooses the provider without a specific row.
+    pub fn default_agent(&self) -> Option<(Agent, ConfiguredAgentState)> {
+        let statuses = self.statuses();
+        use provider::registry::ConfiguredAgentAuth;
+        let index = statuses.iter().position(|(_, state)| !state.command_missing && state.auth == ConfiguredAgentAuth::Ready)
+            .or_else(|| statuses.iter().position(|(_, state)| !state.command_missing && state.auth == ConfiguredAgentAuth::Unknown))
+            .unwrap_or(0);
+        statuses.into_iter().nth(index)
     }
 
     /// The current row state for each configured agent, in Settings order.
@@ -99,6 +120,24 @@ impl Catalog {
             let state = self.state_for(&agent).lock().unwrap_or_else(|error| error.into_inner()).clone();
             (agent, state)
         }).collect()
+    }
+
+    #[cfg(feature = "probe")]
+    pub(crate) fn seed_screen_fixture(&self, sign_in: bool, multiple: bool) {
+        let first = Agent::new("Example Agent".into(), "example-agent".into(), vec!["--stdio".into()], Vec::new());
+        let mut agents = vec![first.clone()];
+        if multiple {
+            agents.push(Agent::new("Review Agent".into(), "review-agent".into(), Vec::new(), Vec::new()));
+        }
+        *self.agents.write().unwrap_or_else(|error| error.into_inner()) = agents;
+        let state = self.state_for(&first);
+        let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
+        state.version = Some("1.2.0".into());
+        state.auth = if sign_in {
+            provider::registry::ConfiguredAgentAuth::SignInNeeded { command: first.program }
+        } else {
+            provider::registry::ConfiguredAgentAuth::Ready
+        };
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -119,7 +158,7 @@ impl Catalog {
             write(&mut db.conn, &saved).map_err(|error| error.to_string())?;
             let mut agents = agents.write().unwrap_or_else(|error| error.into_inner());
             states.lock().unwrap_or_else(|error| error.into_inner())
-                .retain(|id, (old, _)| saved.iter().any(|agent| &agent.id == id && agent == old));
+                .retain(|id, (old, _)| saved.iter().any(|agent| &agent.id == id && agent.same_command(old)));
             *agents = saved;
             Ok(())
         })
@@ -237,6 +276,34 @@ mod tests {
         reorder.wait().unwrap().unwrap();
         let names: Vec<_> = state.reopen().list().into_iter().map(|agent| agent.name).collect();
         assert_eq!(names, ["Second", "First"]);
+    }
+
+    #[test]
+    fn default_agent_uses_a_ready_configuration_even_when_the_first_needs_sign_in() {
+        use provider::registry::ConfiguredAgentAuth;
+
+        let store = State::new();
+        let catalog = store.reopen();
+        let first = agent("First");
+        let second = agent("Second");
+        let id = second.id().to_owned();
+        catalog.edit({
+            let first = first.clone();
+            let second = second.clone();
+            move |agents| agents.extend([first, second])
+        }).wait().unwrap().unwrap();
+        catalog.state_for(&first).lock().unwrap().auth = ConfiguredAgentAuth::SignInNeeded { command: first.program.clone() };
+        let state = catalog.state_for(&second);
+        {
+            let mut state = state.lock().unwrap();
+            state.auth = ConfiguredAgentAuth::Ready;
+            state.version = Some("1.2.0".into());
+        }
+        catalog.edit(move |agents| agents[1].name = "Renamed".into()).wait().unwrap().unwrap();
+        let (agent, status) = catalog.default_agent().unwrap();
+        assert_eq!(agent.id(), id);
+        assert_eq!(agent.name, "Renamed");
+        assert_eq!(status.version.as_deref(), Some("1.2.0"));
     }
 
     #[test]

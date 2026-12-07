@@ -163,10 +163,10 @@ pub(crate) fn default_new_provider(statuses: &[ProviderStatus]) -> Option<Provid
         .collect();
     enabled
         .iter()
-        .find(|s| s.headline() == Headline::Connected)
-        .or_else(|| enabled.iter().find(|s| matches!(s.installed, Installed::Yes { .. })))
-        .or_else(|| enabled.first())
+        .find(|s| s.headline() == Headline::Connected && s.provider != ProviderId::Acp)
         .map(|s| s.provider)
+        .or_else(|| crate::connect::connected_choices(statuses).into_iter().find(|id| *id == ProviderId::Acp))
+        .or_else(|| enabled.iter().find(|s| matches!(s.installed, Installed::Yes { .. })).or_else(|| enabled.first()).map(|s| s.provider))
 }
 
 /// Whether `id` can start a session now: on, and not found missing.

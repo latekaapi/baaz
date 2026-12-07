@@ -178,12 +178,15 @@ impl SessionView {
         // does on this provider; otherwise it asks as it always did.
         let placeholder: SharedString = match self.runtime.read(cx).enter_hint() {
             Some(hint) => hint.into(),
-            None => self.runtime.read(cx).provider_kind().composer_placeholder().into(),
+            None => self.runtime.read(cx).configured_agent().map_or_else(
+                || self.runtime.read(cx).provider_kind().composer_placeholder().into(),
+                |agent| format!("Ask {}…", agent.name).into(),
+            ),
         };
         if self.composer.read(cx).presentation().placeholder() != &placeholder {
             self.composer.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
         }
-        let composer = self.render_composer(cx);
+        let composer = self.render_composer(window, cx);
         // The composer is a card on the transcript's measure,
         // COMPOSER_BOTTOM above the column's bottom; no pane-wide band or
         // hairline.
@@ -2852,7 +2855,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         });
     }
 
-    pub(super) fn render_composer(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_composer(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let blocked = self.runtime.read(cx).context().is_some_and(|meter| meter.pressure == ContextPressure::Blocked);
         let intent = cx.listener(|this: &mut Self, intent: &ComposerIntent, window, cx| match intent {
             ComposerIntent::Send => this.send(window, cx),
@@ -2915,14 +2918,19 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // never shows the Muse "M".
         // v3 (canvas "Baaz v3", Composer A): one raised card with text
         // controls, on the transcript measure.
+        let rt = self.runtime.read(cx);
+        let acp = rt.provider_kind() == ProviderId::Acp;
+        let agent = rt.configured_agent();
+        let agent_mode = rt.agent_modes().and_then(|modes| {
+            modes.available.into_iter().find(|mode| Some(&mode.id) == modes.current.as_ref()).map(|mode| mode.name)
+        });
         let mut element = composer("composer", &self.composer, self.runtime.read(cx).display_provider().icon(), self.runtime.read(cx).model())
             .continue_in(self.runtime.read(cx).has_turns())
             .docked(true)
             .raised(true)
-            .mode(self.runtime.read(cx).mode_label())
-            .effort(crate::overlays::effort_label(self.runtime.read(cx).picks.effort))
+            .mode(agent_mode.unwrap_or_else(|| rt.mode_label().into()))
             .context_open(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter))
-            .plan(self.runtime.read(cx).plan)
+            .plan(!acp && rt.plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))
             .chips(
@@ -2984,6 +2992,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .plus_menu(plus_open, Some(plus_item))
             .new_row(self.composer_new_row(cx))
             .on_intent(move |i, window, cx| intent(&i, window, cx));
+        if acp {
+            element = element.model_choices(0);
+        } else {
+            element = element.effort(crate::overlays::effort_label(rt.picks.effort));
+        }
         // The meter only where the provider reported real context (docs/82
         // 5.5): absent, never a running token sum.
         if let Some(meter) = self.runtime.read(cx).context() {
@@ -2992,7 +3005,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         for (anchor, menu) in self.render_pickers(cx) {
             element = element.chip_menu(anchor, menu);
         }
-        element.into_any_element()
+        if let Some(agent) = agent {
+            crate::providers::with_agent_name(agent.name, || gpui::RenderOnce::render(element, window, cx).into_any_element())
+        } else {
+            element.into_any_element()
+        }
     }
 
     /// The chip pickers, each anchored to the chip that opens it.
@@ -3193,7 +3210,10 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             MenuKind::Mode => {
                 // The session provider's own modes, in its words (docs/82
                 // 5.5): the registry's declaration, never a fixed list.
-                let rows: Vec<PickerRow> = self
+                let agent_modes = self.runtime.read(cx).agent_modes();
+                let rows: Vec<PickerRow> = if let Some(modes) = agent_modes {
+                    modes.available.into_iter().map(|mode| PickerRow::new(mode.id, mode.name, "")).collect()
+                } else { self
                     .runtime
                     .read(cx)
                     .provider_kind()
@@ -3209,8 +3229,12 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                             .unwrap_or_else(|| declared.description.to_owned());
                         PickerRow::new(format!("{:?}", declared.id), declared.label, detail)
                     })
-                    .collect();
+                    .collect() };
                 let pick = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
+                    if this.runtime.read(cx).agent_modes().is_some() {
+                        this.pick_agent_mode(id.to_string(), cx);
+                        return;
+                    }
                     let mode = this.runtime.read(cx).modes().into_iter().find(|m| format!("{m:?}") == id.as_ref());
                     if let Some(mode) = mode {
                         this.pick_mode(mode, cx);
@@ -3224,15 +3248,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 vec![(ComposerChipAnchor::Mode, menu.into_any_element())]
             }
             MenuKind::Provider => {
-                let rows = provider_picker_rows(self.runtime.read(cx).provider_kind(), self.runtime.read(cx).has_turns());
+                let rows = provider_picker_rows(self.provider_choices(cx));
                 let pick = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
                     this.pick_provider(id.as_ref(), cx);
                 });
-                // D4: the provider picker — marks and names only, 240 wide.
-                // A session that has started cannot switch in place: picking
-                // another provider continues it there (a hand-off), so the
-                // menu says "Continue in…" (docs/82 8.5); a draft's says
-                // "Provider".
+                // A started session hands its conversation off to the selected provider.
                 let title = if self.runtime.read(cx).has_turns() { "Continue in…" } else { "Provider" };
                 let menu = provider_menu("provider-menu", rows, selected, true)
                     .title(title)
@@ -3254,27 +3274,19 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     }
 }
 
-/// The provider menu's rows for a session on `current`, drawn from
-/// [`SessionRuntime::provider_rows`]: the enabled providers, mark and name,
-/// the current one checked. A fresh session swaps to the pick; a session
-/// with turns keeps its lane, so the pick opens the hand-off confirm (the
-/// menu reads "Continue in…" there).
-fn provider_picker_rows(current: ProviderId, has_turns: bool) -> Vec<PickerRow> {
-    SessionRuntime::provider_rows_for(
-        current,
-        has_turns,
-        &crate::settings_providers::live_visible_provider_ids(),
-    )
-    .into_iter()
-    .map(|row| {
-        let mark = ProviderId::parse_known(&row.id).map(|id| id.icon());
-        let row_ = PickerRow::new(row.id, row.label, row.detail);
+fn provider_picker_rows(rows: Vec<super::composer::ProviderRow>) -> Vec<PickerRow> {
+    rows.into_iter().map(|row| {
+        let mark = if row.id.starts_with("acp:") {
+            Some(ProviderId::Acp.icon())
+        } else {
+            ProviderId::parse_known(&row.id).map(|id| id.icon())
+        };
+        let row = PickerRow::new(row.id, row.label, row.detail);
         match mark {
-            Some(mark) => row_.mark(mark),
-            None => row_,
+            Some(mark) => row.mark(mark),
+            None => row,
         }
-    })
-    .collect()
+    }).collect()
 }
 
 /// The 1-based line highlight a link target carries (B9), end exclusive:
@@ -4196,7 +4208,7 @@ mod tests {
         // empty session. Ids stay the wire ids the pick handler parses
         // back; only the labels differ per menu state.
         for current in ProviderId::all() {
-            let rows = provider_picker_rows(current, false);
+            let rows = provider_picker_rows(SessionRuntime::provider_rows(current, false));
             assert_eq!(rows.len(), 3);
             for (row, id) in rows.iter().zip(ProviderId::all()) {
                 assert_eq!(row.id.as_ref(), id.as_str());
@@ -4211,7 +4223,7 @@ mod tests {
     /// pick, not a row of its own).
     #[test]
     fn a_session_with_turns_still_lists_providers_only() {
-        let rows = provider_picker_rows(ProviderId::Muse, true);
+        let rows = provider_picker_rows(SessionRuntime::provider_rows(ProviderId::Muse, true));
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_ref()).collect();
         assert_eq!(ids, vec!["claude-code", "codex", "muse"], "the one provider order");
         for (row, id) in rows.iter().zip(ProviderId::all()) {

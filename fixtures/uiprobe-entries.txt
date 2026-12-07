@@ -66,9 +66,11 @@ composer-model-catalog
 composer-new-row
 composer-plan
 composer-provider
+composer-provider-acp
 composer-quote-lines
 composer-shell-line
 composer-skills-codex
+connect-acp-only
 connect-all-missing
 connect-all-signed-out
 connect-checking
@@ -174,6 +176,9 @@ session-folder-missing
 session-landed
 session-menu-header
 sessions-switch
+settings-acp-add
+settings-acp-card
+settings-acp-signin
 settings-appearance
 settings-appearance-compact
 settings-appearance-large

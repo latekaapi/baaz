@@ -36,7 +36,7 @@ use provider::{
     SharedChild, UnknownProvider,
 };
 
-pub(crate) use provider_acp::configured_agent_id as configured_acp_agent_id;
+pub use provider_acp::configured_agent_id as configured_acp_agent_id;
 
 /// Every adapter this build registers, in the one provider order.
 ///
@@ -398,7 +398,9 @@ pub fn resolve_program(id: ProviderId) -> Option<PathBuf> {
 /// The installation used by sessions, status, and diagnostics.
 pub fn installed_cli(id: ProviderId) -> Option<provider::env_path::Resolution> {
     if id == ProviderId::Acp {
-        let path = crate::runtime::acp_agents()?.select(None)?.resolve().ok()?;
+        let catalog = crate::runtime::acp_agents()?;
+        let (agent, _) = catalog.default_agent()?;
+        let path = catalog.resolve(&agent).ok()?;
         return Some(provider::env_path::Resolution { path, how: provider::env_path::Found::PathYouSet });
     }
     id.descriptor().resolve(crate::details::path_override(id).as_deref(), provider::env_path::cli_search())
@@ -628,7 +630,8 @@ impl Registry {
         let (program, configured_agent) = if id == ProviderId::Acp {
             let catalog = crate::runtime::acp_agents();
             let agent = select_acp(catalog, &state_dir, acp)?;
-            let program = agent.resolve().map_err(|reason| ProviderError::launch_refusal(
+            let program = catalog.map_or_else(|| agent.resolve(), |catalog| catalog.resolve(&agent))
+                .map_err(|reason| ProviderError::launch_refusal(
                 provider::RefusalHint::NotInstalled, "The agent's command is missing", reason,
             ))?;
             #[cfg(any(test, feature = "test-support"))]
@@ -654,7 +657,8 @@ impl Registry {
             configured_agent,
             state_dir,
             owner_home: std::env::var_os("HOME").map(PathBuf::from),
-            mcp_servers: vec![terminal_relay(&self.socket)],
+            mcp_servers: (id != ProviderId::Acp || !self.socket.as_os_str().is_empty())
+                .then(|| terminal_relay(&self.socket)).into_iter().collect(),
             inherit_owner_mcp: use_own.inherits(id),
             // docs/90 4.6: the servers the person added in Baaz, read at
             // each open (an add or edit applies to sessions opened after
@@ -688,7 +692,7 @@ fn select_acp(
         _ => None,
     };
     let agent = catalog.and_then(|catalog| match selection {
-        AcpSelection::First => catalog.select(None),
+        AcpSelection::First => catalog.default_agent().map(|(agent, _)| agent),
         AcpSelection::Agent(id) => catalog.select(Some(id)),
         AcpSelection::ExistingSession(_) => existing.as_deref().and_then(|id| catalog.select(Some(id))),
     });

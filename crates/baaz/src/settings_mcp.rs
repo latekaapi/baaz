@@ -137,7 +137,7 @@ pub(crate) fn takes_added(id: crate::providers::ProviderId) -> bool {
     id.has(provider::ProviderTrait::AddedMcp)
 }
 
-fn text_state(placeholder: &str, rows: usize, value: &str, window: &mut Window, cx: &mut Context<SettingsPage>) -> Entity<TextareaState> {
+pub(crate) fn text_state(placeholder: &str, rows: usize, value: &str, window: &mut Window, cx: &mut Context<SettingsPage>) -> Entity<TextareaState> {
     let value = value.to_owned();
     let placeholder = placeholder.to_owned();
     cx.new(move |cx| {
@@ -147,6 +147,25 @@ fn text_state(placeholder: &str, rows: usize, value: &str, window: &mut Window, 
         }
         state
     })
+}
+
+pub(crate) fn form_field(id: &'static str, label: &'static str, hint: Option<&'static str>, state: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<SettingsPage>) -> gpui::Div {
+    let mut column = v_flex()
+        .w_full()
+        .gap(px(scale::SP_2))
+        .child(div().flex_none().ui(TextRole::Caption, cx).text_color(cx.aui().colors.fg_muted).child(label))
+        .child(
+            aui::data::field_frame(id, state, window, cx)
+                .flex_none()
+                .w_full()
+                .role(gpui::Role::TextInput)
+                .aria_label(label)
+                .child(Textarea::new(state).appearance(false).bordered(false).role_size(TextRole::Body, cx).h_auto().into_any_element()),
+        );
+    if let Some(hint) = hint {
+        column = column.child(div().flex_none().w_full().ui(TextRole::Caption, cx).text_color(cx.aui().colors.fg_muted).child(hint));
+    }
+    column
 }
 
 impl SettingsPage {
@@ -337,22 +356,6 @@ impl SettingsPage {
         let sheet = self.mcp_added.sheet.as_ref()?;
         let p = cx.aui().colors;
         let title = if sheet.editing.is_some() { "Edit MCP server" } else { "Add an MCP server" };
-        let field = |id: &'static str, label: &'static str, hint: Option<&'static str>, state: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>| {
-            let mut column = v_flex()
-                .w_full()
-                .gap(px(scale::SP_2))
-                .child(div().flex_none().ui(TextRole::Caption, cx).text_color(cx.aui().colors.fg_muted).child(label))
-                .child(
-                    aui::data::field_frame(id, state, window, cx)
-                        .flex_none()
-                        .w_full()
-                        .child(Textarea::new(state).appearance(false).bordered(false).role_size(TextRole::Body, cx).h_auto().into_any_element()),
-                );
-            if let Some(hint) = hint {
-                column = column.child(div().flex_none().w_full().ui(TextRole::Caption, cx).text_color(cx.aui().colors.fg_muted).child(hint));
-            }
-            column
-        };
         let labels: Vec<SharedString> = ServerKind::ALL.iter().map(|kind| SharedString::from(kind.label())).collect();
         let active = ServerKind::ALL.iter().position(|kind| *kind == sheet.kind).unwrap_or(0);
         let pick = cx.listener(|this: &mut Self, index: &usize, _, cx| {
@@ -365,7 +368,7 @@ impl SettingsPage {
         let (name, command, env, url, headers) = (sheet.name.clone(), sheet.command.clone(), sheet.env.clone(), sheet.url.clone(), sheet.headers.clone());
         let (kind, error, saving, editing) = (sheet.kind, sheet.error.clone(), sheet.saving, sheet.editing.is_some());
         let mut card = form_body(title, cx)
-            .child(field("settings-mcp-sheet-name", "Name", Some("Letters, digits, - and _ · how agents see its tools."), &name, window, cx))
+            .child(form_field("settings-mcp-sheet-name", "Name", Some("Letters, digits, - and _ · how agents see its tools."), &name, window, cx))
             .child(
                 segmented("settings-mcp-sheet-kind", labels, active)
                     .accessibility_label("How the server runs")
@@ -373,11 +376,11 @@ impl SettingsPage {
             );
         card = match kind {
             ServerKind::Command => card
-                .child(field("settings-mcp-sheet-command", "Command", Some("The program and its arguments, as you would type them."), &command, window, cx))
-                .child(field("settings-mcp-sheet-env", "Environment", Some("KEY=value, one per line."), &env, window, cx)),
+                .child(form_field("settings-mcp-sheet-command", "Command", Some("The program and its arguments, as you would type them."), &command, window, cx))
+                .child(form_field("settings-mcp-sheet-env", "Environment", Some("KEY=value, one per line."), &env, window, cx)),
             ServerKind::Url => card
-                .child(field("settings-mcp-sheet-url", "URL", None, &url, window, cx))
-                .child(field("settings-mcp-sheet-headers", "Headers", Some("Name: value, one per line."), &headers, window, cx)),
+                .child(form_field("settings-mcp-sheet-url", "URL", None, &url, window, cx))
+                .child(form_field("settings-mcp-sheet-headers", "Headers", Some("Name: value, one per line."), &headers, window, cx)),
         };
         let keep = if editing { " ••••••  keeps a saved value." } else { "" };
         card = card.child(
@@ -406,7 +409,7 @@ impl SettingsPage {
 
 /// One word of a command line as the sheet shows it again: quoted when it
 /// holds a space or a quote, so it splits back the same.
-fn quote_word(word: &str) -> String {
+pub(crate) fn quote_word(word: &str) -> String {
     if !word.is_empty() && !word.contains(|char: char| char.is_whitespace() || "'\"\\".contains(char)) {
         return word.to_owned();
     }

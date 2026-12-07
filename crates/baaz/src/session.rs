@@ -811,6 +811,8 @@ pub enum SessionEvent {
         /// The picked backend.
         provider: ProviderId,
     },
+    /// Select a configured agent by its stable catalog id.
+    PickAgent { agent: String },
     /// The person picked another model in a session whose thread took its
     /// model at its start and has never sent
     /// ([`provider::ProviderTrait::ModelAtThreadStart`]): like
@@ -2103,6 +2105,28 @@ impl SessionRuntime {
             return Some(reading);
         }
         self.store.side().context.as_ref()
+    }
+
+    pub(crate) fn configured_agent(&self) -> Option<baaz_core::acp_agents::Agent> {
+        let id = crate::providers::configured_acp_agent_id(&self.session_id)?;
+        crate::runtime::acp_agents()?.select(Some(id))
+    }
+
+    pub(super) fn provider_choice_id(&self) -> String {
+        crate::providers::configured_acp_agent_id(&self.session_id)
+            .map_or_else(|| self.provider_kind().as_str().to_owned(), |id| format!("acp:{id}"))
+    }
+
+    pub(super) fn agent_modes(&self) -> Option<provider::SessionModes> {
+        self.lane_provider()?.session_modes()
+    }
+
+    pub(super) fn mode_menu_selection(&self) -> usize {
+        if let Some(modes) = self.agent_modes() {
+            return modes.available.iter().position(|mode| Some(&mode.id) == modes.current.as_ref())
+                .unwrap_or(modes.available.len());
+        }
+        self.modes().iter().position(|mode| *mode == self.mode()).unwrap_or(0)
     }
 
     /// The approval mode chip's label: the provider's own word for the

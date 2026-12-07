@@ -187,9 +187,12 @@ impl AcpAdapter {
     }
 
     fn note_opened(&self, servers: &[wire::StdioServer]) {
+        let has_relay = self.relay.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some();
         let mut state = self.configured_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.auth = ConfiguredAgentAuth::Ready;
-        state.bridge_given = Some(!servers.is_empty());
+        if has_relay {
+            state.bridge_given = Some(!servers.is_empty());
+        }
     }
 
     fn sign_in_required(&self) -> ProviderError {
@@ -241,6 +244,7 @@ impl AcpAdapter {
                 format!("the agent answered protocol version {}; Baaz speaks version {}", handshake.protocol_version, wire::PROTOCOL_VERSION),
             ));
         }
+        self.configured_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).version = handshake.version.clone();
         *self.handshake.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handshake.clone());
         let old = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(Arc::new(running));
         // A dead child's pump already ended; hanging it up only reaps it.
