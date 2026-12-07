@@ -950,6 +950,11 @@ impl ConnectScreen {
         (rows, agent_name)
     }
 
+    fn set_agent_check(&mut self, check: Option<AgentCheck>, cx: &mut Context<Self>) {
+        self.agent_check = check;
+        cx.notify();
+    }
+
     fn check_agent(&mut self, id: SharedString, cx: &mut Context<Self>) {
         if matches!(self.agent_check, Some(AgentCheck::Running { .. })) {
             return;
@@ -963,13 +968,12 @@ impl ConnectScreen {
         let task = cx.spawn(async move |this, cx| {
             let error = check.await.err().filter(|error| error.hint() != provider::RefusalHint::SignedOut);
             let _ = this.update(cx, |this, cx| {
-                this.agent_check = error.map(|error| AgentCheck::Failed { id: task_id, error: error.to_string() });
+                let failed = error.map(|error| AgentCheck::Failed { id: task_id, error: error.to_string() });
+                this.set_agent_check(failed, cx);
                 crate::provider_status::recheck_provider(ProviderId::Acp);
-                cx.notify();
             });
         });
-        self.agent_check = Some(AgentCheck::Running { id, _task: task });
-        cx.notify();
+        self.set_agent_check(Some(AgentCheck::Running { id, _task: task }), cx);
     }
 
     /// The screen owns the footer menu and the agent check. The model
@@ -1371,12 +1375,10 @@ impl Harness {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ProviderModelEvent::Changed => {
-                self.start_muse_once_available(cx);
-                cx.notify();
-            }
-            ProviderModelEvent::BillingChanged => cx.notify(),
+            ProviderModelEvent::Changed => self.start_muse_once_available(cx),
+            ProviderModelEvent::BillingChanged => {}
         }
+        cx.notify();
     }
 
     /// The statuses as the window shows them (the model's copy).
