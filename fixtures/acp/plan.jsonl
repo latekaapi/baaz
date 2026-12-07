@@ -1,5 +1,5 @@
 # plan.jsonl — a plan the agent refines as it works: a read, an edit with its diff, the plan done.
-# HAND-WRITTEN, not a wire capture (docs/82 5.7): no ACP agent was run to make it.
+# Hand-written without running an ACP agent.
 # Message shapes follow the Agent Client Protocol v1 schema (agentclientprotocol.com).
 # Played by crates/provider-acp/tests/fixtures/acp_agent.py; folded by provider_acp::replay.
 {"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "baaz", "version": "0.1.0"}}}}

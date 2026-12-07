@@ -125,12 +125,10 @@ mod tests {
     #[test]
     fn slash_commands_are_offered_per_provider() {
         use crate::overlays::Command;
-        assert!(Command::Compact.offered_on(ProviderId::ClaudeCode), "docs/85 10.4");
-        assert!(Command::Compact.offered_on(ProviderId::Codex), "docs/85 10.4");
-        // docs/90 10.5: each provider's fork passed its probe, so
-        // /fork is offered again on all three (1.10 hid it on every one).
+        assert!(Command::Compact.offered_on(ProviderId::ClaudeCode), "Claude Code offers /compact");
+        assert!(Command::Compact.offered_on(ProviderId::Codex), "Codex offers /compact");
         for provider in [ProviderId::ClaudeCode, ProviderId::Codex, ProviderId::Muse] {
-            assert!(Command::Fork.offered_on(provider), "{provider:?}: /fork is back");
+            assert!(Command::Fork.offered_on(provider), "{provider:?} offers /fork");
             assert!(crate::providers::fork_works(provider));
         }
         assert!(Command::Compact.offered_on(ProviderId::Muse));

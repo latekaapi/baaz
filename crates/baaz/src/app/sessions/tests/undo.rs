@@ -238,7 +238,7 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
     assert_eq!(
         sends[0].0,
         "carry on\n\n<baaz-notice>\nNote: before this message, the person undid your changes from an earlier turn (files: a.txt and new.txt). Those files are back to how they were before that turn.\n</baaz-notice>",
-        "the notice rides the wire text, after the person's words (docs/85 10.5)"
+        "the notice follows the person's words in the wire text"
     );
     assert_eq!(sends[0].1, "carry on", "the bubble is what the person typed");
     assert_eq!(sends[1].0, "and again", "once only");

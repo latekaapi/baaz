@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Tool-choice eval (docs/85 13.6, rule 19): does each provider pick Baaz's
+"""Tool-choice eval: does each provider pick Baaz's
 right bridge tool for what a person says?
 
 A budgeted LIVE script: every phrasing is one real one-line turn on the
 provider's cheapest model. Never run from `cargo test`.
 
 How it works, per provider:
-  * a throwaway repository under --work (rule 24): a few files, one commit,
+  * a throwaway repository under --work: a few files, one commit,
     an uncommitted change, a local bare remote as `origin`;
   * the real `mcp-bridge` binary as the provider's MCP server, pointed at a
     stub socket this script serves: it records each call (tool, arguments)

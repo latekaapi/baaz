@@ -243,6 +243,6 @@ fn states_carry_reasons_where_one_exists() {
     );
     assert!(CapabilityState::Native.allows_attempt());
     assert!(CapabilityState::Emulated { reason: "x".into() }.allows_attempt());
-    assert!(!CapabilityState::Unverified.allows_attempt(), "Unverified is not attempted (docs/82 0.7)");
+    assert!(!CapabilityState::Unverified.allows_attempt(), "Unverified is not attempted");
     assert!(!CapabilityState::Unavailable { reason: "x".into() }.allows_attempt());
 }

@@ -1,4 +1,4 @@
-# codex-rate-limited-turn.jsonl — HAND-WRITTEN, not a wire capture (docs/82 5.5).
+# codex-rate-limited-turn.jsonl — hand-written conformance fixture.
 # codex-failed-turn.jsonl with the turn's error a usage limit: `codexErrorInfo`
 # usageLimitExceeded, as the app-server schema types it. No turn was spent.
 {"_dir": "client->server", "frame": {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "baaz-probe", "title": "Baaz", "version": "0.1.0"}, "capabilities": {"experimentalApi": true}}}}

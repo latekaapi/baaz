@@ -1,4 +1,4 @@
-# claude-rate-limited-turn.jsonl — HAND-WRITTEN, not a wire capture (docs/82 5.5).
+# claude-rate-limited-turn.jsonl — hand-written conformance fixture.
 # claude-failed-turn.jsonl with the failure a rate limit: `errors` carries the
 # API's 429 rate_limit_error words and `api_error_status` 429, as the CLI reports
 # a refused request. No turn was spent to make it.

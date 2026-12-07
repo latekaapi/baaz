@@ -380,7 +380,7 @@ mod tests {
         assert_eq!(
             value["mcpServers"]["baaz"]["env"]["BAAZ_BRIDGE_TOKEN"],
             serde_json::json!(provider::bridge_token::token_for("s-9")),
-            "the token rides the env (docs/85 10.0)"
+            "the bridge token is passed in the environment"
         );
         let server = &value["mcpServers"]["baaz"];
         assert_eq!(server["type"], "stdio");

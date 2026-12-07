@@ -67,7 +67,7 @@ fn a_shell_line_reaches_the_next_message(cx: &mut gpui::TestAppContext, provider
     enter(vc, &baaz, "why did it fail?");
     let sent_now = submitted(&sent);
     let message = sent_now.last().expect("the message went");
-    assert!(message.starts_with("why did it fail?"), "the person's words first (rule 17): {message}");
+    assert!(message.starts_with("why did it fail?"), "the person's words come first: {message}");
     assert!(message.contains("<bash-input>ls; echo oops >&2; exit 2</bash-input>"), "{message}");
     assert!(message.contains("<bash-stdout>a.txt\n</bash-stdout><bash-stderr>oops\n</bash-stderr>"), "{message}");
     assert!(message.contains("Exit code 2."), "{message}");

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate `synthetic-full.jsonl`: one transcript with every shape on it.
 
-The populated captures (docs/82 1.5, entry `transcript-full`) need one
+The `transcript-full` capture needs one
 session that shows markdown with a heading, a list, code and a table; every
 tool card shape (shell, read, todo, JSON result, a folded tool group, a
 diff with its stat line); a plan with its todo list; and, last, an

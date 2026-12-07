@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""The flat gate (task 2.12, docs/83 §8 items 1, 2 and 5).
+"""Check depth names, colour literals and the populated dark shell.
 
 Three checks, each printed with what it found, so a failure says where:
 
-1. **No depth vocabulary** (§8 item 1). The names of the deleted depth tokens
+1. **No depth vocabulary**. The names of the deleted depth tokens
    and helpers — `shadow_1…8`, `shadow_edge`, `inset_highlight`, `CONTACT_W`,
    `LIST_FADE`, `SHEET_INSET` — appear nowhere in `agentic-ui/crates` or
    `harness/crates` production code. Cut before matching: `target/`, `tests/`
    directories, `#[cfg(test)]` items, comments. A comment may still say what
    was deleted; code may not call it.
 
-2. **No colour literal outside tokens** (§8 item 2), in `crates/baaz/src` and
+2. **No colour literal outside tokens**, in `crates/baaz/src` and
    `agentic-ui/crates/aui/src` (production code as above). A colour literal is
    any of:
      - `rgb(` / `rgba(` — gpui's hex constructors; the tokens give `Hsla`, so
@@ -27,14 +27,14 @@ Three checks, each printed with what it found, so a failure says where:
    in `ALLOW` below, each with its reason; an entry that matches nothing
    fails the gate too, so the list cannot rot.
 
-3. **Pixels of the populated dark shell** (§8 item 5), measured on the
+3. **Pixels of the populated dark shell**, measured on the
    `shell-populated` capture (taken fresh through `scripts/uiprobe.py`, or
    `--shot <png>` to measure one already taken): ground `#191919`, sidebar
    `#232323`, exactly one 1 px line between sidebar and centre, no gradient
    run at a region edge (sidebar/centre, header bottom, footer top), session
    row pitch 34, header 44. Colours pass within ±3 per channel; a 1 px line
    at a 1× capture may read a few levels off its token (the downsample rings
-   into its neighbours, docs/82-status 2.4), so a line passes when it is one
+   into its neighbours), so a line passes when it is one
    pixel wide and differs from both sides.
 
     python3 scripts/flat-gate.py                  # all three; captures shell-populated once the
@@ -259,10 +259,8 @@ def capture_shell_populated(out, idle_wait=True):
 def runs(im, axis, fixed, lo, hi, tol=2):
     """Segments of near-constant colour along a row ('x') or column ('y'):
     (start, end, (r,g,b)), the colour read at the run's middle so a ringing
-    first pixel does not stand for it. Unlike `runs()` in
-    docs/81-audit/measure-reference.md §1, a pixel is compared with the run's
-    FIRST pixel, not the previous one, so a slow gradient (1 level per px)
-    breaks into short runs instead of merging into one."""
+    first pixel does not stand for it. Comparing each pixel with the run's
+    first pixel breaks a slow gradient into short runs."""
     get = (lambda v: im.getpixel((v, fixed))[:3]) if axis == "x" else (lambda v: im.getpixel((fixed, v))[:3])
     out, first, start = [], None, lo
     for v in range(lo, hi):
@@ -286,8 +284,8 @@ def close(c, want, tol):
 def edge_ok(seg, at, span=24):
     """Is the boundary at `at` (a 1 px line run) clean? Within `span` px on
     each side there may be the fill and at most one 1–2 px ringing neighbour
-    (the 1× downsample of a 1 px line reads a few levels off, docs/82-status
-    2.4): two runs per side at most. A fade or gradient is a staircase of runs
+    (downsampling a 1 px line can shift neighbouring colours by a few
+    levels): two runs per side at most. A fade or gradient is a staircase of runs
     and fails. Returns (ok, runs per side)."""
     before = [r for r in seg if r[1] < at and r[1] >= at - span]
     after = [r for r in seg if r[0] > at and r[0] <= at + span]
@@ -422,7 +420,7 @@ def run(args):
 
 def print_report(r, verbose=False):
     d, c, p = r["depth"], r["colour"], r["pixels"]
-    print(f"flat gate (docs/83 §8)")
+    print("flat gate")
     print(f"  1 depth names      {'PASS' if d['ok'] else 'FAIL'}  {len(d['hits'])} hits")
     for h in d["hits"]:
         print(f"      {h['file']}:{h['line']}: {h['match']}")

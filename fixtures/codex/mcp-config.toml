@@ -1,6 +1,5 @@
-# A recorded ~/.codex/config.toml for Settings › MCP captures and tests
-# (docs/82 8.8): two servers, a sub-table, Baaz's own table, one plugin on
-# and one off. Never a real file's contents.
+# Synthetic Codex config for Settings › MCP captures and tests.
+# Includes two servers, a subtable, Baaz's own table and both plugin states.
 model = "gpt-5"
 
 [mcp_servers.github]

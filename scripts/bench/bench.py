@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""The Baaz bench (docs/85 17.1, D-Q9): fixed small tasks, each run through the
+"""The Baaz bench runs fixed small tasks through the
 bare CLI and through Baaz with the same model, then judged by the task's own
 check. A budgeted LIVE script: every run is a real turn (or several, inside one
 agent turn). Never run from `cargo test`.
 
 Per run (task x provider x mode):
-  * a throwaway repo under --work (rule 24): the task's files, one commit, a
+  * a throwaway repo under --work: the task's files, one commit, a
     local bare remote as `origin`;
-  * bare: the CLI itself in print/exec mode, in a throwaway home (rule 25:
-    Claude CLAUDE_CONFIG_DIR, Codex CODEX_HOME with only auth.json linked),
+  * bare: the CLI itself in print/exec mode, in a throwaway home (Claude
+    CLAUDE_CONFIG_DIR, Codex CODEX_HOME with only auth.json linked),
     with every permission granted (Claude bypassPermissions, Codex
     --dangerously-bypass-approvals-and-sandbox): the same ground as Baaz's
     Full access;
@@ -297,7 +297,7 @@ def restarts(log_text):
 
 def baaz_final_text(state, provider):
     """The agent's last message, from the provider's own files under the
-    run's state dir (rule 18: the provider's files are the authority)."""
+    run's state dir."""
     if provider == "claude":
         rows = []
         for path in glob.glob(os.path.join(state, "claude-home", "projects", "*", "*.jsonl")):
@@ -524,7 +524,7 @@ def main():
     ap.add_argument("--codex-effort", default="medium")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--variant", default="base", choices=["base", "no-web", "explore"],
-                    help="bare Claude only (docs/85 17.2): WebFetch/WebSearch off, or an Explore agent on Haiku")
+                    help="bare Claude only: WebFetch/WebSearch off, or an Explore agent on Haiku")
     ap.add_argument("--arm", default="clean", choices=["clean", "installed"],
                     help="Codex homes (docs/88 \u00a73): clean = none of the owner's files on either side; installed = the owner's set on both")
     ap.add_argument("--repeat", type=int, default=1, help="run every task N times (the run key carries the repeat)")

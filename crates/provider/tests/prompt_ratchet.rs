@@ -71,7 +71,7 @@ fn offenders(crates: &Path) -> Vec<String> {
 fn only_the_notes_channels_write_a_system_prompt() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let found = offenders(&crates);
-    assert!(found.is_empty(), "a system-prompt flag outside the note's channels (rule 17):\n{}", found.join("\n"));
+    assert!(found.is_empty(), "a system-prompt flag outside the note's channels:\n{}", found.join("\n"));
 }
 
 #[test]

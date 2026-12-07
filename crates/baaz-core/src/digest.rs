@@ -136,7 +136,7 @@ mod tests {
         assert!(!due(10 * MIN, false, false, true, 0, None));
         assert!(!due(30 * MIN, true, false, true, 3, None), "never while running");
         assert!(!due(30 * MIN, false, true, true, 3, None), "never a side session or browser chat");
-        assert!(!due(30 * MIN, false, false, false, 3, None), "rule 27: only on a subscription");
+        assert!(!due(30 * MIN, false, false, false, 3, None), "digests require a subscription");
         assert!(!due(30 * MIN, false, false, true, 7, Some(3)), "one per five new turns");
         assert!(due(30 * MIN, false, false, true, 8, Some(3)));
     }

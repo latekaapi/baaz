@@ -11,18 +11,17 @@ run costs nothing and reaches no model.
     uiprobe.py --entry signed-in --probe-idle 2000
     uiprobe.py --check-docs [--plant NAME]
 
-`--check-docs` (docs/85 rule 28, docs/87 18.2) exits 1 when an entry declared
-here is missing from CLAUDE.md's `--entry` lists, or CLAUDE.md names an entry
-that does not exist. `--plant NAME` adds a fake entry first, to watch it fail.
+`--check-docs` exits 1 when the declared entries differ from
+`fixtures/uiprobe-entries.txt` or from the `--entry` lists in a local CLAUDE.md.
+`--plant NAME` adds a fake entry to exercise the failure.
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile, time
 import atexit
 
 # Every temporary folder this process makes lives under one run folder that
 # goes when the process ends. The entries below build their state folders
-# at import, one per entry, and a capture uses one: before this, each run
-# left ~150 behind (267,000 `uiprobe-populated-state-*` folders, 40 GB, by
-# Gate 6). `REAL_TMP` is the system temp folder, for the one fixture that
+# at import, one per entry, and a capture uses one. `REAL_TMP` is the
+# system temp folder, for the fixture that
 # is meant to outlive a run (`_new_row_repo`: its path shows in a menu, so
 # it keeps one fixed home).
 REAL_TMP = tempfile.gettempdir()
@@ -217,7 +216,7 @@ def _p6_entry(steps, claude_auth=None, **env):
                     "BAAZ_PROVIDER_STATUS_SCRIPT": _p6_statuses(claude_auth), **env}}
 
 def _new_row_repo():
-    """docs/82 6.6: a throwaway git repository for the new-session row's
+    """A throwaway git repository for the new-session row's
     entries, at one fixed path (its name, `acme-web`, is what the folder
     control reads, and its path is the folder menu's detail line, so both
     stay the same run to run). Built once, in a scratch folder renamed into
@@ -1023,7 +1022,7 @@ def _billing_entry(steps):
 
 
 def _memory_state():
-    """docs/85 12.3b: a state dir whose redirected memory holds three notes
+    """A state dir whose redirected memory holds three notes
     for the throwaway `acme-web` project and one personal note, each with
     a fixed file time so the page's dates never move."""
     # A fixed folder: the page names each project's memory folder, so a

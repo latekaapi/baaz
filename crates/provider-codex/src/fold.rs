@@ -3941,7 +3941,7 @@ mod tests {
                 assert_eq!(
                     ids,
                     ["accept", "accept-for-session", "decline"],
-                    "the lane's answers in the one vocabulary (docs/82 5.5)"
+                    "Codex approval choices use the shared decision IDs"
                 );
                 let labels: Vec<&str> =
                     choices.iter().map(|choice| choice.label.as_str()).collect();

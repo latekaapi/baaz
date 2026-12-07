@@ -1779,7 +1779,7 @@ pub(crate) mod tests {
         let row = SessionEntry::provider_row(&codex, None, &projects).expect("a registered provider");
         assert!(row.summary(now).providers.contains(&aui_icons::Provider::Codex));
         let muse = SessionEntry::join(&wire_session(), None, None, &projects);
-        assert_eq!(muse.summary(now).providers, vec![aui_icons::Provider::Muse], "a muse row wears Muse's mark (docs/82 5.5)");
+        assert_eq!(muse.summary(now).providers, vec![aui_icons::Provider::Muse], "a Muse row wears Muse's mark");
     }
 
     /// [`lift_pinned`]: pinned rows leave their project groups, in group

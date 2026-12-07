@@ -1219,7 +1219,7 @@ mod tests {
     fn three_entries_in_the_registry() {
         assert_eq!(ProviderId::all().len(), 3);
         let ids: Vec<&str> = ProviderId::all().iter().map(|p| p.as_str()).collect();
-        assert_eq!(ids, vec!["claude-code", "codex", "muse"], "the one provider order (docs/82 8.7)");
+        assert_eq!(ids, vec!["claude-code", "codex", "muse"], "the registered provider order");
     }
 
     /// The terminal relay carries the threaded socket through: whatever the

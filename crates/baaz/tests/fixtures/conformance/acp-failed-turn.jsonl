@@ -1,4 +1,4 @@
-# acp-failed-turn.jsonl — HAND-WRITTEN, not a wire capture (docs/71 §6, docs/82 5.7).
+# acp-failed-turn.jsonl — hand-written conformance fixture.
 # fixtures/acp/answer.jsonl with its prompt answered by a JSON-RPC error instead of a stop
 # reason: the turn fails with the agent's own words. No ACP agent was run to make it.
 {"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "baaz", "version": "0.1.0"}}}}

@@ -23,7 +23,7 @@ const ADAPTER_JSON: [(&str, &str, &str); 18] = [
     (
         "provider-claude-code/src/hook.rs",
         "{safe}.json",
-        "the PostToolUse hook's read-stub cache in the temp folder: the hook is a fresh process per call outside Baaz, so it cannot reach baaz.db; mtimes only, off until claude 2.1.317 (docs/85 12.2)",
+        "the PostToolUse hook's read-stub cache in the temp folder: the hook is a fresh process per call outside Baaz, so it cannot reach baaz.db; mtimes only, requires Claude Code 2.1.317 or later",
     ),
     (
         "provider-claude-code/src/terminal.rs",
@@ -34,12 +34,12 @@ const ADAPTER_JSON: [(&str, &str, &str); 18] = [
     (
         "provider-claude-code/src/model_menu.rs",
         "settings.json",
-        "the CLI's own settings (user and project), read only for the model they name to seed the menu; Baaz never writes it (moved from the app by 3.3)",
+        "the CLI's own settings (user and project), read only for the model they name to seed the menu; Baaz never writes it",
     ),
     (
         "provider-claude-code/src/model_menu.rs",
         "settings.local.json",
-        "the CLI's own project-local settings, read only for the model they name to seed the menu; Baaz never writes it (moved from the app by 3.3)",
+        "the CLI's own project-local settings, read only for the model they name to seed the menu; Baaz never writes it",
     ),
     (
         "provider-claude-code/src/home.rs",
@@ -54,19 +54,19 @@ const ADAPTER_JSON: [(&str, &str, &str); 18] = [
     (
         "provider-claude-code/src/terminal.rs",
         ".claude.json",
-        "the CLI's own config, read (never written) for Settings › MCP's list (docs/82 8.8)",
+        "the CLI's own config, read (never written) for Settings › MCP's list",
     ),
     (
         "provider-claude-code/src/terminal.rs",
         "settings.json",
-        "the CLI's own settings (a copy of ~/.claude's since docs/90 1.0), read for Settings › MCP's plugin list",
+        "the CLI's own settings copied from ~/.claude, read for Settings › MCP's plugin list",
     ),
     ("provider-claude-code/src/terminal.rs", "mcp-claude.json", "a recorded fixture the MCP list reads in tests and captures"),
     ("provider-claude-code/src/terminal.rs", "mcp-settings.json", "a recorded fixture the MCP list reads in tests and captures"),
     (
         "provider-claude-code/src/terminal.rs",
         "{session_id}-own.json",
-        "the CLI's own --mcp-config input carrying the person's servers (docs/82 8.9), rewritten at every opted-in spawn and never read back",
+        "the CLI's own --mcp-config input carrying the person's servers, rewritten at every opted-in spawn and never read back",
     ),
     ("provider-claude-code/src/lib.rs", "-own.json", "recognises that --mcp-config file in a launch's argv, so a relaunch carries it once"),
     (
@@ -77,11 +77,11 @@ const ADAPTER_JSON: [(&str, &str, &str); 18] = [
     (
         "provider-claude-code/src/registry.rs",
         ".claude.json",
-        "the person's ~/.claude.json, read (never written) for their own MCP servers (docs/82 8.9)",
+        "the person's ~/.claude.json, read (never written) for their own MCP servers",
     ),
     ("provider-muse/src/translate.rs", "settings.json", "the person's own Muse settings, read (never written) for the model a session with no pick runs (F-180)"),
     ("provider-codex/src/home.rs", "auth.json", "the CLI's own credentials, linked from the owner's ~/.codex"),
-    ("provider-runtime/src/ledger.rs", "children.json", "the live-children ledger (docs/82 5.1), keyed by pid for crash cleanup"),
+    ("provider-runtime/src/ledger.rs", "children.json", "the live-children ledger, keyed by pid for crash cleanup"),
 ];
 
 fn crates_dir() -> PathBuf {

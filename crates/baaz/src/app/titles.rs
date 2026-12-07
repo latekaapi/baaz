@@ -701,7 +701,7 @@ impl Harness {
             .is_some_and(|meta| meta.side_session || meta.browser_chat);
         let subscription = baaz_core::billing::mode(provider) == baaz_core::billing::BillingMode::Subscription;
         if !subscription {
-            crate::baaz_log!("digest for {session_id} skipped: {} does not bill by subscription (rule 27)", provider.label());
+            crate::baaz_log!("digest for {session_id} skipped: {} does not bill by subscription", provider.label());
             return;
         }
         // The project went idle with it: its memory's daily lint (12.5).

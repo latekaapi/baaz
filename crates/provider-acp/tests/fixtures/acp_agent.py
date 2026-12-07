@@ -4,7 +4,7 @@
 Not an agent and not a wire capture: a stdin/stdout puppet that plays a
 HAND-WRITTEN ACP recording (`fixtures/acp/*.jsonl`) to whatever the adapter
 asks, run as the adapter's child process exactly like a real agent. No model
-is ever reached (docs/82 5.7).
+is ever reached.
 
     acp_agent.py --state DIR --plan SPEC [--plan SPEC...]
 

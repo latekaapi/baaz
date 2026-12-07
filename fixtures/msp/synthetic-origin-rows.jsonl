@@ -1,7 +1,7 @@
 # synthetic-origin-rows.jsonl — HAND-WRITTEN, not a wire capture.
 #
-# docs/90 5.4 (rule 35): a worker's transcript where only the first message is the
-# person's own words; the others are its lead's brief and steer, Baaz's fix message and
+# Only the first message in this worker's transcript is in the person's own words.
+# The others are its lead's brief and steer, Baaz's fix message and
 # another session's message, each sent framed (baaz_core::origin). Each must draw as one
 # quiet row naming its sender, never as the person's bubble. Shapes copied from
 # fixtures/msp/synthetic-markdown.jsonl; the `synthetic-` prefix means it was never on a wire.

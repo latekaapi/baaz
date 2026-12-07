@@ -106,7 +106,7 @@ fn shell_is_unverified_until_a_clean_grant_is_on_record() {
     }
     assert!(
         !CapabilityState::Unverified.allows_attempt(),
-        "Unverified is not offered (docs/82 0.7): the `!` shell waits for a clean run on record"
+        "the `!` shell is offered only after a clean run on record"
     );
 }
 
