@@ -1440,6 +1440,17 @@ struct LiveService {
     wakers: Vec<futures::channel::mpsc::UnboundedSender<()>>,
 }
 
+impl LiveService {
+    /// Release the slot only when no queued refresh still owns it.
+    fn finish_probe(&mut self, id: ProviderId) -> bool {
+        let again = self.rerun.remove(&id);
+        if !again {
+            self.in_flight.remove(&id);
+        }
+        again
+    }
+}
+
 /// Bumped on every published probe result: what the window compares to
 /// know the statuses moved, without reading the cache file.
 static STATUS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1829,13 +1840,13 @@ pub fn recheck_provider(id: ProviderId) {
 /// re-log the line. Read-only probes only — never a login, logout or
 /// other auth-changing call.
 fn refresh_in_background(ids: Vec<ProviderId>) {
-    refresh_with(ids, Probes::real);
+    refresh_with(ids, Probes::real());
 }
 
 /// [`refresh_in_background`] with the probe surface injected (tests). One
 /// thread per provider, so a slow Codex app-server never holds up Claude's
 /// answer; a provider already being probed is queued for one re-run.
-fn refresh_with(ids: Vec<ProviderId>, probes: fn() -> Probes) {
+fn refresh_with(ids: Vec<ProviderId>, probes: Probes) {
     let start: Vec<ProviderId> = {
         let mut live = live_service();
         ids.into_iter()
@@ -1851,6 +1862,7 @@ fn refresh_with(ids: Vec<ProviderId>, probes: fn() -> Probes) {
             .collect()
     };
     for id in start {
+        let probes = probes.clone();
         std::thread::spawn(move || probe_and_publish(id, probes));
     }
 }
@@ -1858,38 +1870,40 @@ fn refresh_with(ids: Vec<ProviderId>, probes: fn() -> Probes) {
 /// Probe one provider from what the live service holds, publish only that
 /// provider back, write the cache from the live service, wake the window,
 /// and run the re-run a refresh asked for meanwhile.
-fn probe_and_publish(id: ProviderId, probes: fn() -> Probes) {
-    let held = live_service().service.status(id);
-    let mut scratch = Service::scratch(probes());
-    scratch.set_muse_auth(live_muse_auth());
-    scratch.put(held);
-    scratch.recheck(id);
-    let mut probed = scratch.status(id);
-    let (again, statuses) = {
-        let mut live = live_service();
-        let current = live.service.status(id);
-        // The switch is the person's: a flip during the probe stands.
-        probed.enabled = current.enabled;
-        // A usage reading recorded while the probe ran is newer than the
-        // one the probe started from.
-        if let (Some(now), Some(then)) = (&current.usage, &probed.usage) {
-            if now.as_of > then.as_of {
-                probed.usage = Some(now.clone());
+fn probe_and_publish(id: ProviderId, probes: Probes) {
+    loop {
+        let held = live_service().service.status(id);
+        let mut scratch = Service::scratch(probes.clone());
+        scratch.set_muse_auth(live_muse_auth());
+        scratch.put(held);
+        scratch.recheck(id);
+        let mut probed = scratch.status(id);
+        let (again, statuses) = {
+            let mut live = live_service();
+            let current = live.service.status(id);
+            // The switch is the person's: a flip during the probe stands.
+            probed.enabled = current.enabled;
+            // A usage reading recorded while the probe ran is newer than the
+            // one the probe started from.
+            if let (Some(now), Some(then)) = (&current.usage, &probed.usage) {
+                if now.as_of > then.as_of {
+                    probed.usage = Some(now.clone());
+                }
+            } else if probed.usage.is_none() {
+                probed.usage = current.usage.clone();
             }
-        } else if probed.usage.is_none() {
-            probed.usage = current.usage.clone();
+            live.service.put(probed);
+            live.service.mark_probed(id, Instant::now());
+            let again = live.finish_probe(id);
+            publish(&mut live);
+            let statuses: HashMap<ProviderId, ProviderStatus> =
+                ProviderId::all().into_iter().map(|each| (each, live.service.status(each))).collect();
+            (again, statuses)
+        };
+        log_statuses(&statuses);
+        if !again {
+            break;
         }
-        live.service.put(probed);
-        live.service.mark_probed(id, Instant::now());
-        live.in_flight.remove(&id);
-        publish(&mut live);
-        let statuses: HashMap<ProviderId, ProviderStatus> =
-            ProviderId::all().into_iter().map(|each| (each, live.service.status(each))).collect();
-        (live.rerun.remove(&id), statuses)
-    };
-    log_statuses(&statuses);
-    if again {
-        refresh_with(vec![id], probes);
     }
 }
 
@@ -1939,7 +1953,7 @@ pub fn watch_setup(id: ProviderId) {
     if crate::runtime::providers_scripted() {
         return;
     }
-    watch_setup_with(id, SETUP_WATCH_EVERY, SETUP_WATCH_FOR, Probes::real);
+    watch_setup_with(id, SETUP_WATCH_EVERY, SETUP_WATCH_FOR, Probes::real());
 }
 
 fn setup_watches() -> MutexGuard<'static, HashSet<ProviderId>> {
@@ -1950,7 +1964,7 @@ fn setup_watches() -> MutexGuard<'static, HashSet<ProviderId>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn watch_setup_with(id: ProviderId, every: Duration, limit: Duration, probes: fn() -> Probes) {
+fn watch_setup_with(id: ProviderId, every: Duration, limit: Duration, probes: Probes) {
     if !setup_watches().insert(id) {
         return;
     }
@@ -1962,7 +1976,7 @@ fn watch_setup_with(id: ProviderId, every: Duration, limit: Duration, probes: fn
         let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
             std::thread::sleep(every);
-            refresh_with(vec![id], probes);
+            refresh_with(vec![id], probes.clone());
             // Let the probe this tick asked for land before judging it.
             while live_service().in_flight.contains(&id) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(50));
@@ -2448,17 +2462,13 @@ mod tests {
         assert_eq!(gone.status(ProviderId::Muse).headline(), Headline::NotInstalled);
     }
 
-    /// Probe runs the single-flight tests count, and how long each takes.
-    static SLOW_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-    /// A Claude Code that answers slowly and signed in, counting its probes.
-    fn slow_claude() -> Probes {
+    /// A signed-in Claude Code with an observable version probe.
+    fn claude_probe(on_version: impl Fn() + Send + Sync + 'static) -> Probes {
         Probes {
             resolve: Arc::new(|_| Some(PathBuf::from("/bin/claude"))),
-            run: Arc::new(|_, args| {
+            run: Arc::new(move |_, args| {
                 if args.first().map(String::as_str) == Some("--version") {
-                    SLOW_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(300));
+                    on_version();
                     return RunOutcome::Output {
                         code: Some(0),
                         stdout: "2.1.276 (Claude Code)\n".into(),
@@ -2475,6 +2485,13 @@ mod tests {
             }),
             codex_server: Arc::new(|_, _| Err("unused".into())),
         }
+    }
+
+    fn slow_claude(on_version: impl Fn() + Send + Sync + 'static) -> Probes {
+        claude_probe(move || {
+            on_version();
+            std::thread::sleep(Duration::from_millis(300));
+        })
     }
 
     /// Reset the process-wide live service to Checking for every provider.
@@ -2500,18 +2517,46 @@ mod tests {
     }
 
     #[test]
-    fn refreshes_during_a_probe_coalesce_into_one_rerun() {
+    fn a_queued_probe_keeps_its_in_flight_slot() {
         let _env = sandbox();
         reset_live();
-        SLOW_RUNS.store(0, std::sync::atomic::Ordering::SeqCst);
-        refresh_with(vec![ProviderId::ClaudeCode], slow_claude);
-        std::thread::sleep(Duration::from_millis(50));
+        let mut live = live_service();
+        let id = ProviderId::ClaudeCode;
+        live.in_flight.insert(id);
+        live.rerun.insert(id);
+
+        assert!(live.finish_probe(id), "the refresh requested a rerun");
+        let reserved = live.in_flight.contains(&id);
+        assert!(!live.finish_probe(id), "no further refresh was requested");
+        assert!(!live.in_flight.contains(&id), "the final result releases the slot");
+        assert!(reserved, "a queued rerun must never look idle");
+    }
+
+    #[test]
+    fn refreshes_during_a_probe_coalesce_into_one_rerun() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let _env = sandbox();
+        reset_live();
+        let runs = Arc::new(AtomicUsize::new(0));
+        let counted = runs.clone();
+        let (started_tx, started_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        let probes = claude_probe(move || {
+            if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                started_tx.send(()).expect("the test waits for the first probe");
+                release_rx.recv_timeout(Duration::from_secs(10)).expect("the test releases the first probe");
+            }
+        });
+        refresh_with(vec![ProviderId::ClaudeCode], probes.clone());
+        started_rx.recv_timeout(Duration::from_secs(10)).expect("the first probe starts");
         // Three more asks while the first runs: one re-run, not three probes.
         for _ in 0..3 {
-            refresh_with(vec![ProviderId::ClaudeCode], slow_claude);
+            refresh_with(vec![ProviderId::ClaudeCode], probes.clone());
         }
+        release_tx.send(()).expect("the first probe is still running");
         wait_for_probes();
-        assert_eq!(SLOW_RUNS.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
         assert_eq!(live_service().service.status(ProviderId::ClaudeCode).headline(), Headline::Connected);
     }
 
@@ -2521,7 +2566,7 @@ mod tests {
         // signed in used to write its whole stale map back, cache included.
         let env = sandbox();
         reset_live();
-        refresh_with(vec![ProviderId::ClaudeCode], slow_claude);
+        refresh_with(vec![ProviderId::ClaudeCode], slow_claude(|| {}));
         std::thread::sleep(Duration::from_millis(50));
         let mut muse = ProviderStatus::checking(ProviderId::Muse);
         muse.installed = Installed::yes("Muse Code 1.4.11", "/bin/muse");
@@ -2560,17 +2605,21 @@ mod tests {
         missing.installed = Installed::No;
         missing.checked_at = Some(1);
         live_service().service.put(missing);
-        SLOW_RUNS.store(0, std::sync::atomic::Ordering::SeqCst);
-        watch_setup_with(ProviderId::ClaudeCode, Duration::from_millis(20), Duration::from_secs(10), slow_claude);
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = runs.clone();
+        let probes = slow_claude(move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        watch_setup_with(ProviderId::ClaudeCode, Duration::from_millis(20), Duration::from_secs(10), probes.clone());
         // A second ask while it runs starts nothing.
-        watch_setup_with(ProviderId::ClaudeCode, Duration::from_millis(20), Duration::from_secs(10), slow_claude);
+        watch_setup_with(ProviderId::ClaudeCode, Duration::from_millis(20), Duration::from_secs(10), probes);
         let deadline = Instant::now() + Duration::from_secs(10);
         while setup_watched(ProviderId::ClaudeCode) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!setup_watched(ProviderId::ClaudeCode), "the watch stopped once the status moved");
         assert_eq!(live_service().service.status(ProviderId::ClaudeCode).headline(), Headline::Connected);
-        assert_eq!(SLOW_RUNS.load(std::sync::atomic::Ordering::SeqCst), 1, "one probe was enough");
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1, "one probe was enough");
     }
 
     #[test]
@@ -2583,7 +2632,7 @@ mod tests {
         connected.checked_at = Some(1);
         live_service().service.put(connected);
         // The status never moves (already Connected): the limit ends it.
-        watch_setup_with(ProviderId::ClaudeCode, Duration::from_millis(20), Duration::from_millis(400), slow_claude);
+        watch_setup_with(ProviderId::ClaudeCode, Duration::from_millis(20), Duration::from_millis(400), slow_claude(|| {}));
         let deadline = Instant::now() + Duration::from_secs(10);
         while setup_watched(ProviderId::ClaudeCode) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
@@ -2598,7 +2647,7 @@ mod tests {
         reset_live();
         let mut wake = status_wake();
         let before = status_generation();
-        refresh_with(vec![ProviderId::ClaudeCode], slow_claude);
+        refresh_with(vec![ProviderId::ClaudeCode], slow_claude(|| {}));
         wait_for_probes();
         assert!(status_generation() > before);
         assert!(wake.try_recv().is_ok(), "the window was woken");
