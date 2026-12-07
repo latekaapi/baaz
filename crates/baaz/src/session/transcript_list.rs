@@ -982,6 +982,10 @@ impl TranscriptList {
         std::mem::take(&mut self.trace_rehint)
     }
 
+    pub(super) fn pixel_offset(&self) -> f32 {
+        f32::from(self.list_state.scroll_px_offset_for_scrollbar().y)
+    }
+
     /// Peek and drain this session's per-tick trace fields: the transcript list's pixel offset, the wheel events
     /// applied since the last traced tick, and whether a wheel gesture is
     /// still active. Replaces the old centre-scoped `note_frame_trace`
@@ -992,7 +996,7 @@ impl TranscriptList {
     /// from `render_transcript`, so it sees every tick regardless of which
     /// subtree actually rebuilt.
     pub(super) fn trace_tick(&mut self) -> (f32, usize, bool) {
-        let list_px = f32::from(self.list_state.scroll_px_offset_for_scrollbar().y);
+        let list_px = self.pixel_offset();
         let events = std::mem::take(&mut self.trace_wheel_pending);
         let gesture = self.trace_last_wheel.is_some_and(|at| at.elapsed().as_millis() < TRACE_GESTURE_MS);
         (list_px, events, gesture)
