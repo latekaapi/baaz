@@ -463,7 +463,7 @@ const REGISTRY: &str = "baaz-core/providers.rs";
 /// each with why. The list may only shrink: a file that stops naming an
 /// adapter must leave it, and a file not listed may not start.
 const WIRE_EXCEPTIONS: [(&str, &str); 10] = [
-    ("app.rs", "the `--bench` replay drives a Muse-format capture event by event (provider_muse::replay)"),
+    ("app/capture_boot.rs", "the probe opens a Muse-format capture when no provider replay format matches"),
     ("bench.rs", "the bench drives a Muse-format capture"),
     ("perf_turn.rs", "the perf budget folds a Muse-format capture"),
     ("settings_providers.rs", "Codex's device-code sign-in drives its child from the app"),

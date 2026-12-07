@@ -311,11 +311,16 @@ fn the_duties_follow_their_causes() {
     // Synchronously, inside `Harness::new`: deferred, the fold landed after
     // `open_window` drew frame one, and an offscreen capture draws no other
     // frame before its shot (the jump-pill captures scrolled estimates).
+    let capture = std::fs::read_to_string(src().join("app/capture_boot.rs")).expect("capture boot reads");
     assert!(
-        app.contains("            this.open_replay(window, cx);\n            return this;"),
+        app.contains("        if this.capture_boot(window, cx) {\n            return this;")
+            && capture.contains("            self.open_replay(window, cx);\n            return true;"),
         "a replay opens while the root is built, before frame one, not from a frame or a defer"
     );
-    assert!(!app.contains("this.open_replay(window, cx));"), "no deferred or next-frame replay open");
+    assert!(
+        !app.contains("this.open_replay(window, cx));") && !capture.contains("self.open_replay(window, cx));"),
+        "no deferred or next-frame replay open"
+    );
     for gone in ["window_title_key", "transcript_scroll_sweep:", "focus_composer: bool,\n    /// What the billing"] {
         assert!(!app.contains(gone), "app.rs still has `{gone}`");
     }
