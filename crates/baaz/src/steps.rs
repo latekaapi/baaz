@@ -200,7 +200,7 @@
 //! | `settings-set:<key>=<value>` | the scripted twin of the Settings → Browser rows (`search-engine=<google\|duckduckgo\|bing\|kagi>`) and of Settings → Appearance (`summary-line=<on\|off>`, `theme=<system\|light\|dark>`, `density=<comfortable\|compact>`, `text-size=<default\|large>`); unknown keys or values fail the step, free |
 //! | `agent-add` | open the Add agent sheet on Settings › Providers |
 //! | `field:<label>=<text>` | type `<text>` into the open sheet's field with that label (Add agent: Name, Command, Environment; Add server: Name, Command or URL, Environment or Headers), replacing what it held; `\n` is a new line. Fails with no sheet open, an unknown label, no `=`, or a field that does not then hold the text; diagnostics elide the field value |
-//! | `agent-save` | the agent sheet's primary button (Add agent or Save agent); fails with no sheet open, a save already running, or a save the sheet refuses (its refusal is the failure) |
+//! | `agent-save` | the agent sheet's primary button (Add agent or Save agent); waits up to 10 seconds for the save; fails with no sheet open, a save already running, or a save the sheet refuses (its refusal is the failure) |
 //! | `agent-remove:<name or id>` | the agent card's Remove, pressed once: the first press arms it, a second removes; fails off Settings › Providers, for an agent that is not configured, while another agent action runs, or when the press neither armed nor removed |
 //! | `delete-confirm` | the Delete session confirm's Delete button; fails with no Delete confirm open or a record still listed after it |
 //! | `refuse-send:<on\|off>` | every scripted lane refuses the sends it is handed (no payload is `on`; `off` lifts it); fails on a run whose lanes are not scripted |
@@ -1272,6 +1272,7 @@ pub(crate) fn run_one_step(this: &mut Harness, step: &str, window: &mut Window, 
     }
 
     match split(step).0 {
+        "agent-save" => Ok(StepOutcome::Pending(this.agent_save_completion(cx))),
         "submit" | "submit-refused" => {
             let completion = this.active.as_ref().and_then(|view| view.update(cx, |view, cx| view.take_submit_completion(cx)));
             completion.map(StepOutcome::Pending).ok_or_else(|| "the submit did not start".into())

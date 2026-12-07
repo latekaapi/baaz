@@ -65,6 +65,11 @@ impl Catalog {
         Self { path, agents: Arc::new(RwLock::new(vec![agent])), states: Default::default() }
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn for_test(state: &Path) -> Self {
+        Self::new(crate::db::path_in(state))
+    }
+
     /// Load after state preparation and before the first provider list is drawn.
     pub(crate) fn load(&self) -> Result<(), String> {
         if !self.path.exists() {

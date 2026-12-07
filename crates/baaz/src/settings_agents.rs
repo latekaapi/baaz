@@ -28,13 +28,25 @@ pub(crate) enum AgentIntent {
 #[derive(Default)]
 pub(crate) struct AgentsSettings {
     pub(crate) sheet: Option<AgentSheet>,
+    #[cfg(all(test, feature = "probe"))]
+    test_catalog: Option<baaz_core::acp_agents::Catalog>,
     remove_armed: Option<String>,
     pending: Option<Task<()>>,
+    #[cfg(feature = "probe")]
+    save_reply: Option<futures::channel::oneshot::Sender<crate::steps::StepResult>>,
     busy: Option<String>,
     error: Option<(String, String)>,
 }
 
 impl AgentsSettings {
+    fn catalog(&self) -> Option<&baaz_core::acp_agents::Catalog> {
+        #[cfg(all(test, feature = "probe"))]
+        if let Some(catalog) = &self.test_catalog {
+            return Some(catalog);
+        }
+        crate::runtime::acp_agents()
+    }
+
     pub(crate) fn dismiss(&mut self) {
         if self.pending.is_none() {
             self.sheet = None;
@@ -91,6 +103,10 @@ impl SettingsPage {
             AgentIntent::Save => self.save_agent(cx),
             AgentIntent::Saved(result) => {
                 self.agents.pending = None;
+                #[cfg(feature = "probe")]
+                if let Some(reply) = self.agents.save_reply.take() {
+                    let _ = reply.send(result.clone().map_err(|error| format!("the sheet refused the save: {error}")));
+                }
                 match result {
                     Ok(()) => {
                         crate::provider_status::recheck_provider(ProviderId::Acp);
@@ -154,8 +170,9 @@ impl SettingsPage {
         if self.agents.pending.is_some() {
             return;
         }
+        let Some(catalog) = self.agents.catalog().cloned() else { return };
         let Some(sheet) = self.agents.sheet.as_mut() else { return };
-        let Some(catalog) = crate::runtime::acp_agents() else { return };
+        sheet.error = None;
         let name = sheet.name.read(cx).value().to_string();
         let mut agent = sheet.editing.clone().unwrap_or_else(|| Agent::new(String::new(), String::new(), Vec::new(), Vec::new()));
         let parsed = split_command_line(&sheet.command.read(cx).value()).and_then(|(program, args)| {
@@ -185,6 +202,9 @@ impl SettingsPage {
         });
         let saved = cx.background_spawn(async move {
             let result = save.wait().unwrap_or_else(|| Err("Could not open the agent configuration database.".into()));
+            if result.is_ok() && editing && catalog.select(Some(checking.id())).is_none() {
+                return Err("The agent was removed before the edit could be saved.".into());
+            }
             if result.is_ok() && !crate::runtime::lanes_scripted() {
                 let _ = catalog.resolve(&checking);
             }
@@ -385,8 +405,8 @@ impl crate::app::Harness {
     }
 
     /// `agent-save`: the agent sheet's primary button (Add agent or Save
-    /// agent). Fails with no sheet open, a save already running, or a
-    /// sheet the save refuses (the refusal it shows is the failure).
+    /// agent). Fails with no sheet open, another action already running, or a
+    /// sheet the save refuses. The runner waits for the save completion.
     #[cfg(feature = "probe")]
     pub(crate) fn step_agent_save(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let page = self.settings_page.clone();
@@ -396,7 +416,7 @@ impl crate::app::Harness {
         if page.read(cx).agents.pending.is_some() {
             return Err("an agent save is already running".into());
         }
-        if crate::runtime::acp_agents().is_none() {
+        if page.read(cx).agents.catalog().is_none() {
             return Err("there is no agent configuration to save to".into());
         }
         page.update(cx, |page, cx| page.agent_intent(AgentIntent::Save, None, cx));
@@ -408,6 +428,12 @@ impl crate::app::Harness {
             return Err("the save did not start".into());
         }
         Ok(())
+    }
+
+    pub(crate) fn agent_save_completion(&self, cx: &mut Context<Self>) -> crate::steps::StepCompletion {
+        let (reply, completion) = futures::channel::oneshot::channel();
+        self.settings_page.update(cx, |page, _| page.agents.save_reply = Some(reply));
+        completion
     }
 
     /// `agent-remove:<name or id>`: the agent card's Remove button, pressed
@@ -478,6 +504,46 @@ mod tests {
         });
         assert_eq!(values, ["Test agent", "/bin/echo --stdio", "A=1\nB=2"]);
         assert!(step(vc, "agent-save").is_err(), "no catalog to save to in a unit test");
+        restore_scripted(state);
+    }
+
+    #[gpui::test]
+    fn agent_save_reports_duplicate_and_can_retry_after_a_parse_error(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_scripted(None);
+        let catalog = baaz_core::acp_agents::Catalog::for_test(&state.4);
+        catalog.edit(|agents| agents.push(Agent::new("Existing".into(), "/bin/echo".into(), vec![], vec![])))
+            .wait().unwrap().unwrap();
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_harness(vc, &state.4);
+        let page = vc.update(|_, cx| baaz.read(cx).settings_page.clone());
+        vc.update(|_, cx| page.update(cx, |page, _| page.agents.test_catalog = Some(catalog.clone())));
+        let run = |vc: &mut gpui::VisualTestContext, steps: &[&str]| {
+            vc.update(|_, cx| baaz.update(cx, |h, cx| {
+                h.capture.set_steps_done(false);
+                h.args.steps = steps.iter().map(|step| (*step).into()).collect();
+                crate::steps::run_steps(h, cx);
+            }));
+            vc.run_until_parked();
+            assert!(vc.update(|_, cx| baaz.read(cx).capture.steps_done()));
+        };
+        let name = |vc: &mut gpui::VisualTestContext| {
+            vc.update(|_, cx| page.read(cx).agents.sheet.as_ref().unwrap().name.read(cx).value().to_string())
+        };
+
+        run(vc, &["settings:providers", "agent-add", "field:Name=Existing", "field:Command=/bin/echo",
+            "agent-save", "field:Name=Script incorrectly continued"]);
+        assert_eq!(name(vc), "Existing", "duplicate validation stops the script");
+        assert_eq!(catalog.list().len(), 1);
+        assert!(vc.update(|_, cx| page.read(cx).agents.sheet.as_ref().unwrap().error.is_some()));
+
+        run(vc, &["field:Name=New agent", "field:Command=", "agent-save"]);
+        assert!(vc.update(|_, cx| page.read(cx).agents.sheet.as_ref().unwrap().error.is_some()));
+
+        run(vc, &["field:Command=/bin/echo --stdio", "agent-save", "agent-add"]);
+        assert_eq!(name(vc), "", "the successful retry lets the script open a fresh sheet");
+        assert_eq!(catalog.list().len(), 2);
+        baaz_core::db::close(baaz_core::db::path_in(&state.4));
         restore_scripted(state);
     }
 
