@@ -93,6 +93,7 @@ impl SettingsPage {
                 self.agents.pending = None;
                 match result {
                     Ok(()) => {
+                        crate::provider_status::recheck_provider(ProviderId::Acp);
                         self.agents.sheet = None;
                         self.agents.error = None;
                     }
@@ -106,14 +107,18 @@ impl SettingsPage {
             AgentIntent::Remove(id) => self.remove_agent(id, cx),
             AgentIntent::Removed(id, result) => {
                 self.agents.pending = None;
-                let no_agents = crate::runtime::acp_agents().is_some_and(|catalog| catalog.list().is_empty());
-                if result.is_ok() && no_agents && self.facts.new_provider == Some(ProviderId::Acp) {
-                    cx.emit(crate::settings::SettingsEvent::SetDefaultProvider(crate::settings_providers::live_default_new_provider()));
+                if result.is_ok() {
+                    crate::provider_status::recheck_provider(ProviderId::Acp);
+                    let no_agents = crate::runtime::acp_agents().is_none_or(|catalog| catalog.list().is_empty());
+                    if no_agents && self.facts.new_provider == Some(ProviderId::Acp) {
+                        cx.emit(crate::settings::SettingsEvent::SetDefaultProvider(crate::settings_providers::live_default_new_provider()));
+                    }
                 }
                 self.agents.error = result.err().map(|message| (id, message));
             }
             AgentIntent::Check(id) => self.check_agent(id, cx),
             AgentIntent::Checked(id, error) => {
+                crate::provider_status::recheck_provider(ProviderId::Acp);
                 self.agents.pending = None;
                 self.agents.busy = None;
                 self.agents.error = error.map(|error| (id, error));
@@ -319,5 +324,51 @@ impl crate::app::Harness {
         }
         page.update(cx, |page, cx| page.agent_intent(AgentIntent::Open(None), Some(window), cx));
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use super::*;
+    use crate::provider_status::{self, Auth, Installed, ProviderStatus};
+    use crate::test_support::{boot_harness, hermetic_scripted, restore_scripted};
+
+    #[gpui::test]
+    fn acp_settings_completions_refresh_status_after_add_repair_check_and_remove(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_scripted(None);
+        let report = |installed: Installed| {
+            let mut status = ProviderStatus::checking(ProviderId::Acp);
+            status.auth = if installed == Installed::No { Auth::Unknown } else { Auth::Unverified };
+            status.installed = installed;
+            status.checked_at = Some(1);
+            std::env::set_var("BAAZ_PROVIDER_STATUS_SCRIPT", serde_json::to_string(&[status]).unwrap());
+        };
+        report(Installed::No);
+        provider_status::recheck_provider(ProviderId::Acp);
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_harness(vc, &state.4);
+        let page = vc.update(|_, cx| baaz.read(cx).settings_page.clone());
+        let mut results = Vec::new();
+        for (intent, old, version) in [
+            (AgentIntent::Saved(Ok(())), None, Some("1.0")),
+            (AgentIntent::Saved(Ok(())), None, Some("2.0")),
+            (AgentIntent::Checked("agent".into(), None), Some("2.0"), Some("3.0")),
+            (AgentIntent::Removed("agent".into(), Ok(())), Some("3.0"), None),
+        ] {
+            let installed = |version: Option<&str>| version.map_or(Installed::No, |v| Installed::yes(v, "/bin/test-agent"));
+            report(installed(old));
+            provider_status::recheck_provider(ProviderId::Acp);
+            report(installed(version));
+            vc.update(|_, cx| page.update(cx, |this, cx| this.apply_agent_intent(intent, None, cx)));
+            results.push((provider_status::live_version(ProviderId::Acp), version));
+        }
+        let checking = ProviderStatus::checking(ProviderId::Acp);
+        std::env::set_var("BAAZ_PROVIDER_STATUS_SCRIPT", serde_json::to_string(&[checking]).unwrap());
+        provider_status::recheck_provider(ProviderId::Acp);
+        restore_scripted(state);
+        for (actual, expected) in results {
+            assert_eq!(actual.as_deref(), expected, "the catalog operation rechecks the current executable");
+        }
     }
 }

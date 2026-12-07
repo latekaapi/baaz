@@ -156,24 +156,48 @@ pub(crate) fn live_visible_provider_ids() -> Vec<ProviderId> {
 /// first installed, then the first enabled, in the one provider order. No provider
 /// is the default for being Muse (docs/50 P1).
 pub(crate) fn default_new_provider(statuses: &[ProviderStatus]) -> Option<ProviderId> {
+    choose_default_provider(statuses, acp_default_state().as_ref())
+}
+
+fn acp_default_state() -> Option<provider::registry::ConfiguredAgentState> {
+    crate::runtime::acp_agents()?.default_agent().map(|(_, state)| state)
+}
+
+fn choose_default_provider(
+    statuses: &[ProviderStatus],
+    acp: Option<&provider::registry::ConfiguredAgentState>,
+) -> Option<ProviderId> {
     use crate::provider_status::{Headline, Installed};
-    let enabled: Vec<&ProviderStatus> = ProviderId::all()
-        .into_iter()
+    use provider::registry::ConfiguredAgentAuth;
+    let acp = acp.filter(|state| !state.command_missing);
+    let enabled: Vec<&ProviderStatus> = ProviderId::registered()
+        .filter(|id| *id != ProviderId::Acp || acp.is_some())
         .filter_map(|id| statuses.iter().find(|s| s.provider == id && s.enabled))
         .collect();
-    enabled
-        .iter()
-        .find(|s| s.headline() == Headline::Connected && s.provider != ProviderId::Acp)
-        .map(|s| s.provider)
-        .or_else(|| crate::connect::connected_choices(statuses).into_iter().find(|id| *id == ProviderId::Acp))
-        .or_else(|| enabled.iter().find(|s| matches!(s.installed, Installed::Yes { .. })).or_else(|| enabled.first()).map(|s| s.provider))
+    enabled.iter().find(|s| {
+        if s.provider == ProviderId::Acp {
+            acp.is_some_and(|state| state.auth == ConfiguredAgentAuth::Ready)
+        } else {
+            s.headline() == Headline::Connected
+        }
+    }).or_else(|| {
+        enabled.iter().find(|s| matches!(s.installed, Installed::Yes { .. }))
+    }).or_else(|| {
+        enabled.iter().find(|s| s.provider != ProviderId::Acp)
+    }).map(|s| s.provider)
 }
 
 /// Whether `id` can start a session now: on, and not found missing.
 pub(crate) fn usable_provider(statuses: &[ProviderStatus], id: ProviderId) -> bool {
-    statuses
-        .iter()
-        .any(|s| s.provider == id && s.enabled && s.installed != crate::provider_status::Installed::No)
+    use crate::provider_status::Installed;
+    use provider::registry::ConfiguredAgentAuth;
+    if id == ProviderId::Acp {
+        return acp_default_state().is_some_and(|state| {
+            !state.command_missing && statuses.iter().any(|s| s.provider == id && s.enabled
+                && (state.auth == ConfiguredAgentAuth::Ready || matches!(s.installed, Installed::Yes { .. })))
+        });
+    }
+    statuses.iter().any(|s| s.provider == id && s.enabled && s.installed != Installed::No)
 }
 
 /// [`default_new_provider`] over the live statuses; the first provider in
@@ -792,6 +816,33 @@ mod tests {
         // Probed: a row never checked reads Checking, never Connected.
         status.checked_at = Some(1);
         status
+    }
+
+    #[test]
+    fn an_empty_acp_catalog_cannot_win_the_default_picker_from_a_stale_status() {
+        use crate::provider_status::{Auth, Installed};
+        let stale = p1_status(ProviderId::Acp, Installed::yes("1.0", "/bin/stand-in"), Auth::Unverified);
+        let built_ins = ProviderId::all().into_iter().filter(|id| *id != ProviderId::Acp).map(|id| {
+            p1_status(id, Installed::No, Auth::Unknown)
+        });
+        let statuses: Vec<_> = built_ins.chain([stale.clone()]).collect();
+        assert_ne!(default_new_provider(&statuses), Some(ProviderId::Acp));
+        assert_eq!(default_new_provider(std::slice::from_ref(&stale)), None);
+        assert!(!usable_provider(&[stale], ProviderId::Acp), "a stale status cannot make an absent agent usable");
+    }
+
+    #[test]
+    fn an_available_acp_agent_can_become_the_default_after_its_probe() {
+        use crate::provider_status::{Auth, Installed};
+        use provider::registry::ConfiguredAgentState;
+        let available = ConfiguredAgentState::default();
+        let missing = ConfiguredAgentState { command_missing: true, ..Default::default() };
+        let mut status = p1_status(ProviderId::Acp, Installed::No, Auth::Unknown);
+        assert_eq!(choose_default_provider(std::slice::from_ref(&status), Some(&available)), None);
+        status.installed = Installed::yes("", "/bin/test-agent");
+        assert_eq!(choose_default_provider(std::slice::from_ref(&status), Some(&available)), Some(ProviderId::Acp));
+        assert_eq!(choose_default_provider(std::slice::from_ref(&status), Some(&missing)), None);
+        assert_eq!(choose_default_provider(&[status], None), None);
     }
 
     /// docs/50 P1: new sessions start on what can run, never on Muse for
