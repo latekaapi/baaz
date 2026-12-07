@@ -325,7 +325,7 @@ impl SessionView {
     /// What the search reads now.
     fn find_inputs(&self, cx: &gpui::App) -> Searched {
         Searched {
-            turns: Rc::clone(&self.cached_turns),
+            turns: Rc::clone(&self.list.cached_turns),
             toggled: Rc::clone(&self.toggled),
             fold: crate::layout::Layout::get(cx).fold_finished_turns,
             live_tail: self.runtime.read(cx).working() && !crate::runtime::captures(),
@@ -373,7 +373,7 @@ impl SessionView {
         let generation = find.generation + 1;
         let kept = find.current;
         let inputs = self.find_inputs(cx);
-        let sent = Rc::clone(&self.sent_pairs);
+        let sent = Rc::clone(&self.list.sent_pairs);
         let annotated = move |id: &str| sent.get(id).is_some_and(|item| item.annotations.is_some());
         let sources = find_sources(&inputs.turns, &inputs.toggled, inputs.fold, inputs.live_tail, &annotated);
         let bytes: usize = sources.iter().map(|s| s.text.len()).sum();
@@ -414,7 +414,7 @@ impl SessionView {
         if !fresh {
             return Some(kept.unwrap_or(0).min(matches.len() - 1));
         }
-        first_from(matches, &self.rows, self.list_state.logical_scroll_top().item_ix)
+        first_from(matches, &self.list.rows, self.list.list_state.logical_scroll_top().item_ix)
     }
 
     /// Land a search's result (dropped if a newer one started) and bring
@@ -451,7 +451,7 @@ impl SessionView {
         let Some(find) = self.find_state(cx).filter(|find| find.landing > 0) else { return };
         let left = find.landing - 1;
         let target = find.current.and_then(|at| find.matches.get(at).cloned());
-        let drawn = target.filter(|found| scroll_item(&self.rows, found).is_some_and(|ix| self.list_state.bounds_for_item(ix).is_some()));
+        let drawn = target.filter(|found| scroll_item(&self.list.rows, found).is_some_and(|ix| self.list.list_state.bounds_for_item(ix).is_some()));
         let Some(entity) = self.find_entity(cx) else { return };
         match drawn {
             Some(target) => {
@@ -509,30 +509,8 @@ impl SessionView {
     /// bar stands above the list, never over it, so the row's top is clear.
     /// `false` when the row has no height yet, so only its top was brought.
     fn scroll_to_find_match(&mut self, found: &FindMatch) -> bool {
-        let Some(ix) = scroll_item(&self.rows, found) else { return true };
-        let viewport = self.list_state.viewport_bounds();
-        let height = self.list_state.bounds_for_item(ix).map(|b| (f32::from(b.top()), f32::from(b.size.height)));
-        if let Some((top, h)) = height {
-            let y = top + found.position * h;
-            let visible_bottom = f32::from(viewport.bottom()) - self.bottom_inset - self.stack_h.get();
-            if viewport.size.height > px(0.0) && y >= f32::from(viewport.top()) && y + scale::SP_6 <= visible_bottom {
-                return true;
-            }
-        }
-        let view_h = f32::from(viewport.size.height).max(1.0);
-        let inner = match height {
-            Some((_, h)) if h > view_h * 0.6 => (found.position * h - view_h / 3.0).max(0.0),
-            _ => 0.0,
-        };
-        self.follow = false;
-        self.at_end_before = false;
-        // The bar opening shrinks the list by its height on the next layout;
-        // a list that stood at its end would follow its end through that
-        // change (`note_list_height`) and undo this scroll. Forgetting the
-        // last height makes that layout a first measurement, not a change.
-        self.list_height = None;
-        self.list_state.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(inner) });
-        height.is_some()
+        let Some(ix) = scroll_item(&self.list.rows, found) else { return true };
+        self.list.scroll_to_match(ix, found.position)
     }
 
     /// The find bar above the transcript: the field, "3 of 12", ↑ ↓, Match
@@ -794,7 +772,7 @@ mod tests {
                     rt.store.apply_deltas(deltas);
                 });
                 view.sync_render_cache(cx);
-                assert_eq!(view.cached_turns.len(), 4, "the transcript folded in");
+                assert_eq!(view.list.cached_turns.len(), 4, "the transcript folded in");
             });
         });
         // Closed: nothing searched, no marks, no bar, steps do nothing.
@@ -885,9 +863,9 @@ mod tests {
                 view.sync_render_cache(cx);
                 // The reader stands past the first two matches (a fresh
                 // person's search would start at the third).
-                let second_block = view.rows.iter().position(|r| *r == (1, 1)).expect("the second block's row");
-                view.list_state.reset(view.rows.len());
-                view.list_state.scroll_to(gpui::ListOffset { item_ix: second_block, offset_in_item: px(0.0) });
+                let second_block = view.list.rows.iter().position(|r| *r == (1, 1)).expect("the second block's row");
+                view.list.list_state.reset(view.list.rows.len());
+                view.list.list_state.scroll_to(gpui::ListOffset { item_ix: second_block, offset_in_item: px(0.0) });
                 assert!(view.render_find_bar(window, cx).is_some());
                 let find = view.find_state(cx).expect("open");
                 assert_eq!(find.matches.len(), 5, "the history landed and was searched");

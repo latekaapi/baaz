@@ -261,7 +261,7 @@ impl SessionView {
     /// these returned turns leave it out.
     pub(crate) fn handoff_snapshot_turns(&mut self, cx: &mut gpui::App) -> Vec<Turn> {
         self.refresh_render_cache(cx);
-        let turns: Vec<Turn> = self.cached_turns.iter().map(|turn| (**turn).clone()).collect();
+        let turns: Vec<Turn> = self.list.cached_turns.iter().map(|turn| (**turn).clone()).collect();
         crate::handoff_snapshot::without_handoff_cards(turns)
     }
 }

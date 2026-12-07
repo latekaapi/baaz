@@ -6799,13 +6799,13 @@ mod tests {
         }));
         vc.update(|_, cx| view.update(cx, |view, cx| {
             view.sync_render_cache(cx);
-            view.follow = false;
-            assert!(view.sent_pairs.is_empty(), "the initial frame preceded the restore");
+            view.list.follow = false;
+            assert!(view.list.sent_pairs.is_empty(), "the initial frame preceded the restore");
         }));
         vc.run_until_parked();
         vc.update(|_, cx| view.update(cx, |view, cx| {
             view.sync_render_cache(cx);
-            assert_eq!(view.sent_pairs.get("user"), Some(&item), "the idle bubble's saved annotation is drawn");
+            assert_eq!(view.list.sent_pairs.get("user"), Some(&item), "the idle bubble's saved annotation is drawn");
         }));
         assert_eq!(waits, 0, "first replay never waits for the database");
         restore_state(state);
@@ -7769,7 +7769,7 @@ mod tests {
         }
         send(vec![Delta::BlockAdded { turn_id: "t-1".into(), block: text(para.repeat(6), true) }]);
         draw(vc);
-        let top = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).list_state.logical_scroll_top());
+        let top = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).list.list_state.logical_scroll_top());
         let at_end = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).at_transcript_end());
         let pill = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.update(cx, |view, cx| view.render_jump_pill(cx).is_some()));
         assert!(at_end(vc), "a running reply is read at its end");
@@ -7843,9 +7843,9 @@ mod tests {
         let short = |vc: &mut gpui::VisualTestContext| {
             vc.update(|_, cx| {
                 view.update(cx, |view, cx| {
-                    view.follow = false;
-                    view.at_end_before = true;
-                    view.list_state.scroll_by(gpui::px(-200.));
+                    view.list.follow = false;
+                    view.list.at_end_before = true;
+                    view.list.list_state.scroll_by(gpui::px(-200.));
                     view.note_end_after_layout(cx);
                 })
             });
@@ -7855,7 +7855,7 @@ mod tests {
         assert!(at_end(vc), "the turn is followed");
         vc.update(|_, cx| view.update(cx, |view, _| view.hold_the_end()));
         short(vc);
-        assert!(!vc.update(|_, cx| view.read(cx).follow), "the person's own change is not");
+        assert!(!vc.update(|_, cx| view.read(cx).list.follow), "the person's own change is not");
     }
 
     /// docs/90 F-262: a search lands on its match, not on the top of the
@@ -7894,11 +7894,11 @@ mod tests {
         draw(vc);
         vc.update(|_, cx| {
             let view = view.read(cx);
-            let row = view.rows.iter().position(|r| *r == (0, 0)).expect("the answer's row");
-            let drawn = view.list_state.bounds_for_item(row).expect("the answer is on screen");
+            let row = view.list.rows.iter().position(|r| *r == (0, 0)).expect("the answer's row");
+            let drawn = view.list.list_state.bounds_for_item(row).expect("the answer is on screen");
             // The match is two thirds of the way down the answer.
             let at = drawn.top() + drawn.size.height * 0.67;
-            let seen = view.list_state.viewport_bounds();
+            let seen = view.list.list_state.viewport_bounds();
             assert!(at > seen.top() && at < seen.bottom(), "the match is on screen: {at:?} in {seen:?}");
         });
     }
@@ -8450,7 +8450,7 @@ mod tests {
         // capture draws by hand with nothing else waking the window.
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.bottom_inset = 0.0;
+                view.list.bottom_inset = 0.0;
                 cx.notify();
             })
         });
@@ -8458,7 +8458,7 @@ mod tests {
             vc.update(|window, cx| window.draw(cx).clear(cx));
             vc.run_until_parked();
         }
-        let inset = vc.update(|_, cx| view.read(cx).bottom_inset);
+        let inset = vc.update(|_, cx| view.read(cx).list.bottom_inset);
         assert!(inset > 0.0, "the band measured itself");
         let stack = vc.debug_bounds("session-stack").expect("the stack draws");
         let window_h = vc.update(|window, _| f32::from(window.viewport_size().height));
@@ -8974,7 +8974,7 @@ mod tests {
         let rows = |vc: &mut gpui::VisualTestContext, view: &Entity<SessionView>| {
             vc.update(|_, cx| {
                 let view = view.read(cx);
-                (view.rows.len(), view.list_len, view.suffix_inputs.map(|(_, fold)| fold))
+                (view.list.rows.len(), view.list.list_len, view.list.suffix_inputs.map(|(_, fold)| fold))
             })
         };
         let (folded, drawn, fold) = rows(vc, &shown);

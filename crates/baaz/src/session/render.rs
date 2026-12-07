@@ -111,7 +111,7 @@ impl SessionView {
         // stack — status, approvals, banners, queue, the caret menus'
         // anchor — floats just above the band, reporting its height so
         // the list's end clears both.
-        let stack_h = self.stack_h.clone();
+        let stack_h = self.list.stack_h.clone();
         let stack = v_flex()
             .w_full()
             .children(status)
@@ -142,7 +142,7 @@ impl SessionView {
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(px(self.bottom_inset))
+                    .bottom(px(self.list.bottom_inset))
                     .debug_selector(|| "session-stack".into())
                     .on_children_prepainted(move |bounds, _, cx| {
                         let height = bounds.first().map(|b| f32::from(b.size.height)).unwrap_or(0.0);
@@ -208,7 +208,7 @@ impl SessionView {
     /// band, the signed-out banner included; the session's own stack floats
     /// right above that and reports its height.
     pub fn render_jump_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.at_transcript_end() || self.cached_turns.is_empty() || self.runtime.read(cx).waiting_on_you().is_some() {
+        if self.at_transcript_end() || self.list.cached_turns.is_empty() || self.runtime.read(cx).waiting_on_you().is_some() {
             return None;
         }
         let jump = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.jump_list(super::ListJump::Tail, cx));
@@ -218,7 +218,7 @@ impl SessionView {
                 .left_0()
                 .right_0()
                 .bottom(gpui::relative(1.0))
-                .pb(px(jump_pill_lift(self.stack_h.get())))
+                .pb(px(jump_pill_lift(self.list.stack_h.get())))
                 .flex()
                 .justify_center()
                 .child(aui::transcript::jump_pill("jump-latest", "Jump to latest").on_jump(jump))
@@ -323,20 +323,20 @@ impl SessionView {
         // a second after ≥ 60 inputs/s, but the 60 Hz momentum tail sits on
         // its threshold. A settled transcript requests nothing once it
         // lapses, which is what `bench-idle` asserts.
-        if self.gesture_active() {
+        if self.list.gesture_active() {
             aui_motion::request_frame(window);
         }
         self.sync_render_cache(cx);
         #[cfg(feature = "probe")]
         if let Some(sent_at) = self.runtime.read(cx).probe.send_trace_turns {
-            let replied = self.cached_turns.len() >= sent_at + 2
-                && matches!(self.cached_turns.last().map(|turn| &**turn), Some(aui_protocol::Turn::Assistant { .. }));
+            let replied = self.list.cached_turns.len() >= sent_at + 2
+                && matches!(self.list.cached_turns.last().map(|turn| &**turn), Some(aui_protocol::Turn::Assistant { .. }));
             if replied {
                 self.runtime.update(cx, |rt, _| rt.probe.send_trace_turns = None);
                 crate::log::send_reply_painted();
             }
         }
-        if self.cached_turns.is_empty() {
+        if self.list.cached_turns.is_empty() {
             return self.empty_or_loading(window, cx);
         }
         let folds = self.fold_intents(window, cx);
@@ -349,7 +349,7 @@ impl SessionView {
         if folds.terminal_live && self.terminal_tick.is_none() {
             self.watch_terminal_mirror(Rc::clone(&folds.terminal_mirror), cx);
         }
-        self.advance_quote_scroll(window);
+        self.quote.advance_quote_scroll(&self.list.list_state, window);
         let quote_bar = self.render_quote_bar(window, cx);
         let element = self.transcript_list(folds, quote_bar, cx);
         record_frame_stats(frame_start.elapsed());
@@ -357,97 +357,8 @@ impl SessionView {
         element
     }
 
-    /// D4: scrolls the transcript so `turn`'s first row is at the top —
-    /// the quote's way back to its source. D6 (docs/43 §0): eased over
-    /// 260 ms, out — the jump is measured, undone, then travelled.
-    pub(super) fn scroll_to_turn(&mut self, turn: &str, cx: &mut Context<Self>) {
-        let mut ix = 0usize;
-        for (id, rows) in &self.row_counts {
-            if id == turn {
-                self.follow = false;
-                let target = gpui::ListOffset { item_ix: ix, offset_in_item: px(0.0) };
-                let from = self.list_state.scroll_px_offset_for_scrollbar();
-                self.list_state.scroll_to(target);
-                let to = self.list_state.scroll_px_offset_for_scrollbar();
-                if cx.reduce_motion() || crate::runtime::captures() || (f32::from(to.y) - f32::from(from.y)).abs() < 1.0 {
-                    self.quote_scroll = None;
-                } else {
-                    self.list_state.set_offset_from_scrollbar(from);
-                    self.quote_scroll = Some((std::time::Instant::now(), from, to, target));
-                }
-                cx.notify();
-                return;
-            }
-            ix += rows;
-        }
-    }
-
-    /// A sent quote was pressed (docs/43 §0): scroll back to its source
-    /// turn, then flash the span it was taken from, once the scroll lands.
-    pub(super) fn scroll_to_quote(&mut self, turn: &str, words: &str, cx: &mut Context<Self>) {
-        self.quote_flash_pending = self.runtime.read(cx).attachments.sent_quote_spans.get(&(turn.to_string(), words.trim_end().to_string())).cloned();
-        self.scroll_to_turn(turn, cx);
-        if self.quote_scroll.is_none() {
-            self.start_quote_flash();
-        }
-    }
-
-    fn start_quote_flash(&mut self) {
-        if let Some((turn, span)) = self.quote_flash_pending.take() {
-            self.quote_flash = Some((std::time::Instant::now(), turn, span));
-        }
-    }
-
-    /// The flashing source span for the folds: its turn, span and tint
-    /// strength now (1 → 0, linear, as the Changes rows fade); clears itself
-    /// when done. The render asks for the next frame while it runs.
-    pub(super) fn quote_flash_now(&mut self) -> Option<(String, aui::transcript::MessageSelection, f32)> {
-        let (at, turn, span) = self.quote_flash.clone()?;
-        let elapsed = at.elapsed();
-        if elapsed >= super::QUOTE_FLASH {
-            self.quote_flash = None;
-            return None;
-        }
-        Some((turn, span, 1.0 - elapsed.as_secs_f32() / super::QUOTE_FLASH.as_secs_f32()))
-    }
-
-    /// One frame of a quote's scroll back to its source.
-    pub(super) fn advance_quote_scroll(&mut self, window: &mut Window) {
-        let Some((at, from, to, target)) = self.quote_scroll else { return };
-        let t = (at.elapsed().as_secs_f32() / 0.26).min(1.0);
-        if t >= 1.0 {
-            self.list_state.scroll_to(target);
-            self.quote_scroll = None;
-            self.start_quote_flash();
-            aui_motion::request_frame(window);
-            return;
-        }
-        let eased = 1.0 - (1.0 - t).powi(3);
-        let y = f32::from(from.y) + (f32::from(to.y) - f32::from(from.y)) * eased;
-        self.list_state.set_offset_from_scrollbar(gpui::point(from.x, px(y)));
-        aui_motion::request_frame(window);
-    }
-
-    /// The one place a frame writes the render cache.
-    ///
-    /// Steady-state frames share one snapshot: re-snapshot only when the fold
-    /// grew or shrank under us, or when `follow` says the content changed.
     pub(super) fn sync_render_cache(&mut self, cx: &mut gpui::App) {
-        let live_len = self.runtime.read(cx).store.session().map(|s| s.turns.len()).unwrap_or(0);
-        // The cache holds more than the fold: the view-side handoff prefix
-        // and its one divider, minus the hidden pack bubble and the pack's
-        // hidden acknowledgement.
-        let expected = live_len
-            + self.runtime.read(cx).handoff_prefix().len()
-            + usize::from(self.runtime.read(cx).handoff_divider().is_some())
-            - usize::from(self.handoff_pack_hidden.is_some())
-            - usize::from(self.handoff_pack_reply_hidden.is_some());
-        // B12: a settle flips the last turn from live rows to the fold
-        // without adding a turn, so a busy flip rebuilds the row mapping
-        // too — otherwise the settled mapping would draw on live rows.
-        let busy = self.runtime.read(cx).working();
-        if expected != self.cached_turns.len() || self.follow || busy != self.synced_busy {
-            self.synced_busy = busy;
+        if self.list.needs_refresh(self.runtime.read(cx)) {
             self.refresh_render_cache(cx);
         }
     }
@@ -512,7 +423,7 @@ impl SessionView {
             at_rest: self.at_rest,
             // One clock per frame for every turn age, and the one turn (if
             // any) holding its copy check.
-            now_ms: self.frame_now_ms(),
+            now_ms: self.list.frame_now_ms(),
             copied: Rc::new(self.copied_turn.iter().cloned().collect()),
             // Rule 13: only where the fork cuts at the turn (Claude Code, Codex, Muse).
             branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession)
@@ -520,7 +431,7 @@ impl SessionView {
                 && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
             branches: Rc::new(self.runtime.read(cx).branch_counts.clone()),
             branches_share_folder: self.runtime.read(cx).branches_share_folder(),
-            full_output: Rc::clone(&self.cached_full_output),
+            full_output: Rc::clone(&self.list.cached_full_output),
             show_full_output: {
                 let show = cx.listener(|this: &mut Self, id: &String, _, cx| {
                     this.runtime.update(cx, |rt, cx| rt.show_full_output(id.clone(), cx));
@@ -585,9 +496,9 @@ impl SessionView {
             // Cross-block spans (C8b): every turn gets its own held span,
             // and every event carries its turn's markdown source back, so
             // the fold slices the exact view the person dragged in.
-            span_held: Rc::clone(&self.span_held),
+            span_held: self.quote.span_snapshot(),
             span_flash: {
-                let flash = self.quote_flash_now();
+                let flash = self.quote.quote_flash_now();
                 if flash.is_some() {
                     aui_motion::request_frame(window);
                 }
@@ -708,7 +619,7 @@ impl SessionView {
             workspace_root: self.runtime.read(cx).workspace.clone(),
             // Q1b: first-seen tool-call starts for the live run rows,
             // stamped where applied deltas materialise below.
-            sent: Rc::clone(&self.sent_pairs),
+            sent: Rc::clone(&self.list.sent_pairs),
             open_attachment: {
                 // D6 (docs/43 §4): an image tile opens the image view; any
                 // other file reveals in Files.
@@ -725,7 +636,7 @@ impl SessionView {
                 let scroll = cx.listener(|this: &mut Self, (turn, words): &(String, String), _, cx| this.scroll_to_quote(turn, words, cx));
                 Some(Rc::new(move |turn: String, words: String, window: &mut Window, cx: &mut gpui::App| scroll(&(turn, words), window, cx)))
             },
-            tool_starts: Rc::clone(&self.tool_first_seen),
+            tool_starts: Rc::clone(&self.list.tool_first_seen),
             // docs/82 6.4: "Undo turn" on the fold rows of the turns Undo
             // can act on now, and the note under an undone turn.
             undo_turn: self.rt(cx).undo_offered().map(|offered| {
@@ -783,7 +694,7 @@ impl SessionView {
         let mut live = false;
         let Some(host) = &self.terminal_host else { return (mirror, live) };
         let host = host.read(cx);
-        for turn in self.cached_turns.iter() {
+        for turn in self.list.cached_turns.iter() {
             for block in turn.blocks() {
                 let aui_protocol::Block::ToolCall { id, kind, verb, target, .. } = block else {
                     continue;
@@ -824,188 +735,16 @@ impl SessionView {
         (mirror, live)
     }
 
-    /// Bring the virtual list in step with the cache.
-    ///
-    /// One item per row (a block, a bubble, a silent footer), never per
-    /// turn: gpui lays a visible item out whole every frame, and a real turn
-    /// can run to hundreds of blocks, so per-turn items cost a frame what
-    /// the biggest visible turn cost — 8 ms p90 on a real session, past a
-    /// 120 Hz budget.
-    ///
-    /// Heights: an unmeasured row with no hint counts as 0 px in the list's
-    /// sum tree, so an upward flick over such rows clamps at the head and
-    /// teleports there (H2). Every row therefore carries a hint until it is
-    /// measured — on the first fill, after every history page (the
-    /// 2026-09-12 fix hinted the first fill only), and again after gpui
-    /// forgot every height on a width change. The splice is the changed
-    /// range only: the rows above the first turn whose row count changed
-    /// keep their measurements. A pure append (a streaming block) measures
-    /// the new tail and nothing else; a page landing during the backfill
-    /// re-hints instead, because a thousand events of unhinted rows above a
-    /// tail-pinned reader is exactly the H2 stack.
-    pub(super) fn sync_virtual_list(&mut self, counts: &[(String, usize)], cx: &gpui::App) {
-        let count: usize = counts.iter().map(|(_, n)| n).sum();
-        // Rows above the first turn a refresh rebuilt since the last sync
-        // are unchanged, so only the rebuilt suffix is compared and copied
-        // (perf P1: a 3,000-turn transcript compared and cloned every id
-        // string per streamed chunk). No rebuild since: nothing to compare.
-        let shared = counts.len().min(self.synced_counts.len());
-        let hint = self.rows_changed_from.take().unwrap_or(shared).min(shared);
-        let same_rows = hint
-            + counts[hint..shared]
-                .iter()
-                .zip(self.synced_counts[hint..shared].iter())
-                .take_while(|(a, b)| a == b)
-                .count();
-        let changed = count != self.list_len || same_rows != counts.len() || counts.len() != self.synced_counts.len();
-        // Never re-anchor under a gesture. While one is in
-        // flight no `reset` runs and the tail does not re-engage; whatever
-        // is owed lands on the first frame after it lapses.
-        let gesture = self.gesture_active();
-        if changed {
-            let old = self.list_len;
-            // The first row of the first turn whose `(id, rows)` differs from
-            // what the list was last synced to; everything before it is
-            // unchanged and stays measured.
-            let same = same_rows;
-            let mut from: usize = counts.iter().take(same).map(|(_, n)| n).sum();
-            // A turn that only gained rows keeps the ones it had: replacing
-            // the row a reader stands in throws them to the turn's top
-            // (F-256). Visible rows are laid out afresh every frame anyway.
-            if let (Some((id, rows)), Some((old_id, old_rows))) = (counts.get(same), self.synced_counts.get(same)) {
-                if id == old_id && rows > old_rows {
-                    from += old_rows;
-                }
-            }
-            self.list_len = count;
-            self.synced_counts.truncate(same);
-            self.synced_counts.extend_from_slice(&counts[same..]);
-            if old == 0 || self.runtime.read(cx).backfill.is_loading() {
-                if gesture {
-                    // The count still moves (a splice never resets), but the
-                    // re-hint waits: new rows ride no hint for a few frames
-                    // rather than paying a `reset`'s dropped wheel events
-                    // mid-gesture.
-                    self.list_state.splice(from..old, count - from);
-                    self.rehint_deferred = true;
-                } else {
-                    self.rehint_rows(count);
-                    self.note_trace_rehint();
-                }
-            } else {
-                self.list_state.splice(from..old, count - from);
-            }
-        } else if std::mem::take(&mut self.rehint) {
-            if gesture {
-                self.rehint_deferred = true;
-            } else {
-                self.rehint_rows(count);
-                self.note_trace_rehint();
-            }
-        }
-        if !gesture && std::mem::take(&mut self.rehint_deferred) {
-            self.rehint_rows(count);
-            self.note_trace_rehint();
-        }
-        // Tail-follow re-engages only at the end, and never under a gesture:
-        // a downward flick the reader started stays theirs until it lapses.
-        // A swallowed `follow` is re-raised by the next fold change.
-        // Where the list stood before this sync (`transcript_list` reads it
-        // first): a splice above leaves rows of unknown height, and asking
-        // after it reads every reader as at the end (F-256).
-        if std::mem::take(&mut self.follow) && !gesture && self.at_end_before {
-            self.list_state.scroll_to_end();
-        }
-    }
-
-    /// Give every unmeasured row a hint, keeping measured heights (they
-    /// become their own hints) and the scroll position. `reset` drops the
-    /// scroll position and the wheel events until the next paint, so the
-    /// position is put back by hand; one frame of dropped wheel events is the
-    /// price, paid only on a page landing or a width change.
-    ///
-    /// The hint stays uniform: gpui-pre 0.3.3 exposes no
-    /// per-item hint — `ListItem` is a private enum, and `splice` and
-    /// `splice_focusable` both build `Unmeasured { size_hint: None }`, so
-    /// only `reset_with_uniform_height` can hint at all. Per-kind estimates
-    /// would need a gpui fork, which the round rules out.
-    fn rehint_rows(&mut self, count: usize) {
-        let at_end = self.at_end_before;
-        let top = self.list_state.logical_scroll_top();
-        self.list_state.reset_with_uniform_height(count, px(ROW_HEIGHT_HINT));
-        if at_end {
-            self.list_state.scroll_to_end();
-        } else if top.item_ix < count {
-            self.list_state.scroll_to(top);
-        }
-    }
-
-    /// The list's laid-out width, reported once per frame from the wrapper's
-    /// prepaint. A change means gpui has just dropped every row height and
-    /// hint; the next sync re-hints.
-    ///
-    /// The layout that just ran at the new width reflowed the visible rows
-    /// (a narrower list wraps them taller) under the anchor the last layout
-    /// left, so a list that stood at its end before it is now short of it:
-    /// the tail, and the progress row in it, slid under the composer (task
-    /// 5.9, `right-changes-full`: 36 px, the approval footer's wrapped
-    /// line). Only the re-hint put it back, and the re-hint runs in a
-    /// render that nothing asked for: this report comes from inside a draw,
-    /// where a notify is lost, and the column is cached — a capture's hand-
-    /// drawn frames, or a window with its frame source stopped, kept the
-    /// short list for good. So an owed re-hint asks for the render past the
-    /// draw ([`Self::note_end_after_layout`], reported right after this),
-    /// and the end is pinned here from where the list stood before this
-    /// layout, never from where the reflow left it.
-    pub(super) fn note_list_width(&mut self, width: f32) {
-        if self.list_width.is_some_and(|last| (last - width).abs() > 0.5) {
-            self.rehint = true;
-            if self.at_end_before && !self.gesture_active() {
-                self.follow = true;
-                self.list_state.scroll_to_end();
-            }
-        }
-        self.list_width = Some(width);
-    }
-
-    /// The list's viewport height, reported with its width: a change under
-    /// a list that stood at its end keeps it there.
-    pub(super) fn note_list_height(&mut self, height: f32, cx: &mut Context<Self>) {
-        let changed = self.list_height.is_some_and(|last| (last - height).abs() > 0.5);
-        self.list_height = Some(height);
-        if changed && self.at_end_before {
+    fn note_list_layout(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
+        self.list.note_list_width(width);
+        if self.list.note_list_height(height) {
             self.jump_list(super::ListJump::Tail, cx);
         }
+        self.note_end_after_layout(cx);
     }
 
-    /// Whether the list stands at its end changed while it laid out: this
-    /// frame's needs-you banner and `SeenToEnd` were decided from the
-    /// position before the layout (`at_end_before`), so draw once more.
-    /// A jump that lands while rows are still unmeasured reads "at the end"
-    /// (gpui answers `None`) and, with nothing else to wake the window, the
-    /// banner pointing at a waiting card above never came (the
-    /// `transcript-full-top` capture flake). Deferred: a notify made inside
-    /// the draw is dropped.
-    ///
-    /// A re-hint owed by a width change ([`Self::note_list_width`]) asks
-    /// for the same deferred draw: it runs in a render, and a cached column
-    /// is rendered only when something asks.
-    ///
-    /// docs/90 F-320: a row at the end can grow in a layout no sync asked
-    /// for (an approval card opening to its full height, a fold's own
-    /// animation). While a turn runs, a list that stood at its end before
-    /// that layout is pinned back; a person's own scroll or fold is not.
     pub(super) fn note_end_after_layout(&mut self, cx: &mut Context<Self>) {
-        if self.at_end_before
-            && self.list_height.is_some()
-            && !self.at_transcript_end()
-            && !self.gesture_active()
-            && self.runtime.read(cx).working()
-        {
-            self.follow = true;
-            self.list_state.scroll_to_end();
-        }
-        if self.rehint || self.at_transcript_end() != self.at_end_before {
+        if self.list.note_end_after_layout(self.runtime.read(cx)) {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = view.update(cx, |_, cx| cx.notify());
@@ -1024,24 +763,20 @@ impl SessionView {
         // session to its end: tell the application, outside this draw (an
         // event made inside it would ride the same lost-effect path as an
         // in-draw notify).
-        let was_at_end = self.at_end_before;
-        self.at_end_before = self.at_transcript_end();
-        if self.at_end_before && !was_at_end && !self.runtime.read(cx).backfill.is_loading() {
+        if self.list.begin_layout() && !self.runtime.read(cx).backfill.is_loading() {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = view.update(cx, |_, cx| cx.emit(SessionEvent::SeenToEnd));
             });
         }
         // The list's end clears the floating band and the stack above it.
-        let tail_h = super::TAIL_SPACER_H + self.bottom_inset + self.stack_h.get();
-        let counts = std::mem::take(&mut self.row_counts);
-        self.sync_virtual_list(&counts, cx);
-        self.row_counts = counts;
-        let last_turn = self.cached_turns.len().saturating_sub(1);
-        let last_row = self.rows.len().saturating_sub(1);
+        let tail_h = super::TAIL_SPACER_H + self.list.bottom_inset + self.list.stack_h.get();
+        self.list.sync_virtual_list(self.runtime.read(cx).backfill.is_loading());
+        let last_turn = self.list.cached_turns.len().saturating_sub(1);
+        let last_row = self.list.rows.len().saturating_sub(1);
         // `Rc` clones: O(1). Only visible rows are built below.
-        let turns = self.cached_turns.clone();
-        let rows = self.rows.clone();
+        let turns = self.list.cached_turns.clone();
+        let rows = self.list.rows.clone();
         // Read before the `'static` row closure below: replayed history
         // draws settled while nothing is live (see the `settled` flag).
         let idle = !self.runtime.read(cx).working();
@@ -1071,12 +806,12 @@ impl SessionView {
             // The quote flow (docs/43 §0): the press and the release in the
             // transcript place the selection bar.
             .capture_any_mouse_down(cx.listener(|this: &mut Self, e: &gpui::MouseDownEvent, _, _| {
-                this.quote_press = Some(e.position);
-                this.quote_dismiss = this.quote_anchor.is_some();
-                this.quote_anchor = None;
+                this.quote.note_press(e.position);
             }))
             .capture_any_mouse_up(cx.listener(|this: &mut Self, e: &gpui::MouseUpEvent, _, cx| {
-                this.note_quote_release(e.position, cx);
+                if this.quote.note_quote_release(e.position, &this.list.list_state) {
+                    cx.notify();
+                }
             }))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this: &mut Self, _: &gpui::MouseUpEvent, _, cx| {
                 this.dismiss_quote_on_click(cx);
@@ -1085,7 +820,7 @@ impl SessionView {
                 let view = cx.entity().downgrade();
                 move |bounds, _, cx| {
                     if let Some(first) = bounds.first().copied() {
-                        let _ = view.update(cx, |v, _| v.transcript_bounds = Some(first));
+                        let _ = view.update(cx, |v, _| v.quote.note_bounds(first));
                     }
                 }
             })
@@ -1123,9 +858,7 @@ impl SessionView {
                             let width = f32::from(first.size.width);
                             let height = f32::from(first.size.height);
                             let _ = width_report.update(cx, |view, cx| {
-                                view.note_list_width(width);
-                                view.note_list_height(height, cx);
-                                view.note_end_after_layout(cx);
+                                view.note_list_layout(width, height, cx);
                             });
                         }
                     })
@@ -1161,7 +894,7 @@ impl SessionView {
                     // than vertical is left alone, so a wide markdown table
                     // still scrolls sideways.
                     .child(
-                        list(self.list_state.clone(), move |ix, window, cx| {
+                        list(self.list.list_state.clone(), move |ix, window, cx| {
                             // One item per row of a turn: only visible rows are
                             // built and laid out per frame, so per-frame cost
                             // stays bounded by what is on screen, not by the
@@ -1246,7 +979,8 @@ impl SessionView {
             .runtime
             .update(cx, |rt, _| if rt.store.session().is_some() { rt.store.take_dirty() } else { None });
         if let Some(dirty) = dirty.as_ref() {
-            if self.refresh_render_suffix(dirty, fold, cx) {
+            if let Some(from) = self.list.refresh_render_suffix(dirty, fold, self.runtime.read(cx), &self.toggled, self.toggled_gen) {
+                self.refresh_card_state(from, cx);
                 return;
             }
         }
@@ -1256,7 +990,7 @@ impl SessionView {
     #[cfg(feature = "probe")]
     /// How many turns the render cache holds (`--perf-turn`).
     pub(crate) fn cached_turn_count(&self) -> usize {
-        self.cached_turns.len()
+        self.list.cached_turns.len()
     }
 
     #[cfg(feature = "probe")]
@@ -1264,7 +998,7 @@ impl SessionView {
     /// holds it: the markdown the transcript draws for a streaming answer
     /// (`--perf-turn`).
     pub(crate) fn last_answer_text(&self) -> String {
-        self.cached_turns
+        self.list.cached_turns
             .iter()
             .rev()
             .find_map(|turn| match &**turn {
@@ -1277,372 +1011,13 @@ impl SessionView {
             .unwrap_or_default()
     }
 
-    /// The whole-transcript refresh: every turn reconsidered, every row
-    /// counted. What a fresh session, a handoff view, a removed turn or a
-    /// toggle takes; streaming takes [`Self::refresh_render_suffix`].
-    fn refresh_render_full(&mut self, dirty: Option<HashSet<String>>, fold: bool, cx: &gpui::App) {
-        if self.runtime.read(cx).store.session().is_some() {
-            // Only the turns that changed are copied. The rest hand back the
-            // `Rc` the previous snapshot already held, so a streaming chunk
-            // costs one turn's clone rather than the transcript's
-            // (finding `performance-4`). The comparison is what makes it
-            // safe without a dirty list: an unequal turn is always re-cloned,
-            // whatever produced the change.
-            // Every fold turn the dirty set leaves out is the snapshot's own
-            // `Rc`, taken without comparing it (the deep compare was 2.1 ms a
-            // refresh at 3,000 turns). `None` — a fresh or re-folded session
-            // — compares everything, as before. Exactness is pinned by
-            // the Muse fold's every-capture dirty-set test, and debug builds
-            // re-check every reuse below.
-            let mut held: HashMap<&str, &Rc<Turn>> = HashMap::with_capacity(self.cached_turns.len());
-            for turn in self.cached_turns.iter() {
-                held.insert(turn.id(), turn);
-            }
-            // The visible transcript: the view-side handoff prefix, exactly
-            // one divider, then the fold's own turns with the pack's user
-            // bubble and the pack's acknowledgement hidden (the divider
-            // stands for both). The prefix and the divider never enter the
-            // fold, so provider deltas never touch them — and both hidden
-            // turns stay in history, only undrawn.
-            let empty: &[Turn] = &[];
-            let own: &[Turn] =
-                self.runtime.read(cx).store.session().map(|s| s.turns.as_slice()).unwrap_or(empty);
-            let (pack_full, pack_display) = self.rt(cx).handoff_pack_texts();
-            let hidden = crate::handoff_snapshot::first_pack_user_id(own, pack_full, pack_display);
-            self.handoff_pack_hidden = hidden.clone();
-            let hidden_reply =
-                hidden.as_deref().and_then(|id| crate::handoff_snapshot::pack_acknowledgement_id(own, id));
-            self.handoff_pack_reply_hidden = hidden_reply.clone();
-            // `true` marks a fold turn (the dirty set speaks for it); the
-            // view-side prefix and divider always compare.
-            let visible: Vec<(&Turn, bool)> = self
-                .rt(cx).handoff_prefix()
-                .iter()
-                .map(|rc| (rc as &Turn, false))
-                .chain(self.runtime.read(cx).handoff_divider().map(|turn| (turn, false)))
-                .chain(
-                    own.iter()
-                        .filter(|turn| {
-                            hidden.as_deref() != Some(turn.id()) && hidden_reply.as_deref() != Some(turn.id())
-                        })
-                        .map(|turn| (turn, true)),
-                )
-                .collect();
-            let turns: Vec<Rc<Turn>> = visible
-                .into_iter()
-                .map(|(turn, from_fold)| {
-                    let clean = from_fold && dirty.as_ref().is_some_and(|dirty| !dirty.contains(turn.id()));
-                    match held.get(turn.id()) {
-                        Some(previous) if clean => {
-                            debug_assert!(***previous == *turn, "turn {} changed but the fold did not mark it", turn.id());
-                            Rc::clone(previous)
-                        }
-                        Some(previous) if ***previous == *turn => Rc::clone(previous),
-                        _ => Rc::new(turn.clone()),
-                    }
-                })
-                .collect();
-            self.cached_turns = Rc::new(turns);
-            // D4: what each user turn was sent with, paired by text.
-            let mut pairs = HashMap::new();
-            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).attachments.sent_items, 0, &mut self.sent_cursors, &mut pairs);
-            self.sent_pairs = Rc::new(pairs);
-            self.sent_cursor_items = self.runtime.read(cx).attachments.sent_items.len();
-            // Q1b: first-seen wall times for tool calls, on the frame's
-            // own clock — the live run rows tick from these, never from
-            // summed durations.
-            let now_ms = self.frame_clock_ms(0);
-            transcript::refresh_tool_starts(&self.cached_turns, &mut self.tool_first_seen, now_ms);
-        }
-        // The list's rows, one per block, and the per-turn counts the next
-        // `sync_virtual_list` diffs against — plus one trailing spacer below
-        // the final block, so the last block never sits against the status
-        // row or a banner. A real list item (not padding), hinted like any
-        // row, so the virtual list's measurement rules hold: it counts in
-        // the totals, splices and hints exactly like a block row, and
-        // renders as one fixed-height row (`TAIL_SPACER_H`) in
-        // `transcript_list`.
-        self.row_counts.clear();
-        Rc::make_mut(&mut self.rows).clear();
-        self.rebuild_rows_from(0, fold, cx);
-        self.suffix_inputs = Some((self.toggled_gen, fold));
-        self.refresh_card_state(0, cx);
-    }
-
-    /// Bring `rows` and `row_counts` up to date from turn `from` on, keeping
-    /// everything before it: one item per block row through the shared slot
-    /// mapping, the same settled rule the list renderer draws with (only
-    /// the live tail draws live rows), plus one trailing spacer below the
-    /// final block so it never sits against the status row or a banner — a
-    /// real, hinted list item that renders as one fixed-height row
-    /// (`TAIL_SPACER_H`) in `transcript_list`. Each turn's count is
-    /// memoised against its snapshot `Rc` (see `row_memo`).
-    fn rebuild_rows_from(&mut self, from: usize, fold: bool, cx: &gpui::App) {
-        // Everything above `from` keeps its rows: the offset is what is left
-        // once the tail's rows (and the spacer) come off — summed over the
-        // tail, never the prefix, so a chunk at 3,000 turns adds 3 counts,
-        // not 3,000 (speed S4).
-        let offset: usize = if from == 0 {
-            0
-        } else if self.row_counts.len() >= from {
-            let tail: usize = self.row_counts[from..].iter().map(|(_, n)| n).sum();
-            self.rows.len().saturating_sub(tail)
-        } else {
-            self.row_counts.iter().map(|(_, n)| n).sum()
-        };
-        let last_turn = self.cached_turns.len().saturating_sub(1);
-        let live_tail = self.runtime.read(cx).working() && !crate::runtime::captures();
-        // docs/90 1.4: live by the running turn's id, not by being last.
-        let live_turn = self.runtime.read(cx).live_turn_id();
-        self.row_counts.truncate(from);
-        let rows = Rc::make_mut(&mut self.rows);
-        rows.truncate(offset);
-        for (turn_ix, turn) in self.cached_turns.iter().enumerate().skip(from) {
-            let is_live = match &live_turn {
-                Some(live) => turn.id() == live.as_str(),
-                None => turn_ix == last_turn,
-            };
-            let settled = !is_live || !live_tail;
-            let inputs = (settled, self.toggled_gen, fold);
-            let n = match self.row_memo.get(turn.id()) {
-                Some(hit) if Rc::ptr_eq(&hit.turn, turn) && hit.inputs == inputs => hit.rows,
-                _ => {
-                    let n = transcript::turn_mapped_rows(turn, settled, &self.toggled, fold);
-                    self.row_memo.insert(turn.id().to_owned(), RowMemo { turn: Rc::clone(turn), inputs, rows: n });
-                    n
-                }
-            };
-            rows.extend((0..n).map(|row| (turn_ix, row)));
-            self.row_counts.push((turn.id().to_owned(), n));
-        }
-        rows.push((self.cached_turns.len(), 0));
-        self.row_counts.push((TAIL_SPACER_ID.to_owned(), 1));
-        // A turn the session no longer has leaves the memo with the full
-        // refresh (the only path a removal takes).
-        if from == 0 {
-            let live: HashSet<&str> = self.cached_turns.iter().map(|turn| turn.id()).collect();
-            self.row_memo.retain(|id, _| live.contains(id.as_str()));
-        }
-        self.rows_changed_from = Some(self.rows_changed_from.map_or(from, |earlier| earlier.min(from)));
-    }
-
-    /// The streaming refresh: a fold change confined to the last few turns
-    /// rebuilds from the first changed turn and keeps everything above it
-    /// — turns, rows, counts, tool clocks — instead of re-walking a 3,000-
-    /// turn transcript per chunk (perf P1: 6.7 ms → see docs/51). `false`
-    /// means "not this kind of change": the caller runs the full refresh
-    /// with the same dirty set.
-    fn refresh_render_suffix(&mut self, dirty: &HashSet<String>, fold: bool, cx: &gpui::App) -> bool {
-        /// More changed turns than this is a page or a replay, not a stream.
-        const SUFFIX_LIMIT: usize = 64;
-        // A handoff view interleaves view-side turns and hides two of the
-        // fold's: the full refresh owns that mapping.
-        if !self.runtime.read(cx).handoff_prefix().is_empty()
-            || self.runtime.read(cx).handoff_divider().is_some()
-            || self.runtime.read(cx).handoff_pack_texts().0.is_some()
-            || self.handoff_pack_hidden.is_some()
-            || self.handoff_pack_reply_hidden.is_some()
-        {
-            return false;
-        }
-        // A toggle or the fold switch can change any turn's rows.
-        if self.suffix_inputs != Some((self.toggled_gen, fold)) {
-            return false;
-        }
-        let Some(session) = self.runtime.read(cx).store.session() else { return false };
-        let own = &session.turns;
-        let old_len = self.cached_turns.len();
-        if old_len == 0 || own.len() < old_len || self.row_counts.len() != old_len + 1 {
-            return false;
-        }
-        // The first changed turn, from the tail: a dirty id the session no
-        // longer has is a removal, which the full refresh owns.
-        let mut first = own.len();
-        let mut found = 0usize;
-        for (ix, turn) in own.iter().enumerate().rev() {
-            if found == dirty.len() {
-                break;
-            }
-            if dirty.contains(turn.id()) {
-                found += 1;
-                first = ix;
-            }
-        }
-        if found != dirty.len() {
-            return false;
-        }
-        // The old last turn too: a new turn after it, or a busy flip,
-        // changes its settled rows.
-        let from = first.min(old_len - 1);
-        if own.len() - from > SUFFIX_LIMIT {
-            return false;
-        }
-        if from > 0 && own[from - 1].id() != self.cached_turns[from - 1].id() {
-            return false;
-        }
-        // Keep the prefix in place: only the tail is cut and rebuilt (a
-        // shared snapshot is cloned once by `make_mut`, as before; an
-        // unshared one costs the suffix alone).
-        let cached = Rc::make_mut(&mut self.cached_turns);
-        let tail_old: Vec<Rc<Turn>> = cached.split_off(from);
-        cached.reserve(own.len() - from);
-        for turn in &own[from..] {
-            let previous = tail_old.iter().find(|old| old.id() == turn.id());
-            cached.push(match previous {
-                Some(previous) if !dirty.contains(turn.id()) => {
-                    debug_assert!(**previous == *turn, "turn {} changed but the fold did not mark it", turn.id());
-                    Rc::clone(previous)
-                }
-                Some(previous) if **previous == *turn => Rc::clone(previous),
-                _ => Rc::new(turn.clone()),
-            });
-        }
-        // D4 pairs: re-paired from `from` only, unless what was sent moved
-        // (a new item can pair an older turn), which re-pairs everything.
-        if self.sent_cursor_items == self.runtime.read(cx).attachments.sent_items.len() && self.sent_cursors.len() > from {
-            let pairs = Rc::make_mut(&mut self.sent_pairs);
-            for turn in &tail_old {
-                pairs.remove(turn.id());
-            }
-            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).attachments.sent_items, from, &mut self.sent_cursors, pairs);
-        } else {
-            let mut pairs = HashMap::new();
-            crate::sent::pair_from(&self.cached_turns, &self.runtime.read(cx).attachments.sent_items, 0, &mut self.sent_cursors, &mut pairs);
-            self.sent_pairs = Rc::new(pairs);
-            self.sent_cursor_items = self.runtime.read(cx).attachments.sent_items.len();
-        }
-        let now_ms = self.frame_clock_ms(from);
-        transcript::note_tool_starts(&self.cached_turns[from..], &mut self.tool_first_seen, now_ms);
-        self.rebuild_rows_from(from, fold, cx);
-        self.refresh_card_state(from, cx);
-        true
-    }
-
-    /// [`transcript::transcript_now_ms`] over the cached turns, resumed at
-    /// turn `from`: under the deterministic flag the clock is the newest
-    /// turn timestamp, kept as a prefix maximum so a streaming refresh
-    /// walks only the turns it rebuilt (speed S4); otherwise wall time.
-    fn frame_clock_ms(&mut self, from: usize) -> u64 {
-        if !crate::runtime::clock().is_frozen() {
-            return transcript::transcript_now_ms(&self.cached_turns);
-        }
-        let from = if self.ts_prefix.len() > from { from } else { 0 };
-        self.ts_prefix.truncate(from + 1);
-        if self.ts_prefix.is_empty() {
-            self.ts_prefix.push(0);
-        }
-        let mut newest = self.ts_prefix[from];
-        for turn in self.cached_turns.iter().skip(from) {
-            newest = newest.max(turn.timestamp().unwrap_or(0));
-            self.ts_prefix.push(newest);
-        }
-        if newest == 0 {
-            transcript::transcript_now_ms(&[])
-        } else {
-            newest
-        }
-    }
-
-    /// The frame's clock, read without walking the transcript: under the
-    /// deterministic flag the newest turn timestamp is the last refresh's
-    /// prefix maximum ([`Self::frame_clock_ms`] runs wherever
-    /// `cached_turns` is written, so a prefix one longer than the cache is
-    /// its own); otherwise wall time. docs/90 6.8: `fold_intents` walked
-    /// every turn per frame for this, a cost that grew with the session.
-    fn frame_now_ms(&self) -> u64 {
-        if crate::runtime::clock().is_frozen() && self.ts_prefix.len() == self.cached_turns.len() + 1 {
-            return match self.ts_prefix.last().copied() {
-                Some(newest) if newest > 0 => newest,
-                _ => transcript::transcript_now_ms(&[]),
-            };
-        }
-        transcript::transcript_now_ms(&self.cached_turns)
-    }
-
-    /// The per-refresh card facts: the newest pending approval, which open
-    /// card fields still wait, and each shell call's full-output state.
-    ///
-    /// The block walk covers turns `from..` only and keeps the
-    /// [`CardSite`]s above it (speed S4: the whole-transcript walk was
-    /// 0.79 ms a chunk at 3,000 turns, more than everything else a chunk
-    /// costs); the summary then reads the sites, which are the few turns
-    /// holding a pending card, an open question or a shell call.
     fn refresh_card_state(&mut self, from: usize, cx: &gpui::App) {
-        let keep = self.card_sites.partition_point(|site| site.turn_ix < from);
-        self.card_sites.truncate(keep);
-        for (turn_ix, turn) in self.cached_turns.iter().enumerate().skip(from) {
-            let mut site = CardSite { turn_ix, turn_id: turn.id().to_owned(), ..CardSite::default() };
-            for block in turn.blocks() {
-                match block {
-                    Block::Approval { id, state: aui_protocol::ApprovalState::Pending, choices, .. } => {
-                        site.pending.push((id.clone(), choices.clone()));
-                    }
-                    Block::Question { id, answer: None, .. } => site.questions.push(id.clone()),
-                    Block::ToolCall { id, body: aui_protocol::ToolBody::Shell { .. }, .. } => {
-                        site.shells.push(id.clone());
-                    }
-                    _ => {}
-                }
-            }
-            if !site.pending.is_empty() || !site.questions.is_empty() || !site.shells.is_empty() {
-                self.card_sites.push(site);
-            }
-        }
-        let mut full_output = HashMap::new();
-        // The newest pending approval: forward order, keeping the last hit,
-        // is the block the old per-frame reverse scan found first.
-        let mut pending: Option<(String, Vec<aui_protocol::ApprovalChoice>)> = None;
-        // An open card field stays open only while its card still waits:
-        // a field whose approval settled (or whose question was answered)
-        // is never drawn, yet it kept the composer's ⏎ bound to
-        // `ConfirmField` — every later Enter re-sent a decided approval
-        // (live 2026-10-17). The same walk finds whether each still waits.
-        let mut feedback_live = false;
-        let mut clarify_live = false;
-        let mut live_questions = HashSet::new();
-        let keep_picks = !self.selections.is_empty() || !self.previews.is_empty();
-        let stored = &self.runtime.read(cx).store.side().stored_outputs;
-        for site in &self.card_sites {
-            // An approval on a completed turn can no longer be answered.
-            // The newest turn can still end on a question awaiting input.
-            let over = self.runtime.read(cx).turn_over(&site.turn_id);
-            if !over {
-                for (id, choices) in &site.pending {
-                    pending = Some((id.clone(), choices.clone()));
-                    feedback_live |= self.feedback_open.as_ref().is_some_and(|(open, _)| open == id);
-                }
-            }
-            if !site.questions.is_empty() && (!over || self.runtime.read(cx).ended_on_questions(&self.cached_turns[site.turn_ix])) {
-                for id in &site.questions {
-                    if keep_picks {
-                        live_questions.insert(id.as_str());
-                    }
-                    clarify_live |= self.clarify_open.as_ref() == Some(id);
-                }
-            }
-            for id in &site.shells {
-                if stored.contains_key(id.as_str()) {
-                    let state = match self.runtime.read(cx).full_outputs.get(id) {
-                        Some(full_output::Fetch::Fetching) => FullOutputState::Fetching,
-                        Some(full_output::Fetch::Ready { lines, capped }) => {
-                            FullOutputState::Ready { lines: lines.clone(), capped: *capped }
-                        }
-                        None => FullOutputState::Idle,
-                    };
-                    full_output.insert(id.clone(), FullOutput { fetchable: true, state });
-                }
-            }
-        }
-        self.cached_full_output = Rc::new(full_output);
-        self.cached_pending_approval = pending;
-        self.selections.retain(|id, _| live_questions.contains(id.as_str()));
-        self.previews.retain(|id, _| live_questions.contains(id.as_str()));
-        if !feedback_live {
-            self.feedback_open = None;
-        }
-        if !clarify_live {
-            self.clarify_open = None;
-        }
+        self.list.refresh_card_state(from, self.runtime.read(cx), &mut self.feedback_open, &mut self.clarify_open, &mut self.selections, &mut self.previews);
+    }
+
+    fn refresh_render_full(&mut self, dirty: Option<HashSet<String>>, fold: bool, cx: &gpui::App) {
+        self.list.refresh_render_full(dirty, fold, self.runtime.read(cx), &self.toggled, self.toggled_gen);
+        self.refresh_card_state(0, cx);
     }
 
     /// Flip one card's fold override (C8: group headers and per-call cards
@@ -1839,8 +1214,7 @@ impl SessionView {
         event: SpanEvent,
         cx: &mut Context<Self>,
     ) {
-        let held = Rc::make_mut(&mut self.span_held);
-        if super::spans::apply_span_event(held, &mut self.span_sessions, turn_id, source, &event) {
+        if self.quote.apply_span(turn_id, source, &event) {
             cx.notify();
         }
     }
@@ -1852,7 +1226,7 @@ impl SessionView {
     /// predicate already excludes the composer and card fields, so this
     /// never steals copy from an editor.
     pub fn copy_selected(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = super::spans::span_copy_text(&self.span_held) {
+        if let Some(text) = self.quote.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -1860,8 +1234,7 @@ impl SessionView {
     /// Clear the transcript spans (C8b). Returns whether one was held, so
     /// Escape prefers it over heavier dismissals.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let held = Rc::make_mut(&mut self.span_held);
-        if super::spans::clear_spans(held, &mut self.span_sessions) {
+        if self.quote.clear_selection() {
             cx.notify();
             true
         } else {
@@ -1917,8 +1290,7 @@ impl SessionView {
         }
         let single = TextSelection { cell: SelectionKey::paragraph("", 0), range: from..to };
         let span = MessageSelection::from_single(single);
-        let held = Rc::make_mut(&mut self.span_held);
-        if super::spans::hold_span(held, turn_id, source, Some(span)) {
+        if self.quote.hold_span(turn_id, source, span) {
             cx.notify();
         }
         Ok(())
@@ -1937,8 +1309,7 @@ impl SessionView {
             self.step_turn_source(index, cx).ok_or_else(|| format!("turn {index} has no text to select"))?;
         let span = aui::transcript::message_select_all(&source)
             .ok_or_else(|| format!("turn {index} has no selectable text"))?;
-        let held = Rc::make_mut(&mut self.span_held);
-        if super::spans::hold_span(held, turn_id, source, Some(span)) {
+        if self.quote.hold_span(turn_id, source, span) {
             cx.notify();
         }
         Ok(())
@@ -2223,7 +1594,7 @@ impl SessionView {
     /// else the running turn), from the transcript's end.
     fn live_cached_turn(&self, cx: &gpui::App) -> Option<&Rc<Turn>> {
         let live = self.runtime.read(cx).live_turn_id()?;
-        self.cached_turns.iter().rev().find(|turn| turn.id() == live)
+        self.list.cached_turns.iter().rev().find(|turn| turn.id() == live)
     }
 
     /// Whether the running turn's newest block is text still arriving: the
@@ -2535,7 +1906,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             (a, q) => format!("{a} approval{} and {q} question{} below.", plural(a), plural(q)),
         };
         let jump = cx.listener(|this: &mut Self, _: &(), _, cx| {
-            this.list_state.scroll_to_end();
+            this.list.list_state.scroll_to_end();
             cx.notify();
         });
         let banner = needs_you_banner("needs-you", self.runtime.read(cx).provider_kind().waiting_headline(), detail);
@@ -3532,7 +2903,7 @@ mod tests {
                 view.runtime().clone().update(cx, |rt, cx| rt.fold_provider_events(events, cx));
                 view.refresh_render_cache(cx);
                 // Something sent with an attachment pairs with a user turn.
-                let (turn_id, text) = match view.cached_turns.iter().find(|turn| matches!(&***turn, Turn::User { .. })).map(|t| &**t) {
+                let (turn_id, text) = match view.list.cached_turns.iter().find(|turn| matches!(&***turn, Turn::User { .. })).map(|t| &**t) {
                     Some(Turn::User { id, text, .. }) => (id.clone(), text.clone()),
                     _ => panic!("the capture has a user turn"),
                 };
@@ -3545,24 +2916,24 @@ mod tests {
                     }
                 }
                 let streamed = (
-                    view.rows.as_ref().clone(),
-                    view.row_counts.clone(),
-                    view.cached_pending_approval.clone(),
-                    view.sent_pairs.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
-                    view.cached_full_output.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
-                    view.card_sites.iter().map(|site| (site.turn_ix, site.turn_id.clone(), site.shells.clone())).collect::<Vec<_>>(),
-                    view.cached_turns.len(),
+                    view.list.rows.as_ref().clone(),
+                    view.list.row_counts.clone(),
+                    view.list.cached_pending_approval.clone(),
+                    view.list.sent_pairs.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
+                    view.list.cached_full_output.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
+                    view.list.card_sites.iter().map(|site| (site.turn_ix, site.turn_id.clone(), site.shells.clone())).collect::<Vec<_>>(),
+                    view.list.cached_turns.len(),
                 );
                 assert!(!streamed.3.is_empty(), "the sent item paired");
                 view.refresh_render_full(None, crate::layout::Layout::get(cx).fold_finished_turns, cx);
                 let full = (
-                    view.rows.as_ref().clone(),
-                    view.row_counts.clone(),
-                    view.cached_pending_approval.clone(),
-                    view.sent_pairs.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
-                    view.cached_full_output.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
-                    view.card_sites.iter().map(|site| (site.turn_ix, site.turn_id.clone(), site.shells.clone())).collect::<Vec<_>>(),
-                    view.cached_turns.len(),
+                    view.list.rows.as_ref().clone(),
+                    view.list.row_counts.clone(),
+                    view.list.cached_pending_approval.clone(),
+                    view.list.sent_pairs.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
+                    view.list.cached_full_output.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
+                    view.list.card_sites.iter().map(|site| (site.turn_ix, site.turn_id.clone(), site.shells.clone())).collect::<Vec<_>>(),
+                    view.list.cached_turns.len(),
                 );
                 assert_eq!(streamed, full);
             });
@@ -3601,7 +2972,7 @@ mod tests {
         vc.update(|_, cx| {
             let view = view.read(cx);
             assert_eq!(view.rt(cx).session_id, "sess-permission", "the view follows the recording's session");
-            let turns: Vec<&Turn> = view.cached_turns.iter().map(|turn| &**turn).collect();
+            let turns: Vec<&Turn> = view.list.cached_turns.iter().map(|turn| &**turn).collect();
             assert!(matches!(turns.first(), Some(Turn::User { text, .. }) if text == "Run the test suite."), "{turns:?}");
             let Some(Turn::Assistant { blocks, .. }) = turns.get(1) else { panic!("the agent's turn: {turns:?}") };
             assert!(matches!(&blocks[0], Block::Text { text, streaming: false } if text == "I'll run the tests."), "{blocks:?}");
@@ -3614,7 +2985,7 @@ mod tests {
                 "{blocks:?}"
             );
             assert!(matches!(&blocks[3], Block::Text { text, .. } if text == "All 42 tests pass."), "{blocks:?}");
-            assert!(!view.rows.is_empty(), "the transcript has rows to draw");
+            assert!(!view.list.rows.is_empty(), "the transcript has rows to draw");
         });
         vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(900.), gpui::px(800.)), |_, _| {
             view.clone().into_any_element()
@@ -3817,7 +3188,7 @@ mod tests {
         .expect("a span");
         vc.update(|window, cx| {
             view.update(cx, |view, cx| {
-                std::rc::Rc::make_mut(&mut view.span_held).insert(owner.clone(), (source.clone(), span.clone()));
+                view.quote.hold_span(owner.clone(), source.clone(), span.clone());
                 view.step_quote(window, cx).expect("a held span quotes");
                 let quote = view.rt(cx).attachments.quotes.first().cloned().expect("a quote");
                 assert_eq!(quote.text, "ok 12 passed\n``` not a fence", "the output's own text, ANSI stripped, fence kept intact");
@@ -3944,13 +3315,13 @@ mod tests {
         vc.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.scroll_to_quote("t-1", "the words\n", cx);
-                let (turn, flashed, strength) = view.quote_flash_now().expect("the source flashes");
+                let (turn, flashed, strength) = view.quote.quote_flash_now().expect("the source flashes");
                 assert_eq!((turn.as_str(), &flashed), ("t-1", &span));
                 assert!(strength > 0.5 && strength <= 1.0, "it starts near full tint: {strength}");
-                view.quote_flash = view.quote_flash.take().map(|(_, t, s)| (std::time::Instant::now() - super::super::QUOTE_FLASH, t, s));
-                assert!(view.quote_flash_now().is_none(), "once: it ends after the flash");
+                view.quote.expire_flash_for_test();
+                assert!(view.quote.quote_flash_now().is_none(), "once: it ends after the flash");
                 view.scroll_to_quote("t-1", "other words", cx);
-                assert!(view.quote_flash_now().is_none(), "no span known, no flash");
+                assert!(view.quote.quote_flash_now().is_none(), "no span known, no flash");
             })
         });
     }
@@ -4284,7 +3655,7 @@ mod tests {
         view: &gpui::Entity<crate::session::SessionView>,
     ) -> Vec<String> {
         vc.update(|_, cx| {
-            view.read(cx).cached_turns.iter().map(|turn| turn.id().to_owned()).collect()
+            view.read(cx).list.cached_turns.iter().map(|turn| turn.id().to_owned()).collect()
         })
     }
 
@@ -4294,6 +3665,7 @@ mod tests {
     ) -> Vec<String> {
         vc.update(|_, cx| {
             view.read(cx)
+                .list
                 .cached_turns
                 .iter()
                 .flat_map(|turn| match &**turn {
@@ -4471,7 +3843,7 @@ mod tests {
             });
         });
         let prefix_b: Vec<aui_protocol::Turn> = vc.update(|_, cx| {
-            view_b.read(cx).cached_turns.iter().map(|turn| (**turn).clone()).collect()
+            view_b.read(cx).list.cached_turns.iter().map(|turn| (**turn).clone()).collect()
         });
         let view_c = handoff_destination(vc, "hop-c", "codex");
         vc.update(|_, cx| {
@@ -4824,130 +4196,5 @@ pub(super) fn quote_block_text(text: &str, code: bool) -> String {
 }
 
 impl SessionView {
-    /// A release in the transcript: a held selection inside one turn puts
-    /// the quote bar up at its first line (docs/43 §0); none takes it down.
-    fn note_quote_release(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        let press = self.quote_press.take().unwrap_or(at);
-        // A click — press and release in one place — is "a click elsewhere"
-        // (docs/43 §0): the held selection and its bar go (live 2026-10-19:
-        // the bar moved to the click instead).
-        let moved = (f32::from(at.x) - f32::from(press.x)).abs() + (f32::from(at.y) - f32::from(press.y)).abs();
-        if moved < 3.0 && self.quote_dismiss {
-            // Dismissed in the bubble phase ([`Self::dismiss_quote_on_click`]),
-            // after the Quote button itself has had the click.
-            return;
-        }
-        self.quote_dismiss = false;
-        let has = super::spans::span_copy_text(&self.span_held).is_some_and(|t| !t.trim().is_empty());
-        self.quote_anchor = has.then(|| {
-            let (start, end) = if (press.y - at.y).abs() < px(13.0) {
-                if press.x <= at.x { (press, at) } else { (at, press) }
-            } else if press.y < at.y {
-                (press, at)
-            } else {
-                (at, press)
-            };
-            crate::session::QuoteAnchor { start, end, scroll_y: self.list_state.scroll_px_offset_for_scrollbar().y }
-        });
-        cx.notify();
-    }
 
-    /// The bubble half of a click that dismisses the selection bar.
-    fn dismiss_quote_on_click(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.quote_dismiss) {
-            self.quote_anchor = None;
-            self.clear_selection(cx);
-            cx.notify();
-        }
-    }
-
-    /// Quote the held selection into the composer (docs/43 §0): one quote
-    /// block, Markdown kept; a selection inside one code block is a code
-    /// quote with its language.
-    fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((turn_id, (source, span))) = self.span_held.iter().next().map(|(k, v)| (k.clone(), v.clone())) else { return };
-        let Some(text) = super::spans::span_copy_text(&self.span_held) else { return };
-        let cell = span.anchor.cell.as_str().to_string();
-        let code = (span.anchor.cell == span.focus.cell && cell.contains("code")).then(|| {
-            let index: usize = cell.rsplit("code").next().and_then(|n| n.parse().ok()).unwrap_or(0);
-            let lang = aui::transcript::markdown_fences(&source).into_iter().find(|f| f.index == index).and_then(|f| f.language).unwrap_or_default();
-            (lang, text.lines().count().max(1))
-        });
-        self.quote_anchor = None;
-        self.clear_selection(cx);
-        // A tool output's span is held under its own owner; the quote's
-        // source is the turn it belongs to (what the click scrolls back to).
-        let owner = turn_id.clone();
-        let turn_id = crate::transcript::output_owner_turn(&turn_id).to_string();
-        self.add_quote_with_span(text, Some(turn_id), code, Some((owner, span)), window, cx);
-    }
-
-    #[cfg(feature = "probe")]
-    /// `quote`: the selection bar's Quote, for scripted captures. Fails,
-    /// quoting nothing, when no selection is held or the held span selects
-    /// no text.
-    pub(crate) fn step_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        if self.span_held.is_empty() {
-            return Err("no selection is held".into());
-        }
-        if super::spans::span_copy_text(&self.span_held).is_none() {
-            return Err("the held selection has no text to quote".into());
-        }
-        self.quote_selection(window, cx);
-        Ok(())
-    }
-
-    /// The selection bar over the transcript, when a selection is held.
-    fn render_quote_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.span_held.is_empty() {
-            self.quote_anchor = None;
-        }
-        let anchor = self.quote_anchor;
-        let bounds = self.transcript_bounds?;
-        let present = anchor.is_some();
-        let quote = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.quote_selection(window, cx));
-        let bar = aui::transcript::quote_bar("transcript-quote-bar", present, quote, window, cx)?;
-        let anchor = anchor?;
-        // The bar rides with the text: the scroll since the release moves it.
-        let dy = anchor.scroll_y - self.list_state.scroll_px_offset_for_scrollbar().y;
-        let first_top = f32::from(anchor.start.y - bounds.origin.y + dy) - 13.0;
-        let last_bottom = f32::from(anchor.end.y - bounds.origin.y + dy) + 13.0;
-        let top = aui::transcript::quote_bar_top(first_top, last_bottom);
-        // Hidden while its anchor is above the list's top (the list starts
-        // under the centre header, docs/83 §3) or under the composer.
-        if first_top < 0.0 || top > f32::from(bounds.size.height) - 150.0 {
-            return None;
-        }
-        let measure_left = (f32::from(bounds.size.width) - TRANSCRIPT_MEASURE).max(0.0) / 2.0;
-        let left = f32::from(anchor.start.x - bounds.origin.x).clamp(measure_left, measure_left + TRANSCRIPT_MEASURE - 96.0);
-        // `bounds` is the list's; the bar hangs in the list's padded
-        // container, whose absolute origin is before that padding (live
-        // 2026-10-19: the bar sat 24 px left of the selection).
-        Some(div().absolute().top(px(top)).left(px(left + TRANSCRIPT_PAD_X)).child(bar).into_any_element())
-    }
-}
-
-/// One turn's memoised row count (see `SessionView::row_memo`).
-/// One cached turn's card facts (speed S4): what [`SessionView`]'s card
-/// state reads, kept per turn so a refresh re-walks only the turns it
-/// rebuilt.
-#[derive(Default)]
-pub(crate) struct CardSite {
-    turn_ix: usize,
-    turn_id: String,
-    /// Pending approvals, in block order, with their choices.
-    pending: Vec<(String, Vec<aui_protocol::ApprovalChoice>)>,
-    /// Unanswered questions.
-    questions: Vec<String>,
-    /// Shell tool calls (the full-output fetch keys).
-    shells: Vec<String>,
-}
-
-pub(crate) struct RowMemo {
-    /// The snapshot the count was computed from; held, so its address
-    /// stays this turn's while memoised.
-    turn: Rc<Turn>,
-    /// `(settled, toggled_gen, fold_finished_turns)` at the count.
-    inputs: (bool, u64, bool),
-    rows: usize,
 }

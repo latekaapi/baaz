@@ -60,7 +60,7 @@ use aui_protocol::{ActivityState, Block, Delta, PermissionMode, PlanState, Reaso
 use aui_tokens::scale;
 use gpui::{
     div, list, prelude::*, px, AnyElement, ClipboardEntry, ClipboardItem, Context, Entity,
-    EventEmitter, ExternalPaths, FocusHandle, Focusable, ListAlignment, ListState, Pixels, SharedString,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, Pixels, SharedString,
     Task, Window,
 };
 use gpui_kit::base::input::{InputEvent, Position, TextareaState};
@@ -68,7 +68,7 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::base::{h_flex, v_flex};
 
 use crate::overlays::{Command, Menu, MenuKind, Overlays};
-use crate::transcript::{self, Cards, Folds, FullOutput, FullOutputState, PlanAction};
+use crate::transcript::{self, Cards, Folds, PlanAction};
 use crate::providers::{ExternalApprovalStore, ProviderId};
 use crate::runtime::CaptureToken;
 use crate::wire::WireCall;
@@ -265,6 +265,8 @@ pub(crate) mod pickers;
 pub(crate) mod own_ask;
 mod questions;
 pub(crate) mod render;
+mod transcript_list;
+use transcript_list::TranscriptList;
 #[cfg(feature = "probe")]
 mod scripting;
 mod shell;
@@ -348,16 +350,6 @@ impl ModelCatalogEntry {
     }
 }
 
-/// Where the quote bar hangs: the selection's two ends as pressed and
-/// released (window coordinates) and the transcript's scroll offset then,
-/// so the bar rides with the text.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct QuoteAnchor {
-    pub start: gpui::Point<Pixels>,
-    pub end: gpui::Point<Pixels>,
-    pub scroll_y: Pixels,
-}
-
 /// The `@` picker's last completed rank and what it was ranked for. The
 /// rank runs on the background executor (a 5 000-path subsequence scan per
 /// keystroke does not belong on the UI thread); the render path reads this
@@ -381,10 +373,6 @@ pub(crate) struct MentionRank {
 /// A shell block's output now: lines, running, exit, and a fetched full
 /// output (lines, capped) when one landed.
 pub type ToolOutputNow = (Vec<String>, bool, Option<i32>, Option<(Vec<String>, bool)>);
-
-/// How long a sent quote's source span flashes, fading out: the Changes
-/// rows' flash (right_changes `FLASH`).
-pub(crate) const QUOTE_FLASH: std::time::Duration = std::time::Duration::from_millis(900);
 
 /// One quotation in the composer (D4): the words and their source turn,
 /// or, for lines quoted from the right pane, the file and lines (docs/82 7.1).
@@ -1092,160 +1080,15 @@ pub struct SessionView {
     /// toggle is rare: the frame clones a refcount, `toggle_fold` clones the
     /// set once with `Rc::make_mut` (finding `performance-3`).
     toggled: Rc<HashSet<String>>,
-    /// Bumped on every write to [`Self::toggled`]: a row count memoised
-    /// under an older generation is recomputed (see `row_memo`).
+    /// Bumped on every write to [`Self::toggled`], invalidating row counts
+    /// memoised under an older generation.
     toggled_gen: u64,
-    /// Each turn's mapped row count from the last render-cache refresh,
-    /// keyed by turn id, holding the snapshot `Rc` it was computed from (so
-    /// its address cannot be reused by another turn while memoised), the
-    /// settled flag, the toggle generation and the fold switch. A turn whose
-    /// snapshot is the same `Rc` under the same inputs keeps its count: a
-    /// streaming chunk recounts one turn, not the transcript (perf P1).
-    row_memo: HashMap<String, render::RowMemo>,
-    /// `(toggled_gen, fold_finished_turns)` at the last full refresh: a
-    /// streaming refresh reuses the rows above its first changed turn only
-    /// while these still hold.
-    suffix_inputs: Option<(u64, bool)>,
-    /// The first turn a render-cache refresh rebuilt since the last
-    /// `sync_virtual_list`: the rows above it are unchanged there.
-    rows_changed_from: Option<usize>,
-    /// Virtualized transcript list (gpui `list()`, top-aligned, one item
-    /// per turn) and the item count it was last synced to. Only visible rows
-    /// are built and laid out per frame; `splice` keeps indices stable across
-    /// folds (C1). Tail-follow rides `at_transcript_end`/`scroll_to_end`,
-    /// gated by the `follow` flag each fold change sets.
-    list_state: ListState,
-    list_len: usize,
-    /// The list's rows: `(turn index, row within the turn)` for every row of
-    /// every cached turn, rebuilt with the render cache. One item per
-    /// **row** — a block, a bubble, a silent footer — never per turn: a
-    /// visible list item is laid out whole every frame, and a real turn can
-    /// run to hundreds of blocks.
-    rows: Rc<Vec<(usize, usize)>>,
-    /// Per cached turn, `(turn id, row count)`, so the next sync can find the
-    /// first turn whose rows changed and splice from there, keeping the rows
-    /// above it measured.
-    row_counts: Vec<(String, usize)>,
-    /// The list's last laid-out width. gpui forgets every row height, hints
-    /// included, when the width changes; the frame after a change re-hints
-    /// (`note_list_width`).
-    list_width: Option<f32>,
-    /// The list's viewport height last frame, and whether the list stood at
-    /// its end when this frame began: a viewport that shrinks under a list at
-    /// its end (the terminal dock opening, the window resizing) keeps it at
-    /// the end instead of leaving "Jump to latest" up (owner 2026-10-15).
-    list_height: Option<f32>,
-    at_end_before: bool,
-    /// Set when the width changed: the next sync re-hints the rows.
-    rehint: bool,
-    /// The `(turn id, row count)` list the virtual list was last synced to.
-    synced_counts: Vec<(String, usize)>,
-    /// B12: the busyness the row mapping was last built against: a settle
-    /// flips the tail from live rows to the fold with no new turn, so the
-    /// cache rebuilds on the flip.
-    synced_busy: bool,
-    /// Wheel events applied since the last traced paint, and when the last
-    /// one landed (`BAAZ_FRAME_TRACE`, the hand-gesture instrument).
-    /// Counted by the capture handler, drained by the next
-    /// traced paint; both stay untouched unless the trace is on.
-    trace_wheel_pending: usize,
-    trace_last_wheel: Option<Instant>,
-    /// A re-hint ran since the last traced paint (`BAAZ_FRAME_TRACE`,
-    /// the resize instrument). Set beside the `rehint_rows`
-    /// call, drained by the next traced paint; untouched unless the trace
-    /// is on.
-    trace_rehint: bool,
-    /// Wheel travel accumulated since the last frame, in pixels (one
-    /// offset per frame). The capture handler only adds to this;
-    /// `render_transcript` drains it into exactly one `scroll_by` per frame,
-    /// so per-frame work no longer grows with the event rate and the main
-    /// queue is free for the display-link tick between events.
-    pending_wheel: Pixels,
-    /// How long the current wheel gesture stays open after its last event.
-    /// The momentum tail arrives at 60 Hz, so 150 ms
-    /// covers a missed sample; while it is in the future the transcript
-    /// keeps presenting every tick, never re-hints, and never re-anchors
-    /// the tail under the gesture.
-    gesture_until: Option<Instant>,
-    /// A re-hint owed but deferred past an in-flight gesture: a page landing or a width change while `gesture_until` is armed.
-    /// The next frame after the gesture lapses pays it.
-    rehint_deferred: bool,
-    /// What `render_transcript` reads every frame (C1): one snapshot shared
-    /// by steady-state frames, refreshed only when the fold changes (length
-    /// drift or `follow`), so per-frame cost stays bounded as the transcript
-    /// grows. Event handlers keep reading the live fold.
-    /// Each turn is shared rather than copied: a refresh re-clones the turns
-    /// that actually changed and hands the rest back their existing `Rc`, so
-    /// a streaming chunk no longer deep-clones the whole transcript
-    /// (finding `performance-4`).
-    cached_turns: Rc<Vec<Rc<Turn>>>,
-    /// The truncated-output map for the cached turns (same refresh rule).
-    cached_full_output: Rc<HashMap<String, FullOutput>>,
-    /// The newest approval still awaiting a decision, and its choices, found
-    /// while the refresh above already walks every block (finding
-    /// `performance-2`). Render used to reverse-scan the whole transcript and
-    /// clone the choices on every frame; now the scan runs once per fold
-    /// change and every reader borrows this.
-    cached_pending_approval: Option<(String, Vec<aui_protocol::ApprovalChoice>)>,
-    /// B8c: the Changes pane's "This session" edit list, cached on the view:
-    /// [`session_edited_paths`](crate::transcript::session_edited_paths) walks
-    /// every block, so the shell render only pays for it when
-    /// [`Self::refresh_session_edits`] finds the
-    /// [`edited_paths_cache_key`](crate::transcript::edited_paths_cache_key)
-    /// moved. Transient view state, never persisted.
-    cached_session_edits: Vec<String>,
-    /// B8c: the key [`Self::cached_session_edits`] was built for, if ever.
-    cached_session_edits_key: Option<(usize, usize)>,
-    /// Set by every event that changed the transcript; the next frame consumes
-    /// it and scrolls to the tail if the reader was already there.
-    follow: bool,
-    /// The floating composer band's height, reported by the window each
-    /// frame it paints: the band sits over the list's bottom, so the list
-    /// ends this far up (plus [`Self::stack_h`]) for its last line to
-    /// scroll clear (owner 2026-10-15: the composer floats over the
-    /// transcript).
-    bottom_inset: f32,
-    /// The bottom stack's measured height (status, banners, queue) — it
-    /// floats over the list just above the band.
-    stack_h: Rc<std::cell::Cell<f32>>,
-    /// The transcript's cross-block spans (library span model), keyed by
-    /// turn id: `(markdown source, span)`, plus one drag session per turn.
-    /// One span at a time — a hover or pick that commits in one turn clears
-    /// whatever another held — cleared on Escape or a plain click; ⌘C copies
-    /// the held one (C8b). Per turn, not one shared cell: the library scopes
-    /// cell keys (`p0`, `q0-b0`, …) to the markdown view that rendered them,
-    /// so a single shared span would light up the same key in every turn at
-    /// once. Keyed, not positional, so the span survives the transcript
-    /// scrolling mid-drag.
-    span_held: Rc<HashMap<String, (String, aui::transcript::MessageSelection)>>,
-    span_sessions: HashMap<String, aui::transcript::SpanSession>,
-    /// The quote flow (docs/43 §0): where the last press in the transcript
-    /// landed, and the bar's anchor after a release that left a selection.
-    quote_press: Option<gpui::Point<Pixels>>,
-    quote_anchor: Option<QuoteAnchor>,
-    /// The press began while the selection bar was up: a click (no drag)
-    /// then dismisses the selection.
-    quote_dismiss: bool,
-    /// A sent quote's way back to its source in flight (docs/43 §0): the
-    /// start, the from / to scroll offsets, and the turn it lands on.
-    quote_scroll: Option<(std::time::Instant, gpui::Point<Pixels>, gpui::Point<Pixels>, gpui::ListOffset)>,
-    /// The span to flash once the quote's scroll lands: (owner, span).
-    quote_flash_pending: Option<(String, aui::transcript::MessageSelection)>,
-    /// The source span flashing now (docs/43 §0 "flashes the source span's
-    /// tint once"): start, span owner, span. Fades over [`QUOTE_FLASH`].
-    quote_flash: Option<(std::time::Instant, String, aui::transcript::MessageSelection)>,
-    /// The transcript box in window coordinates (the bar's frame).
-    transcript_bounds: Option<gpui::Bounds<Pixels>>,
+    list: TranscriptList,
+    quote: quote_flow::QuoteFlow,
     /// The turn whose copy button shows the success check, if any: set on
     /// the copy intent and cleared after the library's `COPY_HOLD`, so the
     /// tick reads as a confirmation and then the copy glyph returns.
     copied_turn: Option<String>,
-    /// Q1b: tool-call id → the wall time (epoch ms) its block first
-    /// appeared. Stamped in `refresh_render_cache` where applied deltas
-    /// materialise, read back through the transcript `Folds` so live run
-    /// rows tick from the run's first member start. An `Rc` the frame's
-    /// `Folds` shares; written only when a call is new or gone.
-    tool_first_seen: Rc<HashMap<String, u64>>,
     /// Which approval's feedback field is open, as `(approvalId, choiceId)`.
     feedback_open: Option<(String, String)>,
     /// The feedback field itself. The card never owns text; this does.
@@ -1275,23 +1118,6 @@ pub struct SessionView {
     /// The window's terminal tabs, for the D51 live mirror: `None` in
     /// replays and tests, where cards render their folded text.
     terminal_host: Option<Entity<crate::terminal::TerminalHost>>,
-    /// [`Self::sent_items`] paired with the transcript's user turns, by turn
-    /// id: refreshed with the render cache.
-    sent_pairs: Rc<HashMap<String, crate::sent::SentItem>>,
-    /// `pair_from`'s item cursor before each cached turn, and the
-    /// `sent_items` length it was paired against: a streaming refresh
-    /// re-pairs only the turns it rebuilt (speed S4).
-    sent_cursors: Vec<usize>,
-    sent_cursor_items: usize,
-    /// The cached turns that hold card facts — a pending approval, an open
-    /// question or a shell call — in turn order, so the per-refresh card
-    /// state walks these, not every block of the transcript (speed S4:
-    /// 0.79 ms a chunk at 3,000 turns).
-    card_sites: Vec<render::CardSite>,
-    /// `ts_prefix[i]`: the newest turn timestamp over cached turns `..i`
-    /// (0 = none), so the deterministic clock a refresh reads is resumed
-    /// at the rebuilt turn instead of re-walking the transcript.
-    ts_prefix: Vec<u64>,
     /// A drag is over the window, so the drop overlay is up.
     dragging: bool,
     /// Whether the composer's draft trims to nothing.
@@ -1311,16 +1137,7 @@ pub struct SessionView {
     /// Held while a terminal card's command runs: the mirror's next refresh
     /// (see `TERMINAL_MIRROR_TICK`). One at a time; it clears itself.
     terminal_tick: Option<Task<()>>,
-    /// The hidden pack bubble's turn id, found on the last cache refresh:
-    /// what keeps the per-frame sync check O(1).
-    handoff_pack_hidden: Option<String>,
-    /// The pack acknowledgement's turn id — the assistant turn immediately
-    /// following the hidden pack turn, hidden with it (the divider stands
-    /// for both). Found on the same refresh; the turn stays in the provider
-    /// history, only undrawn.
-    handoff_pack_reply_hidden: Option<String>,
     _subscriptions: Vec<gpui::Subscription>,
-
 }
 
 impl EventEmitter<SessionEvent> for SessionView {}
@@ -1398,7 +1215,7 @@ impl SessionView {
         // or parked, when its rows were built under the other value.
         let layout_watch = cx.observe_global::<crate::layout::LayoutStore>(|this: &mut Self, cx| {
             let fold = crate::layout::Layout::get(cx).fold_finished_turns;
-            if this.suffix_inputs.is_some_and(|(_, built)| built != fold) {
+            if this.list.suffix_inputs.is_some_and(|(_, built)| built != fold) {
                 this.refresh_render_cache(cx);
                 cx.notify();
             }
@@ -1421,57 +1238,9 @@ impl SessionView {
             overlays,
             toggled: Rc::new(HashSet::new()),
             toggled_gen: 0,
-            row_memo: HashMap::new(),
-            suffix_inputs: None,
-            rows_changed_from: None,
-            list_state: ListState::new(
-                0,
-                // Top, not Bottom: a short transcript starts at the top
-                // instead of leaving a void above it. Tail-follow is owned
-                // by the `follow` flag below (`scroll_to_end` when the
-                // reader was at the tail), never by the alignment.
-                ListAlignment::Top,
-                // Overdraw is a viewport's worth (`WINDOW_H`): rows past the
-                // visible edge are measured once each and never re-laid out
-                // per frame, so the cost is one measurement per row while a
-                // flick's whole travel stays on measured heights instead of
-                // clamping into zero-height territory (H2).
-                px(crate::WINDOW_H),
-            ),
-            list_len: 0,
-            rows: Rc::new(Vec::new()),
-            row_counts: Vec::new(),
-            list_width: None,
-            rehint: false,
-            synced_counts: Vec::new(),
-            synced_busy: false,
-            trace_wheel_pending: 0,
-            trace_last_wheel: None,
-            trace_rehint: false,
-            pending_wheel: px(0.0),
-            gesture_until: None,
-            rehint_deferred: false,
-            cached_turns: Rc::new(Vec::new()),
-            cached_full_output: Rc::new(HashMap::new()),
-            cached_pending_approval: None,
-            cached_session_edits: Vec::new(),
-            cached_session_edits_key: None,
-            follow: true,
-            bottom_inset: 0.0,
-            list_height: None,
-            at_end_before: true,
-            stack_h: Rc::new(std::cell::Cell::new(0.0)),
-            span_held: Rc::new(HashMap::new()),
-            span_sessions: HashMap::new(),
-            quote_press: None,
-            quote_anchor: None,
-            quote_dismiss: false,
-            quote_scroll: None,
-            quote_flash_pending: None,
-            quote_flash: None,
-            transcript_bounds: None,
+            list: TranscriptList::new(),
+            quote: quote_flow::QuoteFlow::default(),
             copied_turn: None,
-            tool_first_seen: Rc::new(HashMap::new()),
             feedback_open: None,
             feedback,
             clarify_open: None,
@@ -1482,19 +1251,12 @@ impl SessionView {
             at_rest: false,
             capture,
             terminal_host,
-            sent_pairs: Rc::new(HashMap::new()),
-            sent_cursors: Vec::new(),
-            sent_cursor_items: 0,
-            card_sites: Vec::new(),
-            ts_prefix: Vec::new(),
             dragging: false,
             draft_empty: true,
             mention: MentionRank::default(),
             focus: cx.focus_handle(),
             tasks: Vec::new(),
             terminal_tick: None,
-            handoff_pack_hidden: None,
-            handoff_pack_reply_hidden: None,
             _subscriptions: vec![subscription, layout_watch, redraw, events],
         };
         if let Some(drafts) = parked {
@@ -1557,10 +1319,10 @@ impl SessionView {
             RuntimeEvent::EntriesAppended
             | RuntimeEvent::EntryUpdated
             | RuntimeEvent::EntriesRemoved
-            | RuntimeEvent::ApprovalRequested => self.follow = true,
+            | RuntimeEvent::ApprovalRequested => self.list.follow = true,
             RuntimeEvent::ApprovalDecided(approval_id) => self.close_feedback_for(approval_id),
             RuntimeEvent::SentItemsChanged => {
-                self.suffix_inputs = None;
+                self.list.suffix_inputs = None;
                 self.refresh_render_cache(cx);
             }
             RuntimeEvent::CardsChanged => self.refresh_render_cache(cx),
@@ -1630,16 +1392,10 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// B8c: the cached Changes-pane edit list when it is still fresh — `Some`
-    /// when the turns have not moved under it — so the shell render pays no
-    /// block scan on a steady frame. `None` means the caller must
-    /// [`Self::refresh_session_edits`] under update.
+
+    /// The cached Changes-pane edit list, if still current.
     pub fn fresh_session_edits(&self, cx: &gpui::App) -> Option<Vec<String>> {
-        let key = match self.runtime.read(cx).session() {
-            Some(session) => crate::transcript::edited_paths_cache_key(&session.turns),
-            None => crate::transcript::edited_paths_cache_key(&[]),
-        };
-        (self.cached_session_edits_key == Some(key)).then(|| self.cached_session_edits.clone())
+        self.list.fresh_session_edits(self.runtime.read(cx))
     }
 }
 
@@ -1689,20 +1445,10 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// B8c: recompute the Changes-pane edit list, store it with its key, and
-    /// return it. Call only when [`Self::fresh_session_edits`] reports stale;
-    /// with no session open this stores (and returns) the empty list.
+
+    /// Recompute and cache the Changes-pane edit list.
     pub fn refresh_session_edits(&mut self, cx: &gpui::App) -> Vec<String> {
-        let (key, edits) = match self.runtime.read(cx).session() {
-            Some(session) => (
-                crate::transcript::edited_paths_cache_key(&session.turns),
-                crate::transcript::session_edited_paths(&session.turns),
-            ),
-            None => (crate::transcript::edited_paths_cache_key(&[]), Vec::new()),
-        };
-        self.cached_session_edits = edits.clone();
-        self.cached_session_edits_key = Some(key);
-        edits
+        self.list.refresh_session_edits(self.runtime.read(cx))
     }
 }
 
@@ -2580,15 +2326,15 @@ impl SessionView {
 
     /// The floating composer band's painted height (see `bottom_inset`).
     pub fn set_bottom_inset(&mut self, height: f32, cx: &mut Context<Self>) {
-        if (self.bottom_inset - height).abs() > 0.5 {
-            self.keep_end_through(cx, |view| view.bottom_inset = height);
+        if (self.list.bottom_inset - height).abs() > 0.5 {
+            self.keep_end_through(cx, |view| view.list.bottom_inset = height);
         }
     }
 
     /// The floating stack's measured height (see `stack_h`).
     pub(crate) fn note_stack_height(&mut self, height: f32, cx: &mut Context<Self>) {
-        if (self.stack_h.get() - height).abs() > 0.5 {
-            self.keep_end_through(cx, |view| view.stack_h.set(height));
+        if (self.list.stack_h.get() - height).abs() > 0.5 {
+            self.keep_end_through(cx, |view| view.list.stack_h.set(height));
         }
     }
 
@@ -2611,8 +2357,7 @@ impl SessionView {
         let at_end = self.at_transcript_end();
         change(self);
         if at_end {
-            self.follow = true;
-            self.list_state.scroll_to_end();
+            self.list.jump(ListJump::Tail);
         }
         cx.notify();
         let view = cx.entity().downgrade();
@@ -2621,25 +2366,10 @@ impl SessionView {
         });
     }
 
+
     /// Whether the transcript stands at its end — the person can see the
-    /// newest turn. A list never laid out counts as there.
-    ///
-    /// gpui answers only when every row's height is known. Rows added since
-    /// the last fill have none until they are on screen, so a long running
-    /// turn often has some above the reader; its "unknown" was read as "at
-    /// the end", and a reader who scrolled up while a reply streamed was
-    /// snapped back by the next chunk (docs/90 F-256). What is on screen
-    /// settles it then: the last row's foot is in the viewport, or not.
     pub(crate) fn at_transcript_end(&self) -> bool {
-        if let Some(at_end) = self.list_state.is_scrolled_to_end() {
-            return at_end;
-        }
-        let viewport = self.list_state.viewport_bounds();
-        let count = self.list_state.item_count();
-        if viewport.size.height <= px(0.0) || self.list_state.logical_scroll_top().item_ix >= count {
-            return true;
-        }
-        self.list_state.bounds_for_item(count - 1).is_some_and(|last| last.bottom() <= viewport.bottom() + px(1.0))
+        self.list.at_transcript_end()
     }
 }
 
@@ -2659,7 +2389,7 @@ impl SessionView {
     /// sat hidden behind it (Gate 2, 16 Nov). Measure every row afresh and
     /// keep a reader at the end there.
     pub(crate) fn retype(&mut self, cx: &mut Context<Self>) {
-        self.keep_end_through(cx, |this| this.list_state.remeasure());
+        self.keep_end_through(cx, |this| this.list.list_state.remeasure());
     }
 
     /// Draw the cards settled, for a `--screenshot` run.
@@ -2683,26 +2413,14 @@ impl SessionView {
     /// first page — not at the end — so later pages keep arriving under a
     /// pinned tail.
     pub fn follow_tail(&mut self, cx: &mut Context<Self>) {
-        self.follow = true;
+        self.list.follow = true;
         cx.notify();
     }
 
     /// Move the transcript list (see [`ListJump`]) and redraw: the one
     /// place a click, a reported height, a step or the bench moves it.
     pub(crate) fn jump_list(&mut self, to: ListJump, cx: &mut Context<Self>) {
-        match to {
-            ListJump::Tail => {
-                self.follow = true;
-                self.list_state.scroll_to_end();
-            }
-            #[cfg(feature = "probe")]
-            ListJump::End => self.list_state.scroll_to_end(),
-            #[cfg(feature = "probe")]
-            ListJump::Row(item_ix) => {
-                self.follow = false;
-                self.list_state.scroll_to(gpui::ListOffset { item_ix, offset_in_item: px(0.0) });
-            }
-        }
+        self.list.jump(to);
         cx.notify();
     }
 }
@@ -2764,7 +2482,7 @@ impl SessionView {
     pub fn bench_scroll_to(&mut self, frac: f32, cx: &mut Context<Self>) {
         // Rows, not turns: the list is one item per block. The cache may be
         // a frame behind the fold; the row count is what the list holds now.
-        let len = self.list_len;
+        let len = self.list.list_len;
         let ix = ((len.saturating_sub(1) as f32) * frac.clamp(0.0, 1.0)) as usize;
         self.jump_list(ListJump::Row(ix), cx);
     }
@@ -2779,7 +2497,7 @@ impl SessionView {
     /// The transcript list's current scroll offset, sampled once per frame by
     /// `--bench --bench-scroll wheel`.
     pub fn bench_list_top(&self) -> gpui::ListOffset {
-        self.list_state.logical_scroll_top()
+        self.list.list_state.logical_scroll_top()
     }
 
     /// The transcript list's absolute scroll offset in pixels — the number a
@@ -2793,7 +2511,7 @@ impl SessionView {
     /// sample — a smooth scroll is a straight line here, and stepping is a
     /// staircase.
     pub fn bench_list_px(&self) -> f32 {
-        f32::from(self.list_state.scroll_px_offset_for_scrollbar().y)
+        f32::from(self.list.list_state.scroll_px_offset_for_scrollbar().y)
     }
 
     #[cfg(feature = "probe")]
@@ -3743,86 +3461,29 @@ fn frame_trace_slot() -> Option<std::sync::MutexGuard<'static, Option<FrameTrace
 }
 
 impl SessionView {
-    /// Accumulate one capture-phase wheel delta. The
-    /// handler applies nothing: `render_transcript` drains the sum into one
-    /// `scroll_by` per frame. An upward delta leaves the tail, as everywhere
-    /// else; every event re-arms the gesture horizon for the momentum tail.
+    /// Accumulate a capture-phase wheel delta.
     pub(crate) fn push_wheel(&mut self, dy: Pixels) {
-        self.pending_wheel += dy;
-        if dy > px(0.0) {
-            self.follow = false;
-        }
-        self.gesture_until = Some(Instant::now() + GESTURE_HORIZON);
-        self.note_wheel_event();
+        self.list.push_wheel(dy)
     }
 
-    /// The person is changing the transcript's height themselves: nothing
-    /// re-engages the tail until that settles.
+    /// Hold tail following while the reader changes the transcript height.
     pub(crate) fn hold_the_end(&mut self) {
-        self.gesture_until = Some(Instant::now() + GESTURE_HORIZON);
-    }
-
-    /// Whether a wheel gesture is in flight: an event
-    /// landed within the horizon. While this holds the transcript presents
-    /// every tick and neither re-hints nor re-anchors under the gesture.
-    fn gesture_active(&self) -> bool {
-        self.gesture_until.is_some_and(|until| Instant::now() < until)
+        self.list.hold_the_end()
     }
 
     /// Drain the accumulated wheel travel into exactly one `scroll_by`.
-    /// Called once per frame from `render_transcript`,
-    /// before the cache sync, so N events between paints become one SumTree
-    /// seek with their full travel. A zero delta is gpui's own early-return,
-    /// so an idle frame pays one comparison; only applied drains count.
-    /// `pub(crate)` for the `--steps wheel:` verb, which applies eagerly so
-    /// its before/after log stays a movement check.
     pub(crate) fn drain_pending_wheel(&mut self) {
-        let pending = std::mem::replace(&mut self.pending_wheel, px(0.0));
-        self.list_state.scroll_by(-pending);
-        if pending != px(0.0) {
-            WHEEL_SCROLL_BYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
+        self.list.drain_pending_wheel()
     }
 
-    /// Count one applied wheel event for the frame trace. Called from the
-    /// capture handler's view update, beside the `follow` bookkeeping.
-    fn note_wheel_event(&mut self) {
-        if !frame_trace_enabled() {
-            return;
-        }
-        self.trace_wheel_pending += 1;
-        self.trace_last_wheel = Some(Instant::now());
-    }
-
-    /// Count one applied re-hint for the frame trace. Called beside every
-    /// `rehint_rows` run; drained by the next traced paint.
-    fn note_trace_rehint(&mut self) {
-        if frame_trace_enabled() {
-            self.trace_rehint = true;
-        }
-    }
-
-    /// Take the traced re-hint flag above, for the resize sweep's per-tick
-    /// log. A resize tick that re-hints re-measures its visible rows; one
-    /// that does not rides the old measurements.
+    /// Drain the re-hint flag for the resize trace.
     pub(crate) fn take_trace_rehint(&mut self) -> bool {
-        std::mem::take(&mut self.trace_rehint)
+        self.list.take_trace_rehint()
     }
 
-    /// Peek and drain this session's per-tick trace fields: the transcript list's pixel offset, the wheel events
-    /// applied since the last traced tick, and whether a wheel gesture is
-    /// still active. Replaces the old centre-scoped `note_frame_trace`
-    /// (v2), which only ever fired when the cached transcript column itself
-    /// rebuilt — silent through a sidebar-only or resize-only tick since
-    /// those stopped touching the centre at all. Called once per root
-    /// render from `Harness::trace_root_frame`, not
-    /// from `render_transcript`, so it sees every tick regardless of which
-    /// subtree actually rebuilt.
+    /// Drain this session's per-tick scroll trace.
     pub(crate) fn trace_tick(&mut self) -> (f32, usize, bool) {
-        let list_px = self.bench_list_px();
-        let events = std::mem::take(&mut self.trace_wheel_pending);
-        let gesture = self.trace_last_wheel.is_some_and(|at| at.elapsed().as_millis() < TRACE_GESTURE_MS);
-        (list_px, events, gesture)
+        self.list.trace_tick()
     }
 }
 
@@ -3957,6 +3618,7 @@ pub(crate) fn clear_refused_models() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{ListAlignment, ListState};
 
     fn assistant_turn(blocks: Vec<Block>) -> Turn {
         Turn::Assistant { id: "t-1".to_owned(), blocks, meta: aui_protocol::TurnMeta::default(), timestamp: None }

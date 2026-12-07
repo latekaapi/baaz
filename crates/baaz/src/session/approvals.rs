@@ -24,8 +24,7 @@ impl SessionView {
             // rather than its buttons sliding under the composer (live
             // 2026-10-17).
             if self.newest_pending_approval().is_some_and(|(newest, _)| newest == open) {
-                self.follow = true;
-                self.list_state.scroll_to_end();
+                self.list.jump(super::ListJump::Tail);
             }
         }
         cx.notify();
@@ -599,7 +598,7 @@ impl SessionView {
     pub(super) fn newest_pending_approval(
         &self,
     ) -> Option<&(String, Vec<aui_protocol::ApprovalChoice>)> {
-        self.cached_pending_approval.as_ref()
+        self.list.cached_pending_approval.as_ref()
     }
 }
 

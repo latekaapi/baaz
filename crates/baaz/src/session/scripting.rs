@@ -727,7 +727,7 @@ impl SessionView {
 
     /// `mid`: jump to the middle of the transcript.
     pub(crate) fn step_mid(&mut self, cx: &mut Context<Self>) -> StepResult {
-        let mid = self.list_len / 2;
+        let mid = self.list.list_len / 2;
         self.jump_list(super::ListJump::Row(mid), cx);
         Ok(())
     }

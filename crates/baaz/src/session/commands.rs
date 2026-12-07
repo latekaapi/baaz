@@ -1515,7 +1515,7 @@ impl SessionView {
                 let replaced =
                     Block::Plan { id: id.to_owned(), items: items.clone(), sections: sections.clone(), state };
                 self.runtime.as_mut(cx).replace_client_block(id, replaced);
-                self.follow = true;
+                self.list.follow = true;
             }
         }
         match action {
