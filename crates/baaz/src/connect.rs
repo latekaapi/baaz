@@ -1288,12 +1288,11 @@ impl Harness {
         if self.args.offline || self.args.replay.is_some() {
             return;
         }
-        let parked = matches!(&self.wire, crate::app::Wire::Down(reason) if *reason == shared_off());
+        let parked = matches!(self.hub.read(cx).state(), Some(provider::SharedChildState::Down(reason)) if reason == shared_off());
         if parked
             && crate::provider_status::muse_wanted()
             && crate::provider_status::muse_known_installed()
         {
-            self.wire = crate::app::Wire::Connecting;
             self.connect(cx);
         }
     }

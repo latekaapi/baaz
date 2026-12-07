@@ -1,4 +1,4 @@
-//! The application entity: the connection, auth, the session list and the shell.
+//! The window root composes the shell and routes intents among its regions.
 //!
 //! # Thread model
 //!
@@ -13,7 +13,7 @@
 //!   task, in the lane's order, so a frame always renders a consistent
 //!   transcript. The hub's connection stream — every Muse session's row
 //!   facts, sign-in, usage, the child's exit — is bridged onto one
-//!   `futures` receiver the window drains (`on_hub_event`).
+//!   `futures` receiver that [`hub_link`] drains.
 //! * **Commands out.** Every request blocks, so every one of them runs on
 //!   `background_spawn` and returns through `update`. The UI thread issues
 //!   intents and never waits, and [`crate::wire::WireCall`] is the one shape
@@ -22,16 +22,17 @@
 //!
 //! # Screens
 //!
-//! Two, and the auth probe decides which: the login screen (spec §3.2) or
-//! the shell. The shell's right
-//! pane opens on demand (⌘⌥B); the column starts closed.
+//! A first launch opens Connect your providers. Returning launches open the
+//! shell from cached provider facts while account probes run in the background.
+//! The shell's right pane opens on demand (⌘⌥B).
 //!
 //! # What lives elsewhere
 //!
-//! [`Harness`] keeps the fields, boot, connect, the hub's events and `render`, but most
-//! of its concerns have their own modules and reach back in through one call
-//! per seam:
+//! [`Harness`] constructs the owners, composes their views and routes their
+//! events:
 //!
+//! * [`hub_link`] — the shared child's lifecycle and connection stream.
+//! * [`crate::search_palette`] — the search field, queries and results.
 //! * [`crate::login`] — the `account/*` lane, the device and API-key flows
 //!   (the `Login` entity the Muse sheet draws), and sign-out.
 //! * [`crate::sidebar_view`] — the sidebar column as its own view
@@ -56,14 +57,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use aui::data::{button, icon_button};
-use aui::feedback::{banner, BannerKind, BannerRun};
+use aui::feedback::{banner, BannerRun};
 use aui::keys::{Cancel, FocusNext, FocusPrev, TogglePalette, ToggleSidebar};
 use aui::overlay::DialogKind;
 use aui::shell::{RESIZE_HANDLE_W, app_shell, drag_capture_overlay, resize_handle};
 use aui_icons::IconName;
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
-use futures::channel::mpsc::UnboundedReceiver;
-use futures::StreamExt;
 use gpui::{
     StatefulInteractiveElement as _,
     StyleRefinement, Styled as _, actions, div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths,
@@ -75,7 +74,6 @@ use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use aui::interact::ROW_GAP;
 use aui::util::{h_flex, v_flex};
 use gpui_kit::component::Root;
-use provider::ProviderEvent;
 
 use crate::conn;
 pub(crate) use crate::browser::keys::{
@@ -472,6 +470,7 @@ pub(crate) mod browser_handoff;
 #[cfg(feature = "probe")]
 mod capture_boot;
 mod find;
+mod hub_link;
 pub(crate) mod sessions;
 mod list;
 pub(crate) use list::Leave;
@@ -481,18 +480,6 @@ mod sidebar_host;
 mod titles;
 mod terminal_boot;
 mod window_sync;
-
-/// The connection's own state, which is what the reconnect banner reads.
-pub(crate) enum Wire {
-    /// Spawning `muse serve` and shaking hands.
-    Connecting,
-    /// Live.
-    Ready,
-    /// The child exited; respawning and resuming (docs/01-transport.md §3).
-    Reconnecting,
-    /// The respawn failed. The dialog offers another try.
-    Down(String),
-}
 
 /// What one toast's Undo restores: one "Clear empty" is a batch of
 /// everything it hid, and one archive (its confirm, or `/archive`) is a
@@ -548,7 +535,7 @@ pub struct Harness {
     /// — the open path runs them on the background executor, where
     /// connecting and `OpenSession` may block.
     pub(crate) providers: crate::providers::Registry,
-    pub(crate) wire: Wire,
+    pub(crate) hub: Entity<hub_link::HubLink>,
     pub(crate) auth: Auth,
     pub(crate) login: Entity<Login>,
     /// The window's provider facts (task 4.4): the statuses, the quiet
@@ -746,11 +733,12 @@ impl Harness {
             crate::runtime::lanes_for(crate::runtime::Lanes::scripted_if(args.offline || args.replay.is_some())),
             terminal_service.socket_path().to_path_buf(),
         );
+        let hub = cx.new(|_| hub_link::HubLink::new(providers.clone(), terminal_service.socket_path().to_path_buf()));
         let focus_root = cx.focus_handle();
         let mut this = Self {
             args,
             providers,
-            wire: Wire::Connecting,
+            hub,
             auth: Auth::Probing,
             login: cx.new(|_| Login::new(api_key.clone())),
             provider_model,
@@ -806,6 +794,7 @@ impl Harness {
         crate::keymap::set_claim_live_browse(browse);
         this.tasks.push(this.terminal_service.attach(cx));
         this.listen_for_window_news(cx);
+        this.subscribe_to_hub(cx);
         this.subscribe_to_regions(&search, &api_key, window, cx);
         // A damaged store was set aside while booting, or a background write
         // fails later: one toast each (docs/81 A F8, F9). The wake channel
@@ -1060,292 +1049,12 @@ impl Harness {
 
     // ------------------------------------------------------------ connection
 
-    /// Start the shared child (spawn, initialize), and start draining its
-    /// events.
-    pub(crate) fn connect(&mut self, cx: &mut Context<Self>) {
-        let Some(shared_id) = crate::providers::Registry::shared_id() else { return };
-        if let Some(shared) = self.providers.shared() {
-            shared.set_starting();
-        }
-        crate::log::boot_mark("connect-sent");
-        let requested = self.args.program.clone();
-        // Its sessions' terminal relay rides the client-tools grant.
-        let relay = crate::providers::terminal_relay(self.terminal_service.socket_path());
-        let providers = self.providers.clone();
-        self.wire_call(
-            cx,
-            move || {
-                let at = std::time::Instant::now();
-                let shared = providers.shared().ok_or_else(|| provider::ProviderError::Unavailable {
-                    reason: "no provider shares a child".into(),
-                })?;
-                let program = crate::providers::shared_program(shared_id, &requested)?;
-                let out = conn::connect(shared, &program.to_string_lossy(), relay);
-                crate::log::boot_mark(&format!("connect-work-done ok={} in={}ms", out.is_ok(), at.elapsed().as_millis()));
-                out
-            },
-            |this, result, cx| match result {
-            Ok(connected) => {
-                crate::log::boot_mark("connect-reply");
-                crate::baaz_log!("connected to {} {}", connected.agent_name, connected.agent_version);
-                if let Some(warning) = &connected.warning {
-                    // A fingerprint mismatch is additive evolution, never a
-                    // failure: say so on stderr and carry on.
-                    crate::baaz_log!("{warning}");
-                }
-                this.wire = Wire::Ready;
-                this.observe_provider(connected.events, cx);
-                this.probe_account(cx);
-                cx.notify();
-            }
-            Err(error) => {
-                // A Muse the probe found installed failing to start is a
-                // fault worth a dialog; an absent or unprobed one is just
-                // a provider this person does not use.
-                if crate::provider_status::muse_known_installed() {
-                    this.set_dialog(cx, Dialog {
-                        title: format!("{} could not be started", crate::providers::shared_label()),
-                        detail: error.to_string(),
-                        kind: DialogKind::Error,
-                        primary: "Try again",
-                        action: DialogAction::Reconnect,
-                        archive_target: None,
-                    });
-                } else {
-                    crate::baaz_log!("muse not started: {error}");
-                }
-                crate::provider_status::note_muse_account_unread();
-                this.muse_unavailable(error.to_string(), cx);
-            }
-        });
-    }
-
     /// Whether the shell is on screen: not behind the connect screen. What
     /// links from other apps wait for. (The capture-only whole-window login
     /// screen is gone, docs/82 0.16: no launch ever showed it.)
     pub(crate) fn shell_up(&self, cx: &App) -> bool {
         !self.connect_open(cx)
     }
-
-    /// Muse is not running (off, missing, or failed to start): the sidebar
-    /// settles on what the local and provider records hold instead of
-    /// waiting for a `session/list` that will never come, and the other
-    /// providers' rows show at once.
-    pub(crate) fn muse_unavailable(&mut self, reason: String, cx: &mut Context<Self>) {
-        if let Some(shared) = self.providers.shared() {
-            shared.set_down(reason.clone());
-        }
-        self.wire = Wire::Down(reason);
-        // A Muse draft waiting on the start stops saying "Starting Muse…".
-        if let Some(view) = self.active.clone() {
-            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_shared_child_starting(false, cx)));
-        }
-        self.settle_list_without_wire(cx);
-        cx.notify();
-    }
-
-    /// No `session/list` is coming, because the wire is down or nobody is
-    /// signed in on it: the sidebar settles on the rows it holds. Without
-    /// this a Mac with nothing connected drew loading bars for ever (F-377).
-    pub(crate) fn settle_list_without_wire(&mut self, cx: &mut Context<Self>) {
-        if !self.session_list.read(cx).sessions_loaded {
-            self.session_list.update(cx, |list, _| list.sessions_loaded = true);
-            self.merge_provider_rows(cx);
-            self.invalidate_list(cx);
-        }
-    }
-
-    /// Observe the shared child's connection stream: the window's own facts
-    /// (row live state, sign-in, usage) and the child's loss, which starts
-    /// the reconnect. Session views hear their own lanes. It ends when the
-    /// stream's sender is dropped.
-    fn observe_provider(&mut self, mut events: UnboundedReceiver<ProviderEvent>, cx: &mut Context<Self>) {
-        self.tasks.push(cx.spawn(async move |this, cx| {
-            // The hub keeps one connection stream across respawns, so this
-            // outlives a child's exit and hears the next child's events.
-            while let Some(event) = events.next().await {
-                if this
-                    .update(cx, |this, cx| {
-                        this.on_hub_event(event, cx);
-                        this.check_attention(cx);
-                    })
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        }));
-    }
-
-    /// One event off the hub's connection stream: the rows' live facts for
-    /// every Muse session (open or not), sign-in, usage, and the child's
-    /// exit. Session views hear their own lanes; this is the window's.
-    fn on_hub_event(&mut self, event: ProviderEvent, cx: &mut Context<Self>) {
-        match event {
-            ProviderEvent::ConnectionLost { .. } => {
-                // The exit reason: whatever the child said on stderr last.
-                let tail = self.providers.shared().map(|shared| shared.stderr_tail()).unwrap_or_default();
-                if tail.is_empty() {
-                    crate::baaz_log!("muse serve exited; reconnecting");
-                } else {
-                    crate::baaz_log!("muse serve exited; reconnecting; stderr tail: {tail}");
-                }
-                self.wire = Wire::Reconnecting;
-                self.reconnect(cx);
-            }
-            // Sign-in rides the account events; the session views never
-            // see them.
-            event @ (ProviderEvent::AccountChanged { .. } | ProviderEvent::LoginCompleted { .. }) => {
-                self.on_account_event(event, cx);
-            }
-            // A new reading keeps the tier live past its boot-time one: the
-            // footer meter and the banner follow through `push_tier`.
-            ProviderEvent::UsageChanged { report } => self.provider_model.update(cx, |model, cx| model.apply_usage_changed(&report, cx)),
-            // A Muse turn on the shared connection. Rows, records and titles
-            // follow the view's own lane (`ProviderTurnAccepted` /
-            // `ProviderTurnFinished`), like every provider (docs/70); this
-            // stream only moves the one row's live state — for a session
-            // with no view here (the muse CLI, another window), and for a
-            // viewed one whose turn started elsewhere, which raises no
-            // admission in this window. `sync_row_live` declines a start
-            // the open view has already seen finish. Never a relist.
-            ProviderEvent::TurnRunning { session_id, .. } => {
-                self.sync_row_live(&session_id, true, cx);
-            }
-            ProviderEvent::TurnSettled { session_id, outcome, .. } => {
-                // The turn's terminal, recorded into the row and the store: a
-                // failed turn's message is what `Failed` stands on, and a
-                // later success (or a retry's start) stands it down. Only
-                // this stream carries the outcome, so it records for every
-                // Muse session, viewed or not.
-                let (failed, error) = match outcome {
-                    provider::facts::TurnOutcome::Failed { message, .. } => (true, message),
-                    _ => (false, None),
-                };
-                self.sync_row_live(&session_id, false, cx);
-                self.record_turn_outcome(&session_id, failed, error.as_deref(), cx);
-                // A finished turn is when the index has something new to say
-                // about the session; the read is fingerprinted and cheap.
-                self.load_index(cx);
-            }
-            // A loaded session's `(status, attention)` flipped: folded into
-            // the row for sessions whose view is not open; the open session
-            // then overlays its own truth, which is fresher than any
-            // listing.
-            ProviderEvent::StatusChanged { session_id, running, attention } => {
-                if !self.is_side_session(&session_id, cx) {
-                    let found = self.session_list.update(cx, |list, _| {
-                        list.sessions
-                            .iter_mut()
-                            .find(|entry| entry.id == session_id)
-                            .map(|entry| entry.apply_status_changed(running, &attention))
-                            .is_some()
-                    });
-                    if found {
-                        self.invalidate_list(cx);
-                    }
-                }
-                self.sync_row_live(&session_id, false, cx);
-            }
-            _ => return,
-        }
-        if let Some(view) = self.active.clone() {
-            let runtime = view.read(cx).runtime().clone();
-            self.title_from_transcript(&runtime, cx);
-        }
-        cx.notify();
-    }
-
-    /// The reconnect procedure: respawn, `initialize`, then `session/resume`
-    /// from the last observed cursor, which serves `history.mode: "none"` and
-    /// streams only the suffix.
-    ///
-    /// Two phases, split at the handshake. A successful
-    /// `initialize` is `Wire::Ready` no matter what the resume then says: a
-    /// resume rejection about the session (another window holds the lease,
-    /// the session is gone) is not a transport failure, so it becomes a
-    /// banner on that session's view while the sidebar, the palette and ⌘N
-    /// keep working. Only a failed respawn takes the wire down.
-    pub(crate) fn reconnect(&mut self, cx: &mut Context<Self>) {
-        // Never connected: this is the first start, not a respawn.
-        if !self.providers.shared().is_some_and(|shared| shared.started()) {
-            self.wire = Wire::Connecting;
-            self.connect(cx);
-            return;
-        }
-        if let Some(shared) = self.providers.shared() {
-            shared.set_starting();
-        }
-        let providers = self.providers.clone();
-        let work = move || match providers.shared() {
-            Some(shared) => shared.reconnect().map(|refused| (providers.clone(), refused)),
-            None => Err(provider::ProviderError::Unavailable { reason: "no provider shares a child".into() }),
-        };
-        self.wire_call(cx, work, move |this, result, cx| match result {
-            Ok((providers, refused)) => {
-                let Some(shared) = providers.shared() else { return };
-                if let Some(warning) = shared.schema_warning() {
-                    // A fingerprint mismatch is additive evolution, never a
-                    // failure: say so on stderr and carry on.
-                    crate::baaz_log!("{warning}");
-                }
-                shared.set_ready();
-                this.wire = Wire::Ready;
-                // Every followed session the respawned child re-attached has
-                // its lease back; one it would not re-attach keeps its view
-                // and history: another window holding it reads as the lease
-                // notice, anything else says what went wrong.
-                let refused_ids: Vec<String> = refused.iter().map(|(id, _)| id.clone()).collect();
-                for session_id in shared.followed() {
-                    if refused_ids.contains(&session_id) {
-                        continue;
-                    }
-                    if let Some(view) = this.find_view(&session_id, cx) {
-                        view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.note_resumed(cx)));
-                    }
-                }
-                for (session_id, error) in refused {
-                    let view = this.find_view(&session_id, cx);
-                    match error.hint() {
-                        provider::RefusalHint::HeldElsewhere => {
-                            crate::baaz_log!("reconnect resume of {session_id} rejected ({error}); lease notice on the view");
-                            if let Some(view) = view {
-                                view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_lease_lost(LEASE_NOTICE, cx)));
-                            }
-                        }
-                        provider::RefusalHint::StaleHistory => {
-                            crate::baaz_log!("reconnect resume of {session_id} hit a stale history ({error}); history stays");
-                        }
-                        _ => {
-                            crate::baaz_log!("reconnect resume of {session_id} failed: {error}");
-                            if let Some(view) = view {
-                                let text = error.to_string();
-                                view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.show_banner(&text, cx)));
-                            }
-                        }
-                    }
-                }
-                cx.notify();
-            }
-            Err(error) => {
-                if let Some(shared) = this.providers.shared() {
-                    shared.set_down(error.to_string());
-                }
-                this.wire = Wire::Down(error.to_string());
-                this.set_dialog(cx, Dialog {
-                    title: conn::provider_title(&error),
-                    detail: error.to_string(),
-                    kind: DialogKind::Error,
-                    primary: "Reconnect",
-                    action: DialogAction::Reconnect,
-                    archive_target: None,
-                });
-            }
-        });
-    }
-
-
-    // ---------------------------------------------------------- billing tier
 
     // ---------------------------------------------------------------- render
 
@@ -2128,22 +1837,14 @@ impl Harness {
     }
 
     /// The reconnect banner, above everything in the centre column.
-    fn render_wire_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_hub_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Muse's connection is Muse's business: a Claude Code or Codex
         // session (or no session) never wears its banner (docs/50 P1).
         let muse_session = self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).provider_kind().has(provider::ProviderTrait::SharedChild));
         if !muse_session {
             return None;
         }
-        // The banner names the connection's own provider, read from its
-        // descriptor (rule 14): it only ever draws on that provider's session.
-        let name = crate::providers::shared_label();
-        let (kind, text) = match &self.wire {
-            Wire::Reconnecting => (BannerKind::Waiting, format!("{name} disconnected, reconnecting\u{2026}")),
-            Wire::Connecting => (BannerKind::Waiting, format!("Starting {name}\u{2026}")),
-            Wire::Down(reason) => (BannerKind::Error, format!("{name} is not running: {reason}")),
-            Wire::Ready => return None,
-        };
+        let (kind, text) = self.hub.read(cx).compose_hub_status()?;
         Some(
             div()
                 .w_full()
@@ -2215,7 +1916,7 @@ impl Harness {
     }
 
     fn render_centre(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let banner = self.render_wire_banner(cx);
+        let banner = self.render_hub_banner(cx);
         let mut provider_banner = self.render_provider_banner(cx);
         // The transcript column has its own cached entity boundary (owner
         // round 6, part 4): a sidebar-only frame reuses the retained
@@ -2581,23 +2282,6 @@ impl Harness {
     /// chip — never by a live session, which keeps the lane it was created
     /// on. Remembered in the store, so the next launch starts where the
     /// person last chose.
-    /// Start Muse when it is wanted and not running: a launch that left it
-    /// off (not installed then, or switched off) brings it up the first time
-    /// the person reaches for it, instead of handing them a dead draft.
-    pub(crate) fn ensure_muse_started(&mut self, cx: &mut Context<Self>) {
-        if self.providers.shared_ready() || self.args.offline || self.args.replay.is_some() {
-            return;
-        }
-        if matches!(self.wire, Wire::Connecting | Wire::Reconnecting) {
-            return;
-        }
-        if !crate::providers::Registry::shared_id().is_some_and(crate::provider_status::provider_enabled) {
-            return;
-        }
-        self.wire = Wire::Connecting;
-        self.connect(cx);
-    }
-
     /// Start `id`'s shared child when its sessions ride one
     /// ([`provider::ProviderTrait::SharedChild`]); a no-op for a provider that
     /// spawns a child per session. Every open and reopen calls it before
@@ -2717,9 +2401,7 @@ impl Harness {
         for (provider, session_id, muse_stamp, turns) in kept {
             crate::transcripts::record_settled(&state, &provider, &session_id, muse_stamp, 0, &turns);
         }
-        if let Some(shared) = self.providers.shared() {
-            shared.shutdown();
-        }
+        self.hub.read(cx).shutdown();
         self.terminal_dock.read(cx).host().read(cx).end_all_tasks(cx);
     }
 

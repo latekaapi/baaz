@@ -668,6 +668,27 @@ pub struct SharedStart {
     pub client_tools: bool,
 }
 
+/// The shared child's availability, used by both lane opens and the window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SharedChildState {
+    /// The initial handshake is pending. Opens wait.
+    #[default]
+    Starting,
+    /// The connection is ready to open lanes.
+    Ready,
+    /// The child is being replaced and followed sessions are re-attaching.
+    Reconnecting,
+    /// The child is unavailable.
+    Down(String),
+}
+
+impl SharedChildState {
+    /// Whether lane opens wait for the child to come up.
+    pub fn is_starting(&self) -> bool {
+        matches!(self, Self::Starting | Self::Reconnecting)
+    }
+}
+
 /// The one child a provider's sessions share: the window starts it, keeps
 /// it, and hands out lanes on it. Opens wait while it starts.
 pub trait SharedChild: Send + Sync {
@@ -680,10 +701,14 @@ pub trait SharedChild: Send + Sync {
     /// Whether it ever started this run (a reconnect respawns it; a first
     /// start is [`Self::start`]).
     fn started(&self) -> bool;
+    /// Where the connection stands right now.
+    fn state(&self) -> SharedChildState;
     /// Whether it is up right now.
     fn is_ready(&self) -> bool;
-    /// It is (re)starting: opens wait.
+    /// An initial handshake is in progress: opens wait.
     fn set_starting(&self);
+    /// It is reconnecting after a loss: opens wait.
+    fn set_reconnecting(&self);
     /// It is up again after a respawn.
     fn set_ready(&self);
     /// It could not start: opens fail with `reason`.

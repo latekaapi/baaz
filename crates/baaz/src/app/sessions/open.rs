@@ -454,8 +454,7 @@ impl Harness {
         // Live, Muse is starting under this draft: the chip and the model
         // menu say so (the promotion replaces the view once it is up).
         let starting = !self.providers.lands_inline()
-            && !self.providers.shared_ready()
-            && matches!(self.wire, crate::app::Wire::Connecting | crate::app::Wire::Reconnecting);
+            && self.hub.read(cx).state().is_some_and(|state| state.is_starting());
         view.read(cx).runtime().clone().update(cx, |rt, cx| rt.set_shared_child_starting(starting, cx));
         // A waiting parcel's session is this draft: key the parcel to it
         // before the view lands, so `activate` hands it over here — and

@@ -30,7 +30,7 @@ use gpui::{
 use aui::interact::dismiss_layer;
 use aui::util::v_flex;
 
-use crate::app::{Harness, Wire};
+use crate::app::Harness;
 use crate::layout::{self, RightKind};
 use crate::overlays::{Command, Dialog, DialogAction, Menu, MenuKind, PaletteKind};
 use crate::wire::WireCall;
@@ -1107,15 +1107,7 @@ impl Harness {
         self.close_dialog(cx);
         match action {
             DialogAction::Dismiss => {}
-            DialogAction::Reconnect => {
-                // A person asked: the crash count starts afresh, so a hub
-                // that gave up respawns again (docs/81 B PM-7).
-                if let Some(shared) = self.providers.shared() {
-                    shared.forgive_crashes();
-                }
-                self.wire = Wire::Reconnecting;
-                self.reconnect(cx);
-            }
+            DialogAction::Reconnect => self.retry_hub(cx),
             DialogAction::QuitWithWorkRunning => cx.quit(),
             // Confirmed through the early returns above.
             DialogAction::Archive

@@ -15,7 +15,7 @@ impl Harness {
                 name: "Replay".into(),
                 email: String::new(),
             });
-            self.wire = Wire::Ready;
+            self.hub.update(cx, |hub, _| hub.mute_capture_banner());
             // The capture opens here, while the root is built, so the first
             // frame draws the folded rows and measures them (it used to open
             // from that frame's render). Deferred, it landed after
@@ -30,7 +30,7 @@ impl Harness {
             // `--no-connect`: draw the chrome without starting a child.
             // `--login` picks the sample state.
             self.auth = Auth::SignedOut;
-            self.wire = Wire::Down("not connected".into());
+            self.hub.update(cx, |hub, _| hub.unavailable("not connected".into()));
             self.apply_login_sample(window, cx);
             // No list reply will ever come: the lanes are scripted, so the
             // sidebar settles on what it has (a scripted fixture, or nothing)

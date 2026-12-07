@@ -289,7 +289,7 @@ impl Harness {
     pub(crate) fn land_signed_out(&mut self, cx: &mut Context<Self>) {
         self.auth = Auth::SignedOut;
         self.login_back_to_choose(cx);
-        self.settle_list_without_wire(cx);
+        self.settle_list_without_muse(cx);
     }
 
     /// One [`LoginIntent`]: the login screen's buttons and the Escape walk
@@ -645,7 +645,7 @@ impl Harness {
                     name: "Sample".into(),
                     email: String::new(),
                 });
-                self.wire = crate::app::Wire::Ready;
+                self.hub.update(cx, |hub, _| hub.mute_capture_banner());
                 cx.notify();
             }
             // The first-run Connect your providers screen, for captures:

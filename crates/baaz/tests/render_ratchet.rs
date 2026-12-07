@@ -183,7 +183,7 @@ const RENDER_HELPERS: &[&str] = &[
     "render_session_title",
     "render_sidebar_toggle",
     "render_split",
-    "render_wire_banner",
+    "render_hub_banner",
 ];
 
 /// The root's render body.

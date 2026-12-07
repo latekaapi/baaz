@@ -12,7 +12,7 @@ use std::time::Duration;
 use aui_protocol::PermissionMode;
 use provider::{
     ConnectInfo, McpServer, ModeDescriptor, Provider, ProviderAdapter as _, ProviderDescriptor,
-    ProviderError, ProviderFactory, ProviderTrait, SessionSpawn, SharedChild, SharedStart,
+    ProviderError, ProviderFactory, ProviderTrait, SessionSpawn, SharedChild, SharedChildState, SharedStart,
 };
 
 use crate::MuseHub;
@@ -141,21 +141,10 @@ pub struct MuseFactory {
 #[derive(Default)]
 struct Slot {
     /// Where the hub stands now.
-    state: HubState,
+    state: SharedChildState,
     /// The hub this run started, kept while it restarts or after it went
     /// down (its stderr tail is the exit reason).
     hub: Option<MuseHub>,
-}
-
-#[derive(Default)]
-enum HubState {
-    /// Not up yet: an open waits (the caller asked for it to start).
-    #[default]
-    Starting,
-    /// Connected: lanes ride the hub.
-    Ready,
-    /// It could not start, and why.
-    Down(String),
 }
 
 impl MuseFactory {
@@ -169,14 +158,14 @@ impl MuseFactory {
     pub fn install(&self, hub: MuseHub) {
         self.set(|slot| {
             slot.hub = Some(hub);
-            slot.state = HubState::Ready;
+            slot.state = SharedChildState::Ready;
         });
     }
 
     /// The hub, when it is up right now.
     pub fn hub(&self) -> Option<MuseHub> {
         let slot = self.state.0.lock().expect("muse slot");
-        matches!(slot.state, HubState::Ready).then(|| slot.hub.clone()).flatten()
+        matches!(slot.state, SharedChildState::Ready).then(|| slot.hub.clone()).flatten()
     }
 
     fn set(&self, change: impl FnOnce(&mut Slot)) {
@@ -219,10 +208,10 @@ impl ProviderFactory for MuseFactory {
         let (lock, ready) = &*self.state;
         let slot = lock.lock().expect("muse slot");
         let (slot, _) = ready
-            .wait_timeout_while(slot, MUSE_START_WAIT, |slot| matches!(slot.state, HubState::Starting))
+            .wait_timeout_while(slot, MUSE_START_WAIT, |slot| slot.state.is_starting())
             .expect("muse slot");
         match (&slot.state, &slot.hub) {
-            (HubState::Ready, Some(hub)) => {
+            (SharedChildState::Ready, Some(hub)) => {
                 let hub = hub.clone();
                 drop(slot);
                 // docs/90 4.6: the list as this open read it; the hub is
@@ -231,7 +220,7 @@ impl ProviderFactory for MuseFactory {
                 hub.set_added_mcp(spawn.added_mcp.clone());
                 self.connected_lane(&hub)
             }
-            (HubState::Down(reason), _) => Err(ProviderError::Unavailable { reason: reason.clone() }),
+            (SharedChildState::Down(reason), _) => Err(ProviderError::Unavailable { reason: reason.clone() }),
             _ => Err(ProviderError::Unavailable {
                 reason: format!("Muse did not start within {}s", MUSE_START_WAIT.as_secs()),
             }),
@@ -272,24 +261,32 @@ impl SharedChild for MuseFactory {
         self.last().is_some()
     }
 
+    fn state(&self) -> SharedChildState {
+        self.state.0.lock().expect("muse slot").state.clone()
+    }
+
     fn is_ready(&self) -> bool {
-        matches!(self.state.0.lock().expect("muse slot").state, HubState::Ready)
+        matches!(self.state.0.lock().expect("muse slot").state, SharedChildState::Ready)
     }
 
     fn set_starting(&self) {
-        self.set(|slot| slot.state = HubState::Starting);
+        self.set(|slot| slot.state = SharedChildState::Starting);
+    }
+
+    fn set_reconnecting(&self) {
+        self.set(|slot| slot.state = SharedChildState::Reconnecting);
     }
 
     fn set_ready(&self) {
         self.set(|slot| {
             if slot.hub.is_some() {
-                slot.state = HubState::Ready;
+                slot.state = SharedChildState::Ready;
             }
         });
     }
 
     fn set_down(&self, reason: String) {
-        self.set(|slot| slot.state = HubState::Down(reason));
+        self.set(|slot| slot.state = SharedChildState::Down(reason));
     }
 
     /// A lane for connection-level commands (account, usage, the session
@@ -300,8 +297,8 @@ impl SharedChild for MuseFactory {
         let hub = {
             let slot = self.state.0.lock().expect("muse slot");
             match (&slot.state, &slot.hub) {
-                (HubState::Ready, Some(hub)) => hub.clone(),
-                (HubState::Down(reason), _) => return Err(ProviderError::Unavailable { reason: reason.clone() }),
+                (SharedChildState::Ready, Some(hub)) => hub.clone(),
+                (SharedChildState::Down(reason), _) => return Err(ProviderError::Unavailable { reason: reason.clone() }),
                 _ => return Err(ProviderError::Unavailable { reason: "Muse is starting".into() }),
             }
         };

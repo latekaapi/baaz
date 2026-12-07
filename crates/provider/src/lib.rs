@@ -77,7 +77,7 @@ pub use event::{ControlNoticeKind, ProviderEvent};
 pub use read_only::ReadOnly;
 pub use registry::{
     ConfiguredMcp, McpListing, McpServer, ModeDescriptor, PlanMode, ProviderDescriptor, ProviderFactory, ProviderRegistry, ProviderTrait, Registration,
-    Replay, SessionSpawn, SharedChild, SharedStart, StoredSessions, UnknownProvider,
+    Replay, SessionSpawn, SharedChild, SharedChildState, SharedStart, StoredSessions, UnknownProvider,
 };
 pub use traits::{ConnectInfo, Handshake, Provider, ProviderAdapter, ProviderConnection, SessionMode, SessionModes, STDERR_TAIL_LINES};
 pub use provider_runtime::StderrTail;
