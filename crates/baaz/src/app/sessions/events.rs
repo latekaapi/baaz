@@ -536,7 +536,7 @@ impl Harness {
     pub(super) fn keep_picks(&mut self, runtime: &Entity<SessionRuntime>, picked: Option<aui_protocol::PermissionMode>, cx: &mut Context<Self>) {
         let (id, mode, effort) = {
             let rt = runtime.read(cx);
-            let mode = crate::projects::standing_to_keep(picked.or_else(|| Some(rt.standing_mode())), self.kept_standing(&rt.session_id, cx), rt.mode(), rt.plan_mode());
+            let mode = crate::projects::standing_name(picked.unwrap_or_else(|| rt.standing_mode()), rt.plan_mode());
             (rt.session_id.clone(), mode, crate::projects::effort_string(rt.draft_settings().1))
         };
         if self.open_state.unsent.contains(&id) {
@@ -544,7 +544,7 @@ impl Harness {
         }
         let changed = self.session_list.update(cx, |list, _| {
             let meta = list.overrides.entry(id).or_default();
-            let mode = mode.or_else(|| meta.mode.clone());
+            let mode = Some(mode);
             let changed = (&meta.mode, &meta.effort) != (&mode, &effort);
             (meta.mode, meta.effort) = (mode, effort);
             changed

@@ -1424,8 +1424,11 @@ impl Harness {
     /// other repository. A folder that is an adopted project reads under
     /// the project's root and name; one of Baaz's worktrees under the
     /// current project's name; any other folder under its own name. With
-    /// no session open, the current project. Pure: no disk (the projects
-    /// are the in-memory store, never re-read per frame).
+    /// no session open, the current project. The projects are the
+    /// in-memory store, never re-read per frame; the folder's match goes
+    /// through `Projects::resolve`'s canonical-path memo, which reads the
+    /// disk once per folder for the run (and again every five minutes for
+    /// one that does not resolve).
     pub(crate) fn right_project(&self, cx: &gpui::App) -> Option<(std::path::PathBuf, String)> {
         let current = self.current_project(cx).map(|project| (project.root.clone(), project.name.clone()));
         let Some(folder) = self.active.as_ref().map(|view| view.read(cx).rt(cx).workspace_path().to_owned()).filter(|folder| !folder.is_empty()) else {

@@ -485,9 +485,6 @@ impl SessionRuntime {
         (!fell_back).then(|| self.mode())
     }
 
-    /// Why `mode` cannot be picked on the chip's model — "Not available
-    /// for Haiku" — when the catalog says that model cannot run it; `None`
-    /// when it can, or when nothing says otherwise.
     /// The mode this session stands in, for its own row: the mode before
     /// plan mode while plan is on, else the mode it is in — a fallback
     /// Ask included. Unlike [`Self::chosen_mode`], which leaves the
@@ -498,6 +495,9 @@ impl SessionRuntime {
         self.plan_previous_mode.unwrap_or_else(|| self.mode())
     }
 
+    /// Why `mode` cannot be picked on the chip's model — "Not available
+    /// for Haiku" — when the catalog says that model cannot run it; `None`
+    /// when it can, or when nothing says otherwise.
     pub(crate) fn mode_unavailable(&self, mode: PermissionMode) -> Option<String> {
         let model = self.model_id();
         // No catalog folded yet (a draft still opening, a child whose

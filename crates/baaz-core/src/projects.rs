@@ -90,20 +90,6 @@ pub fn parse_standing(name: &str) -> Option<(aui_protocol::PermissionMode, bool)
     Some((parse_mode(over.unwrap_or(name))?, over.is_some()))
 }
 
-/// The standing to keep of a session in `mode`: the one someone `chose`, with
-/// plan over it. One with no mode of its own (its model has no Auto) keeps
-/// none, but Plan over it stands over the mode kept `before`, else over the
-/// one it is in, and goes when it is turned off. `None`: as it was.
-pub fn standing_to_keep(
-    chose: Option<aui_protocol::PermissionMode>,
-    before: Option<(aui_protocol::PermissionMode, bool)>,
-    mode: aui_protocol::PermissionMode,
-    plan: bool,
-) -> Option<String> {
-    let kept = || before.filter(|(_, over)| *over || plan).map(|(mode, _)| mode).or_else(|| plan.then_some(mode));
-    chose.or_else(kept).map(|mode| standing_name(mode, plan))
-}
-
 const PLAN_OVER: &str = "plan+";
 
 impl ProjectDefaults {
@@ -763,19 +749,6 @@ pub fn muse_start_model(model: Option<String>, catalog_ids: &[String]) -> Option
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn plan_is_kept_for_a_session_with_no_mode_of_its_own() {
-        use aui_protocol::PermissionMode::{OnRequest, PromptUnmatched as Ask};
-        let keep = |chose, before: Option<&str>, plan| super::standing_to_keep(chose, before.and_then(super::parse_standing), Ask, plan);
-        assert_eq!(keep(None, None, false), None);
-        let in_plan = keep(None, None, true);
-        assert_eq!(in_plan.as_deref().and_then(super::parse_standing), Some((Ask, true)));
-        assert_eq!(keep(None, in_plan.as_deref(), false).as_deref().and_then(super::parse_standing), Some((Ask, false)), "and turned off again");
-        let auto = super::standing_name(OnRequest, false);
-        assert_eq!(keep(None, Some(&auto), true).as_deref().and_then(super::parse_standing), Some((OnRequest, true)));
-        assert_eq!(keep(Some(Ask), Some(&auto), false).as_deref().and_then(super::parse_standing), Some((Ask, false)));
-    }
-
     #[test]
     fn resolved_roots_are_canonical_and_missing_ones_stay_raw() {
         let dir = std::env::temp_dir().join(format!("baaz-resolved-{}", std::process::id()));

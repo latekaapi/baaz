@@ -13,7 +13,6 @@ use super::*;
 ///
 pub(super) const SESSION_CACHE_LIMIT: usize = 8;
 
-/// What `new_session_in` does about the target project's draft.
 /// Where a provider switch's replacement opens ([`Harness::switched_draft_home`]).
 enum DraftHome {
     /// The draft's project.
@@ -24,6 +23,7 @@ enum DraftHome {
     Current,
 }
 
+/// What `new_session_in` does about the target project's draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DraftDecision {
     /// Reopen this draft session's view; nothing starts.
