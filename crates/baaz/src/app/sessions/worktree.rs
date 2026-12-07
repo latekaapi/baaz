@@ -1,4 +1,4 @@
-//! A worktree per session (docs/82 6.1): where a new session's worktree is
+//! A worktree per session: where a new session's worktree is
 //! made, how its session is tied to the row, and how an unsent draft's
 //! unused worktree goes. The git work is [`baaz_core::worktrees`], run off
 //! the UI thread.
@@ -8,18 +8,17 @@
 //! project's own default ([`crate::projects::ProjectDefaults::worktree`]).
 //! The session's folder (`workspace`) is the worktree; its project stays
 //! the original one. The new-session row's "Own worktree" toggle and its
-//! folder picker (docs/82 6.6) move an unsent draft through
+//! folder picker move an unsent draft through
 //! [`Harness::move_draft_worktree`] and [`Harness::move_draft_to_project`].
 //!
-//! The lifecycle (docs/82 6.2): archiving a worktree session preserves and
+//! The lifecycle: archiving a worktree session preserves and
 //! removes its worktree ([`Harness::archive_worktrees`]), unarchiving
 //! brings it back ([`Harness::unarchive_with_worktrees`]), "Move back to the
 //! project folder" hands its changes to the root ([`Harness::move_back_to_root`]),
 //! and a session landing where another one is working is warned once
 //! ([`Harness::warn_if_folder_busy`]). After each turn, at each reopen, and
-//! when a send, a failed turn or a lost child finds it gone (docs/90 5.10),
-//! a session's folder is looked at (docs/90 5.8,
-//! [`Harness::check_session_folder`]): a worktree removed after landing
+//! when a send, a failed turn or a lost child finds it gone,
+//! [`Harness::check_session_folder`] checks the session's folder. A worktree removed after landing
 //! re-homes it to the project root, a folder gone holds its sends behind
 //! Locate… ([`Harness::locate_session_folder`]).
 //!
@@ -143,7 +142,7 @@ impl Harness {
                 branch_prefix: &prefix,
                 name: None, base: None,
             });
-            // docs/90 5.15 (F-132): the session's own copy-on-write clone
+            // The session's own copy-on-write clone
             // of the main folder's installed dependencies, as a task
             // worktree gets (5.11), so its tests and dev server run there
             // without an install. Never build output.
@@ -165,7 +164,7 @@ impl Harness {
                 }
                 Ok((worktree, base)) => {
                     let folder = worktree.path.to_string_lossy().into_owned();
-                    // docs/90 5.8 (F-113): say which commit it starts from.
+                    // Say which commit it starts from.
                     this.overlays.update(cx, |overlays, cx| overlays.toast("New worktree", worktrees::base_line(&base), cx));
                     this.run_worktree_setup(worktree, cx);
                     this.open_new_with_agent(wanted, project, folder, switch, agent, window, cx);
@@ -186,14 +185,14 @@ impl Harness {
         });
     }
 
-    /// [`Self::run_worktree_setup`] for a worker's worktree (docs/85 14.3).
+    /// [`Self::run_worktree_setup`] for a worker's worktree.
     pub(crate) fn run_worktree_setup_for(&mut self, worktree: worktrees::Worktree, cx: &mut Context<Self>) {
         self.run_worktree_setup(worktree, cx);
     }
 
     /// The project's `setup` script, once, in the background: the lane is
     /// not held for it. One the person has not agreed to in this project is
-    /// shown first (F-163). A failure keeps the worktree and says so.
+    /// shown first. A failure keeps the worktree and says so.
     fn run_worktree_setup(&mut self, worktree: worktrees::Worktree, cx: &mut Context<Self>) {
         let state_dir = crate::store::support_dir();
         let work = move || {
@@ -324,7 +323,7 @@ impl Harness {
     }
 
     /// Whether a worker one of `leads` started is at work: what it brings
-    /// back would reach nobody once its lead is put away (F-376). Says so,
+    /// back would reach nobody once its lead is put away. Says so,
     /// with what the person was doing (`then`), when one is.
     pub(crate) fn held_by_worker(&self, leads: &[String], then: &str, cx: &mut Context<Self>) -> bool {
         let at_work = {
@@ -348,7 +347,7 @@ impl Harness {
         })
     }
 
-    /// Archive each member's worktree off the UI thread (docs/82 6.2): its
+    /// Archive each member's worktree off the UI thread: its
     /// work preserved to a hidden ref named by the session's uuid, the
     /// snapshot on its row, the folder removed, the branch kept. A failure
     /// keeps the worktree and says why.
@@ -439,11 +438,11 @@ impl Harness {
     }
 
     /// Whether "Move back to the project folder" is offered on the open
-    /// session (rule 13): it runs in one of Baaz's worktrees, has no turn
+    /// session: it runs in one of Baaz's worktrees, has no turn
     /// running, and its provider resumes a session in a folder the app
     /// names ([`provider::ProviderTrait::ResumesInNamedFolder`]). Claude
     /// Code and Codex follow a landed session to the project folder too
-    /// (docs/90 F-321), but landing is their way back: it is not offered.
+    /// , but landing is their way back: it is not offered.
     pub(crate) fn move_back_offered(&self, cx: &gpui::App) -> bool {
         self.active.as_ref().is_some_and(|view| {
             let rt = view.read(cx).rt(cx);
@@ -454,7 +453,7 @@ impl Harness {
         })
     }
 
-    /// "Move back to the project folder" (docs/82 6.2) on the open
+    /// "Move back to the project folder" on the open
     /// session: its worktree's changes (branch commits and uncommitted
     /// work) land in the project root as uncommitted changes, the worktree
     /// is preserved and removed (branch kept), and the session reopens in
@@ -518,12 +517,11 @@ impl Harness {
         }
     }
 
-    /// docs/90 5.8 (F-059, F-093): look at `session_id`'s folder off the UI
+    /// Look at `session_id`'s folder off the UI
     /// thread ([`worktrees::folder_state`]) and say what was found
     /// ([`Self::apply_folder_state`]). Run after each turn settles, at
     /// each reopen, after a failed turn, and when the session itself found
-    /// its folder gone at a send or a lost child (docs/90 5.10,
-    /// `SessionEvent::FolderGone`).
+    /// its folder gone at a send or reported `SessionEvent::FolderGone`.
     pub(crate) fn check_session_folder(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if is_local_draft(session_id) {
             return;
@@ -548,7 +546,7 @@ impl Harness {
         });
     }
 
-    /// docs/90 F-321: a session whose worktree landed and went reopens in
+    ///  a session whose worktree landed and went reopens in
     /// the project folder its record now names. Its open lane still stood in
     /// the removed one: an agent's next command had no folder to run in, and
     /// a branch of the session was made there ("This session's folder was
@@ -577,7 +575,7 @@ impl Harness {
     /// - **missing**: marked, and the quiet banner with Locate… holds its
     ///   sends.
     ///
-    /// The marks live in the session list (rule 9).
+    /// The marks live in the session list.
     pub(crate) fn apply_folder_state(&mut self, session_id: &str, state: worktrees::FolderState, cx: &mut Context<Self>) {
         let runtime = self.registry.find_runtime(self.active.as_ref(), session_id, cx);
         let before = self.session_list.read(cx).folder_marks.get(session_id).copied();
@@ -591,7 +589,7 @@ impl Harness {
                         rt.note_folder_present();
                         rt.clear_folder_missing(cx);
                     });
-                    // Reopened where it landed (F-321): said here, once.
+                    // Reopened where it landed: said here, once.
                     let there = std::path::Path::new(runtime.read(cx).workspace_path()).is_dir();
                     if there && before == Some(crate::session_list::FolderMark::Landed) {
                         self.session_list.update(cx, |list, _| list.folder_marks.remove(session_id));
@@ -610,7 +608,7 @@ impl Harness {
                 self.persist_provider_sessions(cx);
                 self.merge_provider_rows(cx);
                 crate::baaz_log!("worktree: session {session_id}'s worktree was removed after landing; re-homed to {root}");
-                // docs/90 5.16 (F-134): what its agent left running there
+                // What its agent left running there
                 // (a dev server) goes with the worktree.
                 self.stop_agent_jobs(&[session_id.to_owned()], "its worktree was removed", cx);
                 if let Some(runtime) = runtime {
@@ -624,7 +622,7 @@ impl Harness {
             worktrees::FolderState::Missing => {
                 if before != Some(crate::session_list::FolderMark::Missing) {
                     crate::baaz_log!("session {session_id}: its folder is gone; sends held");
-                    // docs/90 5.16: a worktree removed without landing (the
+                    // A worktree removed without landing (the
                     // agent's own `git worktree remove`) takes its agent's
                     // jobs with it too. A plain folder that went is left: it
                     // may come back (Locate…).
@@ -649,7 +647,7 @@ impl Harness {
         }
     }
 
-    /// "Locate…" on the missing-folder banner (docs/90 5.8): the folder
+    /// "Locate…" on the missing-folder banner: the folder
     /// panel Add project uses; the chosen folder re-homes the session
     /// ([`Self::relocate_session`]). Cancel leaves the banner up.
     pub(crate) fn locate_session_folder(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
@@ -699,10 +697,10 @@ impl Harness {
         Ok(())
     }
 
-    /// docs/90 F-370: the located session's folder was its project's own, so
+    ///  the located session's folder was its project's own, so
     /// the project moved: the project's record, and every other session that
     /// ran there (a kept view of one goes, its agent stands in the old
-    /// folder). Rule 10: the records, the marks and the parked views.
+    /// folder). the records, the marks and the parked views.
     fn move_project_with(&mut self, session_id: &str, to: &str, cx: &mut Context<Self>) {
         let from = self.registry.find_runtime(self.active.as_ref(), session_id, cx).map(|runtime| runtime.read(cx).workspace_path().to_owned());
         let from = from.filter(|from| !from.is_empty()).or_else(|| {
@@ -752,7 +750,7 @@ impl Harness {
     /// ([`SessionRuntime::is_moving`]). `Ok(true)` when its lane is still
     /// opening — the callers say "not yet" for that ([`STILL_OPENING`]),
     /// after their own refusals. What the worktree toggle and the folder
-    /// picker (docs/82 6.6) share.
+    /// picker share.
     pub(super) fn draft_move_refusal(&self, runtime: &Entity<SessionRuntime>, cx: &gpui::App) -> Result<bool, String> {
         let (id, opening, moving) = {
             let rt = runtime.read(cx);
@@ -822,7 +820,7 @@ impl Harness {
     }
 
     /// [`Self::move_draft_worktree`], except that a draft whose lane is
-    /// still opening is not refused (docs/90 5.15, F-132): the move is
+    /// still opening is not refused: the move is
     /// queued on the open ([`OpenState::worktree_after_open`]) and made
     /// when the draft lands ([`Self::move_queued_worktree`]). Any other
     /// refusal is returned as it is.
@@ -863,7 +861,7 @@ impl Harness {
     }
 
     /// Whether a session other than `id` that can edit has a turn running in
-    /// `folder`. docs/90 5.5 (F-055, F-107): a Read-only session (a reviewer)
+    /// `folder`.: a Read-only session (a reviewer)
     /// edits nothing, so it mixes nothing.
     fn folder_busy_beside(&self, id: &str, folder: &str, cx: &gpui::App) -> bool {
         self.registry.iter_running(self.active.as_ref(), cx).into_iter().any(|other| {
@@ -872,7 +870,7 @@ impl Harness {
         })
     }
 
-    /// docs/90 11.9 (F-127): take the shared-folder warning down wherever it
+    /// Take the shared-folder warning down wherever it
     /// stands once nobody else works in that folder any more. Run when a turn
     /// settles.
     pub(super) fn clear_shared_folder_warnings(&mut self, cx: &mut Context<Self>) {
@@ -887,11 +885,11 @@ impl Harness {
         }
     }
 
-    /// The shared-folder warning (docs/82 6.2): when `view`'s session
+    /// The shared-folder warning: when `view`'s session
     /// lands in a folder where another session that can edit (not a
-    /// Read-only one, docs/90 5.5) has a turn running, it shows one
+    /// Read-only one,) has a turn running, it shows one
     /// banner, once per session. "Run in a worktree" is offered
-    /// only where it works: an unsent draft that can move (rule 13).
+    /// only where it works: an unsent draft that can move.
     pub(super) fn warn_if_folder_busy(&mut self, view: &Entity<SessionView>, cx: &mut Context<Self>) {
         let runtime = view.read(cx).runtime().clone();
         let (id, folder, reads_only) = {

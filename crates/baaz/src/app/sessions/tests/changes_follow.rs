@@ -1,4 +1,4 @@
-//! docs/90 10.7 (F-158): the diff on screen is the file on disk. An edit that
+//! The diff on screen is the file on disk. An edit that
 //! leaves a file's `+N −M` as it was is still an edit, and "Commit" commits
 //! only what was drawn. Git runs in temp repos only.
 
@@ -123,7 +123,7 @@ impl aui_webview::WebBackend for CountingPage {
     }
 }
 
-/// docs/90 10.10 (F-159): with no file event at all (a test starts no
+/// With no file event at all (a test starts no
 /// watcher) a `file://` page, a file's preview and an opened diff follow the
 /// disk on the slow look; a page under unsent notes waits for them; a closed
 /// pane looks at nothing.
@@ -200,7 +200,7 @@ fn the_files_on_screen_follow_the_disk_without_any_watcher_event(cx: &mut gpui::
     cleanup(&root, state);
 }
 
-/// docs/90 10.9 (F-157): a comment on diff lines and one on source lines land
+/// A comment on diff lines and one on source lines land
 /// in the composer with their path, lines and note, as a rendered file's do;
 /// a diff under an open comment stays as it is, and is read again after.
 #[gpui::test]
@@ -258,7 +258,7 @@ fn a_comment_on_lines_lands_with_its_path_lines_and_note(cx: &mut gpui::TestAppC
     cleanup(&root, state);
 }
 
-/// What stands in the commit box is the project's (F-300): another
+/// What stands in the commit box is the project's: another
 /// project's session shown and left again finds the person's words, and a
 /// message already written for the same files is not asked for twice.
 #[gpui::test]

@@ -1,7 +1,7 @@
 //! The boot session: `--session <id>` (or `latest`) resumes one session as
 //! the window opens, and a scripted run (`--send`, `--steps`, `probe` builds
 //! only) gets a session to act on. An ordinary launch resumes the session it
-//! last landed on (docs/90 9.3).
+//! last landed on.
 //!
 //! Part of [`Harness`]; see [`crate::app`] for what the entity owns.
 
@@ -71,7 +71,7 @@ pub(crate) fn boot_decision(state: BootState<'_>) -> BootDecision {
 }
 
 /// What an ordinary launch does with the session it last landed on
-/// (docs/90 9.3).
+///
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RestoreDecision {
     /// Its row is shown: resume it.
@@ -95,7 +95,7 @@ pub(crate) fn restore_decision(row: Option<(bool, bool)>, loaded: bool) -> Resto
 }
 
 impl Harness {
-    /// docs/90 9.3: note `session_id` as the session a relaunch resumes.
+    /// Note `session_id` as the session a relaunch resumes.
     /// Staged, not written: a switch costs no file write, and the next
     /// layout write or the quit carries it. A local draft (scripted chrome)
     /// is no session to come back to.
@@ -109,7 +109,7 @@ impl Harness {
         }
     }
 
-    /// docs/90 9.9 (F-152): a draft staged its provisional id on landing;
+    /// A draft staged its provisional id on landing;
     /// when its open answers under the id the child minted (Codex's thread
     /// id, any adapter that names its own), the session a relaunch resumes
     /// follows it — the provisional id never gets a row, so a relaunch read
@@ -121,7 +121,7 @@ impl Harness {
         }
     }
 
-    /// docs/90 9.3 (rule 10): a session that is deleted, archived or hidden
+    /// A session that is deleted, archived or hidden
     /// stops being the one a relaunch resumes. Every forgetting path calls
     /// this: [`Self::set_override`] / [`Self::set_overrides`] (every flag
     /// edit) and [`Self::forget_sessions`] (delete, archive, hide).
@@ -131,7 +131,7 @@ impl Harness {
         }
     }
 
-    /// docs/90 9.3 (F-005): an ordinary launch — no `--session`, `--send`
+    /// An ordinary launch — no `--session`, `--send`
     /// or `--steps`, not offline, not a replay or a capture — resumes the
     /// session it last landed on, once, when its row is shown. Archived,
     /// hidden or gone: the empty state, as before. Anything the person

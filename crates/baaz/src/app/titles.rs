@@ -512,7 +512,7 @@ impl Harness {
     ///
     /// `view` is the session whose turn completed — the emitter, which may
     /// be parked; the open session's byline is never re-judged on another
-    /// session's trigger (docs/81 A F3).
+    /// session's trigger.
     pub(super) fn maybe_rewrite_byline(&mut self, runtime: &Entity<SessionRuntime>, cx: &mut Context<Self>) {
         // The muse lane's settled-turn hook doubles as the pack check: a
         // pack turn that ended failed fails its handoff here, before any
@@ -651,7 +651,7 @@ impl Harness {
     }
 }
 
-/// D6: drafts on Muse through side sessions (the right pane's commit box
+/// Drafts on Muse through side sessions (the right pane's commit box
 /// and PR form; docs/43 §2.6), here beside the titles that use the same
 /// route, so the wire stays behind this seam.
 impl Harness {
@@ -681,10 +681,10 @@ impl Harness {
 }
 
 impl Harness {
-    /// docs/85 12.4: `session_id` went idle — write its digest when one is
+    /// `session_id` went idle — write its digest when one is
     /// due. Its own provider writes it on its cheapest model (Muse through
     /// a hidden side session, as titles are), from the handoff pack, only
-    /// on a subscription (rule 27; skipped and logged otherwise), never for
+    /// on a subscription (skipped and logged otherwise), never for
     /// a side session or a browser chat, at most once per five new turns.
     pub(crate) fn run_digest(&mut self, session_id: String, runtime: Entity<crate::session::SessionRuntime>, cx: &mut Context<Self>) {
         let Some(provider) = self.session_lane_provider(&session_id, cx) else { return };
@@ -746,7 +746,7 @@ impl Harness {
 }
 
 impl Harness {
-    /// docs/85 12.5: the memory notes this session's last turn read count
+    /// the memory notes this session's last turn read count
     /// as used; at the fifth session using one, its row asks once to add it
     /// to `AGENTS.md`.
     pub(crate) fn note_memory_uses(&mut self, runtime: Entity<crate::session::SessionRuntime>, cx: &mut Context<Self>) {
@@ -780,9 +780,9 @@ impl Harness {
         });
     }
 
-    /// docs/85 12.5: when a project goes idle, at most daily, a cheap model
+    /// when a project goes idle, at most daily, a cheap model
     /// reads its memory notes (and the paths they name that are gone) and
-    /// fixes one note, the old text going to the log. Rule 27: the caller
+    /// fixes one note, the old text going to the log. the caller
     /// checked the subscription.
     pub(crate) fn run_memory_lint(&mut self, provider: crate::providers::ProviderId, session_id: &str, workspace: &str, cx: &mut Context<Self>) {
         let repo = baaz_core::providers::main_repo_root(std::path::Path::new(workspace));

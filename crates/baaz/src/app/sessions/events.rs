@@ -14,9 +14,7 @@ impl Harness {
         event: &SessionEvent,
         cx: &mut Context<Self>,
     ) {
-        // A session event is where a session starts or stops working: the
-        // done task folders' sweep follows it (it ran on every frame
-        // before task 4.5b).
+        // Refresh the completed-task tab sweep when session activity changes.
         self.close_done_task_tabs(cx);
         match event {
             SessionEvent::Dialog { title, detail } => {
@@ -38,7 +36,7 @@ impl Harness {
                 self.provider_model.update(cx, |model, cx| model.raise_typed_signed_out(id, cx));
                 crate::provider_status::reprobe_provider(id);
             }
-            // docs/90 5.10 (F-126): the session found its folder gone at
+            // The session found its folder gone at
             // a send or a lost child: mark it (missing, or landed).
             SessionEvent::FolderGone => {
                 let session_id = runtime.read(cx).session_id.clone();
@@ -58,9 +56,8 @@ impl Harness {
                     "session {session_id}: the agent died twice in a row ({message}; {} stderr lines)",
                     stderr_excerpt.len()
                 );
-                // Baaz stopped restarting it: the row reads `Failed` until
-                // a turn succeeds again (task 3.1 — a lost child used to
-                // leave the row idle).
+                // Once Baaz stops restarting the child, the row reads
+                // `Failed` until a turn succeeds again.
                 let message = message.clone();
                 self.record_turn_outcome(&session_id, true, Some(&message), cx);
             }
@@ -80,7 +77,7 @@ impl Harness {
             SessionEvent::ProviderTurnOutcome { session_id, failed, error } => {
                 let (session_id, failed, error) = (session_id.clone(), *failed, error.clone());
                 self.record_turn_outcome(&session_id, failed, error.as_deref(), cx);
-                // docs/90 9.7 (F-101): a model the account cannot use leaves
+                // A model the account cannot use leaves
                 // the menu of every session on this provider.
                 let refused = failed.then(|| error.as_deref().and_then(crate::session::refused_model_in)).flatten();
                 if let Some(model) = refused {
@@ -97,7 +94,7 @@ impl Harness {
                 }
                 if failed {
                     self.goal_turn_failed(runtime.clone(), error.as_deref(), cx);
-                    // docs/90 5.10 (F-126): a turn that failed on a missing
+                    // A turn that failed on a missing
                     // path reads as the folder's, never a crash.
                     self.check_session_folder(&session_id, cx);
                 }
@@ -120,7 +117,7 @@ impl Harness {
                     self.mark_read(&session_id, cx);
                 }
             }
-            // The open session was read to its end (task 3.1). While another
+            // The open session was read to its end. While another
             // app is in front it only followed its own tail: coming back
             // reads it (`read_on_return`).
             SessionEvent::SeenToEnd => {
@@ -146,7 +143,7 @@ impl Harness {
                 // folder, not the current project's.
                 let shared = Some(runtime.read(cx).workspace_path().to_owned()).filter(|folder| !folder.is_empty());
                 let (session_id, provider, folder, origin) = (session_id.clone(), *provider, workspace.clone().or(shared), origin.clone());
-                // docs/90 6.5: the fork has seen what its source saw of the
+                // The fork has seen what its source saw of the
                 // project's memory index.
                 baaz_core::memory::copy_mark(&crate::store::support_dir(), &runtime.read(cx).session_id, &session_id);
                 self.tasks.push(cx.spawn(async move |this, cx| {
@@ -175,7 +172,7 @@ impl Harness {
             SessionEvent::TurnBegan { session_id } => self.sync_row_live(session_id, true, cx),
             SessionEvent::ProviderApprovalsChanged { session_id } => {
                 self.sync_row_live(session_id, false, cx);
-                // docs/90 1.6: a worker's card or tap reaches its lead's row.
+                // A worker's card or tap reaches its lead's row.
                 self.worker_attention_changed(session_id, cx);
             }
             // A provider lane settled a turn: the free byline lands, the
@@ -185,18 +182,18 @@ impl Harness {
             SessionEvent::ProviderTurnFinished { session_id, turn_id, meta } => {
                 self.note_memory_uses(runtime.clone(), cx);
                 self.session_turn_settled(session_id, cx);
-                // The folder may be free again (F-127); read once this turn's
+                // The folder may be free again; read once this turn's
                 // own state has settled.
                 let this = cx.weak_entity();
                 cx.defer(move |cx| {
                     let _ = this.update(cx, |this, cx| this.clear_shared_folder_warnings(cx));
                 });
-                // docs/90 6.11 (F-143): a browser hand-over the turn asked for
+                // A browser hand-over the turn asked for
                 // ends with it; the terminal pump's next pass sees the changed
                 // activity print and redraws the line.
                 self.terminal_service.page_tools.end_asks_of(session_id);
                 self.terminal_service.page_tools.end_wide_pages_of(session_id, cx);
-                // docs/90 10.10 (F-159): the files on screen are what the
+                // The files on screen are what the
                 // turn left, whether or not a file event came.
                 if self.active.as_ref().is_some_and(|view| *view.read(cx).runtime() == runtime) {
                     self.with_right_pane(cx, |pane, cx| pane.follow_turn_end(cx));
@@ -204,14 +201,14 @@ impl Harness {
                 self.settle_turns(runtime, session_id, &[(turn_id.clone(), meta.clone())], cx);
             }
             // A reopen's replayed history: the same settle, once for the
-            // whole batch (docs/81 A F14).
+            // whole batch.
             SessionEvent::HistoryReplayed { session_id, turns } => self.settle_turns(runtime, session_id, turns, cx),
             SessionEvent::Logout => self.logout(cx),
             // "Enable" on a disabled-provider banner: Settings on the
             // Providers page, where the switch lives.
             SessionEvent::OpenProviders => self.open_providers(cx),
-            // "Run in a worktree" on the shared-folder warning (docs/82 6.2).
-            // "Locate…" on the missing-folder banner (docs/90 5.8).
+            // "Run in a worktree" on the shared-folder warning.
+            // "Locate…" on the missing-folder banner.
             SessionEvent::LocateFolder => self.locate_session_folder(runtime.clone(), cx),
             SessionEvent::RunInWorktree => {
                 if let Err(why) = self.move_draft_worktree_when_open(runtime.clone(), true, cx) {
@@ -219,7 +216,7 @@ impl Harness {
                     self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't move to a worktree", why, cx));
                 }
             }
-            // The new-session row (docs/82 6.6): the folder picker's rows,
+            // The new-session row: the folder picker's rows,
             // its pick, and the worktree toggle.
             SessionEvent::FolderMenu => {
                 if let Some(view) = self.active.clone().filter(|view| view.read(cx).runtime() == &runtime) {
@@ -234,7 +231,7 @@ impl Harness {
                 // What the login is entitled to belongs at the top of
                 // `/status` and `/usage`: it is the first thing that decides
                 // what the next turn costs.
-                // The session's own provider (docs/90 9.4, F-041): the
+                // The session's own provider: the
                 // billing tier is the Muse login's; every other provider
                 // names its own sign-in.
                 let provider = runtime.read(cx).provider_kind();
@@ -253,12 +250,12 @@ impl Harness {
                 });
                 // `/usage` is a person asking; take the reading again behind
                 // the dialog rather than serving a cache they just doubted.
-                // Only where the plan line is this provider's (F-260).
+                // Only where the plan line is this provider's.
                 if provider.has(provider::ProviderTrait::BillingTier) {
                     self.probe_tier(true, cx);
                 }
             }
-            // The hold's "Check again" (docs/85 11.6): the provider with a
+            // The hold's "Check again": the provider with a
             // billing tier re-runs its probe; any other re-reads its sign-in.
             SessionEvent::BillingRecheck => {
                 let id = runtime.read(cx).provider_kind();
@@ -276,7 +273,7 @@ impl Harness {
             // session: it becomes the last pick on that provider, so the
             // next session on it — in any project — starts with it; the
             // mode is also the session's project's own for that provider
-            // (docs/82 5.5). Scripted `setmodel:` /
+            // Scripted `setmodel:` /
             // `setmode:` steps and plan-mode toggles never emit these, so
             // scripted and transient choices stay out of the defaults.
             SessionEvent::ModelSelected { model_id } => {
@@ -461,10 +458,10 @@ impl Harness {
                     let _ = this.update(cx, |this: &mut Self, cx| this.reveal_transcript_link(&root, link, highlight, cx));
                 }));
             }
-            // D6 (docs/43 §2.9–2.10, §4): the views the transcript opens.
+            // The views the transcript opens.
             SessionEvent::OpenOutput(out) => self.open_tool_output(out.clone(), cx),
             SessionEvent::OpenImage(path) => self.show_image(path.clone(), cx),
-            // D6 (docs/43 §4), docs/82 6.3: the chip opens Changes on that
+            // The chip opens Changes on that
             // turn's own diff (its checkpoints), its files open, scrolled
             // to, flashing once.
             SessionEvent::OpenTurnChanges { turn_id } => {
@@ -472,33 +469,33 @@ impl Harness {
                 self.open_turn_changes(turn_id, files, cx);
             }
             // A turn's checkpoint refs landed: an open Changes screen on
-            // that session offers its scopes (docs/82 6.3).
+            // that session offers its scopes.
             SessionEvent::CheckpointTaken { session_id } => {
                 let session_id = session_id.clone();
                 self.with_right_pane(cx, |pane, cx| pane.note_checkpoints(&session_id, cx));
             }
-            // Undo (docs/82 6.4): the confirm, then the toast.
+            // Undo: the confirm, then the toast.
             SessionEvent::UndoConfirm { session_id, seq, title, detail, primary } => {
                 self.open_undo_confirm(session_id, *seq, title, detail, primary, cx);
             }
             SessionEvent::UndoLanded { session_id, title, body, undo } => {
                 self.undo_landed(session_id, title, body, *undo, cx);
             }
-            // docs/85 14.9: the Workers block's ↗.
+            // the Workers block's ↗.
             SessionEvent::OpenWorker { worker } => {
                 self.open_worker_beside(worker, cx);
             }
-            // docs/85 14.2: the person answered a worker's escalation.
+            // the person answered a worker's escalation.
             SessionEvent::EscalationAnswered { task_id, card_id, answer } => {
                 self.escalation_answered(task_id, card_id, answer, cx);
             }
             SessionEvent::DraftChanged => self.draft_changed(cx),
-            // docs/90 5.5: a person's Stop in a worker stops its task.
+            // A person's Stop in a worker stops its task.
             SessionEvent::PersonStopped { session_id } => self.worker_stopped_by_person(session_id, cx),
-            // docs/85 15.1: Baaz judges the goal turn; 15.5: keep-awake
+            // Baaz judges the goal turn; 15.5: keep-awake
             // follows every goal change.
             SessionEvent::GoalTurnEnded => self.goal_turn_ended(runtime.clone(), cx),
-            // docs/85 16.3: a branch landed.
+            // a branch landed.
             SessionEvent::BranchIntoWorktree { message, through, folder, key } => {
                 self.branch_into_worktree(runtime.clone(), message.clone(), through.clone(), folder.clone(), key.clone(), cx)
             }
@@ -511,7 +508,7 @@ impl Harness {
     /// (titled from the prompt when it carries no name of its own),
     /// the session may earn a generated title, and the record moves
     /// to now — the lane's `turn/started`.
-    /// docs/90 11.9 (F-127): the mode a person's new session starts working in
+    /// The mode a person's new session starts working in
     /// is the last one used on its provider, so the next draft there starts in
     /// it — also when nobody picked it on this provider: a draft switched to
     /// another provider carries its mode along. Not a worker's or a background
@@ -531,7 +528,7 @@ impl Harness {
         crate::projects::write(&self.session_list.read(cx).projects);
     }
 
-    /// F-227: the mode (with plan mode over it) and effort the session stands in, kept on its own row:
+    /// The mode (with plan mode over it) and effort the session stands in, kept on its own row:
     /// what it reopens in, whatever its project's other sessions are put in
     /// meanwhile. Nothing for an unsent draft: its first turn keeps them.
     /// `picked` is a mode just asked for, which the provider has not reported
@@ -559,7 +556,7 @@ impl Harness {
     }
 
     fn on_turn_accepted(&mut self, runtime: Entity<SessionRuntime>, session_id: &str, prompt: &str, turn_id: &str, cx: &mut Context<Self>) {
-        // Every provider's turn, Muse's included (docs/70): rows,
+        // Every provider's turn, Muse's included: rows,
         // titles and drafts follow the view's own lane.
         let provider_kind = runtime.read(cx).provider_kind();
         let (session_id, prompt, turn_id) =
@@ -571,7 +568,7 @@ impl Harness {
         }
         self.open_state.admit_turn(&session_id);
         self.keep_picks(&runtime, None, cx);
-        // docs/85 14.9: a settled worker that gets a new message (a
+        // a settled worker that gets a new message (a
         // comment on its diff, a correction) is working on its task again.
         if self.registry.orchestra.workers.contains_key(&session_id) {
             self.reopen_for_fix(&session_id, cx);
@@ -656,7 +653,7 @@ impl Harness {
     /// tagged row per turn, and the record counts the exchanges — the
     /// lane's `turn/completed`. Everything past the ledger rows reads the
     /// fold after the whole batch, so it runs once per call, never once per
-    /// replayed turn (docs/81 A F14).
+    /// replayed turn.
     fn settle_turns(
         &mut self,
         runtime: Entity<SessionRuntime>,
@@ -668,13 +665,13 @@ impl Harness {
         #[cfg(test)]
         SETTLES.with(|settles| settles.set(settles.get() + 1));
         let session_id = session_id.to_owned();
-        // Every provider's turn, Muse's included (docs/70): the
+        // Every provider's turn, Muse's included: the
         // ledger row is tagged with its provider, and the row,
         // record and byline move here — one row, never a relist.
         let provider_kind = runtime.read(cx).provider_kind();
         let provider = provider_kind.as_str().to_owned();
         let cursor = runtime.read(cx).last_cursor();
-        // A compaction (docs/85 10.4) is ledgered as one, and is nobody's
+        // A compaction is ledgered as one, and is nobody's
         // turn: it counts no exchange, lands no byline or title, and —
         // since only a person's turn moves those — leaves the row as it was.
         let compactions: std::collections::HashSet<String> = runtime
@@ -689,7 +686,7 @@ impl Harness {
                     .collect()
             })
             .unwrap_or_default();
-        // How this provider's login pays (docs/90 9.5): a subscription's
+        // How this provider's login pays: a subscription's
         // reported cost is an estimate at API prices, never "billed".
         let billing = self
             .provider_statuses(cx)
@@ -711,7 +708,7 @@ impl Harness {
         // a replayed turn a no-op insert rather than a duplicate, and a
         // batch is one write.
         self.wire_call(cx, move || crate::usage::record_backfilled(&rows), |_this, (), _cx| {});
-        // Baaz's own transcript store (docs/85 11.1): the session's turns
+        // Baaz's own transcript store: the session's turns
         // from the earliest settled one's ask on — only that tail is cloned
         // off the UI thread, and the store writes it when it already holds
         // everything before it (a reopen's replayed history settles from
@@ -785,7 +782,7 @@ impl Harness {
         // first prompt for its last reply on open.
         if live {
             self.record_last_summary(&runtime, cx);
-            // docs/90 5.8: a turn may have landed and removed its own
+            // A turn may have landed and removed its own
             // worktree, or the folder went meanwhile.
             self.check_session_folder(&session_id, cx);
         }
@@ -819,7 +816,7 @@ impl Harness {
     /// Restart an unsent session on `model` instead of switching its thread
     /// ([`provider::ProviderTrait::ModelAtThreadStart`]): the replacement
     /// opens on the same provider with the model at its thread's start, so
-    /// its first turn carries no model switch (docs/85-evidence/s17: about
+    /// its first turn carries no model switch (about
     /// 4.4k tokens in every later Codex request). The session id changes —
     /// the backend mints it on the start — and nothing was keyed by the old
     /// one beyond what any retired draft leaves (`close_view` drops its
@@ -832,7 +829,7 @@ impl Harness {
     }
 
     /// Start the open unsent draft again when the person changed, since it
-    /// opened, what a session reads only then (F-363): a server added in
+    /// opened, what a session reads only then: a server added in
     /// Settings › MCP reaches the draft they go back to, with its words,
     /// model, mode and effort. Nothing for any other session.
     pub(crate) fn refresh_stale_draft(&mut self, cx: &mut Context<Self>) {
@@ -870,7 +867,7 @@ impl Harness {
         if self.open_state.is_replacing() {
             self.open_state.next_open();
         } else {
-            // Q4b: a provider reopen may be pending instead (no
+            // A provider reopen may be pending instead (no
             // replace marked, the old view still active) — invalidate
             // it like any other navigation does, so its late
             // landing never steals this switch's replacement.
@@ -918,7 +915,7 @@ thread_local! {
 }
 
 /// `/status`'s first line for a provider without a billing tier: its own
-/// sign-in, as its card on Settings › Providers names it (docs/90 9.4).
+/// sign-in, as its card on Settings › Providers names it.
 pub(crate) fn account_line(statuses: &[crate::provider_status::ProviderStatus], provider: ProviderId) -> String {
     use crate::provider_status::Auth;
     let signed_in = statuses.iter().find(|status| status.provider == provider).and_then(|status| match &status.auth {

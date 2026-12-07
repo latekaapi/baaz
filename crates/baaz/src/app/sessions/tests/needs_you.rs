@@ -1,4 +1,4 @@
-//! docs/90 6.9 (F-140): a session waiting on a question card carries the
+//! A session waiting on a question card carries the
 //! needs-you mark and counts in "Needs you" from the moment the card is
 //! asked until it is answered or its turn ends — live it showed nothing
 //! while it waited, then turned amber after the answer and stayed so. A
@@ -114,7 +114,7 @@ fn a_waiting_question_marks_its_row_until_answered_or_its_turn_ends(cx: &mut gpu
     let (state_now, _, count) = row_of(&baaz, vc, &deploy);
     assert!(!matches!(state_now, SessionState::NeedsYou(_)) && count == 0, "the turn ended: nothing waits any more: {state_now:?}");
 
-    // F-338: a turn that ends on cards still waits on them, as one prompt of
+    // A turn that ends on cards still waits on them, as one prompt of
     // two steps; a stopped one waits for nothing.
     for (turn, stopped) in [("t-3", false), ("t-4", true)] {
         event(vc, &runtime, provider::ProviderEvent::TurnRunning { session_id: deploy.clone(), turn_id: turn.into() });
@@ -134,7 +134,7 @@ fn a_waiting_question_marks_its_row_until_answered_or_its_turn_ends(cx: &mut gpu
     cleanup(&root, state);
 }
 
-/// F-339: a worker's command opened the terminal dock under its lead's
+/// A worker's command opened the terminal dock under its lead's
 /// chat, empty, since the worker's tabs are its own folder's. The dock
 /// opens for the chat in front only.
 #[gpui::test]

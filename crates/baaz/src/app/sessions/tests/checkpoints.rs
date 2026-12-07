@@ -1,4 +1,4 @@
-//! Turn checkpoints through the window (docs/82 6.3): a live turn's start
+//! Turn checkpoints through the window: a live turn's start
 //! and end write `refs/baaz/<uuid>/pre/<turn>` and `…/<turn>` in the
 //! session's folder; the transcript's chip opens Changes on that turn's own
 //! diff; a folder without git takes none and shows no scope row. The
@@ -134,7 +134,7 @@ pub(super) fn turn(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContex
 }
 
 /// A reopened session's turns start and end in one batch: they take no
-/// checkpoint of the folder as it is now (F-247).
+/// checkpoint of the folder as it is now.
 #[gpui::test]
 fn a_replayed_turn_takes_no_checkpoint(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("checkpoints-replayed");
@@ -239,11 +239,11 @@ fn a_turn_end_checkpoints_and_its_chip_opens_that_turns_own_diff(cx: &mut gpui::
     cleanup(&root, state);
 }
 
-/// 11.7 (F-058): All changes' "This session" section is the session's own
+/// All changes' "This session" section is the session's own
 /// checkpoint diff: a file no Edit call names (a shell edit, a sub-agent's)
 /// is in it, a file that was already changed before the session is not, and
 /// the list follows the tree: what changes after the turn is nobody's of the
-/// agent's (docs/90 12.6).
+/// agent's.
 #[gpui::test]
 fn all_changes_lists_a_shell_edit_under_this_session(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("checkpoints-this-session");

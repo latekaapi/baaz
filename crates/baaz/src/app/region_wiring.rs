@@ -30,12 +30,12 @@ impl Harness {
         }));
         let model = self.provider_model.clone();
         self.window_sync.observers.push(cx.subscribe(&model, Self::on_provider_model_event));
-        // The Browse view's asks (task 4.5b): its pages changed (the root's
+        // The Browse view's events: its pages changed (the root's
         // half of the reconcile), the discard sweep, the done task folders.
         // `browser.db` landings redraw the view itself, never the root.
         let browser = self.browser.clone();
         self.window_sync.observers.push(cx.subscribe_in(&browser, window, Self::on_browser_event));
-        // The Bookmarks and History page (docs/82 8.6): made here, where the
+        // The Bookmarks and History page: made here, where the
         // window is (its search field needs one), owned by the Browse view.
         let data = browser.read(cx).data.clone();
         let library = cx.new(|cx| crate::browser::library::LibraryPage::new(data, window, cx));
@@ -43,7 +43,7 @@ impl Harness {
             this.on_library_event(event.clone(), window, cx);
         }));
         browser.update(cx, |browser, _| browser.library = Some(library));
-        // The sidebar column's intents and wake-ups (task 4.7).
+        // The sidebar column's intents and wake-ups.
         let sidebar = self.sidebar_pane.clone();
         self.window_sync.observers.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar_event));
         // The default-browser cache (B2a-H7b): render reads the cache only,

@@ -1,5 +1,5 @@
-//! docs/90 4.4: `skills_add` and the link sheet, end to end over a folder
-//! (an agent's own call takes web links only, docs/90 12.5, so the sheet is
+//! `skills_add` and the link sheet, end to end over a folder
+//! (an agent's own call takes web links only,, so the sheet is
 //! opened past that check here: a test reads nothing from the web).
 //! Tests keep the "home" inside their own state dir: nothing here can write
 //! the person's `~/.agents`.
@@ -48,7 +48,7 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
     let refused = reply(&pane_call(&baaz, vc, &lead, &root, "skills_add", serde_json::json!({"source": "just words here"})));
     assert_eq!(refused["ok"], false, "{refused}");
 
-    // docs/90 12.5: a folder on this Mac is the person's to name.
+    // A folder on this Mac is the person's to name.
     for here in [source.clone(), "~/skills".to_owned(), format!("file://{source}")] {
         let refused = reply(&pane_call(&baaz, vc, &lead, &root, "skills_add", serde_json::json!({"source": here})));
         assert!(refused["ok"] == false && refused.to_string().contains("not a folder on this Mac"), "{refused}");
@@ -107,7 +107,7 @@ fn an_agents_skills_add_waits_for_the_persons_ticks(cx: &mut gpui::TestAppContex
     cleanup(&root, state);
 }
 
-/// F-195: the sheet's field takes the keys as it opens, and Enter reads the
+/// The sheet's field takes the keys as it opens, and Enter reads the
 /// typed link.
 #[gpui::test]
 fn the_link_sheet_takes_typing_and_enter_continues(cx: &mut gpui::TestAppContext) {
@@ -136,7 +136,7 @@ fn the_link_sheet_takes_typing_and_enter_continues(cx: &mut gpui::TestAppContext
     cleanup(&root, state);
 }
 
-/// F-218: spaces and arrows typed in a sheet are the sheet's. The list
+/// Spaces and arrows typed in a sheet are the sheet's. The list
 /// behind it took them, and a space flipped the selected skill's switch.
 #[gpui::test]
 fn a_sheet_keeps_the_keys_typed_in_it(cx: &mut gpui::TestAppContext) {

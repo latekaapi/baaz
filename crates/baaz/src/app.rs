@@ -119,8 +119,7 @@ actions!(
         /// Open the reasoning-effort picker (⌃⌘E; ⌘⇧E docks the agent column).
         OpenEffortMenu,
         /// Browse: ⌘J, ask about the page — open or close the agent card,
-        /// as ⌘E does (docs/27 §4.5; the card is the one chat since owner
-        /// 2026-11-28).
+        /// as ⌘E does.
         ToggleAgentLine,
         /// Browse: open or close the ⌘E agent card.
         ToggleAgentCard,
@@ -154,13 +153,13 @@ actions!(
         ConfirmRename,
         /// Toggle the terminal dock (⌃`).
         ToggleTerminal,
-        /// Open the next session that needs the person (⌘⇧J, task 3.4).
+        /// Open the next session that needs the person (⌘⇧J).
         JumpNextWaiting,
         /// Toggle the right pane (⌘-backslash, from the library).
         ToggleRightPane,
-        /// D6: commit from the commit message (⌘⏎).
+        /// Commit from the commit message (⌘⏎).
         CommitMessage,
-        /// D6: pop the pane's pushed view (Esc, ⌘[).
+        /// Pop the pane's pushed view (Esc, ⌘[).
         RightBack,
         /// Show Changes in the right pane (⌘⇧D).
         ShowRightChanges,
@@ -188,7 +187,7 @@ actions!(
         ShowAbout,
         /// Reveal the docs folder in Finder.
         ShowDocs,
-        /// Help → Show Logs: Baaz's log folder in Finder (docs/82 9.5).
+        /// Help → Show Logs: Baaz's log folder in Finder.
         ShowLogs,
         /// Undo (Edit menu, for OS recognition; the focused field owns the keys).
         EditUndo,
@@ -285,7 +284,7 @@ pub(crate) const TERMINAL_CONTEXT: &str = "BaazTerminal";
 /// the window. Worn on a wrapper around the window body while
 /// [`layout::Mode::Browse`] is current (see `render`), never in Sessions.
 pub(crate) const BROWSE_CONTEXT: &str = "BaazBrowse";
-/// The transcript find's keys (⌘F, ⌘G, ⇧⌘G; docs/82 7.5): the root node
+/// The transcript find's keys (⌘F, ⌘G, ⇧⌘G): the root node
 /// outside Browse, whose root wears [`BROWSE_CONTEXT`] too — so Browse keeps
 /// its own ⌘F — while Settings' and Skills' ⌘F bind on deeper nodes and win
 /// wherever they hold focus.
@@ -326,7 +325,7 @@ const MAX_TITLE_READS: usize = 12;
 /// The load is one best-effort file read: at startup before any window
 /// opens, after a Settings › Shortcuts edit, and when the window regains
 /// focus with the file changed since this last ran (a hand edit through
-/// "Open keymap", docs/82 8.8) — one small file, read once per change. A refused user entry is
+/// "Open keymap") — one small file, read once per change. A refused user entry is
 /// logged and returned so the window can show it.
 pub fn bind_keys(cx: &mut App) -> Vec<String> {
     let loaded = crate::keymap::load();
@@ -484,15 +483,15 @@ mod window_sync;
 
 /// What one toast's Undo restores: one "Clear empty" is a batch of
 /// everything it hid, and one archive (its confirm, or `/archive`) is a
-/// batch of one archived session. An import run (docs/72) is a batch of
+/// batch of one archived session. An import run is a batch of
 /// the records it added, named by its journal run id. An undone turn or a
-/// reverted file (docs/82 6.4) is its session's action, by number.
+/// reverted file is its session's action, by number.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum UndoBatch {
     Hidden(Vec<String>),
     Archived(Vec<String>),
     Imported(String),
-    /// An undone turn or a reverted file (docs/82 6.4): the session and
+    /// An undone turn or a reverted file: the session and
     /// the action's number.
     Files { session_id: String, n: u64 },
 }
@@ -539,7 +538,7 @@ pub struct Harness {
     pub(crate) hub: Entity<hub_link::HubLink>,
     pub(crate) auth: Auth,
     pub(crate) login: Entity<Login>,
-    /// The window's provider facts (task 4.4): the statuses, the quiet
+    /// The window's provider facts: the statuses, the quiet
     /// sign-out banners, the cards waiting on a press and the Codex sign-in
     /// flow, owned once and read (or observed) by every surface that shows
     /// them ([`crate::provider_model`]).
@@ -550,7 +549,7 @@ pub struct Harness {
     /// The setup sheet (D5 B2): an entity that owns the open sheet, its
     /// terminals and their focus (`setup.rs`).
     pub(crate) setup: Entity<crate::setup::SetupHost>,
-    /// The session list (task 4.7): the joined rows, the stores they are
+    /// The session list: the joined rows, the stores they are
     /// joined from (index, overrides, provider records, projects,
     /// branches), the list filters, the title bookkeeping and the caches
     /// derived from them, as one model entity. A change notifies the list,
@@ -564,7 +563,7 @@ pub struct Harness {
     /// The handoff runs, the destination open in flight and the
     /// confirm dialog (H2).
     pub(crate) handoff_state: sessions::HandoffState,
-    /// The sidebar column as its own view (task 4.7): it owns its scroll,
+    /// The sidebar column as its own view: it owns its scroll,
     /// hover, reveal, wheel and fade, subscribes to the session list and
     /// observes the layout global, and is embedded with gpui's
     /// `.cached(size_full)`, so a clean pane reuses its retained subtree on
@@ -574,21 +573,20 @@ pub struct Harness {
     pub(crate) sidebar_pane: Entity<SidebarPane>,
     /// Every live view besides `active`: the parked MRU (switching away
     /// parks a view with its fold, scroll position and draft; reopening
-    /// shows it at once), the browser chat the line and the card show
-    /// (docs/27 §6, R3), and one event subscription per live view. Every
-    /// enumeration of views goes through it (docs/82 1.6).
+    /// shows it at once), the browser chat the line and the card show, and one event subscription per live view. Every
+    /// enumeration of views goes through it.
     pub(crate) registry: registry::SessionRegistry,
     /// Everything that floats: the overlay stack (dialog, palette, menus,
     /// popovers, sheets, renames — [`crate::overlay_stack`]) and the toasts.
     /// One entity, shared with the views that draw an entry (the session
     /// view's composer menus, the right pane's, the Browse view's).
     pub(crate) overlays: Entity<Overlays>,
-    /// The right pane (task 4.3): its cache, refresh, watch, divider,
+    /// The right pane: its cache, refresh, watch, divider,
     /// focus, menus and drafts live on the entity; the root composes its
     /// view, seats its tab row in Browse, and maps its events
     /// ([`crate::right_pane::RightPaneEvent`]).
     pub(crate) right_pane: Entity<crate::right_pane::RightPane>,
-    /// Browse mode and the browser pane, one region entity (task 4.5): the
+    /// Browse mode and the browser pane, one region entity: the
     /// tab model and one live `WebviewState` per tab (each observed: the
     /// page reconcile runs on its changes), the Field (omnibox) and find
     /// inputs, the Browse sidebar's menus and drags, the overlay windows
@@ -603,18 +601,18 @@ pub struct Harness {
     /// window opens and to `capture_and_quit`, so a second window would wait
     /// on its own. Empty without the `probe` feature.
     pub(crate) capture: CaptureToken,
-    /// P7 import (docs/72): the cached scan plan, the open sheet, the run in
+    /// P7 import: the cached scan plan, the open sheet, the run in
     /// flight and the journal Undo reads ([`crate::import_ui`]).
     pub(crate) import: crate::import_ui::ImportUi,
     /// The current project: the open session's project, else the last used.
     pub(crate) current_project: Option<String>,
-    /// The window's lifecycle off the frame (task 4.9): its handle, the
+    /// The window's lifecycle off the frame: its handle, the
     /// queued settle and floats passes, the composer's one-shot focus and
     /// the observations that drive them ([`window_sync::WindowSync`]).
     pub(crate) window_sync: window_sync::WindowSync,
     /// The terminal dock under the composer: its tabs (keyed by project
     /// root, D43), focus, resize drag and bridge providers
-    /// ([`terminal::TerminalDock`], task 4.4).
+    /// ([`terminal::TerminalDock`]).
     pub(crate) terminal_dock: Entity<terminal::TerminalDock>,
     /// The agent's tools over the unix socket (D46): sessions the
     /// app registers may list, open, run, read, screen, send and close
@@ -622,11 +620,11 @@ pub struct Harness {
     pub(crate) terminal_service: TerminalService,
     /// The Settings page (`Route::Settings`, B11): a region entity that
     /// owns its route, search, focus, Shortcuts rows and recording, and its
-    /// pages' menus and folds (`settings.rs`, task 4.4).
+    /// pages' menus and folds (`settings.rs`).
     pub(crate) settings_page: Entity<crate::settings::SettingsPage>,
     /// The Skills page (docs/15-skills.md §4): a region entity that owns its
     /// open flag, catalog, filter, search, selection, dialogs and CLI calls
-    /// (`skills_page.rs`, task 4.4).
+    /// (`skills_page.rs`).
     pub(crate) skills_page: Entity<crate::skills_page::SkillsPage>,
     pub(crate) tasks: Vec<Task<()>>,
 }
@@ -644,7 +642,7 @@ impl Harness {
         // The window's thread: from here on, SQLite on it outside a worker
         // job fails the `check_off_ui` assert (tests, debug builds).
         crate::db::mark_ui_thread();
-        // Task 3.3: a click on a notification opens its session, and the
+        // A click on a notification opens its session, and the
         // first attention look (the Dock badge) runs once construction is
         // over — whichever of the boot paths below returns, scripted
         // fixture and replay windows included, which raise no event.
@@ -674,11 +672,11 @@ impl Harness {
         let right_restored = layout::right_width(layout::Layout::get(cx));
         // The terminal's tabs: the dock draws them, the service serves the
         // agent's tools over them, and the pane's Tasks screen lists what the
-        // agent started there (docs/82 6.5).
+        // agent started there.
         let terminal_host = cx.new(|_| TerminalHost::new());
         // The dock draws the same tabs the service serves, and shares the
         // window's floating layer for its toasts. The pane is given it too:
-        // its Terminal view is the dock's own body (docs/82 8.1).
+        // its Terminal view is the dock's own body.
         let terminal_dock = cx.new(|cx| terminal::TerminalDock::new(terminal_host.clone(), overlays.clone(), cx));
         let right_pane = cx.new(|cx| crate::right_pane::RightPane::new(right_restored, overlays.clone(), terminal_host.clone(), terminal_dock.clone(), cx));
         // The Skills page, closed: it lists for the launch workspace until
@@ -764,7 +762,7 @@ impl Harness {
             tasks: Vec::new(),
             window_sync: window_sync::WindowSync::new(focus_root),
         };
-        // Every window preference lives in the layout global (task 4.1): a
+        // Every window preference lives in the layout global: a
         // change from anywhere — a Settings switch, a menu, a step, the
         // terminal hook — redraws the window, with no notify at the write.
         cx.observe_global::<layout::LayoutStore>(|_, cx| cx.notify()).detach();
@@ -798,7 +796,7 @@ impl Harness {
         this.subscribe_to_hub(cx);
         this.subscribe_to_regions(&search, &api_key, window, cx);
         // A damaged store was set aside while booting, or a background write
-        // fails later: one toast each (docs/81 A F8, F9). The wake channel
+        // fails later: one toast each. The wake channel
         // is closed in tests, like the status wake: those call
         // `raise_store_problems` themselves.
         if !cfg!(all(test, feature = "probe")) {
@@ -826,23 +824,23 @@ impl Harness {
         // banner is captured for nothing.
         this.provider_model.update(cx, |model, _| model.tier = this.args.tier.clone());
         // The window's lifecycle runs from its causes, never from a frame
-        // (task 4.9): the settle, the floats, the title, focus, activation.
+        // : the settle, the floats, the title, focus, activation.
         this.install_window_sync(window, cx);
-        // docs/85 15.6: this run's start, which tells a goal an earlier run
+        // this run's start, which tells a goal an earlier run
         // left from one this run sets.
         crate::goals::note_boot();
-        // docs/85 14.1: tasks left mid-flight by the last run are carried on
+        // tasks left mid-flight by the last run are carried on
         // once the window has its sessions (a short wait for the boot's own
         // opens; never in a capture or a test that drives it itself).
         if !cfg!(all(test, feature = "probe")) {
-            // docs/85 16.3: branches and workers nest under their sources
+            // branches and workers nest under their sources
             // again, at once: later, the rows would move under the pointer.
             this.load_branches(cx);
             this.tasks.push(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
                 let _ = this.update(cx, |this, cx| {
                     this.reconcile_tasks_on_open(cx);
-                    // docs/85 15.6: goals the last run left running.
+                    // goals the last run left running.
                     this.resume_goals_on_open(cx);
                 });
             }));
@@ -862,7 +860,7 @@ impl Harness {
         if first_run {
             this.connect_screen.update(cx, |screen, _| screen.show_first_run());
         }
-        // P7: the first-run connect screen offers the import once a
+        // The first-run connect screen offers the import once a
         // provider is Connected; its counts come from a background scan.
         this.import.first_run = first_run;
         if first_run {
@@ -879,7 +877,7 @@ impl Harness {
         this.load_index(cx);
         // Every live worktree's branch and variables, read once off the UI
         // thread, so the rows and the header name a worktree session's
-        // branch (docs/82 6.2) without a database read on a frame.
+        // branch without a database read on a frame.
         if !crate::runtime::state_isolated() {
             let state_dir = crate::store::support_dir();
             this.wire_call_in(cx, move || baaz_core::worktrees::remember_all(&state_dir), |this, known, _, cx| {
@@ -918,7 +916,7 @@ impl Harness {
     /// Where a session that belongs to no project starts, on every
     /// provider: the folder `--workspace` named, else the default
     /// workspace (`~/baaz-sessions`) — never the launch directory, which is
-    /// `/` from Finder (docs/81 F C1).
+    /// `/` from Finder.
     pub(crate) fn unfiled_workspace(&self) -> String {
         if self.args.workspace_explicit {
             return self.args.workspace.to_string_lossy().into_owned();
@@ -1052,7 +1050,7 @@ impl Harness {
 
     /// Whether the shell is on screen: not behind the connect screen. What
     /// links from other apps wait for. (The capture-only whole-window login
-    /// screen is gone, docs/82 0.16: no launch ever showed it.)
+    /// screen is gone, no launch ever showed it.)
     pub(crate) fn shell_up(&self, cx: &App) -> bool {
         !self.connect_open(cx)
     }
@@ -1064,7 +1062,7 @@ impl Harness {
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         layout::Layout::update(cx, |layout| layout.sidebar_open = !layout.sidebar_open);
         // A Browse menu hangs off a sidebar row or the page controls: with
-        // the sidebar gone it pointed at nothing (seen live 2026-10-12, the
+        // the sidebar gone it pointed at nothing (seen, the
         // page menu stayed where the sidebar had been).
         self.close_browse_menu(cx);
     }
@@ -1127,7 +1125,7 @@ impl Harness {
         crate::baaz_log!("toggle right pane: open={}", crate::layout::Layout::get(cx).right_open);
         self.arm_browser_url_focus(cx);
         crate::layout::Layout::save(cx);
-        // B7: the webview is prepared here, on the toggle — never as a
+        // The webview is prepared here, on the toggle — never as a
         // render side effect — so the opening animation's first frame
         // does not pay the construction cost.
         self.prewarm_browser_if_needed(cx);
@@ -1165,7 +1163,7 @@ impl Harness {
         crate::baaz_log!("show right pane: {kind:?} open={}", crate::layout::Layout::get(cx).right_open);
         self.arm_browser_url_focus(cx);
         crate::layout::Layout::save(cx);
-        // B7: prepare the webview on the pick, before the pane animates.
+        // Prepare the webview on the pick, before the pane animates.
         self.prewarm_browser_if_needed(cx);
         // B7fix2: the real webview rides a deferred task with the window.
         self.defer_browser_prewarm(cx);
@@ -1183,7 +1181,7 @@ impl Harness {
     /// open and never touches [`Self::active`].
     pub(crate) fn select_right(&mut self, kind: layout::RightKind, cx: &mut Context<Self>) {
         // A user pick always animates (see `toggle_right`), and leaves a
-        // worker open beside the session (docs/85 14.9).
+        // worker open beside the session.
         self.right_pane.update(cx, |pane, _| {
             pane.snap = false;
             pane.worker = None;
@@ -1200,11 +1198,11 @@ impl Harness {
     /// agent navigation never steals the keyboard.
     pub(crate) fn open_right_on(&mut self, kind: layout::RightKind, cx: &mut Context<Self>) {
         // The lower pane closes when the top takes its kind; the terminal
-        // moves into the pane when that is what it shows (docs/82 8.1).
+        // moves into the pane when that is what it shows.
         crate::layout::Layout::stage(cx, |layout| layout.open_top(kind));
         crate::baaz_log!("open right pane: {kind:?} open={}", crate::layout::Layout::get(cx).right_open);
         crate::layout::Layout::save(cx);
-        // B7: prepare the webview on the pick, before the pane animates.
+        // Prepare the webview on the pick, before the pane animates.
         self.prewarm_browser_if_needed(cx);
         // B7fix2: the real webview rides a deferred task with the window.
         self.defer_browser_prewarm(cx);
@@ -1317,10 +1315,10 @@ impl Harness {
     /// today's global `layout.json` behaviour stands. `right_width` stays
     /// global and is never saved here.
     ///
-    /// B7: the persist is the cheap debounced write above — no `rejoin`,
+    /// The persist is the cheap debounced write above — no `rejoin`,
     /// no search rebuild, no synchronous store write.
     ///
-    /// Q4c: while a provider switch is pending the pane is neutral — it
+    /// While a provider switch is pending the pane is neutral — it
     /// describes neither session — so no gesture persists onto either
     /// record. The destination's pane restores when it lands, the previous
     /// session's on cancel. Every pane gesture funnels through here.
@@ -1374,7 +1372,7 @@ impl Harness {
             crate::layout::Layout::stage(cx, |layout| layout.right_maximised = false);
         }
         let stored = self.session_list.read(cx).overrides.get(session_id).and_then(|meta| meta.right.clone());
-        // F-332: after a relaunch, a pane that stood open on a pushed view
+        // After a relaunch, a pane that stood open on a pushed view
         // has lost it. With no page of its own either it would come back
         // empty, so it comes back closed.
         let first = self.right_pane.update(cx, |pane, _| pane.restored.insert(session_id.to_owned()));
@@ -1383,8 +1381,7 @@ impl Harness {
             crate::layout::Layout::stage(cx, |layout| layout.right_open = open);
             self.right_pane.update(cx, |pane, _| pane.snap = true);
         }
-        // The lower pane and its divider are the session's too (docs/82
-        // 8.1): a session that stored none shows none. A pane that comes
+        // The lower pane and its divider are the session's too: a session that stored none shows none. A pane that comes
         // back showing the terminal takes it from the dock.
         let (kind, lower, split) = match &stored {
             Some(state) => (Some(state.kind), state.lower, state.split),
@@ -1405,7 +1402,7 @@ impl Harness {
         // a deferred task with the window — never as a render side effect.
         self.defer_browser_prewarm(cx);
         self.refresh_right_now(cx);
-        // docs/85 13.1: what the agent asked to show while this session
+        // what the agent asked to show while this session
         // was in the background shows now.
         self.show_pending_pane(session_id, cx);
     }
@@ -1422,7 +1419,7 @@ impl Harness {
     /// The project the right pane reads for: root plus display name, from the
     /// in-memory current project — never the projects store on disk, which the
     /// old render path re-read on every frame. A session that runs in one of
-    /// Baaz's worktrees reads its worktree instead (docs/82 6.3: its
+    /// Baaz's worktrees reads its worktree instead (its
     /// changes and its checkpoints are there, not in the project's folder),
     /// under the project's name. Pure: no disk.
     pub(crate) fn right_project(&self, cx: &gpui::App) -> Option<(std::path::PathBuf, String)> {
@@ -1502,8 +1499,8 @@ impl Harness {
     /// The folder is the active session's terminal root when that is one of
     /// Baaz's worktrees — where its agent's
     /// tabs open ([`crate::terminal::TerminalService::session_root`]) — and
-    /// the current project's root otherwise. docs/90
-    /// 5.16 (F-134): a session in its own worktree has its agent's tabs
+    /// the current project's root otherwise.
+    /// A session in its own worktree has its agent's tabs
     /// under the worktree, so a dock keyed by the project root drew "No
     /// terminal yet" beside "Ran in terminal" and a row reading "2 running".
     pub(crate) fn dock_facts(&self, cx: &App) -> terminal::DockFacts {
@@ -1582,7 +1579,7 @@ impl Harness {
             // `set_draft` only: the draft is never sent from here. An
             // occupied composer is appended to, never clobbered. The visible
             // composer takes it; with none on screen (Browse, Settings),
-            // "Add to which session?" (docs/82 8.2).
+            // "Add to which session?".
             terminal::TerminalDockEvent::Ask { command, output } => {
                 let ask = crate::browser::Parcel::TerminalOutput { command: command.clone(), output: output.clone() };
                 self.send_parcel(ask, window, cx);
@@ -1595,7 +1592,7 @@ impl Harness {
     /// announces itself pressed; none is lit while the pane is closed. A
     /// click opens the pane on that screen (at once, when it was open on
     /// another), and the lit toggle closes it. With no tab row in Sessions
-    /// (owner 2026-11-27) these are how a screen is picked.
+    ///  these are how a screen is picked.
     fn pane_toggles(&self, cx: &mut Context<Self>) -> AnyElement {
         let open = crate::layout::Layout::get(cx).right_open && !self.settings_open(cx) && !self.right_shows_worker(cx);
         let shown = layout::right_kind(crate::layout::Layout::get(cx));
@@ -1690,7 +1687,7 @@ impl Harness {
                 );
             } else if let Some(branch) = self.active_worktree_branch(cx) {
                 // A worktree session names its branch beside its title, muted
-                // and regular (docs/82 6.2, docs/83 §9); the title gives way
+                // and regular; the title gives way
                 // first, and the two sit together at the left.
                 title = title
                     .child(div().min_w_0().truncate().child(label))
@@ -1753,15 +1750,15 @@ impl Harness {
         let term_toggle = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| {
             this.toggle_terminal(window, cx);
         });
-        // Lit like the pane's other views (docs/82 8.1: the terminal is one
+        // Lit like the pane's other views (the terminal is one
         // of them now), wherever it shows.
         let term_lit = crate::layout::Layout::get(cx).terminal_shown();
         let term_button = aui::workbench::pane_toggle("hd-centre-terminal", right::screen_glyph(layout::RightKind::Terminal), "Terminal", term_lit)
             .on_click(term_toggle);
-        // D6 (docs/43 §2.2): Changes · Files · Page choose the pane's screen
+        // Changes · Files · Page choose the pane's screen
         // (lit = the screen it shows); then Terminal, a hairline, the menu.
         let toggles = self.pane_toggles(cx);
-        // docs/82 8.4: the pages the open session owns, before the views —
+        // the pages the open session owns, before the views —
         // its Page, or Browse on its task folder when it owns several.
         let pages = self.active_page_count(cx);
         let pages_button = (pages > 0).then(|| {
@@ -1778,7 +1775,7 @@ impl Harness {
                 .accessibility_label(format!("Open this session's {pages} {noun}"))
                 .on_click(open)
         });
-        // docs/85 11.6: per-token billing always shows in the header, on
+        // per-token billing always shows in the header, on
         // every provider; pressing it re-reads the mode.
         let billing_chip = self
             .active
@@ -1811,7 +1808,7 @@ impl Harness {
             .children(pages_button)
             .child(toggles)
             .child(term_button)
-            // The session menu only while a session is open (rule 13): with
+            // The session menu only while a session is open: with
             // none, it had nothing to act on.
             .when(has_session, |row| row.child(div().flex_none().mx(px(scale::SP_2)).w_px().h(px(scale::ICON_DEFAULT)).bg(cx.aui().colors.line)))
             .when(has_session, |row| row.child(
@@ -1928,7 +1925,7 @@ impl Harness {
         // `render_no_session` stays inline — there is no view to cache on,
         // and the screen is static.
         // Route::Skills: the page replaces the transcript area while open.
-        // Q4: while a switch to another session is pending, the centre is
+        // While a switch to another session is pending, the centre is
         // the destination's loading state — never the previous transcript.
         let pending_dest = self.pending_switch_dest(cx);
         let body = if self.skills_open(cx) {
@@ -1951,24 +1948,21 @@ impl Harness {
                 };
                 let band = view.update(cx, |view, cx| view.render_composer_band(window, cx));
                 let jump = view.update(cx, |view, cx| view.render_jump_pill(cx));
-                // docs/85 14.9: a lead's Workers block rides the band, at the
+                // a lead's Workers block rides the band, at the
                 // transcript's foot, above the composer.
                 let workers = view.update(cx, |view, cx| view.render_workers_block(window, cx));
-                // docs/85 15.2: the goal pill (or the offer chip), right above
+                // the goal pill (or the offer chip), right above
                 // the composer.
                 let goal = view.update(cx, |view, cx| view.render_goal(cx));
-                // The composer floats over the transcript (owner 2026-10-15:
-                // "it's not floating on top of the transcript"): the band is
+                // The composer floats over the transcript ("it's not floating on top of the transcript"): the band is
                 // absolute at the column's bottom and the list runs under it.
-                // Flat (docs/83 §1, §9 task 2.6): the band's ground is the
+                // Flat (§9): the band's ground is the
                 // column's own, solid from the box's top edge down, so text
                 // scrolled under the quiet row is hidden — no fade, no
                 // lead-in. The band's painted height goes to the session
                 // view, whose list ends that far up. The corner stack rides
                 // the band: its bottom 8 above the composer. The band is never
-                // taller than the column (docs/90 11.9, F-138: a long
-                // delegated-work summary drew over the session header): the
-                // Workers block gives way and scrolls.
+                // taller than the column. The Workers block scrolls to fit.
                 let ground = cx.aui().colors.surface_1;
                 let inset_to = view.downgrade();
                 let band = v_flex()
@@ -1981,7 +1975,7 @@ impl Harness {
                     .bg(ground)
                     // Measured on the composer itself (and the signed-out
                     // banner riding it), so the list's end, the status stack
-                    // and the caret menus clear it (owner 2026-10-15).
+                    // and the caret menus clear it.
                     .child(
                         v_flex()
                             .w_full()
@@ -2010,12 +2004,12 @@ impl Harness {
                     .children(self.render_corner_stack(false, cx).map(Self::corner_above_band))
                     .into_any_element();
                 let overlay = view.update(cx, |view, cx| view.render_drop_overlay(window, cx));
-                // ⌘F's bar (docs/82 7.5) above the transcript, composed live
+                // ⌘F's bar above the transcript, composed live
                 // like the band so typing never rebuilds the transcript; the
                 // list gives up its height while it stands.
                 let find = view.update(cx, |view, cx| view.render_find_bar(window, cx));
                 // The four regions named once, on the first run's first
-                // composer (docs/82 8.7), above everything in the column.
+                // composer, above everything in the column.
                 let regions = self.render_regions_strip(cx);
                 v_flex()
                     .size_full()
@@ -2029,10 +2023,10 @@ impl Harness {
                     // that is what raises the overlay; a drop here takes it
                     // down again, and any other end of the drag (it left the
                     // window, was cancelled, dropped elsewhere) through the
-                    // root's `end_file_drag` (F-028).
+                    // root's `end_file_drag`.
                     .on_drag_move(cx.listener(
                         |this: &mut Self, _: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
-                            // Z7a: an external drag covers the browser pane —
+                            // An external drag covers the browser pane —
                             // the native view hides while it lasts.
                             this.browser.update(cx, |browser, _| browser.drop_cover = true);
                             this.with_session(cx, |view, cx| view.note_drag_over(cx));
@@ -2045,7 +2039,7 @@ impl Harness {
                     .into_any_element()
             }
             None => match self.open_state.provider_open_error.clone() {
-                // Z4: the failed session's own place — never another
+                // The failed session's own place — never another
                 // session's transcript behind a dialog.
                 Some(failure) => self.render_provider_open_error(window, cx, &failure),
                 None => self.render_no_session(window, cx),
@@ -2060,7 +2054,7 @@ impl Harness {
             // A flex column, never a block: the Skills page's root is
             // `flex_1`, and in a block parent it took no height — a corner
             // stack put the page in this wrapper and Skills drew a blank
-            // body (QA 2026-10-30).
+            // body.
             Some(stack) => v_flex().relative().flex_1().min_h_0().w_full().child(body).child(Self::corner_at_sheet_bottom(stack)).into_any_element(),
             None => body,
         };
@@ -2108,7 +2102,7 @@ impl Harness {
                 });
             }))
             .on_action(cx.listener(|this, _: &FindInTranscript, window, cx| {
-                // docs/82 7.5: Sessions with a session open; Settings and
+                // Sessions with a session open; Settings and
                 // Skills keep their own ⌘F (their contexts sit deeper), and
                 // Browse never reaches here (the binding excludes it).
                 if this.transcript_find_available(cx) {
@@ -2164,7 +2158,7 @@ impl Harness {
                 // ⎋ denies a pending approval while the composer is empty;
                 // otherwise the key belongs to whoever is above us — an open
                 // menu closing, the palette, settings. Swallowing it here
-                // broke Esc on every caret menu (owner 2026-10-15).
+                // broke Esc on every caret menu.
                 let menu_open = this.overlays.read(cx).menu().is_some();
                 let denied = !menu_open
                     && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.card_has_keys(cx) && view.deny_pending(window, cx)));
@@ -2222,7 +2216,7 @@ impl Harness {
     /// nothing instead of acting on the hidden session. Session verbs
     /// already wait out the switch through `steps_ready`; Muse sessions
     /// swap synchronously and never trip this.
-    /// Whether ⌘F / ⌘G belong to the transcript's find (docs/82 7.5): the
+    /// Whether ⌘F / ⌘G belong to the transcript's find: the
     /// Sessions view with a session open and neither Settings nor Skills
     /// over it, and no switch pending.
     pub(crate) fn transcript_find_available(&self, cx: &gpui::App) -> bool {
@@ -2235,7 +2229,7 @@ impl Harness {
 
     /// An external file drag ended without landing on the session column:
     /// the drop cover the drag raised comes off every pane page, and the
-    /// column's overlay comes down (F-028). Idempotent.
+    /// column's overlay comes down. Idempotent.
     pub(crate) fn end_file_drag(&mut self, cx: &mut Context<Self>) {
         // No notify: gpui redraws the window after the exit or the drop,
         // and the root composes the overlay and the occlusion every frame.
@@ -2253,12 +2247,12 @@ impl Harness {
     }
 
     /// ⌘V. An image on the clipboard becomes an attachment, a long text a
-    /// "Pasted text · N lines" file chip (docs/90 7.4); anything else is the
+    /// "Pasted text · N lines" file chip; anything else is the
     /// textarea's own paste, which is re-dispatched rather than reimplemented.
     /// Reached with the field focused through the keymap's field-depth twin
-    /// (`keymap::field_twin`, F-024).
+    /// (`keymap::field_twin`).
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Q4b: like `with_session` — no paste into the hidden session
+        // Like `with_session` — no paste into the hidden session
         // while its replacement loads, and no re-dispatch either: no
         // composer is mounted to take it.
         if self.pending_switch_dest(cx).is_some() {
@@ -2313,7 +2307,7 @@ impl Harness {
 
     /// A draft's provider switch: its replacement opens on `id`, and only
     /// it — the person's default ("New sessions start in") is not touched,
-    /// so ⌘N still opens on it (docs/90 9.4, F-013).
+    /// so ⌘N still opens on it.
     pub(crate) fn select_new_provider(&mut self, id: ProviderId, cx: &mut Context<Self>) {
         // A disabled provider never opens a session: fall back to the
         // first enabled one (the one order's first when none is).
@@ -2373,9 +2367,8 @@ impl Harness {
 
     /// Hang up every provider lane's child this window holds — the open
     /// session's, every parked one's (with a view or without) and the
-    /// browser chat's (docs/81 A F6): quit shuts runtimes down, not views
-    /// (docs/82 4.8), then the shared `muse serve` child, which no lane owns
-    /// (docs/81 B PM-12). What app quit calls so no `claude`, `codex` or
+    /// browser chat's: quit shuts runtimes down, not views, then the shared `muse serve` child, which no lane owns
+    /// What app quit calls so no `claude`, `codex` or
     /// `muse` child outlives the app; dropping the runtimes would do the same through
     /// [`Drop`](crate::session::SessionRuntime), but quit should not rely on
     /// teardown order. Quitting with a switch pending cancels it too, so an
@@ -2386,13 +2379,13 @@ impl Harness {
     /// it answers, on the background thread, so no window is needed.
     ///
     /// Last, every command an agent started in Baaz's terminal that still
-    /// runs has its process group ended (docs/82 6.5): the closing ptys hang
+    /// runs has its process group ended: the closing ptys hang
     /// their shells up, but a server that ignores the hang-up would outlive
     /// the app.
     pub(crate) fn shutdown_provider_views(&mut self, cx: &mut Context<Self>) {
         self.open_state.provider_opens_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
         self.cancel_pending_switch(cx);
-        // docs/90 7.10 (F-048): every running turn ends in its view with
+        // Every running turn ends in its view with
         // what streamed and an "Interrupted — Baaz quit" row, and is kept
         // in Baaz's transcript store once its child is gone (so the
         // fingerprint is the file's last word): a reopen shows it.
@@ -2406,8 +2399,8 @@ impl Harness {
         self.terminal_dock.read(cx).host().read(cx).end_all_tasks(cx);
     }
 
-    /// docs/90 7.10: settle every runtime with a turn in flight for the quit
-    /// (rule 10: enumerated by `registry.iter_running`, the same list
+    /// Settle every runtime with a turn in flight for the quit
+    /// (enumerated by `registry.iter_running`, the same list
     /// `maybe_confirm_quit` asks about and `shutdown_all` hangs up): each
     /// one's provider, id, Muse index stamp and turn list, to keep.
     pub(crate) fn settle_running_turns_for_quit(&mut self, cx: &mut Context<Self>) -> Vec<(String, String, Option<i64>, Vec<aui_protocol::Turn>)> {
@@ -2468,7 +2461,7 @@ impl Harness {
             ("Retry", retry_label, failure.kind.sentence(label))
         };
         // The raw failure only when it adds to the sentence and the well
-        // (owner 2026-10-30: never the same fact twice).
+        // (never the same fact twice).
         let detail = failure.kind.detail(&failure.message, &sentence, &failure.stderr_excerpt);
         let mut actions = h_flex().gap(px(scale::SP_2)).mt(px(scale::SP_2)).child(
             div()
@@ -2503,7 +2496,7 @@ impl Harness {
             .gap(px(scale::SP_3))
             .pb(px(HERO_LIFT))
             .px(px(scale::SP_7))
-            // The empty-state type (docs/83 §7): title Subtitle, the
+            // The empty-state type: title Subtitle, the
             // sentence Body `fg-muted`, any detail Caption.
             .child(div().text_role(aui_tokens::TextRole::Subtitle, cx).text_color(p.ink).child(title))
             .child(div().text_role(aui_tokens::TextRole::Body, cx).text_color(p.fg_muted).child(sentence))
@@ -2522,8 +2515,7 @@ impl Harness {
                     .mt(px(scale::SP_2))
                     .px(px(scale::SP_3))
                     .py(px(scale::SP_2))
-                    // A nested block: one fill step up, no edge (docs/83
-                    // §1 rule 3), as the dialog's detail block (2.8).
+                    // A nested block: one fill step up, no edge, as the dialog's detail block (2.8).
                     .rounded(px(scale::R_SM))
                     .bg(p.surface_3)
                     .mono(TextRole::Caption, cx)
@@ -2597,7 +2589,7 @@ impl Harness {
                 )
                 .into_any_element();
         }
-        // An empty state (docs/83 §7): the mascot at 72, the title in
+        // An empty state: the mascot at 72, the title in
         // Subtitle, one Body line in `fg-muted`, one button.
         let new = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.new_session(window, cx));
         v_flex()
@@ -2612,7 +2604,7 @@ impl Harness {
                 div()
                     .text_role(aui_tokens::TextRole::Body, cx)
                     .text_color(p.fg_muted)
-                    // A list still loading is not an empty one (docs/90 F-400).
+                    // A list still loading is not an empty one.
                     .child(if self.visible_sessions(cx).is_empty() && !self.session_list.read(cx).loading() {
                         "\u{2318}N starts your first session here."
                     } else {
@@ -2663,7 +2655,7 @@ impl Render for Harness {
         crate::sidebar_view::note_baaz_render();
         crate::log::note_root_render();
         self.trace_root_frame(cx);
-        // F-028: the drop cover lasts only while a drag does. However the
+        // The drop cover lasts only while a drag does. However the
         // drag ended — even where no element heard the exit — a cover with
         // no drag behind it comes off before this frame composes the
         // column's overlay and decides which pages show.
@@ -2684,14 +2676,14 @@ impl Render for Harness {
             // bounds the shell offers and any resize re-renders through the
             // bounds key.
             // No `.cached(...)` while assistive tech is on — see `render_centre`.
-            // B11: while Settings is open the left column shows the
+            // While Settings is open the left column shows the
             // section list instead of the session sidebar, and the
             // centre+right merge into the settings surface (right pane
             // and terminal hidden, not closed — their state is untouched
             // and restored on exit).
             let settings_open = self.settings_open(cx);
             let right_open = crate::layout::Layout::get(cx).right_open && !settings_open;
-            // The Settings page fills three slots (task 4.4): its section
+            // The Settings page fills three slots: its section
             // list, its surface, and the bar's crumbs and close.
             let (settings_nav, settings_surface, settings_chrome) = match settings_open.then(|| self.compose_settings(window, cx)) {
                 Some((nav, surface, chrome)) => (Some(nav), Some(surface), Some(chrome)),
@@ -2719,7 +2711,7 @@ impl Render for Harness {
             } else {
                 self.render_centre(window, cx)
             };
-            // The right pane is its own entity (task 4.3): this frame's facts
+            // The right pane is its own entity: this frame's facts
             // go in (the project, the active session, the pending switch, the
             // session's page — built here, where the window is at hand, while
             // the pane stands open on it), and the view comes back. It draws
@@ -2727,11 +2719,11 @@ impl Render for Harness {
             // own — and is deliberately not `.cached(...)` like the sidebar
             // and transcript columns: the facts arrive during this render, so
             // a retained subtree would draw last frame's. In Browse its tab
-            // row goes in the column's 44 px header (docs/83 §6); in Sessions
+            // row goes in the column's 44 px header; in Sessions
             // there is none and the shown screen's row is the title bar.
             let right = self.compose_right_pane(window, cx);
             let header_right_el = self.right_pane.update(cx, |pane, cx| pane.actions(window, cx));
-            // One shell for every page (docs/83 §3, flat): the sidebar column
+            // One shell for every page (flat): the sidebar column
             // full height with the chrome row at its top; the centre and the
             // right pane plain columns, each with its 44 px header and line;
             // closed, nothing stays (not even the lights) and the top or
@@ -2749,7 +2741,7 @@ impl Render for Harness {
             };
             let holes = cx.entity().downgrade();
             let (right_width, right_resizing) = (self.right_width(cx), self.right_pane.read(cx).resize.active);
-            // Maximised (owner 2026-11-28): the pane fills the window right
+            // Maximised: the pane fills the window right
             // of the sidebar and the centre, header and all, hides.
             let right_fills = self.right_fills(cx);
             let (sidebar_width, sidebar_resizing) = (self.sidebar_width(cx), self.sidebar_resizing(cx));
@@ -2847,9 +2839,9 @@ impl Render for Harness {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        // Flat (docs/83 §3): the pane is a column flush with
+                        // Flat: the pane is a column flush with
                         // the window's right edge; the handle straddles its
-                        // left divider (live 2026-10-19: a handle 9 px inside
+                        // left divider (a handle 9 px inside
                         // the pane was where nobody aims).
                         .right(px(right_width - RESIZE_HANDLE_W / 2.0))
                         .id("right-resize-area")
@@ -2949,7 +2941,7 @@ impl Render for Harness {
         };
         let (palette, dialog, muse_sheet) = (held(palette), held(dialog), held(muse_sheet));
         let (overflow, project_menu, right_views) = (held(overflow), held(project_menu), held(right_views));
-        // The keyboard moves off the frame (task 4.9): the palette takes it
+        // The keyboard moves off the frame: the palette takes it
         // as it opens and a closed overlay gives it back from the settle
         // (`Harness::settle`), or at the end of the frame that unmounted the
         // focused element (`on_focus_lost`). The frame only notes what holds
@@ -2981,7 +2973,7 @@ impl Render for Harness {
                         this.release_browser_keyboard_on_mouse_down(event, window, cx);
                     },
                 ))
-                // F-028: a file drag that leaves the window, or drops where
+                // A file drag that leaves the window, or drops where
                 // the session column's own drop does not catch it (the right
                 // pane, the sidebar), ends the drop cover and the column's
                 // overlay. Only the column's drop used to, so a cancelled
@@ -3093,7 +3085,7 @@ impl Render for Harness {
 /// itself, `debug/`, `target/`). Pure so tests can drive it.
 /// `find_docs_dir`, resolved once and cached: neither the working directory
 /// nor the executable path change while the app runs, so probing the
-/// filesystem for it on every `show_docs` keypress (finding `app-core-17`)
+/// filesystem for it on every `show_docs` keypress
 /// gains nothing over doing it the first time.
 fn docs_dir() -> Option<&'static std::path::Path> {
     static DOCS_DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
@@ -3200,7 +3192,7 @@ impl Harness {
     }
 
     /// ⌃C, and Escape on an empty composer: stop and retract.
-    /// Q4b: a no-op while a provider switch is pending — the running turn,
+    /// A no-op while a provider switch is pending — the running turn,
     /// if any, belongs to the hidden session, and ⌃C must not reach it.
     fn interrupt(&mut self, cx: &mut Context<Self>) {
         if self.pending_switch_dest(cx).is_some() {
@@ -3223,7 +3215,7 @@ impl Harness {
             return;
         }
         // The Settings page is the first thing Escape takes back:
-        // recording → search → sub-page up → close+restore (§1.3).
+        // recording → search → sub-page up → close+restore.
         if self.settings_open(cx) {
             self.settings_escape(cx);
             return;
@@ -3276,7 +3268,7 @@ impl Harness {
             self.arm_composer_focus(cx);
             return;
         }
-        // The first run's regions strip (docs/82 8.7) is the last thing
+        // The first run's regions strip is the last thing
         // Escape takes back before the running turn: it is no overlay, but
         // it stands over the column until it is dismissed.
         if self.active.is_some() && self.dismiss_regions_strip(cx) {
@@ -3301,10 +3293,10 @@ mod tests {
     use gpui::AppContext as _;
     use std::path::PathBuf;
 
-    /// K1: a root-context shortcut's precondition survives an overlay
+    /// A root-context shortcut's precondition survives an overlay
     /// closing. The palette opens and closes over the model, then one draw
     /// lets the window's focus logic run (the root's settle, and focus lost
-    /// at the end of the draw, task 4.9): the open palette renders through
+    /// at the end of the draw,): the open palette renders through
     /// a deferred layer, and drawing that layer across two test draws
     /// trips gpui's stale-arena panic, so the test draws once, after the
     /// close — which is also the state the assertion is about. Adjusted
@@ -3334,7 +3326,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// T3b: the dock hint names the agent that owns the running tab — or
+    /// The dock hint names the agent that owns the running tab — or
     /// no agent when none does. A Codex bridge id (the pre-ack request id
     /// the durable record never names) resolves through the bridge map;
     /// a minted id resolves through the durable record; an unknown tab
@@ -3618,7 +3610,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B11b: while the Settings page stands open, pane/terminal toggles
+    /// While the Settings page stands open, pane/terminal toggles
     /// and pane-kind commands are ignored with no state change — and write
     /// nothing, neither `layout.json` state nor a per-session record.
     #[gpui::test]
@@ -3674,7 +3666,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// Task 4.4: the terminal dock is its own region entity. Picking a tab
+    /// The terminal dock is its own region entity. Picking a tab
     /// on its strip lands on the dock's host, which notifies (the dock draws
     /// it) — the root is never notified. (No frame is drawn here: the grid's first
     /// layout resizes its pty, which redraws inside the test draw and trips
@@ -3700,7 +3692,7 @@ mod tests {
         let active = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| dock.read(cx).host().read(cx).active_for(&root).map(|tab| tab.id.clone()));
         assert_eq!(active(vc).as_deref(), Some(tabs[1].as_str()), "the last open is active");
         vc.run_until_parked();
-        // The host owns the tabs and notifies for the pick (docs/82 6.5);
+        // The host owns the tabs and notifies for the pick;
         // the dock, which draws the host, redraws with it.
         let host = vc.update(|_, cx| dock.read(cx).host().clone());
         let (dock_notes, root_notes) = (Rc::new(Cell::new(0usize)), Rc::new(Cell::new(0usize)));
@@ -3716,7 +3708,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.1: a window over the hermetic workspace with one scripted
+    /// a window over the hermetic workspace with one scripted
     /// terminal tab (FakePty: no shell runs, so nothing below spawns one).
     type TestState = (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, PathBuf);
 
@@ -3735,7 +3727,7 @@ mod tests {
         vc.update(|_, cx| baaz.read(cx).terminal_host(cx).read(cx).tabs_for(root).iter().map(|tab| tab.id.clone()).collect())
     }
 
-    /// docs/82 8.1: ⌃` follows the terminal's place — the dock flips at the
+    /// ⌃` follows the terminal's place — the dock flips at the
     /// bottom; in the pane the pane opens on the terminal, and closes when
     /// the terminal is its top view.
     #[gpui::test]
@@ -3760,7 +3752,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/90 F-319: the dock's × leaves its tab alive and its focus handle
+    ///  the dock's × leaves its tab alive and its focus handle
     /// with it; the keyboard goes to the root, or every shortcut is dead.
     #[gpui::test]
     fn closing_the_dock_gives_the_keyboard_back(cx: &mut gpui::TestAppContext) {
@@ -3790,7 +3782,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.1: moving the terminal — through the header control's own
+    /// moving the terminal — through the header control's own
     /// event — keeps the same tab and pty, and one place at a time.
     #[gpui::test]
     fn moving_the_terminal_keeps_its_tab(cx: &mut gpui::TestAppContext) {
@@ -3824,7 +3816,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.1: the top view taking the lower pane's kind closes the
+    /// the top view taking the lower pane's kind closes the
     /// lower pane, on the session's record too; the Page never sits below.
     #[gpui::test]
     fn the_top_taking_the_lower_kind_closes_it(cx: &mut gpui::TestAppContext) {
@@ -3850,7 +3842,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.1: the lower pane and its divider are per session — a
+    /// the lower pane and its divider are per session — a
     /// switch restores each session's own, and a session that stored none
     /// shows none.
     #[gpui::test]
@@ -3883,7 +3875,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// Task 4.4: the Skills page is its own region entity. Its own keys —
+    /// The Skills page is its own region entity. Its own keys —
     /// Esc peeling the Add menu, Enter moving into the detail — land on the
     /// page and notify the page alone; the root is never notified, and the
     /// page still stands open (the root reads it each frame). Fixture
@@ -3921,7 +3913,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// Task 4.4: the Settings page is its own region entity. Its own state
+    /// The Settings page is its own region entity. Its own state
     /// — a Shortcuts row armed then disarmed by Escape, a provider card's
     /// Details, the move row's path list, the "New sessions" menu — lands
     /// on the page and notifies the page alone; the root is never notified,
@@ -4072,7 +4064,7 @@ mod tests {
         (baaz, id, fake)
     }
 
-    /// docs/82 8.6: Back and Forward are the engine's. A page that moved
+    /// Back and Forward are the engine's. A page that moved
     /// itself (`pushState`: Baaz never navigated there) is one step back,
     /// and Forward is offered because the engine says so — the URL replay
     /// this replaced navigated afresh and lost the forward entry.
@@ -4103,7 +4095,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.6: "Always allow" keeps the answer for the site and kind,
+    /// "Always allow" keeps the answer for the site and kind,
     /// so the next ask of that kind there answers itself with no strip;
     /// "Always block" keeps a no the same way; a kind never answered still
     /// asks. (The run-only "while visiting" grant this replaced asked again
@@ -4172,7 +4164,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.6: zoom is kept per site. The shown page's zoom steps and
+    /// zoom is kept per site. The shown page's zoom steps and
     /// is stored for its site; another site's page opens at 100 %, and
     /// coming back to the site puts its zoom back.
     #[gpui::test]
@@ -4220,7 +4212,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.6: the agent cursor sits where the session's page tool
+    /// the agent cursor sits where the session's page tool
     /// last acted on the page shown — in the page's coordinates at its zoom
     /// — named by the session, and goes when the person takes the wheel.
     #[cfg(feature = "probe")]
@@ -4246,7 +4238,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/82 8.6: Bookmarks and History open over the Browse centre
+    /// Bookmarks and History open over the Browse centre
     /// (the native page may not show under them), ⌘Y shuts the shelf it
     /// opened, and a row opens its page in a new tab and leaves the page.
     #[gpui::test]
@@ -4275,7 +4267,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// Task 4.5b: the Browse view follows its pages itself. A person tab's
+    /// The Browse view follows its pages itself. A person tab's
     /// page moves on its own (a link: nothing in Baaz asks), and with no
     /// window frame drawn — the root never renders in this window, and the
     /// frame's occlusion never ran — the tab takes the page's URL and
@@ -4443,7 +4435,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B11b: opening the palette — and cancelling it — keeps the Settings
+    /// Opening the palette — and cancelling it — keeps the Settings
     /// page exactly where it was.
     #[gpui::test]
     fn palette_open_and_cancel_keeps_settings(cx: &mut gpui::TestAppContext) {
@@ -4474,7 +4466,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// F-365: a ⌘K pick of a session whose view is still kept lands in the
+    /// A ⌘K pick of a session whose view is still kept lands in the
     /// same cycle the palette closes in. The keyboard goes to its composer,
     /// not back to the one the palette took it from.
     #[gpui::test]
@@ -4513,7 +4505,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B11b: a session switch exits Settings with no restore — and ⌘,
+    /// A session switch exits Settings with no restore — and ⌘,
     /// spelled as the empty target, reopens the last-visited section.
     #[gpui::test]
     fn a_session_switch_exits_settings_and_reopen_restores_last_section(
@@ -4556,7 +4548,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B11b: opening Settings moves the keyboard onto the surface (so ⌘F
+    /// Opening Settings moves the keyboard onto the surface (so ⌘F
     /// and nav work at once); closing moves it back to the composer.
     #[gpui::test]
     fn settings_focus_moves_in_and_back_out(cx: &mut gpui::TestAppContext) {
@@ -4589,7 +4581,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B7: opening or closing the right pane does no session-list or search
+    /// Opening or closing the right pane does no session-list or search
     /// work and no synchronous store write. Pane state is not
     /// searchable, so the toggle persists through the cheap debounced
     /// off-thread write only: the search-rebuild counter stays put and no
@@ -4743,7 +4735,7 @@ mod tests {
 
 
     /// ⌘L from a page that holds the keyboard: the page lets go, so typing
-    /// reaches the Field (owner 2026-11-06: it landed nowhere).
+    /// reaches the Field (it landed nowhere).
     #[gpui::test]
     fn the_field_takes_the_keyboard_from_the_page(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -4912,7 +4904,7 @@ mod tests {
             assert_eq!(crate::layout::Layout::get(cx).right_kind, Some(RightKind::Files), "on its kind");
             assert_eq!(h.browser.read(cx).browse_centre_shown(cx), None, "Sessions shows no centre page");
         });
-        // F-222: the Skills page gives way to the page, and opening it from
+        // The Skills page gives way to the page, and opening it from
         // Browse goes to Sessions.
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_skills(cx)));
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(Mode::Browse, window, cx)));
@@ -4935,7 +4927,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B2a-H6: `settings-set:` flips the search engine through the same
+    /// `settings-set:` flips the search engine through the same
     /// path the Settings rows use — and an
     /// unknown key or value changes nothing.
     #[gpui::test]
@@ -4971,7 +4963,7 @@ mod tests {
 
 
 
-    /// B2a-H6: vertical tabs list down the sidebar — no strip above the
+    /// Vertical tabs list down the sidebar — no strip above the
     /// page. Each drawn test boots its own window because a test draw
     /// renders the cached sidebar pane at most once: the pane paints its
     /// birth frame and the draw after that reuses it.
@@ -4992,7 +4984,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// Flat (docs/83 §3): the stored centre page is the centre column edge to
+    /// Flat: the stored centre page is the centre column edge to
     /// edge — from the window's top and left (closed) or the sidebar
     /// column's edge (open) — the one rect behind placement and the
     /// mouse-down hand-back.
@@ -5052,7 +5044,7 @@ mod tests {
 
     /// With the sidebar hidden there is no overlay window: the Field is the
     /// same library panel in the main window, 640 wide, centred, its top at
-    /// 18 % of the window (docs/83 §7) — never a full-width list.
+    /// 18 % of the window — never a full-width list.
     #[gpui::test]
     fn the_field_with_the_sidebar_hidden_is_the_centred_panel(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("browse-field-in-window");
@@ -5127,7 +5119,7 @@ mod tests {
     /// A corner stack over a centre with no composer wraps the centre's
     /// body. The wrapper was a block `div`, and the Skills page's root is
     /// `flex_1` — it took no height there, so the page drew a blank body
-    /// (QA 2026-10-30). A toast holds the stack up.
+    /// A toast holds the stack up.
     #[gpui::test]
     fn the_skills_page_fills_the_centre_under_a_corner_toast(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("skills-corner-toast");
@@ -5157,7 +5149,7 @@ mod tests {
 
     /// The Skills page keeps Settings' column: at a wide window its rows
     /// sit in a centred measure (Settings' column) instead of running edge to edge
-    /// (owner 2026-10-31: "looks too wide and ugly"); at a narrow one the
+    /// ("looks too wide and ugly"); at a narrow one the
     /// column is the page, never wider.
     #[gpui::test]
     fn the_skills_page_sits_in_the_settings_column(cx: &mut gpui::TestAppContext) {
@@ -5199,7 +5191,7 @@ mod tests {
 
     /// Settings › Providers' "New sessions start in" picker writes the same
     /// default the connect footer does: `provider.json`, and the window's
-    /// own pick (owner 2026-10-31: the tracker sent them to a control
+    /// own pick (the tracker sent them to a control
     /// Settings did not have).
     #[gpui::test]
     fn the_settings_default_provider_picker_writes_provider_json(cx: &mut gpui::TestAppContext) {
@@ -5310,7 +5302,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B2a-H6: the Settings → Browser page draws — the dispatch lands on
+    /// The Settings → Browser page draws — the dispatch lands on
     /// the new page with its Tabs, Search, Downloads and Chromium rows.
     #[gpui::test]
     fn settings_browser_page_draws_its_rows(cx: &mut gpui::TestAppContext) {
@@ -5678,7 +5670,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// P2: the hero carries no provider control — the picker lives in the
+    /// The hero carries no provider control — the picker lives in the
     /// composer's action row now (the hero switcher was an accident of an
     /// underspecified brief, never the design). Draws both empty states (a
     /// project with no session open, and no project at all) and asserts the
@@ -5830,7 +5822,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B8: `select_right` opens the pane on each of the three kinds and
+    /// `select_right` opens the pane on each of the three kinds and
     /// never closes it — not even when asked twice for the kind already
     /// showing (what a header tab click does), and never opening a session.
     #[gpui::test]
@@ -5859,7 +5851,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/90 7.9 (F-067): an agent's screenshot clicked while the pane
+    /// An agent's screenshot clicked while the pane
     /// shows the Page opens on its own screen: the pane leaves the Page for
     /// Files and the image view is pushed there, never under the page.
     #[gpui::test]
@@ -5882,12 +5874,10 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/83 §6: the tab row carries Changes · Files · Page · Terminal
-    /// (docs/82 8.1), each id
+    /// the tab row carries Changes · Files · Page · Terminal, each id
     /// parsing back to its kind and sitting at its strip index, the active
     /// one lit; Tasks joins them while it shows or the session has tasks
-    /// (docs/82 6.5). Browse only: Sessions has no tab row (owner
-    /// 2026-11-27).
+    /// Browse only: Sessions has no tab row.
     #[test]
     fn the_tab_row_maps_to_the_kinds() {
         use crate::layout::RightKind;
@@ -5905,7 +5895,7 @@ mod tests {
         assert!(!with_tasks.iter().any(|tab| tab.closable), "the views' tabs are fixed");
     }
 
-    /// A true maximise (owner 2026-11-28): Maximise fills the window right
+    /// A true maximise: Maximise fills the window right
     /// of the sidebar without touching the divider's width, Restore gives
     /// the chat back, and every way out leaves it — ✕ / ⌘⌥B, ⌃` taking the
     /// pane's terminal away, Browse, picking a session — so no state hides
@@ -6009,7 +5999,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// Z2: the right pane belongs to each session and a switch restores it
+    /// The right pane belongs to each session and a switch restores it
     /// without animating. A shows Changes while B shows Browser; every switch restores the shown
     /// session's pane (B first shows it closed); a restart restores from
     /// the store; the restore arms the pane's `snap` for exactly one frame while
@@ -6116,7 +6106,7 @@ mod tests {
             vc.update(|_, cx| crate::layout::Layout::get(cx).right_kind),
             Some(crate::layout::RightKind::Changes)
         );
-        // F-332: B stood open on the Page with no page. This run brings it
+        // B stood open on the Page with no page. This run brings it
         // back as it was; after a restart it comes back closed, not empty.
         open_session!("sess-b");
         if !pane!().0 {
@@ -6159,7 +6149,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// R1: the render path performs no I/O. Rendering every kind twice moves
+    /// The render path performs no I/O. Rendering every kind twice moves
     /// neither the git nor the walk counter; the explicit read path moves it,
     /// which is what proves the counter is wired to the reads and not dead.
     /// This is the test that would have caught the defect: the old `render`
@@ -6217,7 +6207,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// R1: the file tree's Refresh action performs a real re-read. Opening the
+    /// The file tree's Refresh action performs a real re-read. Opening the
     /// pane on Files requests one through `show_right`, and `refresh_files`
     /// — what the pane's Refresh action calls — requests another; both land
     /// the listing in the cache after the background task drains.
@@ -6254,7 +6244,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// H1: an open preview follows the file. Rewriting the previewed file on
+    /// An open preview follows the file. Rewriting the previewed file on
     /// disk and running the pane's refresh lands the new bytes — the same
     /// background path the 2 s poll takes.
     #[gpui::test]
@@ -6299,7 +6289,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B9: a link's URL opens the pane on Browser and navigates the fake
+    /// A link's URL opens the pane on Browser and navigates the fake
     /// backend at once — no frame, no window needed for the scripted page.
     #[gpui::test]
     fn url_links_open_the_browser_pane_and_navigate(cx: &mut gpui::TestAppContext) {
@@ -6341,7 +6331,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B9: a link to a folder selects it with every ancestor expanded and
+    /// A link to a folder selects it with every ancestor expanded and
     /// no preview — through the event's own background existence check.
     #[gpui::test]
     fn folder_links_reveal_with_expanded_ancestors(cx: &mut gpui::TestAppContext) {
@@ -6445,7 +6435,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B9: a link to a file previews it banded on the linked lines.
+    /// A link to a file previews it banded on the linked lines.
     #[gpui::test]
     fn file_links_preview_with_their_lines(cx: &mut gpui::TestAppContext) {
         let state = hermetic_state("file-link-preview");
@@ -6503,7 +6493,7 @@ mod tests {
                 "the file's parent stands open"
             );
         });
-        // F-272: an agent links a whole file as its first line; that opens
+        // An agent links a whole file as its first line; that opens
         // the file as it is, from its top.
         vc.update(|_, cx| {
             let runtime = view.read(cx).runtime().clone();
@@ -6602,7 +6592,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/90 10.1 (F-039): words selected in a rendered Markdown preview
+    /// Words selected in a rendered Markdown preview
     /// make a comment chip carrying the path, the words and the source lines
     /// of their block; the step verb fails on an empty selection and on
     /// words the preview does not draw; with no session open nothing goes.
@@ -6633,7 +6623,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/90 10.3 (F-049): a rendered Markdown preview follows its file
+    /// A rendered Markdown preview follows its file
     /// on the pane's re-read, and a source view stays source; words
     /// selected in it hold the re-read until they are gone.
     #[gpui::test]
@@ -6882,7 +6872,7 @@ mod tests {
         restore_shortcut_state(state);
     }
 
-    /// X5: setting a binding through the handler path writes the temp keymap
+    /// Setting a binding through the handler path writes the temp keymap
     /// file, moves the effective binding, and reloads the live bindings so
     /// the new key fires without a restart.
     #[gpui::test]
@@ -6914,7 +6904,7 @@ mod tests {
         restore_shortcut_state(state);
     }
 
-    /// X5: a reserved keystroke is refused through the handler path with its
+    /// A reserved keystroke is refused through the handler path with its
     /// reason on the row, and the file and the effective binding keep the old
     /// key.
     #[gpui::test]
@@ -6940,7 +6930,7 @@ mod tests {
         restore_shortcut_state(state);
     }
 
-    /// X5: Clear through the handler path drops the rebind from the file and
+    /// Clear through the handler path drops the rebind from the file and
     /// the default fires again; Record arms the row and Cancel disarms it.
     #[gpui::test]
     fn settings_shortcut_clear_restores_the_default(cx: &mut gpui::TestAppContext) {
@@ -6985,7 +6975,7 @@ mod tests {
         restore_shortcut_state(state);
     }
 
-    /// P4: a Muse row follows the hub's connection stream, open or not —
+    /// A Muse row follows the hub's connection stream, open or not —
     /// a running turn arms it, a status broadcast's attention marks it
     /// needing approval, a failed settle records the failure, and the idle
     /// broadcast stands it down.
@@ -7052,7 +7042,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// B5: a `session/list` reply that still says idle never stands a live
+    /// A `session/list` reply that still says idle never stands a live
     /// turn down. The reply's wholesale replace clears the open row's
     /// running bit; the merge tail lays every live view back over its row,
     /// so the row keeps `Working` instead of flipping to `Settled` until
@@ -7115,7 +7105,7 @@ mod tests {
                 });
             })
         });
-        // Nothing was sent here: the turn's own start moves the row (F-373).
+        // Nothing was sent here: the turn's own start moves the row.
         assert!(
             vc.update(|_, cx| baaz.read(cx).session_list.read(cx).sessions.iter().any(|e| e.id == "s-1" && e.running)),
             "the started turn arms the row"

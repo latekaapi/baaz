@@ -113,7 +113,7 @@ fn high_usage() -> Tier {
 
 use baaz_core::billing::BillingMode;
 
-/// The billing-tier provider's mode as the one rule reads it (docs/85 11.6).
+/// The billing-tier provider's mode as the one rule reads it.
 fn tier_mode() -> BillingMode {
     baaz_core::billing::mode(crate::providers::ProviderId::with(provider::ProviderTrait::BillingTier).expect("a tier provider"))
 }
@@ -291,7 +291,7 @@ fn a_new_session_opens_on_the_click_and_its_row_needs_no_list(cx: &mut gpui::Tes
     restore_state(state);
 }
 
-/// A start that fails lands the typed failure view (QA 2026-10-30), not
+/// A start that fails lands the typed failure view, not
 /// the dead draft under a banner — and forgets it as the project's
 /// draft, so the next "New session" starts fresh instead of reopening a
 /// session that is not.
@@ -327,7 +327,7 @@ fn a_failed_early_start_keeps_the_view_and_frees_the_draft(cx: &mut gpui::TestAp
     restore_state(state);
 }
 
-/// docs/81 F C1 / docs/82 0.9: a new session with no project starts in
+/// a new session with no project starts in
 /// the default workspace on every provider — never in the launch
 /// directory (`/` from Finder).
 #[gpui::test]
@@ -362,7 +362,7 @@ fn an_unfiled_session_never_starts_in_the_launch_directory(cx: &mut gpui::TestAp
     }
 }
 
-/// docs/82 8.7: the first run's Continue leads to "Where will you work?";
+/// the first run's Continue leads to "Where will you work?";
 /// a dropped folder becomes the current project and the new session starts
 /// in it, and "Not now" starts it in the default workspace — never in the
 /// launch directory (`/` from Finder) — on the per-lane providers. Either
@@ -426,7 +426,7 @@ fn the_first_runs_folder_step_opens_the_composer_where_it_says(cx: &mut gpui::Te
     }
 }
 
-/// docs/82 8.7: the default-browser offer waits for the handler, rises
+/// the default-browser offer waits for the handler, rises
 /// once after Browse is used, ends for good on an answer, and never rises
 /// when Baaz already is the default. "Not now" only: a test never changes
 /// the system default (and the answer path refuses to under test).
@@ -460,7 +460,7 @@ fn the_default_browser_offer_rises_once(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/82 0.14: ⌘Q with a parked session's turn running asks first and
+/// ⌘Q with a parked session's turn running asks first and
 /// names it; with nothing running it quits without asking.
 #[gpui::test]
 fn quit_asks_when_a_turn_is_running(cx: &mut gpui::TestAppContext) {
@@ -500,7 +500,7 @@ fn quit_asks_when_a_turn_is_running(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/90 7.10 (F-048): quitting under a streaming turn keeps it. The
+/// Quitting under a streaming turn keeps it. The
 /// confirm sees the turn running; the quit ends it in the view with what
 /// streamed and an "Interrupted — Baaz quit" row, and Baaz's transcript
 /// store holds the partial and the row for the reopen.
@@ -571,7 +571,7 @@ fn quit_during_a_turn_keeps_what_streamed_and_says_baaz_quit(cx: &mut gpui::Test
     restore_state(state);
 }
 
-/// F-189: a quit while a card waited. The reopened card asked "Once" and
+/// A quit while a card waited. The reopened card asked "Once" and
 /// "Deny" for a call nothing was waiting on, and its row spun for ever.
 #[gpui::test]
 fn a_reopened_session_asks_for_nothing_and_runs_nothing(cx: &mut gpui::TestAppContext) {
@@ -604,10 +604,10 @@ fn a_reopened_session_asks_for_nothing_and_runs_nothing(cx: &mut gpui::TestAppCo
     restore_state(state);
 }
 
-/// docs/81 A F1: a parked session with a turn running is never evicted —
+/// a parked session with a turn running is never evicted —
 /// shutting its lane down would kill the child mid-turn. Nine later
 /// sessions park behind it: past the cap it loses its view, never its
-/// runtime, which is still alive and settles (docs/82 4.8).
+/// runtime, which is still alive and settles.
 #[gpui::test]
 fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("busy-never-evicted");
@@ -658,7 +658,7 @@ fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
             let idle = harness.registry.parked_ids().iter().filter(|id| id.starts_with("s-idle-")).count();
             assert_eq!(idle, SESSION_CACHE_LIMIT, "idle views are still capped");
             // Past the cap the busy session keeps no view — views are
-            // drawing state (docs/82 4.8) — but its runtime runs on.
+            // drawing state — but its runtime runs on.
             assert!(harness.registry.parked(&busy_id).is_none(), "its view went with the cap");
             let runtime = harness.registry.find_runtime(None, &busy_id, cx).expect("its runtime is kept");
             assert_eq!(runtime, *view.read(cx).runtime(), "the same session, not a new one");
@@ -890,7 +890,7 @@ fn a_start_answered_under_another_id_fails_the_view(cx: &mut gpui::TestAppContex
     restore_state(state);
 }
 
-/// V1: "New session" (sidebar row, ⌘N) while the Skills page is open
+/// "New session" (sidebar row, ⌘N) while the Skills page is open
 /// leaves the page and opens the session. Clicking a session already
 /// left (via `resume_inner`); the new-session paths activate through
 /// `activate` without ever closing it, so the page swallowed the new
@@ -919,7 +919,7 @@ fn a_new_session_leaves_the_skills_page(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// V1: Escape leaves the Skills page from any focus the window's own
+/// Escape leaves the Skills page from any focus the window's own
 /// Cancel reaches. The page's `SkillsClose` key only fires with focus
 /// inside the page, so from the dock or the sidebar nothing left it.
 /// Drop the `cancel` arm and the page stays open.
@@ -948,7 +948,7 @@ fn escape_leaves_the_skills_page_from_outside_it(cx: &mut gpui::TestAppContext) 
     restore_state(state);
 }
 
-/// V1: Escape closes the composer's provider menu. The chip picker
+/// Escape closes the composer's provider menu. The chip picker
 /// lives in the shared overlay stack, so the overlay close at the top
 /// of `cancel` takes it — this pins that against a regression that
 /// would strand the menu and let the next Enter pick a row.
@@ -996,7 +996,7 @@ fn escape_closes_the_composer_provider_menu(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// V1: Escape closes the composer's `+` menu. It once was plain view
+/// Escape closes the composer's `+` menu. It once was plain view
 /// state the overlay stack never saw, so `cancel` passed it by and the menu
 /// stranded; it is a menu on the stack now, so Escape's pop takes it.
 #[gpui::test]
@@ -1150,7 +1150,7 @@ fn a_provider_draft_requests_the_projects_remembered_model(cx: &mut gpui::TestAp
     restore_state(state);
 }
 
-/// docs/85-evidence/s17: a Codex thread takes its model at its start, and a
+/// a Codex thread takes its model at its start, and a
 /// first turn on another model is a mid-thread switch that costs every
 /// later request ~4.4k tokens. So a Codex draft's open names the project's
 /// remembered model, and the landing's replay of the pick is no switch.
@@ -1322,7 +1322,7 @@ fn a_pick_in_one_project_starts_the_next_session_in_another(cx: &mut gpui::TestA
     restore_state(state);
 }
 
-/// docs/90 11.9 (F-127): a session whose mode came with it — its draft was
+/// A session whose mode came with it — its draft was
 /// switched from another provider — starts working in Full access; the next
 /// draft on that provider starts in it too, though nobody picked it there.
 #[gpui::test]
@@ -1422,7 +1422,7 @@ fn a_draft_on_a_remembered_haiku_opens_in_ask(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/82 5.5: the stored mode is per project per provider. Full access
+/// the stored mode is per project per provider. Full access
 /// picked on Codex in this project stays Codex's: a new Claude Code
 /// session here opens in Claude Code's own stored mode, never Codex's.
 #[gpui::test]
@@ -1592,7 +1592,7 @@ fn a_second_new_while_a_switch_is_in_flight_starts_nothing(cx: &mut gpui::TestAp
     restore_state(state);
 }
 
-/// F-207: words, a comment on lines and a pasted text left in a session's
+/// Words, a comment on lines and a pasted text left in a session's
 /// composer are there when the session opens after a quit — once — and
 /// switching through more sessions than the cap keeps never loses them.
 #[gpui::test]
@@ -1650,7 +1650,7 @@ fn unsent_words_outlive_the_cap_and_a_quit(cx: &mut gpui::TestAppContext) {
             assert_eq!(view.read(cx).draft_text(cx), "", "a view takes its kept words once");
         });
     });
-    // F-238: written by itself once typing stops, with what waits in the
+    // Written by itself once typing stops, with what waits in the
     // queue, so a crash keeps them too.
     let stored = |vc: &mut gpui::VisualTestContext, id: &str| {
         vc.executor().advance_clock(std::time::Duration::from_secs(1));

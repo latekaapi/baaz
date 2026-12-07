@@ -66,7 +66,7 @@ pub(super) struct FixtureSession {
     /// `turn/completed` record: what `Failed` stands on.
     #[serde(default)]
     error: Option<String>,
-    /// A turn finished unread (task 3.1), standing in for the store's
+    /// A turn finished unread, standing in for the store's
     /// `unread` record: what `DoneUnread` stands on.
     #[serde(default)]
     unread: bool,
@@ -75,7 +75,7 @@ pub(super) struct FixtureSession {
     #[serde(default)]
     provider: Option<String>,
     /// The row's branch, standing in for the index's derived one: what a
-    /// pull request read is matched on (docs/82 7.3, `sidebar-pr`).
+    /// pull request read is matched on (`sidebar-pr`).
     #[serde(default)]
     branch: Option<String>,
 }
@@ -163,8 +163,7 @@ impl Harness {
             move || {
                 let at = std::time::Instant::now();
                 crate::log::boot_mark("index-read-start");
-                // baaz.db holds the last read and the last list (docs/85
-                // 11.2), read together in one query on the first read.
+                // baaz.db holds the last read and the last list, read together in one query on the first read.
                 let (kept_list, kept_index) = if first {
                     crate::db::read(crate::db::path(), |db| crate::db::listing::load_both(&db.conn).ok()).flatten().unwrap_or_default()
                 } else {
@@ -420,7 +419,7 @@ impl Harness {
             };
             crate::log::boot_mark(&format!("session/list-reply rows={row_count}"));
             // A failed listing still settles the first load (the sidebar
-            // shows what it has), but never silently (docs/81 A F25).
+            // shows what it has), but never silently.
             if let Err(error) = &result {
                 crate::baaz_log!("session/list failed: {error}");
             }
@@ -432,7 +431,7 @@ impl Harness {
             let already = this.session_list.read(cx).sessions_loaded;
             this.session_list.update(cx, |list, _| list.sessions_loaded = true);
             // Long-archived transcripts give up their stored turns, once a
-            // run, now that the list knows what is archived (docs/85 11.4).
+            // run, now that the list knows what is archived.
             static PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !PRUNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 this.prune_old_transcripts(cx);
@@ -459,7 +458,7 @@ impl Harness {
                             &mut canon,
                         );
                         // A listed session Baaz does not hold stays out
-                        // (docs/90 9.1).
+                        //
                         this.session_list.read(cx).mark_unheld(&mut entry);
                         // Pending rows read pending; side sessions read
                         // hidden — even before their override writes land.

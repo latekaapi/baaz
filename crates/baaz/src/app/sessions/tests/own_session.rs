@@ -1,4 +1,4 @@
-//! docs/90 6.4 (F-047, F-078): the agent renames, compacts, archives and
+//! The agent renames, compacts, archives and
 //! hands off its own session (and a session it opened) through the paths
 //! `/name`, `/compact`, `/archive` and `/continue` run; a compact or an
 //! archive asked from inside the running turn waits for it to end; any

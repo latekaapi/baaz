@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Z4: clicking a stored provider session whose child cannot start
+/// Clicking a stored provider session whose child cannot start
 /// lands on the clicked session — selected, headered, failed inline —
 /// never on the previous session's transcript behind a dialog. Before
 /// the fix the click left the old view active (header and composer
@@ -85,7 +85,7 @@ fn z4_a_failed_reopen_lands_inline_on_the_clicked_session(cx: &mut gpui::TestApp
     restore_state(state);
 }
 
-/// Z4: Retry on the inline failure re-runs the reopen — a factory that
+/// Retry on the inline failure re-runs the reopen — a factory that
 /// answers now replaces the failure with the real session view through
 /// the normal activation path.
 #[gpui::test]
@@ -262,7 +262,7 @@ fn a_replayed_reopen_asks_no_model_for_anything(cx: &mut gpui::TestAppContext) {
 
 /// An imported session whose folder is no Baaz project shows like any
 /// session from an unadopted folder: a row in Unfiled, tagged with its
-/// folder (QA 2026-10-30: imported cockpit sessions were nowhere).
+/// folder (imported cockpit sessions were nowhere).
 #[gpui::test]
 fn an_imported_session_from_an_unadopted_folder_shows_in_unfiled(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -313,7 +313,7 @@ fn an_imported_session_from_an_unadopted_folder_shows_in_unfiled(cx: &mut gpui::
 /// a reopen whose replay folds more exchanges than the record holds (an
 /// imported count, a Muse list's `turnCount`, a record synthesised from
 /// its row) raised the count AND stamped the record now, so the row
-/// read "now" and jumped to the top of its group (QA 2026-10-30, a Muse
+/// read "now" and jumped to the top of its group (a Muse
 /// session last active 22 Oct). The count may rise; the time may not.
 #[gpui::test]
 fn a_reopen_that_replays_more_than_the_record_counted_keeps_the_rows_time(cx: &mut gpui::TestAppContext) {
@@ -487,7 +487,7 @@ fn a_provider_session_reopens_with_its_history_after_a_restart(cx: &mut gpui::Te
         assert_eq!(kept.cost_usd, 0.04);
         assert_eq!(crate::usage::count_recorded(&open_id), 1);
     });
-    // docs/85 11.1: the replayed history is the transcript store's import —
+    // the replayed history is the transcript store's import —
     // the session's turns are kept, the replayed answer among them.
     let support = crate::store::support_dir();
     let kept = crate::transcripts::with_store(&support, |conn| crate::transcripts::read(conn, "codex", &open_id)).expect("store").expect("reads");
@@ -730,7 +730,7 @@ fn a_muse_reopen_without_a_record_writes_one_from_its_row_then_reads_it(cx: &mut
     restore_state(state);
 }
 
-/// docs/85 11.1: with a fresh copy in Baaz's own transcript store, a
+/// with a fresh copy in Baaz's own transcript store, a
 /// reopen shows it at once and pages nothing from the provider (the resume
 /// is metadata-only); when the provider's record moved since (another
 /// stamp), the store is not trusted and the history pages in as before.
@@ -779,7 +779,7 @@ fn a_reopen_with_a_fresh_stored_transcript_pages_nothing(cx: &mut gpui::TestAppC
     restore_state(state);
 }
 
-/// F-227: a session reopens in the mode and effort it was left in, not in
+/// A session reopens in the mode and effort it was left in, not in
 /// what its project's last pick became since; a first reopen of a session
 /// with none kept takes the project's pick.
 #[gpui::test]
@@ -810,7 +810,7 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
         let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("opened").read(cx).runtime().clone());
         (asked, runtime)
     };
-    // F-239: one from before its mode was kept takes the project's last pick,
+    // One from before its mode was kept takes the project's last pick,
     // and no freer one than the provider starts in.
     last_pick(vc, PermissionMode::DenyUnmatched);
     assert_eq!(reopen(vc).0, Some(PermissionMode::DenyUnmatched));
@@ -828,7 +828,7 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
         });
     });
     vc.run_until_parked();
-    // A pick the provider refuses is not what it comes back in (F-239).
+    // A pick the provider refuses is not what it comes back in.
     vc.update(|_, cx| {
         let session_id = runtime.read(cx).session_id.clone();
         runtime.update(cx, |rt, cx| {
@@ -852,7 +852,7 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
         rt.test_provider_event(provider::ProviderEvent::EffortInForce { session_id, effort: Some("low".into()) }, cx);
     }));
     assert_eq!(vc.update(|_, cx| runtime.read(cx).draft_settings().1), Some(ReasoningEffort::High), "still its own");
-    // F-239: left in plan mode, it comes back in it, over its own mode.
+    // Left in plan mode, it comes back in it, over its own mode.
     vc.update(|_, cx| runtime.update(cx, |rt, cx| {
         let session_id = rt.session_id.clone();
         rt.test_provider_event(provider::ProviderEvent::ApprovalModeChanged { session_id, mode: PermissionMode::PromptUnmatched }, cx);
@@ -863,7 +863,7 @@ fn a_session_reopens_in_its_own_mode_and_effort(cx: &mut gpui::TestAppContext) {
     let (asked, runtime) = reopen(vc);
     assert_eq!(asked, Some(PermissionMode::PromptUnmatched));
     assert!(vc.update(|_, cx| runtime.read(cx).plan_mode()), "in plan mode again");
-    // F-253: Claude Code reports no mode before the first turn. Read as Auto
+    // Claude Code reports no mode before the first turn. Read as Auto
     // meanwhile, a model with no Auto was put in Ask again, out of plan mode.
     assert_eq!(vc.update(|_, cx| runtime.read(cx).chosen_mode()), Some(PermissionMode::PromptUnmatched), "in its mode with no report yet");
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.set_plan(false, cx)));
@@ -938,7 +938,7 @@ fn a_refused_muse_reopen_fails_inline(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/70 §4: a Muse turn moves one row through the view's own lane
+/// A Muse turn moves one row through the view's own lane
 /// events, like Codex — the record counts it, the ledger row is tagged
 /// `muse` — and the hub's `TurnRunning` / `TurnSettled` move only a
 /// viewless session's row. Nothing relists (`load_sessions`).
@@ -1126,7 +1126,7 @@ fn a_records_provider_parses_strictly() {
     assert_eq!(ProviderId::parse_known("echo"), None);
     assert_eq!(ProviderId::parse_known(""), None);
     // A route a provider declares names it; anything else is an error,
-    // never a fallback (docs/82 5.4).
+    // never a fallback.
     assert_eq!(ProviderId::resolve("echo"), Ok(ProviderId::Muse), "a declared route names its provider");
     assert_eq!(ProviderId::resolve("meta"), Ok(ProviderId::Muse));
     assert!(ProviderId::resolve("gemini").is_err(), "an unknown id is an error, not Muse");
@@ -1134,7 +1134,7 @@ fn a_records_provider_parses_strictly() {
     assert!(ProviderId::resolve("").is_err());
 }
 
-/// docs/90 1.1 (F-020, F-023, F-061, F-092): the session in the centre,
+/// The session in the centre,
 /// clicked again, double-clicked, or reopened straight through
 /// `reopen_provider` (the inline failure's Retry, any caller with a live
 /// id) never sends a provider command and never replaces its view; a
@@ -1216,7 +1216,7 @@ fn reselecting_a_live_session_never_builds_a_second_lane(cx: &mut gpui::TestAppC
     restore_state(state);
 }
 
-/// docs/90 9.3 (F-005): the relaunch's decision — a saved session that is
+/// The relaunch's decision — a saved session that is
 /// shown resumes; archived, hidden or gone opens nothing; a missing row
 /// before the list lands waits.
 #[test]
@@ -1229,7 +1229,7 @@ fn a_relaunch_resumes_the_saved_session_unless_it_is_put_away_or_gone() {
     assert_eq!(restore_decision(None, false), RestoreDecision::Wait, "the list may still bring it");
 }
 
-/// docs/90 9.3 (rule 10): the session that lands is the one a relaunch
+/// The session that lands is the one a relaunch
 /// resumes; archiving it, or deleting it, forgets it there.
 #[gpui::test]
 fn the_landed_session_is_saved_and_archive_or_delete_forgets_it(cx: &mut gpui::TestAppContext) {
@@ -1265,7 +1265,7 @@ fn the_landed_session_is_saved_and_archive_or_delete_forgets_it(cx: &mut gpui::T
     restore_state(state);
 }
 
-/// docs/90 9.9 (F-152): a session born from a draft this run — the first
+/// A session born from a draft this run — the first
 /// run's "Not now" draft, then its first send — is the one the layout
 /// saves, and a fresh boot reopens it. The draft lands under its
 /// provisional id and the open answers under the id the child minted (the

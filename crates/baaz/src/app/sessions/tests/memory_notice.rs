@@ -1,4 +1,4 @@
-//! docs/90 6.5 (F-075, F-089): an open session on a provider that does not
+//! An open session on a provider that does not
 //! load `MEMORY.md` itself is told the project's notes after its first
 //! message, and again after a later one only when the index changed since;
 //! archiving clears its mark. Scripted provider only.
@@ -62,7 +62,7 @@ fn an_open_codex_session_hears_of_a_memory_change_on_its_next_message(cx: &mut g
     send_and_settle(vc, &runtime, &id, "fourth", "t-4");
     assert_eq!(last_sent(&sent, "fourth"), "fourth", "told once");
 
-    // Archived, its mark goes (rule 10).
+    // Archived, its mark goes.
     let support = crate::store::support_dir();
     assert!(baaz_core::memory::mark(&support, &id).is_some(), "the session holds a mark");
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.archive_session(id.clone(), Some(window), cx)));
@@ -94,7 +94,7 @@ fn memory_rows(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate::s
     })
 }
 
-/// docs/90 6.11 (F-142): a note changed in the memory folder by a shell
+/// A note changed in the memory folder by a shell
 /// command (live: Claude updated a note with `cd …/memory && …`) is a
 /// memory event like a Write: logged, indexed, and the transcript's memory
 /// row; Baaz's own memory_save is not counted twice; and the index the

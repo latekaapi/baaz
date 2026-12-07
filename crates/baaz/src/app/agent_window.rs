@@ -1,10 +1,10 @@
-//! The agent window over a Browse page (docs/27 §4.5, R3): the ⌘E card and
+//! The agent window over a Browse page: the ⌘E card and
 //! the ⌘⇧E column, wired to a browser chat ([`super::browser_chat`]). The
 //! library draws every state (agentic-ui `browse/agent-card`,
 //! `browse/agent-column`, `browse/handoff`, and the driving line); this
 //! module decides which one shows and turns their intents into Baaz actions.
 //!
-//! - **The card** is the one chat (owner 2026-11-28): every way to ask —
+//! - **The card** is the one chat: every way to ask —
 //!   ⌘J, the ✦ button, the Field's Ask — opens it on the page on screen.
 //!   While its body is empty it offers the quick actions ("Sum it up",
 //!   "Draft a reply"); "Draft a reply" writes into the page's own box and
@@ -32,11 +32,10 @@ pub(crate) enum CardUi {
     Column,
 }
 
-/// The agent window's own state (task 4.5): where the card stands, its
+/// The agent window's own state: where the card stands, its
 /// "This page" chip and float window, the driving bar's input, and what
 /// each browser chat used and was handed off to. One field of the Browse
-/// view it floats over ([`crate::browser::BrowserView::agent_window`],
-/// task 4.5b).
+/// view it floats over ([`crate::browser::BrowserView::agent_window`]).
 pub(crate) struct AgentWindowState {
     /// Where the agent card stands: closed, floating, or docked.
     pub(crate) card_ui: CardUi,
@@ -58,7 +57,7 @@ pub(crate) struct AgentWindowState {
     /// Provider prompts a browser chat already accepted for its own
     /// browser tools (each once).
     pub(crate) auto_accepted: std::collections::HashSet<String>,
-    /// Which browser chat each tab has (owner 2026-11-29: one chat per
+    /// Which browser chat each tab has (one chat per
     /// tab). A tab the chat opened joins it; the card shows the chat of
     /// the tab in front; closing a chat's last tab ends the chat. Keyed by
     /// chat id ([`Harness::bind_chat_tab`], [`Harness::release_tab_chat`],
@@ -89,8 +88,7 @@ impl Default for AgentWindowState {
 /// The column's width, beside the page.
 pub(crate) const COLUMN_W: f32 = 400.0;
 
-/// The card's quick actions, offered while its body is empty (docs/27
-/// §4.5; the line's site actions until owner 2026-11-28).
+/// The card's quick actions, offered while its body is empty.
 pub(crate) const QUICK_ACTIONS: [(&str, &str); 2] = [("sum", "Sum it up"), ("draft", "Draft a reply")];
 
 /// [`QUICK_ACTIONS`] as the library's card takes them.
@@ -102,7 +100,7 @@ pub(crate) fn quick_actions() -> Vec<(gpui::SharedString, gpui::SharedString)> {
 /// — while "This page" stands — the page in front, so a follow-up after the
 /// person navigated still knows where they are.
 pub(crate) fn page_prompt(ask: &str, page: Option<(u64, &str, &str)>) -> String {
-    // Work where the person watches (owner 2026-11-29): the chat's tools act
+    // Work where the person watches: the chat's tools act
     // on the tab in front when they name none, links are followed by
     // clicking, and a tab it opens comes to the front. WebFetch and
     // WebSearch pages are never shown (seen live: Haiku reached for
@@ -175,8 +173,7 @@ pub(crate) fn agent_transcript(
                 let mut answer = String::new();
                 // Text written before the turn's last tool call is narration
                 // ("Let me read the page…"): it folds into the steps, and only
-                // what follows the last call is the answer (docs/27 §4.5:
-                // steps collapse above the answer).
+                // what follows the last call is the answer (steps collapse above the answer).
                 let last_tool = blocks.iter().rposition(|b| matches!(b, aui_protocol::Block::ToolCall { .. } | aui_protocol::Block::ToolGroup { .. }));
                 for (at, block) in blocks.iter().enumerate() {
                     if let (aui_protocol::Block::Text { text, .. }, Some(last_tool)) = (block, last_tool) {
@@ -316,7 +313,7 @@ impl Harness {
         }
     }
 
-    /// The one Ask (docs/82 8.2, owner 2026-11-28): ⌘J, ⌘E, the ✦ button
+    /// The one Ask: ⌘J, ⌘E, the ✦ button
     /// and the Field's Ask all open the card here, on the page shown, ready
     /// to type. "This page" stands again each time — unless no page is
     /// shown (a new tab), where the card asks with no page. A card already
@@ -390,7 +387,7 @@ impl Harness {
         self.send_tab_chat(ask, false, window, cx);
     }
 
-    /// One message to the chat of the tab in front (owner 2026-11-29: one
+    /// One message to the chat of the tab in front (one
     /// chat per tab), its first or a follow-up: `steer` steers a running
     /// turn, else it queues behind it. Every message names the page while
     /// "This page" stands, so a follow-up after the person navigated still
@@ -442,7 +439,7 @@ impl Harness {
     }
 
     /// A browser chat's own browser tools need no second ask from its
-    /// provider: Baaz's page gate (docs/27 §6.2, Settings › Browser ›
+    /// provider: Baaz's page gate (Settings › Browser ›
     /// Agents) already stops Send, Pay, Delete, Upload and sign-in, and any
     /// action under Ask. So the provider's prompt for `mcp__baaz__browser_*`
     /// is accepted here, once per prompt; every other tool (files, shell)
@@ -624,7 +621,7 @@ impl Harness {
     }
 }
 
-/// How long a done session keeps its tabs (docs/27 §4.3: "Done closes them
+/// How long a done session keeps its tabs ("Done closes them
 /// after 15 min unless you drag a tab up into your own list").
 pub(crate) const DONE_CLOSES_AFTER_MS: u64 = 15 * 60 * 1000;
 
@@ -659,7 +656,7 @@ pub(crate) fn done_sessions_due(
 
 impl Harness {
     /// Close the tabs of task folders done for [`DONE_CLOSES_AFTER_MS`]
-    /// (docs/27 §4.3). A tab the person dragged into their own list is
+    /// A tab the person dragged into their own list is
     /// theirs and stays; the tab on screen stays until they leave it. Runs
     /// on the Browse view's page reconcile, on every session event (which
     /// is where a session starts and stops working), and on the view's own
@@ -721,7 +718,7 @@ impl Harness {
     /// A browser chat navigating with no page yet (`browser_navigate` with
     /// no tab): the tab in front when it is the chat's (a new tab it was
     /// asked in), else a new tab of the person's in front, joining the chat
-    /// (owner 2026-11-29: the chat works where the person watches).
+    /// (the chat works where the person watches).
     pub(crate) fn open_browser_chat_tab(&mut self, session: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_tabs_loaded(cx);
         let shown = self.browser.read(cx).browse_centre_shown(cx).filter(|tab| self.chat_of_tab(*tab, cx).as_deref() == Some(session));

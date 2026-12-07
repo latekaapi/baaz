@@ -1,4 +1,4 @@
-//! Undo through the window (docs/82 6.4): the confirm dialog, the toast
+//! Undo through the window: the confirm dialog, the toast
 //! and its Undo, the session menu's "Undo last turn", and Changes'
 //! "Revert file". What can be undone and the git work are the session's
 //! ([`crate::session::undo`], [`crate::undo`]); here the window asks,
@@ -26,7 +26,7 @@ impl Harness {
     }
 
     /// Whether the session menu offers "Undo last turn": the open
-    /// session has a finished turn Undo can act on now (rule 13).
+    /// session has a finished turn Undo can act on now.
     pub(crate) fn undo_last_offered(&self, cx: &gpui::App) -> bool {
         self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).last_undoable_turn().is_some())
     }
@@ -65,7 +65,7 @@ impl Harness {
     }
 
     /// The confirm was dismissed (Cancel, Escape, the scrim): its ask is
-    /// dropped, and an agent waiting on it hears "declined" (docs/85 13.3).
+    /// dropped, and an agent waiting on it hears "declined".
     pub(crate) fn decline_undo_dialog(&mut self, target: Option<&str>, cx: &mut Context<Self>) {
         let Some((session_id, seq)) = target.and_then(parse_undo_target) else { return };
         if let Some(runtime) = self.undo_runtime(session_id, cx) {
@@ -112,7 +112,7 @@ impl Harness {
 
 impl Harness {
     #[cfg(feature = "probe")]
-    /// `undo-turn:last` (docs/82 6.4): the confirm for the open session's
+    /// `undo-turn:last`: the confirm for the open session's
     /// newest undoable turn, through the menu's own path. A capture takes
     /// no checkpoints and runs in the owner's repository, so there the
     /// confirm comes from fixture data (the newest agent turn that edited
@@ -130,7 +130,7 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `revert-file:<path>` (docs/82 6.4): the confirm for that changed
+    /// `revert-file:<path>`: the confirm for that changed
     /// file in All changes (back to `HEAD`), through the row's own path.
     /// In a capture the confirm comes from fixture data and cannot apply.
     /// `Err` with no session or project, or no such changed row.

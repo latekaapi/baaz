@@ -1,5 +1,4 @@
-//! Search finds sessions from anywhere and lands on the match (docs/90 8.5,
-//! F-045, F-074): ⌘K lists sessions by title and hands its query to the
+//! Search finds sessions from anywhere and lands on the match: ⌘K lists sessions by title and hands its query to the
 //! search palette; a search pick or a `session_search` citation's Open
 //! opens the session with its find bar seeded; only a session that cannot
 //! be opened shows its copy, as Markdown under its title.
@@ -42,7 +41,7 @@ fn the_command_palettes_search_row_opens_search_with_the_query(cx: &mut gpui::Te
     cleanup(&root, state);
 }
 
-/// F-045: a search pick of the session already open lands on the match in
+/// A search pick of the session already open lands on the match in
 /// place — the find bar seeded — and is never reopened (1.1).
 #[gpui::test]
 fn a_search_pick_of_the_open_session_seeds_its_find_bar(cx: &mut gpui::TestAppContext) {
@@ -58,7 +57,7 @@ fn a_search_pick_of_the_open_session_seeds_its_find_bar(cx: &mut gpui::TestAppCo
     cleanup(&root, state);
 }
 
-/// F-074: a citation's Open selects the found session and seeds its find
+/// A citation's Open selects the found session and seeds its find
 /// bar; a session Baaz cannot open shows its copy as Markdown under the
 /// session's title, never as a `$ <file>` output.
 #[gpui::test]
@@ -92,7 +91,7 @@ fn a_citations_open_selects_the_session_at_the_hit(cx: &mut gpui::TestAppContext
     cleanup(&root, state);
 }
 
-/// 8.11 (F-149, Gate 8 Q6): a search pick of a session far down the
+/// A search pick of a session far down the
 /// sidebar, opened while the list stands below its project (another
 /// project's session in view), shows its project head above its row — on
 /// the first frame and once the list settles. The activation re-lays the

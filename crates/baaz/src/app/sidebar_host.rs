@@ -1,4 +1,4 @@
-//! The root's half of the sidebar (task 4.7): what only the root knows,
+//! The root's half of the sidebar: what only the root knows,
 //! pushed into the column as [`SidebarFacts`]; the column's intents, mapped
 //! to the handlers that act on them; and the hover card the root seats
 //! beside the column.
@@ -227,7 +227,7 @@ impl Harness {
         let show = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.toggle_sidebar(cx));
         // One label in both states: a state-specific one is captured when the
         // tooltip arms and then reads wrong for a moment after the click flips
-        // the state (seen live 2026-10-13: "Show sidebar" over an open sidebar).
+        // the state (seen: "Show sidebar" over an open sidebar).
         let label = "Toggle sidebar  ⌘B";
         div()
             .id("hd-minimal-sidebar")
@@ -243,7 +243,7 @@ impl Harness {
             .into_any_element()
     }
 
-    /// Whose account the footer and `/status` name (docs/90 9.4): the open
+    /// Whose account the footer and `/status` name: the open
     /// session's provider, else the person's default.
     pub(crate) fn account_provider(&self, cx: &gpui::App) -> Option<ProviderId> {
         self.active
@@ -258,8 +258,7 @@ impl Harness {
     fn sidebar_account(&self, menu_open: bool, cx: &gpui::App) -> Account {
         // Every provider alike (owner, 2026-10-29: the footer read Muse's
         // sign-in as the app's): the account of the open session's
-        // provider, and with none open the person's default (docs/90 9.4,
-        // F-011) — when it is connected, else the first connected one in
+        // provider, and with none open the person's default — when it is connected, else the first connected one in
         // the one provider order. A billing-tier provider's plan label
         // comes from its tier probe.
         let tier_plan = || tier_plan_label(self.provider_model.read(cx).tier.as_ref()).unwrap_or_default();
@@ -406,12 +405,12 @@ impl Harness {
             .collect();
         let current = self.browser.read(cx).tabs.spaces.iter().position(|s| s.id == space).unwrap_or(0);
         let editing = self.browser.read(cx).browse_naming.clone().map(|target| BrowseEditing { target, draft: self.rename_input(cx).read(cx).value().to_string().into() });
-        // D4: the downloads button exists while downloads list; its dot
+        // The downloads button exists while downloads list; its dot
         // says one is running.
         let downloads = self.browser.read(cx).browse_downloads(cx);
         let downloads = (!downloads.is_empty())
             .then(|| downloads.iter().any(|(_, _, d)| d.state == aui_webview::DownloadStatus::Downloading));
-        // docs/82 8.4: what waits on the person and the session they left.
+        // what waits on the person and the session they left.
         let (needs_you, last_session) = self.browse_context(cx);
         BrowseModel {
             bookmarked: self.browser.read(cx).browse_centre_shown(cx)
@@ -532,18 +531,17 @@ impl Harness {
                     self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
                 }
             }
-            // The row's "N running" (docs/82 6.5): the session opens (as a
+            // The row's "N running": the session opens (as a
             // row click opens it) with the pane on its Tasks.
             SidebarIntent::RowAction(id, RowAction::Tasks) => {
                 self.open_session_tasks(id.to_string(), window, cx);
             }
-            // The row's "N pages" (docs/82 8.4): its Page, or Browse on its
+            // The row's "N pages": its Page, or Browse on its
             // task folder when it owns several.
             SidebarIntent::RowAction(id, RowAction::Pages) => {
                 self.open_session_pages(id.to_string(), window, cx);
             }
-            // A right-click on a row: the same menu at the pointer (docs/82
-            // 8.5), replacing whatever menu stood open.
+            // A right-click on a row: the same menu at the pointer, replacing whatever menu stood open.
             SidebarIntent::RowMenuAt(id, at) => self.open_row_menu_at(id.to_string(), Some(at), cx),
             SidebarIntent::MoveToProject(id, project) => {
                 self.move_session_to_project(&id, project.map(|p| p.to_string()), cx);
@@ -594,7 +592,7 @@ impl Harness {
                 match action {
                     AccountAction::Settings => self.open_settings(0, cx),
                     AccountAction::Providers => self.open_providers(cx),
-                    // docs/85 16.1: the meter's way to the whole page.
+                    // the meter's way to the whole page.
                     AccountAction::Usage => self.open_settings_page("usage", cx),
                     // The menu carries no sign-out row (each provider signs
                     // out on its card); the intent, if anything sends it,
@@ -752,7 +750,7 @@ impl Harness {
                 }
             }
             BrowseIntent::OpenTaskChat(session) => self.browse_task_folder_action(&session, TaskFolderAction::OpenChat, window, cx),
-            // The footer's context (docs/82 8.4): back to Sessions.
+            // The footer's context: back to Sessions.
             BrowseIntent::NeedsYou => self.back_to_needs_you(window, cx),
             BrowseIntent::LastSession(session) => self.back_to_session(session.to_string(), window, cx),
             // The column's own hover state (see `sidebar_intent`).
@@ -811,7 +809,7 @@ impl Harness {
     /// `no-hovered-row`, `no-trigger`, `no-sidebar-edge`, or the forced
     /// pin's own miss (`forced-not-laid-out`) and unknown rows under `unknown-row`,
     /// or `modal`: a dialog, a palette or a sheet is up, and a card for what
-    /// is under it never draws over it (docs/90 11.8, F-097).
+    /// is under it never draws over it.
     fn build_row_detail(&mut self, cx: &mut Context<Self>) -> (Option<AnyElement>, &'static str) {
         use crate::overlay_stack::LayerKind as K;
         let stack = &self.overlays.read(cx).stack;
@@ -876,7 +874,7 @@ impl Harness {
         // pending words live only there. A presentation-local overlay, never
         // a write to the list — the wire sync owns the entries.
         let mut entry = entry.clone();
-        // docs/90 6.9 (F-140): any live runtime, not only the open one — a
+        // Any live runtime, not only the open one — a
         // parked session's fold is as current, and a turn another session
         // started there (or one waiting on a question) is newer than the
         // byline its last settled turn left.

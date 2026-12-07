@@ -10,7 +10,7 @@ use super::*;
 /// How many parked session views the MRU keeps (folds keep an MRU of eight
 /// too, so a parked view's own fold never grows past it either). A session
 /// past the cap with work in hand keeps its runtime, not its view
-/// (docs/82 4.8).
+///
 pub(super) const SESSION_CACHE_LIMIT: usize = 8;
 
 /// What `new_session_in` does about the target project's draft.
@@ -97,7 +97,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // ⌘N over an open menu: it belongs to what is being left (F-385).
+        // ⌘N over an open menu: it belongs to what is being left.
         self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
         // B2a-H2b: like `resume_inner` — ⌘N, the rail's new cell, the
         // sidebar button and the provider picks switch out of Browse
@@ -154,7 +154,7 @@ impl Harness {
             return;
         }
         if self.open_state.take_claim_for(epoch) {
-            // A folder pick moves the draft into its project (docs/82 6.6).
+            // A folder pick moves the draft into its project.
             let project = self.open_state.folder_pick.take().or_else(|| self.current_project_id());
             self.new_session_open(project, window, cx, Some(epoch), agent);
         }
@@ -169,7 +169,7 @@ impl Harness {
         agent: Option<String>,
     ) {
         self.new_session_open_on(project, window, cx, switch, agent);
-        // docs/90 9.4: a provider aimed for this start (a draft's switch,
+        // A provider aimed for this start (a draft's switch,
         // Skills' "write one") served it; the next start opens on the
         // person's default again.
         self.provider_model.update(cx, |model, _| model.start_issued());
@@ -190,7 +190,7 @@ impl Harness {
             projects::write(&self.session_list.read(cx).projects);
             // Its first session shows where it lands: a click on an empty
             // project's label closes a group with nothing to fold, and the
-            // sessions started there stayed out of sight (docs/90 11.6). A
+            // sessions started there stayed out of sight. A
             // project with sessions keeps the disclosure the person gave it.
             let empty = !self.visible_sessions(cx).iter().any(|row| row.project.as_deref() == Some(id));
             if empty && self.open_group(id, cx) {
@@ -204,7 +204,7 @@ impl Harness {
         // A missing root is nowhere to start: fall back to the effective
         // current (a missing current is never current), or start nothing.
         let current = self.current_project(cx).map(|project| project.id.clone());
-        // In its own worktree or in the project root (docs/82 6.1): a pick
+        // In its own worktree or in the project root: a pick
         // made for this start, else the project's default.
         let worktree = self.take_worktree_plan(current.as_deref(), switch, cx);
         // A live draft in the target project is the session: reopen its view
@@ -218,7 +218,7 @@ impl Harness {
                     // draft in the project root when a worktree is wanted,
                     // and the reverse.
                     let wanted = self.new_provider_id(cx);
-                    // A parcel waiting for this new session (docs/82 8.2)
+                    // A parcel waiting for this new session
                     // rides only this reused draft: key it before the view
                     // lands, so `activate` hands it over here — and only
                     // here.
@@ -256,7 +256,7 @@ impl Harness {
                 .map(|project| project.root.to_string_lossy().into_owned());
             // A session with no project — on any provider — goes to the
             // default workspace, which is not a project, so it files as
-            // unfiled (docs/81 F C1).
+            // unfiled.
             self.ensure_provider_started(wanted, cx);
             // A worktree is made first, off the UI thread; the lane opens
             // in it once it exists (never for an unfiled session).
@@ -384,7 +384,7 @@ impl Harness {
                 Self::land_moving_draft(&view, moving, window, cx);
             }
             // The draft is already the centre's session, so nothing is
-            // activated: the page over it steps aside here (F-387).
+            // activated: the page over it steps aside here.
             self.exit_settings_for_navigation(cx);
             self.leave_skills(cx);
             self.arm_composer_focus(cx);
@@ -511,8 +511,7 @@ impl Harness {
         self.resume_inner(session_id, false, false, window, cx);
     }
 
-    /// Open `session_id` on `query`'s first match (docs/90 8.5, F-045,
-    /// F-074): a search palette pick and a `session_search` citation's
+    /// Open `session_id` on `query`'s first match: a search palette pick and a `session_search` citation's
     /// Open. The find bar is seeded with the query once the session lands
     /// ([`Self::activate`]); the session already open is seeded in place,
     /// never reopened (1.1: "does nothing" is a row click's, not a hit's).
@@ -529,7 +528,7 @@ impl Harness {
         self.resume(head, window, cx);
     }
 
-    /// A `session_search` citation's Open (docs/90 8.5, F-074): the found
+    /// A `session_search` citation's Open: the found
     /// session opens at the hit ([`Self::open_session_at`]). Only one that
     /// cannot be opened here — not listed, archived or hidden — shows its
     /// read-only copy, rendered as Markdown under its title.
@@ -605,7 +604,7 @@ impl Harness {
         if self.session_list.read(cx).kept_out(&session_id) {
             return;
         }
-        // As in `new_session_in` (F-385).
+        // As in `new_session_in`.
         self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
         // B2a-H2b: opening a session while in Browse switches to
         // Sessions first — the palettes, search, the rail, the `open:`
@@ -617,7 +616,7 @@ impl Harness {
         self.adopt_session_project(&session_id, cx);
         // Selecting a session returns from the Skills page (D54).
         self.leave_skills(cx);
-        // docs/90 11.8 (F-104): its open is already on its way — this
+        // Its open is already on its way — this
         // window's own (the second click of a double-click: a second open
         // would only supersede the first, at the cost of a CLI start), or
         // one a message started.
@@ -629,7 +628,7 @@ impl Harness {
         // switch's open lands stale (child shut down, nothing parked), and
         // this resume proceeds as a normal click on the current provider.
         // Clicking the very view the switch was replacing just stays there.
-        // Q4b: the same holds for a pending provider reopen (no replace
+        // The same holds for a pending provider reopen (no replace
         // marked): the epoch moves, the loading state drops with the
         // old view's pane restored, and clicking the still-active session
         // stays there without reopening it.
@@ -638,7 +637,7 @@ impl Harness {
         {
             return;
         }
-        // docs/90 1.1 (F-020, F-023): the session already in the centre —
+        // The session already in the centre —
         // a second click, a double-click, a reveal, a palette or Search
         // pick — is only re-selected: highlighted and focused again, never
         // reopened. Reopening it built a second lane for a live id (Codex:
@@ -881,7 +880,7 @@ impl Harness {
         // Scripted chrome's row (`--no-connect` / `--replay`): it opens
         // read-only, with no lane — which is what lets a capture drive
         // drafts and switching. A live reopen goes through
-        // `reopen_provider` for every provider (docs/70). Always the
+        // `reopen_provider` for every provider. Always the
         // provider whose scripted rows are local views
         // ([`provider::ProviderTrait::LocalScriptedDraft`]) — never the
         // new-session default, which read "Codex" or "Claude Code" on a
@@ -1102,7 +1101,7 @@ impl Harness {
     /// the Settings page exits for navigation (B11b): the destination owns
     /// the next route, and nothing is restored; the composer's focus is
     /// armed by this same swap below.
-    /// docs/90 1.1: the session in the centre picked again. Nothing about
+    /// The session in the centre picked again. Nothing about
     /// its lane, view or turn changes: settings and the Skills page step
     /// aside as on any pick, the row is highlighted (and revealed unless
     /// `quiet`), and the composer takes focus again.
@@ -1123,7 +1122,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Q4c: every landing invalidates any in-flight provider open. A
+        // Every landing invalidates any in-flight provider open. A
         // new-session or fork open (`open_on_provider`,
         // `open_forked_on_provider`) and a retry never set `pending_id`,
         // so `cancel_pending_switch` never sees them — only the landing
@@ -1161,7 +1160,7 @@ impl Harness {
         let project_name = self.project_name_for(&session_id, cx);
         view.update(cx, |view, _| view.set_project_name(project_name));
         self.sync_new_row(&view, cx);
-        // Y2b: a landed switch closes the replaced view in this same update,
+        // A landed switch closes the replaced view in this same update,
         // so no frame renders without a session. Otherwise park as usual.
         // Y2b2: only the current switch epoch may close what it replaced —
         // a view that lands after a cancel or a superseding switch parks
@@ -1204,14 +1203,14 @@ impl Harness {
         view.update(cx, |_, cx| cx.notify());
         self.overlays.update(cx, |o, cx| { o.close(crate::overlay_stack::LayerKind::PageMenu, cx); });
         self.active = Some(view.clone());
-        // docs/90 9.3: the session a relaunch comes back to.
+        // The session a relaunch comes back to.
         self.remember_last_session(&session_id, cx);
-        // Another session working in this folder: one warning (docs/82 6.2).
+        // Another session working in this folder: one warning.
         self.warn_if_folder_busy(&view, cx);
-        // docs/90 5.8: a reopen looks at the session's folder.
+        // A reopen looks at the session's folder.
         let opened = view.read(cx).rt(cx).session_id.clone();
         self.check_session_folder(&opened, cx);
-        // Reopening a session that stands at its end reads it (task 3.1);
+        // Reopening a session that stands at its end reads it;
         // one still loading reads on its `HistoryReady`.
         if view.read(cx).at_transcript_end() && !view.read(cx).rt(cx).history_loading() {
             let session_id = view.read(cx).rt(cx).session_id.clone();
@@ -1219,7 +1218,7 @@ impl Harness {
         }
         self.restore_kept_draft(&session_id, &view, window, cx);
         self.arm_composer_focus(cx);
-        // docs/90 8.5: a search pick that opened this session lands on its
+        // A search pick that opened this session lands on its
         // match: the find bar, seeded with the query.
         let seed = self.overlays.update(cx, |o, _| o.pending_find.take_if(|(id, _)| *id == session_id)).map(|(_, query)| query);
         if let Some(query) = seed {
@@ -1236,8 +1235,7 @@ impl Harness {
                 view.focus_composer(window, cx);
             });
         }
-        // What a page sent this session while its view was away (docs/82
-        // 8.2: a picked screenshot, notes, a hand-off) lands now — keyed by
+        // What a page sent this session while its view was away (a picked screenshot, notes, a hand-off) lands now — keyed by
         // its id, never by `self.active` — as a draft only, never sent. An
         // unrelated landing (or one while an async open is still in flight,
         // with no key yet) leaves it waiting; an early return in
@@ -1254,7 +1252,7 @@ impl Harness {
         // shell shows warms the Browser pane off the frame (once).
         self.sync_window_title(window, cx);
         self.maybe_idle_prewarm(cx);
-        // Z2: the pane belongs to the session now showing — restore it
+        // The pane belongs to the session now showing — restore it
         // without animating, so every activation path (click, resume,
         // reopen, provider reopen, launch restore) lands on the session's
         // own pane. A session with no stored state (and every brand-new
@@ -1268,7 +1266,7 @@ impl Harness {
     /// in the entity. Hidden, archived and replayed views are never cached.
     /// One subscription per live view ([`SessionRegistry::resubscribe`]):
     /// after a failed open, so a parked turn finishing behind the failure
-    /// view still reaches its row (docs/81 A F17), and when a browser chat
+    /// view still reaches its row, and when a browser chat
     /// is set.
     ///
     /// [`SessionRegistry::resubscribe`]: crate::app::registry::SessionRegistry::resubscribe
@@ -1297,7 +1295,7 @@ impl Harness {
             // the sends queued meanwhile), or one with a turn running or
             // the person's answer pending — loses only its view: its
             // runtime runs on, and shutting it would kill the child
-            // mid-turn (docs/81 A F1, docs/82 4.8). An idle one goes whole.
+            // mid-turn. An idle one goes whole.
             // A session with unsent words in its composer stays too.
             let mut drafts = self.registry.parked_with_words(cx);
             drafts.extend(self.open_state.drafts.values().cloned());
@@ -1312,7 +1310,7 @@ impl Harness {
 
     /// Take a parked session back out of the MRU, as a view: its own when
     /// the cap kept it, else a new one built over its runtime — the turn
-    /// it ran meanwhile already folded there (docs/82 4.8).
+    /// it ran meanwhile already folded there.
     pub(super) fn cache_take(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<SessionView>> {
         let (runtime, view) = self.registry.take(session_id)?;
         if let Some(view) = view {
@@ -1356,7 +1354,7 @@ impl Harness {
     }
 
     /// Store a pick as the one every new session starts with, in any
-    /// project, and persist (owner 2026-10-21: "Last pick, everywhere").
+    /// project, and persist ("Last pick, everywhere").
     /// It needs no session row, so a pick made while a provider draft is
     /// still opening counts too (it used to be dropped: the draft had no
     /// row to resolve a project from).

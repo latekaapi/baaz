@@ -1,4 +1,4 @@
-//! One enumerator per way a session leaves (rule 10): deleting forgets
+//! One enumerator per way a session leaves: deleting forgets
 //! everything Baaz keeps for it, on disk and live; archiving lets go of
 //! what only a running session needs and keeps what Undo and a reopen
 //! need; a provisional id's rename moves everything to the real id.

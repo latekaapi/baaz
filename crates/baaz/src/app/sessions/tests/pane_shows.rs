@@ -1,4 +1,4 @@
-//! The pane shows this session's things (docs/90 8.2, F-082, F-034): a view
+//! The pane shows this session's things: a view
 //! pushed on a screen (an image, a full output, an outside text copy) is
 //! held for the session it was pushed in, so another session never draws
 //! it; an agent's `pane_show` pops the pushed view on the screen it targets
@@ -26,7 +26,7 @@ fn drawn_on_files(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> O
     })
 }
 
-/// F-034: the poster pushed in one session showed in another's pane. A
+/// The poster pushed in one session showed in another's pane. A
 /// view pushed in session A is A's: B draws its own screen, A gets its view
 /// back, and deleting A drops it.
 #[gpui::test]
@@ -62,7 +62,7 @@ fn an_image_pushed_in_one_session_is_not_drawn_in_another(cx: &mut gpui::TestApp
     cleanup(&root, state);
 }
 
-/// F-082: "open brief.md" landed under a text view pushed on Files and
+/// "open brief.md" landed under a text view pushed on Files and
 /// still answered success. `pane_show` pops the pushed view, the preview
 /// is what draws, and the answer names it.
 #[gpui::test]
@@ -132,7 +132,7 @@ fn brief_with_risks_at_74() -> String {
     lines.join("\n") + "\n"
 }
 
-/// docs/90 8.3 (F-082 part 2): "open brief.md at Risks" opened the
+/// "open brief.md at Risks" opened the
 /// rendered file at its top. Opened at line 74, the block holding it is
 /// banded and scrolled to the top of the preview; a line no block holds
 /// opens the source instead, where the band works.
@@ -177,7 +177,7 @@ fn a_markdown_file_opened_at_a_line_shows_that_block(cx: &mut gpui::TestAppConte
     cleanup(&root, state);
 }
 
-/// docs/90 8.4 (F-037): an agent's `pane_show` of a file outside the
+/// An agent's `pane_show` of a file outside the
 /// project never hands it to the system opener. An image shows in the
 /// pane's image view, a small text file in its text view; anything else is
 /// refused with the reason.

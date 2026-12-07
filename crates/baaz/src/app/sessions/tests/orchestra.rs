@@ -1,4 +1,4 @@
-//! Orchestration's lead tools over the scripted provider (docs/85 14.2):
+//! Orchestration's lead tools over the scripted provider:
 //! a delegate opens its worker in the background and sends it the task, the
 //! status reads it back, a stop stops it, and every refusal carries its
 //! typed code. Git runs in temp repos only; no real CLI is reached.
@@ -40,12 +40,12 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
     assert_ne!(worker, lead, "the worker is a session of its own");
     let prompt = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|t| baaz_core::origin::words(t).starts_with("Write hello.txt")).expect("the worker got its task");
     assert!(prompt.contains("1. the tests pass") && prompt.contains("call the `report` tool"), "{prompt}");
-    // docs/90 5.4: the brief is the lead's words, framed as such.
+    // The brief is the lead's words, framed as such.
     assert!(prompt.starts_with("From your lead (the session that gave you this task") && prompt.contains(&format!("session {lead})")), "{prompt}");
 
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_status", serde_json::json!({})));
     let row = &out["result"]["tasks"][0];
-    // docs/90 5.5 (F-112): no output yet reads starting, never stalled.
+    // No output yet reads starting, never stalled.
     assert_eq!((row["status"].as_str(), row["session"].as_str()), (Some("starting"), Some(worker.as_str())), "{out}");
     assert!(row["now"].as_str().unwrap_or_default().contains("task_wait"), "{out}");
 
@@ -75,7 +75,7 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
     let out = reply(&pane_call(&baaz, vc, &helper, &root, "delegate", serde_json::json!({"task": "deeper", "provider": "codex", "role": "helper"})));
     assert!(error_text(&out).starts_with("[too_deep]"), "{out}");
 
-    // task_send reaches the worker as its lead's words (docs/90 5.3).
+    // task_send reaches the worker as its lead's words.
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": task, "text": "Also add a newline."})));
     assert_eq!(out["ok"], true, "{out}");
     vc.run_until_parked();
@@ -97,7 +97,7 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
     cleanup(&root, state);
 }
 
-/// docs/85 14.3: a writer works in a worktree of its own (a branch off the
+/// a writer works in a worktree of its own (a branch off the
 /// project, under Baaz's state dir), and a reviewer that follows it reads
 /// that worktree in Read-only, whatever the lead's mode.
 #[gpui::test]
@@ -139,7 +139,7 @@ fn a_writer_gets_its_own_worktree_and_its_reviewer_reads_it_read_only(cx: &mut g
     // A provider with no Read-only mode cannot review.
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "review", "provider": "acp", "role": "reviewer"})));
     assert!(error_text(&out).starts_with("[provider_unavailable]"), "{out}");
-    // A reviewer writes no file, so a scope for it is refused (Gate 14 live).
+    // A reviewer writes no file, so a scope for it is refused (live).
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "review into review.json", "provider": "codex", "role": "reviewer", "scope": ["review.json"]})));
     assert!(error_text(&out).starts_with("[bad_argument]") && error_text(&out).contains("its report"), "{out}");
     cleanup(&root, state);
@@ -170,7 +170,7 @@ pub(super) fn commit_in(folder: &str, file: &str, text: &str) {
     super::checkpoints::git(dir, &["-c", "user.name=w", "-c", "user.email=w@example.invalid", "commit", "-qm", file]);
 }
 
-/// docs/85 14.4–14.6 on the scripted provider: a false "done" is caught
+/// A false "done" from the scripted provider is caught
 /// and gets one fix-up; a report cannot amend the criteria; a three-step
 /// pipeline (write → review → import) runs its next steps without the lead
 /// and wakes the lead exactly once, at the end, per criterion; an
@@ -249,7 +249,7 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     let importer = worker_of(&baaz, vc, &import);
     let i = status_of(&import);
     commit_in(i.worktree.as_deref().expect("its own worktree"), "import.log", "14 imported\n");
-    // docs/90 5.5 (F-107): its row still spins (a released worker sends
+    // Its row still spins (a released worker sends
     // no turn end) until the release itself stops it.
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
@@ -263,9 +263,9 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     assert_eq!(wakes(&sent), 1, "the lead wakes once, when every task has settled");
     let wake = sent.lock().unwrap().iter().find(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).unwrap().0.clone();
     assert!(wake.contains("Write 15 questions") && wake.contains("15 questions written — not proven") && wake.contains("the tests pass — met"), "{wake}");
-    // docs/90 1.8 (F-092): the wake carried every result, so the ended
+    // The wake carried every result, so the ended
     // workers let go of their CLIs — none is live in the window any more.
-    // Their scripted turns never end: each is held its minute (F-354).
+    // Their scripted turns never end: each is held its minute.
     for _ in 0..62 {
         vc.executor().advance_clock(std::time::Duration::from_secs(1));
         vc.run_until_parked();
@@ -294,7 +294,7 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     cleanup(&root, state);
 }
 
-/// docs/90 5.3 (F-077, J5): the lead steers its own worker as its lead —
+/// The lead steers its own worker as its lead —
 /// never as a stranger session — while another session's message still
 /// reads as an agent's; `amend` replaces the task's criteria in its row,
 /// and Baaz's next check judges the revised ones.
@@ -367,7 +367,7 @@ fn a_lead_steers_and_amends_its_own_worker(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 5.7 (F-070, F-085): delegate and session_new take the effort the
+/// Delegate and session_new take the effort the
 /// person asked for and set it before the worker's first send; a reviewer's
 /// scope is the files it looks at, moved into its brief, and only a file it
 /// would have to write is refused.
@@ -418,7 +418,7 @@ fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAp
     cleanup(&root, state);
 }
 
-/// docs/90 5.5 (F-084, F-086 residue, P2-11): the person's Stop in a
+/// The person's Stop in a
 /// worker stops its task the way task_stop does — Stopped, its escalation
 /// card withdrawn from the lead and the worker, its parked approval gone
 /// (the worker's row and its lead's Workers row no longer read Needs you),
@@ -499,7 +499,7 @@ fn park_approval(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate:
     });
 }
 
-/// docs/85 14.1: a restart mid-task resumes. The worker's session is gone
+/// a restart mid-task resumes. The worker's session is gone
 /// from the window (as after a quit); the reconcile on open resumes it from
 /// the provider's own record in the background and tells it to continue;
 /// a pending start replays; the person's view never moves.
@@ -530,9 +530,9 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/85 14.7 through the window on a frozen clock: a quiet worker
+///  through the window on a frozen clock: a quiet worker
 /// mid-turn is nudged at 10 minutes and interrupted and nudged again 5
-/// later; once its turn has ended with no report, docs/90 2.7 prods it
+/// later; once its turn has ended with no report, prods it
 /// instead of waiting for "needs you".
 #[gpui::test]
 fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppContext) {
@@ -540,7 +540,7 @@ fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppCon
     let root = folder(&state.2, true);
     let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
-    // Mid-turn and quiet: the scripted turn holds (docs/90 2.7 prods a
+    // Mid-turn and quiet: the scripted turn holds (prods a
     // worker whose turn ended instead).
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "[hold 1200000] slow job", "provider": "codex"})));
     let task = out["result"]["task"].as_str().unwrap().to_owned();
@@ -562,7 +562,7 @@ fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppCon
     tick(vc, last + 15 * m);
     assert_eq!(nudges(&sent), 2, "interrupted and nudged again 5 later");
     // The interrupt ended the held turn and the resent nudge's turn ended
-    // too: from here the worker is idle with no report, so docs/90 2.7's
+    // too: from here the worker is idle with no report, so 2.7's
     // rule takes over (one prod, then its reply is its report) instead of
     // the quiet rules' Needs you, which is for a turn still in flight
     // (`core::stall_step`'s own test covers that rung).
@@ -573,7 +573,7 @@ fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppCon
     cleanup(&root, state);
 }
 
-/// docs/90 2.7 (F-079, D6) through the window: a worker whose turn ended
+///  through the window: a worker whose turn ended
 /// with no `report` is prodded at the next tick (not after ten quiet
 /// minutes); when it answers and stops again, a reviewer's last reply is
 /// its report and passes the same check, and a writer with no commit
@@ -661,7 +661,7 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     assert_eq!(b.verdict.as_ref().unwrap()["check"], "`true` exits 0", "the check ran: {:?}", b.verdict);
     assert_eq!(prods(&sent), 3);
 
-    // F-340: a reviewer whose turns failed never ran: the person is asked,
+    // A reviewer whose turns failed never ran: the person is asked,
     // with the reason, where an empty reply read "Passed".
     let failed = delegate(vc, serde_json::json!({"task": "Review it again", "provider": "codex", "role": "reviewer", "criteria": ["it is sound"]}));
     settle(vc);
@@ -674,7 +674,7 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     cleanup(&root, state);
 }
 
-/// docs/85 14.8 through the tool: two passed writers land into the lead's
+///  through the tool: two passed writers land into the lead's
 /// folder one at a time (worktrees saved to refs first, branches deleted
 /// after), a third that conflicts stops with its file named, and a task
 /// that has not passed is refused.
@@ -713,7 +713,7 @@ fn task_land_merges_passed_work_and_stops_at_a_conflict(cx: &mut gpui::TestAppCo
     assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "mine\n", "nothing was resolved");
     assert_eq!(status_of(&tasks[0]).status, baaz_core::tasks::Status::Landed);
     assert_eq!(status_of(&tasks[2]).status, baaz_core::tasks::Status::Passed);
-    // docs/90 5.10 (F-124): a landed worktree with nothing uncommitted
+    // A landed worktree with nothing uncommitted
     // leaves no preserved ref behind.
     assert!(steps[0]["saved_as"].is_null(), "a clean worktree is not saved to a ref: {out}");
     assert_eq!(super::checkpoints::git(&root, &["for-each-ref", "refs/baaz/preserved/"]), "", "no preserved ref is left");
@@ -722,7 +722,7 @@ fn task_land_merges_passed_work_and_stops_at_a_conflict(cx: &mut gpui::TestAppCo
     cleanup(&root, state);
 }
 
-/// docs/90 5.12 (F-129) through the tool: a passed writer that changed a
+///  through the tool: a passed writer that changed a
 /// file the person is editing stops with that file and the two choices to
 /// put to the person; `skip_paths` naming another file is refused; naming
 /// exactly that file lands the rest, leaves the person's file as it was and
@@ -873,7 +873,7 @@ fn session_new_runs_the_prompt_nested_under_its_opener_or_drafts_it(cx: &mut gpu
     assert_eq!(name.as_deref(), Some("Project summary"), "the title names its row");
     assert_eq!(nested_under.as_deref(), Some(lead.as_str()), "it nests under the session that opened it");
     let brief = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|s| s.contains("five bullets")).expect("the prompt was sent");
-    // F-145: an agent wrote it, so it is that session's message, not the person's.
+    // An agent wrote it, so it is that session's message, not the person's.
     let (origin, words) = baaz_core::origin::parse(&brief).expect("framed as the opener's");
     assert!(matches!(&origin, baaz_core::origin::Origin::Session { session: Some(from), .. } if *from == lead), "{origin:?}");
     assert_eq!(words, prompt);
@@ -952,7 +952,7 @@ fn pane_show_terminal_puts_the_terminal_in_the_right_pane(cx: &mut gpui::TestApp
     cleanup(&root, state);
 }
 
-/// docs/90 F-354: a worker reports while its turn still runs. It is let go
+///  a worker reports while its turn still runs. It is let go
 /// when that turn has ended, not cut off, so its chat keeps its closing words
 /// and no "Stopped".
 #[gpui::test]
@@ -985,7 +985,7 @@ fn a_worker_that_reported_finishes_its_turn(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// F-381: the Mac is kept awake while a worker is in a turn, not for as long
+/// The Mac is kept awake while a worker is in a turn, not for as long
 /// as a finished one is kept.
 #[gpui::test]
 fn a_waiting_worker_does_not_keep_the_mac_awake(cx: &mut gpui::TestAppContext) {
@@ -1007,7 +1007,7 @@ fn a_waiting_worker_does_not_keep_the_mac_awake(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 5.17 (F-135): the Workers block's ↗ on a finished worker — its
+/// The Workers block's ↗ on a finished worker — its
 /// runtime released — reopens it from its record and opens it beside the
 /// lead, instead of logging "not live" and doing nothing; the lead stays
 /// the open session.
@@ -1036,7 +1036,7 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
 
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_worker_beside(&worker, cx)));
     settle(vc);
-    // F-341: two
+    // Two
     // composers on screen, and only the one that opened a menu has it.
     vc.update(|_, cx| {
         let h = baaz.read(cx);
@@ -1059,7 +1059,7 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
         assert_eq!(harness.active.as_ref().unwrap().read(cx).rt(cx).session_id, lead, "the person stays on the lead");
     });
     assert!(live(vc), "its view is live again while it shows");
-    // F-393: the worker covers the screen it opened on. That screen's toggle
+    // The worker covers the screen it opened on. That screen's toggle
     // is not lit, and shows the screen instead of closing the pane.
     vc.update(|_, cx| {
         let kind = crate::layout::right_kind(crate::layout::Layout::get(cx));
@@ -1073,7 +1073,7 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 6.1 (F-090): `session_list` names sessions as the sidebar does —
+/// `session_list` names sessions as the sidebar does —
 /// a rename made by the person shows on the very next call — with the
 /// provider, the state and whether each is open; the caller is marked.
 #[gpui::test]
@@ -1108,7 +1108,7 @@ fn session_list_names_sessions_as_the_sidebar_does_and_a_rename_shows_next_call(
     cleanup(&root, state);
 }
 
-/// docs/90 6.2 (F-090): a message from another session marks the receiving
+/// A message from another session marks the receiving
 /// row ("Message from <session> · first line") until the person reads it or
 /// the session leaves the list; an identical repeat while the first still
 /// waits is refused, and a settled turn lets it through again.
@@ -1171,7 +1171,7 @@ fn a_message_between_sessions_marks_the_receivers_row_and_repeats_are_throttled(
     cleanup(&root, state);
 }
 
-/// docs/90 6.3 (F-091): "tell me when X finishes" on any provider —
+/// "tell me when X finishes" on any provider —
 /// session_watch with notify sends the watcher one notice from Baaz when the
 /// watched session's turn settles (and wakes it), nothing to the watched
 /// session, whose row says who asked; a closed session tells its watchers
@@ -1224,7 +1224,7 @@ fn session_watch_with_notify_tells_the_watcher_once_when_the_session_finishes(cx
     cleanup(&root, state);
 }
 
-/// docs/90 6.7 (F-136): a delegate whose brief is a file the lead wrote
+/// A delegate whose brief is a file the lead wrote
 /// sends the worker the file's words — quotes and backslashes intact — and
 /// task_send takes one too; one outside the folder or /tmp is refused.
 #[gpui::test]
@@ -1252,7 +1252,7 @@ fn a_delegate_takes_its_brief_from_a_file(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 11.9 (F-138): a long delegated-work summary stays inside the
+/// A long delegated-work summary stays inside the
 /// transcript column — the block over the composer stops at its share of the
 /// window and scrolls, instead of growing up over the session header.
 #[gpui::test]
@@ -1277,7 +1277,7 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
     assert!(f32::from(foot.size.height) > 200.0, "it uses its share: {foot:?}");
     assert!(band.top() <= foot.top() && f32::from(band.top()) > 100.0, "the header is clear of it: {band:?}");
     assert!(band.bottom() >= foot.bottom(), "the composer stands under it: {band:?} {foot:?}");
-    // F-308: the next message folds it to the block's one line.
+    // The next message folds it to the block's one line.
     vc.update(|_, cx| {
         let runtime = baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone();
         runtime.update(cx, |rt, cx| rt.submit_or_steer("what next?".to_owned(), cx));
@@ -1288,7 +1288,7 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
     cleanup(&root, state);
 }
 
-/// F-199: work whose check could not pass here waits on the person, and
+/// Work whose check could not pass here waits on the person, and
 /// comes in on their yes to Baaz's card — also in Full access — never on the
 /// agent's word.
 #[gpui::test]
@@ -1321,21 +1321,21 @@ fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppCo
     let out = land(vc, "deny");
     assert!(out["ok"] == false && out.to_string().contains("nothing was landed"), "{out}");
     assert!(!root.join("notes.txt").exists());
-    // The project's own check fails too (F-210): the yes covers it.
+    // The project's own check fails too: the yes covers it.
     std::fs::write(root.join("package.json"), r#"{"scripts":{"test":"exit 1"}}"#).unwrap();
     assert!(matches!(baaz_core::checks::detect(&root), baaz_core::checks::Check::Command(_)), "{:?}", baaz_core::checks::detect(&root));
     let out = land(vc, "once");
     assert!(out["result"]["steps"][0]["landed"].is_string() && out["result"]["steps"][0]["note"].is_string(), "{out}");
     assert!(root.join("notes.txt").exists());
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
-    // The lead's Workers block says so too (F-252).
+    // The lead's Workers block says so too.
     settle(vc);
     let states = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap().read(cx).workers.iter().map(|w| w.state).collect::<Vec<_>>());
     assert_eq!(states, [aui::transcript::WorkerState::Landed]);
     cleanup(&root, state);
 }
 
-/// F-340: the model word a person says, as the id the provider takes.
+/// The model word a person says, as the id the provider takes.
 #[test]
 fn a_spoken_model_name_is_the_providers_id() {
     let listed: Vec<(String, String)> = [("muse-wonder-1.0", "Muse Wonder 1.0"), ("muse-spark-1.3", "Muse Spark 1.3"), ("muse-spark-1.2", "Muse Spark 1.2")].map(|(id, name)| (id.into(), name.into())).to_vec();

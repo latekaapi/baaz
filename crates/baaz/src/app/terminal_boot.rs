@@ -22,7 +22,7 @@ impl TerminalService {
                 let _ = harness.update(cx, |harness, cx| harness.open_browser_for_agent(&session, cx));
             });
         });
-        // docs/85 13.1–13.4: the pane tools, answered on the UI thread
+        // The pane tools, answered on the UI thread
         // after the drain that queued them (same re-entrancy rule).
         let pane_harness = root.clone();
         self.set_pane_hook(move |cx: &mut App, call| {
@@ -31,7 +31,7 @@ impl TerminalService {
                 let _ = harness.update(cx, |harness, cx| harness.pane_tool_call(call, cx));
             });
         });
-        // docs/90 11.8, 12.1: a command through the terminal tools, judged
+        // , 12.1: a command through the terminal tools, judged
         // by the calling session's mode and what the person allowed it.
         let ask_harness = root.clone();
         self.set_ask_hook(move |cx: &mut App, ask| {
@@ -40,7 +40,7 @@ impl TerminalService {
                 let _ = harness.update(cx, |harness, cx| harness.terminal_ask(ask, cx));
             });
         });
-        // docs/90 2.4: session_read reads a session's live runtime too.
+        // Session_read reads a session's live runtime too.
         let turns_harness = root.clone();
         self.set_live_turns_hook(move |cx: &mut App, session: String, reply| {
             let harness = turns_harness.clone();
@@ -82,17 +82,16 @@ impl TerminalService {
         // long run never stalls a frame. Passes come every 15 ms only while
         // something waits (100 ms for a long command); otherwise the pump sleeps until a socket thread
         // queues a job (a 2 s fallback pass covers anything that slipped
-        // past the signal). It used to wake the UI thread 66 times a second
-        // forever (perf audit 2026-10-16).
+        // past the signal).
         let mut woken = self.take_wake();
         cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
             // The print the last pass drew from: a change made between passes
-            // (a turn's end settling its asks, docs/90 6.11) redraws on the
+            // (a turn's end settling its asks) redraws on the
             // next pass too, not only one a drain makes.
             let mut seen: Option<u64> = None;
             // Who waited on the person at a page then: a session that starts
-            // or stops waiting updates its row (F-173).
+            // or stops waiting updates its row.
             let mut waiting: Vec<String> = Vec::new();
             loop {
                 let pace = match this.update(cx, |this, _| this.terminal_service.pace()) {

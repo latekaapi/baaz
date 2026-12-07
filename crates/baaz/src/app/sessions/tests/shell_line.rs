@@ -1,8 +1,7 @@
-//! docs/90 10.4 (F-040): `!` runs a shell line on every provider. Baaz runs
+//! `!` runs a shell line on every provider. Baaz runs
 //! it in the session's folder, draws the `$` command card, and the person's
 //! next message — never a turn of its own — carries the command and its
-//! output in Claude Code's `<bash-input>` shape. Scripted provider only (rule
-//! 4); the line itself runs through `/bin/sh` in a scratch folder.
+//! output in Claude Code's `<bash-input>` shape. Scripted provider only; the line itself runs through `/bin/sh` in a scratch folder.
 
 use super::checkpoints::{cleanup, folder, session_on};
 use super::undo::{recording_factory, Sent};

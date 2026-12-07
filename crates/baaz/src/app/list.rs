@@ -44,8 +44,8 @@ impl Harness {
     }
 
     /// How many pages (tabs of its own) each session owns, in first-seen
-    /// order (docs/82 8.4): the rows' "N pages". A blank tab is no page
-    /// (owner 2026-11-28: after "Close page" the pane's fresh "No page yet"
+    /// order: the rows' "N pages". A blank tab is no page
+    /// (after "Close page" the pane's fresh "No page yet"
     /// tab kept "1 page" on the row); a session with only blank tabs is
     /// left out, and so is a session put away. Nothing until the tabs are
     /// loaded.
@@ -143,7 +143,7 @@ impl Harness {
     ///
     /// Hiding forty empty sessions one at a time rejoined the whole list,
     /// rewrote `sessions.json` and rebuilt the search index forty times over
-    /// (finding `support-7`); the visible result was identical and the work
+    /// ; the visible result was identical and the work
     /// was quadratic in the batch. The edit still runs per row, because that
     /// is what an override is; everything downstream of it runs once.
     pub(super) fn set_overrides(
@@ -162,7 +162,7 @@ impl Harness {
         self.settle_overrides(cx);
     }
 
-    /// docs/90 9.3: an override edit that archived or hid the session a
+    /// An override edit that archived or hid the session a
     /// relaunch would resume forgets it there.
     fn forget_last_session_if_put_away(&mut self, cx: &mut Context<Self>) {
         let Some(last) = crate::layout::Layout::get(cx).last_session.clone() else { return };
@@ -175,8 +175,7 @@ impl Harness {
     /// What every override edit costs once it is made: the rows rejoin, the
     /// store is written, and the search index is synced around the change.
     /// The snapshot is taken here and written off the UI thread, only the
-    /// rows that changed (perf audit 2026-10-16: it used to be 110 KB of
-    /// JSON per pin, rename or title); it replaces any queued pane-state
+    /// rows that changed. It replaces any queued pane-state
     /// snapshot, so stale state never lands over this edit, and the quit
     /// flush waits for it ([`crate::sessions::save`]).
     fn settle_overrides(&mut self, cx: &mut Context<Self>) {
@@ -259,7 +258,7 @@ impl Harness {
         self.rename_input(cx).update(cx, |state, cx| {
             state.set_placeholder("Name this session", window, cx);
             state.set_value(current, window, cx);
-            // Typing replaces the old name, as everywhere on the Mac (F-261).
+            // Typing replaces the old name, as everywhere on the Mac.
             state.select_all(window, cx);
         });
         let entry = Self::rename_entry(crate::overlay_stack::Layer::RenameSession(session_id));
@@ -285,7 +284,7 @@ impl Harness {
     /// Hide a batch of EMPTY sessions with a way back for eight seconds:
     /// one toast, one Undo that restores the whole batch — "Clear empty
     /// sessions" (everything it cleared). Hiding is not a person's concept
-    /// any more (docs/82 8.9: Hide folded into Archive, `/hide` archives);
+    /// any more (Hide folded into Archive, `/hide` archives);
     /// it stays for sessions with no turns because an empty draft is not a
     /// session the person holds either, so there is nothing to archive.
     pub(super) fn hide_batch(&mut self, ids: Vec<String>, title: String, detail: &str, cx: &mut Context<Self>) {
@@ -301,7 +300,7 @@ impl Harness {
         );
     }
 
-    /// The one enumerator for sessions leaving the list (rule 10): delete,
+    /// The one enumerator for sessions leaving the list: delete,
     /// archive and hide ("Clear empty") all come here, and so does a
     /// provider draft that never landed. Everything the window holds live
     /// for `sessions` goes: the parked views (dropping one hangs its child
@@ -428,7 +427,7 @@ impl Harness {
         }
     }
 
-    /// docs/90 5.16 (F-134): stop the jobs the agents of `sessions` started
+    /// Stop the jobs the agents of `sessions` started
     /// in the terminal (the tab owner map, 5.9), saying `why` in the log.
     pub(crate) fn stop_agent_jobs(&mut self, sessions: &[String], why: &str, cx: &mut Context<Self>) {
         let host = self.terminal_host(cx);
@@ -513,15 +512,15 @@ impl Harness {
     /// place, or the empty state when nothing remains.
     ///
     /// A member that runs in one of Baaz's worktrees has it archived too
-    /// (docs/82 6.2: work preserved, folder removed, branch kept); while any
+    /// (work preserved, folder removed, branch kept); while any
     /// such member has a turn running, nothing is archived and a toast says
     /// why; the same while a worker one of them started is at work. The ended tasks the archived sessions led let go of their
-    /// worktrees too (docs/90 5.6; branches kept).
+    /// worktrees too (5.6; branches kept).
     pub(crate) fn archive_session(&mut self, session_id: String, window: Option<&mut Window>, cx: &mut Context<Self>) {
         // The whole chain, head included: archiving names the head, the
         // expansion covers the members.
         let members = self.chain_members(&session_id, cx);
-        // A member in a worktree loses its folder (docs/82 6.2): never from
+        // A member in a worktree loses its folder: never from
         // under a running turn. The whole archive waits for it.
         let in_worktrees = self.worktree_members(&members, cx);
         if self.busy_worktree_member(&in_worktrees, cx).is_some() {
@@ -555,7 +554,7 @@ impl Harness {
             self.open_state.pending_id = None;
         }
         self.archive_worktrees(in_worktrees, cx);
-        // docs/90 5.6: a lead's ended tasks keep their worktrees until now.
+        // A lead's ended tasks keep their worktrees until now.
         self.archive_task_worktrees_of(members.clone(), cx);
         self.push_undo(
             UndoBatch::Archived(members),
@@ -595,7 +594,7 @@ impl Harness {
     /// arrived, so the store is not rewritten on every completion.
     ///
     /// `view` is the session that finished — often a parked one, never
-    /// assumed to be the open one (docs/81 A F3).
+    /// assumed to be the open one.
     pub(super) fn record_last_summary(&mut self, runtime: &Entity<SessionRuntime>, cx: &mut Context<Self>) {
         let (session_id, summary, ask) = (
             runtime.read(cx).session_id.clone(),
@@ -655,7 +654,7 @@ impl Harness {
         // The runtime applies its lane's events before the row syncs: when
         // it declined a re-delivered start for a turn it already saw
         // complete, the row declines it too instead of manufacturing a fresh
-        // `Working · now` (item 3). A session with no runtime keeps the
+        // `Working · now`. A session with no runtime keeps the
         // wire's word.
         let settled = started && self.registry.find_runtime(self.active.as_ref(), session_id, cx).is_some_and(|runtime| !runtime.read(cx).working());
         let started_running = started && !settled;
@@ -663,7 +662,7 @@ impl Harness {
         // a parked (or view-less) runtime's fold is as current as the
         // open one's, so its row re-reads it the same way (B3b).
         // What it waits for on a page is no card in its transcript, so the
-        // row reads it here (F-173).
+        // row reads it here.
         let on_page = self.terminal_service.page_tools.agent_activity(session_id).and_then(|work| work.asking);
         let on_page = on_page.map(|ask| if ask.approval { "Needs your OK on its page".to_owned() } else { ask.detail });
         let view_truth = self.registry.find_runtime(self.active.as_ref(), session_id, cx).map(|runtime| {
@@ -754,7 +753,7 @@ impl Harness {
         // The row as the sidebar last drew it: the override write below
         // rejoins from a row already changed here, so it sees no change
         // and leaves the drawn copy stale — the live row of a child lost
-        // twice stayed idle while a relaunch drew it `Failed` (gate 6).
+        // twice stayed idle while a relaunch drew it `Failed`.
         let before = self.session_list.update(cx, |list, _| {
             list.sessions.iter_mut().find(|entry| entry.id == session_id).map(|entry| {
                 let before = entry.clone();
@@ -763,7 +762,7 @@ impl Harness {
             })
         });
         // The turn's end is unread unless the person is reading this
-        // session at its end right now (task 3.1).
+        // session at its end right now.
         let unread = !self.reading_at_end(session_id, cx);
         let current = self.session_list.read(cx).overrides.get(session_id);
         let current_error = current.and_then(|m| m.last_error.clone());
@@ -790,7 +789,7 @@ impl Harness {
         crate::attention::person_is_here() && self.stands_at_end(session_id, cx)
     }
 
-    /// The person came back to Baaz (docs/90 F-364): the open session, when
+    /// The person came back to Baaz: the open session, when
     /// it stands at its end, is read now.
     pub(crate) fn read_on_return(&mut self, cx: &mut Context<Self>) {
         if let Some(session_id) = self.active_id(cx).filter(|id| self.stands_at_end(id, cx)) {
@@ -806,11 +805,11 @@ impl Harness {
     }
 
     /// The person read `session_id` to its end: its `DoneUnread` clears
-    /// (task 3.1), and so does another session's message mark (docs/90
+    /// , and so does another session's message mark (
     /// 6.2). A no-op for a row that is neither, so the store is not
     /// rewritten on every arrival at the end.
     pub(crate) fn mark_read(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        // docs/90 6.2: another session's message on its row is read too.
+        // Another session's message on its row is read too.
         self.session_list.update(cx, |list, cx| list.set_message_mark(session_id, None, cx));
         if self.session_list.read(cx).overrides.get(session_id).is_some_and(|m| m.unread) {
             self.set_override(session_id, |meta| meta.unread = false, cx);
@@ -906,8 +905,7 @@ impl Harness {
     }
 
     /// Stand a project's group open (its id leaves `closed_groups`): a
-    /// project just added, or one whose first session starts (docs/90 11.6,
-    /// F-038). `true` when it was closed; the caller regroups.
+    /// project just added, or one whose first session starts. `true` when it was closed; the caller regroups.
     pub(crate) fn open_group(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let closed = crate::layout::Layout::get(cx).closed_groups.iter().any(|g| g == id);
         if closed {
@@ -1015,7 +1013,7 @@ impl Harness {
     /// session" with its reply as the preview until this runs).
     ///
     /// `view` is the session whose transcript speaks — the emitter of the
-    /// event, which may be parked (docs/81 A F3).
+    /// event, which may be parked.
     pub(super) fn title_from_transcript(&mut self, runtime: &Entity<SessionRuntime>, cx: &mut Context<Self>) {
         let session_id = runtime.read(cx).session_id.clone();
         // A handoff destination keeps the chain title: no rename from the

@@ -1,4 +1,4 @@
-//! Goals over the scripted provider (docs/85 Stage 15): a message sets a
+//! Goals over the scripted provider: a message sets a
 //! goal, Baaz runs the project's check after each goal turn and sends the
 //! failing tail once, the ceiling pauses it with one progress note, the
 //! offer chip sets nothing by itself, a usage wait resumes by itself, and a
@@ -74,7 +74,7 @@ fn a_goal_from_the_message_runs_the_check_and_ends_met(cx: &mut gpui::TestAppCon
     cleanup(&root, state);
 }
 
-/// Gate 15 live: a provider that carries on by itself (Codex's native goal)
+///  live: a provider that carries on by itself (Codex's native goal)
 /// gets no failing-check message when it started its own next turn within
 /// the grace.
 #[gpui::test]
@@ -97,7 +97,7 @@ fn a_native_goal_that_carries_on_by_itself_gets_no_message(cx: &mut gpui::TestAp
     cleanup(&root, state);
 }
 
-/// Gate 15 live: an agent that will not move the failing check (it held to
+///  live: an agent that will not move the failing check (it held to
 /// an earlier "change only add()") is not sent the same failure forever:
 /// the third identical failure blocks the goal and asks the person.
 #[gpui::test]
@@ -123,7 +123,7 @@ fn the_same_failure_three_turns_running_blocks_the_goal(cx: &mut gpui::TestAppCo
     cleanup(&root, state);
 }
 
-/// docs/87 18.10: the agent's own "blocked" (Codex's `thread/goal/updated`)
+/// The agent's own "blocked" (Codex's `thread/goal/updated`)
 /// blocks a running goal at once, with nothing sent; "complete" changes
 /// nothing (Baaz's own check decides met); another session's status is
 /// not this goal's.
@@ -203,7 +203,7 @@ fn the_ceiling_pauses_the_goal_and_the_progress_note_is_replaced(cx: &mut gpui::
     cleanup(&root, state);
 }
 
-/// 15.1: a possible end only offers the chip; accepting sets the goal,
+/// A possible end only offers the chip; accepting sets the goal,
 /// and a typed `/goal clear` stops it.
 #[gpui::test]
 fn a_possible_goal_offers_a_chip_and_a_typed_goal_clears(cx: &mut gpui::TestAppContext) {
@@ -234,14 +234,14 @@ fn a_possible_goal_offers_a_chip_and_a_typed_goal_clears(cx: &mut gpui::TestAppC
     vc.run_until_parked();
     assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
     let seen: Vec<String> = sent.lock().unwrap().iter().map(|s| s.0.clone()).collect();
-    // Codex wakes its own goal turn (docs/90 2.11): no first words of Baaz's.
+    // Codex wakes its own goal turn: no first words of Baaz's.
     assert!(seen.iter().any(|s| s == "goal:the login test passes"), "{seen:#?}");
     assert!(!seen.iter().any(|s| s.starts_with("Work toward this goal")), "{seen:#?}");
     assert!(seen.iter().any(|s| s == "goal:clear"), "{seen:#?}");
     cleanup(&root, state);
 }
 
-/// 15.4: a usage limit makes the goal wait; the tick past the reset
+/// A usage limit makes the goal wait; the tick past the reset
 /// resumes it by itself.
 #[gpui::test]
 fn a_usage_limit_waits_and_resumes_by_itself(cx: &mut gpui::TestAppContext) {
@@ -262,17 +262,17 @@ fn a_usage_limit_waits_and_resumes_by_itself(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_tick(at, cx)));
     vc.run_until_parked();
     // Codex holds the goal: set again (which wakes its turn), no words of
-    // Baaz's to queue behind it (docs/90 3.10).
+    // Baaz's to queue behind it.
     let seen = sent_texts(&sent);
     assert!(seen.iter().any(|s| s == "goal:all 15 imported"), "resumed by itself: {seen:#?}");
     assert!(!seen.iter().any(|s| s.starts_with("Keep going")), "{seen:#?}");
     cleanup(&root, state);
 }
 
-/// 15.6: a goal the last run left running is carried on once, never with
+/// A goal the last run left running is carried on once, never with
 /// its first message, and only once: "Continue from where you stopped" on
 /// a provider Baaz carries the goal for (ACP); on one that holds the goal
-/// (Codex), its goal set again and no words (docs/90 3.10).
+/// (Codex), its goal set again and no words.
 #[gpui::test]
 fn a_relaunch_resends_a_running_goal_once(cx: &mut gpui::TestAppContext) {
     for (provider, native) in [(acp(), false), (ProviderId::Codex, true)] {
@@ -337,10 +337,10 @@ fn has_stopped_row(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestC
     })
 }
 
-/// docs/90 3.2 (F-035, F-076): Stop on the pill during the person's own
+/// Stop on the pill during the person's own
 /// turn ends the goal and nothing else — no interrupt, the provider's goal
 /// cleared, a row says so — and the person's next message (once) tells
-/// the agent it is over (F-078).
+/// the agent it is over.
 #[gpui::test]
 fn stop_on_the_pill_ends_the_goal_and_never_the_turn(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("goal-stop-codex");
@@ -372,7 +372,7 @@ fn stop_on_the_pill_ends_the_goal_and_never_the_turn(cx: &mut gpui::TestAppConte
     cleanup(&root, state);
 }
 
-/// docs/90 3.2, 12.8 on Claude Code, whose own goal loop Stop does end: with
+/// , 12.8 on Claude Code, whose own goal loop Stop does end: with
 /// the goal already held by the provider and the person's own message being
 /// answered, Stop ends the goal and that turn runs on.
 #[gpui::test]
@@ -402,7 +402,7 @@ fn stopping_a_claude_goal_never_stops_the_persons_own_turn(cx: &mut gpui::TestAp
     cleanup(&root, state);
 }
 
-/// docs/90 3.2 on Claude Code: the provider's `/goal` waits for the
+///  on Claude Code: the provider's `/goal` waits for the
 /// person's message, so a Stop during it drops the `/goal` (nothing to
 /// clear, no interrupt). A goal whose `/goal` turn runs — Claude's own
 /// goal loop, the goal itself — is stopped without a retract and cleared
@@ -451,7 +451,7 @@ fn finish_turn_with(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTest
     vc.run_until_parked();
 }
 
-/// docs/90 3.3 (F-035 part 2): on a provider whose goal Baaz carries
+/// On a provider whose goal Baaz carries
 /// (an ACP agent; Muse until 3.8), a turn that asks the person — a question card left open, or a
 /// prompt the provider holds — is never answered for them: the goal waits,
 /// nothing is sent. Their next message carries it on. A reply that merely
@@ -500,7 +500,7 @@ fn the_goal_loop_waits_for_the_person_and_never_answers_for_them(cx: &mut gpui::
     cleanup(&root, state);
 }
 
-/// docs/90 3.4 (F-063, F-066): a goal gets a check only when its condition
+/// A goal gets a check only when its condition
 /// names one, and the words sent as the goal are the condition as typed —
 /// on Codex (`SetGoal`) and on Claude Code (`/goal`). The folder's own test
 /// command is not attached to a goal that does not name it.
@@ -544,7 +544,7 @@ fn a_goal_is_checked_only_by_what_its_condition_names(cx: &mut gpui::TestAppCont
     cleanup(&root, state);
 }
 
-/// docs/90 3.5 (F-062): a goal whose condition names the project's tests
+/// A goal whose condition names the project's tests
 /// is judged by the test command found when judging, so a script the
 /// agent adds mid-goal is used; with none yet, a native (Codex) goal is
 /// not met by a turn's end, only by its own `complete`.
@@ -577,7 +577,7 @@ fn a_goal_is_judged_by_the_check_found_when_judging_or_the_providers_word(cx: &m
     vc.run_until_parked();
     finish_turn(&rt, vc, 1, "All pages tuned.");
     assert_eq!(goal_of(&rt, vc).state, GoalState::Running, "no turn end meets it, and the folder's check is not its judge");
-    // F-347: it says so inside the turn that did the work, which counts.
+    // It says so inside the turn that did the work, which counts.
     start_turn(&rt, vc, 2);
     let event = provider::ProviderEvent::GoalStatus { session_id: session.clone(), status: "complete".into() };
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.test_provider_event(event, cx)));
@@ -590,7 +590,7 @@ fn a_goal_is_judged_by_the_check_found_when_judging_or_the_providers_word(cx: &m
     cleanup(&root, state);
 }
 
-/// docs/90 3.5 on Claude Code: with no check, its own `goal_status`
+///  on Claude Code: with no check, its own `goal_status`
 /// record in the CLI's session file judges the goal (probed); no record at
 /// all means no signal, so the person does.
 #[gpui::test]
@@ -631,8 +631,8 @@ fn a_claude_goal_is_judged_by_its_own_goal_status(cx: &mut gpui::TestAppContext)
     cleanup(&root, state);
 }
 
-/// docs/90 3.5: a provider with no goal of its own and no evaluator to ask
-/// (an ACP agent: no side completions; rule 27 off a subscription) is
+/// A provider with no goal of its own and no evaluator to ask
+/// (an ACP agent: no side completions; off a subscription) is
 /// judged by the person: it works on, the pill says so, and its ceiling
 /// still stops it. (Muse holds its own goal since 3.8, so no registered
 /// provider reaches the evaluator today.)
@@ -659,7 +659,7 @@ fn a_goal_nothing_can_judge_works_on_until_the_person_stops_it(cx: &mut gpui::Te
     cleanup(&root, state);
 }
 
-/// docs/90 3.8 (F-065, "two goals"): Baaz drives Muse's own goal — set,
+/// Baaz drives Muse's own goal — set,
 /// paused, resumed, cleared through its goal verbs — and sends no words of
 /// its own toward it; Muse's own `complete` meets a goal with no check.
 #[gpui::test]
@@ -679,7 +679,7 @@ fn a_muse_goal_is_muses_own(cx: &mut gpui::TestAppContext) {
     let seen = sent_texts(&sent);
     let goal_lines: Vec<&String> = seen.iter().filter(|s| s.starts_with("goal")).collect();
     assert_eq!(goal_lines, vec!["goal:the glossary has 12 terms", "goal-paused:the glossary has 12 terms", "goal:the glossary has 12 terms"], "{seen:#?}");
-    // F-346: what was typed is the person's message, so the chat has words
+    // What was typed is the person's message, so the chat has words
     // and a name.
     assert_eq!(seen.iter().filter(|s| s.starts_with("the glossary has 12 terms")).count(), 1, "{seen:#?}");
     assert_eq!(vc.update(|_, cx| rt.read(cx).first_user_title()).as_deref(), Some("the glossary has 12 terms"));
@@ -692,7 +692,7 @@ fn a_muse_goal_is_muses_own(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 3.6 (F-062, rule 36): the pill's numbers move while one long
+/// The pill's numbers move while one long
 /// goal turn works — Codex's own token ticks, Muse's running total — and
 /// its time is counted from the start, at a frozen `now`.
 #[gpui::test]
@@ -822,7 +822,7 @@ fn a_resume_and_an_agent_completion_during_restore_keep_their_order(cx: &mut gpu
     restore_state(state);
 }
 
-/// docs/90 3.7 (F-065): a paused goal comes back with its session — the
+/// A paused goal comes back with its session — the
 /// runtime that opens over it (open, reopen, a cached view landing) loads
 /// the row — and `/goal resume` resumes it, never a new goal called
 /// "resume". `/goal` is in the `/` menu on every provider.
@@ -909,7 +909,7 @@ fn muse_goal_turn_frames(session: &str) -> (Vec<serde_json::Value>, serde_json::
     (frames[..end].to_vec(), frames[end].clone())
 }
 
-/// docs/90 3.9 (F-118): on Muse a goal set by the person's message is sent
+/// On Muse a goal set by the person's message is sent
 /// once — the message as its own turn, and Muse's goal set only once that
 /// turn has finished, so nothing waits queued behind Muse's goal turn.
 /// Pause is `goal/pause` and nothing else (no stop, no retract, no send)
@@ -988,7 +988,7 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
     assert_eq!(goal_lines(&sent).last().map(String::as_str), Some("goal:clear"));
     assert!(!goal_lines(&sent).iter().any(|s| s.starts_with("interrupt:")), "{:#?}", goal_lines(&sent));
     assert_eq!(submitted(&sent), 1);
-    // F-350: a Pause while the message's own turn runs. Muse never had the
+    // A Pause while the message's own turn runs. Muse never had the
     // goal, so no goal verb goes, but the work stops — the words stay — and a
     // Stop then leaves nothing to set.
     let before = goal_lines(&sent).len();
@@ -1005,7 +1005,7 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
     cleanup(&root, state);
 }
 
-/// docs/90 3.9: Muse's held goal waits for the check named in the
+/// Muse's held goal waits for the check named in the
 /// condition. Passing already, the goal is met without ever waking a goal
 /// turn (nothing to clear); failing, Muse's goal is set (no message of
 /// Baaz's: Muse works on by itself).
@@ -1052,7 +1052,7 @@ fn muse_usage(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContex
     vc.run_until_parked();
 }
 
-/// docs/90 3.10 (F-119): quit while a Muse goal's first message runs, and
+/// Quit while a Muse goal's first message runs, and
 /// relaunch. The held `goal/set` was stored with the goal row, so the
 /// reopened session sends it once — and no "Baaz restarted …" continue,
 /// which waited queued behind the turn Muse woke on its own resume. The
@@ -1084,7 +1084,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
         };
         assert_eq!(shown(&rt, vc), "37k");
         // Baaz quits inside the goal's first minute: no tick stored it, the
-        // change itself did, and the quit stores its time (docs/90 11.8).
+        // change itself did, and the quit stores its time.
         vc.run_until_parked();
         let id = session.clone();
         let row = crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::load(&opened.conn, &id).unwrap()).flatten().expect("stored");
@@ -1116,7 +1116,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
         assert!(!vc.update(|_, cx| reopened.read(cx).turn_running()), "a turn that ended while Baaz was closed is not drawn running");
         assert_eq!(shown(&reopened, vc), "37k", "the pill keeps what was spent before Muse's total is back (F-119: 0)");
         if muse_woke_a_turn {
-            // F-119: Muse's resume woke a turn of its own.
+            // Muse's resume woke a turn of its own.
             muse_turn(&reopened, vc, &session, "t-inbox", None);
         }
         vc.executor().advance_clock(std::time::Duration::from_secs(3));
@@ -1154,7 +1154,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// docs/90 12.9: the check a project's file declares is an agent's to
+/// The check a project's file declares is an agent's to
 /// write: the person's goal on "the tests pass" runs it only once they have
 /// agreed to it, and needs them when they say no; a command they name in the
 /// goal themselves runs at once.

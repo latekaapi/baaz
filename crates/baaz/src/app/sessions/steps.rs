@@ -112,7 +112,7 @@ impl Harness {
         // The wire an online script waits for is the open session's own lane:
         // a Claude Code or Codex session does not ride the shared Muse child,
         // so a Muse that is down or still signing in must not hold its script
-        // for ever ("never became ready", Stage 5).
+        // from running.
         let lane_up = match self.active.as_ref() {
             Some(view) => session_lane_up(view.read(cx).rt(cx).provider_kind().has(provider::ProviderTrait::SharedChild), self.providers.shared_ready()),
             None => self.providers.shared_ready(),
@@ -187,7 +187,7 @@ impl Harness {
                 // The step raises it on the field, so the query runs through
                 // the same subscription a keystroke does — calling
                 // `refresh_search` by hand here is how a dead subscription
-                // once passed every scripted check (docs/81 A F2).
+                // once passed every scripted check.
                 cx.emit(gpui_kit::base::input::InputEvent::Change);
             });
         }

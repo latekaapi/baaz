@@ -1,4 +1,4 @@
-//! Settings › Usage over a fixture ledger (docs/85 16.1): the page opens
+//! Settings › Usage over a fixture ledger: the page opens
 //! by model over 30 days, and a split or range picked on it gathers the
 //! table again from baaz.db's roll-up.
 
@@ -92,7 +92,7 @@ fn claude_max_lane<'a>(cx: &'a mut gpui::TestAppContext, name: &str) -> ClaudeMa
     (state, vc, baaz, view, id)
 }
 
-/// docs/90 9.10 (F-154): on a fresh state, a Claude Code turn on a Claude
+/// On a fresh state, a Claude Code turn on a Claude
 /// Max login (a subscription) is stored with its billing mode and reads
 /// "≈ $… at API prices" on Settings › Usage, never "billed".
 #[gpui::test]
@@ -122,7 +122,7 @@ fn a_fresh_claude_subscription_turn_reads_at_api_prices(cx: &mut gpui::TestAppCo
     restore_state(state);
 }
 
-/// docs/90 9.10 (F-155): `/status` in a Claude Code session names Claude's
+/// `/status` in a Claude Code session names Claude's
 /// own sign-in and plan, never Muse's plan or usage lines.
 #[gpui::test]
 fn status_in_a_claude_session_names_claudes_plan(cx: &mut gpui::TestAppContext) {
@@ -136,7 +136,7 @@ fn status_in_a_claude_session_names_claudes_plan(cx: &mut gpui::TestAppContext) 
     restore_state(state);
 }
 
-/// docs/90 9.10 (F-153): macOS refusing the launch's request — with an
+/// MacOS refusing the launch's request — with an
 /// error, as live on 2 Dec — stores Off, and the answer landing redraws
 /// Settings › Notifications, which then says "macOS notifications are off
 /// for Baaz" with Open System Settings.

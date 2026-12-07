@@ -1,4 +1,4 @@
-//! docs/90 8.9 (F-057): a download that ends in a session's Page is
+//! A download that ends in a session's Page is
 //! reported — a row over that session's composer (where it landed, or why
 //! nothing did) and, once, to its agent: the next page-tool result or the
 //! next message's notice. Scripted provider and a fake page only.

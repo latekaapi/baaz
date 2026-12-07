@@ -1,14 +1,9 @@
 //! The one shape every wire call in this app has: run the blocking request on
 //! the background executor, then come back to the entity with the result.
 //!
-//! Every provider request blocks — a Muse transport call, a provider
-//! adapter's `send` — so none of them may be issued from the UI thread. The pattern that follows from
-//! that — `background_spawn` the request, `cx.spawn` a foreground task, push
-//! it onto the entity's `tasks` so it dies with the entity, `await` the call
-//! and hand the result to `update` — used to be retyped at some forty sites
-//! across `app.rs` and `session.rs` (finding `app-core-14`). [`WireCall`] is
-//! that pattern, written once: a call site now says only **what the request
-//! is** and **what to do with its result**.
+//! [`WireCall`] runs requests on the background executor. The entity
+//! keeps the foreground task that awaits each result and applies it through
+//! `update` or `update_in`. Dropping the entity cancels the foreground task.
 //!
 //! ```ignore
 //! let client = self.client.clone()?;
@@ -26,14 +21,7 @@
 //!   completions that also need a [`Window`] — clearing a field, moving the
 //!   focus, opening a session.
 //!
-//! Nothing else changes: the closure that used to be the body of the `update`
-//! is the closure passed here, error handling included, and a completion that
-//! arrives after the entity is gone is still dropped rather than panicking.
-//!
-//! The sites this does **not** cover are the ones that are not a request:
-//! the event pump, the `--steps` loops, the timers behind the undo window,
-//! the retry backoff and the two tickers, and the fire-and-forget
-//! `account/loginCancel`.
+//! The completion closure handles both success and error on the UI thread.
 
 use std::cell::RefCell;
 use std::future::Future as _;
@@ -46,7 +34,7 @@ use gpui::{App, AppContext as _, BackgroundExecutor, Context, Global, Task, Wind
 use provider::{Ack, Command, ProviderError};
 
 /// One connected provider, shared with every background command task.
-/// [`provider::Provider::send`] is blocking, so the handle only ever travels onto the
+/// [`provider::ProviderConnection::send`] is blocking, so the handle only ever travels onto the
 /// background executor (see [`ProviderCall`]).
 ///
 /// The connection serializes ordinary commands. Interrupt and hang-up can
@@ -149,9 +137,8 @@ pub trait WireCall: Sized + 'static {
     }
 }
 
-/// Park `task` in `tasks`, first dropping the ones already finished once the
-/// list is long: nothing ever removed them, so a long-lived entity kept one
-/// finished task per wire call it ever made (perf audit 2026-10-16).
+/// Park `task` in `tasks` and prune completed tasks once the list reaches
+/// the threshold.
 ///
 /// Each parked task is polled at most once to completion with a no-op
 /// waker; nothing else awaits these tasks, so the waker it replaces is
@@ -168,17 +155,14 @@ fn park(tasks: &mut Vec<Task<()>>, task: Task<()>) {
 /// Issue a neutral [`Command`] on the background executor and come back
 /// through `update`, with the provider's [`Ack`] or refusal.
 ///
-/// This is [`WireCall`] with the request fixed: [`provider::Provider::send`] blocks
-/// like every wire call, so the command runs inside [`WireCall::wire_call`]
-/// — the UI thread issues the intent and never waits — and the capability
-/// gate runs there too, before any adapter code. A completion that arrives
-/// after the entity is gone is dropped rather than panicking, exactly as
-/// before.
+/// [`provider::ProviderConnection::send`] can block, so [`WireCall::wire_call`]
+/// runs it off the UI thread. The connection checks capabilities before
+/// dispatching the command to an adapter.
 ///
 /// Every provider-lane command a session sends goes through
 /// [`ProviderCall::provider_call`] (`SessionRuntime::provider_send`).
 pub trait ProviderCall: WireCall {
-    /// Run `command` through [`provider::Provider::send`] on the background executor
+    /// Run `command` through [`provider::ProviderConnection::send`] on the background executor
     /// and hand its result to `then` on the UI thread.
     fn provider_call<F>(
         &mut self,
@@ -276,8 +260,7 @@ mod tests {
                 probe.provider_call(
                     cx,
                     Arc::clone(&provider),
-                    // One the stand-in still refuses (it forks since docs/85
-                    // 16.3).
+                    // The scripted provider refuses compaction.
                     Command::CompactSession { request_id: "r-9".into(), session_id: "s".into(), through_turn: None, focus: None },
                     |probe, result, _| {
                         probe.seen = Some(match result {

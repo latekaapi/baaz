@@ -149,7 +149,7 @@ impl Harness {
         struct Facts {
             from: ProviderId,
             from_model: String,
-            /// docs/90 6.10 (F-141): the approval mode the destination
+            /// The approval mode the destination
             /// opens in — the source's, not that provider's last pick.
             mode: aui_protocol::PermissionMode,
             workspace: String,
@@ -276,7 +276,7 @@ impl Harness {
         let prefix = view.update(cx, |view, cx| view.handoff_snapshot_turns(cx));
         self.handoff_state.pending =
             Some(crate::handoff::PendingHandoff { source_session: source, epoch, prefix });
-        // Every destination opens the same way (docs/70): on its provider's
+        // Every destination opens the same way: on its provider's
         // lane, in the source's workspace — a shared child started first.
         crate::baaz_log!("handoff from {} opens its destination on {}", run.source_session, to.as_str());
         self.ensure_provider_started(to, cx);
@@ -344,7 +344,7 @@ impl Harness {
             let card_id = run.card_id.clone();
             source.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.replace_handoff_card(&card_id, card, cx)));
         }
-        // Z2: the handoff swaps session ids, so the pane state moves with
+        // The handoff swaps session ids, so the pane state moves with
         // it — the destination inherits what the source left, unless it
         // already holds its own. The destination activated (and restored
         // closed) before landing here, so restore again to show it.

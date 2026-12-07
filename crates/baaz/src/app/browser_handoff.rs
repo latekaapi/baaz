@@ -1,12 +1,11 @@
-//! Handoff from a browser chat to a project session (R3 board 3a/3b,
-//! docs/27 §6): "continue this in *Fix login*", or "send this to a new
+//! Handoff from a browser chat to a project session (R3 board 3a/3b): "continue this in *Fix login*", or "send this to a new
 //! session in harness".
 //!
 //! The chat stays usable; its tabs move to the target's task folder; the
 //! target gets the chat's context as an **unsent draft** in its composer
 //! (the chat's last answer and the pages it used), so nothing runs and no
 //! turn is spent until the person sends it. The person stays on the page: a
-//! toast says where it went, with Open (docs/82 8.2).
+//! toast says where it went, with Open.
 //!
 //! The same picker, centred over the window, asks "Add to which session?"
 //! for a screenshot, a page's notes, a quote or terminal output when no
@@ -54,8 +53,7 @@ pub(crate) enum PickerSeat {
     /// Under the agent card's header: the card's hand-off.
     Card,
     /// Centred over the window like the palette, on a scrim: "Add to which
-    /// session?" for what is bound for a composer no one can see (docs/82
-    /// 8.2), its footnote naming what goes.
+    /// session?" for what is bound for a composer no one can see, its footnote naming what goes.
     Attach(&'static str),
 }
 
@@ -139,8 +137,7 @@ impl crate::picker::PickerDelegate for HandoffDelegate {
                 .keyed(div().absolute().top(gpui::px(crate::overlay::SHADOW_PAD + 44.0)).right(gpui::px(crate::overlay::SHADOW_PAD + 62.0)))
                 .child(picker)
                 .into_any_element(),
-            // Centred, its top at 18 % of the window like the palette
-            // (docs/83 §7), on the scrim: a click there cancels — nothing
+            // Centred, its top at 18 % of the window like the palette, on the scrim: a click there cancels — nothing
             // is attached anywhere.
             PickerSeat::Attach(note) => {
                 let dismiss = frame.dismiss.clone();
@@ -306,7 +303,7 @@ impl Harness {
         Some(view.into_any_element())
     }
 
-    /// "Add to which session?" (docs/82 8.2): the hand-off picker's rows,
+    /// "Add to which session?": the hand-off picker's rows,
     /// centred over the window, holding `parcel` in its overlay entry until
     /// a pick delivers it ([`Self::attach_picked`]). Escape or a click away
     /// drops the entry and the parcel with it: nothing is attached. A

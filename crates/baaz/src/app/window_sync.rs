@@ -1,10 +1,5 @@
-//! The window's lifecycle off the frame (task 4.9, audit A F19).
-//!
-//! A per-frame hook used to run first in every `Harness::render`: the
-//! overlay windows, the focus restore, the window title, the boot gates, the
-//! resize settle, the sweeps — each polled per frame, so a quiet window (no
-//! frame) stalled them and every frame paid for all of them. Each now runs
-//! from what causes it:
+//! Window synchronization runs in response to changes, including when
+//! the window is idle and no frame is drawn.
 //!
 //! * **the settle** ([`Harness::settle`]) — the overlay stack's focus
 //!   restore and the palette's keyboard, the provider statuses, the scripted
@@ -204,7 +199,7 @@ impl Harness {
     /// here (one that moved the statuses notifies through the model).
     pub(crate) fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settle_lifecycle(window, cx) {
-            // A palette pick opened another session (docs/90 F-365): the
+            // A palette pick opened another session: the
             // palette's restore names what held the keyboard before it, the
             // composer of the session that just left the screen.
             self.overlays.update(cx, |overlays, _| overlays.stack.take_restore());
@@ -267,7 +262,7 @@ impl Harness {
         // A deterministic capture never takes keyboard focus: a focused
         // composer paints the textarea's blinking caret, which lands on a
         // different phase every run.
-        // Q4b: never re-focus the hidden session's composer while its
+        // Never re-focus the hidden session's composer while its
         // replacement loads — the click consumed the arm, and this drops
         // any arm raised mid-switch. The landing view arms its own focus
         // through `activate`.
@@ -332,7 +327,7 @@ impl Harness {
             return;
         };
         // The window still names a handle the frame did not draw: a closed
-        // terminal dock's, kept alive by its tab (docs/90 F-319). Its
+        // terminal dock's, kept alive by its tab. Its
         // element may mount in the next frame; if not, the root takes the
         // keyboard.
         Self::after_next_frame(window, cx, move |this, window, cx| {
@@ -356,11 +351,11 @@ impl Harness {
             // regained focus (a switch made in System Settings shows without
             // a restart).
             self.browser.update(cx, |browser, cx| browser.refresh_default_browser_cache(cx));
-            // macOS's notification switch for Baaz (docs/90 9.6): turned
+            // macOS's notification switch for Baaz: turned
             // on or off in System Settings, Settings › Notifications says
             // so on the way back.
             crate::attention::refresh_authorization();
-            // The keymap file (docs/82 8.8): an edit made outside Baaz —
+            // The keymap file: an edit made outside Baaz —
             // Settings › Shortcuts' "Open keymap" — installs on the way
             // back, and the Shortcuts rows show it. One stat per regain.
             if crate::keymap::changed_since_install() {
@@ -552,7 +547,7 @@ mod tests {
         (baaz, vc)
     }
 
-    /// Task 4.9, done-when: the title follows the session list's own event,
+    /// , done-when: the title follows the session list's own event,
     /// with no frame drawn for it. A project made current and announced by
     /// `SessionListEvent::Changed` alone renames the window; a listener
     /// subscribed after the root's sees, at the end of the same effect cycle
@@ -591,7 +586,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// Task 4.9, done-when: the overlay windows follow the overlay stack, not
+    /// , done-when: the overlay windows follow the overlay stack, not
     /// the frame. A Browse menu opened on the stack (its owner notified, not
     /// the root): the frame that draws the change does not open its window
     /// (render syncs nothing); the next frame's sync does, before that frame

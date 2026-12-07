@@ -1,4 +1,4 @@
-//! The new-session row (docs/82 6.6) through the window: the folder control
+//! The new-session row through the window: the folder control
 //! and the "Own worktree" toggle on an unsent draft and on nothing else;
 //! a folder pick moves the draft (text carried, project changed, the old
 //! lane hung up); "Choose a folder…" adopts the folder first; the toggle
@@ -212,7 +212,7 @@ fn a_local_draft_offers_no_worktree(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 F-363: a draft opened before an MCP server was added (or a skill
+///  a draft opened before an MCP server was added (or a skill
 /// switched) starts again when the person goes back to it, words and all;
 /// one whose facts still hold is handed back as it is.
 #[gpui::test]

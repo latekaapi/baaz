@@ -10,7 +10,7 @@ use super::*;
 // ones among them, for the B7 and speed S4 tests. Per thread, not per
 // process: every gpui test drives its app on its own thread, so a process
 // counter let a parallel test's boot rebuild land between one test's reset
-// and its assert (a flake seen at Gate 2, 16 Nov).
+// and its assertion.
 #[cfg(feature = "probe")]
 #[cfg(test)]
 thread_local! {
@@ -104,7 +104,7 @@ impl Harness {
             .filter(|entry| entry.side_marker && wanted(&entry.id))
             .map(|entry| entry.id.as_str())
             .collect();
-        // docs/90 9.1: an index entry with no row is searchable only when
+        // An index entry with no row is searchable only when
         // Baaz holds the session (a row Baaz does not hold is marked above).
         let rowed: std::collections::HashSet<&str> =
             self.session_list.read(cx).sessions.iter().filter(|entry| wanted(&entry.id)).map(|entry| entry.id.as_str()).collect();
@@ -121,7 +121,7 @@ impl Harness {
         for (session_id, entry) in indexed {
             // Title side sessions never reach the search palette: their
             // only transcript is the title prompt itself. Nor does a
-            // session Baaz does not hold (docs/90 9.1): Muse's index lists
+            // session Baaz does not hold: Muse's index lists
             // every client's sessions, and search covers what Baaz shows.
             if is_side(session_id) || (!rowed.contains(session_id.as_str()) && !self.session_list.read(cx).holds(session_id)) {
                 continue;
@@ -164,7 +164,7 @@ impl Harness {
         // ([`crate::provider_search`]) when the row is written. A session
         // both stores know (never expected) keeps its index row.
         // A scoped build looks its ids up; only a full build walks every
-        // record (docs/85 10.8).
+        // record.
         let provider_sessions = &self.session_list.read(cx).provider_sessions;
         let records: Vec<(&String, &_)> = match only {
             Some(ids) => ids.iter().filter_map(|id| provider_sessions.get_key_value(id)).collect(),
@@ -474,7 +474,7 @@ impl Harness {
     }
 
     /// The sidebar's sessions by id: one pass, for a draw that looks up
-    /// many hits (docs/85 10.8).
+    /// many hits.
     pub(crate) fn sessions_by_id<'a>(&self, cx: &'a gpui::App) -> std::collections::HashMap<&'a str, &'a crate::sidebar::SessionEntry> {
         self.session_list.read(cx).sessions.iter().map(|entry| (entry.id.as_str(), entry)).collect()
     }

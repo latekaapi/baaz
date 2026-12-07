@@ -1,10 +1,10 @@
-//! Pages and sessions, both ways (docs/82 8.3): a session's tab shown in
+//! Pages and sessions, both ways: a session's tab shown in
 //! Browse and brought back keeps its one page (no rebuild, no navigation);
 //! Keep this tab hands a session's tab to the person, loaded again with
 //! Browse's sign-ins; which sign-ins each page is built in, and clearing the
-//! sessions' (docs/90 12.7); Send page /
+//! sessions'; Send page /
 //! selection drafts the page's title, address and quoted selection; and
-//! every menu offers these rows only where they work (rule 13).
+//! every menu offers these rows only where they work.
 
 use super::*;
 use crate::browser::{Owner, TabId};
@@ -62,7 +62,7 @@ fn the_page_shows_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestA
         assert!(h.shown_page_offers(cx).collapse, "a session's page in Browse offers the way back");
         // A fresh state has no tab of the person's own, so entering Browse
         // built a blank one with the Field up; the shown page is the
-        // session's, and the Field must not stand over it (Gate 8).
+        // session's, and the Field must not stand over it.
         assert!(h.browser.read(cx).browse_address.is_none(), "no Field over the session's page");
         assert!(!h.field_overlay_wanted(cx), "and no Field float is wanted");
     });
@@ -129,7 +129,7 @@ fn keep_this_tab_hands_the_session_tab_to_the_person_and_loads_it_again(cx: &mut
     restore_state(state);
 }
 
-/// docs/90 12.7: every way a page is built, and whose sign-ins it gets. A
+/// Every way a page is built, and whose sign-ins it gets. A
 /// project session's are the sessions', in whatever space it opened; the
 /// person's tabs and a browser chat's keep Browse's, or their space's own.
 #[gpui::test]
@@ -347,7 +347,7 @@ fn a_focused_webkit_peek_handles_its_two_shortcuts(cx: &mut gpui::TestAppContext
     restore_state(state);
 }
 
-/// F-219: a click on the Page's address opens the field with the keyboard in
+/// A click on the Page's address opens the field with the keyboard in
 /// it, and what the window makes of that click leaves it there.
 #[gpui::test]
 fn a_click_on_the_address_keeps_the_keyboard_in_its_field(cx: &mut gpui::TestAppContext) {
@@ -369,7 +369,7 @@ fn a_click_on_the_address_keeps_the_keyboard_in_its_field(cx: &mut gpui::TestApp
     restore_state(state);
 }
 
-/// docs/90 12.7: "Open in Browse" is the address as the person's own tab,
+/// "Open in Browse" is the address as the person's own tab,
 /// loaded new with Browse's sign-ins; the session keeps its page.
 #[gpui::test]
 fn open_in_browse_loads_the_address_as_the_persons_tab(cx: &mut gpui::TestAppContext) {
@@ -404,7 +404,7 @@ fn open_in_browse_loads_the_address_as_the_persons_tab(cx: &mut gpui::TestAppCon
     restore_state(state);
 }
 
-/// docs/90 12.7: clearing the sessions' sign-ins asks, then closes their
+/// Clearing the sessions' sign-ins asks, then closes their
 /// pages and moves them on to an empty profile; Browse's page stays live.
 #[gpui::test]
 fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppContext) {
@@ -452,7 +452,7 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
     restore_state(state);
 }
 
-/// docs/90 12.7: the hand-over says whose sign-in it is on a session's page,
+/// The hand-over says whose sign-in it is on a session's page,
 /// and nothing for a browser chat or for another kind of ask.
 #[gpui::test]
 fn the_sign_in_hand_over_says_it_is_for_sessions(cx: &mut gpui::TestAppContext) {
@@ -507,7 +507,7 @@ fn send_page_and_selection_draft_the_page_into_the_composer_on_screen(cx: &mut g
     restore_state(state);
 }
 
-/// Rule 13: each menu offers a row only where it works — Send page on a
+/// Each menu offers a row only where it works — Send page on a
 /// page (never a blank tab), Keep this tab on a session's tab only, Back to
 /// the session's Page only for a project session's page in Browse (never a
 /// browser chat's), Send selection only with a selection; the Field lists
@@ -570,7 +570,7 @@ fn the_rows_show_only_where_they_work(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// F-173: a session whose agent waits for the person on its page reads as
+/// A session whose agent waits for the person on its page reads as
 /// needing them in the sidebar, in the agent's own words, until they answer.
 #[cfg(feature = "probe")]
 #[gpui::test]
@@ -600,7 +600,7 @@ fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestApp
     restore_state(state);
 }
 
-/// F-292: Stop on the hand-over did nothing, and the agent waited on.
+/// Stop on the hand-over did nothing, and the agent waited on.
 #[cfg(feature = "probe")]
 #[gpui::test]
 fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
@@ -622,7 +622,7 @@ fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// F-273: a session's old pages go to sleep past the limit and keep their
+/// A session's old pages go to sleep past the limit and keep their
 /// tabs; a page tool that names one wakes it, and the session's current page
 /// stays the current one.
 #[gpui::test]

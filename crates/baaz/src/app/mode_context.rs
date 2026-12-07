@@ -1,4 +1,4 @@
-//! Switching modes keeps your place (docs/82 8.4): in Browse the sidebar's
+//! Switching modes keeps your place: in Browse the sidebar's
 //! footer says what waits on the person ("Needs you" with its count) and
 //! names the session Sessions stood on; in Sessions a session that owns
 //! pages says "N pages" on its row and in its header, and the click opens
@@ -116,7 +116,7 @@ impl Harness {
         }
     }
 
-    /// Browse's footer facts (docs/82 8.4): how many sessions wait on the
+    /// Browse's footer facts: how many sessions wait on the
     /// person (the Sessions nav row's own count) and the session Sessions
     /// stood on — the open one (its chain head, as its row names it), else
     /// the newest listed one — with its row's state mark.
@@ -169,7 +169,7 @@ impl Harness {
         (tabs, browser.tabs.active_of(&owner, None))
     }
 
-    /// "N pages" on a row or in the header (docs/82 8.4): one page opens
+    /// "N pages" on a row or in the header: one page opens
     /// on the session's Page (Sessions, the session open, the pane on its
     /// Page on that tab); several open Browse on the session's own tab,
     /// where its task folder lists every page. False when it owns none.

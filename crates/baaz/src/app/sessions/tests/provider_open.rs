@@ -52,7 +52,7 @@ fn picking_a_non_muse_provider_opens_a_lane_and_starts_no_muse_session(
     restore_state(state);
 }
 
-/// docs/71 §3: a failed open is typed from the refusal's own hint, and
+/// A failed open is typed from the refusal's own hint, and
 /// the kind decides the extra action (Install for a missing CLI).
 #[gpui::test]
 fn a_missing_cli_fails_the_open_typed_not_installed(cx: &mut gpui::TestAppContext) {
@@ -201,8 +201,7 @@ fn a_new_provider_session_opens_on_the_click_and_sends_once_it_lands(cx: &mut gp
     restore_state(state);
 }
 
-/// An open that fails (a child that dies on its first breath, QA
-/// 2026-10-30 with the fake's `basic#die`) lands the typed failure view
+/// An open that fails (a child that dies on its first breath, with the fake's `basic#die`) lands the typed failure view
 /// a failed open gets — no draft under a red "did not start" banner, no
 /// send button stuck as a stop square. The send it captured rides Retry
 /// back into the new draft, and the next "New session" starts fresh.
@@ -502,7 +501,7 @@ fn new_session_in_routes_a_provider_pick_to_the_lane_offline(cx: &mut gpui::Test
     restore_state(state);
 }
 
-/// F-387: "New session" while the draft it would reuse is already the open
+/// "New session" while the draft it would reuse is already the open
 /// session leaves the page that covers it.
 #[gpui::test]
 fn new_session_leaves_the_page_over_its_draft(cx: &mut gpui::TestAppContext) {
@@ -535,7 +534,7 @@ fn new_session_leaves_the_page_over_its_draft(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// F-385: ⌘N, or opening another session, over an open menu closes it; left
+/// ⌘N, or opening another session, over an open menu closes it; left
 /// up, the next click only closed it and the composer lost the keyboard.
 #[gpui::test]
 fn opening_a_session_closes_an_open_menu(cx: &mut gpui::TestAppContext) {

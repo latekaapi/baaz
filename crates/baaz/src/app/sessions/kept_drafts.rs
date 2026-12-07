@@ -1,4 +1,4 @@
-//! Unsent words outlive the app (docs/90 F-207, F-238): what each session's
+//! Unsent words outlive the app: what each session's
 //! composer holds, and the messages waiting in its queue, are written a
 //! moment after typing stops and again at quit, and put back when the
 //! session opens.
@@ -14,7 +14,7 @@ use crate::session::{Draft, SessionView};
 /// How long after the last change the words are written.
 const SETTLE: Duration = Duration::from_millis(800);
 
-/// What the store was last told. Rule 10: `restored` holds views, not
+/// What the store was last told. `restored` holds views, not
 /// session ids, so nothing re-keys it; `new` is by session id, and one that
 /// is no draft any more leaves at the next write.
 #[derive(Default)]
@@ -57,7 +57,7 @@ impl Harness {
     }
 
     /// Put each session's unsent words on its row, and say what the prompt
-    /// histories must change. Rule 10: enumerated by `registry.live`, the
+    /// histories must change. enumerated by `registry.live`, the
     /// sessions with a view; one without a view has no composer, and is
     /// never left without one while it holds words
     /// ([`crate::app::registry::SessionRegistry::parked_with_words`]). A new

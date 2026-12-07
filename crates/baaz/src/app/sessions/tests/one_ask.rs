@@ -1,6 +1,5 @@
-//! One Ask, and nothing into a composer no one can see (docs/82 8.2): ✦,
-//! the Field's Ask and ⌘J open the agent card in place (the one chat, owner
-//! 2026-11-28) and start no session; a
+//! One Ask, and nothing into a composer no one can see: ✦,
+//! the Field's Ask and ⌘J open the agent card in place (the one chat) and start no session; a
 //! hand-off, a screenshot or notes from Browse go to the session the person
 //! picks — keyed by its id, never `active` — with a toast whose Open takes
 //! them there; a cancelled pick attaches nothing; with the composer on
@@ -217,7 +216,7 @@ fn a_hand_off_stays_on_the_page_and_its_toasts_open_takes_you_there(cx: &mut gpu
         let waiting: Vec<_> = h.browser.read(cx).parcels.iter().map(|p| p.target.clone()).collect();
         assert_eq!(waiting, vec![Some("s-2".to_owned())], "the draft waits for its own session");
         // Its page went with it, to load again with the sessions' sign-ins
-        // (docs/90 12.7).
+        //
         let browser = h.browser.read(cx);
         let moved = browser.tabs.active_of(&crate::browser::Owner::Session("s-2".into()), None).expect("the chat's tab is s-2's");
         assert!(!browser.states.contains_key(&moved), "the page in Browse's sign-ins is dropped");
@@ -323,7 +322,7 @@ fn with_the_composer_on_screen_a_screenshot_attaches_without_a_picker(cx: &mut g
     restore_state(state);
 }
 
-/// A maximised pane hides the composer (F-298): pinned notes bring the chat
+/// A maximised pane hides the composer: pinned notes bring the chat
 /// back; a screenshot, which may be one of several, keeps the pane and says
 /// in a toast where it went, whose Open shows the chat.
 #[gpui::test]

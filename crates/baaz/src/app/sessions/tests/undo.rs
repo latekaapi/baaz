@@ -1,4 +1,4 @@
-//! Undo through the window (docs/82 6.4): "Undo this turn" and "Revert
+//! Undo through the window: "Undo this turn" and "Revert
 //! file" go through the confirm, land as files put back with a toast whose
 //! Undo takes them back, leave a note under an undone turn, and tell the
 //! provider with the next message — on the wire text, never the bubble.
@@ -19,7 +19,7 @@ pub(super) fn recording_factory() -> (crate::providers::Registry, Sent) {
 
 /// [`recording_factory`], but every open after the first mints its own
 /// session id (`s-scripted-2`, …): a lead and its workers are distinct
-/// sessions (docs/85 Stage 14).
+/// sessions.
 pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::Registry, Sent) {
     use provider::ProviderAdapter as _;
     struct Recording {
@@ -34,7 +34,7 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             self.inner.connect(client)
         }
         fn capabilities(&self) -> provider::CapabilitySet {
-            // Stops (docs/90 3.2) and compactions (6.4) are recorded, so
+            // Stops and compactions (6.4) are recorded, so
             // the seam lets them through to `dispatch`.
             let inner = self.inner.capabilities();
             provider::CapabilitySet::new(std::array::from_fn(|i| {
@@ -45,7 +45,7 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             }))
         }
         fn dispatch(&self, command: provider::Command) -> Result<provider::Ack, provider::ProviderError> {
-            // A resume (docs/85 14.1's restart) echoes the session.
+            // A resume ('s restart) echoes the session.
             if let provider::Command::ResumeSession { session_id, workspace, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("resumed:{session_id}"), workspace.clone().unwrap_or_default()));
                 return Ok(provider::Ack::Session { session_id: session_id.clone(), title: None });
@@ -61,13 +61,13 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
                 }).collect();
                 self.sent.lock().expect("sent").push((text, "(steered)".into()));
             }
-            // A fork (docs/85 16.3) is recorded as `fork:<through turn>`,
+            // A fork is recorded as `fork:<through turn>`,
             // beside the folder it runs in (docs/87 18.9; empty: the
             // source's).
             if let provider::Command::ForkSession { through_turn, workspace, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("fork:{}", through_turn.as_deref().unwrap_or("")), workspace.clone().unwrap_or_default()));
             }
-            // A history page and a model pick (docs/90 10.8) are recorded as
+            // A history page and a model pick are recorded as
             // `page:<session>` and `model:<id>`.
             if let provider::Command::PageTranscript { session_id, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("page:{session_id}"), String::new()));
@@ -75,16 +75,16 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             if let provider::Command::SelectModel { model, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("model:{model}"), String::new()));
             }
-            // A provider's own shell line (docs/90 10.4) is recorded as
+            // A provider's own shell line is recorded as
             // `shell:<command>`.
             if let provider::Command::RunShell { command, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("shell:{command}"), String::new()));
             }
-            // A native goal (docs/85 15.1) is recorded as `goal:<words>`
+            // A native goal is recorded as `goal:<words>`
             // (`goal:clear` when cleared, `goal-paused:` when paused).
             // A test that records `refuse:goal-paused` first has a pause
             // refused, as Muse refuses one for a goal it does not hold
-            // (docs/90 3.10, F-119: `missing_goal`).
+            // (`missing_goal`).
             if let provider::Command::SetGoal { objective, paused, .. } = &command {
                 let tag = if *paused { "goal-paused" } else { "goal" };
                 let mut sent = self.sent.lock().expect("sent");
@@ -93,19 +93,19 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
                     return Err(provider::ProviderError::Rejected { reason: "missing_goal".into() });
                 }
             }
-            // A stop (docs/90 3.2) is recorded as `interrupt:<retract>`
+            // A stop is recorded as `interrupt:<retract>`
             // and taken; the turn ends when the test folds its end.
             if let provider::Command::InterruptTurn { retract, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("interrupt:{retract}"), String::new()));
                 return Ok(provider::Ack::Accepted);
             }
-            // A compaction (docs/90 6.4) is recorded as `compact:<focus>`
+            // A compaction is recorded as `compact:<focus>`
             // and taken (the scripted double offers none).
             if let provider::Command::CompactSession { focus, .. } = &command {
                 self.sent.lock().expect("sent").push((format!("compact:{}", focus.as_deref().unwrap_or("")), String::new()));
                 return Ok(provider::Ack::Accepted);
             }
-            // An effort on a submit (docs/90 5.7) is recorded first as
+            // An effort on a submit is recorded first as
             // `effort:<level>`.
             if let provider::Command::SubmitInput { effort: Some(effort), .. } = &command {
                 self.sent.lock().expect("sent").push((format!("effort:{effort}"), String::new()));
@@ -264,7 +264,7 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
     cleanup(&root, state);
 }
 
-/// Rule 13: no Undo while a turn runs in the session, nor on a turn
+/// No Undo while a turn runs in the session, nor on a turn
 /// without checkpoints (a folder outside git); asking anyway changes
 /// nothing.
 #[gpui::test]
@@ -381,7 +381,7 @@ fn revert_file_through_the_confirm_and_the_toasts_undo(cx: &mut gpui::TestAppCon
 }
 
 /// One pane tool call through the harness's hook, as the service hands it
-/// over (docs/85 13.3); the reply's channel.
+/// over; the reply's channel.
 pub(super) fn pane_call(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, session: &str, root: &std::path::Path, tool: &str, params: serde_json::Value) -> std::sync::mpsc::Receiver<String> {
     let (reply, rx) = std::sync::mpsc::channel();
     let call = crate::terminal::service::PaneCall { tool: tool.into(), session: session.into(), root: root.to_path_buf(), params, id: serde_json::json!(1), reply };
@@ -395,7 +395,7 @@ pub(super) fn reply(rx: &std::sync::mpsc::Receiver<String>) -> serde_json::Value
     serde_json::from_str(&text).expect("json")
 }
 
-/// docs/85 13.3: `changes_revert` goes through the person's confirm and
+/// `changes_revert` goes through the person's confirm and
 /// answers what happened — reverted (and the provider is told nothing more:
 /// the agent asked), declined (Cancel / Escape), or one turn's part only;
 /// it may ask while the agent's turn runs. `changes_comment` lands under the
@@ -468,7 +468,7 @@ fn the_agents_revert_waits_for_the_confirm_and_answers_what_happened(cx: &mut gp
     cleanup(&root, state);
 }
 
-/// docs/90 12.6 (A-11): an agent's commit takes what its turns changed —
+/// An agent's commit takes what its turns changed —
 /// a shell edit in a running turn too — and leaves what the person changed,
 /// for the session on screen and for one in the background; a file it
 /// committed and the person then edited is the person's. Files it names are
@@ -524,9 +524,9 @@ fn the_agents_commit_leaves_what_the_person_changed(cx: &mut gpui::TestAppContex
     cleanup(&root, state);
 }
 
-/// docs/85 13.4: `changes_commit` commits through the commit box's flow
+/// `changes_commit` commits through the commit box's flow
 /// in a temp repository; `push: true` raises Baaz's own approval (the
-/// session is not in Full access, rule 29) and pushes to a local bare
+/// session is not in Full access) and pushes to a local bare
 /// remote only on the person's yes; a dismissed approval pushes nothing.
 #[gpui::test]
 fn the_agents_commit_goes_through_the_box_and_its_push_waits_for_the_person(cx: &mut gpui::TestAppContext) {

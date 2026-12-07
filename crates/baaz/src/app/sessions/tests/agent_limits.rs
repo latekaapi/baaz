@@ -1,5 +1,4 @@
-//! docs/90 Stage 12: what an agent may start, wake and run without the
-//! person, at the window.
+//! Window tests for what an agent can start, wake or run without approval.
 
 use super::checkpoints::{cleanup, folder, session_with};
 use super::undo::{pane_call, recording_factory_numbered, reply};
@@ -8,7 +7,7 @@ use crate::terminal::service::{AskKind, Runs, TerminalAsk};
 
 type Typed = std::sync::mpsc::Receiver<Result<(), String>>;
 
-/// docs/90 12.1 (A-01): a worker's first terminal command in Auto waits on a
+/// A worker's first terminal command in Auto waits on a
 /// card of its own, which marks its row Needs you; once the person allows
 /// its lead's terminal, the worker's commands go through, its pushes do not.
 #[gpui::test]
@@ -52,7 +51,7 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
     cleanup(&root, state);
 }
 
-/// F-376: a lead is not put away from over a worker at work.
+/// A lead is not put away from over a worker at work.
 #[gpui::test]
 fn a_lead_is_not_archived_or_deleted_while_its_worker_works(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("archive-lead");
@@ -91,7 +90,7 @@ pub(super) fn set_mode(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext,
     vc.update(|_, cx| runtime.update(cx, |rt, _| rt.set_mode_for_test(mode)));
 }
 
-/// docs/90 12.3 (A-03): a session an agent opened — with `session_new` or as
+/// A session an agent opened — with `session_new` or as
 /// a worker, before this launch too — opens none of its own; one session
 /// opens at most five an hour, each said in words the agent can act on.
 #[gpui::test]
@@ -135,7 +134,7 @@ fn an_agent_opens_five_sessions_an_hour_and_they_open_none(cx: &mut gpui::TestAp
     cleanup(&root, state);
 }
 
-/// docs/90 12.3 (A-03): two sessions that answer each other, with new words
+/// Two sessions that answer each other, with new words
 /// each time and every turn settled, stop at ten each way; so do two that
 /// watch each other. What the person sends is never counted.
 #[gpui::test]
@@ -182,7 +181,7 @@ fn two_sessions_answering_each_other_stop(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 12.3 (A-03): an agent wakes by itself only a session of its own
+/// An agent wakes by itself only a session of its own
 /// project that may do no more than it may. Anything else waits on a card in
 /// the sending session — Deny sends nothing, Once sends this one, This
 /// session the later ones to that session in that mode — and never becomes
@@ -264,7 +263,7 @@ fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut 
     cleanup(&root, state);
 }
 
-/// docs/90 12.3: the budget a lead names is at most a goal's own ceiling.
+/// The budget a lead names is at most a goal's own ceiling.
 #[gpui::test]
 fn a_delegated_budget_stops_at_the_goal_ceiling(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("delegate-budget");
@@ -280,7 +279,7 @@ fn a_delegated_budget_stops_at_the_goal_ceiling(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 12.3: an hour is the last sixty minutes, and what did not happen
+/// An hour is the last sixty minutes, and what did not happen
 /// is not counted.
 #[test]
 fn an_hour_moves_with_the_clock() {
@@ -313,7 +312,7 @@ pub(super) fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, i
     vc.run_until_parked();
 }
 
-/// docs/90 12.9 (a): a check an agent supplies is asked about where it was
+/// A check an agent supplies is asked about where it was
 /// supplied, before any task is made — as a terminal command is, so a push in
 /// it has a push's card, an install is refused, and "This session" is one
 /// answer for both — and runs for that task without asking again. Full
@@ -390,7 +389,7 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
     cleanup(&root, state);
 }
 
-/// docs/90 12.9 (a), F-163: a check `.baaz/project.toml` declares where the
+/// A check `.baaz/project.toml` declares where the
 /// work is — the worker could have written it — is shown to the person once,
 /// in the lead, in any mode; unagreed it does not run and the task says why;
 /// agreed it runs unasked until it changes.
@@ -439,7 +438,7 @@ fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::T
     cleanup(&root, state);
 }
 
-/// docs/90 12.9 (b): a session an agent opened opens another in a turn the
+/// A session an agent opened opens another in a turn the
 /// person's own message started there, and in no other: not a wake, another
 /// session's message, a goal's turn, or one the provider started itself,
 /// whatever joins it later. The hour's limit counts them.

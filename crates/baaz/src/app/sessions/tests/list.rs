@@ -190,7 +190,7 @@ fn a_second_boot_install_keeps_every_row(cx: &mut gpui::TestAppContext) {
 }
 
 /// Signed out, nothing asks for a list, so the sidebar must not go on
-/// drawing loading bars for one (F-377).
+/// drawing loading bars for one.
 #[gpui::test]
 fn a_signed_out_account_settles_the_sidebar(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -545,7 +545,7 @@ fn a_provider_sessions_title_comes_from_its_own_provider(cx: &mut gpui::TestAppC
     restore_state(state);
 }
 
-/// P4: a Muse session's title takes the same one-shot path as the
+/// A Muse session's title takes the same one-shot path as the
 /// others — the completer is asked for Muse, and the side session it
 /// rides is recorded and hidden before anything is sent.
 #[gpui::test]
@@ -594,7 +594,7 @@ fn a_muse_sessions_title_rides_a_recorded_hidden_side_session(cx: &mut gpui::Tes
     restore_state(state);
 }
 
-/// docs/82 7.3: a merged read archives the PR's sessions only with
+/// a merged read archives the PR's sessions only with
 /// Settings › General's switch on, and once per PR — a session put back
 /// afterwards stays put on the next read. The book feeds the rows either
 /// way: the row on that folder and branch wears the PR, others do not.
@@ -745,7 +745,7 @@ fn listed(id: &str, root: &str, turns: u64) -> crate::list_cache::ListedRow {
     .expect("a list row")
 }
 
-/// docs/90 9.1 (F-004, F-087): Muse's own index says a session was made
+/// Muse's own index says a session was made
 /// by Baaz — every earlier install's sessions carry that — but only one
 /// Baaz holds (a record, or facts the person gave it here) is shown. A
 /// wiped state holds none, so its sidebar is empty; holding one later
@@ -791,7 +791,7 @@ fn a_listed_session_shows_only_when_baaz_holds_it(cx: &mut gpui::TestAppContext)
     restore_state(state);
 }
 
-/// docs/90 9.1: search covers the sessions Baaz shows — a held Muse
+/// Search covers the sessions Baaz shows — a held Muse
 /// session is found, one only Muse's index knows is not.
 #[gpui::test]
 fn search_finds_a_held_muse_session_and_not_an_unknown_one(cx: &mut gpui::TestAppContext) {
@@ -814,7 +814,7 @@ fn search_finds_a_held_muse_session_and_not_an_unknown_one(cx: &mut gpui::TestAp
     restore_state(state);
 }
 
-/// docs/90 9.1 (F-050): Add project suggests only folders the shown
+/// Add project suggests only folders the shown
 /// sessions ran in — never one seen only in Muse's index of every
 /// client's sessions, even when it exists on disk.
 #[gpui::test]
@@ -853,7 +853,7 @@ fn add_project_suggests_only_folders_of_shown_sessions(cx: &mut gpui::TestAppCon
     restore_state(state);
 }
 
-/// docs/90 9.1: a Muse session made in Baaz has its record when it opens,
+/// A Muse session made in Baaz has its record when it opens,
 /// before any reopen — so the rule that asks for one shows it.
 #[gpui::test]
 fn a_muse_session_made_here_is_recorded_at_creation(cx: &mut gpui::TestAppContext) {
@@ -914,7 +914,7 @@ done
     provider_muse::MuseHub::spawn_stand_in(script, Vec::new()).expect("the listing child spawns")
 }
 
-/// docs/90 9.8 (F-151): a wiped state — a fresh baaz.db — lists none of
+/// A wiped state — a fresh baaz.db — lists none of
 /// the Muse sessions it did not make, through the real `session/list`
 /// reply, though Muse's store (list and index) still holds every earlier
 /// install's sessions, made by Baaz. Only the one this state holds shows,

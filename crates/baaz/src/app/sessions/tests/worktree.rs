@@ -1,4 +1,4 @@
-//! A worktree per session (docs/82 6.1) through the window: a new session
+//! A worktree per session through the window: a new session
 //! with the project's default on opens its lane in a worktree (on a branch
 //! with the Settings prefix) and edits only there; `worktree:on` / `worktree:off` move an unsent draft in and
 //! out, and the worktree it leaves unused goes. Git runs in temp repos only;
@@ -309,7 +309,7 @@ fn row_of(state: &std::path::Path, id: &str) -> baaz_core::worktrees::Worktree {
         .expect("the session's worktree row")
 }
 
-/// THE ROUND TRIP THROUGH THE WINDOW (docs/82 6.2). Archiving a worktree
+/// THE ROUND TRIP THROUGH THE WINDOW. Archiving a worktree
 /// session archives its worktree — work preserved to the session's hidden
 /// ref, the snapshot on the row, the folder gone, the branch kept — and
 /// the toast's Undo (the unarchive path) brings the folder back with the
@@ -445,7 +445,7 @@ fn a_session_opened_where_another_is_working_is_warned_once(cx: &mut gpui::TestA
     assert_eq!(again, draft_id);
     assert_eq!(text, None, "shown once per session");
     // A session with turns that lands there is warned, with no worktree
-    // offered (it cannot move: rule 13).
+    // offered because the session cannot move.
     vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.resume_quiet(first_id.clone(), window, cx)));
     vc.run_until_parked();
     let (text, action, landed) = banner(&baaz, vc);
@@ -472,7 +472,7 @@ fn a_session_opened_where_another_is_working_is_warned_once(cx: &mut gpui::TestA
     cleanup(&root, state);
 }
 
-/// docs/90 11.9 (F-127): the shared-folder warning is a fact about now — it
+/// The shared-folder warning is a fact about now — it
 /// comes down when the other session stops working there.
 #[gpui::test]
 fn the_shared_folder_warning_goes_when_the_other_session_stops(cx: &mut gpui::TestAppContext) {
@@ -513,7 +513,7 @@ fn the_shared_folder_warning_goes_when_the_other_session_stops(cx: &mut gpui::Te
 }
 
 /// A worktree session reopened after a restart (`ResumeSession`) gets its
-/// worktree's variables, as its open did (docs/82 6.2, the 6.1 carry-over).
+/// worktree's variables, as its open did.
 #[gpui::test]
 fn a_reopened_worktree_session_resumes_with_its_variables(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -564,7 +564,7 @@ fn a_reopened_worktree_session_resumes_with_its_variables(cx: &mut gpui::TestApp
     restore_state(state);
 }
 
-/// Rule 13: "Move back to project folder" is offered only on a provider
+/// "Move back to project folder" is offered only on a provider
 /// that resumes a session in a folder the app names — not on the
 /// providers whose own store keeps the folder (here Codex) — and the step
 /// says so rather than doing nothing.
@@ -713,7 +713,7 @@ fn record_folder(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext,
     vc.update(|_, cx| baaz.read(cx).session_list.read(cx).provider_sessions.get(id).and_then(|record| record.workspace.clone()))
 }
 
-/// docs/90 5.8 (F-059): an agent merges its worktree's branch and removes
+/// An agent merges its worktree's branch and removes
 /// the worktree; the next turn's settle finds it landed: the session is
 /// marked landed and re-homed to the project root, the worktree's row is
 /// gone, and its banner says so.
@@ -752,7 +752,7 @@ fn a_session_whose_worktree_landed_and_went_is_rehomed_and_told(cx: &mut gpui::T
     cleanup(&root, state);
 }
 
-/// docs/90 5.10 (F-126): the first send after a session's folder is
+/// The first send after a session's folder is
 /// deleted — no reopen, no settled turn since — is held under the
 /// missing-folder banner (never a crash banner), the words go back to the
 /// composer, no turn starts, and the window marks the session missing.
@@ -785,7 +785,7 @@ fn the_first_send_after_the_folder_went_is_held(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 5.8 (F-093): a session whose folder was deleted (its branch not
+/// A session whose folder was deleted (its branch not
 /// landed) shows the quiet banner with Locate… at its reopen check, holds
 /// its sends (the words go back to the composer), and Locate re-homes it:
 /// its record names the chosen folder, the mark and the banner go.
@@ -828,7 +828,7 @@ fn a_session_whose_folder_went_holds_its_sends_until_located(cx: &mut gpui::Test
     cleanup(&root, state);
 }
 
-/// F-369, F-370: the project's own folder was moved. Locate… on one of its
+/// The project's own folder was moved. Locate… on one of its
 /// sessions moves the project too, so the pane reads the new place, and the
 /// words in the composer come back once.
 #[gpui::test]
@@ -871,7 +871,7 @@ fn locating_a_projects_own_folder_moves_the_project(cx: &mut gpui::TestAppContex
         assert_eq!(list.provider_sessions["s-other"].workspace.as_deref(), elsewhere.to_str(), "its other session with it");
         assert_eq!(harness.right_project(cx).map(|(root, _)| root), Some(elsewhere.clone()), "the pane reads the new place");
     });
-    // F-371: it goes again before anything was sent from the reopened view.
+    // It goes again before anything was sent from the reopened view.
     std::fs::rename(&elsewhere, &root).expect("moved back by hand");
     vc.update(|_, cx| {
         let view = baaz.read(cx).active.clone().expect("open");
@@ -882,7 +882,7 @@ fn locating_a_projects_own_folder_moves_the_project(cx: &mut gpui::TestAppContex
     cleanup(&root, state);
 }
 
-/// docs/90 5.15 (F-132): a session's own worktree gets its own
+/// A session's own worktree gets its own
 /// copy-on-write clone of the project's git-ignored dependency folders, as
 /// a task worktree does (5.11) — a real folder, not a link, whose writes
 /// stay there — and never build output.
@@ -913,7 +913,7 @@ fn a_session_worktree_gets_its_own_clone_of_the_projects_dependencies(cx: &mut g
     cleanup(&root, state);
 }
 
-/// docs/90 5.15 (F-132): the "Own worktree" toggle clicked while the draft
+/// The "Own worktree" toggle clicked while the draft
 /// is still opening is not refused: the move waits for the draft and is
 /// made when it lands.
 #[gpui::test]
@@ -988,7 +988,7 @@ fn group_alive(vc: &mut gpui::VisualTestContext, group: i32, wait_for_gone: bool
     }
 }
 
-/// docs/90 5.16 (F-134): a worktree session's terminal dock shows the tabs
+/// A worktree session's terminal dock shows the tabs
 /// its agent opened (they live under the worktree, not the project root);
 /// when its worktree is removed after landing, the jobs its agent started
 /// there are stopped, while the person's own job and another session's

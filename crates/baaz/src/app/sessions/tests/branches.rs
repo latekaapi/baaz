@@ -1,4 +1,4 @@
-//! Branch from here over the scripted provider (docs/85 16.3): a branch at
+//! Branch from here over the scripted provider: a branch at
 //! a user message forks through that message's answer, opens as its own
 //! session, nests under its source in the sidebar, counts under the
 //! message and is recorded in baaz.db.
@@ -46,7 +46,7 @@ fn a_branch_forks_through_the_answer_nests_and_counts(cx: &mut gpui::TestAppCont
     cleanup(&root, state);
 }
 
-/// docs/87 18.9: on Codex and on Claude Code, in a git folder, a branch at
+/// On Codex and on Claude Code, in a git folder, a branch at
 /// the first message runs in its own worktree cut at that turn's
 /// checkpoint: the fork names the worktree, the branch resumes there, and
 /// the worktree's files are the checkpoint's, not the folder's later ones.
@@ -60,7 +60,7 @@ fn a_claude_branch_opens_in_its_own_worktree_at_the_turns_checkpoint(cx: &mut gp
     branch_in_worktree(cx, ProviderId::ClaudeCode, "branch-wt-claude");
 }
 
-/// docs/90 10.8 (F-156): and on Muse, whose fork takes no folder — its
+/// And on Muse, whose fork takes no folder — its
 /// turns carry it (provider-muse `tests/modes.rs`).
 #[gpui::test]
 fn a_muse_branch_opens_in_its_own_worktree_at_the_turns_checkpoint(cx: &mut gpui::TestAppContext) {
@@ -113,7 +113,7 @@ fn branch_in_worktree(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     cleanup(&root, state);
 }
 
-/// docs/87 18.9: a folder that is not a git repository has no checkpoint
+/// A folder that is not a git repository has no checkpoint
 /// to cut at, so the branch shares the session's folder (no worktree).
 #[gpui::test]
 fn a_branch_in_a_folder_without_git_shares_it(cx: &mut gpui::TestAppContext) {
@@ -142,7 +142,7 @@ fn a_branch_in_a_folder_without_git_shares_it(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// docs/90 10.5 (F-061): on every provider a branch lands in its source's
+/// On every provider a branch lands in its source's
 /// project, named from the source (never from its next message), recorded
 /// under the id it opened as, with a first row naming where it branched;
 /// and the picker lists a message answered in two turns once.
@@ -216,7 +216,7 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
         (parked.read(cx).branch_counts.clone(), h.session_list.read(cx).branch_counts.get(&source).cloned())
     });
     assert_eq!(Some(marks.0), marks.1, "the source's own rows count it at once");
-    // docs/90 10.8: on its source's model and effort, its history drawn, and
+    // On its source's model and effort, its history drawn, and
     // no draft a later ⌘N would reuse.
     let seen = sent.lock().unwrap().clone();
     assert!(seen.iter().any(|s| s.0 == "model:picked-model"), "the source's model: {seen:?}");

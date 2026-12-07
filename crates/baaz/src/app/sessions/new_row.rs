@@ -1,4 +1,4 @@
-//! The new-session row (docs/82 6.6, docs/83 §5): on an unsent draft the
+//! The new-session row: on an unsent draft the
 //! composer's quiet row starts with the folder control (`project ▾`, the
 //! folder picker) and the "Own worktree" toggle. A session with turns
 //! shows neither: its folder can no longer change.
@@ -36,7 +36,7 @@ impl Harness {
 
     /// What the new-session row shows for `runtime`'s session, or `None`
     /// when it is not an unsent draft. The worktree toggle is offered where
-    /// it works (rule 13): a draft with a lane (every provider opens its
+    /// it works: a draft with a lane (every provider opens its
     /// session in the folder it is given; a local draft has no lane to
     /// move), in a project whose root is in a git repository.
     pub(super) fn new_row_for(&self, runtime: &Entity<SessionRuntime>, cx: &gpui::App) -> Option<NewRow> {
@@ -187,7 +187,7 @@ impl Harness {
 
     /// The "Own worktree" toggle on `runtime`'s draft: into a worktree of
     /// its project, or back to the project root; a draft still opening
-    /// moves once it lands (docs/90 5.15). A refusal says why.
+    /// moves once it lands. A refusal says why.
     pub(super) fn on_toggle_worktree(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
         let on = !Self::in_worktree(runtime.read(cx).workspace_path());
         if let Err(why) = self.move_draft_worktree_when_open(runtime, on, cx) {

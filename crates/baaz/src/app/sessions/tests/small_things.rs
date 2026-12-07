@@ -1,13 +1,13 @@
-//! docs/90 11.8: small things found at the gates, at the window.
+//! Small things found at the gates, at the window.
 
 use super::checkpoints::{cleanup, folder, session_with};
 use super::undo::{pane_call, recording_factory_numbered, reply};
 use super::*;
 
-/// F-144: `session_send` to a session in the sidebar that has not been
+/// `session_send` to a session in the sidebar that has not been
 /// opened since Baaz started opens it in the background — once, whoever
 /// else writes to it meanwhile — and delivers; nothing on screen changes.
-/// An archived one is refused. F-104: the second select of a session whose
+/// An archived one is refused. the second select of a session whose
 /// open is in flight opens nothing more.
 #[gpui::test]
 fn a_message_opens_the_session_it_is_for_and_a_second_select_opens_nothing(cx: &mut gpui::TestAppContext) {
@@ -35,7 +35,7 @@ fn a_message_opens_the_session_it_is_for_and_a_second_select_opens_nothing(cx: &
         let h = baaz.read(cx);
         assert_eq!(h.active.as_ref().expect("open").read(cx).rt(cx).session_id, lead, "the person's session stays in front");
     });
-    // F-104: its open is in flight: the second click does nothing.
+    // Its open is in flight: the second click does nothing.
     close(vc);
     let before = resumed();
     vc.update(|window, cx| {
@@ -57,7 +57,7 @@ fn a_message_opens_the_session_it_is_for_and_a_second_select_opens_nothing(cx: &
     cleanup(&root, state);
 }
 
-/// F-150: ⌘V of files copied in Finder attaches them as a drop would; their
+/// ⌘V of files copied in Finder attaches them as a drop would; their
 /// paths never land in the composer. Text still pastes as text.
 #[gpui::test]
 fn files_copied_in_finder_paste_as_attachments(cx: &mut gpui::TestAppContext) {
@@ -84,7 +84,7 @@ fn files_copied_in_finder_paste_as_attachments(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// F-097: a sidebar hover card closes when a dialog opens, and one whose
+/// A sidebar hover card closes when a dialog opens, and one whose
 /// delay runs out under the dialog is not drawn over it.
 #[gpui::test]
 fn a_hover_card_never_draws_over_a_dialog(cx: &mut gpui::TestAppContext) {
@@ -119,7 +119,7 @@ fn a_hover_card_never_draws_over_a_dialog(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// F-120 addendum: Run's command comes from a file an agent can write, so
+///  Addendum: Run's command comes from a file an agent can write, so
 /// one the person has not run here is shown first and only their press on
 /// that command runs it; one swapped under the confirm is shown again.
 #[gpui::test]
@@ -144,7 +144,7 @@ fn a_new_run_command_is_shown_before_it_runs(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
-/// F-163: a new worktree's `setup` comes from the same file, so one the
+/// A new worktree's `setup` comes from the same file, so one the
 /// person has not agreed to is shown first. Skip runs nothing; Run setup
 /// runs it and is remembered for the project's next worktree; a dialog
 /// already up is not replaced.

@@ -1,17 +1,11 @@
-//! Every live session the window holds, in one place (docs/82 1.6 and 4.8,
-//! audit A R1, B S-9).
+//! Shared access to the window's live sessions.
 //!
 //! A session is a [`SessionRuntime`] — the lane, the store, the turn state —
 //! and, while it is on screen or parked with its drawing kept, a
 //! [`SessionView`] over it. A session lives in one of three places: the
 //! centre ([`Harness::active`](super::Harness), a view, which stays a field
 //! because almost every handler reads it), the parked MRU behind it, or the
-//! browser chat in the Browse agent card. Before this module each place was a
-//! separate field and every question about "all of them" — find a session
-//! by id, is any turn running, shut every lane down, subscribe to every
-//! session — was answered by a hand-written loop that had to remember all
-//! three. Several forgot the browser chat or the parked views (docs/81 A
-//! F1, F5, F6, F7, F17).
+//! browser chat in the Browse agent card.
 //!
 //! The registry owns the parked list (each entry a runtime with its view,
 //! or with none once the view was evicted), the browser chat and the
@@ -23,7 +17,7 @@
 //! Views are drawing state and are cheap to build again over a runtime, so
 //! the parked cap limits views; a runtime goes only when it is idle
 //! ([`SessionRuntime::must_stay_alive`]). Eviction can never shut a turn
-//! down mid-flight (docs/81 A F1): the runtime keeps running with no view,
+//! down mid-flight: the runtime keeps running with no view,
 //! settles its row and lands its ledger row, and the next open builds a
 //! view over it.
 
@@ -55,9 +49,9 @@ pub(crate) struct SessionRegistry {
     /// One subscription per live runtime and one per live view; rebuilt by
     /// [`Self::resubscribe`].
     subscriptions: Vec<Subscription>,
-    /// docs/85 Stage 14: which live sessions are tasks' workers.
+    /// which live sessions are tasks' workers.
     pub(crate) orchestra: crate::orchestra::Orchestra,
-    /// What the store holds of the sessions' unsent words (docs/90 F-238).
+    /// What the store holds of the sessions' unsent words.
     pub(crate) kept_drafts: super::sessions::KeptDrafts,
 }
 
@@ -99,7 +93,7 @@ impl SessionRegistry {
 
     /// The parked sessions holding something unsent, in the composer or in
     /// the queue: closing
-    /// such a view to stay under the cap would lose it (F-207).
+    /// such a view to stay under the cap would lose it.
     pub(crate) fn parked_with_words(&self, cx: &App) -> HashSet<String> {
         let holds = |view: &Entity<SessionView>| !view.read(cx).draft_content_empty(cx) || view.read(cx).rt(cx).holds_messages();
         self.parked.iter().filter(|parked| parked.view.as_ref().is_some_and(holds)).map(|parked| parked.id.clone()).collect()
@@ -121,7 +115,7 @@ impl SessionRegistry {
     }
 
     /// Move the parked slot of a provisional id onto the id its child
-    /// minted (docs/81 A F4).
+    /// minted.
     pub(crate) fn rekey(&mut self, old: &str, new: &str) {
         for parked in &mut self.parked {
             if parked.id == old {
@@ -136,7 +130,7 @@ impl SessionRegistry {
     /// without a view. Past the cap, a session with work in hand
     /// ([`SessionRuntime::must_stay_alive`]: a turn running, an approval or
     /// question waiting, a start on the wire) loses only its view — its
-    /// runtime runs on — and an idle one goes whole (docs/81 A F1). Returns
+    /// runtime runs on — and an idle one goes whole. Returns
     /// the runtimes that went.
     pub(crate) fn evict_idle(
         &mut self,
@@ -263,7 +257,7 @@ impl SessionRegistry {
     /// One subscription per live runtime and one per live view, `active`
     /// first; the old ones drop, so a session that left is never heard and
     /// none is heard twice. A runtime with no view is heard all the same:
-    /// its turn settles its row (docs/81 A F1).
+    /// its turn settles its row.
     pub(crate) fn resubscribe(&mut self, active: Option<&Entity<SessionView>>, cx: &mut Context<Harness>) {
         self.subscriptions.clear();
         for runtime in self.runtimes(active, cx) {

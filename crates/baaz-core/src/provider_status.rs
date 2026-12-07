@@ -103,8 +103,7 @@ pub enum Auth {
 
 impl Auth {
     /// A login that bills by API key (`api-key`, `apiKey`, or a reported key
-    /// source), as opposed to a subscription (docs/85 10.6). Unknown reads
-    /// as no.
+    /// source). Unknown authentication returns false.
     pub fn bills_by_key(&self) -> bool {
         match self {
             Auth::SignedIn { method, source, .. } => {
@@ -118,8 +117,8 @@ impl Auth {
         }
     }
 
-    /// How this login pays for turns (docs/85 11.6), from what it said of
-    /// itself: Claude Code's `auth status` and Codex's `account/read` both
+    /// How this login pays for turns, based on its reported authentication.
+    /// Claude Code's `auth status` and Codex's `account/read` both
     /// land here. Anything but a sign-in is unknown.
     pub fn billing_mode(&self) -> provider::BillingMode {
         match self {
@@ -1210,9 +1209,8 @@ fn probe_provider(
                 }
             }
         }
-        // A provider with no sign-in probe of its own (an ACP agent signs
-        // in on its own terms, docs/82 5.7): installed, sign-in not
-        // verified — never Signed out.
+        // An ACP agent handles its own sign-in. Without a probe, the
+        // status reports an installation with unverified sign-in.
         _ => status.auth = Auth::Unverified,
     }
     status.checked_at = Some(crate::clock::unix_secs() as i64);
@@ -1535,7 +1533,7 @@ pub fn live_version(id: ProviderId) -> Option<String> {
     }
 }
 
-/// One provider's live auth: what the billing rule reads (docs/85 11.6).
+/// The provider authentication status used to determine billing.
 pub fn live_auth(id: ProviderId) -> Auth {
     live_service().service.status(id).auth
 }
@@ -2091,7 +2089,7 @@ pub fn boot() {
 mod tests {
     use super::*;
 
-    /// docs/85 10.6: which logins bill by API key.
+    /// Key-based billing recognizes the reported method or key source.
     #[test]
     fn an_api_key_login_bills_by_key() {
         let signed = |method: Option<&str>, source: Option<&str>| Auth::SignedIn {

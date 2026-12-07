@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Q4: while a provider reopen is pending, `pending_switch_dest` names
+/// While a provider reopen is pending, `pending_switch_dest` names
 /// the destination — the exact value `render_centre` branches on for
 /// the loading centre. Q4c: the right pane stays neutral at the click
 /// — it describes neither session until the open lands — keeping its
@@ -126,7 +126,7 @@ fn q4_pending_provider_switch_hides_the_previous_transcript(cx: &mut gpui::TestA
     restore_state(state);
 }
 
-/// Q4c (c): while a provider reopen is pending the pane is neutral —
+/// While a provider reopen is pending the pane is neutral —
 /// asserted at the `save_right_for_active` decision site (a toggle
 /// changes neither session's stored [`RightState`](crate::sessions::RightState)),
 /// and at the render site (one frame creates no webview for the
@@ -297,7 +297,7 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
     restore_state(state);
 }
 
-/// Q4b (b): clicking the still-active session while its replacement
+/// Clicking the still-active session while its replacement
 /// loads cancels the pending switch — the epoch moves, the loading
 /// state drops — and never reopens it. Asserted at the `resume_inner`
 /// decision site (exactly one `ResumeSession` ever dispatches, for the
@@ -408,7 +408,7 @@ fn q4b_clicking_the_active_session_cancels_without_reopening(cx: &mut gpui::Test
     restore_state(state);
 }
 
-/// Q4b (c): clicking another stored session while its reopen is
+/// Clicking another stored session while its reopen is
 /// pending supersedes it — asserted at the epoch decision site — so
 /// when the first open lands late the newer session stays. Both clicks
 /// run through `reopen_provider`, which always joined the epoch, so
@@ -571,7 +571,7 @@ fn q4b_late_landing_never_steals_the_centre(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// Q4c (a): a fork open pending (`open_forked_on_provider` sets no
+/// A fork open pending (`open_forked_on_provider` sets no
 /// `pending_id`, so `cancel_pending_switch` never sees it) still loses
 /// to a cached session's landing — asserted at the `activate`
 /// decision site, which retires every in-flight provider open. The
@@ -682,7 +682,7 @@ fn q4c_fork_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// Q4c (b): a retried reopen pending (`retry_provider_open` re-runs
+/// A retried reopen pending (`retry_provider_open` re-runs
 /// the failed open, which sets no `pending_id` while the inline
 /// failure stands, so `cancel_pending_switch` never sees it) still
 /// loses to a cached session's landing — asserted, like (a), at the
@@ -715,7 +715,7 @@ fn q4c_retry_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
         baaz.update(cx, z4_seed_stored_codex);
     });
     // The reopen fails for real: the window sits on the inline
-    // failure with the first lane parked. (docs/90 1.1: the failing click
+    // failure with the first lane parked. (: the failing click
     // is the first on the stored session — re-clicking an open session no
     // longer reopens it at all.)
     vc.update(|_, cx| {
@@ -796,7 +796,7 @@ fn q4c_retry_pending_loses_to_a_cached_landing(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// Q4c (d): cancelling a pending reopen back to the still-open
+/// Cancelling a pending reopen back to the still-open
 /// session re-arms its composer focus — asserted on the
 /// `focus_composer` arm the click consumed — and restores its pane
 /// exactly as it was. Without the re-arm the flag stays consumed, so
@@ -873,7 +873,7 @@ fn q4c_cancel_back_to_the_open_session_rearms_focus(cx: &mut gpui::TestAppContex
     restore_state(state);
 }
 
-/// Q4b (d): while a provider reopen is pending, harness actions target
+/// While a provider reopen is pending, harness actions target
 /// nothing — asserted at the `with_session` decision site every key
 /// action (send included) routes through — and the hidden composer's
 /// focus arm stays consumed, so no keystroke can reach it. Once the
@@ -1056,7 +1056,7 @@ fn switch_provider_through_the_handler_leaves_one_row_and_one_open(
     restore_state(state);
 }
 
-/// Y2b: `SwitchProvider` swaps the view in place. Until the replacement
+/// `SwitchProvider` swaps the view in place. Until the replacement
 /// is drawn (one task later — on the click, not on the open's landing)
 /// the old view stays active (no empty-state frame: `active` is still
 /// `Some` and the header still names the session), the composer refuses
@@ -1139,9 +1139,9 @@ fn y2b_switch_keeps_old_view_until_open_lands_and_carries_draft(
     restore_state(state);
 }
 
-/// Y2b: a switch's replacement is drawn on the click, so a failed open
+/// A switch's replacement is drawn on the click, so a failed open
 /// fails the way a failed New session does: the typed failure view for
-/// the picked provider (QA 2026-10-30), with the carried text riding its
+/// the picked provider, with the carried text riding its
 /// Retry — never a locked centre, never a dead draft under a banner.
 #[gpui::test]
 fn y2b_failed_open_fails_on_the_replacement_with_the_text(cx: &mut gpui::TestAppContext) {
@@ -1425,7 +1425,7 @@ fn y2b2_second_switch_supersedes_the_first(cx: &mut gpui::TestAppContext) {
         let harness = baaz.read(cx);
         let view = harness.active.clone().expect("the replacement opened");
         assert_eq!(view.read(cx).rt(cx).provider_kind(), ProviderId::Codex, "the last pick wins");
-        // docs/90 9.4: the switches aimed only their own starts; the next
+        // The switches aimed only their own starts; the next
         // start is on the person's default again.
         assert_eq!(harness.new_provider_id(cx), harness.default_provider_id(cx), "the default is untouched");
         assert_eq!(
@@ -1500,7 +1500,7 @@ fn y2b2_closing_the_switched_draft_discards_its_open(cx: &mut gpui::TestAppConte
     restore_state(state);
 }
 
-/// docs/81 A F6: quit hangs up a browser chat's child too.
+/// quit hangs up a browser chat's child too.
 #[gpui::test]
 fn quit_hangs_up_the_browser_chat(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -1530,7 +1530,7 @@ fn quit_hangs_up_the_browser_chat(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// Gate 4 (PM-12): quitting left `muse serve` and three `mcp-bridge`
+/// Quitting left `muse serve` and three `mcp-bridge`
 /// grandchildren running, and they ignored SIGTERM. The quit path
 /// (`shutdown_provider_views` → the Muse hub's shutdown) now ends the shared
 /// child and its whole group. A stand-in plays `muse serve` (never the real
@@ -1713,7 +1713,7 @@ fn closing_a_provider_view_hangs_up_its_child(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/90 9.4 (F-013, F-011): a draft's provider switch changes only that
+/// A draft's provider switch changes only that
 /// draft — the person's default ("New sessions start in") stays, ⌘N opens
 /// on it — and the account footer names the open session's provider, the
 /// default with none open.
@@ -1768,7 +1768,7 @@ fn a_draft_switch_leaves_the_default_and_cmd_n_and_the_footer_follow_it(cx: &mut
     restore_state(state);
 }
 
-/// docs/90 9.4 (F-041's `/status` note): a session's `/status` names its
+/// A session's `/status` names its
 /// own provider's sign-in, never another provider's plan.
 #[test]
 fn status_names_the_sessions_own_account() {
@@ -1782,7 +1782,7 @@ fn status_names_the_sessions_own_account() {
     assert_eq!(super::super::events::account_line(&statuses, ProviderId::Codex), "Account: not signed in");
 }
 
-/// docs/90 9.7 (F-100): a draft's provider switch starts the new provider
+/// A draft's provider switch starts the new provider
 /// on its own default — no remembered pick, nothing queued for a lane still
 /// starting; a restart on a model keeps its pick; Claude Code's `default`
 /// is never sent as a model change.
@@ -1797,7 +1797,7 @@ fn a_provider_switch_sends_no_stale_model() {
     assert_eq!(draft_start_model(ProviderId::ClaudeCode, false, None, || Some("sonnet".into())).as_deref(), Some("sonnet"));
 }
 
-/// docs/90 9.7 (F-101): a model the account cannot use — Muse's "does not
+/// A model the account cannot use — Muse's "does not
 /// exist or you lack access" — is named from the error and left out of the
 /// provider's menu, with one row saying so.
 #[test]

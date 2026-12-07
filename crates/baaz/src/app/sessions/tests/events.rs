@@ -3,7 +3,7 @@
 use super::*;
 use crate::sidebar::SessionRow as _;
 
-/// docs/71 §2–§3 (owner 2026-10-30): a lane whose child dies twice in
+/// A lane whose child dies twice in
 /// a row keeps its session on screen — transcript and composer — and
 /// grows its lost banner into the typed failure (kind Crashed, the
 /// stderr well); it never takes the centre or parks. Retry revives the
@@ -56,7 +56,7 @@ fn a_lane_lost_twice_keeps_its_transcript_and_grows_the_banner(cx: &mut gpui::Te
     restore_state(state);
 }
 
-/// docs/71 §6: a Claude Code or Codex turn's outcome reaches the row's
+/// A Claude Code or Codex turn's outcome reaches the row's
 /// "Failed" through the lane (`ProviderTurnOutcome`), and a later
 /// success stands it down.
 #[gpui::test]
@@ -100,7 +100,7 @@ fn a_lane_turn_outcome_moves_the_rows_failed_state(cx: &mut gpui::TestAppContext
     restore_state(state);
 }
 
-/// Task 3.1: a turn that finishes anywhere but the open session read at
+/// A turn that finishes anywhere but the open session read at
 /// its end leaves the row `DoneUnread` (persisted), reading it to the
 /// end clears it, and a child Baaz stopped restarting reads `Failed`.
 #[gpui::test]
@@ -141,7 +141,7 @@ fn unread_is_set_by_an_unseen_finish_and_cleared_by_reading(cx: &mut gpui::TestA
     let seen = crate::session::SessionEvent::SeenToEnd;
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_session_event(view.read(cx).runtime().clone(), &seen, cx)));
     assert!(!unread(&session_id, vc), "arriving at the end reads it");
-    // F-364: another app is in front. The finish is not read, following the
+    // Another app is in front. The finish is not read, following the
     // tail does not read it, and coming back to Baaz does.
     crate::attention::AWAY.with(|away| away.set(true));
     for event in [&done, &seen] {
@@ -162,7 +162,7 @@ fn unread_is_set_by_an_unseen_finish_and_cleared_by_reading(cx: &mut gpui::TestA
     restore_state(state);
 }
 
-/// Task 3.3: a session in the background that moves to needing the
+/// A session in the background that moves to needing the
 /// person posts one notification (tagged with its id) and the badge
 /// counts it; the first look after launch posts nothing; a click opens
 /// the notification's session.
@@ -223,7 +223,7 @@ fn a_background_session_needing_you_posts_and_badges(cx: &mut gpui::TestAppConte
     // Nothing moved: nothing new.
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.check_attention(cx)));
     assert_eq!(vc.shown_system_notifications().len(), shown_before + 1);
-    // F-364: a row that changes in place (every live turn's way) is seen too.
+    // A row that changes in place (every live turn's way) is seen too.
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.record_turn_outcome("s-parked", false, None, cx);
@@ -245,7 +245,7 @@ fn a_background_session_needing_you_posts_and_badges(cx: &mut gpui::TestAppConte
     restore_state(state);
 }
 
-/// Task 3.4: ⌘⇧J (`jump_to_next_waiting`) opens the waiting sessions
+/// ⌘⇧J (`jump_to_next_waiting`) opens the waiting sessions
 /// one after another in the sidebar's order and wraps; the "Needs you"
 /// filter narrows the sidebar to them.
 #[gpui::test]
@@ -297,7 +297,7 @@ fn jump_to_next_waiting_cycles_in_order(cx: &mut gpui::TestAppContext) {
         ids
     });
     assert!(drawn.iter().all(|id| id == "w-new" || id == "w-old"), "only waiting rows: {drawn:?}");
-    // F-396: nor a project heading with nothing under it.
+    // Nor a project heading with nothing under it.
     vc.update(|_, cx| {
         if let aui::nav::Grouping::Project(groups) = baaz.read(cx).sidebar_grouping(cx).as_ref() {
             assert!(groups.iter().all(|group| !group.sessions.is_empty()), "no empty project");
@@ -555,7 +555,7 @@ fn a_retried_first_send_keeps_the_generated_title(cx: &mut gpui::TestAppContext)
     restore_state(state);
 }
 
-/// B3b: a parked session finishing its turn flips its row from Working
+/// A parked session finishing its turn flips its row from Working
 /// to Settled without being activated. Before the fix the second open
 /// cleared the first view's subscription, so the finish reached no one:
 /// the `view_subscriptions` count below stays flat and the row keeps reading
@@ -658,7 +658,7 @@ fn a_parked_session_finishing_its_turn_settles_its_row(cx: &mut gpui::TestAppCon
     restore_state(state);
 }
 
-/// docs/81 A F9: a store that keeps failing to write raises one toast,
+/// a store that keeps failing to write raises one toast,
 /// not one per edit.
 #[gpui::test]
 fn repeated_write_failures_raise_one_toast(cx: &mut gpui::TestAppContext) {
@@ -680,7 +680,7 @@ fn repeated_write_failures_raise_one_toast(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/81 A F5: a browser chat's events reach the window (a Dialog here;
+/// a browser chat's events reach the window (a Dialog here;
 /// the ledger, turn count and sign-out banner ride the same path).
 #[gpui::test]
 fn a_browser_chat_is_subscribed(cx: &mut gpui::TestAppContext) {
@@ -708,7 +708,7 @@ fn a_browser_chat_is_subscribed(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/81 A F7: asking again while the chat is busy replaces it on the
+/// asking again while the chat is busy replaces it on the
 /// line but keeps the busy view alive (its child is not killed); an
 /// idle replaced chat is just parked.
 #[gpui::test]
@@ -754,7 +754,7 @@ fn a_replaced_busy_browser_chat_stays_alive(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/81 A F4: a Codex-style rename of a browser chat (provisional id
+/// a Codex-style rename of a browser chat (provisional id
 /// → minted thread id) moves its used pages and reveal.
 #[gpui::test]
 fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
@@ -784,7 +784,7 @@ fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/81 A F3: a parked session finishing a turn this window ran lands
+/// a parked session finishing a turn this window ran lands
 /// its own byline and title; the open session's row is untouched (the
 /// helpers used to read `self.active`).
 #[gpui::test]
@@ -863,7 +863,7 @@ fn a_parked_finish_records_its_own_byline(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
-/// docs/85 10.4: a compaction settling on an unfocused session is nobody's
+/// a compaction settling on an unfocused session is nobody's
 /// turn — no byline, no title, no counted turn, no unread mark, so nothing
 /// a notification could announce — while a person's turn settling the
 /// same way lands all of those (`a_parked_finish_records_its_own_byline`).
@@ -938,7 +938,7 @@ fn a_parked_compaction_lands_no_byline_count_or_notification(cx: &mut gpui::Test
     restore_state(state);
 }
 
-/// F2/F17 (docs/81 A): the boot-time field subscriptions — the search
+/// F2/F17: the boot-time field subscriptions — the search
 /// query, the API-key field — outlive a session activation. Before the
 /// split, `activate` cleared them with the per-view ones, so typing in ⌘⇧F
 /// stopped re-querying and Enter in the key field did nothing. (The
@@ -992,7 +992,7 @@ fn field_subscriptions_survive_opening_a_session(cx: &mut gpui::TestAppContext) 
     restore_state(state);
 }
 
-/// B3b: a parked session whose pending approval was answered with "Deny
+/// A parked session whose pending approval was answered with "Deny
 /// and stop" (cancel) and whose turn then ends with no item echo no
 /// longer reads Needs approval. Before the fix the parked events
 /// reached no one, so the row below keeps the stale Needs approval.
@@ -1149,7 +1149,7 @@ fn b3b_lane_view(
     (view, tx)
 }
 
-/// B3b: a late finish for an earlier turn never clears the turn still
+/// A late finish for an earlier turn never clears the turn still
 /// in flight; the running turn's own finish does.
 #[gpui::test]
 fn an_earlier_turns_finish_leaves_the_running_turn_busy(cx: &mut gpui::TestAppContext) {
@@ -1199,7 +1199,7 @@ fn an_earlier_turns_finish_leaves_the_running_turn_busy(cx: &mut gpui::TestAppCo
     vc.update(|_, cx| assert!(!view.read(cx).rt(cx).busy(), "the running turn's own finish stands the lane down"));
 }
 
-/// B3b: a finished turn's still-Pending card settles for row purposes.
+/// A finished turn's still-Pending card settles for row purposes.
 /// The fold moves a card off Pending only on a server echo, and a
 /// cancelled turn can end with no echo; before the fix `row_pending`
 /// below kept returning the dead card's command.
@@ -1264,7 +1264,7 @@ fn a_finished_turns_pending_card_settles_for_row_purposes(cx: &mut gpui::TestApp
     });
 }
 
-/// B3b: a removed turn refreshes the row. Before the fix `TurnRemoved`
+/// A removed turn refreshes the row. Before the fix `TurnRemoved`
 /// emitted nothing, so the refresh below never arrived.
 #[gpui::test]
 fn a_removed_turn_refreshes_the_row(cx: &mut gpui::TestAppContext) {
@@ -1345,7 +1345,7 @@ fn deleting_a_provider_session_forgets_it_entirely(cx: &mut gpui::TestAppContext
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| harness.delete_provider_session(&open_id, cx));
     });
-    // The store is written off the UI thread now (docs/70): let the
+    // The store is written off the UI thread now: let the
     // background write land before reading the file.
     vc.run_until_parked();
     let _held = held;
@@ -1470,7 +1470,7 @@ fn finished(turn_id: &str) -> aui_protocol::Delta {
     }
 }
 
-/// docs/82 4.8 (audit B S-9, A F1): a session runs to completion with no
+/// : a session runs to completion with no
 /// view. A turn starts; the session parks; the cap drops its view (the
 /// runtime has work, so it stays); the turn finishes on the runtime alone.
 /// The row settles, the ledger gains its row and the store holds the turn,
@@ -1595,7 +1595,7 @@ fn queued_settlement_cannot_recreate_a_deleted_transcript(cx: &mut gpui::TestApp
     restore_state(state);
 }
 
-/// docs/81 A F14: a reopen's replay of N finished turns is one
+/// a reopen's replay of N finished turns is one
 /// `HistoryReplayed`, and the root's settle runs once for it — one seed
 /// read, one batch of ledger rows, one row rejoin — where it used to run
 /// N times. A live turn after it still settles on its own.
@@ -1667,7 +1667,7 @@ fn reopening_n_turns_emits_one_history_replayed_and_settles_once(cx: &mut gpui::
     restore_state(state);
 }
 
-/// docs/82 4.8 (D Q5 #2): a streamed entry update redraws its view and
+/// : a streamed entry update redraws its view and
 /// never the root. The runtime folds the chunk, says which entry changed
 /// (`EntryUpdated`), and the view takes it as one list operation; the root
 /// hears nothing — no `SessionEvent`, no notify.
@@ -1734,7 +1734,7 @@ fn a_streamed_entry_redraws_its_view_and_never_the_root(cx: &mut gpui::TestAppCo
     restore_state(state);
 }
 
-/// docs/82 6.5: a session whose agent's terminal task still runs carries
+/// a session whose agent's terminal task still runs carries
 /// the count on its row, and the row's "N running" opens that session with
 /// the right pane on its Tasks.
 #[gpui::test]
@@ -1787,7 +1787,7 @@ fn a_rows_running_tasks_open_that_session_on_its_tasks(cx: &mut gpui::TestAppCon
     restore_state(state);
 }
 
-/// `child-lost-twice` (gate 6): a live session whose child dies twice in
+/// `child-lost-twice`: a live session whose child dies twice in
 /// a row turns its sidebar row `Failed` as the second loss gives up —
 /// the same mark a relaunch on the stored state draws.
 #[gpui::test]

@@ -334,7 +334,7 @@ pub struct Args {
     pub bench_out: Option<PathBuf>,
     /// `--bench-open-turn`: stop the stream before the capture's last
     /// `turn/completed`, so the idle window is measured with a turn still
-    /// running (finding `performance-13`).
+    /// running.
     #[cfg(feature = "probe")]
     pub bench_open_turn: bool,
     /// `--bench-bare`: drive the transcript alone (`BenchRoot`) instead of
@@ -823,7 +823,7 @@ fn run_bench(args: Args) {
         handle
             .update(cx, |_, window, cx| {
                 window.on_window_should_close(cx, |_, _| {
-                    // T1: the close path never sleeps on the main thread —
+                    // The close path never sleeps on the main thread —
                     // signal only, no probe wait.
                     crate::tier::cleanup_probes_for_close();
                     true
@@ -882,7 +882,7 @@ fn open_shell_window(args: &Args, keymap_warnings: Vec<String>, cx: &mut App) ->
         ..TitleBar::window_options()
     };
     // One token per window: the capture's waits are this window's, not the
-    // process's (finding `support-16`).
+    // process's.
     let capture = crate::runtime::CaptureToken::default();
     let handle = cx
         .open_window(options, {
@@ -922,7 +922,7 @@ fn prepare_state(dir: &std::path::Path) -> Option<PathBuf> {
 }
 
 fn main() {
-    // docs/85 12.2: Claude Code's PostToolUse hook runs as this binary,
+    // Claude Code's PostToolUse hook runs as this binary,
     // once per tool call: answer and leave before anything else starts.
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -930,7 +930,7 @@ fn main() {
             baaz_core::providers::run_tool_output_hook(&args[1..]);
             return;
         }
-        // docs/90 11.8: and its PreToolUse hook, before a command that may
+        // And its PreToolUse hook, before a command that may
         // push or install.
         if args.first().map(String::as_str) == Some(baaz_core::providers::BEFORE_COMMAND_HOOK) {
             baaz_core::providers::run_before_command_hook();
@@ -1004,10 +1004,10 @@ fn main() {
         crate::baaz_log!("kept previous state in {}", archive.display());
     }
     crate::log::init_forward();
-    // A panic leaves a report in `<state>/crashes/` (docs/82 9.5); nothing
+    // A panic leaves a report in `<state>/crashes/`; nothing
     // is ever sent.
     baaz_core::crash::install_panic_hook(crate::store::support_dir());
-    // One Baaz per state directory (docs/81 B D-4): a second launch on the
+    // One Baaz per state directory: a second launch on the
     // same directory brings the first forward and leaves, before it reads or
     // writes any store. `--print-tier` and `--bench` write no store and are
     // meant to run beside a live window, so they skip the lock.
@@ -1019,7 +1019,7 @@ fn main() {
         } else {
             match crate::instance::acquire(&crate::store::support_dir()) {
                 Ok(crate::instance::Acquire::Owned(lock)) => {
-                    // The pid ledger (docs/81 B PM-2): every provider child
+                    // The pid ledger: every provider child
                     // from here on is recorded in `<state>/run/`, and what a
                     // Baaz that died left there is ended — only children
                     // proven its own (pid and start time), only of an owner
@@ -1049,7 +1049,7 @@ fn main() {
             }
         }
     };
-    // The Chromium page engine, when the bundle carries it (docs/25 §2):
+    // The Chromium page engine, when the bundle carries it:
     // mapped before anything else allocates in earnest, initialised lazily on
     // the first page. Without it the browser pane stays on WKWebView.
     #[cfg(feature = "cef")]
@@ -1063,9 +1063,9 @@ fn main() {
             log_file: Some(dir.join("cef.log")),
         });
         // What clearing the sessions' sign-ins left behind, before Chromium
-        // starts (docs/90 12.7).
+        // starts.
         std::thread::spawn(|| baaz_browser_core::signins::sweep_sessions(&baaz_browser_core::signins::root()));
-        // B2a-H6: downloads land in the Settings → Browser folder
+        // Downloads land in the Settings → Browser folder
         // (`~/Downloads` until the person chooses one).
         aui_cef::CefBackend::set_download_dir(crate::layout::browser_download_dir(&crate::layout::read()));
         crate::log::boot_mark("cef-loaded");
@@ -1098,7 +1098,7 @@ fn main() {
     #[cfg(feature = "probe")]
     let (screenshot, delay) = (args.screenshot.clone(), args.delay);
     // A `shell:` step raises a real approval over a live wire, which does not
-    // land inside a fixed delay (finding F9).
+    // land inside a fixed delay.
     #[cfg(feature = "probe")]
     let waits = shot::CaptureWaits {
         steps: !args.steps.is_empty(),
@@ -1172,11 +1172,9 @@ fn main() {
                 window.on_next_frame(|_, _| crate::log::boot_mark("first-frame"));
             });
         }
-        // Chromium starts outside any gpui update, so the first browser page
-        // finds it ready (B1a, live): at once when the restored layout shows
-        // a page, otherwise a second after the window is up — its ~180 ms
-        // main-thread init (spike S1) then never sits between launch and the
-        // first frames (perf audit 2026-10-16).
+        // Start Chromium outside the gpui update. Initialize it immediately
+        // when the restored layout shows a page, or defer it by a second
+        // so initialization stays off the path to the first frame.
         #[cfg(feature = "cef")]
         {
             let restored = crate::layout::Layout::get(cx);
@@ -1202,7 +1200,7 @@ fn main() {
             crate::browser::cleanup_screenshots();
             crate::store::remove_capture_state();
             // Pages that would not close: everything is saved, and returning
-            // into Chromium's own teardown crashes (docs/90 F-276).
+            // into Chromium's own teardown crashes.
             #[cfg(feature = "cef")]
             if !closed {
                 // SAFETY: ends the process, running nothing more.

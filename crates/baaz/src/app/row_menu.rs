@@ -1,4 +1,4 @@
-//! A session's one menu (docs/82 8.5, 8.9): Rename, Pin, Fork, Continue in…,
+//! A session's one menu: Rename, Pin, Fork, Continue in…,
 //! Move to project, Reveal folder, Archive and Delete…, on the row's `⋯`, on
 //! a right-click, and on the session header's `⋯` (which adds, after these,
 //! the rows only the open session has: `dialogs::host_rows`). The library draws the rows the host offers
@@ -45,7 +45,7 @@ const FOLLOW_UP_TICK: std::time::Duration = std::time::Duration::from_millis(50)
 const FOLLOW_UP_TICKS: u32 = 100;
 
 impl Harness {
-    /// What `session_id`'s row menu offers (docs/82 8.5, rule 13: a row
+    /// What `session_id`'s row menu offers (a row
     /// only where it works). Fork where its provider can fork and it has a
     /// turn to fork from; Continue in… where it has started and another
     /// provider is on; Move to project where there is somewhere else to list

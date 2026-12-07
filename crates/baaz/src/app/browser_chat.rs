@@ -1,4 +1,4 @@
-//! Browser chats (docs/27 §6, R3): a Baaz session of kind `browser`, started
+//! Browser chats: a Baaz session of kind `browser`, started
 //! in the hidden browser workspace on Settings › Browser › Assistant's
 //! provider and model, held by the window beside the centre's session.
 //!
@@ -88,10 +88,10 @@ impl Harness {
         }
     }
 
-    /// Make `view` the card's chat and subscribe it (docs/81 A F5). One
+    /// Make `view` the card's chat and subscribe it. One
     /// chat at a time in the card; the one it replaces parks in the MRU —
     /// busy, so its child is not killed mid-turn (F7), or idle, since with
-    /// one chat per tab (owner 2026-11-29) the person comes back to its tab
+    /// one chat per tab the person comes back to its tab
     /// and finds it there. Idle parked views are capped like any other.
     pub(crate) fn set_browser_chat(&mut self, view: gpui::Entity<SessionView>, cx: &mut Context<Self>) {
         // Shown again from its folder: it leaves the MRU for the line.
@@ -113,7 +113,7 @@ impl Harness {
     }
 }
 
-/// One chat per tab (owner 2026-11-29): which chat a tab has, the card
+/// One chat per tab: which chat a tab has, the card
 /// following the tab in front, and a chat ending with its last tab.
 impl Harness {
     /// The browser chat `tab` has, if any.
@@ -193,7 +193,7 @@ impl Harness {
                 view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
             }
         }
-        // The card closes with it (owner 2026-11-29: "Closing the tab still
+        // The card closes with it ("Closing the tab still
         // kept that chat open?").
         if self.browser_chat_id(cx).as_deref() == Some(chat.as_str()) {
             if let Some(old) = self.registry.take_browser_chat() {
@@ -205,7 +205,7 @@ impl Harness {
     }
 
     /// A chat's provisional id became the id its provider minted: its tabs,
-    /// their grants and its current page follow (rule 10).
+    /// their grants and its current page follow.
     pub(crate) fn rekey_browser_chat_tabs(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
         let tabs = self.tabs_of_chat(old, cx);
         if tabs.is_empty() {

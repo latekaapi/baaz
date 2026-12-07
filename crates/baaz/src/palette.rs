@@ -273,19 +273,13 @@ impl PickerDelegate for PaletteDelegate {
     }
 
     fn confirm_id(&self, id: &SharedString) -> Option<PalettePick> {
-        // The click carries the row id, so it runs that row directly
-        // (finding `performance-7`).
+        // A click selects the row by its ID.
         crate::baaz_log!("palette select (click): {:?} {id}", self.kind);
         Some(PalettePick::Row(id.clone()))
     }
 
-    /// docs/83 §9 (19 Nov 2026): one row-high `t-body` `fg-muted` line. A
-    /// query that left nothing says so (⌘K never gets there since docs/90
-    /// 8.5: a query always leaves its search row); `/resume` and `/fork` say what is
-    /// missing. The search palette has none: its results land after the
-    /// query does, so an empty list there is often one still coming, and its
-    /// status line already says "No matches". The Projects palette always
-    /// draws its Add card, so it never reaches this.
+    /// Empty-state copy for command queries, resume and fork. Search has
+    /// a separate status line, and Projects always offers the Add card.
     fn empty_text(&self) -> Option<SharedString> {
         match self.kind {
             PaletteKind::Commands if !self.query.trim().is_empty() => Some("Nothing matches".into()),
@@ -403,8 +397,7 @@ impl PickerDelegate for PaletteDelegate {
             frame
                 .keyed(layer)
                 .bg(aui::overlay::scrim())
-                // Centred, its top at 18 % of the window (docs/83 §7): a
-                // spacer of that share of the layer's height, then the card.
+                // The spacer places the centered card 18% from the top.
                 .child(
                     v_flex()
                         .size_full()
@@ -517,8 +510,7 @@ impl Harness {
                 // name for sessions no project holds), so hits from several
                 // projects tell themselves apart.
                 rows: {
-                    // One map per draw, not a scan of the list per row
-                    // (docs/85 10.8).
+                    // Build one map for all row lookups during this draw.
                     let by_id = self.sessions_by_id(cx);
                     self.search_palette(cx).read(cx).rows(|| self.visible_sessions(cx), &by_id, cx)
                         .into_iter()

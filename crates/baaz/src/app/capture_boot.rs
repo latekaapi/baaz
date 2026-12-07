@@ -66,7 +66,7 @@ impl Harness {
         // the capture at once.
         let bench = self.args.bench_shell;
         // Anything else folds through the registry: the provider whose own
-        // recording it is reads it (docs/82 5.7), and the session is that
+        // recording it is reads it, and the session is that
         // provider's — unless the flag already names it in its own words (a
         // route).
         let replayed = (!bench).then(|| std::fs::read_to_string(&path).map(|text| crate::providers::replay(&text)));

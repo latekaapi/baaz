@@ -36,10 +36,10 @@ struct ProviderOpen {
     /// The stored ACP transcript can be read, but the agent cannot continue it.
     continuation_notice: Option<String>,
     /// The session's history from Baaz's own transcript store, when it held
-    /// a fresh copy (docs/85 11.1): the view shows these, and the provider
+    /// a fresh copy: the view shows these, and the provider
     /// resumed without sending history.
     stored_turns: Option<Vec<aui_protocol::Turn>>,
-    /// The stopped replies Baaz kept (docs/90 F-267), when the provider
+    /// The stopped replies Baaz kept, when the provider
     /// sends the history itself: it may not have their words.
     stopped_turns: Vec<aui_protocol::Turn>,
     /// The model a fresh open started its thread on, for a provider whose
@@ -50,12 +50,12 @@ struct ProviderOpen {
     /// resume and fork, and for every other provider.
     fresh_thread_model: Option<Option<String>>,
     /// Where the session was branched from, for a branch that opens or
-    /// reopens (docs/90 10.5, 10.8): its first row says so, and it is never
+    /// reopens. Its first row names the source, and it is never
     /// a draft — its history is the source's.
     origin: Option<crate::session::ForkOrigin>,
     /// The mode an existing session (or a branch) was resumed in, which the
     /// provider may not report before its first turn: the view stands on it
-    /// until it does (F-253). `None` for a fresh open.
+    /// until it does. `None` for a fresh open.
     resumed_in: Option<aui_protocol::PermissionMode>,
 }
 
@@ -112,7 +112,7 @@ fn provider_open_work(
     // never reaches the child — no `--model` flag without a pick — so the
     // CLI resolves its own default exactly as before.
     // A session in one of Baaz's worktrees starts its child with the
-    // worktree's variables (docs/82 6.1), so the agent's own commands see
+    // worktree's variables, so the agent's own commands see
     // its port block.
     let env = baaz_core::worktrees::env_for_folder(&crate::store::support_dir(), std::path::Path::new(&workspace_bg));
     let ack = provider
@@ -176,7 +176,7 @@ pub(crate) struct OpenExtras {
     model: Option<String>,
 }
 
-/// The model a new draft on `provider_id` asks for (docs/90 9.7, F-100):
+/// The model a new draft on `provider_id` asks for:
 /// a switch's carried pick only (a restart on a model; a provider switch
 /// carries none, so the new provider starts on its own default), else the
 /// carried pick or the remembered one (`remembered`) — and never the
@@ -193,7 +193,7 @@ pub(crate) fn draft_start_model(
 
 /// Whether `model` is `provider_id`'s name for its own default model —
 /// Claude Code's `default` row — which a fresh thread already runs, so a
-/// start never sends it (docs/90 9.7, F-100).
+/// start never sends it.
 pub(crate) fn names_the_default(provider_id: ProviderId, model: &str) -> bool {
     provider_id.descriptor().model_menu.default_id == Some(model)
 }
@@ -207,7 +207,7 @@ fn thread_start_model(provider_id: ProviderId, model: Option<String>) -> Option<
     model.filter(|model| !model.is_empty() && provider_id.has(provider::ProviderTrait::ModelAtThreadStart))
 }
 
-/// F-340: the model an agent named for a session just opened, as the id
+/// The model an agent named for a session just opened, as the id
 /// this provider takes. The catalog is the open session's own, so a word
 /// nobody could check before ("wonder", with no such session open yet) is
 /// checked before the first send; one it does not have fails the open with
@@ -274,7 +274,7 @@ impl Harness {
             return OpenExtras { model_provider: None, mode: Some(mode), model: None, agent: None };
         }
         // Baaz's own name for the provider is no route of its: named one it
-        // does not know, Muse reports no model for the session (F-180).
+        // does not know, Muse reports no model for the session.
         let model_provider =
             Some(self.new_provider(cx)).filter(|name| self.new_provider_id(cx) == Some(provider_id) && *name != provider_id.as_str()).map(str::to_owned);
         let mode = self.args.approval_mode.or_else(|| {
@@ -285,7 +285,7 @@ impl Harness {
     }
 
     /// The mode a new `provider_id` session opens in: the flag, else that
-    /// provider's stored mode for the project (docs/82 5.5: per project
+    /// provider's stored mode for the project (per project
     /// per provider), else the seam's default.
     pub(crate) fn provider_open_mode(
         &self,
@@ -304,9 +304,9 @@ impl Harness {
     }
 
     /// The mode an existing session opens in again: the flag, else the one
-    /// it last stood in (F-227) — never what another session in its project
+    /// it last stood in — never what another session in its project
     /// was put in since. One with none kept takes [`Self::provider_open_mode`],
-    /// and never a freer one than the provider starts in (F-239): that pick
+    /// and never a freer one than the provider starts in: that pick
     /// was made for another session.
     pub(crate) fn kept_mode(
         &self,
@@ -328,8 +328,8 @@ impl Harness {
     }
 
     /// Put an opened session's runtime back as it last stood: in the mode it
-    /// was `resumed_in` (an Ask session never reads as Auto meanwhile, F-253),
-    /// in plan mode (F-239), and on its effort (F-227), whatever level the
+    /// was `resumed_in` (an Ask session never reads as Auto meanwhile),
+    /// in plan mode, and on its effort, whatever level the
     /// provider's own thread stood on: a pick with no turn after it never
     /// reached that thread.
     fn restore_picks(&self, view: &Entity<SessionView>, session_id: &str, resumed_in: Option<aui_protocol::PermissionMode>, cx: &mut Context<Self>) {
@@ -365,7 +365,7 @@ impl Harness {
     }
 
     /// [`Self::open_on_provider`] in `mode` when one is given — a hand-off
-    /// carries its source's (docs/90 6.10) — else in
+    /// carries its source's — else in
     /// [`Self::provider_open_mode`]'s.
     pub(crate) fn open_on_provider_in(
         &mut self,
@@ -443,7 +443,7 @@ impl Harness {
         }, window, cx);
     }
 
-    /// docs/85 14.2: open a worker's session in the background — the
+    /// open a worker's session in the background — the
     /// lane connects and opens like any new session (on `model`, in `mode`,
     /// in `workspace`), gets its record and sidebar row, and is parked live
     /// in the registry, never activated: what the person is looking at stays
@@ -487,9 +487,9 @@ impl Harness {
         }, window, cx);
     }
 
-    /// docs/85 14.1: resume a worker's session after a restart, in the
+    /// resume a worker's session after a restart, in the
     /// background like [`Self::open_worker`] — the provider's own files are
-    /// the authority (rule 18), and nothing is activated. `then` hears the
+    /// the authority, and nothing is activated. `then` hears the
     /// session id, or why it could not resume.
     pub(crate) fn reopen_worker(
         &mut self,
@@ -663,17 +663,17 @@ impl Harness {
         // already has a record, and naming it here made the next ⌘N
         // "reuse" whatever was clicked last — a handoff destination's row
         // reads zero turns, so it passed for unsent and ⌘N did nothing.
-        // Every provider's session has a record since P4-B (docs/70): a
-        // Muse reopen writes one from its list row before it gets here.
+        // Every provider's established session has a record. Muse writes
+        // its record from the list row before reopening.
         let fresh = origin.is_none() && !self.session_list.read(cx).provider_sessions.contains_key(&session_id);
         if fresh {
             self.open_state.name_draft(project.clone(), &session_id);
         }
         // Where the session runs: what a scripted check reads to prove a
-        // project-less session never starts in `/` (docs/82 0.9).
+        // project-less session never starts in `/`.
         crate::baaz_log!("provider lane workspace session={session_id} workspace={workspace}");
         self.record_provider_open(provider_id, &session_id, project, workspace, title, cx);
-        // Baaz's own store held the history (docs/85 11.1): it is shown at
+        // Baaz's own store held the history: it is shown at
         // once, and nothing pages. Otherwise a provider that pages its
         // history (Muse) attached without it: an existing session's turns
         // page in now.
@@ -734,7 +734,7 @@ impl Harness {
         if let Some(id) = project.clone() {
             self.set_override(session_id, |meta| meta.project = Some(id.clone()), cx);
         }
-        // The local record, for every provider (docs/70): it routes the
+        // The local record, for every provider: it routes the
         // next reopen through `reopen_provider` and holds Baaz's own facts
         // (turns, first prompt, handoff links). For Claude Code and Codex
         // it is also what brings the lane back after a restart — the
@@ -869,7 +869,7 @@ impl Harness {
         let view = cx.new(|cx| SessionView::new_provider_opening(request_id.clone(), mode, host, window, cx));
         // A switch carries the replaced draft's mode and effort; otherwise
         // the last effort picked on this provider is the level the first
-        // turn asks for (owner 2026-10-21: a Claude Code draft never read
+        // turn asks for (a Claude Code draft never read
         // it). Then the last model picked for this provider is the model
         // the draft asks for — the chip names it and the open's landing
         // sends it (on Codex the open itself names it, at the thread's
@@ -886,7 +886,7 @@ impl Harness {
         } else if let Some(effort) = picks.effort_for(provider_id.as_str()).as_deref().and_then(projects::parse_effort) {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_initial_effort(Some(effort), cx)));
         }
-        // docs/90 9.7 (F-100): a provider switch starts the new provider on
+        // A provider switch starts the new provider on
         // its own default — the old draft's chip never travels, and no pick
         // waits to be sent to a lane still starting. A restart on a model
         // (the same provider) carries its pick. A remembered pick that names
@@ -1096,11 +1096,11 @@ impl Harness {
         // Recorded before the queue replays, so a send's acceptance finds
         // the record it titles.
         // Where the session runs: what a scripted check reads to prove a
-        // project-less session never starts in `/` (docs/82 0.9).
+        // project-less session never starts in `/`.
         crate::baaz_log!("provider lane workspace session={session_id} workspace={workspace}");
         self.record_provider_open(provider_id, &session_id, project, workspace, title, cx);
         view.update(cx, |view, cx| view.start_landed(window, cx));
-        // docs/90 5.15: the worktree toggle clicked while it opened.
+        // The worktree toggle clicked while it opened.
         let runtime = view.read(cx).runtime().clone();
         self.move_queued_worktree(&session_id, runtime, cx);
         crate::log::trace_mark("provider lane open");
@@ -1115,7 +1115,7 @@ impl Harness {
     /// so the window lands on the typed failure view a failed open gets
     /// ([`LaunchFailure`]: the kind's sentence, the child's stderr, Retry,
     /// the kind's action, Providers…) instead of the draft under a red
-    /// "did not start" banner with its send button stuck (QA 2026-10-30).
+    /// "did not start" banner with its send button stuck.
     /// The draft's words — typed, or queued on the open — ride Retry back
     /// into the new draft. A draft that is no longer the centre's (the
     /// person moved on) keeps the old quiet contract: its view says why,
@@ -1131,7 +1131,7 @@ impl Harness {
         cx: &mut Context<Self>,
     ) {
         self.open_state.forget_opening(provisional);
-        // A worktree move queued on it has no draft to move (docs/90 5.15).
+        // A worktree move queued on it has no draft to move.
         let _ = self.take_queued_worktree(provisional);
         self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
         let reason = failed.error.to_string();
@@ -1151,7 +1151,7 @@ impl Harness {
         self.close_view(provisional, cx);
         self.resubscribe_live_views(cx);
         self.open_state.switch_pending = false;
-        // docs/90 5.10 (F-126 addendum): a project folder that is gone is
+        // A project folder that is gone is
         // the story, not a missing CLI.
         let kind = crate::provider_status::FailureKind::classify_in(provider_id, Some(&failed.error), &workspace);
         self.open_state.provider_open_error = Some(LaunchFailure {
@@ -1167,7 +1167,7 @@ impl Harness {
 
     /// Move everything kept under a provider draft's provisional id onto
     /// the id its child minted (Codex's thread id) — the same walk as
-    /// [`Self::forget_sessions`], the other way round (rule 10). Live: the
+    /// [`Self::forget_sessions`], the other way round. Live: the
     /// parked view's slot, the drafts and unsent names, the selection and
     /// reveal, a per-session override (the pane state a toggle wrote
     /// meanwhile), the layout's `lastSession`, the session's
@@ -1193,7 +1193,7 @@ impl Harness {
         if let Some((id, _)) = self.open_state.worktree_after_open.as_mut().filter(|(id, _)| id == old) {
             *id = new.to_owned();
         }
-        // docs/90 9.9: the session a relaunch resumes, staged under the
+        // The session a relaunch resumes, staged under the
         // provisional id when the draft landed.
         self.rekey_last_session(old, new, cx);
         // The landing registers the real id; the provisional one goes.
@@ -1314,7 +1314,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // docs/90 1.1 (F-020, F-061, F-092): one lane per session id, in
+        // One lane per session id, in
         // every build. A session already live in this window — in the
         // centre, parked, or a worker — is shown, never resumed a second
         // time. That covers every caller: a click, the inline failure's
@@ -1335,7 +1335,7 @@ impl Harness {
         // A reopen is an ask like any other: it joins the last-wins epoch
         // so a newer open is never stolen by its late finish.
         let epoch = self.open_state.begin_open();
-        // Q4b: the old view's composer keeps no keystrokes while hidden —
+        // The old view's composer keeps no keystrokes while hidden —
         // consume the focus arm at the click (the landing view arms its own
         // through `activate`, and the settle drops any arm raised
         // mid-switch), so typing lands nowhere until the destination opens.
@@ -1385,7 +1385,7 @@ impl Harness {
             self.open_on_provider(provider_id, stored_project, workspace, window, cx);
             return;
         }
-        // Q4c: the right pane stays neutral at the click — it describes
+        // The right pane stays neutral at the click — it describes
         // neither session until the open lands. Restoring the
         // destination's pane here would apply its files state onto the
         // previous session's project root (`right_project` still reads
@@ -1458,13 +1458,13 @@ impl Harness {
             // another window holds opens read-only under the lease
             // notice. Any other refusal fails the reopen.
             // A worktree session's child gets its variables back after
-            // a restart, as its open gave them (docs/82 6.2).
+            // a restart, as its open gave them.
             let env = record
                 .workspace
                 .as_deref()
                 .map(|folder| baaz_core::worktrees::env_for_folder(&state, std::path::Path::new(folder)))
                 .unwrap_or_default();
-            // Baaz's own store first (docs/85 11.1): a fresh copy is
+            // Baaz's own store first: a fresh copy is
             // shown as it is and the provider resumes without history.
             let stored_turns = crate::transcripts::kept_if_fresh(&state, &record.provider, &record.session_id, muse_stamp);
             let stopped_turns = match stored_turns {
@@ -1646,7 +1646,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // docs/90 10.5 (F-061): a fork lands in its source's project, named
+        // A fork lands in its source's project, named
         // from the source — never from the next message — and says where it
         // came from on its first row.
         let source_project = self.session_list.read(cx).overrides.get(&origin.source).and_then(|meta| meta.project.clone());
@@ -1661,7 +1661,7 @@ impl Harness {
         // A fork while a provider switch is pending cancels it; the fork
         // then opens normally instead of landing into the switch's marker.
         self.cancel_pending_switch(cx);
-        // docs/90 1.1: one lane per id here too — a fork id already live in
+        // One lane per id here too — a fork id already live in
         // this window is shown, never resumed into a second lane.
         if self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == session_id) {
             self.reselect_active(&session_id, true, cx);
@@ -1743,7 +1743,7 @@ impl Harness {
                 if open.session_id != registered {
                     this.terminal_service.alias_session(&registered, &open.session_id, cx);
                 }
-                // docs/90 10.5: a Muse fork's bridge rode `session/fork`
+                // A Muse fork's bridge rode `session/fork`
                 // naming the command's id, before Muse minted the fork's.
                 if origin.request_id != open.session_id {
                     this.terminal_service.alias_session(&origin.request_id, &open.session_id, cx);

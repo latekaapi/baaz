@@ -1,4 +1,4 @@
-//! docs/90 6.10 (F-141): a session an agent starts has a link the
+//! A session an agent starts has a link the
 //! transcript opens (`session_new` and `session_list` hand out
 //! `baaz://session/<id>`; a click on it opens that session here), and
 //! Continue in… opens its destination in the source's approval mode.
