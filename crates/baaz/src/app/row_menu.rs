@@ -181,14 +181,14 @@ impl Harness {
     /// The Delete confirm's button: the session is forgotten
     /// ([`Self::delete_provider_session`]), and when it was the open one the
     /// newest remaining session opens in its place, as Archive does.
-    pub(crate) fn confirm_delete_dialog(&mut self, target: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn confirm_delete_dialog(&mut self, target: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.close_dialog(cx);
-        let Some(session_id) = target else { return };
+        let Some(session_id) = target else { return false };
         if !self.session_list.read(cx).provider_sessions.contains_key(&session_id) {
-            return;
+            return false;
         }
         if self.held_by_worker(std::slice::from_ref(&session_id), "delete", cx) {
-            return;
+            return false;
         }
         let was_open = self.active_id(cx).map(|id| self.chain_head(&id, cx)).as_deref() == Some(session_id.as_str());
         self.delete_provider_session(&session_id, cx);
@@ -198,6 +198,7 @@ impl Harness {
             }
         }
         cx.notify();
+        true
     }
 
     #[cfg(feature = "probe")]
@@ -214,8 +215,8 @@ impl Harness {
             .map(|dialog| dialog.archive_target.clone())
             .ok_or("no Delete confirm is open (step `row-action:<id>,delete` first)")?;
         let session_id = target.clone().ok_or("the Delete confirm names no session")?;
-        self.confirm_delete_dialog(target, window, cx);
-        if self.session_list.read(cx).provider_sessions.contains_key(&session_id) {
+        let deleted = self.confirm_delete_dialog(target, window, cx);
+        if !deleted || self.session_list.read(cx).provider_sessions.contains_key(&session_id) {
             return Err(format!("Delete did not delete `{session_id}`"));
         }
         Ok(())

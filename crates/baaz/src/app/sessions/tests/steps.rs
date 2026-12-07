@@ -236,6 +236,27 @@ fn submit_reports_a_billing_hold_despite_clearing_the_composer(cx: &mut gpui::Te
     assert!(result.unwrap_err().contains("billing changed"));
 }
 
+#[gpui::test]
+fn delete_confirm_fails_if_its_target_disappeared(cx: &mut gpui::TestAppContext) {
+    use super::checkpoints::{cleanup, folder, session_with};
+    let state = hermetic_state("delete-gone");
+    let root = folder(&state.2, false);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    let result = vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let id = "disappearing-session";
+        h.session_list.update(cx, |list, _| {
+            crate::provider_sessions::upsert_open(&mut list.provider_sessions, &mut list.overrides, "codex", id, None, None, None);
+        });
+        h.open_delete_dialog(id.into(), cx);
+        h.session_list.update(cx, |list, _| {
+            assert!(list.provider_sessions.remove(id).is_some());
+        });
+        crate::steps::run_one_step(h, "delete-confirm", window, cx)
+    }));
+    cleanup(&root, state);
+    assert!(result.unwrap_err().contains("disappearing-session"));
+}
+
 /// `delete-confirm` presses the Delete confirm's own button; with no
 /// confirm open it fails rather than doing nothing. `setprovider:acp:<x>`
 /// fails for an agent that is not configured.
