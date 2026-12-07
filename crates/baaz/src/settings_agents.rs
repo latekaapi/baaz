@@ -376,7 +376,7 @@ impl crate::app::Harness {
             format!("the open sheet has no field `{label}` (it has {drawn})")
         })?;
         state.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
-        if state.read(cx).value().to_string() != text {
+        if state.read(cx).value() != text {
             return Err(format!("the `{label}` field did not take the text"));
         }
         page.update(cx, |_, cx| cx.notify());

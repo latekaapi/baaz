@@ -617,7 +617,7 @@ impl SessionView {
         }
         let before = self.runtime.read(cx).pending_optimistic.len();
         self.send(window, cx);
-        let left = self.composer.read(cx).value().to_string() != text || self.runtime.read(cx).pending_optimistic.len() > before;
+        let left = self.composer.read(cx).value() != text || self.runtime.read(cx).pending_optimistic.len() > before;
         if !left {
             return Err(self.runtime.read(cx).banner_text().map(str::to_owned).unwrap_or_else(|| "the send was held back".into()));
         }
