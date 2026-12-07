@@ -1324,3 +1324,35 @@ fn a_draft_landed_by_its_first_send_is_the_session_a_relaunch_reopens(cx: &mut g
     assert_eq!(reopened.as_deref(), Some(id.as_str()), "the relaunch reopens the session born from the draft");
     restore_state(state);
 }
+
+/// Live end check: a Claude Code session (a hand-off destination) stood in
+/// Ask, and after a relaunch it read Auto. Its model has no Auto, so Ask
+/// was the fallback out of Auto — which the project's default rightly
+/// ignores, but the session's own row kept nothing for it, so the
+/// relaunch reopened it in the provider's default. The row keeps the
+/// mode the session stands in, fallback or not.
+#[gpui::test]
+fn a_session_standing_in_a_fallback_ask_keeps_ask_for_its_reopen(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::PermissionMode;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("fallback-ask-kept");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let view = crate::test_support::lane_view(vc, "claude-code", "s-fallback-ask");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| {
+        runtime.update(cx, |rt, cx| {
+            rt.set_model("haiku", cx);
+            rt.test_provider_event(
+                provider::ProviderEvent::ApprovalModeChanged { session_id: "s-fallback-ask".into(), mode: PermissionMode::PromptUnmatched },
+                cx,
+            );
+        });
+        assert_eq!(runtime.read(cx).mode(), PermissionMode::PromptUnmatched, "it stands in Ask");
+        assert!(runtime.read(cx).mode_unavailable(PermissionMode::OnRequest).is_some(), "on a model with no Auto");
+        baaz.update(cx, |harness, cx| harness.keep_picks(&runtime, None, cx));
+        let kept = baaz.read(cx).kept_standing("s-fallback-ask", cx);
+        assert_eq!(kept, Some((PermissionMode::PromptUnmatched, false)), "its row keeps Ask for the reopen");
+    });
+    restore_state(state);
+}

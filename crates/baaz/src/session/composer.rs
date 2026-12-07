@@ -472,10 +472,11 @@ impl SessionView {
 }
 
 impl SessionRuntime {
-    /// The mode someone chose for the session, for what outlives it here
-    /// (its next open, its branches, the project's next draft): under plan
-    /// mode the one it stood in before, and `None` for an Ask its model fell
-    /// back to for want of Auto.
+    /// The mode someone chose for the session, for what outlives it
+    /// elsewhere (its branches, the project's next draft): under plan mode
+    /// the one it stood in before, and `None` for an Ask its model fell
+    /// back to for want of Auto. Its own next open reads
+    /// [`Self::standing_mode`] instead.
     pub(crate) fn chosen_mode(&self) -> Option<PermissionMode> {
         if let Some(before) = self.plan_previous_mode {
             return Some(before);
@@ -487,6 +488,16 @@ impl SessionRuntime {
     /// Why `mode` cannot be picked on the chip's model — "Not available
     /// for Haiku" — when the catalog says that model cannot run it; `None`
     /// when it can, or when nothing says otherwise.
+    /// The mode this session stands in, for its own row: the mode before
+    /// plan mode while plan is on, else the mode it is in — a fallback
+    /// Ask included. Unlike [`Self::chosen_mode`], which leaves the
+    /// fallback out of the project's default for new sessions, this is what
+    /// the session itself reopens in: a session standing in Ask on a model
+    /// with no Auto read Auto after a relaunch when its row kept nothing.
+    pub(crate) fn standing_mode(&self) -> PermissionMode {
+        self.plan_previous_mode.unwrap_or_else(|| self.mode())
+    }
+
     pub(crate) fn mode_unavailable(&self, mode: PermissionMode) -> Option<String> {
         let model = self.model_id();
         // No catalog folded yet (a draft still opening, a child whose
