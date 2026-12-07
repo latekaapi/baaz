@@ -80,9 +80,9 @@ fn browse_centre_has_its_own_visibility_and_bounds() {
         browser.contains("self.apply_page_visibility(shown, frame_live, centre_shown, centre_live, cx);"),
         "both pages apply every frame"
     );
-    let app = source("app.rs");
+    let view = source("browser/presentation.rs");
     assert!(
-        app.contains("aui_webview::webview_pane(\"browse-centre-page\""),
+        fn_body(&view, "render_browse_centre").contains("aui_webview::webview_pane(\"browse-centre-page\""),
         "the centre renders the tab's page"
     );
 }

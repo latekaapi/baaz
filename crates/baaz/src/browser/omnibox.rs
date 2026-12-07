@@ -303,7 +303,7 @@ impl Harness {
     /// completion: the highlight, not the completed row, now owns Enter.
     pub(crate) fn move_omnibox(&mut self, delta: isize, cx: &mut Context<Self>) {
         let len = self.browse_suggestions(cx).len();
-        self.browser.update(cx, |browser, cx| browser.step_omnibox(delta, len, cx));
+        self.browser.update(cx, |browser, cx| browser.move_omnibox_selection(delta, len, cx));
     }
 
     /// Complete the highlighted row's text into the field (Tab): tabs write
@@ -531,7 +531,7 @@ pub(crate) enum OmniboxStep {
 }
 
 impl BrowserView {
-    fn step_omnibox(&mut self, delta: isize, len: usize, cx: &mut Context<Self>) {
+    fn move_omnibox_selection(&mut self, delta: isize, len: usize, cx: &mut Context<Self>) {
         if len == 0 {
             return;
         }
