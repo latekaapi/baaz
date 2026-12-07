@@ -19,6 +19,23 @@ pub(crate) struct Ended {
     pub failed: Option<String>,
 }
 
+/// The caller's task, as a worker: from the bridge's session (rule 20).
+/// A worker of an earlier attempt is a stale generation.
+pub(super) fn worker_task(caller: String) -> Result<Task, Refusal> {
+    with_db(move |conn| -> Result<Task, Refusal> {
+        if let Some(task) = crate::db::tasks::for_worker(conn, &caller).ok().flatten() {
+            return Ok(task);
+        }
+        let all = crate::db::tasks::load_all(conn).unwrap_or_default();
+        if let Some(task) = all.iter().find(|t| t.past_workers.contains(&caller)) {
+            return Err(Refusal::new(Code::StaleGeneration, format!("task {} was retried; this session ran an earlier attempt", task.id)));
+        }
+        Err(Refusal::new(Code::NotFound, "this session was not given a task"))
+    })
+    .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))
+}
+
+
 /// docs/90 5.6 (F-086, D20): a task that ended Stopped or failed lets go of
 /// its worktree at once when nothing was committed on it
 /// ([`baaz_core::worktrees::release_ended_task`]); one with commits is kept

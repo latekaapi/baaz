@@ -27,7 +27,7 @@ use crate::terminal::service::PaneCall;
 
 mod worker_work;
 use worker_work::{archive_lead_task_worktrees, commits_of, cut_writer_worktree, judge, land_tasks,
-    release_task_worktree, sweep_task_worktrees};
+    release_task_worktree, sweep_task_worktrees, worker_task};
 #[cfg(test)]
 pub(crate) use worker_work::{settle_unreported, Ended};
 #[cfg(not(test))]
@@ -442,7 +442,23 @@ pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
     v
 }
 
+struct CallerFacts {
+    provider: ProviderId,
+    mode: aui_protocol::PermissionMode,
+    person_started_turn: bool,
+}
+
 impl Harness {
+    fn caller_facts(&self, session: &str, cx: &gpui::App) -> Option<CallerFacts> {
+        let runtime = self.registry.find_runtime(self.active.as_ref(), session, cx)?;
+        let runtime = runtime.read(cx);
+        Some(CallerFacts {
+            provider: runtime.provider_kind(),
+            mode: runtime.mode(),
+            person_started_turn: runtime.turn_is_the_persons(),
+        })
+    }
+
     /// The service's hook for an orchestration tool.
     pub(crate) fn orchestra_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         match call.tool.as_str() {
@@ -555,12 +571,8 @@ impl Harness {
         let Some(prompt) = text(&call.params, "prompt").filter(|p| !p.trim().is_empty()) else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "give the prompt the new session should start from"))));
         };
-        let Some(caller) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
+        let Some(CallerFacts { provider: caller_provider, mode, person_started_turn }) = self.caller_facts(&call.session, cx) else {
             return call.answer(Err(refuse(Refusal::new(Code::NotFound, "your session is not open in Baaz"))));
-        };
-        let (caller_provider, mode) = {
-            let rt = caller.read(cx);
-            (rt.provider_kind(), rt.mode())
         };
         let provider_id = match text(&call.params, "provider") {
             Some(named) => match crate::providers::ProviderId::parse_known(&named) {
@@ -571,7 +583,7 @@ impl Harness {
         };
         // docs/90 12.9 (b): unless the person asks for it here.
         let opened_by_agent = self.registry.orchestra.agent_opened.contains(&call.session) || self.registry.orchestra.workers.contains_key(&call.session);
-        if opened_by_agent && !caller.read(cx).turn_is_the_persons() {
+        if opened_by_agent && !person_started_turn {
             return call.answer(Err(refuse(Refusal::new(
                 Code::TooDeep,
                 "an agent opened this session, so it opens another only when the person asks for it here: do the work here, or say in your reply what should be started",
@@ -817,13 +829,10 @@ impl Harness {
             Ok(model) => model,
             Err(refusal) => return call.answer(Err(refuse(refusal))),
         };
-        let Some(lead) = self.registry.find_runtime(self.active.as_ref(), &call.session, cx) else {
+        let Some(CallerFacts { provider: lead_provider, mode: lead_mode, .. }) = self.caller_facts(&call.session, cx) else {
             return call.answer(Err(refuse(Refusal::new(Code::NotFound, "this session is not open in Baaz"))));
         };
-        let (lead_provider, lead_mode) = {
-            let rt = lead.read(cx);
-            (rt.provider_kind().as_str().to_owned(), rt.mode())
-        };
+        let lead_provider = lead_provider.as_str().to_owned();
         let criteria: Vec<Criterion> = texts(&params, "criteria").into_iter().map(|text| Criterion { proof: proof_for(&text), text }).collect();
         let asked = Budget {
             tokens: params.pointer("/budget/tokens").and_then(Value::as_u64).unwrap_or(Budget::default().tokens),
@@ -1215,7 +1224,7 @@ impl Harness {
     /// Full access, which asks nothing anywhere.
     fn why_ask_to_wake(&self, from: &str, root: &std::path::Path, to: &str, cx: &gpui::App) -> Option<WakeAsk> {
         let list = self.session_list.read(cx);
-        let own_mode = self.registry.find_runtime(self.active.as_ref(), from, cx).map_or(aui_protocol::PermissionMode::DenyUnmatched, |rt| rt.read(cx).mode());
+        let own_mode = self.caller_facts(from, cx).map_or(aui_protocol::PermissionMode::DenyUnmatched, |caller| caller.mode);
         if own_mode == aui_protocol::PermissionMode::AllowAll {
             return None;
         }
@@ -1701,22 +1710,6 @@ impl Harness {
 const STOP_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Harness {
-    /// The caller's task, as a worker: from the bridge's session (rule 20).
-    /// A worker of an earlier attempt is a stale generation.
-    fn worker_task(caller: String) -> Result<Task, Refusal> {
-        with_db(move |conn| -> Result<Task, Refusal> {
-            if let Some(task) = crate::db::tasks::for_worker(conn, &caller).ok().flatten() {
-                return Ok(task);
-            }
-            let all = crate::db::tasks::load_all(conn).unwrap_or_default();
-            if let Some(task) = all.iter().find(|t| t.past_workers.contains(&caller)) {
-                return Err(Refusal::new(Code::StaleGeneration, format!("task {} was retried; this session ran an earlier attempt", task.id)));
-            }
-            Err(Refusal::new(Code::NotFound, "this session was not given a task"))
-        })
-        .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))
-    }
-
     /// `report`: the worker says it is done; Baaz checks (14.5).
     fn report_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let caller = call.session.clone();
@@ -1724,7 +1717,7 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             let reported = cx
                 .background_spawn(async move {
-                    let mut task = Self::worker_task(caller)?;
+                    let mut task = worker_task(caller)?;
                     task.accepts_report(task.generation)?;
                     let claims: Vec<core::Claim> = params.get("criteria").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
                     core::match_claims(&task.criteria, &claims)?;
@@ -1757,7 +1750,7 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             let paused = cx
                 .background_spawn(async move {
-                    let mut task = Self::worker_task(caller)?;
+                    let mut task = worker_task(caller)?;
                     task.move_to(Status::NeedsYou, now())?;
                     let saved = task.clone();
                     with_db(move |conn| crate::db::tasks::save(conn, &saved).ok());
