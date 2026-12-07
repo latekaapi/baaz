@@ -12,7 +12,18 @@ use provider::registry::{ConfiguredAgentAuth, ConfiguredAgentState};
 use crate::dialogs::{form_body, AGENT_FORM};
 use crate::providers::{ProviderId, ProviderMark as _};
 use crate::settings::SettingsPage;
-use crate::settings_mcp::{form_field, quote_word, text_state};
+use crate::settings_mcp::{form_field, quote_word, text_state, SettingsFormIntent};
+
+pub(crate) enum AgentIntent {
+    Open(Option<Agent>),
+    Close,
+    Save,
+    Saved(Result<(), String>),
+    Remove(String),
+    Removed(String, Result<(), String>),
+    Check(String),
+    Checked(String, Option<String>),
+}
 
 #[derive(Default)]
 pub(crate) struct AgentsSettings {
@@ -65,6 +76,51 @@ pub(crate) fn status_text(state: &ConfiguredAgentState) -> String {
 }
 
 impl SettingsPage {
+    fn agent_intent(&mut self, intent: AgentIntent, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.form_intent(SettingsFormIntent::Agent(intent), window, cx);
+    }
+
+    pub(crate) fn apply_agent_intent(&mut self, intent: AgentIntent, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        match intent {
+            AgentIntent::Open(editing) => {
+                if let Some(window) = window {
+                    self.open_agent_sheet(editing, window, cx);
+                }
+            }
+            AgentIntent::Close => self.agents.dismiss(),
+            AgentIntent::Save => self.save_agent(cx),
+            AgentIntent::Saved(result) => {
+                self.agents.pending = None;
+                match result {
+                    Ok(()) => {
+                        self.agents.sheet = None;
+                        self.agents.error = None;
+                    }
+                    Err(error) => {
+                        if let Some(sheet) = self.agents.sheet.as_mut() {
+                            sheet.error = Some(error);
+                        }
+                    }
+                }
+            }
+            AgentIntent::Remove(id) => self.remove_agent(id, cx),
+            AgentIntent::Removed(id, result) => {
+                self.agents.pending = None;
+                let no_agents = crate::runtime::acp_agents().is_some_and(|catalog| catalog.list().is_empty());
+                if result.is_ok() && no_agents && self.facts.new_provider == Some(ProviderId::Acp) {
+                    cx.emit(crate::settings::SettingsEvent::SetDefaultProvider(crate::settings_providers::live_default_new_provider()));
+                }
+                self.agents.error = result.err().map(|message| (id, message));
+            }
+            AgentIntent::Check(id) => self.check_agent(id, cx),
+            AgentIntent::Checked(id, error) => {
+                self.agents.pending = None;
+                self.agents.busy = None;
+                self.agents.error = error.map(|error| (id, error));
+            }
+        }
+    }
+
     fn open_agent_sheet(&mut self, editing: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
         if self.agents.pending.is_some() {
             return;
@@ -87,7 +143,6 @@ impl SettingsPage {
         };
         window.focus(&sheet.name.focus_handle(cx), cx);
         self.agents.sheet = Some(sheet);
-        cx.notify();
     }
 
     fn save_agent(&mut self, cx: &mut Context<Self>) {
@@ -105,7 +160,6 @@ impl SettingsPage {
             Ok(parts) => parts,
             Err(error) => {
                 sheet.error = Some(error);
-                cx.notify();
                 return;
             }
         };
@@ -133,23 +187,8 @@ impl SettingsPage {
         });
         self.agents.pending = Some(cx.spawn(async move |this, cx| {
             let result = saved.await;
-            let _ = this.update(cx, |this, cx| {
-                this.agents.pending = None;
-                match result {
-                    Ok(()) => {
-                        this.agents.sheet = None;
-                        this.agents.error = None;
-                    }
-                    Err(error) => {
-                        if let Some(sheet) = this.agents.sheet.as_mut() {
-                            sheet.error = Some(error);
-                        }
-                    }
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.agent_intent(AgentIntent::Saved(result), None, cx));
         }));
-        cx.notify();
     }
 
     fn remove_agent(&mut self, id: String, cx: &mut Context<Self>) {
@@ -158,7 +197,6 @@ impl SettingsPage {
         }
         if self.agents.remove_armed.as_deref() != Some(id.as_str()) {
             self.agents.remove_armed = Some(id);
-            cx.notify();
             return;
         }
         let Some(catalog) = crate::runtime::acp_agents() else { return };
@@ -171,17 +209,9 @@ impl SettingsPage {
             remove.wait().unwrap_or_else(|| Err("Could not open the agent configuration database.".into()))
         });
         self.agents.pending = Some(cx.spawn(async move |this, cx| {
-            let error = removed.await.err();
-            let _ = this.update(cx, |this, cx| {
-                this.agents.pending = None;
-                if error.is_none() && catalog.list().is_empty() && this.facts.new_provider == Some(ProviderId::Acp) {
-                    cx.emit(crate::settings::SettingsEvent::SetDefaultProvider(crate::settings_providers::live_default_new_provider()));
-                }
-                this.agents.error = error.map(|message| (id, message));
-                cx.notify();
-            });
+            let result = removed.await;
+            let _ = this.update(cx, |this, cx| this.agent_intent(AgentIntent::Removed(id, result), None, cx));
         }));
-        cx.notify();
     }
 
     fn check_agent(&mut self, id: String, cx: &mut Context<Self>) {
@@ -200,15 +230,9 @@ impl SettingsPage {
             }
         });
         self.agents.pending = Some(cx.spawn(async move |this, cx| {
-            let error = check.await.err().filter(|error| error.hint() != provider::RefusalHint::SignedOut);
-            let _ = this.update(cx, |this, cx| {
-                this.agents.pending = None;
-                this.agents.busy = None;
-                this.agents.error = error.map(|error| (id, error.to_string()));
-                cx.notify();
-            });
+            let error = check.await.err().filter(|error| error.hint() != provider::RefusalHint::SignedOut).map(|error| error.to_string());
+            let _ = this.update(cx, |this, cx| this.agent_intent(AgentIntent::Checked(id, error), None, cx));
         }));
-        cx.notify();
     }
 
     pub(crate) fn settings_agent_cards(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -223,12 +247,12 @@ impl SettingsPage {
                 let status = state.version.map_or_else(|| status.clone(), |version| format!("{status} · {version}"));
                 let check = cx.listener({
                     let id = id.clone();
-                    move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.check_agent(id.clone(), cx)
+                    move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.agent_intent(AgentIntent::Check(id.clone()), None, cx)
                 });
-                let edit = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| this.open_agent_sheet(Some(agent.clone()), window, cx));
+                let edit = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| this.agent_intent(AgentIntent::Open(Some(agent.clone())), Some(window), cx));
                 let remove = cx.listener({
                     let id = id.clone();
-                    move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.remove_agent(id.clone(), cx)
+                    move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.agent_intent(AgentIntent::Remove(id.clone()), None, cx)
                 });
                 let armed = self.agents.remove_armed.as_deref() == Some(id.as_str());
                 let remove_label = if armed { "Confirm remove" } else { "Remove" };
@@ -248,7 +272,7 @@ impl SettingsPage {
                 ));
             }
         }
-        let add = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.open_agent_sheet(None, window, cx));
+        let add = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.agent_intent(AgentIntent::Open(None), Some(window), cx));
         column.child(h_flex().child(
             button("settings-add-agent", "Add agent").accessibility_label("Add agent")
                 .disabled(self.agents.pending.is_some()).on_click(add),
@@ -270,10 +294,9 @@ impl SettingsPage {
         }
         let saving = self.agents.pending.is_some();
         let cancel = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-            this.agents.dismiss();
-            cx.notify();
+            this.agent_intent(AgentIntent::Close, None, cx);
         });
-        let save = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.save_agent(cx));
+        let save = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.agent_intent(AgentIntent::Save, None, cx));
         let primary = if editing { "Save agent" } else { "Add agent" };
         Some(AGENT_FORM.show(title, body, [
             button("agent-cancel", "Cancel").disabled(saving).accessibility_label("Cancel agent configuration").on_click(cancel),
@@ -284,12 +307,13 @@ impl SettingsPage {
 
 #[cfg(feature = "probe")]
 impl crate::app::Harness {
+    #[cfg(feature = "probe")]
     pub(crate) fn step_agent_add(&mut self, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let page = self.settings_page.clone();
         if !page.read(cx).state.open || page.read(cx).state.section != "providers" {
             return Err("Open Settings › Providers first.".into());
         }
-        page.update(cx, |page, cx| page.open_agent_sheet(None, window, cx));
+        page.update(cx, |page, cx| page.agent_intent(AgentIntent::Open(None), Some(window), cx));
         Ok(())
     }
 }

@@ -37,8 +37,8 @@ use crate::wire::WireCall;
 use crate::{files, skills};
 use crate::layout::LayoutGlobal as _;
 
-/// A form's stable card and scrim IDs. Skills and MCP use the same compact
-/// arrangement of the library's modal parts.
+/// A form's stable card and scrim IDs. Skills, MCP, and configured agents
+/// share the same compact arrangement of the library's modal parts.
 pub(crate) struct FormDialog {
     card: &'static str,
     scrim: &'static str,

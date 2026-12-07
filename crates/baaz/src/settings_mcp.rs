@@ -65,6 +65,11 @@ pub(crate) enum McpIntent {
     Reload,
 }
 
+pub(crate) enum SettingsFormIntent {
+    Mcp(McpIntent),
+    Agent(crate::settings_agents::AgentIntent),
+}
+
 /// The open sheet: its fields, which server it edits, and the last refusal.
 pub(crate) struct McpSheet {
     /// The server being edited, by its stored name; `None` adds one.
@@ -174,6 +179,18 @@ impl SettingsPage {
     /// notifies once). `window` is needed only to open the sheet (its
     /// fields are made and focused); without one an open does nothing.
     pub(crate) fn mcp_intent(&mut self, intent: McpIntent, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.form_intent(SettingsFormIntent::Mcp(intent), window, cx);
+    }
+
+    pub(crate) fn form_intent(&mut self, intent: SettingsFormIntent, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        match intent {
+            SettingsFormIntent::Mcp(intent) => self.apply_mcp_intent(intent, window, cx),
+            SettingsFormIntent::Agent(intent) => self.apply_agent_intent(intent, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn apply_mcp_intent(&mut self, intent: McpIntent, window: Option<&mut Window>, cx: &mut Context<Self>) {
         match intent {
             McpIntent::Open(editing) => {
                 if let Some(window) = window {
@@ -208,7 +225,6 @@ impl SettingsPage {
             #[cfg(feature = "probe")]
             McpIntent::Reload => self.mcp_added.reload(),
         }
-        cx.notify();
     }
 
     /// Open the sheet: empty to add, or filled from `editing`'s stored

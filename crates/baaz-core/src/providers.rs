@@ -571,7 +571,7 @@ impl Registry {
         self.open_with(id, AcpSelection::First)
     }
 
-    /// Open a chosen ACP agent instead of the first one in the catalog.
+    /// Open a specific configured ACP agent.
     pub fn open_acp_agent(&self, agent_id: &str) -> Result<Provider, ProviderError> {
         self.open_with(ProviderId::Acp, AcpSelection::Agent(agent_id))
     }

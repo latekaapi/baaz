@@ -2370,11 +2370,8 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// Providers overview: one row per provider in the one provider order
-    /// (provider mark, name, headline, Enable switch, chevron into the
-    /// sub-page) plus the footer action row. The chevron is decorative —
-    /// the text beside it carries the click and the label — but always
-    /// rendered, so every row reads as a drill-in (§1.3).
+    /// Built-in providers link to their own pages. Configured agents have
+    /// cards here, above the picker and provider setup actions.
     fn settings_providers_overview(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
         let statuses = crate::provider_status::live_statuses();

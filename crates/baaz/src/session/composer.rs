@@ -434,7 +434,7 @@ impl SessionView {
                 if let Err(error) = result {
                     this.toast("Could not change mode", error.to_string(), cx);
                 }
-                cx.notify();
+                this.runtime.update(cx, |_, cx| cx.emit(RuntimeEvent::Changed));
             });
         }).detach();
     }
@@ -461,7 +461,7 @@ impl SessionView {
     /// leaving Auto) moves the check with it, never leaving it on a mode the
     /// chip no longer names.
     pub(super) fn sync_mode_menu_check(&mut self, cx: &mut Context<Self>) {
-        let checked = self.runtime.read(cx).modes().iter().position(|mode| *mode == self.runtime.read(cx).mode()).unwrap_or(0);
+        let checked = self.runtime.read(cx).mode_menu_selection();
         if self.own_menu(cx).is_none() {
             return;
         }
@@ -595,21 +595,7 @@ impl SessionView {
 
     pub(super) fn provider_choices(&self, cx: &gpui::App) -> Vec<ProviderRow> {
         let rt = self.runtime.read(cx);
-        let mut rows = SessionRuntime::provider_rows_for(
-            rt.provider_kind(),
-            rt.has_turns(),
-            &crate::settings_providers::live_visible_provider_ids(),
-        );
-        if let Some(catalog) = crate::runtime::acp_agents() {
-            let agents = catalog.list();
-            if !agents.is_empty() {
-                rows.retain(|row| row.id != ProviderId::Acp.as_str());
-                rows.extend(agents.into_iter().map(|agent| ProviderRow {
-                    id: format!("acp:{}", agent.id()), label: agent.name, detail: String::new(),
-                }));
-            }
-        }
-        rows
+        SessionRuntime::provider_rows(rt.provider_kind(), rt.has_turns())
     }
 
     /// Open the provider menu (never a toggle): the row menu's Continue
@@ -656,12 +642,25 @@ impl SessionRuntime {
     /// Every provider by mark and name, the current one checked (D4). A
     /// fresh session swaps to the pick; a session with turns keeps its
     /// lane, so the pick opens the hand-off confirm and the menu reads
-    /// "Continue in…" (docs/82 8.5). Row ids are plain wire ids, what
-    /// [`SessionView::pick_provider`] parses back (it still reads a
-    /// `handoff:<wire>` id from a scripted verb).
-    #[cfg(all(test, feature = "probe"))]
+    /// "Continue in…" (docs/82 8.5). Plain wire ids name built-in rows
+    /// and `acp:<id>` names an individual configured agent. Both go
+    /// through [`SessionView::pick_provider`].
     pub(super) fn provider_rows(current: ProviderId, has_turns: bool) -> Vec<ProviderRow> {
-        Self::provider_rows_for(current, has_turns, &ProviderId::all())
+        let mut rows = SessionRuntime::provider_rows_for(
+            current,
+            has_turns,
+            &crate::settings_providers::live_visible_provider_ids(),
+        );
+        if let Some(catalog) = crate::runtime::acp_agents() {
+            let agents = catalog.list();
+            if !agents.is_empty() {
+                rows.retain(|row| row.id != ProviderId::Acp.as_str());
+                rows.extend(agents.into_iter().map(|agent| ProviderRow {
+                    id: format!("acp:{}", agent.id()), label: agent.name, detail: String::new(),
+                }));
+            }
+        }
+        rows
     }
 
     /// [`Self::provider_rows`] over `ids`: the live menu passes only the
