@@ -175,7 +175,7 @@ impl Harness {
                 return;
             }
         }
-        window.focus(&self.focus_root, cx);
+        window.focus(&self.window_sync.focus_root, cx);
     }
 
     /// Commit the address field (Enter): the highlighted omnibox row opens

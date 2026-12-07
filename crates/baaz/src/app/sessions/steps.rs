@@ -216,7 +216,7 @@ impl Harness {
         let session_id = self.active.as_ref().map(|a| a.read(cx).rt(cx).session_id.clone()).ok_or("no open session")?;
         self.start_rename(session_id, window, cx);
         if !rest.is_empty() {
-            self.rename.update(cx, |state, cx| state.set_value(rest.to_owned(), window, cx));
+            self.rename_input(cx).update(cx, |state, cx| state.set_value(rest.to_owned(), window, cx));
         }
         Ok(())
     }

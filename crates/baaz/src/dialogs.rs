@@ -1776,7 +1776,7 @@ mod tests {
         // when the picker opened with the keyboard elsewhere (a chip click).
         for keys in ["cmd-shift-p", "cmd-shift-m"] {
             vc.update(|window, cx| {
-                let root = baaz.read(cx).focus_root.clone();
+                let root = baaz.read(cx).window_sync.focus_root.clone();
                 window.focus(&root, cx);
             });
             vc.simulate_keystrokes(keys);
@@ -1814,7 +1814,7 @@ mod tests {
         vc.run_until_parked();
         assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).menu().is_some()), "/ opens its menu");
         // The click: another field takes the keyboard and the menu closes.
-        let rename = vc.update(|_, cx| gpui::Focusable::focus_handle(&baaz.read(cx).rename, cx));
+        let rename = vc.update(|_, cx| gpui::Focusable::focus_handle(&baaz.read(cx).rename_input(cx), cx));
         vc.update(|window, cx| {
             window.focus(&rename, cx);
             baaz.update(cx, |h, cx| h.overlays.update(cx, |overlays, cx| overlays.close_menu(cx)));

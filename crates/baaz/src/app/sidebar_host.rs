@@ -405,7 +405,7 @@ impl Harness {
             .map(|space| BrowseSpace { id: space.id.clone().into(), name: space.name.clone().into(), own_signins: space.own_signins })
             .collect();
         let current = self.browser.read(cx).tabs.spaces.iter().position(|s| s.id == space).unwrap_or(0);
-        let editing = self.browser.read(cx).browse_naming.clone().map(|target| BrowseEditing { target, draft: self.rename.read(cx).value().to_string().into() });
+        let editing = self.browser.read(cx).browse_naming.clone().map(|target| BrowseEditing { target, draft: self.rename_input(cx).read(cx).value().to_string().into() });
         // D4: the downloads button exists while downloads list; its dot
         // says one is running.
         let downloads = self.browser.read(cx).browse_downloads(cx);
@@ -964,6 +964,10 @@ impl Harness {
         }
     }
 
+    pub(crate) fn rename_input(&self, cx: &App) -> Entity<TextareaState> {
+        self.sidebar_pane.read(cx).rename_input().clone()
+    }
+
     /// The field the row being renamed holds: the library's dense recipe —
     /// a borderless, chromeless single line at the row-title size, with the
     /// 1 px focus border on the wrapper instead of the component. The wrapper
@@ -979,10 +983,11 @@ impl Harness {
     /// `rename` state (`rename_textarea` in the sidebar pane's render),
     /// because the library builds that row more than once per frame.
     pub(crate) fn rename_field(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let rename = self.rename_input(cx);
         Self::rename_editor(
-            &self.rename,
+            &rename,
             cx.aui().colors,
-            self.rename.focus_handle(cx).is_focused(window),
+            rename.focus_handle(cx).is_focused(window),
             cx.entity().downgrade(),
             cx,
         )

@@ -44,7 +44,7 @@ impl Harness {
 
     pub(crate) fn close_browse_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.browser.update(cx, |browser, cx| browser.close_browse_find(cx)) {
-            window.focus(&self.focus_root, cx);
+            window.focus(&self.window_sync.focus_root, cx);
         }
     }
 

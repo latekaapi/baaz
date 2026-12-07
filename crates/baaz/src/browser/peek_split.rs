@@ -287,7 +287,7 @@ impl Harness {
                 state.update(cx, |state, _| state.release_keyboard());
             }
         }
-        window.focus(&self.focus_root, cx);
+        window.focus(&self.window_sync.focus_root, cx);
         if self.browser.read(cx).browse_centre_shown(cx) == Some(half) {
             if let Some(other) = pair.partner(half) {
                 self.select_browse_sidebar_tab(other, window, cx);

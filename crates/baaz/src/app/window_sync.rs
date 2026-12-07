@@ -36,11 +36,13 @@ use super::*;
 /// The window's lifecycle state between events: its handle, the two queued
 /// passes, the composer's one-shot focus and the observations that drive
 /// them. One field on [`Harness`].
-#[derive(Default)]
 pub(crate) struct WindowSync {
     /// This window's handle: overlay intents and the deferred passes run
     /// against it. Set when the root is built.
     pub(crate) handle: Option<gpui::AnyWindowHandle>,
+    pub(crate) focus_root: FocusHandle,
+    /// Whether the traffic lights are currently hidden.
+    lights_hidden: bool,
     /// The composer takes the keyboard at the next settle (a one-shot arm:
     /// a landed switch, a closed sheet, a picked project).
     pub(crate) focus_composer: bool,
@@ -53,20 +55,152 @@ pub(crate) struct WindowSync {
     /// The browser chat's runtime, watched while it is the browser chat:
     /// its turn and its asks move the agent card.
     browser_chat_watch: Option<(gpui::EntityId, [Subscription; 2])>,
-    /// The observations behind the settle, the floats and the title. Made
-    /// once when the root is built, never cleared.
+    /// Region subscriptions and the window lifecycle's observations.
     observers: Vec<Subscription>,
 }
 
 impl WindowSync {
     /// Before the root is built: no handle yet, and the composer armed to
     /// take the keyboard once a session lands.
-    pub(crate) fn new() -> Self {
-        WindowSync { focus_composer: true, ..Default::default() }
+    pub(super) fn new(focus_root: FocusHandle) -> Self {
+        WindowSync {
+            handle: None,
+            focus_root,
+            lights_hidden: false,
+            focus_composer: true,
+            settle_queued: false,
+            floats_queued: false,
+            floats: Default::default(),
+            browser_chat_watch: None,
+            observers: Vec::new(),
+        }
+    }
+
+    /// The lights sit with the sidebar or its peek. Call the native window
+    /// only when their visibility changes.
+    pub(super) fn sync_traffic_lights(&mut self, peek_closed: bool, window: &Window, cx: &App) {
+        let hidden = !crate::layout::Layout::get(cx).sidebar_open && peek_closed;
+        if hidden != self.lights_hidden {
+            self.lights_hidden = hidden;
+            crate::native_lights::set_traffic_lights_hidden(window, hidden, cx);
+        }
     }
 }
 
+pub(super) enum Delivery {
+    Each,
+    Coalesce,
+}
+
+/// Deliver wakeups until the channel or its window goes away.
+pub(super) fn listen<T: 'static>(
+    mut wake: futures::channel::mpsc::UnboundedReceiver<T>,
+    delivery: Delivery,
+    update: fn(&mut Harness, &mut Context<Harness>),
+    cx: &mut Context<Harness>,
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        use futures::StreamExt as _;
+        while wake.next().await.is_some() {
+            if matches!(delivery, Delivery::Coalesce) {
+                while wake.try_recv().is_ok() {}
+            }
+            if this.update(cx, update).is_err() {
+                return;
+            }
+        }
+    })
+}
+
 impl Harness {
+    pub(super) fn listen_for_window_news(&mut self, cx: &mut Context<Self>) {
+        self.tasks.push(listen(crate::provider_status::window_status_wake(), Delivery::Coalesce, Self::sync_provider_state, cx));
+        self.tasks.push(listen(crate::watchdog::wake_channel(), Delivery::Each, Self::tier_probe_on_wake, cx));
+        self.tasks.push(listen(crate::attention::authorization_channel(), Delivery::Coalesce, |this, cx| {
+            this.settings_page.update(cx, |page, cx| page.macos_answered(cx));
+        }, cx));
+    }
+
+    pub(super) fn subscribe_to_regions(
+        &mut self,
+        search: &Entity<crate::search_palette::SearchPalette>,
+        api_key: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The right pane's asks (persist, open on a kind, a URL, a draft…).
+        let pane = self.right_pane.clone();
+        self.window_sync.observers.push(cx.subscribe_in(&pane, window, Self::on_right_pane_event));
+        // The dock's asks (a link, a busy tab's close, a block for the draft).
+        let dock = self.terminal_dock.clone();
+        self.window_sync.observers.push(cx.subscribe_in(&dock, window, Self::on_terminal_dock_event));
+        let skills = self.skills_page.clone();
+        self.window_sync.observers.push(cx.subscribe_in(&skills, window, Self::on_skills_page_event));
+        let settings = self.settings_page.clone();
+        self.window_sync.observers.push(cx.subscribe_in(&settings, window, Self::on_settings_event));
+        let connect = self.connect_screen.clone();
+        self.window_sync.observers.push(cx.subscribe_in(&connect, window, Self::on_connect_event));
+        // The setup sheet's host draws every setup sheet (it keeps the
+        // terminals across them): its dismissal pops the overlay stack.
+        let setup = self.setup.clone();
+        self.window_sync.observers.push(cx.subscribe(&setup, |this: &mut Self, setup, _: &gpui::DismissEvent, cx| {
+            this.dismiss_overlay_view(setup.entity_id(), cx);
+        }));
+        let model = self.provider_model.clone();
+        self.window_sync.observers.push(cx.subscribe(&model, Self::on_provider_model_event));
+        // The Browse view's asks (task 4.5b): its pages changed (the root's
+        // half of the reconcile), the discard sweep, the done task folders.
+        // `browser.db` landings redraw the view itself, never the root.
+        let browser = self.browser.clone();
+        self.window_sync.observers.push(cx.subscribe_in(&browser, window, Self::on_browser_event));
+        // The Bookmarks and History page (docs/82 8.6): made here, where the
+        // window is (its search field needs one), owned by the Browse view.
+        let data = browser.read(cx).data.clone();
+        let library = cx.new(|cx| crate::browser::library::LibraryPage::new(data, window, cx));
+        self.window_sync.observers.push(cx.subscribe_in(&library, window, |this, _, event: &crate::browser::library::LibraryEvent, window, cx| {
+            this.on_library_event(event.clone(), window, cx);
+        }));
+        browser.update(cx, |browser, _| browser.library = Some(library));
+        // The sidebar column's intents and wake-ups (task 4.7).
+        let sidebar = self.sidebar_pane.clone();
+        self.window_sync.observers.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar_event));
+        // The default-browser cache (B2a-H7b): render reads the cache only,
+        // so the LaunchServices lookup runs at launch and on every regained
+        // focus (`Self::on_window_activation`).
+        self.browser.update(cx, |browser, cx| browser.refresh_default_browser_cache(cx));
+        self.window_sync.observers.push(cx.subscribe(search, |this: &mut Self, _, event: &crate::search_palette::SearchEvent, cx| {
+            match event {
+                crate::search_palette::SearchEvent::QueryChanged => this.refresh_search(cx),
+                crate::search_palette::SearchEvent::ResultsChanged => {
+                    if let Some(view) = this.palette_view(cx) {
+                        view.update(cx, |palette, cx| palette.select(0, cx));
+                    }
+                    cx.notify();
+                }
+            }
+        }));
+        // Enter submits the API-key form.
+        self.window_sync.observers.push(cx.subscribe(api_key, |this: &mut Self, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.submit_api_key(cx);
+            }
+        }));
+    }
+
+    pub(super) fn start_window_tick(&mut self, cx: &mut Context<Self>) {
+        self.tasks.push(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
+            let now = baaz_core::clock::now_ms() as i64;
+            if this.update(cx, |this, cx| {
+                this.stall_tick(now, cx);
+                this.refresh_live_workers(cx);
+                this.goal_tick(now, cx);
+            }).is_err() {
+                return;
+            }
+        }));
+    }
+
     /// Wire the window's lifecycle to its causes (see the module doc). Runs
     /// once, from [`Harness::new`], with the window that hosts the root.
     pub(super) fn install_window_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -96,11 +230,11 @@ impl Harness {
         // The title is the open session's row against its project.
         let list = self.session_list.clone();
         observers.push(cx.subscribe(&list, |this, _, _: &crate::session_list::SessionListEvent, cx| this.queue_title(cx)));
-        self.window_sync.observers = observers;
+        self.window_sync.observers.extend(observers);
         // Where the window starts: the keyboard on the root (nothing is
         // focused yet), the pane page's wheel claim, the activation edge,
         // the title, and a first settle for the boot gates.
-        window.focus(&self.focus_root, cx);
+        window.focus(&self.window_sync.focus_root, cx);
         self.note_pane_page_live(cx);
         crate::provider_status::note_window_active(window.is_window_active());
         self.queue_title(cx);
@@ -243,9 +377,9 @@ impl Harness {
             return false;
         };
         let focused = window.focused(cx);
-        let free = focused.is_none() || focused == restore.held || focused.as_ref() == Some(&self.focus_root);
+        let free = focused.is_none() || focused == restore.held || focused.as_ref() == Some(&self.window_sync.focus_root);
         if free || restore.force {
-            let to = restore.to.filter(|_| !crate::runtime::captures()).unwrap_or_else(|| self.focus_root.clone());
+            let to = restore.to.filter(|_| !crate::runtime::captures()).unwrap_or_else(|| self.window_sync.focus_root.clone());
             window.focus(&to, cx);
         }
         true
@@ -260,7 +394,7 @@ impl Harness {
             return;
         }
         let Some(gone) = window.focused(cx) else {
-            window.focus(&self.focus_root, cx);
+            window.focus(&self.window_sync.focus_root, cx);
             return;
         };
         // The window still names a handle the frame did not draw: a closed
@@ -269,8 +403,8 @@ impl Harness {
         // keyboard.
         Self::after_next_frame(window, cx, move |this, window, cx| {
             let still = window.focused(cx).as_ref() == Some(&gone);
-            if still && !this.focus_root.contains_focused(window, cx) {
-                window.focus(&this.focus_root, cx);
+            if still && !this.window_sync.focus_root.contains_focused(window, cx) {
+                window.focus(&this.window_sync.focus_root, cx);
             }
         });
     }

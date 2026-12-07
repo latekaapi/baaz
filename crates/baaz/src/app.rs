@@ -55,7 +55,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use aui::composer::composer_state_rows;
 use aui::data::{button, icon_button};
 use aui::feedback::{banner, BannerKind, BannerRun};
 use aui::keys::{Cancel, FocusNext, FocusPrev, TogglePalette, ToggleSidebar};
@@ -480,6 +479,7 @@ mod mode_context;
 mod row_menu;
 mod sidebar_host;
 mod titles;
+mod terminal_boot;
 mod window_sync;
 
 /// The connection's own state, which is what the reconnect banner reads.
@@ -600,9 +600,6 @@ pub struct Harness {
     /// view, seats its tab row in Browse, and maps its events
     /// ([`crate::right_pane::RightPaneEvent`]).
     pub(crate) right_pane: Entity<crate::right_pane::RightPane>,
-    /// Whether the window's traffic lights are hidden now (closed sidebar,
-    /// no peek), so the native call runs only on a change.
-    pub(crate) lights_hidden: bool,
     /// Browse mode and the browser pane, one region entity (task 4.5): the
     /// tab model and one live `WebviewState` per tab (each observed: the
     /// page reconcile runs on its changes), the Field (omnibox) and find
@@ -618,7 +615,6 @@ pub struct Harness {
     /// window opens and to `capture_and_quit`, so a second window would wait
     /// on its own. Empty without the `probe` feature.
     pub(crate) capture: CaptureToken,
-    pub(crate) focus_root: FocusHandle,
     /// P7 import (docs/72): the cached scan plan, the open sheet, the run in
     /// flight and the journal Undo reads ([`crate::import_ui`]).
     pub(crate) import: crate::import_ui::ImportUi,
@@ -636,10 +632,6 @@ pub struct Harness {
     /// app registers may list, open, run, read, screen, send and close
     /// these tabs. Dropped (and its socket removed) on quit.
     pub(crate) terminal_service: TerminalService,
-    /// The field an inline rename types in: a session row's or the
-    /// project's (which one stands is the overlay stack's `RenameSession` /
-    /// `RenameProject` entry).
-    pub(crate) rename: Entity<TextareaState>,
     /// The Settings page (`Route::Settings`, B11): a region entity that
     /// owns its route, search, focus, Shortcuts rows and recording, and its
     /// pages' menus and folds (`settings.rs`, task 4.4).
@@ -649,10 +641,6 @@ pub struct Harness {
     /// (`skills_page.rs`, task 4.4).
     pub(crate) skills_page: Entity<crate::skills_page::SkillsPage>,
     pub(crate) tasks: Vec<Task<()>>,
-    /// The boot-time subscriptions: the right pane's events and the text
-    /// fields (rename, search, Projects and Commands queries, API key). Made
-    /// once in `new`, never cleared.
-    field_subscriptions: Vec<Subscription>,
 }
 
 impl WireCall for Harness {
@@ -679,13 +667,6 @@ impl Harness {
                 harness.update(cx, |harness, cx| harness.check_attention(cx));
             }
         });
-        // The rename field is one visual line: soft wrap off, so a long name
-        // scrolls under the caret instead of spilling a second line.
-        let rename = cx.new(|cx| {
-            let mut state = composer_state_rows("Name this session", 1, 1, window, cx);
-            state.set_soft_wrap(false, window, cx);
-            state
-        });
         // The session list, and the sidebar column over it: the pane holds
         // the list and the rename field, never this entity.
         // The divider's last settled x, or the default for a fresh store.
@@ -694,11 +675,7 @@ impl Harness {
         layout::Layout::init(cx);
         let restored = layout::sidebar_width(layout::Layout::get(cx));
         let session_list = cx.new(|_| crate::session_list::SessionList::new());
-        // The pane owns the divider's drag, starting at the restored width.
-        let sidebar_pane = {
-            let (list, rename) = (session_list.clone(), rename.clone());
-            cx.new(move |cx| SidebarPane::new(list, rename, restored, cx))
-        };
+        let sidebar_pane = cx.new(|cx| SidebarPane::for_window(session_list.clone(), restored, window, cx));
         // The API-key field: masked, with the capture-safe placeholder. Enter
         // inside it submits (single-line inputs always emit `PressEnter`).
         let api_key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Paste your key"));
@@ -788,19 +765,15 @@ impl Harness {
             overlays,
             right_pane,
             browser,
-            lights_hidden: false,
             capture,
-            focus_root,
             import: crate::import_ui::ImportUi::boot(),
             current_project: None,
             terminal_dock,
             terminal_service,
-            rename: rename.clone(),
             settings_page,
             skills_page,
             tasks: Vec::new(),
-            field_subscriptions: Vec::new(),
-            window_sync: window_sync::WindowSync::new(),
+            window_sync: window_sync::WindowSync::new(focus_root),
         };
         // Every window preference lives in the layout global (task 4.1): a
         // change from anywhere — a Settings switch, a menu, a step, the
@@ -831,243 +804,9 @@ impl Harness {
         // The CEF claim check's live-mode flag starts where the window
         // starts; every switch after this rides `set_mode`.
         crate::keymap::set_claim_live_browse(browse);
-        // When the agent opens a URL the Browser pane opens on it — never
-        // focused, so the person's keyboard stays where it was while they
-        // watch. Deferred for the same re-entrancy reason as the dock hook
-        // below: the hook runs inside `drain`, inside a Harness update.
-        //
-        // Every hook holds the Harness weakly: the service is a field of the
-        // Harness, so a strong handle here would keep both alive forever and
-        // the service's drop (which removes the socket file) would never
-        // run. A hook that fires after the Harness is gone does nothing,
-        // and the caller hears the tools are unavailable.
-        let browser_harness = cx.entity().downgrade();
-        this.terminal_service.page_tools.set_browser_open_hook(move |cx: &mut App, session: String| {
-            let harness = browser_harness.clone();
-            cx.defer(move |cx| {
-                let _ = harness.update(cx, |harness, cx| harness.open_browser_for_agent(&session, cx));
-            });
-        });
-        // docs/85 13.1–13.4: the pane tools, answered on the UI thread
-        // after the drain that queued them (same re-entrancy rule).
-        let pane_harness = cx.entity().downgrade();
-        this.terminal_service.set_pane_hook(move |cx: &mut App, call| {
-            let harness = pane_harness.clone();
-            cx.defer(move |cx| {
-                let _ = harness.update(cx, |harness, cx| harness.pane_tool_call(call, cx));
-            });
-        });
-        // docs/90 11.8, 12.1: a command through the terminal tools, judged
-        // by the calling session's mode and what the person allowed it.
-        let ask_harness = cx.entity().downgrade();
-        this.terminal_service.set_ask_hook(move |cx: &mut App, ask| {
-            let harness = ask_harness.clone();
-            cx.defer(move |cx| {
-                let _ = harness.update(cx, |harness, cx| harness.terminal_ask(ask, cx));
-            });
-        });
-        // docs/90 2.4: session_read reads a session's live runtime too.
-        let turns_harness = cx.entity().downgrade();
-        this.terminal_service.set_live_turns_hook(move |cx: &mut App, session: String, reply| {
-            let harness = turns_harness.clone();
-            cx.defer(move |cx| {
-                let live = harness
-                    .update(cx, |harness, cx| {
-                        let runtime = harness.registry.find_runtime(harness.active.as_ref(), &session, cx)?;
-                        runtime.read(cx).session().map(|session| session.turns.clone())
-                    })
-                    .ok()
-                    .flatten();
-                reply(live);
-            });
-        });
-        let tabs_harness = cx.entity().downgrade();
-        this.terminal_service.page_tools.set_browser_tabs_hook(move |cx: &mut App, call| {
-            let harness = tabs_harness.clone();
-            cx.defer(move |cx| {
-                let _ = harness.update(cx, |harness, cx| harness.agent_tabs_call(call, cx));
-            });
-        });
-        // When the agent runs something the terminal shows where it sits —
-        // never focused, so the person's keyboard stays where it was while
-        // they watch (`reveal_terminal_for_agent`).
-        let activity_harness = cx.entity().downgrade();
-        this.terminal_service.set_activity_hook(move |cx: &mut App, session: Option<&str>| {
-            // Deferred to the end of the effect cycle, so it lands after the
-            // `drain` (run inside a Harness update) that reported the
-            // activity.
-            let harness = activity_harness.clone();
-            let session = session.map(str::to_owned);
-            cx.defer(move |cx| {
-                let _ = harness.update(cx, |harness, cx| harness.reveal_terminal_for_agent(session.as_deref(), cx));
-            });
-        });
-        // The service's requests queue on socket threads; this pump runs
-        // them on the UI thread until the window is gone. A pass is one
-        // `drain`: queued tools answer and waiting runs are polled, so a
-        // long run never stalls a frame. Passes come every 15 ms only while
-        // something waits (100 ms for a long command); otherwise the pump sleeps until a socket thread
-        // queues a job (a 2 s fallback pass covers anything that slipped
-        // past the signal). It used to wake the UI thread 66 times a second
-        // forever (perf audit 2026-10-16).
-        let mut woken = this.terminal_service.take_wake();
-        this.tasks.push(cx.spawn(async move |this, cx| {
-            use futures::StreamExt as _;
-            // The print the last pass drew from: a change made between passes
-            // (a turn's end settling its asks, docs/90 6.11) redraws on the
-            // next pass too, not only one a drain makes.
-            let mut seen: Option<u64> = None;
-            // Who waited on the person at a page then: a session that starts
-            // or stops waiting updates its row (F-173).
-            let mut waiting: Vec<String> = Vec::new();
-            loop {
-                let pace = match this.update(cx, |this, _| this.terminal_service.pace()) {
-                    Ok(pace) => pace,
-                    Err(_) => return,
-                };
-                match woken.as_mut() {
-                    Some(rx) if pace.is_none() => {
-                        let timer = cx.background_executor().timer(std::time::Duration::from_secs(2));
-                        futures::pin_mut!(timer);
-                        let closed = matches!(futures::future::select(rx.next(), timer).await, futures::future::Either::Left((None, _)));
-                        while rx.try_recv().is_ok() {}
-                        if closed {
-                            // A closed signal would answer at once forever:
-                            // fall back to the timer.
-                            woken = None;
-                        }
-                    }
-                    _ => cx.background_executor().timer(pace.unwrap_or(std::time::Duration::from_millis(15))).await,
-                }
-                let alive = this.update(cx, |this, cx| {
-                    let before = seen.unwrap_or_else(|| this.terminal_service.page_tools.activity_print());
-                    this.drain_agent_tools(cx);
-                    // The line and the task folders follow the agent's page work:
-                    // a window at rest draws nothing until told.
-                    let now = this.terminal_service.page_tools.activity_print();
-                    if now != before {
-                        cx.notify();
-                    }
-                    seen = Some(now);
-                    let asking = this.terminal_service.page_tools.sessions_asking();
-                    if asking != waiting {
-                        for session in waiting.iter().chain(&asking) {
-                            this.sync_row_live(session, false, cx);
-                        }
-                        waiting = asking;
-                    }
-                });
-                if alive.is_err() {
-                    return;
-                }
-            }
-        }));
-        // A provider probe landed off the UI thread: re-read the statuses
-        // now. Nothing renders at rest (P0), so waiting for a frame left a
-        // finished probe — an install, a sign-in — unseen until the pointer
-        // moved (docs/65 §1).
-        let mut status_wake = crate::provider_status::window_status_wake();
-        this.tasks.push(cx.spawn(async move |this, cx| {
-            use futures::StreamExt as _;
-            while status_wake.next().await.is_some() {
-                while status_wake.try_recv().is_ok() {}
-                if this.update(cx, |this, cx| this.sync_provider_state(cx)).is_err() {
-                    return;
-                }
-            }
-        }));
-        // The machine woke: a tier probe that got no verdict gets another go.
-        let mut wake = crate::watchdog::wake_channel();
-        this.tasks.push(cx.spawn(async move |this, cx| {
-            use futures::StreamExt as _;
-            while wake.next().await.is_some() {
-                if this.update(cx, |this, cx| this.tier_probe_on_wake(cx)).is_err() {
-                    return;
-                }
-            }
-        }));
-        // macOS's answer about Baaz's notifications changed (docs/90 9.10,
-        // F-153): it lands on macOS's thread; Settings › Notifications
-        // draws it here, on the window's.
-        let mut notify_auth = crate::attention::authorization_channel();
-        this.tasks.push(cx.spawn(async move |this, cx| {
-            use futures::StreamExt as _;
-            while notify_auth.next().await.is_some() {
-                while notify_auth.try_recv().is_ok() {}
-                let redrawn = this.update(cx, |this, cx| this.settings_page.update(cx, |page, cx| page.macos_answered(cx)));
-                if redrawn.is_err() {
-                    return;
-                }
-            }
-        }));
-        // Typing in the rename field redraws the row being renamed — in the
-        // sidebar pane, which owns that element, as well as here for the
-        // header title that shares the field.
-        // The right pane's asks (persist, open on a kind, a URL, a draft…).
-        let pane = this.right_pane.clone();
-        this.field_subscriptions.push(cx.subscribe_in(&pane, window, Self::on_right_pane_event));
-        // The dock's asks (a link, a busy tab's close, a block for the draft).
-        let dock = this.terminal_dock.clone();
-        this.field_subscriptions.push(cx.subscribe_in(&dock, window, Self::on_terminal_dock_event));
-        // The Skills page's asks (the project menu, a Muse session for A5).
-        let skills = this.skills_page.clone();
-        this.field_subscriptions.push(cx.subscribe_in(&skills, window, Self::on_skills_page_event));
-        let settings = this.settings_page.clone();
-        this.field_subscriptions.push(cx.subscribe_in(&settings, window, Self::on_settings_event));
-        let connect = this.connect_screen.clone();
-        this.field_subscriptions.push(cx.subscribe_in(&connect, window, Self::on_connect_event));
-        // The setup sheet's host draws every setup sheet (it keeps the
-        // terminals across them): its dismissal pops the overlay stack.
-        let setup = this.setup.clone();
-        this.field_subscriptions.push(cx.subscribe(&setup, |this: &mut Self, setup, _: &gpui::DismissEvent, cx| {
-            this.dismiss_overlay_view(setup.entity_id(), cx);
-        }));
-        let model = this.provider_model.clone();
-        this.field_subscriptions.push(cx.subscribe(&model, Self::on_provider_model_event));
-        // The Browse view's asks (task 4.5b): its pages changed (the root's
-        // half of the reconcile), the discard sweep, the done task folders.
-        // `browser.db` landings redraw the view itself, never the root.
-        let browser = this.browser.clone();
-        this.field_subscriptions.push(cx.subscribe_in(&browser, window, Self::on_browser_event));
-        // The Bookmarks and History page (docs/82 8.6): made here, where the
-        // window is (its search field needs one), owned by the Browse view.
-        let data = browser.read(cx).data.clone();
-        let library = cx.new(|cx| crate::browser::library::LibraryPage::new(data, window, cx));
-        this.field_subscriptions.push(cx.subscribe_in(&library, window, |this, _, event: &crate::browser::library::LibraryEvent, window, cx| {
-            this.on_library_event(event.clone(), window, cx);
-        }));
-        browser.update(cx, |browser, _| browser.library = Some(library));
-        // The sidebar column's intents and wake-ups (task 4.7).
-        let sidebar = this.sidebar_pane.clone();
-        this.field_subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar_event));
-        // The default-browser cache (B2a-H7b): render reads the cache only,
-        // so the LaunchServices lookup runs at launch and on every regained
-        // focus (`Self::on_window_activation`).
-        this.browser.update(cx, |browser, cx| browser.refresh_default_browser_cache(cx));
-        this.field_subscriptions.push(cx.subscribe(&rename, |this: &mut Self, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.sidebar_pane.update(cx, |_, cx| cx.notify());
-            }
-        }));
-        this.field_subscriptions.push(cx.subscribe(&search, |this: &mut Self, _, event: &crate::search_palette::SearchEvent, cx| {
-            match event {
-                crate::search_palette::SearchEvent::QueryChanged => this.refresh_search(cx),
-                crate::search_palette::SearchEvent::ResultsChanged => {
-                    if let Some(view) = this.palette_view(cx) {
-                        view.update(cx, |palette, cx| palette.select(0, cx));
-                    }
-                    cx.notify();
-                }
-            }
-        }));
-        // The API-key field: Enter submits. A keystroke redraws the window
-        // the field is drawn in, and the Muse sheet works `can_submit` out
-        // from the field's text as it draws.
-        this.field_subscriptions.push(cx.subscribe(&api_key, |this: &mut Self, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.submit_api_key(cx);
-            }
-        }));
+        this.tasks.push(this.terminal_service.attach(cx));
+        this.listen_for_window_news(cx);
+        this.subscribe_to_regions(&search, &api_key, window, cx);
         // A damaged store was set aside while booting, or a background write
         // fails later: one toast each (docs/81 A F8, F9). The wake channel
         // is closed in tests, like the status wake: those call
@@ -1075,20 +814,12 @@ impl Harness {
         if !cfg!(all(test, feature = "probe")) {
             this.raise_store_problems(cx);
         }
-        let mut store_wake = if cfg!(all(test, feature = "probe")) {
+        let store_wake = if cfg!(all(test, feature = "probe")) {
             futures::channel::mpsc::unbounded().1
         } else {
             crate::store::problem_wake()
         };
-        this.tasks.push(cx.spawn(async move |this, cx| {
-            use futures::StreamExt as _;
-            while store_wake.next().await.is_some() {
-                while store_wake.try_recv().is_ok() {}
-                if this.update(cx, |this, cx| this.raise_store_problems(cx)).is_err() {
-                    return;
-                }
-            }
-        }));
+        this.tasks.push(window_sync::listen(store_wake, window_sync::Delivery::Coalesce, Self::raise_store_problems, cx));
         // A restart mid-flight still hides every side session: the persisted
         // `side_session` flags rejoin the in-memory record at boot.
         this.session_list.update(cx, |list, _| {
@@ -1125,20 +856,7 @@ impl Harness {
                     this.resume_goals_on_open(cx);
                 });
             }));
-            // docs/85 14.7: the stall rules, once a minute.
-            this.tasks.push(cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
-                let now = baaz_core::clock::now_ms() as i64;
-                if this.update(cx, |this, cx| {
-                    this.stall_tick(now, cx);
-                    // docs/90 5.5 (rule 36): every Workers block's minutes.
-                    this.refresh_live_workers(cx);
-                    // docs/85 15.4: goal waits, stalls and keep-awake.
-                    this.goal_tick(now, cx);
-                }).is_err() {
-                    return;
-                }
-            }));
+            this.start_window_tick(cx);
         }
         #[cfg(feature = "probe")]
         if this.capture_boot(window, cx) {
@@ -3376,13 +3094,7 @@ impl Render for Harness {
                 })
                 .on_overlay_bounds(move |rects, window, cx| {
                     let _ = holes.update(cx, |this, cx| {
-                        // The lights belong to the sidebar's row: gone with
-                        // the column, back while the peek card is on screen.
-                        let hidden = !crate::layout::Layout::get(cx).sidebar_open && rects.is_empty();
-                        if hidden != this.lights_hidden {
-                            this.lights_hidden = hidden;
-                            crate::native_lights::set_traffic_lights_hidden(window, hidden, cx);
-                        }
+                        this.window_sync.sync_traffic_lights(rects.is_empty(), window, cx);
                         // A pane filling the window has its page under the
                         // peek (sidebar closed): the peek cuts through it.
                         let pane_page = (this.right_fills(cx) && crate::layout::right_kind(crate::layout::Layout::get(cx)) == layout::RightKind::Browser)
@@ -3576,7 +3288,7 @@ impl Render for Harness {
                 } else {
                     aui::keys::ROOT_CONTEXT
                 })
-                .track_focus(&self.focus_root)
+                .track_focus(&self.window_sync.focus_root)
                 // A mouse-down outside the browser page's rect hands the
                 // keyboard back when the page holds it. Capture phase, next
                 // to `track_pointer`, and never consuming: the click still
@@ -4379,7 +4091,7 @@ mod tests {
         assert!(opened.is_ok(), "the scripted tab opens: {opened:?}");
         vc.update(|window, cx| baaz.update(cx, |h, cx| h.with_terminal_dock(cx, |dock, cx| dock.opened(window, cx))));
         vc.run_until_parked();
-        let on_root = |vc: &mut gpui::VisualTestContext| vc.update(|window, cx| baaz.read(cx).focus_root.contains_focused(window, cx));
+        let on_root = |vc: &mut gpui::VisualTestContext| vc.update(|window, cx| baaz.read(cx).window_sync.focus_root.contains_focused(window, cx));
         assert!(on_root(vc), "the terminal holds the keyboard, under the root");
         vc.update(|_, cx| crate::layout::Layout::update(cx, |layout| layout.terminal_open = false));
         for _ in 0..4 {

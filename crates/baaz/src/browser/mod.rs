@@ -1108,7 +1108,7 @@ mod tests {
         let before = count(vc);
         assert!(before >= 2, "two person tabs to close one of: {before}");
         vc.update(|window, cx| {
-            let root = baaz.read(cx).focus_root.clone();
+            let root = baaz.read(cx).window_sync.focus_root.clone();
             window.focus(&root, cx);
         });
         vc.run_until_parked();
@@ -1159,7 +1159,7 @@ mod tests {
         let before = count(vc);
         assert_eq!(before, 2, "a blank tab and the real one: {before}");
         vc.update(|window, cx| {
-            let root = baaz.read(cx).focus_root.clone();
+            let root = baaz.read(cx).window_sync.focus_root.clone();
             window.focus(&root, cx);
         });
         vc.run_until_parked();

@@ -256,7 +256,7 @@ impl Harness {
             .and_then(|m| m.name.clone())
             .or_else(|| self.session_list.read(cx).sessions.iter().find(|e| e.id == session_id).map(|e| e.label.clone()))
             .unwrap_or_default();
-        self.rename.update(cx, |state, cx| {
+        self.rename_input(cx).update(cx, |state, cx| {
             state.set_placeholder("Name this session", window, cx);
             state.set_value(current, window, cx);
             // Typing replaces the old name, as everywhere on the Mac (F-261).
@@ -264,7 +264,7 @@ impl Harness {
         });
         let entry = Self::rename_entry(crate::overlay_stack::Layer::RenameSession(session_id));
         self.overlays.update(cx, |o, cx| o.push(entry, cx));
-        window.focus(&self.rename.focus_handle(cx), cx);
+        window.focus(&self.rename_input(cx).focus_handle(cx), cx);
     }
 
     /// Commit whatever is in the rename field: the project when a project
@@ -276,7 +276,7 @@ impl Harness {
             return;
         }
         let Some(session_id) = self.renaming(cx) else { return };
-        let text = self.rename.read(cx).value().to_string();
+        let text = self.rename_input(cx).read(cx).value().to_string();
         self.rename_session(session_id, Some(text), cx);
         self.arm_composer_focus(cx);
         let _ = window;

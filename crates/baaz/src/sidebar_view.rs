@@ -535,8 +535,22 @@ impl SidebarPane {
     /// The id the pane hands the virtual list.
     pub(crate) const SIDEBAR_VIEW_ID: &'static str = "sessions";
 
-    /// The column over `list`, typing renames in `rename`, `width` wide
-    /// (what `layout.json` restored).
+    /// The editor shared by the sidebar and header.
+    pub(crate) fn rename_input(&self) -> &Entity<TextareaState> {
+        &self.rename
+    }
+
+    pub(crate) fn for_window(list: Entity<SessionList>, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // A long name scrolls under the caret on one line.
+        let rename = cx.new(|cx| {
+            let mut state = aui::composer::composer_state_rows("Name this session", 1, 1, window, cx);
+            state.set_soft_wrap(false, window, cx);
+            state
+        });
+        Self::new(list, rename, width, cx)
+    }
+
+    /// The column over `list` at the restored width, with its rename input.
     pub(crate) fn new(list: Entity<SessionList>, rename: Entity<TextareaState>, width: f32, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
             // A list change re-renders the column from the list's own
@@ -544,6 +558,11 @@ impl SidebarPane {
             // notify raised inside a draw, while an event always reaches
             // its subscribers once the draw is over.
             cx.subscribe(&list, |_, _, _: &SessionListEvent, cx| cx.notify()),
+            cx.subscribe(&rename, |_, _, event: &gpui_kit::base::input::InputEvent, cx| {
+                if matches!(event, gpui_kit::base::input::InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             // The window preferences the column draws (grouping, sort,
             // summary line, mode, collapse) live in the layout global: a
             // change re-renders the cached pane with no notify at the write.
@@ -2073,10 +2092,10 @@ mod tests {
                 h.browser.update(cx, |bv, _| bv.tabs.open(space, crate::browser::Owner::Person, "https://b.example/", None));
             })
         });
-        vc.update(|window, cx| window.focus(&baaz.read(cx).focus_root.clone(), cx));
+        vc.update(|window, cx| window.focus(&baaz.read(cx).window_sync.focus_root.clone(), cx));
         vc.update(|window, cx| {
             assert!(
-                baaz.read(cx).focus_root.is_focused(window),
+                baaz.read(cx).window_sync.focus_root.is_focused(window),
                 "focus rests on the focus root"
             );
             baaz.update(cx, |h, cx| h.close_browse_shortcut(window, cx));

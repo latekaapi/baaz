@@ -174,12 +174,12 @@ impl Harness {
             o.close(crate::overlay_stack::LayerKind::RenameSession, cx);
         });
         // The session row's field, so its placeholder says what is named here.
-        self.rename.update(cx, |state, cx| {
+        self.rename_input(cx).update(cx, |state, cx| {
             state.set_placeholder("Name", window, cx);
             state.set_value(draft.to_owned(), window, cx);
         });
         self.browser.update(cx, |browser, cx| browser.set_naming(Some(target), cx));
-        window.focus(&self.rename.focus_handle(cx), cx);
+        window.focus(&self.rename_input(cx).focus_handle(cx), cx);
     }
 
     /// Commit a name field (Enter), then hand the keyboard back. A blank

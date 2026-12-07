@@ -209,7 +209,7 @@ impl Harness {
             BrowserEvent::PageRectMoved => {}
             BrowserEvent::PageTookKeyboard => {
                 if let Some(target) = self.browser.read(cx).browse_naming.clone() {
-                    let text = self.rename.read(cx).value().to_string();
+                    let text = self.rename_input(cx).read(cx).value().to_string();
                     self.leave_browse_name(target, &text, cx);
                 }
             }

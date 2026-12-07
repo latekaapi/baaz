@@ -239,7 +239,7 @@ impl Harness {
                     // page did nothing (B1b, live). Focus the root first so
                     // `AuiRoot` bindings resolve. The handle is cloned out
                     // first: dispatching inside a Harness update re-enters it.
-                    let root = this.update(cx, |this, _| this.focus_root.clone()).ok();
+                    let root = this.update(cx, |this, _| this.window_sync.focus_root.clone()).ok();
                     let _ = cx.update(|window, cx| {
                         // Unconditionally: the keystroke came from a page, so
                         // whatever gpui still calls focused is stale — often the

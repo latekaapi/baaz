@@ -243,14 +243,14 @@ impl Harness {
         self.current_project = Some(id.clone());
         projects::write(&self.session_list.read(cx).projects);
         self.note_project_changed(cx);
-        self.rename.update(cx, |state, cx| {
+        self.rename_input(cx).update(cx, |state, cx| {
             state.set_placeholder("Name this project", window, cx);
             state.set_value(project.name, window, cx);
             state.select_all(window, cx);
         });
         let entry = Self::rename_entry(crate::overlay_stack::Layer::RenameProject(id));
         self.overlays.update(cx, |o, cx| o.push(entry, cx));
-        window.focus(&self.rename.focus_handle(cx), cx);
+        window.focus(&self.rename_input(cx).focus_handle(cx), cx);
     }
 
     /// Ask before removing a project from the sidebar: a danger dialog in
@@ -319,7 +319,7 @@ impl Harness {
         self.overlays.update(cx, |o, cx| {
             o.close(crate::overlay_stack::LayerKind::RenameProject, cx);
         });
-        let text = self.rename.read(cx).value().to_string();
+        let text = self.rename_input(cx).read(cx).value().to_string();
         let text = text.trim().to_owned();
         self.session_list.update(cx, |list, _| {
             if let Some(project) = list.projects.projects.iter_mut().find(|p| p.id == id) {
