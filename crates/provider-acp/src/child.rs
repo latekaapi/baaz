@@ -32,7 +32,7 @@ use serde_json::Value;
 
 use crate::files;
 use crate::fold::{AcpFold, Ending};
-use crate::wire::{self, Frame, StopReason};
+use crate::wire::{self, Frame};
 
 /// What the pump says when the child died under the session, with the
 /// child's last stderr line when it left one.
@@ -348,8 +348,9 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
         Frame::Response { id, result } => {
             let Some(id) = id.as_u64() else { return };
             let mut held = lock(shared);
-            if held.prompts.remove(&id).is_some() {
-                end_turn(&mut held, &Ending::Stopped(StopReason::of(&result)), events, write);
+            if held.prompts.contains_key(&id) {
+                end_turn(&mut held, &Ending::prompt_result(&result), events, write);
+                held.prompts.remove(&id);
                 return;
             }
             if held.opening.is_some() {
@@ -361,8 +362,9 @@ fn step(frame: Frame, shared: &Mutex<Shared>, requests: &Requests, events: &Send
         Frame::Error { id, code, message } => {
             let Some(id) = id.as_u64() else { return };
             let mut held = lock(shared);
-            if held.prompts.remove(&id).is_some() {
+            if held.prompts.contains_key(&id) {
                 end_turn(&mut held, &Ending::Failed { code, message }, events, write);
+                held.prompts.remove(&id);
                 return;
             }
             drop(held);

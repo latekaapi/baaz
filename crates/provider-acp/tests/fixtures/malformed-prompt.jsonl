@@ -1,0 +1,14 @@
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "baaz", "version": "0.1.0"}}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "promptCapabilities": {"image": false, "audio": false, "embeddedContext": false}, "mcpCapabilities": {"http": false, "sse": false}}, "agentInfo": {"name": "stand-in-agent", "title": "Stand-in Agent", "version": "0.4.2"}, "authMethods": []}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/workspace", "mcpServers": []}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "sess-cancel"}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "sess-cancel", "prompt": [{"type": "text", "text": "Watch the build and tell me when it settles."}]}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 3, "result": {}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {"sessionId": "sess-cancel", "prompt": [{"type": "text", "text": "Watch the build and tell me when it settles."}]}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 4, "error": {}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 5, "method": "session/prompt", "params": {"sessionId": "sess-cancel", "prompt": [{"type": "text", "text": "Watch the build and tell me when it settles."}]}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 5, "result": {"stopReason": "end_turn"}, "error": {"message": "the agent failed"}}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 6, "method": "session/prompt", "params": {"sessionId": "sess-cancel", "prompt": [{"type": "text", "text": "Watch the build and tell me when it settles."}]}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 6}}
+{"_dir": "client->agent", "frame": {"jsonrpc": "2.0", "id": 7, "method": "session/prompt", "params": {"sessionId": "sess-cancel", "prompt": [{"type": "text", "text": "Watch the build and tell me when it settles."}]}}}
+{"_dir": "agent->client", "frame": {"jsonrpc": "2.0", "id": 7, "result": {"stopReason": "end_turn"}}}

@@ -255,6 +255,27 @@ fn a_cancel_ends_the_turn_interrupted() {
 }
 
 #[test]
+fn malformed_matching_prompt_replies_fail_and_release_the_turn() {
+    let plan = protocol_fixture("malformed-prompt.jsonl");
+    let mut rig = open("malformed-prompt", &[&plan]);
+    for message in [
+        "the agent returned an invalid session/prompt result",
+        "the agent returned an RPC error",
+        "the agent failed",
+        "the agent returned an invalid RPC reply",
+    ] {
+        let turn = rig.submit("Run the stand-in.");
+        rig.until(settled(&turn));
+        assert_eq!(outcome(&rig.seen, &turn), Some(TurnOutcome::Failed {
+            message: Some(message.into()), signed_out: false,
+        }));
+    }
+    let turn = rig.submit("Finish normally.");
+    rig.until(settled(&turn));
+    assert_eq!(outcome(&rig.seen, &turn), Some(TurnOutcome::Completed));
+}
+
+#[test]
 fn contract_refusals_recover_after_malformed_output_and_keep_one_prompt_in_flight() {
     let plan = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refusals.jsonl");
     let mut rig = open("refusals", &[&plan.to_string_lossy()]);

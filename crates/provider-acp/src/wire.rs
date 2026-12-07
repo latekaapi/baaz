@@ -37,6 +37,8 @@ pub const REQUEST_PERMISSION: &str = "session/request_permission";
 pub(crate) const SET_MODE: &str = "session/set_mode";
 pub(crate) const READ_FILE: &str = "fs/read_text_file";
 pub(crate) const WRITE_FILE: &str = "fs/write_text_file";
+pub(crate) const INVALID_REQUEST: i64 = -32600;
+pub(crate) const INTERNAL_ERROR: i64 = -32603;
 pub(crate) const INVALID_PARAMS: i64 = -32602;
 pub(crate) const RESOURCE_NOT_FOUND: i64 = -32002;
 pub(crate) const REQUEST_CANCELLED: i64 = -32800;
@@ -103,13 +105,17 @@ pub fn frame_of(mut value: Value) -> Option<Frame> {
         (Some(method), Some(id)) => Some(Frame::Request { id, method, params }),
         (Some(method), None) => Some(Frame::Notification { method, params }),
         (None, Some(id)) => match (object.remove("error"), object.remove("result")) {
-            (Some(error), None) => Some(Frame::Error {
+            (Some(error), _) => Some(Frame::Error {
                 id,
-                code: error.get("code")?.as_i64()?,
-                message: error.get("message")?.as_str()?.to_owned(),
+                code: error.get("code").and_then(Value::as_i64).unwrap_or(INTERNAL_ERROR),
+                message: error.get("message").and_then(Value::as_str).unwrap_or("the agent returned an RPC error").to_owned(),
             }),
             (None, Some(result)) => Some(Frame::Response { id, result }),
-            _ => None,
+            (None, None) => Some(Frame::Error {
+                id,
+                code: INVALID_REQUEST,
+                message: "the agent returned an invalid RPC reply".to_owned(),
+            }),
         },
         (None, None) => None,
     }
@@ -292,15 +298,16 @@ pub enum StopReason {
 
 impl StopReason {
     /// Read a `session/prompt` result.
-    pub fn of(result: &Value) -> Self {
-        match result.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn") {
+    pub fn of(result: &Value) -> Option<Self> {
+        let reason = result.get("stopReason").and_then(Value::as_str).filter(|reason| !reason.is_empty())?;
+        Some(match reason {
             "end_turn" => StopReason::EndTurn,
             "max_tokens" => StopReason::MaxTokens,
             "max_turn_requests" => StopReason::MaxTurnRequests,
             "refusal" => StopReason::Refusal,
             "cancelled" => StopReason::Cancelled,
             other => StopReason::Other(other.to_owned()),
-        }
+        })
     }
 }
 
@@ -425,9 +432,9 @@ mod tests {
 
     #[test]
     fn stop_reasons_read_and_unknowns_keep_their_words() {
-        assert_eq!(StopReason::of(&json!({"stopReason": "cancelled"})), StopReason::Cancelled);
-        assert_eq!(StopReason::of(&json!({"stopReason": "max_tokens"})), StopReason::MaxTokens);
-        assert_eq!(StopReason::of(&json!({"stopReason": "later"})), StopReason::Other("later".into()));
-        assert_eq!(StopReason::of(&json!({})), StopReason::EndTurn);
+        assert_eq!(StopReason::of(&json!({"stopReason": "cancelled"})), Some(StopReason::Cancelled));
+        assert_eq!(StopReason::of(&json!({"stopReason": "max_tokens"})), Some(StopReason::MaxTokens));
+        assert_eq!(StopReason::of(&json!({"stopReason": "later"})), Some(StopReason::Other("later".into())));
+        assert_eq!(StopReason::of(&json!({})), None);
     }
 }

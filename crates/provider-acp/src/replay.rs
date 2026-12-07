@@ -16,7 +16,7 @@ use provider::{ProviderEvent, Replay};
 use serde_json::Value;
 
 use crate::fold::{AcpFold, Ending};
-use crate::wire::{self, Frame, StopReason};
+use crate::wire::{self, Frame};
 
 /// One recorded step.
 #[derive(Clone, Debug)]
@@ -143,7 +143,7 @@ pub fn fold_recording(text: &str) -> Option<Replay> {
                     Some(wire::SESSION_LOAD) => fold.end_history(),
                     Some(wire::SESSION_PROMPT) => {
                         prompts.remove(&key);
-                        settle(&mut fold, &Ending::Stopped(StopReason::of(&result)), &mut events);
+                        settle(&mut fold, &Ending::prompt_result(&result), &mut events);
                     }
                     _ => {}
                 }

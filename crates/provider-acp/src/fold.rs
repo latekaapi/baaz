@@ -48,6 +48,18 @@ pub enum Ending {
     },
 }
 
+impl Ending {
+    pub(crate) fn prompt_result(result: &Value) -> Self {
+        match StopReason::of(result) {
+            Some(reason) => Self::Stopped(reason),
+            None => Self::Failed {
+                code: crate::wire::INVALID_PARAMS,
+                message: "the agent returned an invalid session/prompt result".to_owned(),
+            },
+        }
+    }
+}
+
 /// One tool call as the updates so far describe it: every field the wire
 /// sent, merged.
 #[derive(Clone, Debug)]
