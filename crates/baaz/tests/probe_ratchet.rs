@@ -295,3 +295,18 @@ fn a_build_without_the_probe_refuses_probe_runs_loudly() {
         "a capture's environment is refused too, never run as a person's app"
     );
 }
+
+/// Scripted usage readings stamp their reset times from the capture clock's
+/// "now", so a countdown reads the same however long after the fixture was
+/// written the capture runs.
+#[test]
+fn the_usage_fixture_reads_the_capture_epoch() {
+    let script = read(&repo_root().join("scripts/uiprobe.py"));
+    let at = script.find("def _usage_script():").expect("the usage fixture");
+    let body = &script[at..at + script[at..].find("\n    return").expect("its return")];
+    assert!(!body.contains("time.time()"), "the usage fixture reads the wall clock");
+    let epoch = baaz_core::clock::FROZEN_EPOCH_MS / 1_000;
+    let stated = format!("now = {}", epoch.to_string().as_bytes().rchunks(3).rev()
+        .map(|chunk| std::str::from_utf8(chunk).unwrap()).collect::<Vec<_>>().join("_"));
+    assert!(body.contains(&stated), "the usage fixture's now is not {stated}");
+}

@@ -123,7 +123,9 @@ PROBE_ENV = {**os.environ, "BAAZ_DETERMINISTIC": "1"}
 # so rather than pretending: relay records that as unverified, never as passed.
 
 def _usage_script():
-    now = int(time.time())
+    # The capture clock's "now" (baaz-core clock::FROZEN_EPOCH_MS): reset
+    # countdowns are measured against it, not the wall clock.
+    now = 1_788_944_400
     def status(provider, email, plan, usage):
         return {
             "provider": provider,
