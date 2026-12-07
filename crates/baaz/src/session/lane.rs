@@ -4971,7 +4971,7 @@ mod tests {
 
     #[gpui::test]
     fn claude_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
-        let capture = include_str!("../../../../fixtures/claude-code/permission-deny.jsonl");
+        let capture = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude-code/permission-deny.jsonl"));
         let result = capture.lines()
             .find(|line| {
                 serde_json::from_str::<serde_json::Value>(line)
@@ -4990,7 +4990,7 @@ mod tests {
 
     #[gpui::test]
     fn codex_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
-        let capture = include_str!("../../../../fixtures/codex/mcp-terminal.jsonl");
+        let capture = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/codex/mcp-terminal.jsonl"));
         let mut fold = provider_codex::fold::CodexFold::new();
         let deltas = capture.lines().flat_map(|line| {
             let (_, frame) = provider_codex::frame::decode_envelope(line).expect("Codex frame");
@@ -5006,7 +5006,7 @@ mod tests {
 
     #[gpui::test]
     fn muse_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
-        let capture = include_str!("../../../../fixtures/msp/synthetic-refused-terminal.jsonl");
+        let capture = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/msp/synthetic-refused-terminal.jsonl"));
         let (source, replay) = crate::providers::replay(capture).expect("Muse recording");
         let session_id = replay.session_id.expect("recording has a session");
         assert_recorded_refusal_row(cx, source.as_str(), &session_id, replay.events, |block| {
@@ -5018,7 +5018,7 @@ mod tests {
 
     #[gpui::test]
     fn acp_recorded_refusal_reaches_the_lane(cx: &mut gpui::TestAppContext) {
-        let capture = include_str!("../../../../fixtures/acp/permission-deny.jsonl");
+        let capture = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/acp/permission-deny.jsonl"));
         let replay = provider_acp::replay::fold_recording(capture).expect("ACP fixture");
         let session_id = replay.session_id.expect("fixture has a session");
         assert_recorded_refusal_row(cx, "acp", &session_id, replay.events, |block| {

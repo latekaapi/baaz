@@ -1905,7 +1905,7 @@ impl Drop for RunningChild {
 mod tests {
     #[test]
     fn a_resume_answer_names_the_thread_cwd() {
-        let fixture = include_str!("../../../fixtures/codex/resume.jsonl");
+        let fixture = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/codex/resume.jsonl"));
         let cwd = fixture
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())

@@ -1464,7 +1464,7 @@ mod tests {
     /// rows (the duplicated Rename / Fork / Archive building is gone).
     #[test]
     fn the_header_menu_is_the_rows_menu() {
-        assert_shared_header_menu(include_str!("dialogs.rs"));
+        assert_shared_header_menu(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/dialogs.rs")));
     }
 
     fn assert_shared_header_menu(source: &str) {
