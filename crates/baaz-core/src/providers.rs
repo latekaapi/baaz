@@ -1169,6 +1169,44 @@ mod tests {
         plain.shutdown();
     }
 
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_registry_keeps_the_selected_agent_in_a_scripted_acp_session_id() {
+        const CHILD: &str = "BAAZ_TEST_SCRIPTED_ACP_REGISTRY";
+        if std::env::var_os(CHILD).is_none() {
+            // The runtime can be installed only once, and the scripted
+            // lane counter must start where it does in a capture.
+            let state = std::env::temp_dir().join(format!("baaz-test-acp-registry-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&state).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "providers::tests::the_registry_keeps_the_selected_agent_in_a_scripted_acp_session_id", "--nocapture"])
+                .env(CHILD, "1")
+                .env("BAAZ_STATE_DIR", &state)
+                .env_remove("BAAZ_ACP_SCREEN_FIXTURE")
+                .output()
+                .expect("isolated registry test");
+            std::fs::remove_dir_all(state).unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+            return;
+        }
+
+        use crate::runtime::{self, Lanes, Runtime};
+        runtime::install(Runtime::new(Lanes::Scripted, true, false).with_scripted_acp(true));
+        let registry = Registry::for_window(Lanes::Scripted, PathBuf::new());
+        let mut lane = registry.open_acp_agent("review-agent").expect("scripted ACP lane");
+        let ack = lane.send(provider::Command::OpenSession {
+            request_id: provider::new_request_id(), workspace: None, model: None,
+            model_provider: None, mode: None, env: Vec::new(),
+        }).expect("scripted ACP session");
+        lane.shutdown();
+        let provider::Ack::Session { session_id, .. } = ack else {
+            panic!("the scripted open must return a session, got {ack:?}");
+        };
+        assert_eq!(session_id, "acp-review-agent.s-scripted");
+    }
+
     /// The offline lanes run the scripted stand-in under every provider's
     /// descriptor: each composer control the descriptor
     /// offers — every approval mode it declares, its own Plan toggle, the
