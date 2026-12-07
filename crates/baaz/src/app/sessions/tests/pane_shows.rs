@@ -211,3 +211,32 @@ fn pane_show_outside_the_project_stays_in_the_pane(cx: &mut gpui::TestAppContext
     assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("notes.txt"));
     cleanup(&root, state);
 }
+
+/// Live end check: an Unfiled session ran its agent in its own folder
+/// while the Files pane drew the current project's tree and the Changes
+/// pane offered Push for the current project's repository. The right pane
+/// reads the open session's folder, whatever project is current.
+#[gpui::test]
+fn the_pane_reads_the_open_sessions_folder_not_the_current_project(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("pane-session-folder");
+    let own = folder(&state.2, true);
+    let (baaz, vc, _) = session_with(cx, &own, scripted_factory());
+    let other = own.with_file_name(format!("{}-other", own.file_name().expect("named").to_string_lossy()));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(&other).expect("the other project");
+    let other = other.canonicalize().expect("canonical");
+    // Another project becomes current while the session stays open (an
+    // Unfiled session leaves the current project where it was).
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            let id = h.session_list.update(cx, |list, _| list.projects.add(&other).id.clone());
+            h.session_list.update(cx, |list, _| list.projects.current = Some(id.clone()));
+            h.current_project = Some(id);
+        })
+    });
+    let (root, name) = vc.update(|_, cx| baaz.read(cx).right_project(cx)).expect("the pane has a folder");
+    assert_eq!(root, own, "the pane reads the session's folder");
+    assert_eq!(name, own.file_name().expect("named").to_string_lossy(), "under the session's folder's name");
+    let _ = std::fs::remove_dir_all(&other);
+    cleanup(&own, state);
+}

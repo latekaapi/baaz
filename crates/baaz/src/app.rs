@@ -1416,19 +1416,30 @@ impl Harness {
         !self.session_page_counts(cx).iter().any(|(id, _)| id == session_id)
     }
 
-    /// The project the right pane reads for: root plus display name, from the
-    /// in-memory current project — never the projects store on disk, which the
-    /// old render path re-read on every frame. A session that runs in one of
-    /// Baaz's worktrees reads its worktree instead (its
-    /// changes and its checkpoints are there, not in the project's folder),
-    /// under the project's name. Pure: no disk.
+    /// The folder the right pane reads for: root plus display name. It is
+    /// the open session's own folder — where its agent runs, so its files,
+    /// changes, checkpoints and the repository Push would reach — never
+    /// simply the current project: an Unfiled session leaves the current
+    /// project where it was, and its pane drew (and offered Push for) that
+    /// other repository. A folder that is an adopted project reads under
+    /// the project's root and name; one of Baaz's worktrees under the
+    /// current project's name; any other folder under its own name. With
+    /// no session open, the current project. Pure: no disk (the projects
+    /// are the in-memory store, never re-read per frame).
     pub(crate) fn right_project(&self, cx: &gpui::App) -> Option<(std::path::PathBuf, String)> {
-        let project = self.current_project(cx).map(|project| (project.root.clone(), project.name.clone()))?;
-        let worktree = self.active.as_ref().map(|view| view.read(cx).rt(cx).workspace_path().to_owned()).filter(|folder| Self::in_worktree(folder));
-        Some(match worktree {
-            Some(folder) => (std::path::PathBuf::from(folder), project.1),
-            None => project,
-        })
+        let current = self.current_project(cx).map(|project| (project.root.clone(), project.name.clone()));
+        let Some(folder) = self.active.as_ref().map(|view| view.read(cx).rt(cx).workspace_path().to_owned()).filter(|folder| !folder.is_empty()) else {
+            return current;
+        };
+        let folder_name = || std::path::Path::new(&folder).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.clone());
+        if Self::in_worktree(&folder) {
+            let name = current.map(|(_, name)| name).unwrap_or_else(folder_name);
+            return Some((std::path::PathBuf::from(&folder), name));
+        }
+        if let Some(project) = self.session_list.read(cx).projects.resolve(Some(&folder), None) {
+            return Some((project.root.clone(), project.name.clone()));
+        }
+        Some((std::path::PathBuf::from(&folder), folder_name()))
     }
 
     /// A new terminal tab on the current project, showing the terminal
