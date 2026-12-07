@@ -597,7 +597,11 @@ impl Registry {
 
     fn open_with(&self, id: ProviderId, acp: AcpSelection<'_>) -> Result<Provider, ProviderError> {
         if id == ProviderId::Acp && crate::runtime::acp_scripted() {
-            return scripted_lane();
+            // A named agent's session carries the agent in its id, as the
+            // real lane's do (`configured_acp_agent_id` reads it back);
+            // without it the draft would name no agent anywhere.
+            let agent = match acp { AcpSelection::Agent(agent) => Some(agent), _ => None };
+            return scripted_lane_for(agent);
         }
         match &self.opens {
             Opens::StandIn => scripted_lane(),
@@ -713,10 +717,20 @@ fn select_acp(
 /// records: the visual probe gives each capture attempt its own copy of an
 /// entry's state dir (`attempt_state` in `scripts/uiprobe.py`).
 fn scripted_lane() -> Result<Provider, ProviderError> {
+    scripted_lane_for(None)
+}
+
+/// [`scripted_lane`] for a configured ACP agent: its ids read
+/// `acp-<agent>.<id>`, the shape the real ACP lane mints.
+fn scripted_lane_for(agent: Option<&str>) -> Result<Provider, ProviderError> {
     use provider::ProviderAdapter as _;
     static SCRIPTED_LANES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SCRIPTED_LANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let session_id = if n == 0 { "s-scripted".to_owned() } else { format!("s-scripted-{}", n + 1) };
+    let session_id = match agent {
+        Some(agent) => format!("acp-{agent}.{session_id}"),
+        None => session_id,
+    };
     let mut adapter = provider::scripted::ScriptedProvider::with_session_id(session_id);
     adapter.connect(&crate::conn::connect_info())?;
     Ok(Provider::new(adapter))
@@ -1095,6 +1109,33 @@ mod tests {
         assert_eq!(still_stored.as_deref(), Some(owner_id.as_str()));
         crate::db::close(path);
         let _ = std::fs::remove_dir_all(state);
+    }
+
+    /// A capture's ACP draft opened for a named agent must say which agent
+    /// it is: the hero and the composer read the agent back from the
+    /// session id (the `acp-new-hero` capture said "Ask ACP agent" because
+    /// the stand-in minted `s-scripted`). Unnamed opens keep the plain id.
+    #[test]
+    fn a_scripted_acp_lane_for_an_agent_mints_that_agents_ids() {
+        use provider::Command;
+        let open = |lane: &mut Provider| match lane
+            .send(Command::OpenSession {
+                request_id: provider::new_request_id(), workspace: None, model: None,
+                model_provider: None, mode: None, env: Vec::new(),
+            })
+            .expect("the stand-in opens")
+        {
+            provider::Ack::Session { session_id, .. } => session_id,
+            other => panic!("an open answers with a session, got {other:?}"),
+        };
+        let mut named = scripted_lane_for(Some("review-agent")).expect("a stand-in connects");
+        let id = open(&mut named);
+        assert_eq!(configured_acp_agent_id(&id), Some("review-agent"), "{id}");
+        named.shutdown();
+        let mut plain = scripted_lane_for(None).expect("a stand-in connects");
+        let id = open(&mut plain);
+        assert_eq!(configured_acp_agent_id(&id), None, "{id}");
+        plain.shutdown();
     }
 
     /// The offline lanes run the scripted stand-in under every provider's
