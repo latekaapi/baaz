@@ -250,6 +250,7 @@ pub struct ForkOrigin {
     pub effort: Option<aui_protocol::ReasoningEffort>,
 }
 mod composer;
+mod quote_flow;
 mod events;
 mod outgoing_attachments;
 mod picks;
