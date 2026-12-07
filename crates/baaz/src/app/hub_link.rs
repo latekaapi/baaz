@@ -16,7 +16,7 @@ pub(crate) enum HubEvent {
         followed: Vec<String>,
         refused: Vec<(String, ProviderError)>,
     },
-    Fact(ProviderEvent),
+    Fact(Box<ProviderEvent>),
     Attention,
 }
 
@@ -75,6 +75,10 @@ impl HubLink {
         if let Some(shared) = self.providers.shared() {
             shared.set_down(reason);
         }
+        self.show_connection_banner();
+    }
+
+    fn show_connection_banner(&mut self) {
         #[cfg(feature = "probe")]
         {
             self.mute_capture_banner = false;
@@ -91,6 +95,7 @@ impl HubLink {
         let Some(shared_id) = crate::providers::Registry::shared_id() else { return };
         let Some(shared) = self.providers.shared() else { return };
         shared.set_starting();
+        self.show_connection_banner();
         crate::log::boot_mark("connect-sent");
         let providers = self.providers.clone();
         let relay = crate::providers::terminal_relay(&self.socket);
@@ -148,7 +153,7 @@ impl HubLink {
                 | ProviderEvent::UsageChanged { .. }
                 | ProviderEvent::TurnRunning { .. }
                 | ProviderEvent::TurnSettled { .. }
-                | ProviderEvent::StatusChanged { .. }) => cx.emit(HubEvent::Fact(event)),
+                | ProviderEvent::StatusChanged { .. }) => cx.emit(HubEvent::Fact(Box::new(event))),
             _ => cx.emit(HubEvent::Attention),
         }
     }
@@ -169,6 +174,7 @@ impl HubLink {
     fn respawn(&mut self, cx: &mut Context<Self>) {
         let Some(shared) = self.providers.shared() else { return };
         shared.set_reconnecting();
+        self.show_connection_banner();
         let providers = self.providers.clone();
         self.wire_call(cx, move || {
             let shared = providers.shared().ok_or_else(|| ProviderError::Unavailable {
@@ -214,7 +220,7 @@ impl Harness {
                     cx.notify();
                 }
                 HubEvent::ReconnectStarted => this.shared_connection_changed(cx),
-                HubEvent::Fact(event) => this.on_hub_event(event.clone(), cx),
+                HubEvent::Fact(event) => this.on_hub_event(event.as_ref().clone(), cx),
                 HubEvent::Attention => {}
             }
             this.check_attention(cx);
