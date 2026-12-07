@@ -176,7 +176,20 @@ fn a_scripted_lane_refuses_a_send_and_the_words_come_back(cx: &mut gpui::TestApp
     let step = |vc: &mut gpui::VisualTestContext, step: &str| {
         vc.update(|window, cx| baaz.update(cx, |h, cx| crate::steps::run_one_step(h, step, window, cx)))
     };
-    let old = std::env::var_os("BAAZ_DETERMINISTIC");
+    // The refusal and the capture switch are process-wide: put both back
+    // however the test ends, so one failed assertion here never leaves
+    // every later scripted send in this binary refused.
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            provider::scripted::refuse_submits(false);
+            match self.0.take() {
+                Some(value) => std::env::set_var("BAAZ_DETERMINISTIC", value),
+                None => std::env::remove_var("BAAZ_DETERMINISTIC"),
+            }
+        }
+    }
+    let _restore = Restore(std::env::var_os("BAAZ_DETERMINISTIC"));
     std::env::remove_var("BAAZ_DETERMINISTIC");
     assert!(step(vc, "refuse-send").is_err(), "a run with a wire has no lane to refuse");
     std::env::set_var("BAAZ_DETERMINISTIC", "1");
@@ -208,10 +221,6 @@ fn a_scripted_lane_refuses_a_send_and_the_words_come_back(cx: &mut gpui::TestApp
     step(vc, "refuse-send:off").expect("the lanes take sends again");
     finish(vc, "submit");
     assert!(vc.update(|_, cx| view.read(cx).draft_text(cx).is_empty()), "the send went");
-    match old {
-        Some(value) => std::env::set_var("BAAZ_DETERMINISTIC", value),
-        None => std::env::remove_var("BAAZ_DETERMINISTIC"),
-    }
     cleanup(&root, state);
     assert!(!following_step_ran, "a provider refusal must stop the script");
 }
