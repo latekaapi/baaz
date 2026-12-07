@@ -2466,6 +2466,60 @@ mod tests {
     }
 
     #[gpui::test]
+    fn attachment_limit_replaces_the_previous_banner_action(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let (view, _tx) = open_lane_view(vc, "s-1");
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            for _ in 0..super::super::attachments::MAX_FILES {
+                assert!(rt.attach_pasted_text("sample pasted text", cx));
+            }
+            rt.note_child_lost("child exited", Some(Vec::new()), cx);
+            rt.note_child_lost("child exited again", Some(Vec::new()), cx);
+            assert!(rt.child_failure().is_some());
+
+            assert!(rt.attach_pasted_text("one file too many", cx));
+            assert!(rt.banner.as_deref().unwrap().contains("the paste was not attached"));
+            let paste_action = rt.banner_action.clone();
+            let paste_failure = rt.child_failure().is_some();
+
+            rt.note_folder_gone(cx);
+            assert_eq!(rt.banner_action, Some(super::super::BannerAction::Locate));
+            rt.attach_paths(vec![std::path::PathBuf::from("extra.txt")], cx);
+            assert!(rt.banner.as_deref().unwrap().contains("the rest were not attached"));
+            assert_eq!(
+                (paste_action, paste_failure, rt.banner_action.clone()),
+                (None, false, None),
+                "the paste and drop limits must have no stale banner controls"
+            );
+        }));
+    }
+
+    #[gpui::test]
+    fn agents_md_banner_reports_a_failed_append(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let workspace = std::env::temp_dir().join(format!("baaz-agents-md-blocked-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&workspace).unwrap();
+        let note = workspace.join("note.md");
+        std::fs::write(&note, "Remember the build steps.").unwrap();
+        std::fs::create_dir(workspace.join("AGENTS.md")).unwrap();
+        let vc = cx.add_empty_window();
+        let (view, _tx) = open_lane_view(vc, "s-1");
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            rt.suggest_agents_md("Build steps", note, workspace.clone(), cx);
+            rt.run_banner_action(cx);
+            std::fs::remove_dir_all(&workspace).unwrap();
+            assert!(
+                rt.banner.as_deref().is_some_and(|message| message.starts_with("Could not add the note to AGENTS.md")),
+                "a failed append must be visible after the button is pressed"
+            );
+            assert_eq!(rt.banner_action, None);
+        }));
+    }
+
+    #[gpui::test]
     fn a_second_child_loss_does_not_wait_for_a_busy_lane(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();

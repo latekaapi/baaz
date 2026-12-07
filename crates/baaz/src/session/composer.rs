@@ -1060,6 +1060,9 @@ impl SessionRuntime {
     pub(super) fn attach_pasted_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         if self.files.len() >= attachments::MAX_FILES {
             self.banner = Some(format!("at most {} files per turn; the paste was not attached", attachments::MAX_FILES));
+            self.banner_action = None;
+            self.child_failure = None;
+            self.mode_notice = None;
             cx.emit(RuntimeEvent::Changed);
             return true;
         }
@@ -1103,6 +1106,9 @@ impl SessionRuntime {
                     "at most {} files per turn; the rest were not attached",
                     attachments::MAX_FILES
                 ));
+                self.banner_action = None;
+                self.child_failure = None;
+                self.mode_notice = None;
                 continue;
             }
             self.file_seq += 1;

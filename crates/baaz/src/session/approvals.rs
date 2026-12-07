@@ -191,8 +191,10 @@ impl SessionRuntime {
                 cx.emit(SessionEvent::RunInWorktree);
             }
             Some(BannerAction::AddToAgentsMd { note, repo }) => {
-                self.add_note_to_agents_md(&note, &repo);
-                cx.emit(RuntimeEvent::Changed);
+                match Self::add_note_to_agents_md(&note, &repo) {
+                    Ok(()) => cx.emit(RuntimeEvent::Changed),
+                    Err(error) => self.set_banner(&format!("Could not add the note to AGENTS.md. {error}"), None, cx),
+                }
             }
             Some(BannerAction::RevealDownload(path)) => {
                 // The Browse downloads popover's reveal (`open -R`); a file
@@ -342,19 +344,18 @@ impl SessionRuntime {
     /// docs/85 12.5: the suggestion's yes — the note, under its title, at
     /// the end of the repo's `AGENTS.md` (made when missing). A normal
     /// visible edit; Baaz never commits it (rule 21).
-    fn add_note_to_agents_md(&mut self, note: &std::path::Path, repo: &std::path::Path) {
+    fn add_note_to_agents_md(note: &std::path::Path, repo: &std::path::Path) -> std::io::Result<()> {
         use std::io::Write as _;
         let file = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let Ok(text) = std::fs::read_to_string(note) else { return };
+        let text = std::fs::read_to_string(note)?;
         let parsed = baaz_core::memory::parse(&text, &file);
         let title = note
             .parent()
             .and_then(|dir| baaz_core::memory::list(dir).into_iter().find(|(_, listed, _)| *listed == file).map(|(title, _, _)| title))
             .unwrap_or(parsed.title);
         let section = baaz_core::memory_lint::agents_md_section(&title, &parsed.body);
-        if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(repo.join("AGENTS.md")) {
-            let _ = out.write_all(section.as_bytes());
-        }
+        std::fs::OpenOptions::new().create(true).append(true).open(repo.join("AGENTS.md"))?
+            .write_all(section.as_bytes())
     }
 
     /// docs/85 12.5: ask once, in one line, to add a well-used note to
