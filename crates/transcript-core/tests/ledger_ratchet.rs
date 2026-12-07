@@ -72,7 +72,8 @@ fn fold_files(dir: &Path, files: &mut Vec<PathBuf>) {
         let path = entry.expect("provider fold entry").path();
         if path.is_dir() {
             fold_files(&path, files);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
+        } else if path.extension().is_some_and(|ext| ext == "rs") && !path.ends_with("tests.rs") {
+            // A child `tests.rs` is the fold's unit tests, which may match on deltas.
             files.push(path);
         }
     }
