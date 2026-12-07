@@ -3590,7 +3590,9 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     stack.push(path);
-                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && !path.ends_with("terminal/service/tests.rs")
+                {
                     let text = std::fs::read_to_string(&path).expect("source reads");
                     let code = text.split("mod tests {").next().unwrap_or(&text);
                     for _ in code.matches("refuses_owner_config(") {
