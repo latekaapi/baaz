@@ -442,6 +442,26 @@ fn handoff_destination_pane_state_skips_the_list_settle(cx: &mut gpui::TestAppCo
     restore_state(state);
 }
 
+/// A start requested after parking must reopen the wait for a lane
+/// before the background handshake can finish.
+#[gpui::test]
+fn a_parked_shared_child_reenters_starting_on_connect(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("shared-start-after-park");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| {
+        harness.args.program = state.2.join("missing-test-program").to_string_lossy().into_owned();
+        harness.muse_unavailable("parked for test".into(), cx);
+        harness.connect(cx);
+        let error = harness.providers.shared().expect("shared child").control().err().expect("still starting");
+        assert!(matches!(error, provider::ProviderError::Unavailable { reason } if reason == "Muse is starting"),
+            "a lane requested during a new handshake should see Starting");
+    }));
+    vc.run_until_parked();
+    restore_state(state);
+}
+
 /// docs/50 P1: with Muse unavailable the sidebar settles on the provider
 /// records at once, and a Muse sign-out takes only Muse's rows.
 #[gpui::test]

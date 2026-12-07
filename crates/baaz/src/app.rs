@@ -1346,6 +1346,9 @@ impl Harness {
     /// events.
     pub(crate) fn connect(&mut self, cx: &mut Context<Self>) {
         let Some(shared_id) = crate::providers::Registry::shared_id() else { return };
+        if let Some(shared) = self.providers.shared() {
+            shared.set_starting();
+        }
         crate::log::boot_mark("connect-sent");
         let requested = self.args.program.clone();
         // Its sessions' terminal relay rides the client-tools grant.
