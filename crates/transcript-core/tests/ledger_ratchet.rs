@@ -1,5 +1,5 @@
 //! Only the transcript builder assigns block positions. Scan provider folds
-//! for hand-built positional deltas, excluding comments and test modules.
+//! for positional deltas and retired ledgers, excluding comments and tests.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,20 @@ const EVERY_FOLD: &[&str] = &[
     "Delta::TextDelta",
     "Delta::ThinkingDelta",
     "Delta::ToolOutputDelta",
+];
+
+/// Retired position ledgers, grouped by provider so split modules are covered.
+const RETIRED_LEDGERS: &[(&str, &[&str])] = &[
+    ("provider-codex", &[
+        "turn_blocks", "plan_cards", "approval_sites", "running_commands", "assistant_started", "CodexApprovalSite", "CommandSite",
+    ]),
+    ("provider-claude-code", &[
+        "emitted", "approval_sites", "ApprovalSite", "TodoCard", "decided", "started: HashMap",
+    ]),
+    ("provider-muse", &[
+        "Slots", "Slot", "TurnKey", "turn_keys", "turn_index", "block_order", "shift_slots", "reindex", "push_block",
+        "assistant_turns", "user_keys",
+    ]),
 ];
 
 /// `source` with every `#[cfg(test)]` item and every comment line removed.
@@ -54,12 +68,13 @@ fn has_word(line: &str, token: &str) -> bool {
 }
 
 /// Every `(line, token)` of `source`'s production code naming a forbidden token.
-fn violations(source: &str) -> Vec<String> {
+fn violations(source: &str, ledger: &[&str]) -> Vec<String> {
     production(source)
         .into_iter()
         .flat_map(|(number, line)| {
             EVERY_FOLD
                 .iter()
+                .chain(ledger)
                 .filter(|token| has_word(&line, token))
                 .map(|token| format!("{number}: `{token}` in `{}`", line.trim()))
                 .collect::<Vec<_>>()
@@ -84,6 +99,7 @@ fn only_the_builder_creates_positional_deltas() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut failures = Vec::new();
     for provider in ["provider-acp", "provider-claude-code", "provider-codex", "provider-muse"] {
+        let ledger = RETIRED_LEDGERS.iter().find(|(name, _)| *name == provider).map_or(&[][..], |(_, tokens)| *tokens);
         let src = crates.join(provider).join("src");
         let mut files = Vec::new();
         let module = src.join("fold.rs");
@@ -99,21 +115,22 @@ fn only_the_builder_creates_positional_deltas() {
         for path in files {
             let fold = path.strip_prefix(&crates).expect("under crates").display();
             let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{fold}: {err}"));
-            failures.extend(violations(&source).into_iter().map(|found| format!("{fold}:{found}")));
+            failures.extend(violations(&source, ledger).into_iter().map(|found| format!("{fold}:{found}")));
         }
     }
-    assert!(failures.is_empty(), "a fold builds positional deltas:\n{}", failures.join("\n"));
+    assert!(!crates.join("provider-muse/src/fold/slots.rs").exists(), "Muse's slot ledger is back");
+    assert!(failures.is_empty(), "a fold assigns block positions:\n{}", failures.join("\n"));
 }
 
 #[test]
 fn the_ratchet_detects_planted_positional_deltas_and_ignores_tests_and_comments() {
     let planted = "    d.push(Delta::BlockUpdated { turn_id, block_index: 3, block });";
-    let found = violations(planted);
+    let found = violations(planted, &[]);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.iter().any(|hit| hit.contains("`Delta::BlockUpdated`")));
     assert!(found.iter().any(|hit| hit.contains("`block_index`")));
 
     let hidden = format!("// {planted}\n#[cfg(test)]\nmod tests {{\n    fn t() {{ {planted} }}\n}}");
-    assert!(violations(&hidden).is_empty());
-    assert!(violations("fn index_rows(previous_block_index: usize) {}").is_empty(), "whole words only");
+    assert!(violations(&hidden, &[]).is_empty());
+    assert!(violations("fn index_rows(previous_block_index: usize) {}", &[]).is_empty(), "whole words only");
 }

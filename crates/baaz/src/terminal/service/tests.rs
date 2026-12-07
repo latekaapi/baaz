@@ -1001,6 +1001,12 @@ fn terminal_output_reaches_the_socket_without_being_logged(cx: &mut gpui::TestAp
         assert!(reply["output"].as_str().is_some_and(|text| text.contains(OUTPUT)), "{reply}");
         let reply = result(&call(cx, &fx, names::TERMINAL_SCREEN, json!({"tab": "t1"})));
         assert!(reply["lines"].as_str().is_some_and(|text| text.contains(OUTPUT)), "{reply}");
+
+        let run_bytes = format!("{OUTPUT}\r\n").into_bytes();
+        let tab = open_responding(cx, &fx, "run shell", TabOwner::Agent, RespondBackend::new("terminal-run-log-nonce", 0, run_bytes));
+        let reply = result(&call(cx, &fx, names::TERMINAL_RUN, json!({"command": "printf test", "tab": tab, "wait": "exit"})));
+        assert_eq!(reply["exit_code"], 0, "{reply}");
+        assert!(reply["output"].as_str().is_some_and(|text| text.contains(OUTPUT)), "{reply}");
         return;
     }
 

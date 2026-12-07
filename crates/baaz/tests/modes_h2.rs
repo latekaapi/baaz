@@ -53,6 +53,7 @@ fn browse_toggle_row_is_bound_claimed_and_categorised() {
 /// The three probe entries with their exact steps.
 #[test]
 fn probe_entries_cover_both_modes() {
+    assert_eq!(probe_steps("sessions-switch"), "right-width:400");
     assert_eq!(probe_steps("browse-empty"), "mode:browse");
     assert_eq!(probe_steps("browse-tabs"),
         "mode:browse;tab-new:https://www.wikipedia.org/;tab-new:https://docs.rs/");
