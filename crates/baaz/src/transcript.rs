@@ -3234,9 +3234,11 @@ pub fn elapsed(ms: u64) -> SharedString {
 ///
 /// `display` is the project's display name — a rename changes it without
 /// touching the folder, so the caller resolves it rather than this function
-/// deriving a folder name. `provider` is the session's own provider: the
-/// subtitle names whoever the session runs on, never a hardcoded Muse.
-pub fn empty_state(provider: crate::providers::ProviderId, display: &str, cx: &mut App) -> AnyElement {
+/// deriving a folder name. `provider` is the session's own provider, whose
+/// mark the tile wears; `hint` is the composer's own words (the session's
+/// provider, or its configured agent by name), so the subtitle names
+/// whoever the session runs on, never a hardcoded Muse.
+pub fn empty_state(provider: crate::providers::ProviderId, display: &str, hint: &str, cx: &mut App) -> AnyElement {
     use aui_tokens::{ActiveAui, AuiStyled};
     let p = cx.aui().colors;
     // D4 (docs/41 §2.8): the mark on a 48 px Raised tile (radius 12, the
@@ -3261,7 +3263,7 @@ pub fn empty_state(provider: crate::providers::ProviderId, display: &str, cx: &m
                 .child(aui_icons::provider_mark(provider.icon()).size(px(24.0))),
         )
         .child(div().mt(px(12.0)).ui(TextRole::Title, cx).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.ink).child(display.to_owned()))
-        .child(div().mt(px(6.0)).ui(TextRole::Body, cx).text_color(p.fg_muted).child(provider.composer_placeholder()))
+        .child(div().mt(px(6.0)).ui(TextRole::Body, cx).text_color(p.fg_muted).child(hint.to_owned()))
         .into_any_element()
 }
 

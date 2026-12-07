@@ -178,10 +178,7 @@ impl SessionView {
         // does on this provider; otherwise it asks as it always did.
         let placeholder: SharedString = match self.runtime.read(cx).enter_hint() {
             Some(hint) => hint.into(),
-            None => self.runtime.read(cx).configured_agent().map_or_else(
-                || self.runtime.read(cx).provider_kind().composer_placeholder().into(),
-                |agent| format!("Ask {}…", agent.name).into(),
-            ),
+            None => self.runtime.read(cx).ask_placeholder().into(),
         };
         if self.composer.read(cx).presentation().placeholder() != &placeholder {
             self.composer.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
@@ -385,7 +382,8 @@ impl SessionView {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| self.runtime.read(cx).workspace.clone())
         });
-        transcript::empty_state(self.runtime.read(cx).provider_kind(), &display, cx)
+        let hint = self.runtime.read(cx).ask_placeholder();
+        transcript::empty_state(self.runtime.read(cx).provider_kind(), &display, &hint, cx)
     }
 
     /// Every intent a card can raise, bound once per frame.

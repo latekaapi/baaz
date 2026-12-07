@@ -400,6 +400,16 @@ impl SessionRuntime {
         crate::runtime::acp_agents()?.select(Some(id))
     }
 
+    /// What the empty composer asks, and the empty session's hint under
+    /// the hero: a configured agent by its own name (rule 14 allows it on
+    /// the agent's own surfaces), else the session's provider's words. One
+    /// source, so the hero and the composer never name two different
+    /// things ("Ask ACP agent" over "Ask Antigravity…").
+    pub(crate) fn ask_placeholder(&self) -> String {
+        self.configured_agent()
+            .map_or_else(|| self.provider_kind().composer_placeholder(), |agent| format!("Ask {}…", agent.name))
+    }
+
     pub(crate) fn provider_choice_id(&self) -> String {
         crate::providers::configured_acp_agent_id(&self.session_id)
             .map_or_else(|| self.provider_kind().as_str().to_owned(), |id| format!("acp:{id}"))
