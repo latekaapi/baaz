@@ -1,5 +1,6 @@
 account-usage
 acp-approval
+acp-new-hero
 acp-transcript
 agents-md-suggestion
 approval-edit
@@ -68,6 +69,7 @@ composer-plan
 composer-provider
 composer-provider-acp
 composer-quote-lines
+composer-refused-send
 composer-shell-line
 composer-skills-codex
 connect-acp-only
@@ -178,6 +180,9 @@ session-menu-header
 sessions-switch
 settings-acp-add
 settings-acp-card
+settings-acp-remove-armed
+settings-acp-removed
+settings-acp-saved
 settings-acp-signin
 settings-appearance
 settings-appearance-compact
@@ -216,6 +221,7 @@ shared-folder-banner
 shell-populated
 shell-populated-light
 sidebar-delete-confirm
+sidebar-deleted
 sidebar-needs-you
 sidebar-page-count
 sidebar-peek

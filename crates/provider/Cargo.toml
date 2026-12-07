@@ -10,6 +10,9 @@ description = "The neutral provider vocabulary: what the app asks any agent to d
 
 [features]
 test-support = []
+# The scripted stand-in's capture aids (a refusing submit), for Baaz's
+# `probe` builds only.
+probe = []
 
 [dependencies]
 aui-protocol = { workspace = true }

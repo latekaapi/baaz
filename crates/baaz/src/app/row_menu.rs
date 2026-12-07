@@ -201,6 +201,27 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
+    /// `delete-confirm`: the Delete confirm's own Delete button, as
+    /// `archive-confirm` is Archive's. Fails with no Delete confirm open,
+    /// and when the press deleted nothing (a worker holds the session, or
+    /// its record was already gone): the record must be gone after it.
+    pub(crate) fn step_delete_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let target = self
+            .overlays
+            .read(cx)
+            .dialog()
+            .filter(|dialog| dialog.action == DialogAction::DeleteSession)
+            .map(|dialog| dialog.archive_target.clone())
+            .ok_or("no Delete confirm is open (step `row-action:<id>,delete` first)")?;
+        let session_id = target.clone().ok_or("the Delete confirm names no session")?;
+        self.confirm_delete_dialog(target, window, cx);
+        if self.session_list.read(cx).provider_sessions.contains_key(&session_id) {
+            return Err(format!("Delete did not delete `{session_id}`"));
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "probe")]
     /// `fixture-record:<session_id>`: capture aid — the local record a real
     /// row of a provider that keeps no list of its own carries (the
     /// sidebar fixture's rows have none), so its menu offers Delete…. Only

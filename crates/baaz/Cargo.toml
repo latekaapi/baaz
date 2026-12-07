@@ -29,7 +29,7 @@ cef = ["dep:aui-cef"]
 # `test-support`, whose `Window::render_to_image` `--screenshot` uses,
 # exactly as the gallery's own capture path does. A build without it
 # refuses those flags and `BAAZ_DETERMINISTIC` (exit 2).
-probe = ["gpui/test-support", "dep:gpui_platform", "gpui_platform/test-support", "baaz-core/probe"]
+probe = ["gpui/test-support", "dep:gpui_platform", "gpui_platform/test-support", "baaz-core/probe", "provider/probe"]
 
 [dependencies]
 gpui.workspace = true

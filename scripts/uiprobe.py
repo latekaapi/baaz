@@ -1228,6 +1228,19 @@ ENTRIES.update({
     "settings-acp-signin": _acp_screen("signin", "settings:providers"),
     "composer-provider-acp": _acp_screen("multiple", "new;provider;end"),
     "connect-acp-only": _acp_screen("ready", login="connect"),
+    # Add agent → Save and Remove through the sheet's own verbs (typing
+    # into its fields, its primary button, the card's Remove pressed once
+    # to arm it and again to remove): the new agent's card; the armed
+    # "Confirm remove"; the page with the agent gone.
+    "settings-acp-saved": _acp_screen("empty", "settings:providers;agent-add;field:Name=Review Agent;"
+                                               "field:Command=review-agent --stdio;agent-save;wait:800"),
+    "settings-acp-remove-armed": _acp_screen("ready", "settings:providers;agent-remove:Example Agent"),
+    "settings-acp-removed": _acp_screen("ready", "settings:providers;agent-remove:Example Agent;"
+                                                 "agent-remove:Example Agent;wait:800"),
+    # A new session picked onto a configured agent by its menu row's verb
+    # (`setprovider:acp:<name>`): the hero and the composer both ask the
+    # agent by its own name.
+    "acp-new-hero": _acp_screen("multiple", "new;setprovider:acp:Review Agent;wait:800"),
 })
 
 ENTRIES.update({
@@ -1479,6 +1492,8 @@ ENTRIES.update({
     # turns) — its provider menu reads "Continue in…". No baselines yet.
     "sidebar-row-menu":        _populated(_PROJECTS + ";fixture-record:p-int-2;sidebar-hover:p-int-2;row-menu:p-int-2"),
     "sidebar-delete-confirm":  _populated(_PROJECTS + ";fixture-record:p-int-2;row-action:p-int-2,delete"),
+    # The confirm's own Delete button: the row is gone from the sidebar.
+    "sidebar-deleted":         _populated(_PROJECTS + ";fixture-record:p-int-2;row-action:p-int-2,delete;delete-confirm"),
     # the header's ⋯ is the same menu — the open session's
     # (the replay's) row rows in the row's order, then what only the open
     # session has (here Undo last turn: the replay's last turn is
@@ -1505,6 +1520,15 @@ ENTRIES.update({
                                           "select-lines:crates/baaz/src/right.rs:2823-2826", replay=True),
     "right-preview-select":    _populated("right-width:440;right:files;files-select:src/lib.rs;wait:800;"
                                           "select-lines:src/lib.rs:5-8", replay=True, workspace=_REPO_ACME),
+    # Task 2.1's refused send, scripted: the lane refuses (`refuse-send`),
+    # and the words, the picture and the quoted lines all come back to the
+    # composer under the refusal's banner. A new Claude Code session in the
+    # fixture repo; the quote is lines 5-8 of its src/lib.rs preview.
+    "composer-refused-send":   _populated("refuse-send;new;setprovider:claude-code;wait:500;right:files;"
+                                          "files-select:src/lib.rs;wait:800;select-lines:src/lib.rs:5-8;quote-lines;"
+                                          "image:fixtures/claude-code/synthetic-browser-shot.png;"
+                                          "draft:Please review these lines;submit;wait:1200",
+                                          workspace=_REPO_ACME),
     "composer-quote-lines":    _populated("right-width:440;right:changes;changes-open:crates/baaz/src/right.rs;wait:800;"
                                           "select-lines:crates/baaz/src/right.rs:old:2823-2824;quote-lines", replay=True),
     # Task 7.3: the PR from recorded `gh` output (fixtures/gh; a capture

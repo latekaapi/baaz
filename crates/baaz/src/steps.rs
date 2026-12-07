@@ -522,6 +522,10 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "settings-set", run: |this, rest, _, cx| this.step_settings_set(rest, cx) },
     // docs/90 4.6: Settings › MCP's added servers and their sheet.
     WindowVerb { verb: "agent-add", run: |this, _, window, cx| this.step_agent_add(window, cx) },
+    WindowVerb { verb: "agent-save", run: |this, _, _, cx| this.step_agent_save(cx) },
+    WindowVerb { verb: "agent-remove", run: |this, rest, _, cx| this.step_agent_remove(rest, cx) },
+    // Typing into the open sheet's field (`field:<label>=<text>`).
+    WindowVerb { verb: "field", run: |this, rest, window, cx| this.step_field(rest, window, cx) },
     WindowVerb { verb: "mcp", run: |this, rest, window, cx| this.step_mcp(rest, window, cx) },
     WindowVerb { verb: "stall", run: |_, rest, _, _| step_stall(rest) },
     WindowVerb { verb: "pin", run: |this, rest, _, cx| this.step_pin(rest, cx) },
@@ -534,6 +538,9 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "billing-last", run: |this, rest, _, _| this.step_billing_last(rest) },
     WindowVerb { verb: "toast", run: |this, rest, _, cx| this.step_toast(rest, cx) },
     WindowVerb { verb: "archive-confirm", run: |this, _, window, cx| { this.confirm_archive_dialog(window, cx); Ok(()) } },
+    WindowVerb { verb: "delete-confirm", run: |this, _, window, cx| this.step_delete_confirm(window, cx) },
+    // Every scripted lane refuses the sends it is handed (task 2.1's refused send).
+    WindowVerb { verb: "refuse-send", run: |this, rest, _, _| this.step_refuse_send(rest) },
     WindowVerb { verb: "show-archived", run: |this, _, _, cx| this.step_toggle_archived(cx) },
     WindowVerb { verb: "projects", run: |this, _, window, cx| this.step_projects(window, cx) },
     WindowVerb { verb: "project", run: |this, rest, _, cx| this.step_adopt(rest, cx) },
@@ -1110,6 +1117,8 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "memory-rows", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_memory_rows(cx)) },
     SessionVerb { verb: "send-held", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_send_held(rest, cx)) },
     SessionVerb { verb: "send", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_send(rest, cx)) },
+    // The composer's Enter: its words, pictures, files and quotes go.
+    SessionVerb { verb: "submit", run: |v, _, window, cx| v.step_submit(window, cx) },
     // The billing hold's "Send anyway", as a verb: sends what the hold
     // kept back — **costs a turn** when there is anything to send.
     SessionVerb { verb: "send-anyway", run: |v, _, window, cx| v.step_send_anyway(window, cx) },

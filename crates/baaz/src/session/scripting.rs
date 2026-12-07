@@ -546,13 +546,21 @@ impl SessionView {
     /// An unknown id fails and changes nothing — never the registry
     /// fallback (which would open Muse for a typo).
     /// A setter, not a toggle: repeating the pick is a no-op success.
+    ///
+    /// `setprovider:acp:<id or name>` picks a configured agent, as its row
+    /// in the menu does: an unsent draft reopens on the agent, a session
+    /// with turns raises the hand-off confirm (and fails the step, saying
+    /// so). An agent that is not configured fails and changes nothing.
     pub(crate) fn step_setprovider(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
         let id = rest.trim();
+        if let Some(wanted) = id.strip_prefix("acp:") {
+            return self.step_setprovider_agent(wanted.trim(), cx);
+        }
         let picked = ProviderId::all()
             .iter()
             .find(|p| p.as_str() == id)
             .copied()
-            .ok_or_else(|| format!("unknown provider `{rest}`; known providers are muse, claude-code, codex"))?;
+            .ok_or_else(|| format!("unknown provider `{rest}`; known providers are muse, claude-code, codex, acp:<agent>"))?;
         if picked == self.runtime.read(cx).provider_kind() {
             self.pick_provider(picked.as_str(), cx);
             return Ok(());
@@ -569,6 +577,50 @@ impl SessionView {
             ));
         }
         self.pick_provider(picked.as_str(), cx);
+        Ok(())
+    }
+
+    /// [`Self::step_setprovider`]'s `acp:<agent>` arm.
+    fn step_setprovider_agent(&mut self, wanted: &str, cx: &mut Context<Self>) -> StepResult {
+        let catalog = crate::runtime::acp_agents().ok_or("there is no agent configuration")?;
+        let agent = catalog
+            .list()
+            .into_iter()
+            .find(|agent| agent.id() == wanted || agent.name.eq_ignore_ascii_case(wanted))
+            .ok_or_else(|| format!("no configured agent is called `{wanted}`"))?;
+        let choice = format!("acp:{}", agent.id());
+        if self.runtime.read(cx).provider_choice_id() == choice {
+            return Ok(());
+        }
+        let had_turns = self.runtime.read(cx).has_turns();
+        self.pick_provider(&choice, cx);
+        if had_turns {
+            return Err(format!(
+                "`setprovider:acp:{wanted}` on a session with turns asks to hand off to {} instead of swapping this one",
+                agent.name
+            ));
+        }
+        Ok(())
+    }
+
+    /// `submit`: the composer's Enter — what it holds goes, with its
+    /// pictures, files and quotes, as a person's send does (`send:<text>`
+    /// sends only words). Fails when the composer holds nothing to send,
+    /// and when the send was held back (the words still in the composer,
+    /// no turn handed over): the banner's reason is the failure. A
+    /// provider that refuses later puts the draft back; that send left,
+    /// so the step passes and the composer shows what came back.
+    pub(crate) fn step_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
+        let text = self.composer.read(cx).value().to_string();
+        if text.trim().is_empty() && !self.runtime.read(cx).carries_a_message() {
+            return Err("the composer holds nothing to send".into());
+        }
+        let before = self.runtime.read(cx).pending_optimistic.len();
+        self.send(window, cx);
+        let left = self.composer.read(cx).value().to_string() != text || self.runtime.read(cx).pending_optimistic.len() > before;
+        if !left {
+            return Err(self.runtime.read(cx).banner_text().map(str::to_owned).unwrap_or_else(|| "the send was held back".into()));
+        }
         Ok(())
     }
 

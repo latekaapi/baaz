@@ -315,6 +315,38 @@ impl SettingsPage {
 }
 
 #[cfg(feature = "probe")]
+impl SettingsPage {
+    /// The open sheet's text fields, by the label each draws: the agent
+    /// sheet's, else Settings › MCP's. Empty when no sheet is open. The
+    /// MCP sheet offers only the fields its kind shows (Command and
+    /// Environment, or URL and Headers): typing into a hidden one would
+    /// do nothing a person could see.
+    pub(crate) fn sheet_fields(&self) -> Vec<(&'static str, Entity<TextareaState>)> {
+        if let Some(sheet) = self.agents.sheet.as_ref() {
+            return vec![("Name", sheet.name.clone()), ("Command", sheet.command.clone()), ("Environment (optional)", sheet.env.clone())];
+        }
+        if let Some(sheet) = self.mcp_added.sheet.as_ref() {
+            let mut fields = vec![("Name", sheet.name.clone())];
+            if sheet.kind == crate::settings_mcp::ServerKind::Command {
+                fields.extend([("Command", sheet.command.clone()), ("Environment", sheet.env.clone())]);
+            } else {
+                fields.extend([("URL", sheet.url.clone()), ("Headers", sheet.headers.clone())]);
+            }
+            return fields;
+        }
+        Vec::new()
+    }
+}
+
+/// The field a `field:` step names: its drawn label, case ignored, with or
+/// without a trailing "(optional)".
+#[cfg(feature = "probe")]
+fn label_matches(drawn: &str, asked: &str) -> bool {
+    let asked = asked.trim();
+    drawn.eq_ignore_ascii_case(asked) || drawn.trim_end_matches(" (optional)").eq_ignore_ascii_case(asked)
+}
+
+#[cfg(feature = "probe")]
 impl crate::app::Harness {
     #[cfg(feature = "probe")]
     pub(crate) fn step_agent_add(&mut self, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
@@ -325,6 +357,85 @@ impl crate::app::Harness {
         page.update(cx, |page, cx| page.agent_intent(AgentIntent::Open(None), Some(window), cx));
         Ok(())
     }
+
+    /// `field:<label>=<text>`: type `<text>` into the open sheet's field
+    /// with that label, replacing what it held, as typing would. `\n` in
+    /// the text is a new line (one environment variable per line). Fails
+    /// with no sheet open, a label the sheet does not draw, a payload with
+    /// no `=`, or a field that does not then hold the text.
+    pub(crate) fn step_field(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let (label, text) = rest.split_once('=').ok_or_else(|| format!("`field:{rest}` needs <label>=<text>"))?;
+        let text = text.replace("\\n", "\n");
+        let page = self.settings_page.clone();
+        let fields = page.read(cx).sheet_fields();
+        if fields.is_empty() {
+            return Err("no sheet with fields is open".into());
+        }
+        let (_, state) = fields.iter().find(|(drawn, _)| label_matches(drawn, label)).ok_or_else(|| {
+            let drawn = fields.iter().map(|(drawn, _)| *drawn).collect::<Vec<_>>().join(", ");
+            format!("the open sheet has no field `{label}` (it has {drawn})")
+        })?;
+        state.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+        if state.read(cx).value().to_string() != text {
+            return Err(format!("the `{label}` field did not take the text"));
+        }
+        page.update(cx, |_, cx| cx.notify());
+        Ok(())
+    }
+
+    /// `agent-save`: the agent sheet's primary button (Add agent or Save
+    /// agent). Fails with no sheet open, a save already running, or a
+    /// sheet the save refuses (the refusal it shows is the failure).
+    pub(crate) fn step_agent_save(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let page = self.settings_page.clone();
+        if page.read(cx).agents.sheet.is_none() {
+            return Err("no agent sheet is open (step `agent-add` first)".into());
+        }
+        if page.read(cx).agents.pending.is_some() {
+            return Err("an agent save is already running".into());
+        }
+        if crate::runtime::acp_agents().is_none() {
+            return Err("there is no agent configuration to save to".into());
+        }
+        page.update(cx, |page, cx| page.agent_intent(AgentIntent::Save, None, cx));
+        let page = page.read(cx);
+        if let Some(error) = page.agents.sheet.as_ref().and_then(|sheet| sheet.error.clone()) {
+            return Err(format!("the sheet refused the save: {error}"));
+        }
+        if page.agents.pending.is_none() {
+            return Err("the save did not start".into());
+        }
+        Ok(())
+    }
+
+    /// `agent-remove:<name or id>`: the agent card's Remove button, pressed
+    /// once — as in the window, the first press arms it ("Confirm remove")
+    /// and a second press removes the agent. Fails off Settings › Providers,
+    /// for an agent that is not configured, while another agent action
+    /// runs, or when the press neither armed nor started a removal.
+    pub(crate) fn step_agent_remove(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let page = self.settings_page.clone();
+        if !page.read(cx).state.open || page.read(cx).state.section != "providers" {
+            return Err("Open Settings › Providers first.".into());
+        }
+        let wanted = rest.trim();
+        let catalog = crate::runtime::acp_agents().ok_or("there is no agent configuration")?;
+        let agent = catalog
+            .list()
+            .into_iter()
+            .find(|agent| agent.id() == wanted || agent.name.eq_ignore_ascii_case(wanted))
+            .ok_or_else(|| format!("no configured agent is called `{wanted}`"))?;
+        if page.read(cx).agents.pending.is_some() {
+            return Err("another agent action is running".into());
+        }
+        let id = agent.id().to_owned();
+        page.update(cx, |page, cx| page.agent_intent(AgentIntent::Remove(id.clone()), None, cx));
+        let agents = &page.read(cx).agents;
+        if agents.remove_armed.as_deref() != Some(id.as_str()) && agents.pending.is_none() {
+            return Err(format!("Remove did nothing for `{wanted}`"));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -332,6 +443,40 @@ mod tests {
     use super::*;
     use crate::provider_status::{self, Auth, Installed, ProviderStatus};
     use crate::test_support::{boot_harness, hermetic_scripted, restore_scripted};
+
+    /// The agent sheet driven by verbs, as the window drives it: Add agent,
+    /// then type into its fields. Every verb fails where it would do
+    /// nothing: no sheet, an unknown field, a payload with no `=`, an agent
+    /// that is not there, a save with nowhere to save to (a unit test
+    /// installs no runtime, so no catalog; Save and Remove against a real
+    /// catalog are the probe's `settings-acp-*` captures).
+    #[gpui::test]
+    fn the_agent_sheet_takes_field_verbs_and_refuses_what_does_nothing(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_scripted(None);
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let vc = cx.add_empty_window();
+        let baaz = boot_harness(vc, &state.4);
+        let step = |vc: &mut gpui::VisualTestContext, step: &str| {
+            vc.update(|window, cx| baaz.update(cx, |h, cx| crate::steps::run_one_step(h, step, window, cx)))
+        };
+        assert!(step(vc, "field:Name=Test agent").is_err(), "no sheet open");
+        assert!(step(vc, "agent-save").is_err(), "no sheet to save");
+        assert!(step(vc, "agent-remove:Test agent").is_err(), "not on Settings › Providers");
+        step(vc, "settings:providers").expect("Settings › Providers opens");
+        assert!(step(vc, "agent-remove:Test agent").is_err(), "no such agent");
+        step(vc, "agent-add").expect("the sheet opens");
+        assert!(step(vc, "field:Colour=red").is_err(), "the sheet draws no such field");
+        assert!(step(vc, "field:Name").is_err(), "no `=`");
+        step(vc, "field:name=Test agent").expect("labels match without case");
+        step(vc, "field:Command=/bin/echo --stdio").expect("the command");
+        step(vc, "field:Environment=A=1\\nB=2").expect("`(optional)` may be left off; \\n is a new line");
+        let values = vc.update(|_, cx| {
+            baaz.read(cx).settings_page.read(cx).sheet_fields().iter().map(|(_, state)| state.read(cx).value().to_string()).collect::<Vec<_>>()
+        });
+        assert_eq!(values, ["Test agent", "/bin/echo --stdio", "A=1\nB=2"]);
+        assert!(step(vc, "agent-save").is_err(), "no catalog to save to in a unit test");
+        restore_scripted(state);
+    }
 
     #[gpui::test]
     fn acp_settings_completions_refresh_status_after_add_repair_check_and_remove(cx: &mut gpui::TestAppContext) {

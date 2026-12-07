@@ -162,3 +162,63 @@ fn a_provider_off_the_shared_child_does_not_wait_for_it() {
     assert!(!session_lane_up(true, false), "a Muse session waits for its child");
     assert!(session_lane_up(true, true));
 }
+
+/// Task 2.1's refused send, scripted: `refuse-send` makes the scripted
+/// lane refuse what it is handed, and the words come back to the composer
+/// under the refusal. Off again, the next send goes. The verb fails on a
+/// payload it does not know, and on a run whose lanes are not scripted.
+#[gpui::test]
+fn a_scripted_lane_refuses_a_send_and_the_words_come_back(cx: &mut gpui::TestAppContext) {
+    use super::checkpoints::{cleanup, folder, session_with};
+    let state = hermetic_state("refuse-send");
+    let root = folder(&state.2, false);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    let step = |vc: &mut gpui::VisualTestContext, step: &str| {
+        vc.update(|window, cx| baaz.update(cx, |h, cx| crate::steps::run_one_step(h, step, window, cx)))
+    };
+    let old = std::env::var_os("BAAZ_DETERMINISTIC");
+    std::env::remove_var("BAAZ_DETERMINISTIC");
+    assert!(step(vc, "refuse-send").is_err(), "a run with a wire has no lane to refuse");
+    std::env::set_var("BAAZ_DETERMINISTIC", "1");
+    assert!(step(vc, "refuse-send:maybe").is_err(), "on or off only");
+    step(vc, "refuse-send").expect("the scripted lanes refuse");
+    step(vc, "draft:please review").expect("the draft");
+    let view = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the session"));
+    step(vc, "submit").expect("the composer's Enter sends");
+    vc.run_until_parked();
+    vc.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let _ = view.render_composer_band(window, cx);
+            assert_eq!(view.draft_text(cx), "please review", "the refused words are back in the composer");
+            assert!(!view.rt(cx).has_turns(), "no turn was taken");
+        })
+    });
+    step(vc, "refuse-send:off").expect("the lanes take sends again");
+    step(vc, "submit").expect("the composer's Enter sends");
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| view.read(cx).draft_text(cx).is_empty()), "the send went");
+    match old {
+        Some(value) => std::env::set_var("BAAZ_DETERMINISTIC", value),
+        None => std::env::remove_var("BAAZ_DETERMINISTIC"),
+    }
+    cleanup(&root, state);
+}
+
+/// `delete-confirm` presses the Delete confirm's own button; with no
+/// confirm open it fails rather than doing nothing. `setprovider:acp:<x>`
+/// fails for an agent that is not configured.
+#[gpui::test]
+fn delete_confirm_and_agent_picks_fail_where_they_do_nothing(cx: &mut gpui::TestAppContext) {
+    use super::checkpoints::{cleanup, folder, session_with};
+    let state = hermetic_state("verbs-nothing");
+    let root = folder(&state.2, false);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    let step = |vc: &mut gpui::VisualTestContext, step: &str| {
+        vc.update(|window, cx| baaz.update(cx, |h, cx| crate::steps::run_one_step(h, step, window, cx)))
+    };
+    assert!(step(vc, "submit").is_err(), "an empty composer has nothing to send");
+    let err = step(vc, "delete-confirm").expect_err("no confirm open");
+    assert!(err.contains("no Delete confirm"), "{err}");
+    assert!(step(vc, "setprovider:acp:no-such-agent").is_err(), "not configured");
+    cleanup(&root, state);
+}

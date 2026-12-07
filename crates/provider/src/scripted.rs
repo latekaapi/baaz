@@ -153,6 +153,20 @@ impl ScriptedProvider {
     }
 }
 
+/// Whether every scripted lane refuses the sends it is handed
+/// ([`refuse_submits`]).
+#[cfg(feature = "probe")]
+static REFUSE_SUBMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Make every scripted lane in this process refuse (`on`) or take (`off`)
+/// the sends it is handed, with a session-scoped `Refused`: what a
+/// scripted run needs to show a refused send coming back to the composer.
+/// Probe builds only; a live lane never reads it.
+#[cfg(feature = "probe")]
+pub fn refuse_submits(on: bool) {
+    REFUSE_SUBMITS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Why the stand-in refuses what it does not do.
 const REFUSAL: &str = "scripted providers only open sessions, take input and their settings, and follow them";
 
@@ -232,6 +246,16 @@ impl ProviderAdapter for ScriptedProvider {
                 Ok(Ack::Session { session_id: self.inner.session_id.clone(), title: None })
             }
             Command::SubmitInput { session_id, parts, .. } => {
+                #[cfg(feature = "probe")]
+                if REFUSE_SUBMITS.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(ProviderError::Refused(crate::Refusal {
+                        title: "Send refused".into(),
+                        reason: "The provider did not take this message. It is back in the composer.".into(),
+                        hint: crate::RefusalHint::None,
+                        severity: crate::Severity::Banner,
+                        session_scoped: true,
+                    }));
+                }
                 let text = parts
                     .iter()
                     .filter_map(|part| match part {

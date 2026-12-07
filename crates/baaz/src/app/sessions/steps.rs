@@ -166,6 +166,24 @@ impl Harness {
         crate::steps::run_steps(self, cx);
     }
 
+    /// `refuse-send[:on|off]`: every scripted lane refuses (or, `off`,
+    /// takes again) the sends it is handed, with a session-scoped refusal
+    /// — the refused send of task 2.1, whose text, pictures, files and
+    /// quotes come back to the composer. Fails on a run with a wire, whose
+    /// lanes never read it, and on any other payload.
+    pub(crate) fn step_refuse_send(&self, rest: &str) -> crate::steps::StepResult {
+        let on = match rest.trim() {
+            "" | "on" => true,
+            "off" => false,
+            other => return Err(format!("`refuse-send:{other}`: say on or off")),
+        };
+        if !crate::runtime::lanes_scripted() {
+            return Err("only a scripted run (`--no-connect`, `--replay` or a capture) has lanes that can refuse a send".into());
+        }
+        provider::scripted::refuse_submits(on);
+        Ok(())
+    }
+
     /// `--steps`, taken out of the arguments so a later refresh does not
     /// replay them. Drains through [`drain_steps`]: the first caller gets
     /// the script, every later caller gets nothing.
