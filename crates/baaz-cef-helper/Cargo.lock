@@ -539,7 +539,7 @@ dependencies = [
 [[package]]
 name = "aui"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "aui-icons",
@@ -555,7 +555,7 @@ dependencies = [
 [[package]]
 name = "aui-cef"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui",
  "aui-webview",
@@ -571,7 +571,7 @@ dependencies = [
 [[package]]
 name = "aui-icons"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -581,7 +581,7 @@ dependencies = [
 [[package]]
 name = "aui-motion"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui-tokens",
  "gpui-kit",
@@ -591,34 +591,30 @@ dependencies = [
 [[package]]
 name = "aui-protocol"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
- "anyhow",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "aui-tokens"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "gpui-kit",
  "gpui-pre",
  "rust-embed",
- "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "aui-webview"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui",
- "aui-icons",
- "aui-motion",
- "aui-protocol",
  "aui-tokens",
  "block2 0.6.2",
  "gpui-kit",
