@@ -105,6 +105,7 @@ mod keep_awake;
 mod orchestra;
 mod own_session;
 mod palette;
+mod search_palette;
 mod pane_tools;
 use baaz_core::plan;
 mod project_menu;

@@ -288,6 +288,7 @@ pub struct Overlays {
     /// Every open overlay, oldest first: the dialog, the palette, the menus,
     /// the popovers, the sheets ([`crate::overlay_stack`]).
     pub(crate) stack: OverlayStack,
+    pub(crate) search: Option<gpui::Entity<crate::search_palette::SearchPalette>>,
     /// Toasts, oldest first.
     pub toasts: Vec<ToastData>,
     /// The `@` picker's candidates per root: the root's files, relative to
@@ -326,6 +327,10 @@ pub(crate) enum Anchor {
 }
 
 impl Overlays {
+    pub(crate) fn with_search(search: gpui::Entity<crate::search_palette::SearchPalette>) -> Self {
+        Self { search: Some(search), ..Self::default() }
+    }
+
     // Every mutation below is the owner's: it changes the stack or the
     // toasts and notifies this entity once, when something changed. The root
     // reads the stack in every frame (`modal_overlay_wanted`), so that notify

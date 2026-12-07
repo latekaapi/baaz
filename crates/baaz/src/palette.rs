@@ -443,13 +443,13 @@ impl Harness {
         let delegate = PaletteDelegate::new(kind, self.palette_facts(kind, cx), crate::runtime::captures());
         let view = match kind {
             // Commands and Projects type in a field of their own; the search
-            // palette's field is the root's, because the search reads it.
+            // palette shares its field with the search owner.
             PaletteKind::Commands | PaletteKind::Projects => {
                 let placeholder = if kind == PaletteKind::Commands { "Search commands" } else { "Add or switch project" };
                 cx.new(|cx| Picker::with_own_field(delegate, placeholder, cx))
             }
             PaletteKind::Search => {
-                let field = self.search_query.clone();
+                let field = self.search_field(cx);
                 cx.new(|cx| Picker::with_field(delegate, field, cx))
             }
             PaletteKind::Resume | PaletteKind::Fork => cx.new(|cx| Picker::new(delegate, cx)),
@@ -520,7 +520,7 @@ impl Harness {
                     // One map per draw, not a scan of the list per row
                     // (docs/85 10.8).
                     let by_id = self.sessions_by_id(cx);
-                    self.search_rows(cx)
+                    self.search_palette(cx).read(cx).rows(|| self.visible_sessions(cx), &by_id, cx)
                         .into_iter()
                         .map(|(id, label, detail)| {
                             let session = id
@@ -534,7 +534,7 @@ impl Harness {
                         })
                         .collect()
                 },
-                status: self.search_status(cx),
+                status: self.search_palette(cx).read(cx).status(self.current_project(cx).map(|p| p.name.clone()).unwrap_or_default(), cx),
             },
             PaletteKind::Projects => PaletteRows::Projects(self.project_candidates(cx)),
         }

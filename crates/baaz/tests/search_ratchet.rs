@@ -1,15 +1,15 @@
 //! docs/85 10.8: a palette keystroke never opens the search tables' file
 //! (`transcript.db` since docs/87 18.8). The palette's
-//! query (`refresh_search` in `app/find.rs`) reads through the kept
+//! query (`refresh_search` in `search_palette.rs`) reads through the kept
 //! connection (`search::with_reader`); no search path in the app opens the
 //! file itself.
 
 #[test]
 fn the_palette_path_opens_no_connection() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let find = std::fs::read_to_string(root.join("app/find.rs")).expect("find.rs");
+    let find = std::fs::read_to_string(root.join("search_palette.rs")).expect("search_palette.rs");
     assert_kept_reader(&find);
-    for file in ["app/find.rs", "session/events.rs"] {
+    for file in ["search_palette.rs", "app/find.rs", "session/events.rs"] {
         let text = std::fs::read_to_string(root.join(file)).expect("reads");
         assert!(!text.contains("search::open()"), "{file} opens the search file per call");
     }

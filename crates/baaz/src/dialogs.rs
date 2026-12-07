@@ -611,7 +611,7 @@ impl Harness {
             PaletteKind::Search => {
                 if let Some(session_id) = id.strip_prefix("s:") {
                     // docs/90 8.5 (F-045): the hit, not the session's tail.
-                    let query = self.search_hit_words(session_id, cx);
+                    let query = self.search_palette(cx).read(cx).hit_words(session_id, cx);
                     self.open_session_at(session_id, &query, window, cx);
                 } else if let Some(rest) = id.strip_prefix("f:") {
                     self.reveal_created(rest, cx);
@@ -642,7 +642,7 @@ impl Harness {
                 }
                 if let Some(query) = id.strip_prefix(crate::palette::SEARCH_ROW) {
                     self.open_search(window, cx);
-                    self.search_query.update(cx, |state, cx| state.set_value(query.to_owned(), window, cx));
+                    self.search_field(cx).update(cx, |state, cx| state.set_value(query.to_owned(), window, cx));
                     self.refresh_search(cx);
                     return;
                 }
@@ -2517,7 +2517,7 @@ mod tests {
         }));
         let (focus, query) = vc.update(|_, cx| {
             let h = baaz.read(cx);
-            (h.modal_focus(cx), h.search_query.focus_handle(cx))
+            (h.modal_focus(cx), h.search_field(cx).focus_handle(cx))
         });
         assert_eq!(focus, Some(query), "a Search palette is typed into its query field");
         vc.update(|_, cx| baaz.update(cx, |h, cx| {

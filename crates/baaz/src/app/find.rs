@@ -30,11 +30,9 @@ impl Harness {
     /// sidebar's quick-filter is still one keypress away.
     pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_palette(PaletteKind::Search, cx);
-        self.search_query.update(cx, |state, cx| state.set_value(String::new(), window, cx));
-        self.search_sessions.clear();
-        self.search_files.clear();
+        self.search_palette(cx).clone().update(cx, |search, cx| search.reset(window, cx));
         self.refresh_search(cx);
-        window.focus(&self.search_query.focus_handle(cx), cx);
+        window.focus(&self.search_field(cx).focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -54,52 +52,12 @@ impl Harness {
         if !self.overlays.read(cx).palette().is_some_and(|p| p.kind == PaletteKind::Search) {
             return;
         }
-        self.search_epoch += 1;
-        let epoch = self.search_epoch;
-        let query = self.search_query.read(cx).value().to_string();
         let scope: Option<String> = if crate::layout::Layout::get(cx).search_all_projects {
             None
         } else {
             self.current_project(cx).map(|p| p.root.to_string_lossy().into_owned())
         };
-        let work = move || match crate::search::with_reader(|connection| {
-            let sessions: Vec<crate::search::SessionHit> =
-                crate::search::query_sessions(connection, &query, crate::search::LIMIT)
-                    .into_iter()
-                    .filter(|hit| crate::search::matches_scope(hit.workspace.as_deref(), scope.as_deref()))
-                    .collect();
-            let files: Vec<crate::search::FileHit> =
-                crate::search::query_files(connection, &query, crate::search::LIMIT)
-                    .into_iter()
-                    .filter(|hit| crate::search::matches_scope(hit.workspace.as_deref(), scope.as_deref()))
-                    .collect();
-            (sessions, files)
-        }) {
-            Ok((sessions, files)) => {
-                crate::log::boot_mark(&format!(
-                    "search q={query:?} scope={scope:?} sessions={} files={}",
-                    sessions.len(),
-                    files.len()
-                ));
-                (sessions, files)
-            }
-            Err(error) => {
-                crate::log::boot_mark(&format!("search db open failed: {error}"));
-                (Vec::new(), Vec::new())
-            }
-        };
-        self.wire_call(cx, work, move |this: &mut Self, (sessions, files), cx| {
-            if this.search_epoch != epoch {
-                return;
-            }
-            this.search_sessions = sessions;
-            this.search_files = files;
-            // The selection may point past the new list.
-            if let Some(view) = this.palette_view(cx) {
-                view.update(cx, |palette, cx| palette.select(0, cx));
-            }
-            cx.notify();
-        });
+        self.search_palette(cx).clone().update(cx, |search, cx| search.refresh_search(scope, cx));
     }
 
     /// The session half's rows, one per handoff chain: the label and
@@ -506,14 +464,6 @@ impl Harness {
             .collect()
     }
 
-    /// The words a search pick of `session_id` lands on in its transcript
-    /// (docs/90 8.5): the query, or the part of it the hit's snippet holds.
-    pub(crate) fn search_hit_words(&self, session_id: &str, cx: &gpui::App) -> String {
-        let typed = self.search_query.read(cx).value().to_string();
-        let snippet = self.search_sessions.iter().find(|hit| hit.session_id == session_id).map(|hit| hit.snippet.as_str()).unwrap_or_default();
-        baaz_core::session_tools::find_words(std::slice::from_ref(&typed), snippet)
-    }
-
     /// The badge a search row wears: its project's display name, or the
     /// folder name when no project holds the session.
     pub(crate) fn badge_of(&self, entry: &crate::sidebar::SessionEntry, cx: &gpui::App) -> Option<String> {
@@ -529,37 +479,11 @@ impl Harness {
         self.session_list.read(cx).sessions.iter().map(|entry| (entry.id.as_str(), entry)).collect()
     }
 
-    /// The search palette's rows: session hits, then file hits, in the order
-    /// the palette draws them so the keyboard and the click agree.
-    ///
-    /// Each id carries its section (`s:<session>` or `f:<session>:<path>`).
-    /// An empty query is recent sessions from the sidebar order plus recently
-    /// recorded files.
-    pub(crate) fn search_rows(&self, cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString)> {
-        let mut rows = Vec::new();
-        if self.search_query.read(cx).value().trim().is_empty() {
-            for entry in self.visible_sessions(cx).iter().take(PALETTE_ROWS) {
-                rows.push((
-                    format!("s:{}", entry.id).into(),
-                    entry.label.clone().into(),
-                    SharedString::from("recent"),
-                ));
-            }
-        } else {
-            for hit in &self.search_sessions {
-                let detail =
-                    if hit.snippet.is_empty() { SharedString::from("match") } else { hit.snippet.clone().into() };
-                rows.push((format!("s:{}", hit.session_id).into(), hit.label.clone().into(), detail));
-            }
-        }
-        let by_id = if self.search_files.is_empty() { Default::default() } else { self.sessions_by_id(cx) };
-        for hit in &self.search_files {
-            let label = by_id
-                .get(hit.session_id.as_str())
-                .map(|entry| entry.label.clone())
-                .unwrap_or_else(|| "created file".to_owned());
-            rows.push((format!("f:{}:{}", hit.session_id, hit.path).into(), hit.path.clone().into(), label.into()));
-        }
-        rows
+    pub(crate) fn search_palette<'a>(&self, cx: &'a App) -> &'a Entity<crate::search_palette::SearchPalette> {
+        self.overlays.read(cx).search.as_ref().expect("the window owns a search palette")
+    }
+
+    pub(crate) fn search_field(&self, cx: &App) -> Entity<TextareaState> {
+        self.search_palette(cx).read(cx).field.clone()
     }
 }

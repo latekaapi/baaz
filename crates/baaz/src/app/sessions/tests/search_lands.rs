@@ -35,7 +35,7 @@ fn the_command_palettes_search_row_opens_search_with_the_query(cx: &mut gpui::Te
     vc.run_until_parked();
     let (kind, query) = vc.update(|_, cx| {
         let h = baaz.read(cx);
-        (h.overlays.read(cx).palette().map(|p| p.kind), h.search_query.read(cx).value().to_string())
+        (h.overlays.read(cx).palette().map(|p| p.kind), h.search_field(cx).read(cx).value().to_string())
     });
     assert_eq!(kind, Some(PaletteKind::Search), "the search palette is up");
     assert_eq!(query, "notion", "with the query carried over");

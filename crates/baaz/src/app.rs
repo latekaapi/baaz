@@ -50,7 +50,6 @@
 //!   runner.
 //! * [`crate::wire`] — background call, then update.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 #[cfg(feature = "probe")]
 use std::path::PathBuf;
@@ -101,7 +100,6 @@ use crate::projects::{self, Project, Projects};
 
 use crate::sidebar::{self, SessionEntry};
 use crate::sidebar_view::SidebarPane;
-use crate::search::{FileHit, SessionHit};
 use crate::terminal::{self, TerminalHost, TerminalService};
 use crate::wire::WireCall;
 use crate::{layout, Args};
@@ -512,11 +510,6 @@ pub(crate) enum UndoBatch {
     Files { session_id: String, n: u64 },
 }
 
-/// What decides the search card's status line: whether the query is blank,
-/// how many sessions and files came back (finding `performance-9`), and the
-/// scope it was queried in — a narrowed palette names its project.
-type SearchStatusKey = (bool, usize, usize, bool, String);
-
 pub(crate) use baaz_core::lifecycle::{LaunchFailure, ProviderOpenRetry};
 
 /// A provider open that failed on the background turn, with what the
@@ -654,17 +647,6 @@ pub struct Harness {
     /// app registers may list, open, run, read, screen, send and close
     /// these tabs. Dropped (and its socket removed) on quit.
     pub(crate) terminal_service: TerminalService,
-    /// The search palette's query field. The card's own query row shows the
-    /// result count; typing here re-queries the search tables off the UI thread.
-    /// There is no sidebar quick-filter: ⌘⇧F and the sidebar search icon open
-    /// only this palette, so the two can never be open together.
-    pub(crate) search_query: Entity<TextareaState>,
-    /// Full-text session hits for the open search palette, latest query only.
-    search_sessions: Vec<SessionHit>,
-    /// Created-file hits for the open search palette, latest query only.
-    search_files: Vec<FileHit>,
-    /// Monotonic id for palette queries; only the latest result is applied.
-    search_epoch: u64,
     /// The field an inline rename types in: a session row's or the
     /// project's (which one stands is the overlay stack's `RenameSession` /
     /// `RenameProject` entry).
@@ -677,10 +659,6 @@ pub struct Harness {
     /// open flag, catalog, filter, search, selection, dialogs and CLI calls
     /// (`skills_page.rs`, task 4.4).
     pub(crate) skills_page: Entity<crate::skills_page::SkillsPage>,
-    /// The search card's status line and the three facts it is made of:
-    /// whether the query is blank and the two result counts (finding
-    /// `performance-9`). Only ever read while the search palette is open.
-    search_status: RefCell<Option<(SearchStatusKey, SharedString)>>,
     pub(crate) tasks: Vec<Task<()>>,
     /// The boot-time subscriptions: the right pane's events and the text
     /// fields (rename, search, Projects and Commands queries, API key). Made
@@ -719,7 +697,6 @@ impl Harness {
             state.set_soft_wrap(false, window, cx);
             state
         });
-        let search_query = cx.new(|cx| composer_state_rows("Search sessions and created files", 1, 1, window, cx));
         // The session list, and the sidebar column over it: the pane holds
         // the list and the rename field, never this entity.
         // The divider's last settled x, or the default for a fresh store.
@@ -738,7 +715,8 @@ impl Harness {
         let api_key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Paste your key"));
         // The right divider's last settled width, or the default: the pane
         // starts there, sharing the window's floating layer for its toasts.
-        let overlays = cx.new(|_| Overlays::default());
+        let search = cx.new(|cx| crate::search_palette::SearchPalette::new(window, cx));
+        let overlays = cx.new(|_| Overlays::with_search(search.clone()));
         let right_restored = layout::right_width(layout::Layout::get(cx));
         // The terminal's tabs: the dock draws them, the service serves the
         // agent's tools over them, and the pane's Tasks screen lists what the
@@ -832,14 +810,9 @@ impl Harness {
             current_project: None,
             terminal_dock,
             terminal_service,
-            search_query: search_query.clone(),
-            search_sessions: Vec::new(),
-            search_files: Vec::new(),
-            search_epoch: 0,
             rename: rename.clone(),
             settings_page,
             skills_page,
-            search_status: RefCell::new(None),
             tasks: Vec::new(),
             field_subscriptions: Vec::new(),
             window_sync: window_sync::WindowSync::new(),
@@ -1091,10 +1064,15 @@ impl Harness {
                 this.sidebar_pane.update(cx, |_, cx| cx.notify());
             }
         }));
-        // Typing in the search palette's query re-queries off the UI thread.
-        this.field_subscriptions.push(cx.subscribe(&search_query, |this: &mut Self, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.refresh_search(cx);
+        this.field_subscriptions.push(cx.subscribe(&search, |this: &mut Self, _, event: &crate::search_palette::SearchEvent, cx| {
+            match event {
+                crate::search_palette::SearchEvent::QueryChanged => this.refresh_search(cx),
+                crate::search_palette::SearchEvent::ResultsChanged => {
+                    if let Some(view) = this.palette_view(cx) {
+                        view.update(cx, |palette, cx| palette.select(0, cx));
+                    }
+                    cx.notify();
+                }
             }
         }));
         // The API-key field: Enter submits. A keystroke redraws the window
@@ -3472,45 +3450,6 @@ impl Harness {
         cx.reveal_path(&full);
     }
 
-    /// The search card's status line: what the query found, or what an
-    /// empty query offers.
-    /// Three facts decide it — whether the query is blank and how many
-    /// sessions and files came back — so it is built when one of them changes
-    /// and not on every frame the palette is open (finding `performance-9`).
-    pub(crate) fn search_status(&self, cx: &gpui::App) -> SharedString {
-        let blank = self.search_query.read(cx).value().trim().is_empty();
-        let scoped = !crate::layout::Layout::get(cx).search_all_projects;
-        let project = self.current_project(cx).map(|p| p.name.clone()).unwrap_or_default();
-        let key = (blank, self.search_sessions.len(), self.search_files.len(), scoped, project.clone());
-        let mut cache = self.search_status.borrow_mut();
-        if let Some((cached, status)) = cache.as_ref() {
-            if *cached == key {
-                return status.clone();
-            }
-        }
-        let (_, sessions, files, _, _) = key;
-        let status: SharedString = if blank {
-            // A palette narrowed to the current project says whose.
-            if scoped && !project.is_empty() {
-                format!("Search {project}…").into()
-            } else {
-                "Search sessions and created files".into()
-            }
-        } else if sessions + files == 0 {
-            "No matches".into()
-        } else {
-            let mut parts = Vec::new();
-            if sessions > 0 {
-                parts.push(format!("{sessions} session{}", if sessions == 1 { "" } else { "s" }));
-            }
-            if files > 0 {
-                parts.push(format!("{files} file{}", if files == 1 { "" } else { "s" }));
-            }
-            parts.join(" \u{00b7} ").into()
-        };
-        *cache = Some((key, status.clone()));
-        status
-    }
 
 }
 

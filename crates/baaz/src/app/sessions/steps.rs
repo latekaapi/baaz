@@ -181,7 +181,7 @@ impl Harness {
     pub(crate) fn step_search(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
         self.open_search(window, cx);
         if !rest.is_empty() {
-            self.search_query.update(cx, |state, cx| {
+            self.search_field(cx).update(cx, |state, cx| {
                 state.set_value(rest.to_owned(), window, cx);
                 // `set_value` raises no `InputEvent::Change`; typing does.
                 // The step raises it on the field, so the query runs through

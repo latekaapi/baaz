@@ -968,12 +968,12 @@ fn field_subscriptions_survive_opening_a_session(cx: &mut gpui::TestAppContext) 
 
     // Search: a keystroke re-queries (the epoch moves).
     vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.open_search(window, cx)));
-    let before = vc.update(|_, cx| baaz.read(cx).search_epoch);
+    let before = vc.update(|_, cx| baaz.read(cx).search_palette(cx).read(cx).epoch());
     vc.update(|_, cx| {
-        let field = baaz.read(cx).search_query.clone();
+        let field = baaz.read(cx).search_field(cx);
         field.update(cx, |_, cx| cx.emit(InputEvent::Change));
     });
-    assert_eq!(vc.update(|_, cx| baaz.read(cx).search_epoch), before + 1, "typing in search re-queries");
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).search_palette(cx).read(cx).epoch()), before + 1, "typing in search re-queries");
 
     // API key: Enter submits.
     vc.update(|window, cx| {
