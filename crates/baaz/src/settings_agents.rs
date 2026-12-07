@@ -365,7 +365,7 @@ impl crate::app::Harness {
     /// no `=`, or a field that does not then hold the text.
     #[cfg(feature = "probe")]
     pub(crate) fn step_field(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        let (label, text) = rest.split_once('=').ok_or_else(|| format!("`field:{rest}` needs <label>=<text>"))?;
+        let (label, text) = rest.split_once('=').ok_or("`field` needs <label>=<text>")?;
         let text = text.replace("\\n", "\n");
         let page = self.settings_page.clone();
         let fields = page.read(cx).sheet_fields();

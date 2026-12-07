@@ -199,7 +199,7 @@
 //! | `stall:<ms>[,busy]` | block the UI thread for `ms` (at most 10 s; `,busy` spins on CPU instead of sleeping): the stall watchdog's live check — it should write a `stall:` line, a `logs/stall-*.txt` sample past 2 s and `stall ended:` to `<state dir>/logs/baaz.log`; a bad number fails the step, free |
 //! | `settings-set:<key>=<value>` | the scripted twin of the Settings → Browser rows (`search-engine=<google\|duckduckgo\|bing\|kagi>`) and of Settings → Appearance (`summary-line=<on\|off>`, `theme=<system\|light\|dark>`, `density=<comfortable\|compact>`, `text-size=<default\|large>`); unknown keys or values fail the step, free |
 //! | `agent-add` | open the Add agent sheet on Settings › Providers |
-//! | `field:<label>=<text>` | type `<text>` into the open sheet's field with that label (Add agent: Name, Command, Environment; Add server: Name, Command or URL, Environment or Headers), replacing what it held; `\n` is a new line. Fails with no sheet open, an unknown label, no `=`, or a field that does not then hold the text |
+//! | `field:<label>=<text>` | type `<text>` into the open sheet's field with that label (Add agent: Name, Command, Environment; Add server: Name, Command or URL, Environment or Headers), replacing what it held; `\n` is a new line. Fails with no sheet open, an unknown label, no `=`, or a field that does not then hold the text; diagnostics elide the field value |
 //! | `agent-save` | the agent sheet's primary button (Add agent or Save agent); fails with no sheet open, a save already running, or a save the sheet refuses (its refusal is the failure) |
 //! | `agent-remove:<name or id>` | the agent card's Remove, pressed once: the first press arms it, a second removes; fails off Settings › Providers, for an agent that is not configured, while another agent action runs, or when the press neither armed nor removed |
 //! | `delete-confirm` | the Delete session confirm's Delete button; fails with no Delete confirm open or a record still listed after it |
@@ -371,16 +371,21 @@ pub(crate) type StepResult = Result<(), String>;
 pub(crate) fn record_step_failure(step: &str) {
     STEP_FAILURES.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut names) = FAILED_STEP_NAMES.lock() {
-        names.push(diagnostic_step(step).to_owned());
+        names.push(diagnostic_step(step).into_owned());
     }
 }
 
-/// URL-bearing steps can contain a login callback or other private input.
-fn diagnostic_step(step: &str) -> &str {
-    let (verb, _) = split(step);
+/// URL-bearing steps can contain a private callback, and sheet fields
+/// can contain credentials. Use the same label in logs and the summary.
+fn diagnostic_step(step: &str) -> std::borrow::Cow<'_, str> {
+    let (verb, payload) = split(step);
     match verb {
-        "open-url" | "tab-new" | "browse" | "omnibox" | "peek" | "split" => verb,
-        _ => step,
+        "field" => match payload.split_once('=') {
+            Some((label, _)) => format!("field:{label}=…").into(),
+            None => verb.into(),
+        },
+        "open-url" | "tab-new" | "browse" | "omnibox" | "peek" | "split" => verb.into(),
+        _ => step.into(),
     }
 }
 
@@ -1714,6 +1719,16 @@ mod tests {
         assert!(!super::head_runs_without_session(&["provider".into()]));
         assert!(!super::head_runs_without_session(&["bogusverb".into()]));
         assert!(!super::head_runs_without_session(&[]));
+    }
+
+    #[test]
+    fn field_values_are_elided_from_step_diagnostics() {
+        let step = "field:Headers=Authorization: Bearer example-token";
+        super::record_step_failure(step);
+        assert_eq!(super::diagnostic_step(step), "field:Headers=…");
+        let names = super::step_failure_names();
+        assert!(names.iter().any(|name| name == "field:Headers=…"));
+        assert!(!names.iter().any(|name| name.contains("example-token")));
     }
 
     #[test]
