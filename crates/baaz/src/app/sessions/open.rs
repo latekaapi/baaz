@@ -14,6 +14,16 @@ use super::*;
 pub(super) const SESSION_CACHE_LIMIT: usize = 8;
 
 /// What `new_session_in` does about the target project's draft.
+/// Where a provider switch's replacement opens ([`Harness::switched_draft_home`]).
+enum DraftHome {
+    /// The draft's project.
+    Project(String),
+    /// The draft's own folder, no project adopted for it: Unfiled.
+    Folder(String),
+    /// The current project, as a new session would.
+    Current,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DraftDecision {
     /// Reopen this draft session's view; nothing starts.
@@ -154,10 +164,79 @@ impl Harness {
             return;
         }
         if self.open_state.take_claim_for(epoch) {
-            // A folder pick moves the draft into its project.
-            let project = self.open_state.folder_pick.take().or_else(|| self.current_project_id());
-            self.new_session_open(project, window, cx, Some(epoch), agent);
+            // A folder pick moves the draft into its project. Without one
+            // the replacement stays where the draft was: its project, or —
+            // for an Unfiled draft — its folder, never the current project
+            // (a draft in another folder landed in the current project, in
+            // its own worktree).
+            if let Some(project) = self.open_state.folder_pick.take() {
+                self.new_session_open(Some(project), window, cx, Some(epoch), agent);
+                return;
+            }
+            match self.switched_draft_home(cx) {
+                DraftHome::Project(project) => self.new_session_open(Some(project), window, cx, Some(epoch), agent),
+                DraftHome::Folder(folder) => self.new_unfiled_for_switch(folder, epoch, agent, window, cx),
+                DraftHome::Current => {
+                    let project = self.current_project_id();
+                    self.new_session_open(project, window, cx, Some(epoch), agent);
+                }
+            }
         }
+    }
+
+    /// Where the draft a provider switch replaces lives: the project the
+    /// drafts map or its stored override names, else — a lane draft in a
+    /// folder no project is adopted for — that folder. A local draft, or
+    /// one whose view is gone, follows the current project as before.
+    fn switched_draft_home(&self, cx: &gpui::App) -> DraftHome {
+        let Some(old) = self.open_state.replacing_id().map(str::to_owned) else {
+            return DraftHome::Current;
+        };
+        if let Some(project) = self.draft_project_id(&old, cx) {
+            return DraftHome::Project(project);
+        }
+        if is_local_draft(&old) {
+            return DraftHome::Current;
+        }
+        let Some(folder) = self.find_view(&old, cx).map(|view| view.read(cx).rt(cx).workspace_path().to_owned()).filter(|folder| !folder.is_empty()) else {
+            return DraftHome::Current;
+        };
+        // A worktree draft keeps its worktree through `take_worktree_plan`,
+        // which runs in the project path.
+        if Self::in_worktree(&folder) {
+            return DraftHome::Current;
+        }
+        match self.session_list.read(cx).projects.resolve(Some(&folder), None) {
+            Some(project) => DraftHome::Project(project.id.clone()),
+            None => DraftHome::Folder(folder),
+        }
+    }
+
+    /// A provider switch's replacement for an Unfiled draft: opened in the
+    /// draft's own folder on the picked provider, with no project, so it
+    /// files as Unfiled like the draft did. The current project is not
+    /// touched.
+    fn new_unfiled_for_switch(&mut self, folder: String, epoch: u64, agent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
+            crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
+            return;
+        };
+        // The scripted stand-in's Muse opens a local draft, which is
+        // always the current project's: no lane to put in the folder.
+        if wanted.has(provider::ProviderTrait::LocalScriptedDraft) && self.providers.lands_inline() {
+            let project = self.current_project_id();
+            self.new_session_open(project, window, cx, Some(epoch), agent);
+            return;
+        }
+        let agent = agent.or_else(|| {
+            if wanted != ProviderId::Acp {
+                return None;
+            }
+            crate::runtime::acp_agents()?.default_agent().map(|(agent, _)| agent.id().to_owned())
+        });
+        self.ensure_provider_started(wanted, cx);
+        self.open_new_with_agent(wanted, None, folder, Some(epoch), agent, window, cx);
+        self.provider_model.update(cx, |model, _| model.start_issued());
     }
 
     fn new_session_open(

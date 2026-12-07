@@ -26,7 +26,7 @@ impl Harness {
     /// names it, else its stored override (a worktree draft's project is the
     /// original one), else — for a local draft, which is always the current
     /// project's — the current project.
-    fn draft_project_id(&self, session_id: &str, cx: &gpui::App) -> Option<String> {
+    pub(super) fn draft_project_id(&self, session_id: &str, cx: &gpui::App) -> Option<String> {
         self.open_state
             .draft_project(session_id)
             .map(str::to_owned)

@@ -1813,3 +1813,58 @@ fn a_refused_muse_model_leaves_the_menu() {
     assert!(crate::session::refused_models(ProviderId::Codex).is_empty(), "per provider");
     crate::session::clear_refused_models();
 }
+
+/// Live end check: picking another provider on an unsent Unfiled draft
+/// reopened it in the current project (and in its own worktree), not in
+/// the draft's folder. The replacement keeps the draft's folder and stays
+/// Unfiled.
+#[gpui::test]
+fn a_provider_switch_keeps_an_unfiled_drafts_folder(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("switch-unfiled-folder");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let (factory, shared) = y2b2_factory();
+    let own = state.2.join("unfiled-draft-folder");
+    std::fs::create_dir_all(&own).expect("the draft's folder");
+    let own = own.canonicalize().expect("canonical");
+    let other = state.2.join("current-project");
+    std::fs::create_dir_all(&other).expect("the current project");
+    let other = other.canonicalize().expect("canonical");
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.providers = harness.providers.with_opens_of(&factory);
+            mark_muse_up(harness);
+            // No project current: the new session is Unfiled, in the
+            // folder `--workspace` named.
+            harness.args.workspace = own.clone();
+            harness.args.workspace_explicit = true;
+            harness.current_project = None;
+            harness.session_list.update(cx, |list, _| list.projects.current = None);
+            harness.session_list.update(cx, |list, _| list.projects.projects.clear());
+        });
+    });
+    y2b2_open(vc, &baaz, ProviderId::Codex);
+    let opened_in = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the draft").read(cx).rt(cx).workspace_path().to_owned());
+    assert_eq!(opened_in, own.to_string_lossy(), "the draft is Unfiled in its folder");
+    // Another project becomes current; the draft stays open.
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            let id = harness.session_list.update(cx, |list, _| list.projects.add(&other).id.clone());
+            harness.session_list.update(cx, |list, _| list.projects.current = Some(id.clone()));
+            harness.current_project = Some(id);
+        });
+    });
+    y2b2_set_draft(vc, &baaz, "stay here");
+    y2b2_switch(vc, &baaz, ProviderId::ClaudeCode);
+    y2b2_drain_until_opens(vc, &shared, 2);
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        let view = harness.active.clone().expect("the replacement is the centre");
+        assert_eq!(view.read(cx).rt(cx).provider_kind(), ProviderId::ClaudeCode);
+        assert_eq!(view.read(cx).draft_text(cx), "stay here", "the typed text carried");
+        assert_eq!(view.read(cx).rt(cx).workspace_path(), own.to_string_lossy(), "the replacement keeps the draft's folder");
+    });
+    restore_state(state);
+}
