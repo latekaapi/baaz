@@ -149,11 +149,6 @@ impl Runtime {
     #[cfg(feature = "probe")]
     pub fn with_scripted_acp(mut self, requested: bool) -> Self {
         self.scripted_acp = requested && self.captures && self.provider_factory.lanes == Lanes::Scripted;
-        if self.scripted_acp {
-            if let Ok(screen) = std::env::var("BAAZ_ACP_SCREEN_FIXTURE") {
-                self.acp_agents.seed_screen_fixture(&screen);
-            }
-        }
         self
     }
 
@@ -299,6 +294,11 @@ pub fn acp_agents() -> Option<&'static crate::acp_agents::Catalog> {
 /// Read configured agents once state preparation and instance locking are done.
 pub fn load_acp_agents() -> Result<(), String> {
     match acp_agents() {
+        #[cfg(feature = "probe")]
+        Some(catalog) if acp_scripted() => match std::env::var("BAAZ_ACP_SCREEN_FIXTURE") {
+            Ok(screen) => catalog.seed_screen_fixture(&screen),
+            Err(_) => Ok(()),
+        },
         Some(catalog) if !state_isolated() => catalog.load(),
         _ => Ok(()),
     }

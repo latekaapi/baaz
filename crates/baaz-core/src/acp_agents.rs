@@ -149,24 +149,28 @@ impl Catalog {
     }
 
     #[cfg(feature = "probe")]
-    pub(crate) fn seed_screen_fixture(&self, screen: &str) {
+    pub(crate) fn seed_screen_fixture(&self, screen: &str) -> Result<(), String> {
         use provider::registry::ConfiguredAgentAuth;
         let first = Agent::new("Example Agent".into(), "example-agent".into(), vec!["--stdio".into()], Vec::new());
         let (version, auth) = match screen {
             "ready" | "multiple" => (Some("1.2.0".into()), ConfiguredAgentAuth::Ready),
             "signin" => (Some("1.2.0".into()), ConfiguredAgentAuth::SignInNeeded { command: first.program.clone() }),
             "unknown" => (None, ConfiguredAgentAuth::Unknown),
-            _ => return,
+            _ => return Ok(()),
         };
         let mut agents = vec![first.clone()];
         if screen == "multiple" {
             agents.push(Agent::new("Review Agent".into(), "review-agent".into(), Vec::new(), Vec::new()));
         }
-        *self.agents.write().unwrap_or_else(|error| error.into_inner()) = agents;
+        // Edits read SQLite before applying changes, so the fixture
+        // must start there too.
+        self.edit(move |saved| *saved = agents).wait()
+            .ok_or("Could not open the agent configuration database.")??;
         let state = self.state_for(&first);
         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
         state.version = version;
         state.auth = auth;
+        Ok(())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -457,6 +461,17 @@ mod tests {
 
     fn agent(name: &str) -> Agent {
         Agent::new(name.into(), "/missing/test-agent".into(), vec!["two words".into()], vec![("LANG".into(), "en_US.UTF-8".into())])
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_seeded_acp_screen_agent_survives_a_noop_edit() {
+        let state = State::new();
+        let catalog = state.reopen();
+        catalog.seed_screen_fixture(false, false).unwrap();
+        let id = catalog.list().first().expect("the capture has an agent").id().to_owned();
+        catalog.edit(|_| {}).wait().unwrap().unwrap();
+        assert!(catalog.select(Some(&id)).is_some(), "an edit reloads the capture's persisted agent");
     }
 
     #[test]

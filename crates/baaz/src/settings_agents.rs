@@ -33,7 +33,7 @@ pub(crate) struct AgentsSettings {
     remove_armed: Option<String>,
     pending: Option<Task<()>>,
     #[cfg(feature = "probe")]
-    save_reply: Option<futures::channel::oneshot::Sender<crate::steps::StepResult>>,
+    action_reply: Option<futures::channel::oneshot::Sender<crate::steps::StepResult>>,
     busy: Option<String>,
     error: Option<(String, String)>,
 }
@@ -104,7 +104,7 @@ impl SettingsPage {
             AgentIntent::Saved(result) => {
                 self.agents.pending = None;
                 #[cfg(feature = "probe")]
-                if let Some(reply) = self.agents.save_reply.take() {
+                if let Some(reply) = self.agents.action_reply.take() {
                     let _ = reply.send(result.clone().map_err(|error| format!("the sheet refused the save: {error}")));
                 }
                 match result {
@@ -123,9 +123,20 @@ impl SettingsPage {
             AgentIntent::Remove(id) => self.remove_agent(id, cx),
             AgentIntent::Removed(id, result) => {
                 self.agents.pending = None;
+                #[cfg(feature = "probe")]
+                if let Some(reply) = self.agents.action_reply.take() {
+                    let outcome = result.clone().and_then(|()| {
+                        if self.agents.catalog().is_some_and(|catalog| catalog.select(Some(&id)).is_none()) {
+                            Ok(())
+                        } else {
+                            Err(format!("Remove did not delete `{id}`"))
+                        }
+                    });
+                    let _ = reply.send(outcome);
+                }
                 if result.is_ok() {
                     crate::provider_status::recheck_provider(ProviderId::Acp);
-                    let no_agents = crate::runtime::acp_agents().is_none_or(|catalog| catalog.list().is_empty());
+                    let no_agents = self.agents.catalog().is_none_or(|catalog| catalog.list().is_empty());
                     if no_agents && self.facts.new_provider == Some(ProviderId::Acp) {
                         cx.emit(crate::settings::SettingsEvent::SetDefaultProvider(crate::settings_providers::live_default_new_provider()));
                     }
@@ -224,7 +235,7 @@ impl SettingsPage {
             self.agents.remove_armed = Some(id);
             return;
         }
-        let Some(catalog) = crate::runtime::acp_agents() else { return };
+        let Some(catalog) = self.agents.catalog().cloned() else { return };
         self.agents.remove_armed = None;
         let remove = catalog.edit({
             let id = id.clone();
@@ -246,7 +257,8 @@ impl SettingsPage {
         self.agents.busy = Some(id.clone());
         self.agents.error = None;
         let workspace = std::env::temp_dir();
-        let lanes = crate::runtime::lanes_for(crate::runtime::Lanes::Spawn);
+        let fallback = crate::runtime::Lanes::scripted_if(crate::runtime::lanes_scripted());
+        let lanes = crate::runtime::lanes_for(fallback);
         let check = cx.background_spawn({
             let id = id.clone();
             async move {
@@ -414,7 +426,7 @@ impl crate::app::Harness {
             return Err("no agent sheet is open (step `agent-add` first)".into());
         }
         if page.read(cx).agents.pending.is_some() {
-            return Err("an agent save is already running".into());
+            return Err("another agent action is already running".into());
         }
         if page.read(cx).agents.catalog().is_none() {
             return Err("there is no agent configuration to save to".into());
@@ -430,17 +442,20 @@ impl crate::app::Harness {
         Ok(())
     }
 
-    pub(crate) fn agent_save_completion(&self, cx: &mut Context<Self>) -> crate::steps::StepCompletion {
-        let (reply, completion) = futures::channel::oneshot::channel();
-        self.settings_page.update(cx, |page, _| page.agents.save_reply = Some(reply));
-        completion
+    pub(crate) fn agent_action_completion(&self, cx: &mut Context<Self>) -> Option<crate::steps::StepCompletion> {
+        self.settings_page.update(cx, |page, _| {
+            page.agents.pending.as_ref()?;
+            let (reply, completion) = futures::channel::oneshot::channel();
+            page.agents.action_reply = Some(reply);
+            Some(completion)
+        })
     }
 
     /// `agent-remove:<name or id>`: the agent card's Remove button, pressed
     /// once — as in the window, the first press arms it ("Confirm remove")
     /// and a second press removes the agent. Fails off Settings › Providers,
     /// for an agent that is not configured, while another agent action
-    /// runs, or when the press neither armed nor started a removal.
+    /// runs, or when the press neither arms nor completes a removal.
     #[cfg(feature = "probe")]
     pub(crate) fn step_agent_remove(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let page = self.settings_page.clone();
@@ -448,7 +463,7 @@ impl crate::app::Harness {
             return Err("Open Settings › Providers first.".into());
         }
         let wanted = rest.trim();
-        let catalog = crate::runtime::acp_agents().ok_or("there is no agent configuration")?;
+        let catalog = page.read(cx).agents.catalog().ok_or("there is no agent configuration")?;
         let agent = catalog
             .list()
             .into_iter()
@@ -550,39 +565,60 @@ mod tests {
     #[gpui::test]
     fn acp_settings_completions_refresh_status_after_add_repair_check_and_remove(cx: &mut gpui::TestAppContext) {
         let state = hermetic_scripted(None);
-        let report = |installed: Installed| {
+        let catalog = baaz_core::acp_agents::Catalog::for_test(&state.4);
+        let report = |version: Option<&str>| {
             let mut status = ProviderStatus::checking(ProviderId::Acp);
-            status.auth = if installed == Installed::No { Auth::Unknown } else { Auth::Unverified };
-            status.installed = installed;
+            status.auth = if version.is_some() { Auth::Unverified } else { Auth::Unknown };
+            status.installed = version.map_or(Installed::No, |v| Installed::yes(v, "/bin/test-agent"));
             status.checked_at = Some(1);
             std::env::set_var("BAAZ_PROVIDER_STATUS_SCRIPT", serde_json::to_string(&[status]).unwrap());
         };
-        report(Installed::No);
+        report(None);
         provider_status::recheck_provider(ProviderId::Acp);
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
         let baaz = boot_harness(vc, &state.4);
         let page = vc.update(|_, cx| baaz.read(cx).settings_page.clone());
-        let mut results = Vec::new();
-        for (intent, old, version) in [
-            (AgentIntent::Saved(Ok(())), None, Some("1.0")),
-            (AgentIntent::Saved(Ok(())), None, Some("2.0")),
-            (AgentIntent::Checked("agent".into(), None), Some("2.0"), Some("3.0")),
-            (AgentIntent::Removed("agent".into(), Ok(())), Some("3.0"), None),
-        ] {
-            let installed = |version: Option<&str>| version.map_or(Installed::No, |v| Installed::yes(v, "/bin/test-agent"));
-            report(installed(old));
-            provider_status::recheck_provider(ProviderId::Acp);
-            report(installed(version));
-            vc.update(|_, cx| page.update(cx, |this, cx| this.apply_agent_intent(intent, None, cx)));
-            results.push((provider_status::live_version(ProviderId::Acp), version));
-        }
-        let checking = ProviderStatus::checking(ProviderId::Acp);
-        std::env::set_var("BAAZ_PROVIDER_STATUS_SCRIPT", serde_json::to_string(&[checking]).unwrap());
+        vc.update(|_, cx| page.update(cx, |page, _| page.agents.test_catalog = Some(catalog.clone())));
+
+        let intent = |vc: &mut gpui::VisualTestContext, intent| {
+            vc.update(|window, cx| page.update(cx, |page, cx| page.agent_intent(intent, Some(window), cx)));
+        };
+        let field = |vc: &mut gpui::VisualTestContext, step: &str| {
+            vc.update(|window, cx| baaz.update(cx, |h, cx| crate::steps::run_one_step(h, step, window, cx))).unwrap();
+        };
+        let complete = |vc: &mut gpui::VisualTestContext, action, operation, old, version| {
+            report(version);
+            assert_eq!(provider_status::live_version(ProviderId::Acp).as_deref(), old);
+            intent(vc, action);
+            vc.run_until_parked();
+            assert!(vc.update(|_, cx| page.read(cx).agents.pending.is_none()), "{operation} must deliver its completion");
+            assert_eq!(provider_status::live_version(ProviderId::Acp).as_deref(), version, "{operation} must refresh status");
+        };
+
+        intent(vc, AgentIntent::Open(None));
+        field(vc, "field:Name=Example Agent");
+        field(vc, "field:Command=/bin/echo");
+        complete(vc, AgentIntent::Save, "add", None, Some("1.0"));
+        let agent = catalog.list().into_iter().next().expect("the add persisted the agent");
+        let id = agent.id().to_owned();
+
+        intent(vc, AgentIntent::Open(Some(agent)));
+        field(vc, "field:Command=/bin/echo --stdio");
+        complete(vc, AgentIntent::Save, "repair", Some("1.0"), Some("2.0"));
+        assert_eq!(catalog.select(Some(&id)).unwrap().args, ["--stdio"]);
+
+        complete(vc, AgentIntent::Check(id.clone()), "check", Some("2.0"), Some("3.0"));
+        assert!(vc.update(|_, cx| page.read(cx).agents.error.is_none()));
+
+        intent(vc, AgentIntent::Remove(id.clone()));
+        assert!(catalog.select(Some(&id)).is_some(), "the first press only arms removal");
+        complete(vc, AgentIntent::Remove(id.clone()), "remove", Some("3.0"), None);
+        assert!(catalog.select(Some(&id)).is_none(), "the confirming press deletes the saved agent");
+
+        baaz_core::db::close(baaz_core::db::path_in(&state.4));
+        report(None);
         provider_status::recheck_provider(ProviderId::Acp);
         restore_scripted(state);
-        for (actual, expected) in results {
-            assert_eq!(actual.as_deref(), expected, "the catalog operation rechecks the current executable");
-        }
     }
 }
