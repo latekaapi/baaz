@@ -303,10 +303,30 @@ fn a_build_without_the_probe_refuses_probe_runs_loudly() {
 fn the_usage_fixture_reads_the_capture_epoch() {
     let script = read(&repo_root().join("scripts/uiprobe.py"));
     let at = script.find("def _usage_script():").expect("the usage fixture");
-    let body = &script[at..at + script[at..].find("\n    return").expect("its return")];
+    let body = script[at..].split_once("\n\n").expect("the fixture function").0;
     assert!(!body.contains("time.time()"), "the usage fixture reads the wall clock");
+
+    // Execute just the fixture function. Importing uiprobe itself would
+    // create the capture entries and their temporary state directories.
+    let output = std::process::Command::new("python3")
+        .args(["-c", &format!("{body}\nimport json\nprint(json.dumps(_usage_script()))")])
+        .output()
+        .expect("python3 can evaluate the usage fixture");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let statuses: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).expect("usage statuses");
     let epoch = baaz_core::clock::FROZEN_EPOCH_MS / 1_000;
-    let stated = format!("now = {}", epoch.to_string().as_bytes().rchunks(3).rev()
-        .map(|chunk| std::str::from_utf8(chunk).unwrap()).collect::<Vec<_>>().join("_"));
-    assert!(body.contains(&stated), "the usage fixture's now is not {stated}");
+    let expected = [
+        ("muse", vec![2 * 86400]),
+        ("claude-code", vec![41 * 60, (2 * 24 + 4) * 3600]),
+        ("codex", vec![7 * 86400]),
+    ];
+    assert_eq!(statuses.len(), expected.len());
+    for (status, (provider, offsets)) in statuses.iter().zip(expected) {
+        assert_eq!(status["provider"], provider);
+        let windows = status["usage"]["windows"].as_array().expect("usage windows");
+        let resets: Vec<_> = windows.iter().map(|window| window["resets_at"].as_u64().expect("reset timestamp")).collect();
+        assert_eq!(resets, offsets.into_iter().map(|offset| epoch + offset).collect::<Vec<_>>(), "{provider} reset timestamps");
+        assert_eq!(status["checked_at"], epoch, "{provider} status timestamp");
+        assert_eq!(status["usage"]["as_of"], epoch, "{provider} usage timestamp");
+    }
 }
