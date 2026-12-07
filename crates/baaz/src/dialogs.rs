@@ -2291,15 +2291,15 @@ mod tests {
     }
 
     /// `Commands` owns a query editor, and the drawn rows follow it: the
-    /// field opens empty with every row it offers (24: no Skills without
-    /// the provider that manages them), and setting it to `/pag`
+    /// field opens empty with every row it offers (25 with no provider
+    /// set up), and setting it to `/pag`
     /// leaves `/page` alone — the same rows the keyboard walks.
     #[gpui::test]
     fn the_command_palette_has_a_query_field_and_filters(cx: &mut gpui::TestAppContext) {
-        let state = hermetic_state("commands-query");
+        let state = hermetic_scripted(None);
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let (baaz, vc) = cx.add_window_view(|window, cx| {
-            Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+            Harness::new(crate::Args::test(&state.4), crate::runtime::CaptureToken::default(), window, cx)
         });
         // The field is the palette's own, made on its first frame.
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_palette(PaletteKind::Commands, cx)));
@@ -2323,7 +2323,7 @@ mod tests {
         assert_eq!(rows.len(), 2, "only /page matches `/pag`, then the search row");
         assert!(rows[0].0.as_ref() == "/page", "the row is the slash command");
         assert_eq!(rows[1].0.as_ref(), "search:/pag", "the search row comes last");
-        restore_state(state);
+        restore_scripted(state);
     }
 
     #[test]
