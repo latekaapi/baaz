@@ -1,11 +1,8 @@
 # Transport and fold — what the wire actually does
 
-Phase 1 of the spec (`docs/00-spec.md` §5). Two crates, no UI:
-
-```
-crates/muse-client    the `muse serve` child, NDJSON JSON-RPC, typed MSP schema
-crates/muse-adapter   MuseFold: MSP view events -> aui_protocol::Delta + SideState
-```
+The [Muse adapter](../crates/provider-muse) decodes the stream in its
+[client](../crates/provider-muse/src/client) and folds view events into
+transcript deltas in its [fold](../crates/provider-muse/src/fold).
 
 The research doc kept in the `agentic-ui` checkout is the reference for
 *what* MSP is. This document records what building against it taught us: the
@@ -93,7 +90,7 @@ equality (gap-fill overlap) and stores the last one for reconnects.
 ### `view/gap`
 
 `view/gap {sessionId, after, next}` says the transcript has a hole and delivery
-continues at `next`. `muse-client` performs the sanctioned splice-fill itself,
+continues at `next`. The Muse client performs the sanctioned splice-fill itself,
 because event-stream completeness is a transport concern:
 
 1. Park every live event for that session.
@@ -170,7 +167,7 @@ the schema and a capture disagree, the capture wins and it is written down.
    Under 1.0.3 the MSP enum had `ultra` and no `max` while the CLI and the
    on-disk catalog both advertised `max`, so sending `max` was `invalidParams`.
    The 1.1.1 schema adds `max` between `xhigh` and `ultra`
-   (`docs/10-msp-1.1.1-diff.md`), so the wire accepts what the CLI and the
+   (`docs/history/10-msp-1.1.1-diff.md`), so the wire accepts what the CLI and the
    catalog advertise — and the effort picker now offers the whole enum:
    the library's `aui_protocol::ReasoningEffort` gained `Max`, the picker's
    tiers list it between `xhigh` and `ultra`, and the wire map sends
@@ -185,7 +182,7 @@ the schema and a capture disagree, the capture wins and it is written down.
    an ephemeral host a `turn/start` is *accepted* — `disposition: "started"`,
    a real `turnId` — and then `session/started` is the **only** notification
    that ever arrives. No `turn/started`, no items, no `session/tokenUsage`, no
-   `turn/completed`, ever. Verified twice, once through `muse-client` and once
+   `turn/completed`, ever. Verified twice, once through the Muse client and once
    through a reference Python probe (removed from the tree 2026-09-12; git
    history has it), so it is the server's behaviour and not
    this client's:
@@ -275,12 +272,9 @@ the schema and a capture disagree, the capture wins and it is written down.
     `SessionViewHealth(ChangedParams)`, the `skill/*` catalog family, the
     `usage/read` + `usage/changed` subscription-usage family, the `task/*`
     background-task family, and `workflow/cancel` + `workflow/childControl`.
-    None of them are wired into Baaz's own request/notification
-    dispatch yet — they round-trip in `crates/muse-client/tests/
-    schema_roundtrip.rs` (`every_published_method_has_a_dispatch_arm`) and fold
-    through `muse-adapter`'s existing "unhandled method" arm
-    (`crates/muse-adapter/src/fold.rs`), same as any other notification Baaz
-    does not yet act on. Verified live: connecting to the 1.3.0
+    At the time of the schema probe these methods had no Baaz dispatch.
+    [The schema round-trip tests](../crates/provider-muse/tests/client_schema_roundtrip.rs)
+    cover the published method names. Verified live: connecting to the 1.3.0
     binary no longer logs `FingerprintMismatch`, and `--session <id>` opens a
     session's full transcript unchanged.
 
@@ -376,49 +370,18 @@ rule above is a function of the terminal item, not of the streaming halves.
 
 ---
 
-## 6. Running things
-
-Every command needs the project's PATH prefix:
+## 6. Offline verification
 
 ```sh
-export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+cargo test -p provider-muse
+cargo test -p provider-muse --test fold_golden
 ```
 
-### The probe
-
-`baaz-probe` (spawned `muse serve --trust-workspace`, started an **echo**
-session, listed models, sent one turn, and printed every folded `Delta` as
-JSON) was removed 2026-09-12; git history has it. Its docstring's "the echo
-provider is free" claim was wrong (D19: `--provider echo` picks a route, not
-a discount — a signed-in login still bills it), and the binary had no guard
-before its `turn/start`. Use `--replay <capture>` against
-`fixtures/msp/transcript-*.jsonl` to inspect what the fold makes of real wire
-traffic without spending anything.
-
-### The tests
-
-```sh
-cargo test -p muse-client -p muse-adapter          # replay + snapshots, no child process
-cargo test -p muse-client -- --ignored live_echo   # one real echo turn
-UPDATE_SNAPSHOTS=1 cargo test -p muse-adapter      # regenerate the fold snapshots
-```
-
-`live_echo` lives in `muse-client` because that is where the spec's gate command
-points, and reaches the fold through a **dev-dependency** on `muse-adapter`.
-Cargo permits that cycle precisely because it is dev-only: the `muse-client`
-library target still has no path to `aui`.
-
-Snapshots live in `crates/muse-adapter/tests/snapshots/<capture>.json`. A changed
-snapshot is a changed transcript — read the diff.
-
-### The gates
-
-```sh
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS=-D warnings cargo doc --workspace --no-deps
-```
+The suite reads [wire fixtures](../fixtures/msp) and checks the
+[golden transcripts](../crates/provider-muse/tests/golden). Review any
+golden diff as a transcript change. With a probe build, use
+`--replay <capture>` to inspect the fold without a model call.
+See the [contributor guide](../CONTRIBUTING.md) for the repository gates.
 
 ### Spend
 

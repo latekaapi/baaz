@@ -61,8 +61,8 @@ files beside it, a terminal, and a browser the agents can work in.
 
 - **macOS 14 (Sonoma) or later**
 - **Rust 1.85+** and the Xcode command line tools (`xcode-select --install`)
-- At least one agent CLI on your `PATH`, signed in: `claude` (Claude Code),
-  `codex` (Codex), or `muse` (Muse Code).
+- For live sessions, a signed-in `claude`, `codex` or `muse` CLI, or a
+  [configured ACP agent](docs/architecture.md#adding-an-acp-agent).
 - For Browse mode, a CEF binary distribution under `~/.local/share/cef`;
   without it `scripts/bundle.sh` builds the app with the system web view and
   no Browse mode.
@@ -102,48 +102,17 @@ cargo run -p baaz -- --no-connect                                     # draws th
 cargo test --workspace                                                # never starts an agent CLI
 ```
 
-[`docs/06-billing.md`](docs/06-billing.md) has the Muse plan details, and
-[`CONTRIBUTING.md`](CONTRIBUTING.md) the scripting surface — `--steps`,
-`--screenshot`, and which step verbs spend a turn.
+The [historical billing design](docs/history/06-billing.md) records the Muse plan
+decisions. The [contributor guide](CONTRIBUTING.md#visual-verification) describes
+offline captures and how to isolate scripted runs.
 
-## How it is put together
+## Documentation
 
-```
-crates/provider               the provider seam: commands, events, capabilities,
-                              and the registry each adapter declares itself in
-crates/provider-runtime       the process runtime under every adapter
-crates/transcript-core        one transcript builder under every provider's fold
-crates/provider-claude-code   Claude Code over stream-json stdio
-crates/provider-codex         Codex over `codex app-server` (JSON-RPC)
-crates/provider-acp           any Agent Client Protocol agent (JSON-RPC over
-                              stdio), with agent configurations in the state database
-crates/provider-muse          Muse Code over MSP, on muse-client + muse-adapter
-crates/muse-client            the `muse serve` transport
-crates/muse-adapter           folds Muse's view events into the session model
-crates/session-store          the transcript model the app renders
-crates/mcp-bridge             Baaz's own tools (terminal, browser) for the agents
-crates/baaz-core              the engine with no window: sessions, providers,
-                              projects, search, import, usage, git
-crates/baaz-browser-core      the browser with no window: tabs, Spaces,
-                              history, bookmarks, the agents' page tools
-crates/baaz                   the gpui application
-crates/baaz-cef-helper        the Chromium helper process the bundle embeds
-fixtures/                     checked-in wire captures for every provider
-```
-
-Every capture under `fixtures/` is folded in the test suite, so the app's
-reading of each protocol is pinned by real traffic. `cargo test --workspace`
-never spawns an agent and never spends a turn.
-
-| file | what it covers |
-|---|---|
-| [`docs/07-architecture.md`](docs/07-architecture.md) | the crates, the thread model and the fold |
-| [`docs/08-keymap.md`](docs/08-keymap.md) | every key, as built |
-| [`docs/12-projects.md`](docs/12-projects.md) | projects: design and data model |
-| [`docs/12-search.md`](docs/12-search.md) | full-text search: storage and indexing |
-| [`docs/14-terminal.md`](docs/14-terminal.md) | the terminal and the agents' use of it |
-| [`docs/22-handoff.md`](docs/22-handoff.md) | handing a session to another provider |
-| [`CHANGELOG.md`](CHANGELOG.md) | what changed |
+The [architecture guide](docs/architecture.md) describes the window, provider
+adapters, and state stores. See the [documentation index](docs/README.md) for the
+provider guides, keyboard shortcuts, and design history. Build and test
+instructions are in the [contributor guide](CONTRIBUTING.md). Release notes are
+in the [changelog](CHANGELOG.md).
 
 ## Status
 

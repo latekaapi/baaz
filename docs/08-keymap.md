@@ -160,3 +160,11 @@ tab closes outright.
 - **⌘W / ⌘Q are bound, once.** They used to be left to the platform; now
   File → Close Window and Baaz → Quit Baaz own them, because closing or
   quitting mid-probe must run the probe cleanup.
+
+## Custom bindings
+
+Use **Settings › Shortcuts** to change a binding. Baaz keeps custom entries
+in `keymap.json` in its state directory, beside `layout.json`. It overlays
+them on the [built-in keymap](../crates/baaz/src/keymap.rs).
+The [keymap design history](history/16-keymap.md) records the focus and
+customization decisions.

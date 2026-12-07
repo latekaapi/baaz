@@ -5,7 +5,7 @@ agent opens there the person can watch. Declared in
 `crates/mcp-bridge/src/browser.rs` beside the seven terminal tools — same
 socket, same `{id, session, tool, params}` routing, same unavailable rule —
 and served by `crates/baaz/src/terminal/service.rs` against the session's
-own webview (`crates/baaz/src/browser.rs` registry), on the UI thread, one
+own webview in [the browser region](../crates/baaz/src/browser/view.rs), on the UI thread, one
 pass per drain, so a slow page never stalls a frame.
 
 Steering (advertised with the bridge's `instructions`): the person sees
@@ -14,7 +14,7 @@ Use the shell tool for quick captured checks. If a browser tool reports
 that Baaz isn't running, the browser is unavailable — say so and carry on
 without it.
 
-## The tools (docs/27 §6.1, R2, as built)
+## The tools
 
 Written in `crates/baaz/src/browser/automation/` as linear async jobs over
 `aui_webview::PageAutomation` (CEF's in-process DevTools channel, no debugging port), polled by
@@ -44,4 +44,4 @@ up to 600 s (the bridge's socket gives up at 660 s), and a "no" answers `stopped
 **Not built:** `browser_download`, `browser_history` (needs R4's db), cross-process iframes (out-of-process
 frames need a flat DevTools session), per-site "Always here" levels, before/after screenshots in the transcript.
 
-**Repeatable live check:** `scripts/agent-live-check.py`, on a real Chromium page, no model.
+See the [contributor guide](../CONTRIBUTING.md#visual-verification) for offline browser captures.

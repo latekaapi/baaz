@@ -1,159 +1,69 @@
-# Contributing
+# Contributing to Baaz
 
-## Setup
+## Build from a clean checkout
+
+Use macOS 14 or later, stable Rust with Clippy, the Xcode command-line tools, and Python 3.11 or later for repository scripts. Cargo fetches the tagged agentic-ui dependency. Provider CLIs are required for live sessions only.
 
 ```sh
-export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+cargo build -p baaz
+cargo check -p baaz --no-default-features
 ```
 
-You'll need the `muse` CLI on your `PATH` and Rust 1.85+. The `aui` crates
-are a git dependency pinned to a tag, so `cargo` fetches them — there is
-nothing to check out beside this repository.
+The default `probe` feature builds replay, capture and step support. The shipped app omits the probe. [The bundle script](scripts/bundle.sh) enables `cef` when building the Chromium bundle. See the [architecture](docs/architecture.md) for where UI, providers and state live.
 
-### Working on `aui` at the same time
+## Working on agentic-ui
 
-To build against a local [`agentic-ui`](https://github.com/latekaapi/agentic-ui)
-checkout instead — changing a component and seeing it here without tagging a
-release — patch the source rather than editing `Cargo.toml`, so the change
-never lands in a commit by accident:
+Use a checkout of agentic-ui beside this checkout. Add all eight crates to the git-ignored `.cargo/config.toml` below, adjusting the paths as needed. Cargo resolves the paths relative to the checkout containing that configuration.
 
 ```toml
-# .cargo/config.toml, which is git-ignored
 [patch."https://github.com/latekaapi/agentic-ui"]
 aui          = { path = "../agentic-ui/crates/aui" }
 aui-protocol = { path = "../agentic-ui/crates/aui-protocol" }
 aui-motion   = { path = "../agentic-ui/crates/aui-motion" }
 aui-tokens   = { path = "../agentic-ui/crates/aui-tokens" }
 aui-icons    = { path = "../agentic-ui/crates/aui-icons" }
+aui-terminal = { path = "../agentic-ui/crates/aui-terminal" }
+aui-webview  = { path = "../agentic-ui/crates/aui-webview" }
+aui-cef      = { path = "../agentic-ui/crates/aui-cef" }
 ```
 
-While that patch is active `cargo` rewrites `Cargo.lock` to point at the
-path instead of the tag, so the lock will show as modified. Don't commit it
-in that state — the committed lock has to name the tag, or CI builds
-something other than what a release does.
+Keep local override entries out of committed lockfiles. For a two-repo change, release and tag agentic-ui after its tests and gallery gate, then update all eight Baaz pins together and regenerate the lockfile against the tag. Run the Baaz gates with the local patch disabled before bundling the release. See the [release cadence](docs/86-release.md).
 
-A library change ships in two steps: tag and release `agentic-ui`, then bump
-the tag in this repository's `Cargo.toml`. Both repositories pin the exact
-same `gpui-pre` and `gpui-kit` versions, and `cargo tree -d` is the gate that
-says so — two copies of gpui in one binary shows up as a blank window rather
-than as an error.
+## Build and test gates
 
-## Building and testing
+During development, test the changed crates and relevant test targets. Run the [CI gates](.github/workflows/ci.yml) before integrating a change.
 
 ```sh
 cargo build --workspace
-cargo test --workspace                          # replay, parity and unit tests; spawns nothing live
+cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p baaz --no-default-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo tree -d | grep -E '^gpui-(pre|kit) '       # should print nothing — one copy of each
-UPDATE_SNAPSHOTS=1 cargo test -p muse-adapter    # regenerate fold snapshots, then read the diff
+cargo tree -d
+python3 scripts/check-architecture.py
+python3 scripts/flat-gate.py --no-pixels
+python3 scripts/uiprobe.py --check-docs
+python3 scripts/perf-budgets.py --only store --slack 3
 ```
 
-All four of the first checks are the gate for a change to land. `cargo test
---workspace` never spawns a real `muse serve` process or spends a turn: it
-folds every checked-in capture under `fixtures/msp/` and compares it to a
-snapshot. Two tests that do spawn a real `muse serve` (`live_echo`,
-`live_backfill_parity`) are `#[ignore]`d for exactly that reason — each one
-spends a real, billed turn — and stay that way; don't run them without
-knowing what login they'll bill.
+The dependency tree should resolve one version each of `gpui-pre` and `gpui-kit`. Point `AUI_SOURCE_DIR` at the matching agentic-ui checkout for the flat gate. A release check also covers display-dependent [performance budgets](scripts/perf-budgets.py) and the [CEF clone leak check](scripts/clone-leak-check.sh).
 
-## Read before touching cost
+### Visual verification
 
-**There is no free provider.** `--provider echo` picks a route, not a bill —
-on a signed-in machine it still reaches a real model, and the login's plan
-decides what that costs. Free: `--replay <capture>`, `--no-connect`,
-`--print-tier`, and most `--steps` verbs (below). Anything that reaches
-`turn/start` spends a turn. Check which plan a login is on before any real
-session:
+Build with the probe before capturing. Use [Tier V's probe contract](uiprobe.json), [the probe](scripts/uiprobe.py) and its [entry inventory](fixtures/uiprobe-entries.txt) to select affected surfaces. For example, an offline capture can use `python3 scripts/uiprobe.py --entry signed-in --probe-shot /tmp/baaz-signed-in.png`. Run the pixel part of the flat gate when the display is available. In agentic-ui run `python3 scripts/gallery-baseline.py` for the component gallery.
 
-```sh
-cargo run -p baaz -- --print-tier
-```
+A capture that exits 0 is not evidence. Inspect the actual images and compare them with the checked-in baselines. Regenerate baselines only on `main`, in their own commit, after reviewing intentional differences.
 
-See `docs/06-billing.md` for the full picture.
+The capture adapter sets up isolated, offline runs. For manual scripted runs, use a scratch `BAAZ_STATE_DIR` and `--no-connect` or `--replay`. Use the [runtime](crates/baaz-core/src/runtime.rs) for named seams such as the state root, clock, provider factory, browser backend, and capture presentation. Avoid adding new environment checks or a generic `deterministic()` switch. [The probe ratchet](crates/baaz/tests/probe_ratchet.rs) keeps the scripting surface out of the shipped app.
 
-## Debug and scripting env vars
+## Rules for code changes
 
-| var | effect |
-|---|---|
-| `BAAZ_STATE_DIR` | Overrides where Baaz's own state lives (sessions metadata, search index, settings, tier cache — everything under `~/Library/Application Support/baaz` normally). **Always set this to a fresh `$(mktemp -d)` for any scripted or automated run** — otherwise it reads and writes your real local state. |
-| `BAAZ_MUSE` | The `muse` binary to spawn (defaults to `muse` on `PATH`). |
-| `BAAZ_TRACE=1` | Verbose switch/state tracing to stderr. |
-| `BAAZ_HOVER_TRACE=1` | Hover-card diagnosis tracing to stderr (`baaz-hover:` lines for the row report, `note_row_hover`, the delay timer, card-builder result changes, and the rows' GPUI hover state at most once per second). Off by default and cheap when off. |
-| `BAAZ_FRAME_STATS=1` | Records per-frame render timing (see `--bench` and `docs/02-app.md`). |
-| `BAAZ_FRAME_TRACE=1` | Traces the normal window's paint cadence to `$BAAZ_STATE_DIR/frame-trace.log`, so a scripted gesture on `--replay` becomes a measurement (`scripts/frame-trace.py`). |
-| `BAAZ_DETERMINISTIC=1` | Freezes anything that would otherwise vary run to run (relative timestamps, etc.), so a `--screenshot` capture is byte-identical across runs. Every `scripts/uiprobe.py` capture sets it. |
-
-## The scripting surface: `--replay`, `--steps`, `--screenshot`
-
-The same flags back the checked-in fixtures, the docs' screenshots, and any
-new capture you add.
-
-```sh
-BAAZ_STATE_DIR="$(mktemp -d)" cargo run -p baaz -- \
-  --replay fixtures/msp/transcript-approve.jsonl \
-  --theme dark \
-  --steps 'choose:1' \
-  --screenshot-delay 4000 \
-  --screenshot /tmp/shot.png
-```
-
-- `--replay <capture.jsonl>` folds a checked-in wire capture with no server
-  at all. Free, deterministic, the basis of most of this project's tests
-  and screenshots.
-- `--no-connect` draws the chrome (including the login screen, with
-  `--login <state>`) without a server. Also free.
-- `--steps 'a;b;c'` applies `;`-separated steps to the session, exactly
-  once, as soon as the app can execute them: the wire is connected and a
-  session is open (on `--replay`/`--no-connect` an open session alone is
-  enough). The boot session opens without waiting for `session/list`, and
-  the list is never the gate — a hung list used to stall the whole script
-  while the capture below mistook the stalled boot for a finished run.
-  A step that cannot run never vanishes silently: a session verb with no
-  open session is skipped with a stderr line naming it, as is a `new` with
-  no project to start in. Most step verbs are free and read-only from the
-  wire's point of view — `wait:`, `choose:`, `answer:`, `fork`, `settings`,
-  `search:`, `sidebar-wheel:`, and so on. **Two verbs are not**:
-  `send:<text>` and `steer:<text>` submit a real prompt, which on a live
-  connection reaches `turn/start` and spends a turn on whatever plan the
-  signed-in login is on. Never put `send:` or `steer:` in a `--steps` list
-  against a live connection without knowing — and intending — what it will
-  bill; they are harmless against `--replay` (there is no live server to
-  send to).
-- `--screenshot <out.png>` / `--screenshot-delay <ms>` render a frame to a
-  PNG only once every step — including every `wait:` in the list, not just
-  the last one — has actually finished running, and then the delay on top
-  of that: the delay never races the steps, and it is applied exactly once,
-  after them, never before. `--theme dark|light` picks the theme. Before
-  any of that, a scripted capture waits up to 30 s for the app to become
-  able to run the list at all, then up to 5 s for the run to start; a
-  script that never becomes runnable, or never starts, is a stderr line
-  (`baaz: steps never became ready …`, `baaz: steps never started
-  …`), never a quiet screenshot of an empty shell passed off as success.
-- On a live connection, a `--screenshot` run also waits, bounded (up to two
-  minutes, logged to stderr while it waits), for no turn to still be
-  running in any session the window has open before it quits. Quitting
-  mid-turn kills the `muse` child that turn is running on and orphans it —
-  reopening the session later shows "Turn interrupted: the turn was
-  orphaned when the session's process was lost." A `send:` as the last step
-  with no `wait:` after it long enough for the reply is exactly what this
-  guards against, but the wait it does is a backstop, not a budget: size
-  your own `wait:` for the reply you are capturing rather than relying on
-  it.
-
-See `docs/03-composer.md` and `docs/04-approvals.md` for the full step-verb
-tables, and `scripts/uiprobe.py` for the capture set this project's own
-docs and tests are built from. Two transcript verbs hold a highlight for a
-screenshot without touching the pointer: `select-text:<turn>:<from>-<to>`
-(the turn's first paragraph, byte offsets clamped to it) and
-`select-span:<turn>` (the whole turn as one cross-block span — paragraph,
-list and code block in one highlight). Two sidebar verbs capture the hover
-card: `row-detail:<session_id>` pins it open (pair with `click:` on the
-same id), and `hover:<session_id>` delivers the row's own hover report —
-what its hover event sends — so the card opens past the delay exactly as
-for a real pointer (pair with `click:` on the same id and a `wait:` past
-the delay; empty means the selected row). A scripted resize drag runs
-through the real divider handler as `resize-begin:<x>` / `resize-move:<x>` /
-`resize-end`, or frame-paced as `resize-sweep:<to_w,step_px>`; the full verb
-tables live in `crates/baaz/src/steps.rs` with the composer verbs in
-`docs/03-composer.md` and the approval verbs in `docs/04-approvals.md`.
+- Leave existing formatting intact. Do not run `cargo fmt` across this workspace.
+- Tests use fixtures or scripted adapters and never start a real provider CLI. Keep assertions and budgets intact. [The CLI ratchet](crates/provider/tests/no_real_cli.rs) checks the process-launch boundary.
+- Use the [shared process helpers](crates/provider-runtime/src/process.rs) and `posix_spawn` where required. Do not use `pre_exec` in Baaz. The [spawn source scan](crates/baaz-core/src/tier.rs) enforces this across the workspace crates.
+- Zed outside GPUI and its examples is GPL. Read it to understand behavior and write original Baaz code.
+- Show a control only when the current session's provider supports it natively or through emulation. Exercise each advertised action with the [scripted provider tests](crates/baaz-core/src/providers.rs).
+- Use neutral shared copy. Name a provider on its own row or badge and source the name from its descriptor. [The copy ratchet](crates/baaz/tests/copy_ratchet.rs) checks shared strings.
+- Give every interactive element an accessibility role and a human label in the same change. [The accessibility ratchet](crates/baaz/tests/a11y_ratchet.rs) checks coverage.
+- Use token roles for colors, font sizes and row heights. Keep literals in the token crates. [The flat gate](scripts/flat-gate.py) scans colors, and review covers sizes and heights.
+- For changes to session-keyed state, list affected holders and enumerators in the commit message. Fix comments made false by a change in the same commit.
