@@ -67,11 +67,20 @@ impl Catalog {
         }
         let agents = self.agents.clone();
         let secrets = secret_store();
+        let path = self.path.clone();
         crate::db::read(self.path.clone(), move |db| {
             let rows = read(&db.conn)?;
             let saved = rows.iter().map(|row| row.agent(secrets)).collect::<Vec<_>>();
             if rows.iter().any(|row| matches!(row.env, SavedEnv::Legacy(_))) {
-                persist(&mut db.conn, &rows, &saved, &saved, secrets)?;
+                // The plain values are overwritten where they lay, not only
+                // unlinked, and the WAL that still holds them is emptied.
+                db.conn.pragma_update(None, "secure_delete", "ON").map_err(|error| error.to_string())?;
+                let migrated = persist(&mut db.conn, &rows, &saved, &saved, secrets);
+                let _ = db.conn.pragma_update(None, "secure_delete", "OFF");
+                migrated?;
+                let _ = db.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+                let configs = read_configs(&db.conn)?;
+                scrub_backups(&path, &configs);
             }
             *agents.write().unwrap_or_else(|error| error.into_inner()) = saved;
             Ok::<_, String>(())
@@ -327,6 +336,66 @@ fn persist(
     }
 }
 
+/// Each saved row's config as stored, by agent id.
+fn read_configs(conn: &crate::db::Connection) -> Result<HashMap<String, String>, String> {
+    let mut stmt = conn.prepare("SELECT id, config FROM acp_agent").map_err(|error| error.to_string())?;
+    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(|error| error.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|error| error.to_string())
+}
+
+/// After the values moved to the Keychain: every database backup that
+/// still holds them in plain text (the rolling one, refreshed as the
+/// database opened just before the move, and each pre-migration copy)
+/// gets the migrated row in place of its plain one, so a restore still
+/// finds the values; a row for an agent no longer saved loses its values.
+/// The file is vacuumed so no freed page keeps them, and keeps its
+/// modification time, which decides which backup is newest.
+fn scrub_backups(path: &std::path::Path, configs: &HashMap<String, String>) {
+    for (modified, backup) in crate::db::integrity::backups(path) {
+        if let Err(error) = scrub_backup(&backup, configs) {
+            eprintln!("baaz: could not clear agent environment values from {}: {error}", backup.display());
+        }
+        if let Ok(file) = std::fs::File::options().write(true).open(&backup) {
+            let _ = file.set_modified(modified);
+        }
+    }
+}
+
+fn scrub_backup(backup: &std::path::Path, configs: &HashMap<String, String>) -> Result<(), String> {
+    let conn = rusqlite::Connection::open(backup).map_err(|error| error.to_string())?;
+    let has_table = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'acp_agent'", [], |row| row.get::<_, i64>(0))
+        .map_err(|error| error.to_string())? > 0;
+    if !has_table {
+        return Ok(());
+    }
+    let mut legacy = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT id, config FROM acp_agent").map_err(|error| error.to_string())?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(|error| error.to_string())?;
+        for row in rows {
+            let (id, config) = row.map_err(|error| error.to_string())?;
+            let saved: Option<SavedAgent> = serde_json::from_str(&config).ok();
+            if saved.as_ref().is_some_and(|saved| matches!(saved.env, SavedEnv::Legacy(_))) {
+                let replacement = match configs.get(&id) {
+                    Some(current) => current.clone(),
+                    None => {
+                        let saved = saved.expect("checked above");
+                        serde_json::to_string(&SavedAgent { env: SavedEnv::Legacy(Vec::new()), ..saved }).map_err(|error| error.to_string())?
+                    }
+                };
+                legacy.push((id, replacement));
+            }
+        }
+    }
+    if legacy.is_empty() {
+        return Ok(());
+    }
+    for (id, config) in &legacy {
+        conn.execute("UPDATE acp_agent SET config = ?1 WHERE id = ?2", rusqlite::params![config, id]).map_err(|error| error.to_string())?;
+    }
+    conn.execute_batch("VACUUM").map_err(|error| error.to_string())
+}
+
 fn read(conn: &crate::db::Connection) -> Result<Vec<SavedAgent>, String> {
     let mut stmt = conn.prepare("SELECT config FROM acp_agent ORDER BY position").map_err(|error| error.to_string())?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|error| error.to_string())?;
@@ -448,6 +517,45 @@ mod tests {
         catalog.edit(|agents| agents[0].name = "Renamed".into()).wait().unwrap().unwrap();
         secret_store().set(&account, &value).unwrap();
         assert_eq!(state.reopen().list()[0].env[0].1, "en_US.UTF-8", "the original value survived");
+    }
+
+    #[test]
+    fn migrating_environment_values_clears_them_from_the_database_files_and_backups() {
+        let state = State::new();
+        let mut expected = agent("Legacy");
+        expected.env = vec![("TOKEN".into(), "plain-secret-value-4417".into())];
+        let gone = Agent::new("Gone".into(), "/missing/gone".into(), Vec::new(), vec![("OLD".into(), "removed-secret-value-9021".into())]);
+        let config = serde_json::to_string(&SavedAgent::with_env(&expected, SavedEnv::Legacy(expected.env.clone()))).unwrap();
+        let gone_config = serde_json::to_string(&SavedAgent::with_env(&gone, SavedEnv::Legacy(gone.env.clone()))).unwrap();
+        let id = expected.id().to_owned();
+        let path = crate::db::path_in(&state.0);
+        let pre = crate::db::integrity::pre_migration_backup(&path, 3);
+        let bak = crate::db::integrity::rolling_backup(&path);
+        crate::db::call(path.clone(), {
+            let (pre, bak, gone_id) = (pre.clone(), bak.clone(), gone.id().to_owned());
+            move |db| {
+                crate::db::exec(&db.conn, "INSERT INTO acp_agent(id, position, config) VALUES (?1, 0, ?2)", rusqlite::params![id, config]).unwrap();
+                crate::db::exec(&db.conn, "INSERT INTO acp_agent(id, position, config) VALUES (?1, 1, ?2)", rusqlite::params![gone_id, gone_config]).unwrap();
+                for target in [&pre, &bak] {
+                    let _ = std::fs::remove_file(target);
+                    db.conn.execute("VACUUM INTO ?1", [target.to_str().unwrap()]).unwrap();
+                }
+                crate::db::exec(&db.conn, "DELETE FROM acp_agent WHERE id = ?1", rusqlite::params![gone_id]).unwrap();
+            }
+        }).unwrap();
+        let bak_time = std::fs::metadata(&bak).unwrap().modified().unwrap();
+        assert!(state.reopen().list() == [expected.clone()]);
+        let holds = |file: &std::path::Path, needle: &str| std::fs::read(file).is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle.as_bytes()));
+        let wal = path.with_extension("db-wal");
+        for file in [&path, &wal, &pre, &bak] {
+            assert!(!holds(file, "plain-secret-value-4417"), "{} still holds a migrated value", file.display());
+            assert!(!holds(file, "removed-secret-value-9021"), "{} still holds a removed agent's value", file.display());
+        }
+        let live = saved_config(&state);
+        let in_backup: String = rusqlite::Connection::open(&bak).unwrap()
+            .query_row("SELECT config FROM acp_agent WHERE id = ?1", [expected.id()], |row| row.get(0)).unwrap();
+        assert_eq!(in_backup, live, "a restored backup names the same Keychain values");
+        assert_eq!(std::fs::metadata(&bak).unwrap().modified().unwrap(), bak_time, "the backup kept its time");
     }
 
     #[test]

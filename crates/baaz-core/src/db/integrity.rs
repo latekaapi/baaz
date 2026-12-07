@@ -51,12 +51,14 @@ pub fn quick_check(path: &Path) -> bool {
     conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)).is_ok_and(|answer| answer == "ok")
 }
 
-/// The newest backup of `path` that passes its own check.
-pub fn newest_good_backup(path: &Path) -> Option<PathBuf> {
-    let dir = path.parent()?;
-    let stem = path.file_name()?.to_string_lossy().into_owned();
-    let mut backups: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
-        .ok()?
+/// Every backup of `path` (the rolling one and each pre-migration copy),
+/// newest first, with its modification time.
+pub fn backups(path: &Path) -> Vec<(std::time::SystemTime, PathBuf)> {
+    let (Some(dir), Some(stem)) = (path.parent(), path.file_name().map(|n| n.to_string_lossy().into_owned())) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut backups: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
         .map(|entry| entry.path())
         .filter(|candidate| {
@@ -67,7 +69,12 @@ pub fn newest_good_backup(path: &Path) -> Option<PathBuf> {
         .filter_map(|candidate| std::fs::metadata(&candidate).and_then(|m| m.modified()).ok().map(|at| (at, candidate)))
         .collect();
     backups.sort_by_key(|backup| std::cmp::Reverse(backup.0));
-    backups.into_iter().map(|(_, candidate)| candidate).find(|candidate| quick_check(candidate))
+    backups
+}
+
+/// The newest backup of `path` that passes its own check.
+pub fn newest_good_backup(path: &Path) -> Option<PathBuf> {
+    backups(path).into_iter().map(|(_, candidate)| candidate).find(|candidate| quick_check(candidate))
 }
 
 /// After an unclean exit: a file that fails its check is set aside and the
