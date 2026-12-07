@@ -630,7 +630,7 @@ dependencies = [
 [[package]]
 name = "aui"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "aui-icons",
@@ -646,7 +646,7 @@ dependencies = [
 [[package]]
 name = "aui-cef"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui",
  "aui-webview",
@@ -662,7 +662,7 @@ dependencies = [
 [[package]]
 name = "aui-icons"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -672,7 +672,7 @@ dependencies = [
 [[package]]
 name = "aui-motion"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui-tokens",
  "gpui-kit",
@@ -682,20 +682,19 @@ dependencies = [
 [[package]]
 name = "aui-protocol"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
- "anyhow",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "aui-terminal"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "alacritty_terminal",
  "aui",
- "aui-icons",
  "aui-motion",
  "aui-tokens",
  "futures",
@@ -703,31 +702,26 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "portable-pty",
- "vte",
 ]
 
 [[package]]
 name = "aui-tokens"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "gpui-kit",
  "gpui-pre",
  "rust-embed",
- "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "aui-webview"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.37#973a5ca51ca9d75b8374d0cd75b6e46f0b9bd828"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui",
- "aui-icons",
- "aui-motion",
- "aui-protocol",
  "aui-tokens",
  "block2 0.6.2",
  "gpui-kit",
@@ -809,7 +803,6 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "chrono",
- "criterion 0.5.1",
  "crossbeam-channel",
  "futures",
  "gpui-kit",
@@ -819,7 +812,9 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "mcp-bridge",
  "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "provider",
  "provider-acp",
@@ -877,6 +872,7 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "url",
  "uuid",
  "zip",
 ]
@@ -5049,6 +5045,8 @@ name = "mcp-bridge"
 version = "0.1.0"
 dependencies = [
  "aui-protocol",
+ "provider",
+ "provider-acp",
  "serde",
  "serde_json",
 ]
@@ -6649,7 +6647,6 @@ version = "0.1.0"
 dependencies = [
  "aui-protocol",
  "crossbeam-channel",
- "libc",
  "provider-runtime",
  "uuid",
 ]
@@ -6659,7 +6656,9 @@ name = "provider-acp"
 version = "0.1.0"
 dependencies = [
  "aui-protocol",
+ "base64 0.22.1",
  "crossbeam-channel",
+ "libc",
  "mcp-bridge",
  "provider",
  "serde_json",
@@ -6675,7 +6674,6 @@ dependencies = [
  "libc",
  "mcp-bridge",
  "provider",
- "serde",
  "serde_json",
  "transcript-core",
 ]
@@ -6689,8 +6687,8 @@ dependencies = [
  "libc",
  "mcp-bridge",
  "provider",
- "serde",
  "serde_json",
+ "toml 0.8.23",
  "transcript-core",
 ]
 
@@ -8917,6 +8915,7 @@ name = "transcript-core"
 version = "0.1.0"
 dependencies = [
  "aui-protocol",
+ "mcp-bridge",
  "serde_json",
 ]
 
