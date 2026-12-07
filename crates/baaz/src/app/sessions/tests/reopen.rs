@@ -16,12 +16,12 @@ fn z4_a_failed_reopen_lands_inline_on_the_clicked_session(cx: &mut gpui::TestApp
     let baaz = boot_harness(vc, &state.2);
     let (factory, _) = y2b2_factory();
     vc.update(|_, cx| {
-        baaz.update(cx, |harness, _| {
+        baaz.update(cx, |harness, cx| {
             harness.providers = harness.providers.with_opens_of(&factory);
             mark_muse_up(harness);
             // A tier that banners every session view it touches — the
             // failure state must show none of it.
-            harness.tier = Some(crate::tier::Tier::Unavailable("no plan word".into()));
+            harness.provider_model.update(cx, |model, _| model.tier = Some(crate::tier::Tier::Unavailable("no plan word".into())));
         });
     });
     let first = y2b2_open(vc, &baaz, ProviderId::Codex);

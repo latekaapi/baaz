@@ -262,11 +262,11 @@ impl Harness {
         // F-011) — when it is connected, else the first connected one in
         // the one provider order. A billing-tier provider's plan label
         // comes from its tier probe.
-        let tier_plan = || tier_plan_label(self.tier.as_ref()).unwrap_or_default();
+        let tier_plan = || tier_plan_label(self.provider_model.read(cx).tier.as_ref()).unwrap_or_default();
         let shown = self.account_provider(cx);
         let (name, email, initial, plan, status) =
             footer_identity(self.provider_statuses(cx), shown.map_or("", |id| id.as_str()), tier_plan);
-        let usage = if menu_open { self.sidebar_usage() } else { Vec::new() };
+        let usage = if menu_open { self.sidebar_usage(cx) } else { Vec::new() };
         Account {
             name: name.into(),
             email: email.into(),
@@ -281,10 +281,10 @@ impl Harness {
     /// The account menu's usage cards: `usage_rows` (the Providers page's
     /// rows) re-shaped as the screen's `ProviderUsage` — one meter line per
     /// window, or one line with no meter carrying the reason.
-    fn sidebar_usage(&self) -> Vec<ProviderUsage> {
+    fn sidebar_usage(&self, cx: &App) -> Vec<ProviderUsage> {
         let signed_in = matches!(self.auth, Auth::SignedIn(_));
         let now = crate::clock::unix_secs() as i64;
-        let muse_feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.tier.clone() });
+        let muse_feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.provider_model.read(cx).tier.clone() });
         crate::account_usage::usage_rows(&crate::provider_status::live_statuses(), muse_feed, now)
             .into_iter()
             .map(|row| {

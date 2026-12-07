@@ -43,7 +43,7 @@
 //!   The window supplies session facts and handles intents that reach the shell.
 //! * [`crate::dialogs`] — what floats over the window: the modal, the
 //!   palette, the toast stack and the header's overflow menu.
-//! * [`crate::billing`] — the tier probe's lifecycle and the banner it hands
+//! * [`crate::provider_model`] — the tier probe's lifecycle and the banner it hands
 //!   to the open session.
 //! * [`crate::resize`] — the sidebar and right-pane dividers' drags.
 //! * [`crate::steps`] — `--steps`: the verb tables, the parser and the
@@ -94,7 +94,6 @@ use crate::region::Region as _;
 use crate::right;
 use crate::runtime::CaptureToken;
 use crate::session::{self, Draft, SessionEvent, SessionHost, SessionRuntime, SessionView};
-use crate::tier::Tier;
 use crate::sessions::SessionMeta;
 use crate::projects::{self, Project, Projects};
 
@@ -620,16 +619,6 @@ pub struct Harness {
     /// on its own. Empty without the `probe` feature.
     pub(crate) capture: CaptureToken,
     pub(crate) focus_root: FocusHandle,
-    /// What the billing probe said, or `None` while it has not said it yet
-    /// (spec §3.2). A probe that failed is
-    /// [`Tier::Unavailable`], never `None`.
-    pub(crate) tier: Option<Tier>,
-    /// A probe is in flight; a second one is not started on top of it.
-    pub(crate) tier_probing: bool,
-    /// The probe owed after one that got no verdict.
-    pub(crate) tier_retry: crate::tier::ProbeRetry,
-    /// Its timer. Replacing or clearing this cancels it.
-    pub(crate) tier_retry_timer: Option<gpui::Task<()>>,
     /// P7 import (docs/72): the cached scan plan, the open sheet, the run in
     /// flight and the journal Undo reads ([`crate::import_ui`]).
     pub(crate) import: crate::import_ui::ImportUi,
@@ -802,10 +791,6 @@ impl Harness {
             lights_hidden: false,
             capture,
             focus_root,
-            tier: None,
-            tier_probing: false,
-            tier_retry: Default::default(),
-            tier_retry_timer: None,
             import: crate::import_ui::ImportUi::boot(),
             current_project: None,
             terminal_dock,
@@ -1118,7 +1103,7 @@ impl Harness {
         // `--tier` is a scripted answer to a probe that has not been run, and
         // it applies to every mode — including `--replay`, which is how the
         // banner is captured for nothing.
-        this.tier = this.args.tier.clone();
+        this.provider_model.update(cx, |model, _| model.tier = this.args.tier.clone());
         // The window's lifecycle runs from its causes, never from a frame
         // (task 4.9): the settle, the floats, the title, focus, activation.
         this.install_window_sync(window, cx);
@@ -1532,7 +1517,7 @@ impl Harness {
             }
             // A new reading keeps the tier live past its boot-time one: the
             // footer meter and the banner follow through `push_tier`.
-            ProviderEvent::UsageChanged { report } => self.apply_usage_changed(&report, cx),
+            ProviderEvent::UsageChanged { report } => self.provider_model.update(cx, |model, cx| model.apply_usage_changed(&report, cx)),
             // A Muse turn on the shared connection. Rows, records and titles
             // follow the view's own lane (`ProviderTurnAccepted` /
             // `ProviderTurnFinished`), like every provider (docs/70); this

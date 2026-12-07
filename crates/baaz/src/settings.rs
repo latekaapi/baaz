@@ -3169,7 +3169,7 @@ impl Harness {
                 let project = |id: &str| projects.find_available(id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_owned());
                 let names = |key: &str| crate::usage_page::key_words(by, key, today, &project);
                 let signed_in = matches!(self.auth, crate::login::Auth::SignedIn(_));
-                let feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.tier.clone() });
+                let feed = signed_in.then(|| crate::account_usage::TierFeed { tier: self.provider_model.read(cx).tier.clone() });
                 let statuses = crate::provider_status::live_statuses();
                 let rows = crate::account_usage::usage_rows(&statuses, feed, crate::clock::unix_secs() as i64);
                 let connected: Vec<aui_icons::Provider> = statuses

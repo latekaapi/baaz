@@ -207,7 +207,7 @@ impl Harness {
                 crate::baaz_log!("account/read failed");
                 crate::baaz_log!("account → loggedOut");
                 crate::provider_status::note_muse_account_unread();
-                this.tier_retry_settled();
+                this.provider_model.update(cx, |model, _| model.tier_retry_settled());
                 this.land_signed_out(cx);
                 cx.notify();
             }
@@ -250,14 +250,12 @@ impl Harness {
                 // it wins over the lane, exactly as `probe_tier` does, so a
                 // scripted capture can get past the pay-as-you-go guard.
                 if let Some(faked) = self.args.tier.clone() {
-                    self.tier = Some(faked);
-                    self.push_tier(cx);
+                    self.publish_tier(faked, cx);
                 } else if api_key {
                     // The TUI probe is about subscriptions; a stored key or
                     // `META_API_KEY` bills pay-as-you-go by construction, so
                     // the footer says so without probing.
-                    self.tier = Some(Tier::PayAsYouGo);
-                    self.push_tier(cx);
+                    self.publish_tier(Tier::PayAsYouGo, cx);
                 } else {
                     // A fresh login is also the re-probe a login asks for.
                     self.probe_tier(false, cx);
@@ -266,7 +264,7 @@ impl Harness {
             }
             None => {
                 crate::baaz_log!("account → loggedOut");
-                self.tier_retry_settled();
+                self.provider_model.update(cx, |model, _| model.tier_retry_settled());
                 // The live connection reports no login: forget what it
                 // said and re-probe Muse so the logged line follows.
                 crate::provider_status::note_muse_account(None);
@@ -521,8 +519,10 @@ impl Harness {
                 }
                 None => {
                     crate::tier::forget();
-                    this.tier = None;
-                    this.tier_retry_settled();
+                    this.provider_model.update(cx, |model, _| {
+                        model.tier = None;
+                        model.tier_retry_settled();
+                    });
                     this.forget_muse_rows(cx);
                     this.auth = Auth::SignedOut;
                     this.login_back_to_choose(cx);

@@ -53,7 +53,6 @@ use baaz_core::attachments;
 use baaz_core::auth;
 #[cfg(feature = "probe")]
 mod bench;
-mod billing;
 mod browser;
 use baaz_core::byline;
 use baaz_core::checkpoints;

@@ -921,8 +921,8 @@ impl Harness {
         // re-probed here too, not only at boot: a long-running window must
         // not keep telling the person every turn bills when that answer
         // was a one-off read (B7).
-        if matches!(self.tier, Some(crate::tier::Tier::PayAsYouGo))
-            && !self.tier_probing
+        if matches!(self.provider_model.read(cx).tier, Some(crate::tier::Tier::PayAsYouGo))
+            && !self.provider_model.read(cx).tier_probing
             && crate::tier::cached_at(crate::clock::wall_secs()).is_none()
         {
             self.probe_tier(false, cx);
@@ -934,7 +934,7 @@ impl Harness {
         let tier_due = due.iter().copied().find(|id| id.has(provider::ProviderTrait::BillingTier));
         let muse_async = tier_due.is_some()
             && self.providers.shared_ready()
-            && crate::tier::muse_menu_refresh_due(self.tier.as_ref());
+            && crate::tier::muse_menu_refresh_due(self.provider_model.read(cx).tier.as_ref());
         let mut lanes: Vec<(ProviderId, provider::UsageReport)> = Vec::new();
         let views = self.registry.live(self.active.as_ref());
         for view in &views {
@@ -952,7 +952,7 @@ impl Harness {
         // remembered answer's own probe time, so re-recording it never
         // re-stamps its age (an unchanged reading writes nothing at all).
         let muse = if tier_due.is_some() && !muse_async {
-            self.tier.as_ref().map(|tier| {
+            self.provider_model.read(cx).tier.as_ref().map(|tier| {
                 (
                     Some(tier.footer_label()),
                     tier.weekly_fraction().map(|fraction| fraction as f64),

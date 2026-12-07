@@ -3,6 +3,7 @@
 //!
 //! Part of [`Harness`]; see [`crate::app`] for what the entity owns.
 
+use crate::tier::Tier;
 use super::*;
 
 impl Harness {
@@ -238,7 +239,7 @@ impl Harness {
                 // names its own sign-in.
                 let provider = runtime.read(cx).provider_kind();
                 let plan = if provider.has(provider::ProviderTrait::BillingTier) {
-                    self.tier.as_ref().map(Tier::status_lines).unwrap_or_else(|| "Plan: probing\u{2026}".to_owned())
+                    self.provider_model.read(cx).tier.as_ref().map(Tier::status_lines).unwrap_or_else(|| "Plan: probing\u{2026}".to_owned())
                 } else {
                     account_line(self.provider_statuses(cx), provider)
                 };

@@ -205,6 +205,7 @@ impl SetupHost {
         });
         let advance = cx.subscribe(&model, |this, _, event: &ProviderModelEvent, cx| match event {
             ProviderModelEvent::Changed => this.advance(cx),
+            ProviderModelEvent::BillingChanged => {}
         });
         SetupHost {
             overlays,

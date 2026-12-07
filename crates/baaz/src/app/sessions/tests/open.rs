@@ -1,5 +1,6 @@
 //! Tests for opening: drafts, new sessions, the parked MRU, the tier probe on open, model and mode defaults.
 
+use crate::tier::Tier;
 use super::*;
 
 fn draft_map(names: &[(&str, &str)]) -> HashMap<String, String> {
@@ -132,7 +133,7 @@ fn a_failed_probe_keeps_a_confirmed_plan_and_its_billing_mode(cx: &mut gpui::Tes
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.land_tier_probe(Err("the /upgrade card did not answer in time".into()), false, cx);
-            assert_eq!(harness.tier, Some(high_usage()));
+            assert_eq!(harness.provider_model.read(cx).tier, Some(high_usage()));
             assert_eq!(tier_mode(), BillingMode::Subscription, "a transient unknown keeps the plan's mode: nothing holds");
         });
     });
@@ -163,7 +164,7 @@ fn pay_as_you_go_reads_per_token(cx: &mut gpui::TestAppContext) {
             harness.land_tier_probe(Ok(Tier::PayAsYouGo), false, cx);
             assert_eq!(tier_mode(), BillingMode::PerToken, "the verdict lands");
             harness.land_tier_probe(Err("no card".into()), false, cx);
-            assert_eq!(harness.tier, Some(Tier::PayAsYouGo));
+            assert_eq!(harness.provider_model.read(cx).tier, Some(Tier::PayAsYouGo));
             assert_eq!(tier_mode(), BillingMode::PerToken, "a failure does not lift it");
         });
     });
@@ -191,7 +192,7 @@ fn a_lapsed_subscription_is_not_kept(cx: &mut gpui::TestAppContext) {
 fn a_failed_probe_retries_on_the_backoff_and_stops(cx: &mut gpui::TestAppContext) {
     let (_guard, vc, baaz) = tier_window("tier-backoff", SIGNED_IN_AUTH, cx);
     crate::tier::remember_at(&high_usage(), Some(1), crate::clock::wall_secs());
-    let failures = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).tier_retry.failures());
+    let failures = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).provider_model.read(cx).tier_retry().failures());
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.land_tier_probe(Err("no card".into()), false, cx)));
     assert_eq!(failures(vc), 1);
     let mut seen = Vec::new();
@@ -206,8 +207,8 @@ fn a_failed_probe_retries_on_the_backoff_and_stops(cx: &mut gpui::TestAppContext
     assert_eq!(failures(vc), 4, "the backoff is spent: no loop");
     vc.update(|_, cx| {
         let harness = baaz.read(cx);
-        assert!(harness.tier_retry_timer.is_none());
-        assert_eq!(harness.tier, Some(high_usage()));
+        assert!(!harness.provider_model.read(cx).has_tier_retry_timer());
+        assert_eq!(harness.provider_model.read(cx).tier, Some(high_usage()));
     });
     // A wake starts it over.
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.tier_probe_on_wake(cx)));
@@ -229,12 +230,11 @@ fn a_muse_lane_open_reprobes_only_past_the_gap(cx: &mut gpui::TestAppContext) {
         baaz.update(cx, |harness, cx| {
             harness.land_tier_probe(Err("no card".into()), false, cx);
             harness.tier_probe_on_muse_lane(cx);
-            assert!(!harness.tier_probing, "just failed: walking through sessions drives no TUI");
-            harness.tier_retry = crate::tier::ProbeRetry::default();
+            assert!(!harness.provider_model.read(cx).tier_probing, "just failed: walking through sessions drives no TUI");
             let long_ago = crate::clock::wall_secs() - crate::tier::PROBE_OCCASION_GAP.as_secs();
-            harness.tier_retry.failed(long_ago);
+            harness.provider_model.update(cx, |model, _| model.owe_tier_since(long_ago));
             harness.tier_probe_on_muse_lane(cx);
-            assert!(harness.tier_probing, "owed and past the gap");
+            assert!(harness.provider_model.read(cx).tier_probing, "owed and past the gap");
         });
     });
     vc.run_until_parked();

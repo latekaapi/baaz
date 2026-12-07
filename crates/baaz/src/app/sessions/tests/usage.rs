@@ -61,13 +61,13 @@ fn claude_max_lane<'a>(cx: &'a mut gpui::TestAppContext, name: &str) -> ClaudeMa
         baaz.update(cx, |harness, cx| {
             harness.providers = harness.providers.with_opens_of(&scripted_factory());
             mark_muse_up(harness);
-            harness.tier = Some(baaz_core::tier::Tier::Subscription {
+            harness.provider_model.update(cx, |model, _| model.tier = Some(baaz_core::tier::Tier::Subscription {
                 plan: "Muse Code High Usage".into(),
                 current_pct: None,
                 weekly_pct: None,
                 resets: Vec::new(),
                 usage_unavailable: true,
-            });
+            }));
             let mut claude = ProviderStatus::checking(ProviderId::ClaudeCode);
             claude.auth = Auth::SignedIn {
                 email: Some("me@example.com".into()),

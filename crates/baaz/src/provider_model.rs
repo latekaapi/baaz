@@ -43,6 +43,8 @@ pub(crate) enum ProviderModelEvent {
     /// The statuses changed in a way a person can see: the root follows
     /// (Muse starting, a redraw).
     Changed,
+    /// The billing tier or the account menu's usage reading moved.
+    BillingChanged,
 }
 
 /// The person's default provider — "New sessions start in" (onboarding,
@@ -139,7 +141,16 @@ pub(crate) struct ProviderStatusModel {
     /// one" (docs/90 9.4). Never stored; cleared once the start is issued
     /// ([`Self::start_issued`]) or the switch is given up.
     next_start: Option<ProviderId>,
+    /// The plan reported by the billing probe, if it has answered.
+    pub(crate) tier: Option<crate::tier::Tier>,
+    pub(crate) tier_probing: bool,
+    tier_retry: crate::tier::ProbeRetry,
+    tier_retry_timer: Option<gpui::Task<()>>,
+    billing_tasks: Vec<gpui::Task<()>>,
 }
+
+#[path = "billing.rs"]
+mod billing;
 
 impl EventEmitter<ProviderModelEvent> for ProviderStatusModel {}
 
@@ -162,7 +173,28 @@ impl ProviderStatusModel {
             overlays,
             new_provider,
             next_start: None,
+            tier: None,
+            tier_probing: false,
+            tier_retry: Default::default(),
+            tier_retry_timer: None,
+            billing_tasks: Vec::new(),
         }
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn tier_retry(&self) -> &crate::tier::ProbeRetry {
+        &self.tier_retry
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn has_tier_retry_timer(&self) -> bool {
+        self.tier_retry_timer.is_some()
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn owe_tier_since(&mut self, time: u64) {
+        self.tier_retry = Default::default();
+        self.tier_retry.failed(time);
     }
 
     /// The key of the provider the next start opens on: the one aimed at

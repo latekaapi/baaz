@@ -1270,6 +1270,7 @@ impl Harness {
                 self.start_muse_once_available(cx);
                 cx.notify();
             }
+            ProviderModelEvent::BillingChanged => cx.notify(),
         }
     }
 
