@@ -165,6 +165,7 @@ impl Catalog {
             let mut saved = original.clone();
             change(&mut saved);
             validate(&mut saved)?;
+            refuse_unread_environment(&rows, &original, &saved, secrets)?;
             persist(&mut db.conn, &rows, &original, &saved, secrets)?;
             let mut agents = agents.write().unwrap_or_else(|error| error.into_inner());
             states.lock().unwrap_or_else(|error| error.into_inner())
@@ -173,6 +174,25 @@ impl Catalog {
             Ok(())
         })
     }
+}
+
+/// An agent whose saved values could not all be read back (a locked
+/// Keychain reads as missing, and the read is remembered for the run) holds
+/// empty strings in their place. Changing its environment would save those
+/// empty strings under a new revision and delete the real values, so the
+/// edit is refused until a read succeeds. Unchanged agents keep their
+/// references as they are; removing the agent is not refused.
+fn refuse_unread_environment(rows: &[SavedAgent], original: &[Agent], saved: &[Agent], secrets: &dyn SecretStore) -> Result<(), String> {
+    for (row, old) in rows.iter().zip(original) {
+        let Some(new) = saved.iter().find(|agent| agent.id == old.id) else { continue };
+        if new.env != old.env && row.unread(secrets) {
+            return Err(format!(
+                "Baaz could not read {}'s saved environment values from the Keychain. Unlock the Keychain, then quit and reopen Baaz before changing them.",
+                new.name,
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate(agents: &mut [Agent]) -> Result<(), String> {
@@ -233,6 +253,11 @@ impl SavedAgent {
             }).collect(),
         };
         Agent { id: self.id.clone(), name: self.name.clone(), program: self.program.clone(), args: self.args.clone(), env }
+    }
+
+    /// Whether a referenced value could not be read back.
+    fn unread(&self, secrets: &dyn SecretStore) -> bool {
+        self.accounts().any(|account| secrets.get(&account).is_none())
     }
 
     fn accounts(&self) -> impl Iterator<Item = String> + '_ {
@@ -400,6 +425,29 @@ mod tests {
         assert!(!migrated.contains("second line"));
         assert!(state.reopen().list() == [expected]);
         assert_eq!(saved_config(&state), migrated, "a second load keeps the references");
+    }
+
+    #[test]
+    fn an_unreadable_environment_value_is_not_overwritten_by_an_edit() {
+        let state = State::new();
+        let catalog = state.reopen();
+        let first = agent("Locked");
+        catalog.edit(move |agents| agents.push(first)).wait().unwrap().unwrap();
+        let saved: SavedAgent = serde_json::from_str(&saved_config(&state)).unwrap();
+        let account = saved.accounts().next().unwrap();
+        let value = secret_store().get(&account).unwrap();
+        // The Keychain cannot answer (locked): the value reads as missing.
+        secret_store().delete(&account).unwrap();
+        let catalog = state.reopen();
+        assert_eq!(catalog.list()[0].env[0].1, "", "an unread value loads empty");
+        let refused = catalog.edit(|agents| agents[0].env.push(("OTHER".into(), "x".into()))).wait().unwrap();
+        assert!(refused.unwrap_err().contains("Keychain"), "an edit over an unread value was saved");
+        let after: SavedAgent = serde_json::from_str(&saved_config(&state)).unwrap();
+        assert_eq!(after.accounts().collect::<Vec<_>>(), [account.clone()], "the row moved off the unread reference");
+        // Renaming leaves the environment alone and is still allowed.
+        catalog.edit(|agents| agents[0].name = "Renamed".into()).wait().unwrap().unwrap();
+        secret_store().set(&account, &value).unwrap();
+        assert_eq!(state.reopen().list()[0].env[0].1, "en_US.UTF-8", "the original value survived");
     }
 
     #[test]
