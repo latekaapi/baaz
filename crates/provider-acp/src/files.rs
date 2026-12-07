@@ -128,17 +128,52 @@ fn regular_at(dir: &File, name: &CStr) -> io::Result<File> {
     Ok(file)
 }
 
+#[cfg(target_os = "macos")]
+fn keep_file_metadata(source: &File, destination: &File) -> io::Result<()> {
+    // Both descriptors refer to the files already opened without following links.
+    let status = unsafe {
+        libc::fcopyfile(source.as_raw_fd(), destination.as_raw_fd(), std::ptr::null_mut(),
+            libc::COPYFILE_ACL | libc::COPYFILE_XATTR)
+    };
+    if status < 0 {
+        return Err(io::Error::other(format!("could not preserve the file's ACL and extended attributes: {}", io::Error::last_os_error())));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn keep_file_metadata(source: &File, _destination: &File) -> io::Result<()> {
+    // A null buffer queries the size of the attribute list. This includes
+    // the system attributes that represent POSIX ACLs.
+    let size = unsafe { libc::flistxattr(source.as_raw_fd(), std::ptr::null_mut(), 0) };
+    match size {
+        0 => Ok(()),
+        n if n > 0 => Err(io::Error::other("could not preserve the file's ACL or extended attributes")),
+        _ => Err(io::Error::other(format!("could not check the file's extended attributes: {}", io::Error::last_os_error()))),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+fn keep_file_metadata(_source: &File, _destination: &File) -> io::Result<()> {
+    Err(io::Error::other("could not preserve ACLs and extended attributes on this platform"))
+}
+
 fn write_at(dir: &File, name: &CStr, text: &str) -> io::Result<()> {
-    let mode = match regular_at(dir, name) {
-        Ok(file) => file.metadata()?.mode() & 0o777,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => 0o600,
+    let existing = match regular_at(dir, name) {
+        Ok(file) => Some(file),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(err),
-    } as libc::mode_t;
+    };
+    let mode = existing.as_ref().map(File::metadata).transpose()?
+        .map_or(0o600, |metadata| metadata.mode() & 0o777) as libc::mode_t;
     let temp = CString::new(format!(".baaz-{}", provider::new_request_id()))?;
     let mut file = open_at(dir, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o600)?;
     let result = file.write_all(text.as_bytes()).and_then(|()| {
         // Set the exact ordinary permission bits, including on an existing file.
         if unsafe { libc::fchmod(file.as_raw_fd(), mode) } < 0 { return Err(io::Error::last_os_error()); }
+        if let Some(source) = &existing {
+            keep_file_metadata(source, &file)?;
+        }
         // Rename replaces the entry itself, even if it was changed into a symlink.
         if unsafe { libc::renameat(dir.as_raw_fd(), temp.as_ptr(), dir.as_raw_fd(), name.as_ptr()) } < 0 {
             return Err(io::Error::last_os_error());
@@ -150,4 +185,45 @@ fn write_at(dir: &File, name: &CStr, text: &str) -> io::Result<()> {
         unsafe { libc::unlinkat(dir.as_raw_fd(), temp.as_ptr(), 0); }
     }
     result
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_atomic_file_write_preserves_extended_attributes_and_acl() {
+        let root = std::env::temp_dir().join(format!("baaz-acp-metadata-{}", provider::new_request_id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("note.txt");
+        std::fs::write(&path, "original").unwrap();
+        let name = c"com.example.baaz-metadata";
+        let fd = File::open(&path).unwrap();
+        let value = b"metadata";
+        // The attribute name and byte buffer live across the call.
+        assert_eq!(unsafe { libc::fsetxattr(fd.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) }, 0);
+        assert!(std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow readattr"]).arg(&path).status().unwrap().success());
+        let acl = || {
+            let output = std::process::Command::new("/bin/ls").arg("-le").arg(&path).output().unwrap();
+            assert!(output.status.success());
+            let listing = String::from_utf8(output.stdout).unwrap();
+            listing.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+        };
+        let original_acl = acl();
+        assert!(!original_acl.is_empty(), "the fixture has an ACL");
+        let dir = File::open(&root).unwrap();
+        write_at(&dir, c"note.txt", "replacement").unwrap();
+        let replacement = File::open(&path).unwrap();
+        let mut actual = [0; 8];
+        // The destination buffer can hold the full expected attribute.
+        let size = unsafe { libc::fgetxattr(replacement.as_raw_fd(), name.as_ptr(), actual.as_mut_ptr().cast(), actual.len(), 0, 0) };
+        let kept_acl = acl();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(size, value.len() as isize, "the replacement must keep the attribute");
+        assert_eq!(&actual, value);
+        assert_eq!(kept_acl, original_acl);
+        assert_eq!(text, "replacement");
+    }
 }
