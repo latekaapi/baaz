@@ -512,7 +512,7 @@ mod tests {
         let refused = catalog.edit(|agents| agents[0].env.push(("OTHER".into(), "x".into()))).wait().unwrap();
         assert!(refused.unwrap_err().contains("Keychain"), "an edit over an unread value was saved");
         let after: SavedAgent = serde_json::from_str(&saved_config(&state)).unwrap();
-        assert_eq!(after.accounts().collect::<Vec<_>>(), [account.clone()], "the row moved off the unread reference");
+        assert_eq!(after.accounts().collect::<Vec<_>>(), std::slice::from_ref(&account), "the row moved off the unread reference");
         // Renaming leaves the environment alone and is still allowed.
         catalog.edit(|agents| agents[0].name = "Renamed".into()).wait().unwrap().unwrap();
         secret_store().set(&account, &value).unwrap();
