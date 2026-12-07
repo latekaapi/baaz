@@ -46,7 +46,7 @@ impl Harness {
                     .collect();
                 // docs/90 2.8: a worker with no tab of its own sees its
                 // lead's, to read (the other tools refuse acting on them).
-                let lead = tabs.is_empty().then(|| self.terminal_service.worker_lead(&session)).flatten();
+                let lead = tabs.is_empty().then(|| self.terminal_service.page_tools.worker_lead(&session)).flatten();
                 match lead {
                     Some(lead) => {
                         let lead_owner = Owner::Session(lead.clone());

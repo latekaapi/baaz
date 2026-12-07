@@ -144,7 +144,7 @@ impl Harness {
     /// tab's lifetime and may leave its address to rebuild later.
     pub(super) fn release_page(&mut self, id: TabId, cx: &mut Context<Self>) {
         let page = self.browser.update(cx, |browser, _| browser.forget_live_page(id));
-        self.terminal_service.unregister_tab_page(id.0, page.as_ref());
+        self.terminal_service.page_tools.unregister_tab_page(id.0, page.as_ref());
     }
 
     pub(crate) fn forget_browser_sessions(&mut self, sessions: &[String], drop_tabs: bool, cx: &mut Context<Self>) {
@@ -175,8 +175,8 @@ impl Harness {
                 let Some(tab) = browser.tabs.get(*id).filter(|tab| matches!(tab.owner, Owner::Session(_))) else { continue };
                 live += 1;
                 let kept = Some(*id) == shown.pane || Some(*id) == shown.centre || tab.pinned || current.contains(id);
-                if !kept && !state.read(cx).audible() && !self.terminal_service.tab_busy(id.0) {
-                    idle.push((self.terminal_service.tab_used(id.0), *id));
+                if !kept && !state.read(cx).audible() && !self.terminal_service.page_tools.tab_busy(id.0) {
+                    idle.push((self.terminal_service.page_tools.tab_used(id.0), *id));
                 }
             }
             idle.sort_by_key(|(used, id)| (*used, id.0));
@@ -762,8 +762,8 @@ mod tests {
                 h.ensure_tabs_loaded(cx);
                 let id = h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Session(route.into()), BLANK, None));
                 let page = h.ensure_tab_page(route, id, window, cx);
-                h.terminal_service.grant_tab(route, id.0, page.clone(), true);
-                h.terminal_service.script_driving(route, &page, "working", (1.0, 1.0));
+                h.terminal_service.page_tools.grant_tab(route, id.0, page.clone(), true);
+                h.terminal_service.page_tools.script_driving(route, &page, "working", (1.0, 1.0));
                 h.browser.update(cx, |b, cx| {
                     let writer = b.data.read(cx).writer();
                     b.recorder.observe(&writer, id, true, "https://example.com", "Example", false, 0);
@@ -817,7 +817,7 @@ mod tests {
                     ("download_reported", b.download_reported.contains(&(id, 7))),
                     ("history_recorder", b.recorder.url_of(id).is_some()),
                     ("dwell_armed", b.dwell_armed.as_ref().is_some_and(|(tab, _)| *tab == id)),
-                    ("tab_used", h.terminal_service.tab_used(id.0).is_some()),
+                    ("tab_used", h.terminal_service.page_tools.tab_used(id.0).is_some()),
                 ] {
                     if retained {
                         leaks.push((route, map));

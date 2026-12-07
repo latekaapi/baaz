@@ -53,7 +53,7 @@ fn session_tab(vc: &mut gpui::VisualTestContext, baaz: &Entity<Harness>, id: &st
             h.browser.update(cx, |b, cx| b.tabs_changed(cx));
             h.ensure_tab_page(id, tab, window, cx);
             h.browser.update(cx, |b, _| b.agent_tabs.insert(id.to_owned(), tab));
-            h.terminal_service.register_browser(id, h.browser.read(cx).states.get(&tab).cloned().expect("the page"));
+            h.terminal_service.page_tools.register_browser(id, h.browser.read(cx).states.get(&tab).cloned().expect("the page"));
             tab
         })
     })
@@ -213,7 +213,7 @@ fn deleting_a_session_leaves_nothing_keyed_by_its_id(cx: &mut gpui::TestAppConte
             });
             h.persist_provider_sessions(cx);
             h.terminal_service.alias_session("req-forget", &id, cx);
-            h.terminal_service.set_worker_lead(&id, Some("other-lead"));
+            h.terminal_service.page_tools.set_worker_lead(&id, Some("other-lead"));
             h.session_list.update(cx, |list, cx| list.set_worker_lead("other-worker", &id, cx));
             h.registry.orchestra.workers.insert(id.clone(), "t-work".into());
             h.registry.orchestra.agent_opened.insert(id.clone());
@@ -358,7 +358,7 @@ fn a_worker_can_read_its_leads_page_after_archive_and_undo(cx: &mut gpui::TestAp
     let lead = open_codex(vc, &baaz);
     let tab = session_tab(vc, &baaz, &lead);
     vc.update(|window, cx| baaz.update(cx, |h, cx| {
-        h.terminal_service.set_worker_lead("worker", Some(&lead));
+        h.terminal_service.page_tools.set_worker_lead("worker", Some(&lead));
         h.session_list.update(cx, |list, cx| list.set_worker_lead("worker", &lead, cx));
         h.archive_session(lead.clone(), Some(window), cx);
     }));
@@ -370,7 +370,7 @@ fn a_worker_can_read_its_leads_page_after_archive_and_undo(cx: &mut gpui::TestAp
     vc.run_until_parked();
     vc.update(|window, cx| baaz.update(cx, |h, cx| {
         let page = h.ensure_tab_page(&lead, tab, window, cx);
-        let borrowed = h.terminal_service.page_for("worker", None).unwrap().expect("the worker can read its lead's page");
+        let borrowed = h.terminal_service.page_tools.page_for("worker", None).unwrap().expect("the worker can read its lead's page");
         assert_eq!(borrowed, page);
         assert_eq!(borrowed.read(cx).url().as_ref(), "https://example.com/");
     }));
@@ -545,7 +545,7 @@ fn a_renamed_session_leaves_nothing_under_its_provisional_id(cx: &mut gpui::Test
 
     let (handoff, page) = vc.update(|_, cx| {
         let h = baaz.read(cx);
-        (h.browser.read(cx).agent_window.browser_handoffs["chat"].0.clone(), h.terminal_service.page_for(new, Some(tab.0)).ok().flatten().is_some())
+        (h.browser.read(cx).agent_window.browser_handoffs["chat"].0.clone(), h.terminal_service.page_tools.page_for(new, Some(tab.0)).ok().flatten().is_some())
     });
     assert_eq!(left_on_disk(&state.2, old), Vec::<String>::new(), "nothing on disk names the provisional id (handoff {handoff}, registered page {page})");
     baaz_core::transcripts::with_store(&state.2, |conn| {
@@ -565,7 +565,7 @@ fn a_renamed_session_leaves_nothing_under_its_provisional_id(cx: &mut gpui::Test
     vc.update(|_, cx| {
         let h = baaz.read(cx);
         assert_eq!(h.browser.read(cx).agent_window.browser_handoffs["chat"].0, new);
-        assert_eq!(h.terminal_service.page_for(new, Some(tab.0)).unwrap(), h.browser.read(cx).states.get(&tab).cloned(),
+        assert_eq!(h.terminal_service.page_tools.page_for(new, Some(tab.0)).unwrap(), h.browser.read(cx).states.get(&tab).cloned(),
             "the agent can still read its named tab");
         assert_eq!(h.browser.read(cx).agent_tabs.get(new), Some(&tab), "the agent's tab follows");
         assert!(!h.browser.read(cx).agent_tabs.contains_key(old));

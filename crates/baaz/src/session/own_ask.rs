@@ -342,7 +342,7 @@ impl crate::app::Harness {
         let Some(caller) = runtime(&ask.session, cx) else {
             return (ask.reply)(Err("this session is not open in Baaz, so nobody can be asked about the command".to_owned()));
         };
-        let leads = std::iter::successors(self.terminal_service.worker_lead(&ask.session), |lead| self.terminal_service.worker_lead(lead));
+        let leads = std::iter::successors(self.terminal_service.page_tools.worker_lead(&ask.session), |lead| self.terminal_service.page_tools.worker_lead(lead));
         let lead_allows = leads.take(baaz_core::tasks::MAX_DEPTH as usize).any(|lead| runtime(&lead, cx).is_some_and(|rt| rt.read(cx).allows_terminal()));
         caller.update(cx, |rt, cx| rt.ask_terminal(ask.kind, &ask.command, ask.runs, lead_allows, ask.reply, cx));
     }

@@ -1184,7 +1184,7 @@ impl Harness {
     ) -> Option<crate::db::Reply<Vec<(std::path::PathBuf, std::path::PathBuf)>>> {
         if old == new { return None; }
         let provider = self.registry.find_runtime(self.active.as_ref(), old, cx).map(|rt| rt.read(cx).provider_key().to_owned()).unwrap_or_default();
-        self.terminal_service.rekey_pages(old, new);
+        self.terminal_service.page_tools.rekey_pages(old, new);
         self.registry.rekey(old, new);
         // The drafts and unsent names, the selection, and a switch away
         // from this draft made while its child was still answering (its

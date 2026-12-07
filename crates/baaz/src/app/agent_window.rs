@@ -678,7 +678,7 @@ impl Harness {
             .map(|(session, _)| {
                 let entry = self.session_list.read(cx).sessions.iter().find(|e| &e.id == session);
                 let view_busy = self.find_view(session, cx).is_some_and(|v| v.read(cx).rt(cx).busy());
-                let working = entry.is_some_and(|e| e.running) || view_busy || self.terminal_service.agent_activity(session).is_some();
+                let working = entry.is_some_and(|e| e.running) || view_busy || self.terminal_service.page_tools.agent_activity(session).is_some();
                 (session.clone(), working)
             })
             .collect();

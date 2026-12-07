@@ -17,7 +17,7 @@
 //! answers. A `terminal_run` with `wait: exit` stays a [`PendingRun`]
 //! across drains: each drain pumps the tab once and checks the block, so a
 //! long run never stalls a frame and the UI never blocks. A `browser_*`
-//! evaluation likewise stays a [`PendingBrowser`] across drains: each drain
+//! evaluation likewise stays pending in [`PageTools`] across drains: each drain
 //! sends at most one script and collects what the page answered, so a slow
 //! page never stalls a frame either.
 //!
@@ -37,7 +37,9 @@
 //! Terminal output belongs in the socket replies. Diagnostics here only
 //! describe the lifecycle of the listener.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -45,12 +47,11 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use aui_terminal::{BlockAuthor, TextCursor};
-use aui_webview::WebviewState;
 #[cfg(feature = "probe")]
 #[cfg(test)]
 use base64::Engine as _;
@@ -60,13 +61,9 @@ use mcp_bridge::terminal::UNAVAILABLE;
 use serde_json::{Value, json};
 
 use super::{TabOwner, TerminalHost, title_from_command};
-use crate::browser::automation::{tools, Job as PageJob, JobStep, PersonAsk, TabHandle};
-
-/// How long a `browser_*` evaluation waits for the page's answer before
-/// the tool reports [`BROWSER_NO_ANSWER`].
-pub const BROWSER_TIMEOUT: Duration = Duration::from_secs(15);
-/// What a `browser_*` tool reports when the page never answered.
-pub const BROWSER_NO_ANSWER: &str = "the page did not answer";
+mod page_tools;
+use page_tools::PageTools;
+pub(crate) use page_tools::{AgentActivity, TabsCall, answer_tabs, browser_url_allowed, WAKE_TAB};
 
 /// `terminal_run` output is head+tail capped at this many bytes.
 pub const RUN_OUTPUT_CAP: usize = 4_096;
@@ -74,9 +71,6 @@ pub const RUN_OUTPUT_CAP: usize = 4_096;
 pub const READ_DEFAULT_MAX: usize = 4_096;
 /// `terminal_read`'s maximum `max_bytes`.
 pub const READ_MAX: usize = 32_768;
-
-/// At most this many early/late browser answers wait in the stash.
-const EVAL_STASH_MAX: usize = 64;
 
 /// The pump's pace while something waits ([`TerminalService::pace`]).
 const PACE_SOON: Duration = Duration::from_millis(15);
@@ -223,13 +217,8 @@ impl Drop for UmaskGuard {
 /// `Clone`, so a drop always means quit and always removes the socket.
 pub struct TerminalService {
     shared: Arc<Shared>,
-    /// The agent's running page tools. Jobs hold `Rc`s, so they stay on the UI
-    /// thread, outside [`Shared`].
-    jobs: std::cell::RefCell<Vec<RunningJob>>,
-    /// What each page's tools remember (refs, console, network), by page.
-    tab_agents: std::cell::RefCell<HashMap<gpui::EntityId, TabHandle>>,
-    /// Sessions the person took the wheel from: their jobs wait.
-    held: std::cell::RefCell<std::collections::HashSet<String>>,
+    aliases: Rc<SessionAliases>,
+    pub(crate) page_tools: PageTools,
     /// docs/90 11.8: what agents typed on each tab's line since its last
     /// Enter, by tab id ([`Self::lines_after`]). Dropped with the Enter; a
     /// closed tab's entry is never read again (ids are not reused).
@@ -246,10 +235,35 @@ pub struct TerminalService {
     woken: std::sync::Mutex<Option<futures::channel::mpsc::UnboundedReceiver<()>>>,
 }
 
+#[derive(Default)]
+struct SessionAliases {
+    /// Spawn-time request ids a provider lane outgrew: Codex answers
+    /// `OpenSession` with a server-minted thread id, while its bridge keeps
+    /// calling with `--session <request_id>`. Maps request id → thread id so
+    /// those calls still reach the lane's tabs and browser.
+    entries: RefCell<HashMap<String, String>>,
+}
+
+impl SessionAliases {
+    /// The lane id `session` now answers as: one alias chain, cycle-guarded.
+    /// Unaliased ids answer as themselves, so this is safe to call blindly.
+    fn resolve_session(&self, session: &str) -> String {
+        let aliases = self.entries.borrow();
+        let mut current = session.to_owned();
+        for _ in 0..8 {
+            match aliases.get(&current) {
+                Some(next) if next != &current => current = next.clone(),
+                _ => break,
+            }
+        }
+        current
+    }
+}
+
 struct Shared {
     host: Entity<TerminalHost>,
     /// Rung by a socket thread when it queues a job, so the UI-side pump
-    /// sleeps until there is something to do (see [`TerminalService::busy`]).
+    /// sleeps until there is something to do (see [`TerminalService::pace`]).
     wake: futures::channel::mpsc::UnboundedSender<()>,
     sessions: Mutex<HashMap<String, PathBuf>>,
     queue: Mutex<VecDeque<Job>>,
@@ -258,19 +272,6 @@ struct Shared {
     /// stamped agent-owned once each has appeared ([`MarkWatch`]).
     marks: Mutex<Vec<MarkWatch>>,
     activity: Mutex<Option<ActivityHook>>,
-    /// Every page of a session's tabs, by tab id, for the tools' `tab` argument.
-    /// A tab belongs to the session stored with it; another session's id is
-    /// refused.
-    tab_pages: Mutex<HashMap<u64, (String, Entity<WebviewState>)>>,
-    /// When each of those pages was last used, so the oldest sleep first
-    /// (F-273).
-    tab_used: Mutex<HashMap<u64, Instant>>,
-    /// Tabs a session may use although it does not own them (docs/27 §6.2,
-    /// R3): the person's page a browser chat was asked about. By tab id:
-    /// `(session, page, read_only)`. A read-only grant reads and never acts.
-    tab_grants: Mutex<HashMap<u64, Vec<TabGrant>>>,
-    /// What the harness does for `browser_tabs`.
-    browser_tabs: Mutex<Option<BrowserTabsHook>>,
     /// What the harness does for the pane tools (docs/85 13.1–13.4).
     pane: Mutex<Option<PaneHook>>,
     /// docs/90 2.4: the turns of a session's live runtime, for
@@ -278,34 +279,6 @@ struct Shared {
     live_turns: Mutex<Option<LiveTurnsHook>>,
     /// docs/90 11.8, 12.1: who is asked before a command is typed.
     ask: Mutex<Option<AskHook>>,
-    /// docs/90 2.8: each live worker's lead (worker session → lead
-    /// session), set by the harness as it starts a worker and cleared as it
-    /// lets one go: a worker with no page of its own reads its lead's.
-    worker_leads: Mutex<HashMap<String, String>>,
-    /// One live webview per session id, registered by the harness when the
-    /// pane creates it. A `browser_*` tool acts only on its calling
-    /// session's entry here — never another session's — which is what
-    /// keeps sessions' pages apart.
-    browsers: Mutex<HashMap<String, Entity<WebviewState>>>,
-    /// Evaluation answers that arrived for a request still queued: the
-    /// page answers every outstanding script at once, so a drain that
-    /// collects for one pending evaluation stashes the others' here.
-    eval_stash: Mutex<HashMap<(String, u64), Result<String, String>>>,
-    /// The next evaluation request id. Unique per service, so concurrent
-    /// evaluations from one session never share an answer.
-    next_request: AtomicU64,
-    /// How long a `browser_*` evaluation waits for the page. Production is
-    /// [`BROWSER_TIMEOUT`]; tests shorten it.
-    browser_timeout: Mutex<Duration>,
-    /// What the harness does when the agent opens a URL: open the Browser
-    /// pane, which the harness defers like [`ActivityHook`] (same
-    /// re-entrancy rule — `drain` runs inside a Harness update).
-    browser_open: Mutex<Option<BrowserOpenHook>>,
-    /// Spawn-time request ids a provider lane outgrew: Codex answers
-    /// `OpenSession` with a server-minted thread id, while its bridge keeps
-    /// calling with `--session <request_id>`. Maps request id → thread id so
-    /// those calls still reach the lane's tabs and browser.
-    session_aliases: Mutex<HashMap<String, String>>,
     /// What one connection may take ([`ConnLimits::SERVED`]; tests
     /// shorten it).
     limits: Mutex<ConnLimits>,
@@ -344,12 +317,6 @@ pub const REFUSED_BUSY: &str = "refused: too many connections to Baaz's tools ar
 /// entity off the stack. A hook that updates the draining entity re-enters
 /// it and aborts the app.
 type ActivityHook = Box<dyn Fn(&mut App, Option<&str>) + Send + Sync>;
-
-/// What the harness does when the agent opens a URL: open the right pane
-/// on the Browser kind for that session. Same re-entrancy rule as
-/// [`ActivityHook`]: runs inside `drain`, so the harness defers its own
-/// update with `cx.defer`.
-type BrowserOpenHook = Box<dyn Fn(&mut App, String) + Send + Sync>;
 
 struct Job {
     id: Value,
@@ -454,76 +421,6 @@ struct PendingRun {
     reply: mpsc::Sender<String>,
 }
 
-/// A `browser_*` call still waiting on its page: the script is sent once,
-/// and each drain collects what arrived until the matching answer lands or
-/// the deadline passes. The page keeps loading either way — the deadline
-/// only stops waiting, and reports [`BROWSER_NO_ANSWER`].
-/// One agent tool at work on a page.
-struct RunningJob {
-    id: Value,
-    session: String,
-    /// The tab the call named; `None` follows the session's current tab.
-    tab: Option<u64>,
-    label: String,
-    deadline: Instant,
-    reply: mpsc::Sender<String>,
-    /// What to run, until the page exists.
-    start: Option<JobStart>,
-    job: Option<PageJob>,
-    /// The page it runs on, and the call in flight.
-    view: Option<Entity<WebviewState>>,
-    in_flight: Option<u64>,
-    /// What the person is being asked, while they are.
-    asking: Option<PersonAsk>,
-    /// The named tab's page was asleep: the harness's answer to the wake,
-    /// and when its page came up (F-273).
-    waking: Option<(mpsc::Receiver<String>, Option<Instant>)>,
-    /// It opens a page: it waits for the session's own, and never runs on
-    /// the lead's one a worker without a page reads (F-392).
-    opens: bool,
-}
-
-/// How long a woken page gets before its first call when it says it is not
-/// loading, and at most when it still is.
-const WAKE_SETTLE: Duration = Duration::from_millis(800);
-const WAKE_LOAD: Duration = Duration::from_secs(15);
-
-/// Builds a [`PageJob`] once its page exists.
-type JobStart = Box<dyn FnOnce(TabHandle) -> PageJob>;
-
-/// What an agent is doing where the person can see it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AgentActivity {
-    pub label: String,
-    /// Waiting on the person.
-    pub asking: Option<PersonAsk>,
-    /// The person took the wheel.
-    pub held: bool,
-}
-
-/// How long a question waits before it reads as "no". The bridge's socket gives
-/// up at 660 s.
-const ASK_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// A call to `browser_tabs`, answered by the harness, which owns the registry.
-pub struct TabsCall {
-    pub session: String,
-    pub params: Value,
-    pub id: Value,
-    pub reply: mpsc::Sender<String>,
-}
-
-/// Answers a [`TabsCall`] (or anything else the harness answers for the service).
-pub(crate) fn answer_tabs(call: &TabsCall, outcome: Result<Value, String>) {
-    match outcome {
-        Ok(value) => send(&call.reply, &call.id, true, value),
-        Err(error) => send(&call.reply, &call.id, false, json!({"error": error})),
-    }
-}
-
-/// What the harness runs for `browser_tabs` (deferred, like [`BrowserOpenHook`]).
-type BrowserTabsHook = Box<dyn Fn(&mut App, TabsCall) + Send + Sync>;
-
 /// A pane tool's call, answered by the harness. `session` is the bridge's
 /// (rule 20), resolved to the lane's current id; `root` its project root.
 pub struct PaneCall {
@@ -604,28 +501,30 @@ impl TerminalService {
             pending: Mutex::new(Vec::new()),
             marks: Mutex::new(Vec::new()),
             activity: Mutex::new(None),
-            browsers: Mutex::new(HashMap::new()),
-            eval_stash: Mutex::new(HashMap::new()),
-            next_request: AtomicU64::new(1),
-            browser_timeout: Mutex::new(BROWSER_TIMEOUT),
-            browser_open: Mutex::new(None),
-            tab_pages: Mutex::new(HashMap::new()),
-            tab_used: Mutex::new(HashMap::new()),
-            tab_grants: Mutex::new(HashMap::new()),
-            browser_tabs: Mutex::new(None),
             pane: Mutex::new(None),
             live_turns: Mutex::new(None),
             ask: Mutex::new(None),
-            worker_leads: Mutex::new(HashMap::new()),
-            session_aliases: Mutex::new(HashMap::new()),
             limits: Mutex::new(ConnLimits::SERVED),
             conns: AtomicUsize::new(0),
         });
+        let aliases = Rc::new(SessionAliases::default());
+        let page_tools = PageTools::new(aliases.clone());
         let shutdown = Arc::new(AtomicBool::new(false));
         // A computed path past the kernel's `sun_path` limit can never
         // bind: reroute at the short private fallback rather than serving
         // nothing with no trace. The stored path is whatever is bound (or
         // would be), so cleanup and the relay follow the reroute.
+        let mut service = Self {
+            aliases,
+            page_tools,
+            typed: Default::default(),
+            shared,
+            socket_path: primary.clone(),
+            shutdown,
+            owned: false,
+            accept: Mutex::new(None),
+            woken: Mutex::new(Some(woken)),
+        };
         let path = if socket_path_len(&primary) > MAX_SOCKET_PATH_LEN {
             match fallback_socket_path(support_dir, pid) {
                 Some(short) => {
@@ -643,7 +542,7 @@ impl TerminalService {
                         primary.display(),
                         socket_path_len(&primary)
                     ));
-                    return Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), typed: Default::default(), shared, socket_path: primary, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) };
+                    return service;
                 }
             }
         } else {
@@ -655,46 +554,29 @@ impl TerminalService {
         }
         // A leftover file from a crashed run binds fine once removed; a
         // live socket means another window owns the name, so keep hands off.
-        if path.exists() && UnixStream::connect(&path).is_ok() {
-            return Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), typed: Default::default(), shared, socket_path: path, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) };
+        service.socket_path = path;
+        let path = &service.socket_path;
+        if path.exists() && UnixStream::connect(path).is_ok() {
+            return service;
         }
-        let _ = std::fs::remove_file(&path);
-        match UnixListener::bind(&path) {
+        let _ = std::fs::remove_file(path);
+        match UnixListener::bind(path) {
             Ok(listener) => {
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
                 let _ = listener.set_nonblocking(true);
                 terminal_note(format_args!("terminal socket bound at {}", path.display()));
-                let worker = shared.clone();
-                let done = shutdown.clone();
-                let accept =
-                    std::thread::spawn(move || accept_loop(listener, worker, done));
-                Self {
-                    shared,
-                    socket_path: path,
-                    shutdown,
-                    owned: true,
-                    jobs: Default::default(),
-                    tab_agents: Default::default(),
-                    held: Default::default(),
-                    typed: Default::default(),
-                    accept: Mutex::new(Some(accept)),
-                    woken: Mutex::new(Some(woken)),
-                }
+                let worker = Arc::clone(&service.shared);
+                let done = Arc::clone(&service.shutdown);
+                service.accept = Mutex::new(Some(std::thread::spawn(move || accept_loop(listener, worker, done))));
+                service.owned = true;
             }
-            Err(error) => {
-                // No listener (permissions, a path the kernel refuses, a
-                // second window that raced us): loud, with the path and its
-                // length — the relay answers against this same stored path,
-                // so silence here would misroute every agent tool with no
-                // trace. The object still works; the socket just is not ours.
-                terminal_note(format_args!(
-                    "terminal socket bind failed for {} ({} bytes): {error}",
-                    path.display(),
-                    socket_path_len(&path)
-                ));
-                Self { jobs: Default::default(), tab_agents: Default::default(), held: Default::default(), typed: Default::default(), shared, socket_path: path, shutdown, owned: false, accept: Mutex::new(None), woken: Mutex::new(Some(woken)) }
-            }
+            Err(error) => terminal_note(format_args!(
+                "terminal socket bind failed for {} ({} bytes): {error}",
+                path.display(),
+                socket_path_len(path)
+            )),
         }
+        service
     }
 
     /// Serve connections under `limits` from the next one accepted.
@@ -732,98 +614,6 @@ impl TerminalService {
         *self.shared.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
-    /// Trust `state` as `session`'s webview for `browser_*` tools. Called
-    /// on the UI thread when the pane creates (or reuses) the session's
-    /// webview; re-registering moves the session to the new state.
-    pub fn register_browser(&self, session: &str, state: Entity<WebviewState>) {
-        self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(session.to_owned(), state);
-    }
-
-    /// Remembers the page of `session`'s tab `tab`, for the tools' `tab` argument.
-    pub fn register_tab_page(&self, session: &str, tab: u64, state: Entity<WebviewState>) {
-        self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(tab, (session.to_owned(), state));
-        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(tab, Instant::now());
-    }
-
-    /// When tab `tab`'s page was last used by a tool, or made.
-    pub fn tab_used(&self, tab: u64) -> Option<Instant> {
-        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&tab).copied()
-    }
-
-    /// Whether a tool is at work on tab `tab`.
-    pub fn tab_busy(&self, tab: u64) -> bool {
-        self.jobs.borrow().iter().any(|job| job.tab == Some(tab))
-    }
-
-    /// Release the page and every grant on it. Remove current-page
-    /// registrations by entity so another tab a session switched to stays.
-    pub fn unregister_tab_page(&self, tab: u64, page: Option<&Entity<WebviewState>>) {
-        let registered = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
-        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
-        self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&tab);
-        let released = [page.map(Entity::entity_id), registered.as_ref().map(|(_, page)| page.entity_id())];
-        let is_released = |page: &Entity<WebviewState>| released.contains(&Some(page.entity_id()));
-        if released.iter().any(Option::is_some) {
-            self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|_, page| !is_released(page));
-            let mut agents = self.tab_agents.borrow_mut();
-            for id in released.into_iter().flatten() {
-                agents.remove(&id);
-            }
-            self.jobs.borrow_mut().retain(|job| {
-                if job.view.as_ref().is_some_and(is_released) {
-                    send(&job.reply, &job.id, false, json!({"error": "the tab's page was released"}));
-                    return false;
-                }
-                true
-            });
-        }
-    }
-
-    /// Lets `session` use the person's tab `tab` (its page `state`) through
-    /// the `browser_*` tools' `tab` argument (R3: the line's "This page").
-    /// `read_only` lets it read and never act. A second grant replaces the
-    /// first for the same session.
-    pub fn grant_tab(&self, session: &str, tab: u64, state: Entity<WebviewState>, read_only: bool) {
-        let key = self.resolve_session(session);
-        let mut grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let list = grants.entry(tab).or_default();
-        list.retain(|(who, _, _)| *who != key);
-        list.push((key, state, read_only));
-    }
-
-    /// Takes back every grant `session` holds (its chat closed or handed off).
-    pub fn revoke_grants(&self, session: &str) {
-        let key = self.resolve_session(session);
-        let mut grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for list in grants.values_mut() {
-            list.retain(|(who, _, _)| *who != key);
-        }
-        grants.retain(|_, list| !list.is_empty());
-    }
-
-    /// Whether `session`'s current page (the one its tools use when they
-    /// name no tab) is a tab of the person's it may only read.
-    fn current_page_read_only(&self, session: &str) -> bool {
-        let key = self.resolve_session(session);
-        let Some(current) = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).map(|state| state.entity_id()) else {
-            return false;
-        };
-        let grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        grants.values().flatten().any(|(who, state, read_only)| *who == key && *read_only && state.entity_id() == current)
-    }
-
-    /// The page and read-only flag of `session`'s grant on `tab`, if any.
-    fn granted(&self, session_key: &str, tab: u64) -> Option<(Entity<WebviewState>, bool)> {
-        let grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        grants.get(&tab)?.iter().find(|(who, _, _)| who == session_key).map(|(_, state, read_only)| (state.clone(), *read_only))
-    }
-
-    /// What the harness does for `browser_tabs`. Same re-entrancy rule as
-    /// [`Self::set_activity_hook`]: it runs inside `drain`.
-    pub fn set_browser_tabs_hook(&self, hook: impl Fn(&mut App, TabsCall) + Send + Sync + 'static) {
-        *self.shared.browser_tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
-    }
-
     /// docs/90 2.4: how `session_read` reaches a session's live turns.
     /// Same re-entrancy rule as [`Self::set_activity_hook`]: it runs inside
     /// `drain`. Without one, a read is the store's alone.
@@ -844,56 +634,11 @@ impl TerminalService {
         *self.shared.pane.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
-    /// docs/90 2.8: `worker` works for `lead` (`None`: no longer). A
-    /// worker with no page of its own reads its lead's page and tabs, and
-    /// never acts on them.
-    pub fn set_worker_lead(&self, worker: &str, lead: Option<&str>) {
-        let mut leads = self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match lead {
-            Some(lead) => leads.insert(worker.to_owned(), lead.to_owned()),
-            None => leads.remove(worker),
-        };
-    }
-
-    /// The lead `worker` works for, as [`Self::set_worker_lead`] last said.
-    pub fn worker_lead(&self, worker: &str) -> Option<String> {
-        let key = self.resolve_session(worker);
-        let lead = self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned()?;
-        Some(self.resolve_session(&lead))
-    }
-
-    /// docs/90 2.8: the lead's page `session` borrows for a call naming
-    /// `tab` (its lead's tab) or no tab (the lead's current page) — only
-    /// when `session` is a worker with no page of its own there.
-    fn borrowed_page(&self, session: &str, tab: Option<u64>) -> Option<Entity<WebviewState>> {
-        let key = self.resolve_session(session);
-        let lead = self.worker_lead(&key)?;
-        match tab {
-            Some(tab) => {
-                let pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                pages.get(&tab).filter(|(owner, _)| *owner == lead).map(|(_, state)| state.clone())
-            }
-            None => {
-                let browsers = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if browsers.contains_key(&key) {
-                    return None;
-                }
-                browsers.get(&lead).cloned()
-            }
-        }
-    }
-
-    /// Drop just the current-page registration for service tests.
-    #[cfg(all(test, feature = "probe"))]
-    pub fn unregister_browser(&self, session: &str) {
-        self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
-    }
-
     /// Revoke live access immediately. Shared children keep their bridge identity
-    /// across archive until trusted again. Delete also removes durable worker links.
+    /// across archive until trusted again.
     pub fn forget_sessions(&self, sessions: &[String], delete: bool, kept_tokens: &[String]) {
         let (gone, keep) = {
-            let mut aliases = self.shared.session_aliases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut aliases = self.aliases.entries.borrow_mut();
             let including_aliases = |ids: &[String]| {
                 let mut ids: std::collections::HashSet<String> = ids.iter().cloned().collect();
                 loop {
@@ -909,34 +654,7 @@ impl TerminalService {
             (gone, keep)
         };
         self.shared.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| !gone.contains(id));
-        self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| !gone.contains(id));
-        if delete {
-            self.shared.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|worker, lead| !gone.contains(worker) && !gone.contains(lead));
-        }
-        self.jobs.borrow_mut().retain(|job| {
-            if gone.contains(&job.session) {
-                send(&job.reply, &job.id, false, json!({"error": "session closed"}));
-                return false;
-            }
-            true
-        });
-        self.shared.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(id, _), _| !gone.contains(id));
-        let tabs: Vec<u64> = {
-            let mut pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let tabs = pages.iter().filter(|(_, (owner, _))| gone.contains(owner)).map(|(tab, _)| *tab).collect::<Vec<_>>();
-            pages.retain(|tab, _| !tabs.contains(tab));
-            tabs
-        };
-        self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|tab, _| !tabs.contains(tab));
-        {
-            let mut grants = self.shared.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            grants.retain(|tab, _| !tabs.contains(tab));
-            for list in grants.values_mut() {
-                list.retain(|(who, _, _)| !gone.contains(who));
-            }
-            grants.retain(|_, list| !list.is_empty());
-        }
-        self.held.borrow_mut().retain(|id| !gone.contains(id));
+        self.page_tools.forget_sessions(&gone, delete);
         for id in gone.difference(&keep) {
             provider::bridge_token::forget(id);
         }
@@ -950,27 +668,12 @@ impl TerminalService {
         let s = &self.shared;
         [
             lock(s.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(session), "sessions"),
-            lock(s.session_aliases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|(from, to)| from == session || to == session), "session_aliases"),
-            lock(s.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(session), "browsers"),
-            lock(s.worker_leads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|(worker, lead)| worker == session || lead == session), "worker_leads"),
-            lock(s.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().any(|(id, _)| id == session), "eval_stash"),
-            lock(s.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|(owner, _)| owner == session), "tab_pages"),
-            lock(s.tab_grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().flatten().any(|(who, _, _)| who == session), "tab_grants"),
-            lock(self.jobs.borrow().iter().any(|job| job.session == session), "jobs"),
-            lock(self.held.borrow().contains(session), "held"),
+            lock(self.aliases.entries.borrow().iter().any(|(from, to)| from == session || to == session), "session_aliases"),
         ]
         .into_iter()
         .flatten()
+        .chain(self.page_tools.holders_of(session))
         .collect()
-    }
-
-    /// The webview `browser_*` tools currently act on for `session`, if
-    /// one is registered. Test-only: the tab switch test pins that the
-    /// agent registration follows the active tab.
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    pub(crate) fn test_browser_state(&self, session: &str) -> Option<Entity<WebviewState>> {
-        self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(session).cloned()
     }
 
     /// Remember that `from` (a provider open's spawn-time request id) is now
@@ -983,58 +686,10 @@ impl TerminalService {
             return;
         }
         self.host().update(cx, |host, cx| host.rekey_tasks(from, to, cx));
-        self.shared
-            .session_aliases
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.aliases.entries.borrow_mut()
             .insert(from.to_owned(), to.to_owned());
     }
 
-    pub(crate) fn rekey_pages(&self, from: &str, to: &str) {
-        let mut browsers = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(page) = browsers.remove(from) { browsers.entry(to.to_owned()).or_insert(page); }
-        drop(browsers);
-        let mut pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (owner, _) in pages.values_mut() {
-            if owner == from { *owner = to.to_owned(); }
-        }
-    }
-
-    /// The lane id `session` now answers as: one alias chain, cycle-guarded.
-    /// Unaliased ids answer as themselves, so this is safe to call blindly.
-    fn resolve_session(&self, session: &str) -> String {
-        let aliases = self.shared.session_aliases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut current = session.to_owned();
-        for _ in 0..8 {
-            match aliases.get(&current) {
-                Some(next) if next != &current => current = next.clone(),
-                _ => break,
-            }
-        }
-        current
-    }
-
-    /// What the harness runs on the UI thread when the agent opens a URL
-    /// (open the Browser pane for that session). Test hooks observe it
-    /// instead. Same re-entrancy rule as
-    /// [`set_activity_hook`][TerminalService::set_activity_hook]: the hook
-    /// fires inside [`drain`][TerminalService::drain], so it must defer
-    /// entity work with `cx.defer`.
-    pub fn set_browser_open_hook(&self, hook: impl Fn(&mut App, String) + Send + Sync + 'static) {
-        *self.shared.browser_open.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
-    }
-
-    /// How long a `browser_*` evaluation waits for the page. Tests shorten
-    /// it so the timeout path does not take [`BROWSER_TIMEOUT`].
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    pub(crate) fn set_browser_timeout(&self, timeout: Duration) {
-        *self.shared.browser_timeout.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = timeout;
-    }
-
-    /// Run every queued request and poll every pending run. Call on the UI
-    /// thread only — everything here touches [`TerminalHost`] or a
-    /// [`WebviewState`].
     /// The wake signal for the UI-side pump: one message per queued job.
     /// Taken once; `None` after.
     pub fn take_wake(&self) -> Option<futures::channel::mpsc::UnboundedReceiver<()>> {
@@ -1048,7 +703,7 @@ impl TerminalService {
     pub fn pace(&self) -> Option<Duration> {
         if !self.shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
             || !self.shared.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
-            || !self.jobs.borrow().is_empty()
+            || self.page_tools.has_jobs()
         {
             return Some(PACE_SOON);
         }
@@ -1057,7 +712,7 @@ impl TerminalService {
         Some(if newest < LONG_RUN { PACE_SOON } else { PACE_LONG_RUN })
     }
 
-    /// Answer what the socket threads queued and poll what still waits.
+    /// Answer what the socket threads queued and poll what still waits on the UI thread.
     /// `modes` reads a calling session's mode; `None` (no live session of
     /// that id) leaves the call to its token alone.
     pub fn drain(&self, cx: &mut App, modes: &ModeOf<'_>) {
@@ -1067,7 +722,7 @@ impl TerminalService {
         }
         self.poll_runs(cx);
         self.poll_marks(cx);
-        self.poll_jobs(cx);
+        self.page_tools.poll_jobs(cx);
     }
 
     /// How many runs are still waiting on their blocks. Tests read this;
@@ -1084,7 +739,7 @@ impl TerminalService {
         // the id the lane answers as now. Terminal tools key tabs by project
         // root so either id would find the same tabs; resolving keeps the
         // recorded origin on the lane's current id, like the browser tools.
-        let session = self.resolve_session(&job.session);
+        let session = self.aliases.resolve_session(&job.session);
         let root = match self.shared.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&session) {
             Some(root) => root.clone(),
             None => {
@@ -1135,7 +790,7 @@ impl TerminalService {
         // `poll_jobs` — their reply channels ride the pending item.
         let family = ToolFamily::of(&job.tool);
         if family == Some(ToolFamily::Browser) {
-            self.browser_tool(&session, &job.tool, &job.params, &job.id, job.reply, cx);
+            self.page_tools.browser_tool(&session, &job.tool, &job.params, &job.id, job.reply, cx);
             return;
         }
         // docs/85 12.3: past sessions and memory notes, answered on a worker
@@ -1143,7 +798,7 @@ impl TerminalService {
         if family == Some(ToolFamily::Memory) {
             let Job { id, tool, params, reply, .. } = job;
             let reading = tool == names::SESSION_READ;
-            let target = self.resolve_session(&super::memory_tools::read_target(&params, &session));
+            let target = self.aliases.resolve_session(&super::memory_tools::read_target(&params, &session));
             let answer: LiveTurnsReply = Box::new(move |live| {
                 std::thread::spawn(move || {
                     let root = root.to_string_lossy();
@@ -1217,33 +872,6 @@ impl Drop for TerminalService {
     fn drop(&mut self) {
         self.shut_down();
     }
-}
-
-/// docs/90 8.9 (F-057): a page tool's answer carries the downloads that
-/// ended in the session's page since its agent last heard
-/// ([`crate::download_notes`]): where each landed, or why it did not. An
-/// answer that is not an object keeps the notes for the next one.
-fn with_download_notes(session: &str, value: Value) -> Value {
-    let Value::Object(mut map) = value else { return value };
-    let notes = crate::download_notes::take(session);
-    if !notes.is_empty() {
-        map.insert("downloads".to_owned(), json!(notes));
-    }
-    Value::Object(map)
-}
-
-#[cfg(test)]
-#[test]
-fn a_page_tool_answer_carries_the_sessions_ended_downloads_once() {
-    crate::download_notes::push("s-tool-dl", "A download from your page finished: a.csv landed at /tmp/a.csv (3 bytes).".to_owned());
-    let answer = with_download_notes("s-tool-dl", json!({"clicked": "Download CSV"}));
-    assert_eq!(answer["downloads"][0].as_str().map(|s| s.contains("/tmp/a.csv")), Some(true), "{answer}");
-    assert_eq!(answer["clicked"], "Download CSV", "the tool's own answer is kept");
-    let again = with_download_notes("s-tool-dl", json!({"clicked": "x"}));
-    assert!(again.get("downloads").is_none(), "told once: {again}");
-    crate::download_notes::push("s-tool-dl", "later".to_owned());
-    assert_eq!(with_download_notes("s-tool-dl", json!("text")), json!("text"), "a bare answer keeps the note for the next");
-    assert_eq!(crate::download_notes::take("s-tool-dl"), ["later"]);
 }
 
 fn send(reply: &mpsc::Sender<String>, id: &Value, ok: bool, payload: Value) {
@@ -1474,7 +1102,7 @@ impl TerminalService {
             let session = tab.session.read(cx);
             let blocks = session.blocks();
             let last = blocks.len().checked_sub(1).map(|i| format!("{}:{i}", tab.id));
-            let opened_by = tab.origin_session.as_deref().map(|origin| self.resolve_session(origin));
+            let opened_by = tab.origin_session.as_deref().map(|origin| self.aliases.resolve_session(origin));
             json!({
                 "tab": tab.id,
                 "title": tab.title,
@@ -1505,7 +1133,7 @@ impl TerminalService {
         let (owner, opened_by, started_by, command) = {
             let host = self.host().read(cx);
             let state = host.get(&tab).expect("checked");
-            (state.owner, state.origin_session.as_deref().map(|origin| self.resolve_session(origin)), host.runs_in(&tab).map(|who| self.resolve_session(who)), host.running_command(cx, &tab))
+            (state.owner, state.origin_session.as_deref().map(|origin| self.aliases.resolve_session(origin)), host.runs_in(&tab).map(|who| self.aliases.resolve_session(who)), host.running_command(cx, &tab))
         };
         // What the agent itself runs in the person's tab is its own to stop.
         let own_there = owner == TabOwner::User && started_by.as_deref() == Some(caller);
@@ -2132,636 +1760,6 @@ impl TerminalService {
     }
 }
 
-/// One session's use of a tab it does not own: who, the page, read-only.
-type TabGrant = (String, Entity<WebviewState>, bool);
-
-/// The browser tools (Z7b). Each runs on the UI thread, inside `drain`,
-/// and acts only on the calling session's own webview: `session` is the
-/// registered id from [`TerminalService::register_session`], and the
-/// webview is the harness's [`register_browser`][TerminalService::register_browser]
-/// entry for that same id — never another session's.
-/// The pill's words for a browser tool (D6, docs/43 §2.7).
-pub(crate) fn browser_activity_label(tool: &str, params: &Value) -> String {
-    let arg = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let quoted = |s: String| {
-        let s = s.strip_prefix("text=").unwrap_or(&s).trim_matches(['"', '\'']).to_string();
-        let s: String = if s.chars().count() > 32 { format!("{}…", s.chars().take(31).collect::<String>()) } else { s };
-        format!("\u{201C}{s}\u{201D}")
-    };
-    match tool {
-        names::BROWSER_NAVIGATE => {
-            let url = arg("url");
-            let host = url.split_once("://").map(|(_, r)| r).unwrap_or(&url).split('/').next().unwrap_or("").to_owned();
-            format!("opening {host}")
-        }
-        names::BROWSER_SNAPSHOT | names::BROWSER_READ => "reading the page".into(),
-        names::BROWSER_ACT => {
-            let target = quoted(arg("ref"));
-            match arg("action").as_str() {
-                "type" | "fill" => format!("typing into {target}"),
-                "press" => format!("pressing {}", arg("key")),
-                "scroll" => "scrolling".into(),
-                "hover" => "pointing at the page".into(),
-                _ => format!("clicking {target}"),
-            }
-        }
-        names::BROWSER_SCREENSHOT => "taking a screenshot".into(),
-        names::BROWSER_CONSOLE | names::BROWSER_ERRORS => "reading the console".into(),
-        names::BROWSER_NETWORK => "reading the network log".into(),
-        names::BROWSER_EMULATE => "setting up the viewport".into(),
-        names::BROWSER_WAIT => "waiting for the page".into(),
-        names::BROWSER_RUN => "running a script".into(),
-        names::BROWSER_FETCH => "fetching a page".into(),
-        names::BROWSER_UPLOAD => "uploading files".into(),
-        names::BROWSER_ASK => "waiting for you".into(),
-        _ => "working on the page".into(),
-    }
-}
-
-impl TerminalService {
-    /// What the agent is doing on `session`'s pages right now, for the line.
-    /// The job asking the person comes first: it is what they must see.
-    pub fn agent_activity(&self, session: &str) -> Option<AgentActivity> {
-        let session = self.resolve_session(session);
-        let held = self.held.borrow().contains(&session);
-        let jobs = self.jobs.borrow();
-        let mine = || jobs.iter().filter(|job| job.session == session);
-        let job = mine().find(|job| job.asking.is_some()).or_else(|| mine().next());
-        match job {
-            Some(job) => Some(AgentActivity { label: job.label.clone(), asking: job.asking.clone(), held }),
-            None => held.then(|| AgentActivity { label: String::new(), asking: None, held }),
-        }
-    }
-
-    /// The session whose page tool is acting on `view` now (not held by the
-    /// person), and where its last action landed on that page, in the
-    /// page's CSS pixels (docs/82 8.6): what the agent cursor draws.
-    pub fn driving(&self, view: &Entity<WebviewState>) -> Option<(String, (f64, f64))> {
-        let held = self.held.borrow();
-        let jobs = self.jobs.borrow();
-        let job = jobs.iter().find(|job| job.view.as_ref().is_some_and(|v| v.entity_id() == view.entity_id()) && !held.contains(&job.session))?;
-        let point = self.tab_agents.borrow().get(&view.entity_id())?.borrow().last_point?;
-        Some((job.session.clone(), point))
-    }
-
-    /// A page tool that `session` runs on `view` and that never finishes,
-    /// having last acted at `point`: the agent cursor and the driving bar's
-    /// capture fixture (`agent-drive:`), on the real activity path. It
-    /// sends nothing anywhere; its deadline is a day away.
-    #[cfg(feature = "probe")]
-    pub fn script_driving(&self, session: &str, view: &Entity<WebviewState>, label: &str, point: (f64, f64)) {
-        self.tab_handle(view).borrow_mut().last_point = Some(point);
-        let (reply, _) = mpsc::channel();
-        self.jobs.borrow_mut().push(RunningJob {
-            id: Value::Null,
-            session: session.to_owned(),
-            tab: None,
-            label: label.to_owned(),
-            deadline: Instant::now() + Duration::from_secs(86_400),
-            reply,
-            start: Some(Box::new(|tab: TabHandle| PageJob::new(tab, |_| std::future::pending::<Result<Value, String>>()))),
-            job: None,
-            view: Some(view.clone()),
-            in_flight: None,
-            asking: None,
-            waking: None,
-            opens: false,
-        });
-    }
-
-    /// The host of `session`'s current page.
-    pub fn page_host(&self, session: &str, cx: &App) -> Option<String> {
-        let key = self.resolve_session(session);
-        let view = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned()?;
-        let url = view.read(cx).url().to_string();
-        let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(&url);
-        Some(rest.split('/').next().unwrap_or("").to_owned())
-    }
-
-    /// A fingerprint of every session's page work: who works, who asks, who is
-    /// held. What a cached view keys on to follow it.
-    pub fn activity_print(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        for job in self.jobs.borrow().iter() {
-            (&job.session, &job.label, job.asking.is_some()).hash(&mut hasher);
-            // Where it last acted: the agent cursor moves with it.
-            let point = job.view.as_ref().and_then(|view| self.tab_agents.borrow().get(&view.entity_id()).and_then(|tab| tab.borrow().last_point));
-            point.map(|(x, y)| (x.to_bits(), y.to_bits())).hash(&mut hasher);
-        }
-        let mut held: Vec<String> = self.held.borrow().iter().cloned().collect();
-        held.sort();
-        held.hash(&mut hasher);
-        hasher.finish()
-    }
-
-    /// The first session waiting on the person, wherever its page is.
-    pub fn session_asking(&self) -> Option<String> {
-        self.jobs.borrow().iter().find(|job| job.asking.is_some()).map(|job| job.session.clone())
-    }
-
-    /// Every session waiting on the person at a page, in order.
-    pub fn sessions_asking(&self) -> Vec<String> {
-        let mut asking: Vec<String> = self.jobs.borrow().iter().filter(|job| job.asking.is_some()).map(|job| job.session.clone()).collect();
-        asking.sort();
-        asking.dedup();
-        asking
-    }
-
-    /// Make `session`'s running page tool wait on the person.
-    #[cfg(test)]
-    pub fn test_ask(&self, session: &str, ask: PersonAsk) {
-        let mut jobs = self.jobs.borrow_mut();
-        jobs.iter_mut().find(|job| job.session == session).expect("a page tool runs").asking = Some(ask);
-    }
-
-    /// The person's answer to what `session` is asking.
-    pub fn answer_person(&self, session: &str, allowed: bool) {
-        let session = self.resolve_session(session);
-        for job in self.jobs.borrow_mut().iter_mut().filter(|job| job.session == session) {
-            if job.asking.take().is_some() {
-                if let Some(running) = job.job.as_mut() {
-                    running.decide(allowed);
-                }
-                job.deadline = Instant::now() + self.job_timeout();
-                return;
-            }
-        }
-    }
-
-    /// docs/90 6.11 (F-143): `session`'s turn ended, so nothing it asked the
-    /// person can still be answered: each question it holds settles as "no"
-    /// (the tool answers to a call nobody waits on) and the hand-over bar
-    /// goes with it. Whether one was waiting.
-    pub fn end_asks_of(&self, session: &str) -> bool {
-        let session = self.resolve_session(session);
-        let mut ended = false;
-        for job in self.jobs.borrow_mut().iter_mut().filter(|job| job.session == session) {
-            if job.asking.take().is_some() {
-                if let Some(running) = job.job.as_mut() {
-                    running.decide(false);
-                }
-                job.deadline = Instant::now() + self.job_timeout();
-                ended = true;
-            }
-        }
-        ended
-    }
-
-    /// `session`'s turn ended: a page its agent made wider than the place it
-    /// is drawn in goes back to that place's own size. The person was left
-    /// with the left half of a 1280 px page and no way back (seen live
-    /// 2026-12-03). A phone-sized page fits, and stays as the agent left it.
-    pub fn end_wide_pages_of(&self, session: &str, cx: &mut App) {
-        let session = self.resolve_session(session);
-        let pages: Vec<Entity<WebviewState>> = {
-            let pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            pages.values().filter(|(owner, _)| *owner == session).map(|(_, page)| page.clone()).collect()
-        };
-        for page in pages {
-            let agent = self.tab_handle(&page);
-            let place = f32::from(page.read(cx).page_size().width);
-            if !agent.borrow().viewport_width.is_some_and(|width| place > 0.0 && width as f32 > place) {
-                continue;
-            }
-            agent.borrow_mut().viewport_width = None;
-            let request = self.shared.next_request.fetch_add(1, Ordering::Relaxed);
-            page.update(cx, |state, _| {
-                if let Some(page) = state.automation() {
-                    page.call(request, "Emulation.clearDeviceMetricsOverride", "{}");
-                }
-            });
-        }
-    }
-
-    /// The person takes the wheel: `session`'s jobs wait until they hand it back.
-    pub fn take_over(&self, session: &str) {
-        self.held.borrow_mut().insert(self.resolve_session(session));
-    }
-
-    /// The person hands the wheel back.
-    pub fn hand_back(&self, session: &str) {
-        let session = self.resolve_session(session);
-        self.held.borrow_mut().remove(&session);
-        for job in self.jobs.borrow_mut().iter_mut().filter(|job| job.session == session) {
-            job.deadline = Instant::now() + self.job_timeout();
-        }
-    }
-
-    /// `params` with `ref` swapped for the element's name from the last snapshot,
-    /// so the line says "clicking “Pay 97”" rather than "clicking “e5”".
-    fn with_ref_name(&self, session: &str, tab: Option<u64>, params: &Value) -> Value {
-        let mut out = params.clone();
-        let Some(reference) = params.get("ref").and_then(Value::as_str) else { return out };
-        let Ok(Some(view)) = self.page_for(session, tab) else { return out };
-        let agent = self.tab_handle(&view);
-        let marker = format!("[ref={reference}]");
-        let name = agent.borrow().last_snapshot.iter().find(|line| line.contains(&marker)).and_then(|line| {
-            let start = line.find('"')?;
-            let end = line[start + 1..].find('"')? + start + 1;
-            Some(line[start + 1..end].to_owned())
-        });
-        if let Some(name) = name {
-            out["ref"] = Value::String(name);
-        }
-        out
-    }
-
-    /// How long a job may run, not counting time waiting on the person: a navigation
-    /// and a settle fit inside it.
-    fn job_timeout(&self) -> Duration {
-        *self.shared.browser_timeout.lock().unwrap_or_else(std::sync::PoisonError::into_inner) * 4
-    }
-
-    /// Starts `start` on the tab the call names.
-    fn start_job(&self, session: &str, tab: Option<u64>, label: String, id: &Value, reply: mpsc::Sender<String>, start: JobStart) {
-        self.jobs.borrow_mut().push(RunningJob {
-            id: id.clone(),
-            session: session.to_owned(),
-            tab,
-            label,
-            deadline: Instant::now() + self.job_timeout(),
-            reply,
-            start: Some(start),
-            job: None,
-            view: None,
-            in_flight: None,
-            asking: None,
-            waking: None,
-            opens: false,
-        });
-    }
-
-    /// The page a job acts on: its named tab (only if this session owns it, a
-    /// grant gives it, or — a worker — its lead owns it), else the session's
-    /// current page, else — a worker with none — its lead's (docs/90 2.8;
-    /// `browser_tool` refuses acting on a borrowed page).
-    pub(crate) fn page_for(&self, session: &str, tab: Option<u64>) -> Result<Option<Entity<WebviewState>>, String> {
-        let key = self.resolve_session(session);
-        if let Some(tab) = tab {
-            let pages = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some((owner, state)) = pages.get(&tab) {
-                if *owner == key {
-                    self.shared.tab_used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(tab, Instant::now());
-                    return Ok(Some(state.clone()));
-                }
-            }
-            drop(pages);
-            if let Some((state, _)) = self.granted(&key, tab) {
-                return Ok(Some(state));
-            }
-            if let Some(state) = self.borrowed_page(&key, Some(tab)) {
-                return Ok(Some(state));
-            }
-            return Err(format!("no tab {tab} in this session: browser_tabs lists them"));
-        }
-        let own = self.shared.browsers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned();
-        Ok(own.or_else(|| self.borrowed_page(&key, None)))
-    }
-
-    fn tab_handle(&self, view: &Entity<WebviewState>) -> TabHandle {
-        self.tab_agents.borrow_mut().entry(view.entity_id()).or_default().clone()
-    }
-
-    /// Reads what `view` has said into its tab's log. A main-frame navigation ends
-    /// the document's refs.
-    fn pump_events(&self, view: &Entity<WebviewState>, tab: &TabHandle, cx: &mut App) {
-        let events = view.update(cx, |state, _| match state.automation() {
-            Some(page) => {
-                page.keep_events(true);
-                page.take_events()
-            }
-            None => Vec::new(),
-        });
-        let mut agent = tab.borrow_mut();
-        for event in events {
-            let params = serde_json::from_str::<Value>(&event.params).unwrap_or(Value::Null);
-            agent.log.absorb(&event.method, &params);
-        }
-        let documents = agent.log.documents();
-        if documents != agent.refs_document {
-            agent.refs_document = documents;
-            agent.refs.clear();
-            agent.last_snapshot.clear();
-        }
-    }
-
-    /// One pass over the running jobs. Never blocks: a job sends at most one call
-    /// per pass and answers arrive on later ones.
-    fn poll_jobs(&self, cx: &mut App) {
-        let now = Instant::now();
-        let mut jobs = std::mem::take(&mut *self.jobs.borrow_mut());
-        let mut keep = Vec::with_capacity(jobs.len());
-        for mut running in jobs.drain(..) {
-            let finished = self.poll_job(&mut running, now, cx);
-            if !finished {
-                keep.push(running);
-            }
-        }
-        let mut slot = self.jobs.borrow_mut();
-        // Jobs started during this pass landed in the slot behind these.
-        keep.append(&mut slot);
-        *slot = keep;
-    }
-
-    /// Advances one job; `true` when it has answered.
-    fn poll_job(&self, running: &mut RunningJob, now: Instant, cx: &mut App) -> bool {
-        let respond = |running: &RunningJob, outcome: Result<Value, String>| match outcome {
-            Ok(value) => send(&running.reply, &running.id, true, with_download_notes(&running.session, value)),
-            Err(error) => send(&running.reply, &running.id, false, json!({"error": error})),
-        };
-        if running.view.is_none() {
-            let page = if running.opens && self.borrowed_page(&running.session, running.tab).is_some() {
-                Ok(None)
-            } else {
-                self.page_for(&running.session, running.tab)
-            };
-            match page {
-                // A page that was just woken loads before it is read.
-                Ok(Some(view)) if running.waking.is_some() => {
-                    let since = running.waking.as_mut().map(|(_, up)| up.get_or_insert(now).elapsed()).unwrap_or_default();
-                    if since < WAKE_SETTLE || (since < WAKE_LOAD && view.read(cx).loading()) {
-                        return false;
-                    }
-                    running.deadline = now + self.job_timeout();
-                    running.waking = None;
-                    running.view = Some(view);
-                }
-                Ok(Some(view)) => running.view = Some(view),
-                Ok(None) => {
-                    if now >= running.deadline {
-                        respond(running, Err(BROWSER_NO_ANSWER.to_owned()));
-                        return true;
-                    }
-                    return false;
-                }
-                Err(error) => {
-                    // Asleep: the harness is building it, unless it said the
-                    // tab is not this session's.
-                    if let Some((answer, _)) = &running.waking {
-                        let refused = answer.try_recv().is_ok_and(|text| text.contains("\"error\""));
-                        if !refused && now < running.deadline {
-                            return false;
-                        }
-                    }
-                    respond(running, Err(error));
-                    return true;
-                }
-            }
-        }
-        let Some(view) = running.view.clone() else { return false };
-        let tab = self.tab_handle(&view);
-        self.pump_events(&view, &tab, cx);
-        if view.update(cx, |state, _| state.automation().is_none()) {
-            respond(running, Err(String::from("this page has no DevTools channel (it is not a Chromium page)")));
-            return true;
-        }
-        if let Some(start) = running.start.take() {
-            running.job = Some(start(tab));
-        }
-        // The person driving pauses the tool between calls; the deadline waits too.
-        if self.held.borrow().contains(&running.session) && running.in_flight.is_none() {
-            running.deadline = now + self.job_timeout();
-            return false;
-        }
-        if running.asking.is_some() {
-            if now >= running.deadline {
-                running.asking = None;
-                if let Some(job) = running.job.as_mut() {
-                    job.decide(false);
-                }
-                running.deadline = now + self.job_timeout();
-            }
-            return false;
-        }
-        if let Some(request) = running.in_flight {
-            let answers = view.update(cx, |state, _| state.automation().map(|page| page.take_answers()).unwrap_or_default());
-            let mut ours = None;
-            for (id, answer) in answers {
-                if id == request {
-                    ours = Some(answer);
-                } else {
-                    let mut stash = self.shared.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if stash.len() >= EVAL_STASH_MAX {
-                        stash.clear();
-                    }
-                    stash.insert((running.session.clone(), id), answer);
-                }
-            }
-            if ours.is_none() {
-                ours = self.shared.eval_stash.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&(running.session.clone(), request));
-            }
-            let Some(answer) = ours else {
-                if now >= running.deadline {
-                    respond(running, Err(BROWSER_NO_ANSWER.to_owned()));
-                    return true;
-                }
-                return false;
-            };
-            running.in_flight = None;
-            let answer = answer.and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
-            if let Some(job) = running.job.as_mut() {
-                job.answer(answer);
-            }
-        }
-        let Some(job) = running.job.as_mut() else { return false };
-        match job.poll(now) {
-            JobStep::Send(method, params) => {
-                let request = self.shared.next_request.fetch_add(1, Ordering::Relaxed);
-                let params = params.to_string();
-                view.update(cx, |state, _| {
-                    if let Some(page) = state.automation() {
-                        page.call(request, &method, &params);
-                    }
-                });
-                running.in_flight = Some(request);
-                false
-            }
-            JobStep::Ask(ask) => {
-                running.asking = Some(ask);
-                running.deadline = now + ASK_TIMEOUT;
-                // The person must be able to see it: the foreground session's pane
-                // opens on its page, as it does for an agent's navigation.
-                if let Some(hook) = self.shared.browser_open.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-                    hook(cx, running.session.clone());
-                }
-                false
-            }
-            JobStep::Waiting => {
-                if now >= running.deadline {
-                    respond(running, Err(BROWSER_NO_ANSWER.to_owned()));
-                    return true;
-                }
-                false
-            }
-            JobStep::Done(outcome) => {
-                respond(running, outcome);
-                true
-            }
-        }
-    }
-
-    /// Dispatch one `browser_*` job. Refusals answer at once; everything else
-    /// becomes a [`RunningJob`] for [`Self::poll_jobs`]. Every arm ends in exactly
-    /// one reply.
-    fn browser_tool(
-        &self,
-        session: &str,
-        tool: &str,
-        params: &Value,
-        job_id: &Value,
-        reply: mpsc::Sender<String>,
-        cx: &mut App,
-    ) {
-        // `execute` already resolved once; resolve again so a lane whose
-        // thread id landed between queueing and this drain still reaches its
-        // browser — and so the pane hook below sees the lane's current id.
-        let session = self.resolve_session(session);
-        let session = session.as_str();
-        let tab = params.get("tab").and_then(Value::as_u64);
-        let label = browser_activity_label(tool, &self.with_ref_name(session, tab, params));
-        let args = params.clone();
-        let start: JobStart = match tool {
-            names::BROWSER_TABS => {
-                let call = TabsCall { session: session.to_owned(), params: args, id: job_id.clone(), reply };
-                match self.shared.browser_tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-                    Some(hook) => hook(cx, call),
-                    None => answer_tabs(&call, Err(String::from("tabs are not available here"))),
-                }
-                return;
-            }
-            names::BROWSER_NAVIGATE => {
-                let url = params.get("url").and_then(Value::as_str).unwrap_or("").to_owned();
-                if url.trim().is_empty() {
-                    send(&reply, job_id, false, json!({"error": "browser_navigate needs url"}));
-                    return;
-                }
-                if !browser_url_allowed(&url) {
-                    send(
-                        &reply,
-                        job_id,
-                        false,
-                        json!({"error": format!(
-                            "refused URL: {url} (browser_navigate takes http, https, file, or about:blank)"
-                        )}),
-                    );
-                    return;
-                }
-                // The person watches the agent browse: the pane opens on
-                // Browser, unfocused. Deferred like the dock hook — `drain`
-                // runs inside a Harness update.
-                if tab.is_none() {
-                    if let Some(hook) = self.shared.browser_open.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-                        hook(cx, session.to_owned());
-                    }
-                }
-                Box::new(move |handle| PageJob::new(handle, move |ctx| tools::navigate(ctx, url)))
-            }
-            names::BROWSER_SNAPSHOT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::snapshot(ctx, args))),
-            names::BROWSER_ACT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::act(ctx, args))),
-            names::BROWSER_READ => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::read(ctx, args))),
-            names::BROWSER_SCREENSHOT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::screenshot(ctx, args))),
-            names::BROWSER_WAIT => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::wait(ctx, args))),
-            names::BROWSER_RUN => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::run(ctx, args))),
-            names::BROWSER_FETCH => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::fetch(ctx, args))),
-            names::BROWSER_CONSOLE => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::console(ctx, args))),
-            names::BROWSER_NETWORK => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::network(ctx, args))),
-            names::BROWSER_ERRORS => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::errors(ctx, args))),
-            names::BROWSER_EMULATE => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::emulate(ctx, args))),
-            names::BROWSER_UPLOAD => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::upload(ctx, args))),
-            names::BROWSER_ASK => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::ask_tool(ctx, args))),
-            // `execute` only routes the browser family here.
-            _ => {
-                send(&reply, job_id, false, json!({"error": format!("unknown tool: {tool}")}));
-                return;
-            }
-        };
-        // docs/90 2.8: a worker reads its lead's page; acting there is the
-        // lead's (and the person's) — refused before anything runs.
-        // Opening a page without naming a tab gives it one of its own.
-        let opens = tool == names::BROWSER_NAVIGATE && tab.is_none();
-        let borrowed = self.borrowed_page(session, tab).is_some();
-        if !opens && !read_only_tool(tool) && borrowed {
-            let whose = match tab {
-                Some(tab) => format!("tab {tab} is your lead's"),
-                None => "the page you see is your lead's (you have none of your own)".to_owned(),
-            };
-            send(&reply, job_id, false, json!({"error": format!("{whose}: read it with browser_snapshot, browser_read or browser_screenshot, but do not act on it. To act, open your own page with browser_navigate.")}));
-            return;
-        }
-        if let Some(tab) = tab {
-            let key = self.resolve_session(session);
-            let owned = self.shared.tab_pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&tab).is_some_and(|(owner, _)| *owner == key);
-            let grant = (!owned).then(|| self.granted(&key, tab)).flatten();
-            if grant.as_ref().is_some_and(|(_, read_only)| *read_only) && !read_only_tool(tool) {
-                send(&reply, job_id, false, json!({"error": format!("tab {tab} is the person's and read-only for you: read it, or open your own tab with browser_tabs")}));
-                return;
-            }
-        } else if !read_only_tool(tool) && self.current_page_read_only(session) {
-            // A browser chat's default page is the person's tab in front
-            // (owner 2026-11-29); Read only holds there too.
-            send(&reply, job_id, false, json!({"error": "the page in front is the person's and read-only for you (Settings › Browser › Agents): read it, never act on it"}));
-            return;
-        }
-        // A tab of the session's whose page sleeps (F-273) is woken, and the
-        // call waits for it.
-        let mut waking = None;
-        if let Some(named) = tab.filter(|_| self.page_for(session, tab).is_err()) {
-            if let Some(hook) = self.shared.browser_tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-                let (answer, woken) = mpsc::channel();
-                hook(cx, TabsCall { session: session.to_owned(), params: json!({"op": WAKE_TAB, "tab": named}), id: job_id.clone(), reply: answer });
-                waking = Some((woken, None));
-            }
-        }
-        if tool != names::BROWSER_NAVIGATE && waking.is_none() {
-            match self.page_for(session, tab) {
-                Ok(Some(_)) => {}
-                Ok(None) => {
-                    send(&reply, job_id, false, json!({"error": "no browser for this session yet; browser_navigate opens it"}));
-                    return;
-                }
-                Err(error) => {
-                    send(&reply, job_id, false, json!({"error": error}));
-                    return;
-                }
-            }
-        }
-        if !read_only_tool(tool) && !borrowed {
-            if let Ok(Some(page)) = self.page_for(session, tab) {
-                page.update(cx, |page, cx| page.end_annotate(cx));
-            }
-        }
-        self.start_job(session, tab, label, job_id, reply, start);
-        if let Some(job) = self.jobs.borrow_mut().last_mut() {
-            job.waking = waking;
-            job.opens = opens;
-        }
-    }
-}
-
-/// The `browser_tabs` op the service itself sends: build the page of a
-/// sleeping tab.
-pub(crate) const WAKE_TAB: &str = "wake";
-
-/// Whether `tool` only reads a page: what a read-only tab grant allows.
-pub(crate) fn read_only_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        names::BROWSER_SNAPSHOT | names::BROWSER_READ | names::BROWSER_SCREENSHOT | names::BROWSER_WAIT | names::BROWSER_CONSOLE | names::BROWSER_NETWORK | names::BROWSER_ERRORS
-    )
-}
-
-/// Whether `browser_navigate` takes `url`: `http`, `https`, `file`, or
-/// `about:blank` — anything else (`javascript:`, `data:`, custom schemes)
-/// is refused before any webview ever sees it.
-pub(crate) fn browser_url_allowed(url: &str) -> bool {
-    if url == "about:blank" {
-        return true;
-    }
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://")
-}
-
 /// Mark blocks `before..len` agent-owned: the assembler leaves every new
 /// block human, and only the agent's runs stamp what they started.
 fn stamp_agent(entity: &Entity<aui_terminal::TerminalSession>, cx: &mut App, before: usize, len: usize) {
@@ -2888,11 +1886,10 @@ mod tests {
     use std::time::Duration;
 
     use aui_terminal::{ScriptChunk, TermEvent, TerminalBackend, TerminalSession};
-    use aui_webview::FakeWebBackend;
     use gpui::AppContext as _;
 
     static NEXT_PID: AtomicU32 = AtomicU32::new(1_000_000);
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    pub(super) static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
     /// A fresh support-dir stand-in per test: parallel tests never share a
     /// socket path, and the tree is removed afterwards.
@@ -2919,16 +1916,16 @@ mod tests {
         }
     }
 
-    struct Fixture {
-        service: TerminalService,
+    pub(super) struct Fixture {
+        pub(super) service: TerminalService,
         host: Entity<TerminalHost>,
         tmp: TmpDir,
-        root: PathBuf,
+        pub(super) root: PathBuf,
         session: String,
     }
 
     /// A service whose person says yes to every command.
-    fn fixture(cx: &mut gpui::TestAppContext, session: &str) -> Fixture {
+    pub(super) fn fixture(cx: &mut gpui::TestAppContext, session: &str) -> Fixture {
         let fx = fixture_unasked(cx, session);
         fx.service.set_ask_hook(|_, ask| (ask.reply)(Ok(())));
         fx
@@ -2958,7 +1955,7 @@ mod tests {
     }
 
     /// No mode is known for any session: calls are judged by their token.
-    fn unjudged(_: &App, _: &str) -> Option<aui_protocol::PermissionMode> {
+    pub(super) fn unjudged(_: &App, _: &str) -> Option<aui_protocol::PermissionMode> {
         None
     }
 
@@ -2999,12 +1996,12 @@ mod tests {
         call_as(cx, fx, &fx.session.clone(), tool, params)
     }
 
-    fn result(reply: &Value) -> Value {
+    pub(super) fn result(reply: &Value) -> Value {
         assert_eq!(reply.get("ok"), Some(&Value::Bool(true)), "tool succeeded: {reply}");
         reply.get("result").cloned().expect("success carries a result")
     }
 
-    fn err_text(reply: &Value) -> String {
+    pub(super) fn err_text(reply: &Value) -> String {
         assert_eq!(reply.get("ok"), Some(&Value::Bool(false)), "tool refused: {reply}");
         reply
             .pointer("/error/error")
@@ -3329,7 +2326,7 @@ mod tests {
 
     /// One non-blocking reply attempt: `None` when the service has not
     /// answered yet (it answers from `drain`, on the UI thread).
-    fn try_recv(reader: &mut BufReader<UnixStream>, id: u64) -> Option<Value> {
+    pub(super) fn try_recv(reader: &mut BufReader<UnixStream>, id: u64) -> Option<Value> {
         let mut line = String::new();
         match reader.read_line(&mut line) {
             Ok(0) => panic!("server closed the connection"),
@@ -3403,7 +2400,7 @@ mod tests {
     fn a_forgotten_sessions_token_is_refused(cx: &mut gpui::TestAppContext) {
         let fx = fixture(cx, "fg-s1");
         cx.update(|cx| fx.service.alias_session("fg-req", "fg-s1", cx));
-        fx.service.set_worker_lead("fg-s1", Some("fg-lead"));
+        fx.service.page_tools.set_worker_lead("fg-s1", Some("fg-lead"));
         let (old, alias) = (provider::bridge_token::token_for("fg-s1"), provider::bridge_token::token_for("fg-req"));
         assert_eq!(result(&call(cx, &fx, "terminal_list", json!({}))), json!({"tabs": []}), "served before");
         fx.service.forget_sessions(&["fg-s1".to_owned()], true, &[]);
@@ -4231,289 +3228,8 @@ mod tests {
         );
     }
 
-    /// One browser request over a real socket, draining until the reply
-    /// arrives. Evaluations ride the webview's own poll timer (50 ms)
-    /// before the service can collect them, and the test executor is
-    /// deterministic — wall-clock never fires its timers — so each pass
-    /// advances the virtual clock past one poll, then parks: the app's
-    /// 15 ms pump, at test speed. A breath of real time per pass lets
-    /// `Instant` deadlines expire for the timeout path.
-    fn bcall(
-        cx: &mut gpui::TestAppContext,
-        fx: &Fixture,
-        session: &str,
-        tool: &str,
-        params: Value,
-    ) -> Value {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let request = serde_json::to_string(&json!({
-            "id": id,
-            "session": session,
-            "token": provider::bridge_token::token_for(session),
-            "tool": tool,
-            "params": params,
-        }))
-        .expect("request serializes");
-        let mut stream = UnixStream::connect(fx.service.socket_path()).expect("socket answers");
-        stream.set_read_timeout(Some(Duration::from_millis(10))).expect("read timeout");
-        stream.write_all(request.as_bytes()).expect("request writes");
-        stream.write_all(b"\n").expect("request ends");
-        stream.flush().expect("request flushes");
-        let mut reader = BufReader::new(stream);
-        for _ in 0..300 {
-            cx.update(|cx| fx.service.drain(cx, &unjudged));
-            cx.dispatcher.advance_clock(Duration::from_millis(60));
-            cx.run_until_parked();
-            if let Some(reply) = try_recv(&mut reader, id) {
-                return reply;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("{tool}: no reply after draining");
-    }
-
-    /// A fixture with the scripted page registered as `session`'s webview.
-    fn browser_fixture(
-        cx: &mut gpui::TestAppContext,
-        session: &str,
-    ) -> (Fixture, Entity<WebviewState>) {
-        let fx = fixture(cx, session);
-        let state = cx.new(|cx| WebviewState::new(Box::new(FakeWebBackend::new()), cx));
-        fx.service.register_browser(session, state.clone());
-        (fx, state)
-    }
-
-    /// Only page URLs reach a webview: `javascript:`, `data:` and unknown
-    /// schemes are refused before any navigation.
-    #[test]
-    fn only_page_urls_reach_the_webview() {
-        assert!(browser_url_allowed("https://example.com/x?q=1"));
-        assert!(browser_url_allowed("http://localhost:3000/pricing"));
-        assert!(browser_url_allowed("HTTP://UPPERCASE-SCHEME.EXAMPLE/"));
-        assert!(browser_url_allowed("file:///tmp/page.html"));
-        assert!(browser_url_allowed("about:blank"));
-        for bad in [
-            "javascript:alert(1)",
-            "JaVaScRiPt:alert(1)",
-            "data:text/html,<h1>hi</h1>",
-            "about:config",
-            "chrome://settings",
-            "ftp://files.example/x",
-            "https",
-            "",
-        ] {
-            assert!(!browser_url_allowed(bad), "refused: {bad}");
-        }
-    }
-
-    /// `unregister_browser` forgets the session's page, so a closed tab
-    /// stays dead through the agent tools. Idempotent: unknown sessions
-    /// remove nothing, and other sessions keep their pages.
-    #[gpui::test]
-    fn unregister_browser_forgets_only_that_session(cx: &mut gpui::TestAppContext) {
-        let (fx, state) = browser_fixture(cx, "sb-unreg");
-        let other = cx.new(|cx| WebviewState::new(Box::new(FakeWebBackend::new()), cx));
-        fx.service.register_browser("sb-unreg-other", other.clone());
-        assert_eq!(fx.service.test_browser_state("sb-unreg"), Some(state.clone()));
-        fx.service.unregister_browser("sb-unreg");
-        assert!(fx.service.test_browser_state("sb-unreg").is_none());
-        assert_eq!(
-            fx.service.test_browser_state("sb-unreg-other"),
-            Some(other.clone()),
-            "other sessions keep their pages"
-        );
-        fx.service.unregister_browser("sb-unreg");
-        fx.service.unregister_browser("sb-never-registered");
-    }
-
-    /// A page that answers every DevTools call an agent makes on a checkout page.
-    fn scripted_page(url: &str) -> FakeWebBackend {
-        let mut page = FakeWebBackend::new();
-        for domain in ["Page", "Runtime", "Network", "Log", "DOM", "Accessibility"] {
-            page.answer_call(&format!("{domain}.enable"), "{}");
-        }
-        page.answer_call("Page.navigate", "{}");
-        page.answer_call("Page.getFrameTree", r#"{"frameTree":{"frame":{"id":"main"}}}"#);
-        page.answer_call(
-            "Accessibility.getFullAXTree",
-            r#"{"nodes":[
-                {"nodeId":"1","role":{"value":"RootWebArea"},"name":{"value":""},"childIds":["2"],"backendDOMNodeId":1},
-                {"nodeId":"2","parentId":"1","role":{"value":"button"},"name":{"value":"Pay €97"},"childIds":[],"backendDOMNodeId":2}
-            ]}"#,
-        );
-        page.answer_call("DOM.resolveNode", r#"{"object":{"objectId":"pay"}}"#);
-        page.answer_call("Runtime.callFunctionOn", r#"{"result":{"value":{"name":"Pay €97"}}}"#);
-        page.answer_call(
-            "Runtime.evaluate",
-            &json!({"result": {"value": {"url": url, "title": "T"}}}).to_string(),
-        );
-        page
-    }
-
-    fn scripted_fixture(cx: &mut gpui::TestAppContext, session: &str, url: &str) -> (Fixture, Entity<WebviewState>) {
-        let (fx, _) = browser_fixture(cx, session);
-        let page = scripted_page(url);
-        let state = cx.new(|cx| WebviewState::new(Box::new(page), cx));
-        fx.service.register_browser(session, state.clone());
-        (fx, state)
-    }
-
-    /// The pane opens for the session and the answer comes from the page itself.
-    #[gpui::test]
-    fn browser_navigate_answers_the_pages_own_url_and_opens_the_pane(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "sb-open", "https://example.com/");
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        {
-            let seen = seen.clone();
-            fx.service.set_browser_open_hook(move |_, session: String| {
-                seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(session);
-            });
-        }
-        let out = result(&bcall(cx, &fx, "sb-open", "browser_navigate", json!({"url": "https://example.com"})));
-        assert_eq!(out["url"], "https://example.com/");
-        assert_eq!(&*seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &["sb-open".to_owned()]);
-    }
-
-    /// `javascript:` and friends never reach the page.
-    #[gpui::test]
-    fn browser_navigate_refuses_non_page_schemes(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "sb-scheme", "about:blank");
-        for url in ["javascript:alert(1)", "data:text/html,hi", ""] {
-            let message = err_text(&bcall(cx, &fx, "sb-scheme", "browser_navigate", json!({"url": url})));
-            assert!(message.contains("browser_navigate"), "{url}: {message}");
-        }
-    }
-
-    /// Tools need a page, and say how to get one.
-    #[gpui::test]
-    fn a_tool_with_no_page_says_navigate_first(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = browser_fixture(cx, "sb-none");
-        fx.service.unregister_browser("sb-none");
-        let message = err_text(&bcall(cx, &fx, "sb-none", "browser_snapshot", json!({})));
-        assert!(message.contains("browser_navigate"), "{message}");
-    }
-
-    /// A navigation with no page yet waits for one, then gives up by name.
-    #[gpui::test]
-    fn a_navigation_that_never_gets_a_page_times_out(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = browser_fixture(cx, "sb-wait");
-        fx.service.unregister_browser("sb-wait");
-        fx.service.set_browser_timeout(Duration::from_millis(30));
-        let message = err_text(&bcall(cx, &fx, "sb-wait", "browser_navigate", json!({"url": "https://example.com"})));
-        assert_eq!(message, BROWSER_NO_ANSWER);
-    }
-
-    /// A snapshot walks the page's tree and mints the refs an action will name.
-    #[gpui::test]
-    fn the_real_snapshot_runs_through_a_page_and_mints_refs(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "sb-snap", "http://localhost:5173/");
-        let out = result(&bcall(cx, &fx, "sb-snap", "browser_snapshot", json!({})));
-        assert!(out["snapshot"].as_str().unwrap().contains("button \"Pay €97\" [ref=e1]"), "{out}");
-    }
-
-    /// One session's page is never reached through another: its own current page
-    /// answers, and naming the other's tab is refused.
-    #[gpui::test]
-    fn browser_sessions_cannot_touch_each_others_pages(cx: &mut gpui::TestAppContext) {
-        let (fx, state_a) = scripted_fixture(cx, "sb-a", "https://a.example/");
-        fx.service.register_session("sb-b", fx.root.clone());
-        let state_b = cx.new(|cx| WebviewState::new(Box::new(scripted_page("https://b.example/")), cx));
-        fx.service.register_browser("sb-b", state_b.clone());
-        fx.service.register_tab_page("sb-a", 1, state_a);
-        fx.service.register_tab_page("sb-b", 2, state_b);
-        assert_eq!(result(&bcall(cx, &fx, "sb-a", "browser_read", json!({})))["url"], "https://a.example/");
-        assert_eq!(result(&bcall(cx, &fx, "sb-b", "browser_read", json!({})))["url"], "https://b.example/");
-        assert_eq!(result(&bcall(cx, &fx, "sb-a", "browser_read", json!({"tab": 1})))["url"], "https://a.example/");
-        let refused = err_text(&bcall(cx, &fx, "sb-a", "browser_read", json!({"tab": 2})));
-        assert!(refused.contains("no tab 2"), "{refused}");
-    }
-
-    /// A browser chat reaches the person's tab only through a grant (R3: the
-    /// line's "This page"): read-only grants read and refuse acting, a full
-    /// grant acts, and revoking takes it back.
-    #[gpui::test]
-    fn a_granted_person_tab_is_reachable_and_read_only_refuses_acting(cx: &mut gpui::TestAppContext) {
-        let (fx, person) = scripted_fixture(cx, "person-key", "https://shop.example/returns");
-        fx.service.register_tab_page("person-key", 7, person.clone());
-        fx.service.register_session("chat", fx.root.clone());
-        let refused = err_text(&bcall(cx, &fx, "chat", "browser_read", json!({"tab": 7})));
-        assert!(refused.contains("no tab 7"), "{refused}");
-        fx.service.grant_tab("chat", 7, person.clone(), true);
-        assert_eq!(result(&bcall(cx, &fx, "chat", "browser_read", json!({"tab": 7})))["url"], "https://shop.example/returns");
-        let acting = err_text(&bcall(cx, &fx, "chat", "browser_act", json!({"tab": 7, "action": "click", "ref": "e1"})));
-        assert!(acting.contains("read-only"), "{acting}");
-        fx.service.revoke_grants("chat");
-        let gone = err_text(&bcall(cx, &fx, "chat", "browser_read", json!({"tab": 7})));
-        assert!(gone.contains("no tab 7"), "{gone}");
-    }
-
-    /// docs/90 2.8 (F-054): a worker with no page of its own reads its
-    /// lead's current page and tabs; acting there is refused; once it has
-    /// its own page it reads that; another session's page stays out of
-    /// reach, and a worker let go reads nothing.
-    #[gpui::test]
-    fn a_worker_reads_its_leads_page_and_never_acts_on_it(cx: &mut gpui::TestAppContext) {
-        let (fx, lead_page) = scripted_fixture(cx, "lead", "http://localhost:5173/");
-        fx.service.register_tab_page("lead", 4, lead_page.clone());
-        fx.service.register_session("worker", fx.root.clone());
-        fx.service.register_session("stranger", fx.root.clone());
-        let before = err_text(&bcall(cx, &fx, "worker", "browser_read", json!({})));
-        assert!(before.contains("no browser for this session yet"), "not a worker yet: {before}");
-        fx.service.set_worker_lead("worker", Some("lead"));
-        assert_eq!(result(&bcall(cx, &fx, "worker", "browser_read", json!({})))["url"], "http://localhost:5173/");
-        assert_eq!(result(&bcall(cx, &fx, "worker", "browser_read", json!({"tab": 4})))["url"], "http://localhost:5173/");
-        for (tool, params) in [("browser_act", json!({"action": "click", "ref": "e1"})), ("browser_act", json!({"tab": 4, "action": "click", "ref": "e1"})), ("browser_run", json!({"script": "1"}))] {
-            let refused = err_text(&bcall(cx, &fx, "worker", tool, params.clone()));
-            assert!(refused.contains("your lead's") && refused.contains("do not act"), "{tool} {params}: {refused}");
-        }
-        let stranger = err_text(&bcall(cx, &fx, "stranger", "browser_read", json!({})));
-        assert!(stranger.contains("no browser for this session yet"), "only its own lead's: {stranger}");
-        // F-392: the page it opens is its own, never its lead's.
-        let refused = err_text(&bcall(cx, &fx, "worker", "browser_navigate", json!({"tab": 4, "url": "https://own.example/"})));
-        assert!(refused.contains("your lead's"), "{refused}");
-        let own = cx.new(|cx| WebviewState::new(Box::new(scripted_page("https://own.example/")), cx));
-        let asked = Arc::new(AtomicBool::new(false));
-        {
-            let asked = asked.clone();
-            fx.service.set_browser_open_hook(move |_, _: String| asked.store(true, Ordering::Relaxed));
-        }
-        let _opening = bsend(&fx, "worker", "browser_navigate", json!({"url": "https://own.example/"}));
-        for _ in 0..200 {
-            cx.update(|cx| fx.service.drain(cx, &unjudged));
-            if asked.load(Ordering::Relaxed) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        for _ in 0..5 {
-            cx.update(|cx| fx.service.drain(cx, &unjudged));
-        }
-        assert!(fx.service.jobs.borrow().iter().any(|job| job.opens && job.view.is_none()), "it waits for a page of its own");
-        fx.service.register_browser("worker", own.clone());
-        cx.update(|cx| fx.service.drain(cx, &unjudged));
-        assert!(
-            !fx.service.jobs.borrow().iter().any(|job| job.view.as_ref() == Some(&lead_page)),
-            "and never runs on its lead's"
-        );
-        assert!(fx.service.jobs.borrow().iter().all(|job| job.view.as_ref() == Some(&own)), "but on that one");
-        assert_eq!(result(&bcall(cx, &fx, "worker", "browser_read", json!({})))["url"], "https://own.example/", "its own page wins");
-        fx.service.unregister_browser("worker");
-        fx.service.set_worker_lead("worker", None);
-        let gone = err_text(&bcall(cx, &fx, "worker", "browser_read", json!({})));
-        assert!(gone.contains("no browser for this session yet"), "{gone}");
-    }
-
-    /// The alias a Codex lane keeps calling with reaches the lane's page.
-    #[gpui::test]
-    fn browser_calls_through_a_codex_request_id_alias(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "thread-id", "https://t.example/");
-        fx.service.register_session("request-id", fx.root.clone());
-        cx.update(|cx| fx.service.alias_session("request-id", "thread-id", cx));
-        assert_eq!(result(&bcall(cx, &fx, "request-id", "browser_read", json!({})))["url"], "https://t.example/");
-    }
-
     /// Sends a tool call without waiting for its reply.
-    fn bsend(fx: &Fixture, session: &str, tool: &str, params: Value) -> (BufReader<UnixStream>, u64) {
+    pub(super) fn bsend(fx: &Fixture, session: &str, tool: &str, params: Value) -> (BufReader<UnixStream>, u64) {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let request = json!({"id": id, "session": session, "token": provider::bridge_token::token_for(session), "tool": tool, "params": params}).to_string();
         let mut stream = UnixStream::connect(fx.service.socket_path()).expect("socket answers");
@@ -4525,7 +3241,7 @@ mod tests {
     }
 
     /// Drains until the reply to `id` lands.
-    fn breceive(cx: &mut gpui::TestAppContext, fx: &Fixture, reader: &mut BufReader<UnixStream>, id: u64) -> Value {
+    pub(super) fn breceive(cx: &mut gpui::TestAppContext, fx: &Fixture, reader: &mut BufReader<UnixStream>, id: u64) -> Value {
         for _ in 0..2000 {
             cx.update(|cx| fx.service.drain(cx, &unjudged));
             if let Some(reply) = try_recv(reader, id) {
@@ -4536,7 +3252,7 @@ mod tests {
     }
 
     /// Drains until `check` passes.
-    fn drain_until(cx: &mut gpui::TestAppContext, fx: &Fixture, mut check: impl FnMut() -> bool) {
+    pub(super) fn drain_until(cx: &mut gpui::TestAppContext, fx: &Fixture, mut check: impl FnMut() -> bool) {
         // The call arrives on the service's real socket thread: wait by the
         // clock. A fixed count of passes could all run before that thread
         // was scheduled, and failed by chance.
@@ -4549,99 +3265,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         panic!("the condition never came true");
-    }
-
-    /// "Pay" stops: the tool waits for the person, the line can see it, and when they
-    /// say no the tool answers `stopped` without having pressed anything.
-    #[gpui::test]
-    fn pay_waits_for_the_person_and_no_means_nothing_was_done(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "sb-pay", "https://shop.example/");
-        let _ = result(&bcall(cx, &fx, "sb-pay", "browser_snapshot", json!({})));
-        let (mut reader, id) = bsend(&fx, "sb-pay", "browser_act", json!({"action": "click", "ref": "e1"}));
-        drain_until(cx, &fx, || fx.service.session_asking().is_some());
-        let activity = fx.service.agent_activity("sb-pay").expect("the line has something to show");
-        assert_eq!(activity.asking.expect("asking").kind, "Pay");
-        for _ in 0..50 {
-            cx.update(|cx| fx.service.drain(cx, &unjudged));
-        }
-        assert!(try_recv(&mut reader, id).is_none(), "the tool waits as long as the person takes");
-        fx.service.answer_person("sb-pay", false);
-        let reply = breceive(cx, &fx, &mut reader, id);
-        assert_eq!(result(&reply)["stopped"], "needs_approval");
-        assert_eq!(fx.service.session_asking(), None);
-    }
-
-    #[gpui::test]
-    fn browser_ask_dispatch_hands_the_page_to_the_person(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "ask-person", "http://localhost/");
-        let (mut reader, id) = bsend(&fx, "ask-person", names::BROWSER_ASK, json!({"kind": "login", "message": "Sign in"}));
-        let mut early_reply = None;
-        drain_until(cx, &fx, || {
-            early_reply = try_recv(&mut reader, id);
-            early_reply.is_some() || fx.service.session_asking().is_some()
-        });
-        assert!(early_reply.is_none(), "the ask waits for the person: {early_reply:?}");
-        assert_eq!(fx.service.session_asking().as_deref(), Some("ask-person"));
-        assert!(fx.service.end_asks_of("ask-person"));
-        assert_eq!(result(&breceive(cx, &fx, &mut reader, id))["done"], false);
-    }
-
-    /// F-202: reading a page leaves the person's Annotate mode alone; asking
-    /// them to sign in, or acting there, ends it, or every click is a pin.
-    #[gpui::test]
-    fn an_agent_that_needs_the_page_ends_annotate(cx: &mut gpui::TestAppContext) {
-        let (fx, page) = scripted_fixture(cx, "sb-pins", "http://localhost/");
-        page.update(cx, |page, _| page.set_annotate(true));
-        let _ = result(&bcall(cx, &fx, "sb-pins", "browser_snapshot", json!({})));
-        assert!(cx.read(|cx| page.read(cx).annotating()), "a read changes nothing");
-        let _asking = bsend(&fx, "sb-pins", "browser_ask", json!({"kind": "login", "message": "Sign in"}));
-        drain_until(cx, &fx, || fx.service.session_asking().is_some());
-        assert!(!cx.read(|cx| page.read(cx).annotating()), "the person can click the page");
-    }
-
-    /// docs/90 6.11 (F-143): a `browser_ask` whose turn ended leaves the
-    /// line — the hand-over bar does not outlive the turn — and its tool
-    /// answers `done: false`; another session's ask is untouched.
-    #[gpui::test]
-    fn an_ask_ends_with_the_turn_that_asked(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "sb-ask", "https://github.com/login");
-        let (mut reader, id) = bsend(&fx, "sb-ask", "browser_ask", json!({"kind": "login", "message": "Sign in to GitHub"}));
-        drain_until(cx, &fx, || fx.service.session_asking().is_some());
-        assert!(fx.service.agent_activity("sb-ask").and_then(|a| a.asking).is_some(), "the bar is up");
-        assert!(!fx.service.end_asks_of("another-session"), "not that session's");
-        assert!(fx.service.session_asking().is_some());
-        assert!(fx.service.end_asks_of("sb-ask"));
-        assert_eq!(fx.service.session_asking(), None, "the bar goes with the turn");
-        let reply = breceive(cx, &fx, &mut reader, id);
-        assert_eq!(result(&reply)["done"], false);
-        assert!(!fx.service.end_asks_of("sb-ask"), "nothing left to end");
-    }
-
-    #[gpui::test]
-    fn forgetting_a_session_cancels_its_held_page_job(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "held-at-archive", "http://localhost:5173/");
-        fx.service.take_over("held-at-archive");
-        let (mut reader, id) = bsend(&fx, "held-at-archive", "browser_snapshot", json!({}));
-        drain_until(cx, &fx, || !fx.service.jobs.borrow().is_empty());
-        assert_eq!(fx.service.jobs.borrow().len(), 1);
-        fx.service.forget_sessions(&["held-at-archive".into()], false, &[]);
-        assert!(fx.service.jobs.borrow().is_empty(), "the held job cannot resume");
-        assert_eq!(breceive(cx, &fx, &mut reader, id)["ok"], false);
-    }
-
-    /// Taking over pauses the tool; handing back lets it finish.
-    #[gpui::test]
-    fn taking_over_holds_the_tool_until_handed_back(cx: &mut gpui::TestAppContext) {
-        let (fx, _) = scripted_fixture(cx, "sb-hold", "http://localhost:5173/");
-        fx.service.take_over("sb-hold");
-        let (mut reader, id) = bsend(&fx, "sb-hold", "browser_snapshot", json!({}));
-        for _ in 0..200 {
-            cx.update(|cx| fx.service.drain(cx, &unjudged));
-        }
-        assert!(try_recv(&mut reader, id).is_none(), "held while the person drives");
-        assert!(fx.service.agent_activity("sb-hold").expect("activity").held);
-        fx.service.hand_back("sb-hold");
-        assert!(result(&breceive(cx, &fx, &mut reader, id))["snapshot"].is_string());
     }
 
     // ── tasks (docs/82 6.5) ─────────────────────────────────────────────

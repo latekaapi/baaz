@@ -3009,7 +3009,7 @@ mod tests {
             Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
         });
         vc.run_until_parked();
-        let page = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).terminal_service.test_browser_state("bg-agent"));
+        let page = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).terminal_service.page_tools.test_browser_state("bg-agent"));
         assert!(page(vc).is_none(), "no page before the agent asks for one");
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_browser_for_agent("bg-agent", cx)));
         vc.run_until_parked();

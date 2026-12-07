@@ -843,15 +843,15 @@ impl Harness {
             self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone())
         };
         shown
-            .filter(|session| self.terminal_service.agent_activity(session).is_some())
-            .or_else(|| self.terminal_service.session_asking())
+            .filter(|session| self.terminal_service.page_tools.agent_activity(session).is_some())
+            .or_else(|| self.terminal_service.page_tools.session_asking())
             // A browser chat working on the person's tab (its grant) drives
             // the line too (R3).
             .or_else(|| {
                 (crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse)
                     .then(|| self.browser_chat_id(cx))
                     .flatten()
-                    .filter(|session| self.terminal_service.agent_activity(session).is_some())
+                    .filter(|session| self.terminal_service.page_tools.agent_activity(session).is_some())
             })
     }
 
@@ -885,7 +885,7 @@ impl Harness {
             return None;
         }
         let state = self.browse_centre_state(cx)?;
-        let (session, (x, y)) = self.terminal_service.driving(&state)?;
+        let (session, (x, y)) = self.terminal_service.page_tools.driving(&state)?;
         let scale = f32::from(state.read(cx).zoom()) / 100.0;
         let at = gpui::point(gpui::px(x as f32 * scale), gpui::px(y as f32 * scale));
         Some((at, format!("{} is acting here", self.session_title(&session, cx))))
@@ -920,10 +920,10 @@ impl Harness {
     /// drives it. The line has no chat of its own: asks go to the card.
     pub(crate) fn line_view(&self, cx: &App) -> Option<(aui::browse::agent_window::LineState, String)> {
         let session = self.line_session(cx)?;
-        let activity = self.terminal_service.agent_activity(&session)?;
+        let activity = self.terminal_service.page_tools.agent_activity(&session)?;
         // The session by its title, never its provider (rule 14).
         let name = self.session_title(&session, cx);
-        let host = self.terminal_service.page_host(&session, cx).unwrap_or_default();
+        let host = self.terminal_service.page_tools.page_host(&session, cx).unwrap_or_default();
         let note = activity.asking.as_ref().and_then(|ask| self.sign_in_note(ask, &session, cx));
         Some((Self::agent_line_state(&activity, &name, &host, note), session))
     }
@@ -1119,22 +1119,22 @@ impl Harness {
         use aui::browse::agent_window::LineIntent;
         // The waiting tool is the service's.
         match intent {
-            LineIntent::TakeOver => self.terminal_service.take_over(session),
-            LineIntent::HandBack => self.terminal_service.hand_back(session),
+            LineIntent::TakeOver => self.terminal_service.page_tools.take_over(session),
+            LineIntent::HandBack => self.terminal_service.page_tools.hand_back(session),
             LineIntent::AllowAlways => {
-                if let Some(host) = self.terminal_service.page_host(session, cx).filter(|h| !h.is_empty()) {
+                if let Some(host) = self.terminal_service.page_tools.page_host(session, cx).filter(|h| !h.is_empty()) {
                     crate::layout::Layout::update(cx, |layout| {
                         layout.agents.set_site(&host, Some(crate::browser::agents::SiteRule::Always))
                     });
                 }
-                self.terminal_service.answer_person(session, true);
+                self.terminal_service.page_tools.answer_person(session, true);
             }
-            LineIntent::Allow | LineIntent::Done => self.terminal_service.answer_person(session, true),
-            LineIntent::Deny => self.terminal_service.answer_person(session, false),
+            LineIntent::Allow | LineIntent::Done => self.terminal_service.page_tools.answer_person(session, true),
+            LineIntent::Deny => self.terminal_service.page_tools.answer_person(session, false),
             // The person's Stop, as the composer's: the turn ends, and what
             // it waited on is answered no.
             LineIntent::Stop => {
-                self.terminal_service.answer_person(session, false);
+                self.terminal_service.page_tools.answer_person(session, false);
                 if let Some(view) = self.find_view(session, cx) {
                     view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx)));
                 }

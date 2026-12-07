@@ -1312,7 +1312,7 @@ mod tests {
                 // The newest tab is active; the agent tools point at it.
                 assert_eq!(harness.browser.read(cx).tabs.active_of(&owner, None), Some(second));
                 assert_eq!(
-                    harness.terminal_service.test_browser_state("tab-probe"),
+                    harness.terminal_service.page_tools.test_browser_state("tab-probe"),
                     Some(page_second.clone()),
                     "registration follows the active tab"
                 );
@@ -1331,7 +1331,7 @@ mod tests {
                 harness.select_tab("tab-probe", first, window, cx);
                 assert_eq!(harness.browser.read(cx).tabs.active_of(&owner, None), Some(first));
                 assert_eq!(
-                    harness.terminal_service.test_browser_state("tab-probe"),
+                    harness.terminal_service.page_tools.test_browser_state("tab-probe"),
                     Some(page_first.clone()),
                     "registration follows the switch"
                 );
@@ -1363,7 +1363,7 @@ mod tests {
                     "tab-discard-now drops hidden pages, never the agent's tab"
                 );
                 assert_eq!(
-                    harness.terminal_service.test_browser_state("tab-probe"),
+                    harness.terminal_service.page_tools.test_browser_state("tab-probe"),
                     Some(page_first.clone()),
                     "the spared page is still the agent's tab"
                 );
@@ -1431,7 +1431,7 @@ mod tests {
                 assert_eq!(harness.browser.read(cx).states.len(), 1);
                 assert_eq!(harness.browser.read(cx).tabs.active_of(&owner, None), Some(second));
                 assert_eq!(
-                    harness.terminal_service.test_browser_state("tab-close"),
+                    harness.terminal_service.page_tools.test_browser_state("tab-close"),
                     Some(page_second.clone()),
                     "a background close never re-registers"
                 );
@@ -1442,6 +1442,7 @@ mod tests {
                 assert!(
                     harness
                         .terminal_service
+                        .page_tools
                         .test_browser_state("tab-close")
                         .is_none(),
                     "no page survives the last close through the agent tools"
@@ -1500,7 +1501,7 @@ mod tests {
                     "the neighbour takes the agent registration even closed from another space"
                 );
                 assert_eq!(
-                    harness.terminal_service.test_browser_state("home"),
+                    harness.terminal_service.page_tools.test_browser_state("home"),
                     Some(page_first),
                     "the agent tools point at the live neighbour, never the dead tab"
                 );

@@ -185,7 +185,7 @@ impl Harness {
         self.settle_page_signins(tab, cx);
         // The page is the person's now: the agent's routes to it go.
         if let Some(state) = self.browser.read(cx).states.get(&tab).cloned() {
-            self.terminal_service.register_tab_page(HOME_KEY, tab.0, state);
+            self.terminal_service.page_tools.register_tab_page(HOME_KEY, tab.0, state);
         }
         self.browser.update(cx, |browser, _| browser.agent_tabs.retain(|_, id| *id != tab));
         if self.browser.read(cx).browse_session_tab == Some(tab) {

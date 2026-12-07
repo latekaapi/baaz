@@ -109,8 +109,8 @@ impl Harness {
     /// active tab's page. Called on every resolve and every tab switch, so
     /// registration always follows the active tab.
     pub(super) fn register_tab_page(&mut self, key: &str, id: TabId, state: &Entity<WebviewState>, cx: &mut gpui::App) {
-        self.terminal_service.register_browser(key, state.clone());
-        self.terminal_service.register_tab_page(key, id.0, state.clone());
+        self.terminal_service.page_tools.register_browser(key, state.clone());
+        self.terminal_service.page_tools.register_tab_page(key, id.0, state.clone());
         self.browser.update(cx, |browser, _| browser.agent_tabs.insert(key.to_owned(), id));
     }
 

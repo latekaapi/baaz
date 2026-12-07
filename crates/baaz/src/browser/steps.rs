@@ -290,7 +290,7 @@ impl Harness {
             return Err("the shown tab is no session's (fixture-session: first)".into());
         };
         let state = self.browse_centre_state(cx).ok_or("the shown tab has no page")?;
-        self.terminal_service.script_driving(&session, &state, label.trim(), (x, y));
+        self.terminal_service.page_tools.script_driving(&session, &state, label.trim(), (x, y));
         if self.agent_cursor_spot(cx).is_none() {
             return Err("the agent cursor did not show".into());
         }

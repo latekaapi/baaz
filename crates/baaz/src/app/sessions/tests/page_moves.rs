@@ -113,7 +113,7 @@ fn keep_this_tab_hands_the_session_tab_to_the_person_and_loads_it_again(cx: &mut
                 assert!(browser.tabs.tabs_of(&Owner::Session("s-1".into())).is_empty(), "the task folder no longer lists it");
                 assert_eq!(browser.browse_session_tab, None, "Browse shows it as the person's");
                 assert_eq!(browser.browse_centre_shown(cx), Some(tab), "still on screen");
-                assert!(h.terminal_service.test_browser_state("s-1").is_none(), "the session's agent has no hold on it");
+                assert!(h.terminal_service.page_tools.test_browser_state("s-1").is_none(), "the session's agent has no hold on it");
             }
             assert!(!h.tab_offers(tab, cx).keep, "a person's tab offers no Keep");
             // The centre's next frame builds its page.
@@ -148,7 +148,7 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
             h.ensure_agent_page("s-2", window, cx);
             let nav = h.browser.read(cx).tabs.active_of(&Owner::Session("s-2".into()), None).expect("its tab");
             assert_eq!(
-                h.terminal_service.test_browser_state("s-2").map(|s| s.entity_id()),
+                h.terminal_service.page_tools.test_browser_state("s-2").map(|s| s.entity_id()),
                 h.browser.read(cx).states.get(&nav).map(|s| s.entity_id()),
                 "the tools act on that page"
             );
@@ -433,7 +433,7 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
             assert!(!browser.states.contains_key(&tab), "the session's page closed");
             assert!(browser.tabs.get(tab).is_some(), "its tab stays");
             assert!(browser.states.contains_key(&person), "the person's page is live");
-            assert!(h.terminal_service.test_browser_state("s-1").is_none(), "the agent's hold went with the page");
+            assert!(h.terminal_service.page_tools.test_browser_state("s-1").is_none(), "the agent's hold went with the page");
             person
         })
     });
@@ -589,13 +589,13 @@ fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestApp
     vc.update(|_, cx| {
         let h = baaz.read(cx);
         let page = h.browser.read(cx).states.get(&tab).cloned().expect("the tab's page");
-        h.terminal_service.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
-        h.terminal_service.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
+        h.terminal_service.page_tools.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
+        h.terminal_service.page_tools.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
     });
     let asked = row(vc);
     assert_eq!(asked.session_state(), SessionState::NeedsYou(NeedKind::Question));
     assert_eq!(asked.question_text(), Some("Sign in to GitHub"));
-    vc.update(|_, cx| baaz.read(cx).terminal_service.answer_person("s-1", true));
+    vc.update(|_, cx| baaz.read(cx).terminal_service.page_tools.answer_person("s-1", true));
     assert_eq!(row(vc).question_text(), None, "answered, it no longer waits");
     restore_state(state);
 }
@@ -612,11 +612,11 @@ fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         baaz.update(cx, |h, cx| {
             let page = h.browser.read(cx).states.get(&tab).cloned().expect("the tab's page");
-            h.terminal_service.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
-            h.terminal_service.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
-            assert_eq!(h.terminal_service.session_asking().as_deref(), Some("s-1"));
+            h.terminal_service.page_tools.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
+            h.terminal_service.page_tools.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
+            assert_eq!(h.terminal_service.page_tools.session_asking().as_deref(), Some("s-1"));
             h.line_intent("s-1", aui::browse::agent_window::LineIntent::Stop, cx);
-            assert_eq!(h.terminal_service.session_asking(), None);
+            assert_eq!(h.terminal_service.page_tools.session_asking(), None);
         })
     });
     restore_state(state);

@@ -884,7 +884,7 @@ impl Harness {
         // run. A hook that fires after the Harness is gone does nothing,
         // and the caller hears the tools are unavailable.
         let browser_harness = cx.entity().downgrade();
-        this.terminal_service.set_browser_open_hook(move |cx: &mut App, session: String| {
+        this.terminal_service.page_tools.set_browser_open_hook(move |cx: &mut App, session: String| {
             let harness = browser_harness.clone();
             cx.defer(move |cx| {
                 let _ = harness.update(cx, |harness, cx| harness.open_browser_for_agent(&session, cx));
@@ -924,7 +924,7 @@ impl Harness {
             });
         });
         let tabs_harness = cx.entity().downgrade();
-        this.terminal_service.set_browser_tabs_hook(move |cx: &mut App, call| {
+        this.terminal_service.page_tools.set_browser_tabs_hook(move |cx: &mut App, call| {
             let harness = tabs_harness.clone();
             cx.defer(move |cx| {
                 let _ = harness.update(cx, |harness, cx| harness.agent_tabs_call(call, cx));
@@ -982,16 +982,16 @@ impl Harness {
                     _ => cx.background_executor().timer(pace.unwrap_or(std::time::Duration::from_millis(15))).await,
                 }
                 let alive = this.update(cx, |this, cx| {
-                    let before = seen.unwrap_or_else(|| this.terminal_service.activity_print());
+                    let before = seen.unwrap_or_else(|| this.terminal_service.page_tools.activity_print());
                     this.drain_agent_tools(cx);
                     // The line and the task folders follow the agent's page work:
                     // a window at rest draws nothing until told.
-                    let now = this.terminal_service.activity_print();
+                    let now = this.terminal_service.page_tools.activity_print();
                     if now != before {
                         cx.notify();
                     }
                     seen = Some(now);
-                    let asking = this.terminal_service.sessions_asking();
+                    let asking = this.terminal_service.page_tools.sessions_asking();
                     if asking != waiting {
                         for session in waiting.iter().chain(&asking) {
                             this.sync_row_live(session, false, cx);
@@ -5102,12 +5102,12 @@ mod tests {
         vc.run_until_parked();
         vc.update(|_, cx| {
             let page = baaz.read(cx).browse_centre_state(cx).expect("the tab's page");
-            baaz.read(cx).terminal_service.script_driving("cursor-session", &page, "clicking “Next”", (100.0, 40.0));
+            baaz.read(cx).terminal_service.page_tools.script_driving("cursor-session", &page, "clicking “Next”", (100.0, 40.0));
         });
         let spot = vc.update(|_, cx| baaz.read(cx).agent_cursor_spot(cx)).expect("a tool acts on the page shown");
         assert_eq!((f32::from(spot.0.x), f32::from(spot.0.y)), (125.0, 50.0), "the point, at the page's zoom");
         assert_eq!(spot.1, "An agent is acting here", "named by the session, never a provider");
-        vc.update(|_, cx| baaz.read(cx).terminal_service.take_over("cursor-session"));
+        vc.update(|_, cx| baaz.read(cx).terminal_service.page_tools.take_over("cursor-session"));
         assert!(vc.update(|_, cx| baaz.read(cx).agent_cursor_spot(cx)).is_none(), "the person drives: no cursor");
         restore_state(state);
     }

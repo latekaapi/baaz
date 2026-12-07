@@ -1,7 +1,7 @@
 //! Z7b: the agent can drive the browser pane.
 //!
 //! Baaz is a binary, so this suite cannot call its functions: the
-//! round-trips live in the `terminal/service.rs` unit tests (each tool
+//! round-trips live in the `terminal/service/page_tools.rs` unit tests (each tool
 //! through the socket against the scripted page, session isolation, URL
 //! refusals, the timeout path) and in `mcp-bridge/tests/browser_tools.rs`
 //! (forwarding, the screenshot image block, the tool list). What
@@ -32,9 +32,9 @@ fn engine_tag_carries_the_agent_api() {
         parts.as_slice() >= [0, 3, 8].as_slice(),
         "Z7b builds on a tag with the agent API (>= v0.3.8): {aui_line}"
     );
-    let service = source("terminal/service.rs");
+    let pages = source("terminal/service/page_tools.rs");
     for item in ["automation()", "page.call(", "take_answers", "take_events"] {
-        assert!(service.contains(item), "the service drives the page through {item}");
+        assert!(pages.contains(item), "the page tools drive the page through {item}");
     }
 }
 
@@ -45,16 +45,18 @@ fn engine_tag_carries_the_agent_api() {
 fn service_routes_every_tool_with_refusals_and_timeout() {
     let service = source("terminal/service.rs");
     assert!(service.contains("let family = ToolFamily::of(&job.tool)") && service.contains("if family == Some(ToolFamily::Browser)"), "the bridge's family routes browser calls");
-    let dispatch = fn_body(&service, "browser_tool");
+    assert!(service.contains("self.page_tools.browser_tool("), "the service hands off to the page tools");
+    let pages = source("terminal/service/page_tools.rs");
+    let dispatch = fn_body(&pages, "browser_tool");
     for tool in mcp_bridge::browser::BROWSER_TOOL_NAMES {
         let arm = format!("names::{} =>", tool.to_ascii_uppercase());
         assert!(dispatch.contains(&arm), "the service routes {tool}");
     }
-    assert!(service.contains("RunningJob"), "running tools survive across drains");
-    assert!(service.contains("browser_url_allowed"), "URLs are allow-listed");
-    assert!(service.contains("the page did not answer"), "the timeout names itself");
+    assert!(pages.contains("RunningJob"), "running tools survive across drains");
+    assert!(pages.contains("browser_url_allowed"), "URLs are allow-listed");
+    assert!(pages.contains("the page did not answer"), "the timeout names itself");
     assert!(
-        service.contains("register_browser"),
+        pages.contains("register_browser"),
         "the harness registers each session's webview"
     );
 }

@@ -1015,7 +1015,7 @@ impl Harness {
         let lead = task.lead_session.clone();
         self.session_list.update(cx, |list, cx| list.set_worker_lead(&session, &lead, cx));
         // docs/90 2.8: its browser readers fall back to its lead's page.
-        self.terminal_service.set_worker_lead(&session, Some(&lead));
+        self.terminal_service.page_tools.set_worker_lead(&session, Some(&lead));
         task.worker_session = Some(session.clone());
         let _ = task.move_to(Status::Running, now());
         // docs/90 5.4: the brief is the lead's, drawn as "From your lead".
@@ -2009,7 +2009,7 @@ impl Harness {
             self.invalidate_row(&before, cx);
         }
         self.registry.orchestra.workers.remove(worker);
-        self.terminal_service.set_worker_lead(worker, None);
+        self.terminal_service.page_tools.set_worker_lead(worker, None);
         self.registry.resubscribe(self.active.as_ref(), cx);
     }
 
@@ -2196,7 +2196,7 @@ impl Harness {
                     this.reopen_worker(&worker, mode, move |this, resumed, cx| match resumed {
                         Ok(session) => {
                             this.registry.orchestra.workers.insert(session.clone(), task.id.clone());
-                            this.terminal_service.set_worker_lead(&session, Some(&task.lead_session));
+                            this.terminal_service.page_tools.set_worker_lead(&session, Some(&task.lead_session));
                             if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &session, cx) {
                                 runtime.update(cx, |rt, cx| rt.send_or_queue(CONTINUE_TEXT.to_owned(), cx));
                             }

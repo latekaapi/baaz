@@ -59,10 +59,10 @@ fn close_and_discard_unregister_the_agent_page() {
     let discard = fn_body(&sync, "discard_hidden_tabs");
     assert!(discard.contains("self.release_page(id, cx);"), "discard releases the page");
     let release = fn_body(&sync, "release_page");
-    assert!(release.contains("self.terminal_service.unregister_tab_page("), "release unregisters the page");
-    let service = source("terminal/service.rs");
-    let unregister = fn_body(&service, "unregister_tab_page");
-    assert!(unregister.contains("shared.tab_pages") && unregister.contains("shared.browsers"), "explicit and current tab handles both go");
+    assert!(release.contains("self.terminal_service.page_tools.unregister_tab_page("), "release unregisters the page");
+    let pages = source("terminal/service/page_tools.rs");
+    let unregister = fn_body(&pages, "unregister_tab_page");
+    assert!(unregister.contains("self.tab_pages") && unregister.contains("self.browsers"), "explicit and current tab handles both go");
     assert!(unregister.contains("retain(|_, page| !is_released(page))"), "only current registrations for the released page go");
 }
 

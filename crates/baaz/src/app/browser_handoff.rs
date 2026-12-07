@@ -394,7 +394,7 @@ impl Harness {
             self.settle_moved_tabs(tabs.iter().map(|(tab, _, _)| *tab), cx);
             self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         }
-        self.terminal_service.revoke_grants(&chat_id);
+        self.terminal_service.page_tools.revoke_grants(&chat_id);
         let n = tabs.len();
         let detail = match (project_label.is_empty(), n) {
             (_, 0) => project_label.clone(),

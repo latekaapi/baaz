@@ -363,7 +363,7 @@ impl Harness {
             .into_iter()
             .map(|(session, label, rows)| {
                 let entry = self.session_list.read(cx).sessions.iter().find(|entry| entry.id == session);
-                let page_work = self.terminal_service.agent_activity(&session);
+                let page_work = self.terminal_service.page_tools.agent_activity(&session);
                 let asking = page_work.as_ref().is_some_and(|work| work.asking.is_some());
                 let running = entry.is_some_and(|entry| entry.running) || page_work.is_some();
                 let waiting = asking || entry.is_some_and(|entry| !entry.attention.is_empty() || entry.approval_command.is_some() || entry.pending_question.is_some());
